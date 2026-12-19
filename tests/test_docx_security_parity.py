@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import stat
 import struct
 import zipfile
 from pathlib import Path
@@ -10,8 +11,18 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from camp_cite.docx_io import DocxRefusalError, read_docx
-from essay_writer.word.docx_ooxml import read_docx_bytes_bounded, validate_docx_archive
+from camp_cite.docx_io import (
+    DocxRefusalError,
+    convert_docx_copy,
+    read_docx,
+    write_references_docx,
+)
+from camp_cite.model import BibliographyLayout, ReferenceEntry, TextRun
+from essay_writer.word.docx_ooxml import (
+    read_docx_bytes_bounded,
+    strip_control_and_bidi,
+    validate_docx_archive,
+)
 
 pytestmark = pytest.mark.contract
 
@@ -29,7 +40,7 @@ def _with_extra_members(
     base_docx: Path,
     dest_docx: Path,
     *,
-    extra: list[tuple[str, bytes]],
+    extra: list[tuple[str | zipfile.ZipInfo, bytes]],
     replace: dict[str, bytes] | None = None,
     compression: int = zipfile.ZIP_DEFLATED,
 ) -> Path:
@@ -244,3 +255,142 @@ def test_split_payload_zip_bomb_refused_by_both(tmp_path: Path) -> None:
     with pytest.raises(DocxRefusalError) as exc_spoof:
         read_docx(spoof_split)
     assert exc_spoof.value.code in {"zip-bounds-exceeded", "corrupt-docx"}
+
+
+def _assert_all_three_refuse(path: Path, out_dir: Path) -> None:
+    with pytest.raises(ValueError):
+        validate_docx_archive(path)
+    with pytest.raises(DocxRefusalError):
+        read_docx(path)
+    with pytest.raises(DocxRefusalError):
+        convert_docx_copy(
+            path,
+            out_dir / "converted.docx",
+            body_replacements={},
+            table_replacements={},
+            converted_references=[],
+            target_layout=BibliographyLayout(),
+        )
+
+
+def test_zip_symlink_member_refused_by_both(tmp_path: Path) -> None:
+    base = _build_base_docx(tmp_path / "base.docx")
+    sym = zipfile.ZipInfo("word/sym.txt")
+    sym.create_system = 3
+    sym.external_attr = (stat.S_IFLNK | 0o777) << 16
+    bad = _with_extra_members(base, tmp_path / "zip_sym.docx", extra=[(sym, b"/etc/passwd")])
+    _assert_all_three_refuse(bad, tmp_path)
+
+
+def test_rels_bounds_and_empty_rels_refused_by_both(tmp_path: Path) -> None:
+    base = _build_base_docx(tmp_path / "base.docx")
+    rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+
+    # 1. Oversized .rels (> 1 MiB, ZIP_STORED so compression ratio is 1.0)
+    big_rels = (
+        f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">'
+        f"<!-- {'A' * 1_100_000} --></Relationships>"
+    ).encode()
+    big_docx = _with_extra_members(
+        base,
+        tmp_path / "big_rels.docx",
+        extra=[],
+        replace={"word/_rels/document.xml.rels": big_rels},
+        compression=zipfile.ZIP_STORED,
+    )
+    _assert_all_three_refuse(big_docx, tmp_path)
+
+    # 2. Excessive Relationship entry count (> 5,000)
+    items = "".join(
+        f'<Relationship Id="rId{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+        f'Target="https://example.org/{i}" TargetMode="External"/>'
+        for i in range(5_050)
+    )
+    many_rels = (
+        f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">{items}</Relationships>'
+    ).encode()
+    many_docx = _with_extra_members(
+        base,
+        tmp_path / "many_rels.docx",
+        extra=[],
+        replace={"word/_rels/document.xml.rels": many_rels},
+    )
+    _assert_all_three_refuse(many_docx, tmp_path)
+
+    # 3. Oversized Relationship Target (> 2,048 chars)
+    long_target = "https://example.org/" + ("x" * 2_100)
+    long_rels = (
+        f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">'
+        f'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" '
+        f'Target="{long_target}" TargetMode="External"/></Relationships>'
+    ).encode()
+    long_docx = _with_extra_members(
+        base,
+        tmp_path / "long_rels.docx",
+        extra=[],
+        replace={"word/_rels/document.xml.rels": long_rels},
+    )
+    _assert_all_three_refuse(long_docx, tmp_path)
+
+    # 4. Empty 0-byte .rels member
+    empty_docx = _with_extra_members(
+        base,
+        tmp_path / "empty_rels.docx",
+        extra=[],
+        replace={"word/_rels/document.xml.rels": b""},
+    )
+    _assert_all_three_refuse(empty_docx, tmp_path)
+
+
+def test_trailing_double_slash_dir_entry_refused_by_both(tmp_path: Path) -> None:
+    base = _build_base_docx(tmp_path / "base.docx")
+    bad = _with_extra_members(base, tmp_path / "dbl_slash.docx", extra=[("word//", b"")])
+    _assert_all_three_refuse(bad, tmp_path)
+
+
+def test_unicode_tags_stripped_identically_by_both(tmp_path: Path) -> None:
+    tagged = "Clean\U000e0001\U000e0020\U000e007fText"
+    assert strip_control_and_bidi(tagged) == "CleanText"
+    doc = Document()
+    doc.add_paragraph(tagged)
+    path = tmp_path / "tags.docx"
+    doc.save(str(path))
+    snap = read_docx(path)
+    assert snap.body_paragraphs[0].text == "CleanText"
+
+
+def test_write_references_docx_atomic_and_consistent_permissions(tmp_path: Path) -> None:
+    entry = ReferenceEntry(
+        source_id="S1",
+        text="Smith, A. (2024) Title.",
+        runs=(TextRun("Smith, A. (2024) Title."),),
+    )
+    out1 = tmp_path / "refs_new.docx"
+    write_references_docx(
+        [entry],
+        out1,
+        layout=BibliographyLayout(),
+        style_display_name="Harvard",
+        overwrite=False,
+    )
+    assert stat.S_IMODE(out1.stat().st_mode) == 0o644
+    with pytest.raises(DocxRefusalError) as exc_exists:
+        write_references_docx(
+            [entry],
+            out1,
+            layout=BibliographyLayout(),
+            style_display_name="Harvard",
+            overwrite=False,
+        )
+    assert exc_exists.value.code == "file-exists"
+
+    out2 = tmp_path / "refs_overwrite.docx"
+    write_references_docx(
+        [entry],
+        out2,
+        layout=BibliographyLayout(),
+        style_display_name="Harvard",
+        overwrite=True,
+    )
+    assert stat.S_IMODE(out2.stat().st_mode) == 0o644
+    assert list(tmp_path.glob(".camp_cite_*.tmp")) == []

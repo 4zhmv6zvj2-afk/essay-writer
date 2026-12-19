@@ -174,13 +174,17 @@ def test_export_validation_confirm_exclusions_and_mac_copy(tmp_path, monkeypatch
     archived.unlink()
 
     # Save without preview refuses.
-    no_draft = essay_handoff("export", step="save", essay_id="MOD1004AA-1")
+    no_draft = essay_handoff(
+        "export", step="save", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert no_draft["ok"] is False
     assert no_draft["reason"] == NO_MATCHING_DRAFT
 
     # Preview writes no new zip (remove stale zip first to verify cleanly).
     (seq_dir / "output" / "MOD1004AA-1-handoff.zip").unlink()
-    preview = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+    preview = essay_handoff(
+        "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert preview["ok"] is True
     assert preview["action"] == "export"
     assert preview["step"] == "preview"
@@ -198,7 +202,9 @@ def test_export_validation_confirm_exclusions_and_mac_copy(tmp_path, monkeypatch
 
     # Drift between preview and save refuses.
     (seq_dir / "tracking" / "01.md").write_text("# Stage 1\nEdited!\n", encoding="utf-8")
-    drifted = essay_handoff("export", step="save", essay_id="MOD1004AA-1")
+    drifted = essay_handoff(
+        "export", step="save", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert drifted["ok"] is False
     assert drifted["wrote"] is False
     assert not (seq_dir / "output" / "MOD1004AA-1-handoff.zip").exists()
@@ -206,9 +212,13 @@ def test_export_validation_confirm_exclusions_and_mac_copy(tmp_path, monkeypatch
     # Fresh preview + save with Mac handoff folder configured.
     mac_dir = tmp_path / "mac-handoff"
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(mac_dir))
-    preview2 = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+    preview2 = essay_handoff(
+        "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert preview2["ok"] is True
-    saved = essay_handoff("export", step="save", essay_id="MOD1004AA-1")
+    saved = essay_handoff(
+        "export", step="save", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert saved["ok"] is True
     assert saved["action"] == "export"
     assert saved["step"] == "save"
@@ -258,8 +268,15 @@ def test_export_without_mac_folder_does_not_invent_documents(tmp_path, monkeypat
     )
     _seed_sequence(root, "MOD1004AA-1")
 
-    assert essay_handoff("export", step="preview", essay_id="MOD1004AA-1")["ok"] is True
-    saved = essay_handoff("export", step="save", essay_id="MOD1004AA-1")
+    assert (
+        essay_handoff(
+            "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+        )["ok"]
+        is True
+    )
+    saved = essay_handoff(
+        "export", step="save", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert saved["ok"] is True
     assert saved["mac_copy"]["copied"] is False
     assert saved["mac_copy"]["reason"] == "mac-not-mounted"
@@ -278,8 +295,15 @@ def test_cross_workspace_export_then_import_and_collision_remap(tmp_path, monkey
     # Export from workspace A.
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws_a))
     _seed_sequence(ws_a, "MOD1004AA-1")
-    assert essay_handoff("export", step="preview", essay_id="MOD1004AA-1")["ok"] is True
-    exported = essay_handoff("export", step="save", essay_id="MOD1004AA-1")
+    assert (
+        essay_handoff(
+            "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+        )["ok"]
+        is True
+    )
+    exported = essay_handoff(
+        "export", step="save", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert exported["ok"] is True
     handoff_zip = ws_a / exported["path"]
     assert handoff_zip.is_file()
@@ -529,7 +553,9 @@ def test_handoff_mounted_on_writer_only_and_documented(tmp_path, monkeypatch):
     ws.mkdir()
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
     _seed_sequence(ws, "MOD1004AA-1")
-    reply = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+    reply = essay_handoff(
+        "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert reply["ok"] is True
     assert reply["wrote"] is False
 
@@ -883,7 +909,9 @@ def test_export_refuses_damaged_state_with_or_without_stage_pointer(
                 pointer.unlink()
         for bad_bytes in (b"{not json", b"[]\n"):
             (seq_dir / "state.json").write_bytes(bad_bytes)
-            preview = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+            preview = essay_handoff(
+                "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+            )
             assert preview["ok"] is False, preview
             assert preview["refused"] == "state"
             assert preview["wrote"] is False
@@ -918,7 +946,9 @@ def test_export_checks_size_and_nofollow_before_reading_into_memory(
         return real_read_bytes(self)
 
     monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
-    res = essay_handoff("export", step="preview", essay_id="MOD1004AA-1")
+    res = essay_handoff(
+        "export", step="preview", essay_id="MOD1004AA-1", reject_legacy_versions=False
+    )
     assert res["ok"] is False
     assert res["refused"] == "handoff"
     assert "too large" in res["reason"].casefold()
@@ -982,3 +1012,264 @@ def test_import_rejects_apfs_case_collisions_single_open_and_plain_format_reason
     assert len(zip_inputs) == 1
     assert not isinstance(zip_inputs[0], (str, Path))
     assert hasattr(zip_inputs[0], "read")
+
+
+def test_handoff_module_allowlist_internal_exclusions_and_embedded_local_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
+    monkeypatch.setattr(
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: None
+    )
+
+    # 1. Strict module/ allowlist rejects module/state.json and module/sequence.db
+    for bad_mod in ("module/state.json", "module/sequence.db", "module/tracking/stage.json"):
+        z = _build_handoff_zip(tmp_path / f"bad_{bad_mod.replace('/', '_')}.zip", {bad_mod: b"{}"})
+        assert essay_handoff("import", step="preview", archive_path=str(z))["ok"] is False
+
+    # Valid allowlisted module entries pass
+    z_ok = _build_handoff_zip(
+        tmp_path / "ok_mod.zip",
+        {
+            "sequence/notes.txt": b"ok\n",
+            "module/brief.md": b"# Brief\n",
+            "module/tracking/databases.json": b'{"databases": ["Scopus"]}\n',
+            "module/kb1/notes.md": b"note\n",
+        },
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_ok))["ok"] is True
+
+    # 2. Export excludes debug.log, ml-events.jsonl, incident.jsonl, backups/, and *.lock
+    seq_dir = ws / "Essay-writer" / "MOD2001AA" / "versions" / "1"
+    (seq_dir / "backups" / "snap1").mkdir(parents=True)
+    SequenceStore("MOD2001AA-1").initialize()
+    (seq_dir / "debug.log").write_text("trace\n", encoding="utf-8")
+    (seq_dir / "ml-events.jsonl").write_text("{}\n", encoding="utf-8")
+    (seq_dir / "incident.jsonl").write_text("{}\n", encoding="utf-8")
+    (seq_dir / "custom.lock").write_text("1\n", encoding="utf-8")
+    (seq_dir / "backups" / "snap1" / "pack.json").write_text("{}\n", encoding="utf-8")
+    assert essay_handoff("export", step="preview", essay_id="MOD2001AA-1")["ok"] is True
+    exp = essay_handoff("export", step="save", essay_id="MOD2001AA-1")
+    assert exp["ok"] is True
+    with zipfile.ZipFile(ws / exp["path"], "r") as zf:
+        names = set(zf.namelist())
+    assert not any(
+        tok in n
+        for n in names
+        for tok in ("debug.log", "ml-events.jsonl", "incident.jsonl", "backups/", ".lock")
+    )
+
+    # 3. Embedded local paths in non-allowlisted JSON keys and lists rejected; benign URLs/dates pass
+    z_local = _build_handoff_zip(
+        tmp_path / "emb_local.zip",
+        {
+            "sequence/sources.json": json.dumps(
+                {
+                    "items": [
+                        {
+                            "source_path": "/Users/alice/private.pdf",
+                            "paths": ["C:\\Users\\bob\\x.pdf"],
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+        },
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_local))["ok"] is False
+
+    z_benign = _build_handoff_zip(
+        tmp_path / "emb_benign.zip",
+        {
+            "sequence/sources.json": json.dumps(
+                {"items": [{"url": "https://example.org/articles/study", "term": "2024/2025"}]}
+            ).encode("utf-8")
+        },
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_benign))["ok"] is True
+
+
+def test_handoff_symlinks_freeze_collisions_remap_and_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from essay_writer.domain.ir import ManuscriptIR, SectionIR, SentenceUnit
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
+    monkeypatch.setattr(
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: None
+    )
+
+    # 1. Archived vNext and legacy 0.9.x export refused byte-for-byte untouched
+    arch_dir = ws / "Essay-writer" / "MOD2002AA" / "versions" / "1"
+    arch_dir.mkdir(parents=True)
+    arch_store = SequenceStore("MOD2002AA-1")
+    arch_store.initialize()
+    ms = arch_store.save_manuscript(
+        ManuscriptIR(
+            sequence_id="MOD2002AA-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Test",
+            sections=(
+                SectionIR(
+                    section_id="s1",
+                    heading="Intro",
+                    heading_locked_by_outline=True,
+                    paragraphs=(
+                        (SentenceUnit(sentence_id="u1", text="Hello.", origin="assistant"),),
+                    ),
+                ),
+            ),
+        )
+    )
+    # Export before archiving, then remap-import into same workspace to verify manuscript_revisions.sequence_id
+    assert essay_handoff("export", step="preview", essay_id="MOD2002AA-1")["ok"] is True
+    exp_vnext = essay_handoff("export", step="save", essay_id="MOD2002AA-1")
+    assert exp_vnext["ok"] is True
+    zip_vnext = tmp_path / "vnext.zip"
+    zip_vnext.write_bytes((ws / exp_vnext["path"]).read_bytes())
+
+    assert essay_handoff("import", step="preview", archive_path=str(zip_vnext))["ok"] is True
+    imp_remap = essay_handoff("import", step="save", archive_path=str(zip_vnext))
+    assert imp_remap["ok"] is True
+    assert imp_remap["essay_id"] == "MOD2002AA-2"
+    remapped_ms = SequenceStore("MOD2002AA-2").load_latest_manuscript()
+    assert remapped_ms is not None
+    assert remapped_ms.sequence_id == "MOD2002AA-2"
+
+    # Now archive MOD2002AA-1 and confirm export refuses untouched
+    arch_store.mark_version_archived(ms.ir_sha256)
+    arch_before = {
+        p.relative_to(arch_dir).as_posix(): p.read_bytes()
+        for p in arch_dir.rglob("*")
+        if p.is_file()
+    }
+    assert essay_handoff("export", step="preview", essay_id="MOD2002AA-1")["ok"] is False
+    assert essay_handoff("export", step="save", essay_id="MOD2002AA-1")["ok"] is False
+    arch_after = {
+        p.relative_to(arch_dir).as_posix(): p.read_bytes()
+        for p in arch_dir.rglob("*")
+        if p.is_file()
+    }
+    assert arch_after == arch_before
+
+    # Legacy 0.9.x export refused untouched by default
+    leg_dir = _seed_sequence(ws, "MOD2003AA-1")
+    leg_before = {
+        p.relative_to(leg_dir).as_posix(): p.read_bytes() for p in leg_dir.rglob("*") if p.is_file()
+    }
+    assert essay_handoff("export", step="preview", essay_id="MOD2003AA-1")["ok"] is False
+    leg_after = {
+        p.relative_to(leg_dir).as_posix(): p.read_bytes() for p in leg_dir.rglob("*") if p.is_file()
+    }
+    assert leg_after == leg_before
+
+    # 2. Symlinked output/ on export and symlinked uploads/<mod> on import refused
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    s2_dir = ws / "Essay-writer" / "MOD2002AA" / "versions" / "2"
+    if (s2_dir / "output").exists():
+        shutil.rmtree(s2_dir / "output")
+    (s2_dir / "output").symlink_to(outside, target_is_directory=True)
+    assert essay_handoff("export", step="preview", essay_id="MOD2002AA-2")["ok"] is False
+    assert list(outside.iterdir()) == []
+
+    (ws / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws / "uploads" / "MOD2004AA").symlink_to(outside, target_is_directory=True)
+    z_sym_up = _build_handoff_zip(
+        tmp_path / "sym_up.zip",
+        {"uploads/pwn.pdf": b"%PDF-1.4\n"},
+        manifest={
+            "format": HANDOFF_FORMAT,
+            "format_version": HANDOFF_VERSION,
+            "essay_id": "MOD2004AA-1",
+            "module": "MOD2004AA",
+            "sequence": 1,
+            "exported_at": "2026-12-10T00:00:00+00:00",
+            "package_version": __version__,
+            "stage": "5",
+            "files": [
+                {
+                    "arcname": "uploads/pwn.pdf",
+                    "sha256": hashlib.sha256(b"%PDF-1.4\n").hexdigest(),
+                    "bytes": len(b"%PDF-1.4\n"),
+                }
+            ],
+        },
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_sym_up))["ok"] is False
+    assert not (outside / "pwn.pdf").exists()
+
+    # 3. File-vs-dir collision and corrupt sequence.db refused at preview
+    z_collide = _build_handoff_zip(
+        tmp_path / "collide.zip",
+        {"uploads/sub": b"file", "uploads/sub/child.txt": b"child"},
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_collide))["ok"] is False
+
+    z_bad_db = _build_handoff_zip(
+        tmp_path / "bad_db.zip",
+        {"sequence/sequence.db": b"SQLite format 3\x00" + b"\x00" * 100},
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_bad_db))["ok"] is False
+
+    # 4. Self-export boundary at MAX_ARCHIVE_FILES (N payload files + manifest.json) re-imports cleanly
+    monkeypatch.setattr(sequence_handoff, "MAX_ARCHIVE_FILES", 2)
+    z_bound = _build_handoff_zip(
+        tmp_path / "bound.zip",
+        {"sequence/a.txt": b"a", "sequence/b.txt": b"b"},
+    )
+    assert essay_handoff("import", step="preview", archive_path=str(z_bound))["ok"] is True
+    monkeypatch.setattr(sequence_handoff, "MAX_ARCHIVE_FILES", MAX_ARCHIVE_FILES)
+
+    # 5. Compression-ratio bomb refused at preview
+    z_bomb = _build_handoff_zip(
+        tmp_path / "bomb.zip",
+        {"sequence/zeros.txt": b"A" * (2 * 1024 * 1024)},
+    )
+    res_bomb = essay_handoff("import", step="preview", archive_path=str(z_bomb))
+    assert res_bomb["ok"] is False
+    assert "compression ratio" in res_bomb["reason"].casefold()
+
+
+def test_handoff_draft_cleanup_preserves_sibling_sequence_drafts_in_same_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
+    monkeypatch.setattr(
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: None
+    )
+
+    for seq_id in ("MOD2005AA-1", "MOD2005AA-2"):
+        num = seq_id.rsplit("-", 1)[1]
+        (ws / "Essay-writer" / "MOD2005AA" / "versions" / num).mkdir(parents=True)
+        SequenceStore(seq_id).initialize()
+
+    # Stage previews for both sequences in the same module simultaneously
+    prev1 = essay_handoff("export", step="preview", essay_id="MOD2005AA-1")
+    prev2 = essay_handoff("export", step="preview", essay_id="MOD2005AA-2")
+    assert prev1["ok"] is True and prev2["ok"] is True
+
+    # Saving MOD2005AA-1 must NOT wipe MOD2005AA-2's pending draft
+    save1 = essay_handoff("export", step="save", essay_id="MOD2005AA-1")
+    assert save1["ok"] is True
+    save2 = essay_handoff("export", step="save", essay_id="MOD2005AA-2")
+    assert save2["ok"] is True
+    # After both are consumed, empty draft directories are pruned cleanly
+    assert not (ws / "Essay-writer" / ".handoff-drafts" / "MOD2005AA").exists()

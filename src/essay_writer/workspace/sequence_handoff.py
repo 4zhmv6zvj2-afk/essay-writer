@@ -27,7 +27,9 @@ from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     is_legacy_readonly_folder,
+    is_version_archived_readonly,
     sanitize_imported_sequence_db,
+    validate_sequence_db_bytes,
 )
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import (
@@ -54,6 +56,8 @@ from essay_writer.workspace.paths import (
     is_archived,
     kb1_module_dir,
     module_code,
+    refuse_absolute_symlink_chain,
+    refuse_symlink_chain,
     relative,
     sequence_dir,
     sequence_number,
@@ -82,11 +86,24 @@ HANDOFF_FORMAT = "essay-writer-sequence-handoff"
 HANDOFF_VERSION = 1
 MAX_ARCHIVE_FILES = 2_000
 MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_MANIFEST_BYTES = 4 * 1024 * 1024
+MAX_COMPRESSION_RATIO = 100
+MIN_COMPRESSION_RATIO_CHECK_BYTES = 1 * 1024 * 1024
 
 _ALLOWED_PREFIXES = frozenset({"sequence", "module", "uploads", "kb1"})
 
-_RESERVED_MODULE_ITEMS = frozenset({"versions", "archived.json", "last-saved.json", "backups"})
+_EXCLUDED_INTERNAL_FILES = frozenset({"debug.log", "ml-events.jsonl", "incident.jsonl"})
 _EMBEDDED_PATH_KEYS = frozenset({"path", "locator", "file", "note"})
+_LOCAL_MACHINE_PATH_RE = re.compile(
+    r"(?:^|(?<=[\s\"'(]))(?:"
+    r"/(?:Users|Volumes|home|private|var|tmp|etc|opt|mnt|media|root|System|Library|Applications|workspace)/"
+    r"|~/"
+    r"|[A-Za-z]:[\\/]"
+    r"|\\\\[A-Za-z0-9_.-]+\\"
+    r"|file:///"
+    r")",
+    re.IGNORECASE,
+)
 _JSON_PATH_CHECK_ENTRIES = frozenset(
     {
         "sequence/state.json",
@@ -156,7 +173,13 @@ def _collect_tree(
         dirnames[:] = kept_dirs
 
         for filename in sorted(filenames):
-            if filename.startswith(".") or filename.casefold() in _EXCLUDED_BASENAMES:
+            folded_name = filename.casefold()
+            if (
+                filename.startswith(".")
+                or folded_name in _EXCLUDED_BASENAMES
+                or folded_name in _EXCLUDED_INTERNAL_FILES
+                or folded_name.endswith(".lock")
+            ):
                 continue
             file_path = current / filename
             if file_path.is_symlink():
@@ -179,6 +202,8 @@ def _collect_tree(
 
 def _skip_sequence_entry(rel_parts: tuple[str, ...]) -> bool:
     folded = tuple(part.casefold() for part in rel_parts)
+    if folded and folded[0] == "backups":
+        return True
     if len(folded) >= 2 and folded[0] == "output" and folded[-1].endswith("-handoff.zip"):
         return True
     if folded and folded[-1].startswith(f"{SEQUENCE_DB_NAME}-"):
@@ -196,20 +221,18 @@ _MODULE_EXPORT_FILES = frozenset(
 
 
 def _import_draft_root(module: str) -> Path:
-    """Private draft root for handoff imports; never creates a stray module directory."""
+    """Private draft root for handoff drafts; never creates a stray module directory."""
     return workspace_root() / "Essay-writer" / ".handoff-drafts" / module
 
 
 def _clear_import_drafts(module: str) -> None:
     root = _import_draft_root(module)
-    if root.is_dir() and not root.is_symlink():
-        shutil.rmtree(root, ignore_errors=True)
-    parent = root.parent
-    try:
-        if parent.is_dir() and not any(parent.iterdir()):
-            parent.rmdir()
-    except OSError:
-        pass
+    for directory in (root / ".drafts" / TOOL, root / ".drafts", root, root.parent):
+        try:
+            if directory.is_dir() and not directory.is_symlink():
+                directory.rmdir()
+        except OSError:
+            break
 
 
 def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
@@ -310,29 +333,148 @@ def _read_export_file(
     return b"".join(chunks), hasher.hexdigest(), None
 
 
-def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
+def _refuse_symlink_paths(*paths: Path) -> dict[str, Any] | None:
+    for path in paths:
+        try:
+            refuse_absolute_symlink_chain(path)
+        except OSError:
+            return refuse(
+                "handoff",
+                "Cannot export or import using a symbolic link folder.",
+                next="Move the essay into a regular folder without symbolic links, then try again.",
+            )
+    return None
+
+
+def _read_export_payloads(
+    collected: list[tuple[str, Path]],
+    module: str,
+) -> tuple[list[tuple[str, bytes]], list[dict[str, Any]], int, dict[str, Any] | None]:
+    payload_files: list[tuple[str, bytes]] = []
+    manifest_files: list[dict[str, Any]] = []
+    total_bytes = 0
+    for arcname, path in collected:
+        data, file_hash, err_kind = _read_export_file(path, MAX_ARCHIVE_BYTES - total_bytes)
+        if err_kind == "too-large":
+            return (
+                [],
+                [],
+                0,
+                refuse(
+                    "handoff",
+                    "This sequence is too large to export into one handoff archive.",
+                    next="Remove large unneeded files from the essay folder before exporting.",
+                ),
+            )
+        if err_kind is not None or data is None or file_hash is None:
+            return (
+                [],
+                [],
+                0,
+                refuse(
+                    "handoff",
+                    f"Could not read {path.name} for export.",
+                    next="Check that the essay files can be read, then try exporting again.",
+                ),
+            )
+        embedded_err = _validate_embedded_json_paths(arcname, data, module, check_strict_keys=False)
+        if embedded_err is not None:
+            return (
+                [],
+                [],
+                0,
+                refuse(
+                    "handoff",
+                    embedded_err,
+                    next="Remove local machine file paths from the essay JSON records, then export again.",
+                ),
+            )
+        total_bytes += len(data)
+        payload_files.append((arcname, data))
+        manifest_files.append({"arcname": arcname, "sha256": file_hash, "bytes": len(data)})
+    return payload_files, manifest_files, total_bytes, None
+
+
+def _fresh_export_refusal(reason: str) -> dict[str, Any]:
+    return refuse(
+        "handoff",
+        reason,
+        next="Export a fresh handoff zip from the source app and try again.",
+    )
+
+
+def _validate_export_preconditions(
+    essay_id: str,
+    seq_root: Path,
+    target_zip: Path,
+    draft_root: Path,
+    *,
+    reject_legacy_versions: bool,
+) -> tuple[list[tuple[str, Path]], dict[str, Any] | None]:
+    sym_err = _refuse_symlink_paths(
+        essay_dir(essay_id),
+        essay_dir(essay_id) / "versions",
+        seq_root,
+        seq_root / "output",
+        target_zip,
+        uploads_dir(essay_id),
+        kb1_module_dir(essay_id),
+        draft_root,
+    )
+    if sym_err is not None:
+        return [], sym_err
+    if is_version_archived_readonly(essay_id):
+        return [], refuse(
+            "handoff",
+            f"{essay_id} is archived and read-only.",
+            next="Create a new version from this essay if you want to continue and export it.",
+        )
+    collected = _collect_export_files(essay_id)
+    for arcname, _path in collected:
+        arc_err = _validate_arcname(arcname, is_dir=False)
+        if arc_err is not None:
+            return [], refuse(
+                "handoff",
+                f"Cannot export {arcname!r}: {arc_err}",
+                next="Rename that file or folder to remove leading/trailing spaces or invalid characters, then export again.",
+            )
+    if reject_legacy_versions and is_legacy_readonly_folder(seq_root):
+        return [], refuse(
+            "handoff",
+            f"{essay_id} was created in a previous version of Essay Writer and is kept read-only.",
+            next="Start a new essay sequence if you want to work on and export it.",
+        )
+    if len(collected) > MAX_ARCHIVE_FILES:
+        return [], refuse(
+            "handoff",
+            f"This sequence has too many files to export ({len(collected)} > {MAX_ARCHIVE_FILES}).",
+            next="Remove extra files from the essay folder before exporting.",
+        )
+    return collected, None
+
+
+def _export_sequence(
+    step: str | None,
+    essay_id: str | None,
+    *,
+    reject_legacy_versions: bool = True,
+) -> dict[str, Any]:
     phase = phase_refusal(step)
     if phase is not None:
         return phase
     error = sequence_write_error(essay_id)
     if error:
-        return refuse(
-            "essay-id",
-            error,
-            next="Name a saved essay sequence id to export.",
-        )
+        return refuse("essay-id", error, next="Name a saved essay sequence id to export.")
     if not isinstance(essay_id, str):
         return refuse(
             "essay-id",
             "Name the essay sequence id to export.",
             next="Name a saved essay sequence id to export.",
         )
-
     seq_root = work_dir(essay_id)
     blocked = guard_write_door(seq_root)
     if blocked is not None:
         return blocked
-
     module = module_code(essay_id)
     seq_num = sequence_number(essay_id)
     if seq_num is None:
@@ -342,47 +484,27 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
             next="Name a saved essay sequence id to export.",
         )
 
+    filename = f"{essay_id}-handoff.zip"
+    target_zip = seq_root / "output" / filename
+    draft_root = _import_draft_root(module)
+    collected, pre_err = _validate_export_preconditions(
+        essay_id,
+        seq_root,
+        target_zip,
+        draft_root,
+        reject_legacy_versions=reject_legacy_versions,
+    )
+    if pre_err is not None:
+        return pre_err
+
     load_state(essay_id)
 
-    collected = _collect_export_files(essay_id)
-    for arcname, _path in collected:
-        arc_err = _validate_arcname(arcname, is_dir=False)
-        if arc_err is not None:
-            return refuse(
-                "handoff",
-                f"Cannot export {arcname!r}: {arc_err}",
-                next="Rename that file or folder to remove leading/trailing spaces or invalid characters, then export again.",
-            )
-    if len(collected) > MAX_ARCHIVE_FILES:
-        return refuse(
-            "handoff",
-            f"This sequence has too many files to export ({len(collected)} > {MAX_ARCHIVE_FILES}).",
-            next="Remove extra files from the essay folder before exporting.",
-        )
-
-    payload_files: list[tuple[str, bytes]] = []
-    manifest_files: list[dict[str, Any]] = []
-    total_bytes = 0
-    for arcname, path in collected:
-        data, file_hash, err_kind = _read_export_file(path, MAX_ARCHIVE_BYTES - total_bytes)
-        if err_kind == "too-large":
-            return refuse(
-                "handoff",
-                "This sequence is too large to export into one handoff archive.",
-                next="Remove large unneeded files from the essay folder before exporting.",
-            )
-        if err_kind is not None or data is None or file_hash is None:
-            return refuse(
-                "handoff",
-                f"Could not read {path.name} for export.",
-                next="Check that the essay files can be read, then try exporting again.",
-            )
-        total_bytes += len(data)
-        payload_files.append((arcname, data))
-        manifest_files.append({"arcname": arcname, "sha256": file_hash, "bytes": len(data)})
+    payload_files, manifest_files, total_bytes, read_err = _read_export_payloads(collected, module)
+    if read_err is not None:
+        return read_err
 
     stage = _sequence_stage(essay_id, module, seq_num)
-    filename = f"{essay_id}-handoff.zip"
+    draft_key = f"handoff-export-{essay_id}"
     payload = {"action": "export", "essay_id": essay_id}
     fingerprint = {
         "essay_id": essay_id,
@@ -390,7 +512,7 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
     }
 
     if step == PREVIEW:
-        draft_digest = save_draft(essay_id, TOOL, payload, fingerprint)
+        draft_digest = save_draft(draft_key, TOOL, payload, fingerprint, root=draft_root)
         return speak(
             {
                 "ok": True,
@@ -412,9 +534,13 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
             }
         )
 
-    ready = confirm_ready(essay_id, TOOL, payload, fingerprint)
+    ready = confirm_ready(draft_key, TOOL, payload, fingerprint, root=draft_root)
     if ready.get("ok") is False:
         return ready
+
+    sym_err_save = _refuse_symlink_paths(seq_root, seq_root / "output", target_zip)
+    if sym_err_save is not None:
+        return sym_err_save
 
     manifest = {
         "format": HANDOFF_FORMAT,
@@ -428,12 +554,12 @@ def _export_sequence(step: str | None, essay_id: str | None) -> dict[str, Any]:
         "files": manifest_files,
     }
     zip_bytes = _build_zip_bytes(manifest, payload_files)
-    target_zip = seq_root / "output" / filename
     target_zip.parent.mkdir(parents=True, exist_ok=True)
     replace_bytes(target_zip, zip_bytes)
     zip_sha256 = hashlib.sha256(zip_bytes).hexdigest()
     mac_copy = copy_deliverable_to_mac(target_zip)
-    consume_draft(essay_id, TOOL, payload)
+    consume_draft(draft_key, TOOL, payload, root=draft_root, unlink=True)
+    _clear_import_drafts(module)
     next_line = f"Saved {filename} for {essay_id}. You can import it in the other app to continue."
     if mac_copy.get("copied") is True:
         next_line = (
@@ -483,7 +609,11 @@ def _validate_arcname(raw_name: str, *, is_dir: bool) -> str | None:
     leaf_folded = parts[-1].casefold()
     if leaf_folded in _EXCLUDED_BASENAMES:
         return "The handoff archive contains disallowed setup files."
-    if leaf_folded.startswith(f"{SEQUENCE_DB_NAME}-") or leaf_folded == ".sequence.db.lock":
+    if (
+        leaf_folded.startswith(f"{SEQUENCE_DB_NAME}-")
+        or leaf_folded == ".sequence.db.lock"
+        or leaf_folded.endswith(".lock")
+    ):
         return "The handoff archive contains disallowed temporary database files."
     if raw_name == "manifest.json" and not is_dir:
         return None
@@ -491,7 +621,21 @@ def _validate_arcname(raw_name: str, *, is_dir: bool) -> str | None:
         return "The handoff archive contains an unrecognised top-level file."
     if parts[0] not in _ALLOWED_PREFIXES:
         return "The handoff archive contains a folder outside the sequence bundle."
-    if parts[0] == "module" and len(parts) >= 2 and parts[1].casefold() in _RESERVED_MODULE_ITEMS:
+    if parts[0] == "module":
+        if is_dir:
+            if len(parts) == 1:
+                return None
+            sub = parts[1].casefold()
+            if (len(parts) == 2 and sub == "tracking") or sub == "kb1":
+                return None
+            return "The handoff archive tries to write a reserved module path."
+        sub = parts[1].casefold()
+        if len(parts) == 2 and sub in _MODULE_EXPORT_FILES:
+            return None
+        if len(parts) == 3 and sub == "tracking" and parts[2].casefold() == "databases.json":
+            return None
+        if len(parts) >= 3 and sub == "kb1":
+            return None
         return "The handoff archive tries to write a reserved module path."
     return None
 
@@ -521,31 +665,57 @@ def _embedded_path_error(raw: str, module: str) -> str | None:
     return None
 
 
-def _validate_embedded_json_paths(arcname: str, data: bytes, module: str) -> str | None:
+def _has_embedded_local_path(value: str) -> bool:
+    text = value.strip()
+    if not text or text.casefold().startswith(("http://", "https://")):
+        return False
+    return _LOCAL_MACHINE_PATH_RE.search(text) is not None
+
+
+def _validate_embedded_json_paths(
+    arcname: str,
+    data: bytes,
+    module: str,
+    *,
+    check_strict_keys: bool = True,
+) -> str | None:
     folded = arcname.casefold()
-    if folded not in _JSON_PATH_CHECK_ENTRIES:
-        return None
     if folded in {"sequence/mac-deliverables.json", "sequence/tracking/mac-deliverables.json"}:
         return "The handoff archive contains machine-specific deliverable paths."
+    if not folded.endswith(".json"):
+        return None
+    strict_entry = check_strict_keys and folded in _JSON_PATH_CHECK_ENTRIES
     if folded == "sequence/state.json":
         parsed: Any = parse_state_bytes(data, module)
     else:
         try:
             parsed = json.loads(data.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            return f"The handoff archive contains an unreadable JSON file ({arcname})."
+            if strict_entry:
+                return f"The handoff archive contains an unreadable JSON file ({arcname})."
+            return None
 
     def walk(value: object) -> str | None:
+        if isinstance(value, str):
+            if _has_embedded_local_path(value):
+                return "The handoff archive contains an embedded local machine path."
+            return None
         if isinstance(value, dict):
             for key, item in value.items():
-                if isinstance(key, str) and key in _EMBEDDED_PATH_KEYS and isinstance(item, str):
+                if isinstance(key, str) and _has_embedded_local_path(key):
+                    return "The handoff archive contains an embedded local machine path."
+                if (
+                    strict_entry
+                    and isinstance(key, str)
+                    and key in _EMBEDDED_PATH_KEYS
+                    and isinstance(item, str)
+                ):
                     err = _embedded_path_error(item, module)
                     if err is not None:
                         return err
-                elif isinstance(item, (dict, list)):
-                    err = walk(item)
-                    if err is not None:
-                        return err
+                err = walk(item)
+                if err is not None:
+                    return err
         elif isinstance(value, list):
             for item in value:
                 err = walk(item)
@@ -560,13 +730,31 @@ def _is_zip_symlink(info: zipfile.ZipInfo) -> bool:
     return ((info.external_attr >> 16) & 0o170000) == 0o120000
 
 
+def _compression_ratio_error(
+    uncompressed_size: int,
+    compress_size: int,
+    archive_len: int,
+) -> str | None:
+    if compress_size > archive_len:
+        return "The handoff archive contains an invalid compression header."
+    if uncompressed_size > MIN_COMPRESSION_RATIO_CHECK_BYTES and (
+        compress_size <= 0 or uncompressed_size > compress_size * MAX_COMPRESSION_RATIO
+    ):
+        return "The handoff archive has an unsafe compression ratio."
+    return None
+
+
 def _read_bounded_member(
     archive: zipfile.ZipFile,
     info: zipfile.ZipInfo,
     remaining_budget: int,
+    archive_len: int,
 ) -> tuple[bytes | None, str | None]:
     if info.file_size < 0 or info.file_size > remaining_budget:
         return None, "The handoff archive exceeds the maximum allowed size."
+    ratio_err = _compression_ratio_error(info.file_size, info.compress_size, archive_len)
+    if ratio_err is not None:
+        return None, ratio_err
     chunks: list[bytes] = []
     read_total = 0
     with archive.open(info, "r") as handle:
@@ -577,6 +765,9 @@ def _read_bounded_member(
             read_total += len(chunk)
             if read_total > remaining_budget:
                 return None, "The handoff archive exceeds the maximum allowed size."
+            chunk_ratio_err = _compression_ratio_error(read_total, info.compress_size, archive_len)
+            if chunk_ratio_err is not None:
+                return None, chunk_ratio_err
             chunks.append(chunk)
     if read_total != info.file_size:
         return None, "The handoff archive entry size does not match its header."
@@ -661,6 +852,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
     seen_names: set[str] = set()
     declared_total = 0
     actual_total = 0
+    archive_len = st.st_size
 
     with os.fdopen(fd, "rb") as archive_handle:
         try:
@@ -693,7 +885,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         try:
             with zipfile.ZipFile(archive_handle, "r") as archive:
                 infos = archive.infolist()
-                if len(infos) > MAX_ARCHIVE_FILES:
+                if len(infos) > MAX_ARCHIVE_FILES + 1:
                     return None, refuse(
                         "handoff",
                         f"The handoff archive has more than {MAX_ARCHIVE_FILES} entries.",
@@ -702,29 +894,25 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                 for info in infos:
                     folded = info.filename.casefold()
                     if folded in seen_names:
-                        return None, refuse(
-                            "handoff",
-                            "The handoff archive contains duplicate entries.",
-                            next="Export a fresh handoff zip from the source app and try again.",
+                        return None, _fresh_export_refusal(
+                            "The handoff archive contains duplicate entries."
                         )
                     seen_names.add(folded)
                     if _is_zip_symlink(info):
-                        return None, refuse(
-                            "handoff",
-                            "The handoff archive contains a symbolic link.",
-                            next="Export a fresh handoff zip from the source app and try again.",
+                        return None, _fresh_export_refusal(
+                            "The handoff archive contains a symbolic link."
                         )
                     is_dir = info.is_dir()
                     path_error = _validate_arcname(info.filename, is_dir=is_dir)
                     if path_error is not None:
-                        return None, refuse(
-                            "handoff",
-                            path_error,
-                            next="Export a fresh handoff zip from the source app and try again.",
-                        )
+                        return None, _fresh_export_refusal(path_error)
                     if is_dir:
                         continue
                     if info.filename == "manifest.json":
+                        if info.file_size > MAX_MANIFEST_BYTES:
+                            return None, _fresh_export_refusal(
+                                "The handoff archive manifest exceeds the maximum allowed size."
+                            )
                         declared_total += info.file_size
                         if declared_total > MAX_ARCHIVE_BYTES:
                             return None, refuse(
@@ -733,14 +921,13 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                                 next="Use a smaller handoff archive.",
                             )
                         data, size_err = _read_bounded_member(
-                            archive, info, MAX_ARCHIVE_BYTES - actual_total
+                            archive,
+                            info,
+                            min(MAX_MANIFEST_BYTES, MAX_ARCHIVE_BYTES - actual_total),
+                            archive_len,
                         )
                         if size_err is not None or data is None:
-                            return None, refuse(
-                                "handoff",
-                                size_err or "Invalid manifest.",
-                                next="Export a fresh handoff zip from the source app and try again.",
-                            )
+                            return None, _fresh_export_refusal(size_err or "Invalid manifest.")
                         actual_total += len(data)
                         manifest_bytes = data
                         continue
@@ -758,15 +945,18 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                             next="Use a smaller handoff archive.",
                         )
                     data, size_err = _read_bounded_member(
-                        archive, info, MAX_ARCHIVE_BYTES - actual_total
+                        archive, info, MAX_ARCHIVE_BYTES - actual_total, archive_len
                     )
                     if size_err is not None or data is None:
-                        return None, refuse(
-                            "handoff",
-                            size_err or "Corrupt archive entry.",
-                            next="Export a fresh handoff zip from the source app and try again.",
-                        )
+                        return None, _fresh_export_refusal(size_err or "Corrupt archive entry.")
                     actual_total += len(data)
+                    if (
+                        actual_total > MIN_COMPRESSION_RATIO_CHECK_BYTES
+                        and actual_total > max(archive_len, 1) * MAX_COMPRESSION_RATIO
+                    ):
+                        return None, _fresh_export_refusal(
+                            "The handoff archive has an unsafe compression ratio."
+                        )
                     entries[info.filename] = (data, hashlib.sha256(data).hexdigest(), len(data))
         except (OSError, zipfile.BadZipFile, RuntimeError):
             return None, refuse(
@@ -776,25 +966,13 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             )
 
     if manifest_bytes is None:
-        return None, refuse(
-            "handoff",
-            "The handoff archive is missing manifest.json.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
+        return None, _fresh_export_refusal("The handoff archive is missing manifest.json.")
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return None, refuse(
-            "handoff",
-            "The handoff archive manifest could not be read.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
+        return None, _fresh_export_refusal("The handoff archive manifest could not be read.")
     if not isinstance(manifest, dict):
-        return None, refuse(
-            "handoff",
-            "The handoff archive manifest is invalid.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
+        return None, _fresh_export_refusal("The handoff archive manifest is invalid.")
     if manifest.get("format") != HANDOFF_FORMAT:
         return None, refuse(
             "handoff",
@@ -813,22 +991,14 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
 
     module = manifest.get("module")
     if not isinstance(module, str) or essay_id_error(module) is not None:
-        return None, refuse(
-            "handoff",
-            "The handoff archive has an invalid module id.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
+        return None, _fresh_export_refusal("The handoff archive has an invalid module id.")
     source_essay_id = manifest.get("essay_id")
     if (
         not isinstance(source_essay_id, str)
         or SEQUENCE_ID.fullmatch(source_essay_id) is None
         or module_code(source_essay_id) != module
     ):
-        return None, refuse(
-            "handoff",
-            "The handoff archive has an invalid sequence id.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
+        return None, _fresh_export_refusal("The handoff archive has an invalid sequence id.")
     seq_num = manifest.get("sequence")
     if (
         isinstance(seq_num, bool)
@@ -836,91 +1006,15 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         or seq_num < 1
         or sequence_number(source_essay_id) != seq_num
     ):
-        return None, refuse(
-            "handoff",
-            "The handoff archive sequence number does not match.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
+        return None, _fresh_export_refusal("The handoff archive sequence number does not match.")
 
-    raw_files = manifest.get("files")
-    if not isinstance(raw_files, list) or len(raw_files) != len(entries):
-        return None, refuse(
-            "handoff",
-            "The handoff archive contents do not match its manifest file list.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
-    expected_names: set[str] = set()
-    for item in raw_files:
-        if not isinstance(item, dict):
-            return None, refuse(
-                "handoff",
-                "The handoff manifest lists an invalid file entry.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        arcname = item.get("arcname")
-        expected_sha = item.get("sha256")
-        expected_bytes = item.get("bytes")
-        if (
-            not isinstance(arcname, str)
-            or arcname == "manifest.json"
-            or _validate_arcname(arcname, is_dir=False) is not None
-            or arcname in expected_names
-        ):
-            return None, refuse(
-                "handoff",
-                "The handoff manifest contains an invalid file path.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        if not isinstance(expected_sha, str) or _SHA256_RE.fullmatch(expected_sha) is None:
-            return None, refuse(
-                "handoff",
-                "The handoff manifest contains an invalid checksum.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        if (
-            isinstance(expected_bytes, bool)
-            or not isinstance(expected_bytes, int)
-            or expected_bytes < 0
-        ):
-            return None, refuse(
-                "handoff",
-                "The handoff manifest contains an invalid file size.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        expected_names.add(arcname)
-        actual = entries.get(arcname)
-        if actual is None:
-            return None, refuse(
-                "handoff",
-                "The handoff archive is missing a file listed in its manifest.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        _data, actual_sha, actual_len = actual
-        if actual_sha != expected_sha or actual_len != expected_bytes:
-            return None, refuse(
-                "handoff",
-                "The handoff archive failed integrity verification (checksum mismatch).",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
+    manifest_err = _validate_manifest_files(manifest, entries)
+    if manifest_err is not None:
+        return None, manifest_err
 
-    if expected_names != set(entries):
-        return None, refuse(
-            "handoff",
-            "The handoff archive contents do not match its manifest file list.",
-            next="Export a fresh handoff zip from the source app and try again.",
-        )
-
-    for arcname, (data, _sha, _size) in entries.items():
-        try:
-            embedded_error = _validate_embedded_json_paths(arcname, data, module)
-        except DamagedState:
-            return None, state_file_refusal()
-        if embedded_error is not None:
-            return None, refuse(
-                "handoff",
-                embedded_error,
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
+    entry_err = _validate_archive_entries(entries, module)
+    if entry_err is not None:
+        return None, entry_err
 
     raw_stage = manifest.get("stage")
     stage = raw_stage.strip() if isinstance(raw_stage, str) and raw_stage.strip() else "open"
@@ -937,6 +1031,96 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         },
         None,
     )
+
+
+def _validate_manifest_files(
+    manifest: dict[str, Any],
+    entries: dict[str, tuple[bytes, str, int]],
+) -> dict[str, Any] | None:
+    raw_files = manifest.get("files")
+    if not isinstance(raw_files, list) or len(raw_files) != len(entries):
+        return _fresh_export_refusal(
+            "The handoff archive contents do not match its manifest file list."
+        )
+    expected_names: set[str] = set()
+    for item in raw_files:
+        if not isinstance(item, dict):
+            return _fresh_export_refusal("The handoff manifest lists an invalid file entry.")
+        arcname = item.get("arcname")
+        expected_sha = item.get("sha256")
+        expected_bytes = item.get("bytes")
+        if (
+            not isinstance(arcname, str)
+            or arcname == "manifest.json"
+            or _validate_arcname(arcname, is_dir=False) is not None
+            or arcname in expected_names
+        ):
+            return _fresh_export_refusal("The handoff manifest contains an invalid file path.")
+        if not isinstance(expected_sha, str) or _SHA256_RE.fullmatch(expected_sha) is None:
+            return _fresh_export_refusal("The handoff manifest contains an invalid checksum.")
+        if (
+            isinstance(expected_bytes, bool)
+            or not isinstance(expected_bytes, int)
+            or expected_bytes < 0
+        ):
+            return _fresh_export_refusal("The handoff manifest contains an invalid file size.")
+        expected_names.add(arcname)
+        actual = entries.get(arcname)
+        if actual is None:
+            return _fresh_export_refusal(
+                "The handoff archive is missing a file listed in its manifest."
+            )
+        _data, actual_sha, actual_len = actual
+        if actual_sha != expected_sha or actual_len != expected_bytes:
+            return _fresh_export_refusal(
+                "The handoff archive failed integrity verification (checksum mismatch)."
+            )
+    if expected_names != set(entries):
+        return _fresh_export_refusal(
+            "The handoff archive contents do not match its manifest file list."
+        )
+    return None
+
+
+def _validate_archive_entries(
+    entries: dict[str, tuple[bytes, str, int]],
+    module: str,
+) -> dict[str, Any] | None:
+    file_folded: set[str] = set()
+    dir_prefixes: set[str] = set()
+    for arcname in entries:
+        parts = arcname.casefold().split("/")
+        file_folded.add("/".join(parts))
+        for idx in range(1, len(parts)):
+            dir_prefixes.add("/".join(parts[:idx]))
+    if file_folded & dir_prefixes:
+        return refuse(
+            "handoff",
+            "The handoff archive contains conflicting file and folder paths.",
+            next="Export a fresh handoff zip from the source app and try again.",
+        )
+
+    for arcname, (data, _sha, _size) in entries.items():
+        if arcname.casefold() == f"sequence/{SEQUENCE_DB_NAME}":
+            try:
+                validate_sequence_db_bytes(data, allow_droppable=True)
+            except ValueError:
+                return refuse(
+                    "handoff",
+                    "The handoff archive contains a damaged essay database.",
+                    next="Export a fresh handoff zip from the source app and try again.",
+                )
+        try:
+            embedded_error = _validate_embedded_json_paths(arcname, data, module)
+        except DamagedState:
+            return state_file_refusal()
+        if embedded_error is not None:
+            return refuse(
+                "handoff",
+                embedded_error,
+                next="Export a fresh handoff zip from the source app and try again.",
+            )
+    return None
 
 
 def _sanitize_imported_state(
@@ -963,6 +1147,85 @@ def _sanitize_imported_state(
         changed = True
     if changed:
         write_staged_state(staging, state)
+
+
+def _resolve_shared_import_targets(
+    shared_entries: list[tuple[Path, str, bytes]],
+) -> tuple[list[tuple[Path, Path, bytes]], dict[str, Any] | None]:
+    resolved_shared: list[tuple[Path, Path, bytes]] = []
+    for target_root, rel, data in shared_entries:
+        if rel != rel.strip() or any(part != part.strip() for part in rel.split("/")):
+            return (
+                [],
+                refuse(
+                    "handoff",
+                    "Invalid shared file path during import.",
+                    next="Export a fresh handoff zip from the source app and try again.",
+                ),
+            )
+        raw_dest = target_root.joinpath(*rel.split("/"))
+        try:
+            refuse_absolute_symlink_chain(target_root)
+            refuse_symlink_chain(raw_dest, target_root)
+            dest = confine(target_root, rel)
+        except (OSError, ValueError):
+            return (
+                [],
+                refuse(
+                    "handoff",
+                    "Invalid shared file path during import.",
+                    next="Export a fresh handoff zip from the source app and try again.",
+                ),
+            )
+        cur = target_root
+        for part in rel.split("/")[:-1]:
+            cur = cur / part
+            if cur.exists() and not cur.is_dir():
+                return (
+                    [],
+                    refuse(
+                        "handoff",
+                        "Cannot write shared import files because a conflicting file exists.",
+                        next="Remove or rename the conflicting file, then try importing again.",
+                    ),
+                )
+        resolved_shared.append((target_root, dest, data))
+    return resolved_shared, None
+
+
+def _write_shared_import_files(
+    resolved_shared: list[tuple[Path, Path, bytes]],
+    final_seq_dir: Path,
+    imported_files: list[str],
+    kept_existing: list[str],
+) -> dict[str, Any] | None:
+    written_shared: list[Path] = []
+    try:
+        for target_root, dest, data in resolved_shared:
+            refuse_symlink_chain(dest, target_root)
+            if dest.is_symlink() or dest.exists():
+                if not dest.is_symlink() and dest.is_file():
+                    try:
+                        if dest.read_bytes() == data:
+                            continue
+                    except OSError:
+                        pass
+                kept_existing.append(relative(dest))
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            replace_bytes(dest, data)
+            written_shared.append(dest)
+            imported_files.append(relative(dest))
+    except OSError:
+        for written in reversed(written_shared):
+            written.unlink(missing_ok=True)
+        shutil.rmtree(final_seq_dir, ignore_errors=True)
+        return refuse(
+            "handoff",
+            "Could not write the imported sequence.",
+            next="Check folder permissions and try importing again.",
+        )
+    return None
 
 
 def _import_sequence(
@@ -995,9 +1258,14 @@ def _import_sequence(
     mod_dir = essay_dir(module)
     up_dir = uploads_dir(module)
     kb_dir = kb1_module_dir(module)
+    draft_root = _import_draft_root(module)
     blocked = guard_write_door(mod_dir, up_dir, kb_dir)
     if blocked is not None:
         return blocked
+
+    sym_err = _refuse_symlink_paths(mod_dir, mod_dir / "versions", up_dir, kb_dir, draft_root)
+    if sym_err is not None:
+        return sym_err
 
     if is_archived(module, folder=mod_dir):
         return refuse(
@@ -1029,7 +1297,6 @@ def _import_sequence(
     target_essay_id = f"{module}-{target_num}"
 
     draft_key = f"handoff-import-{module}"
-    draft_root = _import_draft_root(module)
     payload = {
         "action": "import",
         "archive_path": str(raw_path.resolve()),
@@ -1091,27 +1358,16 @@ def _import_sequence(
         elif prefix == "kb1":
             shared_entries.append((kb_dir, rel, data))
 
-    resolved_shared: list[tuple[Path, bytes]] = []
-    for target_root, rel, data in shared_entries:
-        if rel != rel.strip() or any(part != part.strip() for part in rel.split("/")):
-            return refuse(
-                "handoff",
-                "Invalid shared file path during import.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        try:
-            dest = confine(target_root, rel)
-        except ValueError:
-            return refuse(
-                "handoff",
-                "Invalid shared file path during import.",
-                next="Export a fresh handoff zip from the source app and try again.",
-            )
-        resolved_shared.append((dest, data))
+    resolved_shared, shared_err = _resolve_shared_import_targets(shared_entries)
+    if shared_err is not None:
+        return shared_err
 
     versions_dir = mod_dir / "versions"
-    versions_dir.mkdir(parents=True, exist_ok=True)
     final_seq_dir = sequence_dir(module, target_num)
+    sym_err_save = _refuse_symlink_paths(mod_dir, versions_dir, final_seq_dir, up_dir, kb_dir)
+    if sym_err_save is not None:
+        return sym_err_save
+    versions_dir.mkdir(parents=True, exist_ok=True)
     if final_seq_dir.exists():
         return refuse(
             "handoff",
@@ -1158,19 +1414,11 @@ def _import_sequence(
     for rel in staged_rels:
         imported_files.append(relative(final_seq_dir / rel))
 
-    for dest, data in resolved_shared:
-        if dest.is_symlink() or dest.exists():
-            if not dest.is_symlink() and dest.is_file():
-                try:
-                    if dest.read_bytes() == data:
-                        continue
-                except OSError:
-                    pass
-            kept_existing.append(relative(dest))
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        replace_bytes(dest, data)
-        imported_files.append(relative(dest))
+    write_shared_err = _write_shared_import_files(
+        resolved_shared, final_seq_dir, imported_files, kept_existing
+    )
+    if write_shared_err is not None:
+        return write_shared_err
 
     write_last_saved(module, target_num)
     consume_draft(draft_key, TOOL, payload, root=draft_root, unlink=True)
@@ -1212,7 +1460,7 @@ def essay_handoff(
 ) -> dict[str, Any]:
     """Confirm-gated export or import of one portable sequence handoff zip."""
     if action == "export":
-        return _export_sequence(step, essay_id)
+        return _export_sequence(step, essay_id, reject_legacy_versions=reject_legacy_versions)
     if action == "import":
         if (isinstance(essay_id, str) and essay_id.strip()) or (
             essay_id is not None and not isinstance(essay_id, str)

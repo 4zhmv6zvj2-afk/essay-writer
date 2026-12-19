@@ -22,8 +22,6 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-import stat
-import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -42,7 +40,30 @@ from essay_writer.domain.ir import (
     canonical_json,
     content_sha256,
 )
-from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
+from essay_writer.store.sequence_db_recovery import (
+    SEQUENCE_DB_NAME,
+    has_sqlite_sidecars,
+    is_legacy_readonly_folder_for,
+    is_sqlite_database_bytes,
+    open_readonly_recovered_connection,
+    read_meta_value_readonly_safe,
+    recover_hot_journal,
+    sanitize_imported_db_conn,
+    snapshot_consistent_db_bytes,
+    unlink_sqlite_sidecars,
+    validate_sqlite_bytes,
+    validate_sqlite_schema,
+)
+from essay_writer.store.sequence_db_recovery import (
+    readonly_sqlite_uri as _readonly_sqlite_uri,
+)
+from essay_writer.store.sequence_db_recovery import (
+    refuse_symlinks_on_db_path as _refuse_symlinks_on_db_path,
+)
+from essay_writer.store.sequence_db_recovery import (
+    validate_db_path as _validate_db_path,
+)
+from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     STAGE_POINTER_REL,
     STATE_FILENAME,
@@ -50,10 +71,8 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 
-SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 SOURCES_NAME: Final[str] = "sources.json"
 DRAFT_JSON_NAME: Final[str] = "draft.json"
-_LEGACY_DRAFTS_DIRNAME: Final[str] = ".drafts"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
 _PLAN_APPROVED_META_KEY: Final[str] = "plan_approved_sha256"
@@ -75,14 +94,6 @@ _MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
 _MAX_TUTOR_DATE_CHARS: Final[int] = 64
 _MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
-_SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
-_SQLITE_MIN_BYTES: Final[int] = 100
-_SYSTEM_ROOT_SYMLINKS: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
-
-
-def is_sqlite_database_bytes(data: bytes | bytearray) -> bool:
-    """Return True when ``data`` carries a valid SQLite 3 database file header."""
-    return len(data) >= _SQLITE_MIN_BYTES and bytes(data[:16]) == _SQLITE_HEADER_MAGIC
 
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (
@@ -163,22 +174,6 @@ _SCHEMA_SQL: Final[tuple[str, ...]] = (
     )
     """,
 )
-
-
-_ALLOWED_TABLES: Final[frozenset[str]] = frozenset(
-    {
-        "meta",
-        "contracts",
-        "stylometric_profiles",
-        "evidence_catalogs",
-        "claim_graphs",
-        "manuscript_revisions",
-        "review_verdicts",
-        "pending_tx",
-        "provenance_events",
-    }
-)
-_ALLOWED_INDEXES: Final[frozenset[str]] = frozenset({"idx_review_verdicts_ir_passed"})
 
 
 def _utc_now_iso() -> str:
@@ -349,129 +344,17 @@ def sequence_db_path(essay_id: str) -> Path:
 
 
 def is_legacy_readonly_folder(folder: Path) -> bool:
-    """Return True when ``folder`` holds a pre-update legacy essay (without ``sequence.db``).
-
-    Strictly read-only (metadata checks only). Returns True iff ``sequence.db`` does not
-    exist in ``folder`` AND at least one legacy tracking artifact exists:
-    ``state.json``, ``draft.json``, ``sources.json``, ``tracking/stage.json``, or ``.drafts/``
-    (except when ``folder`` is a current vNext module root whose ``.drafts/`` is a leftover
-    directory alongside exclusively current ``versions/<n>/sequence.db`` folders).
-    """
-    target = Path(folder)
-    if target.is_symlink() or not target.is_dir():
-        return False
-    db_file = target / SEQUENCE_DB_NAME
-    if db_file.exists() or db_file.is_symlink():
-        return False
-    for rel in (STATE_FILENAME, DRAFT_JSON_NAME, SOURCES_NAME, STAGE_POINTER_REL):
-        candidate = target / rel
-        if candidate.parent != target and candidate.parent.is_symlink():
-            continue
-        if candidate.is_file() and not candidate.is_symlink():
-            return True
-    drafts_dir = target / _LEGACY_DRAFTS_DIRNAME
-    if not (drafts_dir.is_dir() and not drafts_dir.is_symlink()):
-        return False
-    versions_dir = target / "versions"
-    if versions_dir.is_dir() and not versions_dir.is_symlink():
-        has_current_db = False
-        for child in versions_dir.iterdir():
-            if (
-                child.is_symlink()
-                or not child.is_dir()
-                or not child.name.isdigit()
-                or int(child.name) < 1
-            ):
-                continue
-            child_db = child / SEQUENCE_DB_NAME
-            if child_db.is_file() and not child_db.is_symlink():
-                has_current_db = True
-            elif is_legacy_readonly_folder(child):
-                return True
-        if has_current_db:
-            return False
-    return True
-
-
-def _is_macos_system_root_symlink(path: Path) -> bool:
-    return path.parent == Path("/") and path.name in _SYSTEM_ROOT_SYMLINKS
-
-
-def _refuse_symlinks_on_db_path(target: Path) -> None:
-    """Reject symlinks on ``target`` itself or anywhere in its parent chain."""
-    if target.is_symlink():
-        raise OSError(f"{target.name} cannot be a symlink.")
-    current = target.parent
-    while True:
-        if current.is_symlink() and not _is_macos_system_root_symlink(current):
-            raise OSError(f"{target.name} cannot live under a symlink ({current.name}).")
-        if current.parent == current:
-            break
-        current = current.parent
-
-
-def _validate_db_path(target: Path, *, write: bool) -> None:
-    raw_text = str(target)
-    if "\x00" in raw_text or "\n" in raw_text or "\r" in raw_text:
-        raise ValueError("Database path contains invalid characters.")
-    if raw_text.startswith("~"):
-        raise ValueError("Database path cannot use a relative tilde prefix.")
-    if ".." in target.parts:
-        raise ValueError("Database path cannot contain parent-directory traversal.")
-    _refuse_symlinks_on_db_path(target)
-    if write:
-        refuse_repo_write(target)
-    if target.exists():
-        st = target.lstat()
-        if stat.S_ISLNK(st.st_mode):
-            raise OSError(f"{target.name} cannot be a symlink.")
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError(f"{target.name} must be a regular file.")
+    """Return True when ``folder`` holds a pre-update legacy essay (without ``sequence.db``)."""
+    return is_legacy_readonly_folder_for(
+        folder,
+        legacy_rel_files=(STATE_FILENAME, DRAFT_JSON_NAME, SOURCES_NAME, STAGE_POINTER_REL),
+    )
 
 
 def _disable_sqlite_triggers(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA trusted_schema = OFF")
     if hasattr(conn, "setconfig") and hasattr(sqlite3, "SQLITE_DBCONFIG_ENABLE_TRIGGER"):
         conn.setconfig(sqlite3.SQLITE_DBCONFIG_ENABLE_TRIGGER, False)
-
-
-def _validate_sqlite_schema(conn: sqlite3.Connection) -> None:
-    """Refuse any SQLite database containing triggers, views, virtual tables, or foreign objects."""
-    rows = conn.execute(
-        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-    ).fetchall()
-    for obj_type, obj_name, obj_sql in rows:
-        kind = str(obj_type or "").casefold()
-        name = str(obj_name or "")
-        sql_upper = str(obj_sql or "").upper()
-        if kind in {"trigger", "view"}:
-            raise sqlite3.DatabaseError(f"Unexpected SQLite {kind} object detected: {name!r}")
-        if kind == "table":
-            if name not in _ALLOWED_TABLES or "VIRTUAL TABLE" in sql_upper:
-                raise sqlite3.DatabaseError(f"Unexpected SQLite table object detected: {name!r}")
-        elif kind == "index":
-            if name not in _ALLOWED_INDEXES:
-                raise sqlite3.DatabaseError(f"Unexpected SQLite index object detected: {name!r}")
-        else:
-            raise sqlite3.DatabaseError(f"Unexpected SQLite schema object detected: {kind!r}")
-
-
-def _validate_sqlite_bytes_schema(raw: bytes) -> None:
-    """Validate serialized SQLite database bytes before restoring."""
-    with tempfile.NamedTemporaryFile(prefix=".seq-validate-", suffix=".db", delete=True) as tmp:
-        tmp.write(raw)
-        tmp.flush()
-        conn = sqlite3.connect(
-            _readonly_sqlite_uri(Path(tmp.name)),
-            uri=True,
-            timeout=5.0,
-            isolation_level=None,
-        )
-        try:
-            _configure_readonly_pragmas(conn)
-            _validate_sqlite_schema(conn)
-        finally:
-            conn.close()
 
 
 def _configure_write_pragmas(conn: sqlite3.Connection) -> None:
@@ -489,8 +372,37 @@ def _configure_readonly_pragmas(conn: sqlite3.Connection) -> None:
     conn.execute("PRAGMA busy_timeout = 5000")
 
 
-def _readonly_sqlite_uri(path: Path) -> str:
-    return f"{path.resolve().as_uri()}?mode=ro"
+def _validate_sqlite_schema(conn: sqlite3.Connection) -> None:
+    validate_sqlite_schema(conn, db_error_cls=sqlite3.DatabaseError)
+
+
+def _validate_sqlite_bytes_schema(raw: bytes, *, allow_droppable: bool = False) -> None:
+    """Validate serialized SQLite database bytes before restoring."""
+    validate_sqlite_bytes(
+        raw,
+        sqlite_mod=sqlite3,
+        configure_readonly=_configure_readonly_pragmas,
+        allow_droppable=allow_droppable,
+    )
+
+
+def validate_sequence_db_bytes(raw: bytes, *, allow_droppable: bool = False) -> None:
+    """Validate serialized ``sequence.db`` bytes, raising ``ValueError`` on any corruption."""
+    try:
+        _validate_sqlite_bytes_schema(raw, allow_droppable=allow_droppable)
+    except sqlite3.Error as exc:
+        raise ValueError(f"SQLite sequence database validation failed: {exc}") from exc
+
+
+def is_version_archived_readonly(essay_id: str, *, db_path: Path | None = None) -> bool:
+    """Return True when ``essay_id`` is a sealed archived vNext version without mutating disk."""
+    target_db = db_path if db_path is not None else sequence_db_path(essay_id)
+    if target_db.is_symlink() or not target_db.is_file():
+        return False
+    try:
+        return SequenceStore.open_readonly(essay_id, db_path=db_path).is_version_archived()
+    except (OSError, sqlite3.Error, ValueError):
+        return False
 
 
 _FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
@@ -601,62 +513,14 @@ def sanitize_imported_sequence_db(
     remapped: bool,
 ) -> None:
     """Drop triggers/views and clear forged verdicts, approvals, and pending_tx from imported sequence.db."""
-    if db_path.is_symlink() or not db_path.is_file():
-        return
-    conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
-    try:
-        _configure_write_pragmas(conn)
-        conn.execute("BEGIN IMMEDIATE")
-        try:
-            rows = conn.execute(
-                "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-            ).fetchall()
-            existing_tables: set[str] = set()
-            for obj_type, obj_name, obj_sql in rows:
-                kind = str(obj_type or "").casefold()
-                name = str(obj_name or "")
-                sql_upper = str(obj_sql or "").upper()
-                escaped = name.replace('"', '""')
-                if kind == "trigger":
-                    conn.execute(f'DROP TRIGGER IF EXISTS "{escaped}"')
-                elif kind == "view":
-                    conn.execute(f'DROP VIEW IF EXISTS "{escaped}"')
-                elif kind == "table":
-                    if name not in _ALLOWED_TABLES or "VIRTUAL TABLE" in sql_upper:
-                        raise ValueError(
-                            f"Imported sequence.db contains unexpected table {name!r}."
-                        )
-                    existing_tables.add(name)
-                elif kind == "index":
-                    if name not in _ALLOWED_INDEXES:
-                        conn.execute(f'DROP INDEX IF EXISTS "{escaped}"')
-                else:
-                    raise ValueError(f"Imported sequence.db contains unexpected object {kind!r}.")
-
-            if "review_verdicts" in existing_tables:
-                conn.execute("DELETE FROM review_verdicts")
-            if "pending_tx" in existing_tables:
-                conn.execute("DELETE FROM pending_tx")
-            if "meta" in existing_tables:
-                conn.executemany(
-                    "DELETE FROM meta WHERE key = ?",
-                    [(k,) for k in _FORGED_IMPORT_META_KEYS],
-                )
-                conn.execute("DELETE FROM meta WHERE key LIKE 'plan_approved_%'")
-                if remapped:
-                    conn.execute(
-                        "INSERT OR REPLACE INTO meta (key, value) VALUES ('sequence_id', ?)",
-                        (target_essay_id,),
-                    )
-            conn.execute("COMMIT")
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-    except sqlite3.Error as exc:
-        raise ValueError("Imported sequence.db is invalid or damaged.") from exc
-    finally:
-        conn.close()
+    sanitize_imported_db_conn(
+        db_path,
+        target_essay_id,
+        remapped=remapped,
+        forged_meta_keys=_FORGED_IMPORT_META_KEYS,
+        sqlite_mod=sqlite3,
+        configure_write=_configure_write_pragmas,
+    )
 
 
 class SequenceStore:
@@ -753,13 +617,34 @@ class SequenceStore:
         )
         return int(cursor.lastrowid or 0)
 
-    def _refuse_readonly_target(self, *, allow_archived: bool = False) -> None:
+    def _is_archived_readonly_safe(self, *, ignore_corrupt: bool = False) -> bool:
+        if not self._db_path.is_file():
+            return False
+        try:
+            return (
+                read_meta_value_readonly_safe(
+                    self._db_path,
+                    _VERSION_ARCHIVED_META_KEY,
+                    sqlite_mod=sqlite3,
+                    configure_readonly=_configure_readonly_pragmas,
+                    configure_write=_configure_write_pragmas,
+                )
+                == "1"
+            )
+        except sqlite3.DatabaseError:
+            if ignore_corrupt:
+                return False
+            raise
+
+    def _refuse_readonly_target(
+        self, *, allow_archived: bool = False, ignore_corrupt: bool = False
+    ) -> None:
         if is_legacy_readonly_folder(self._db_path.parent):
             raise PermissionError(
                 "This folder was created in a previous version of Essay Writer and is read-only."
             )
         if not allow_archived and self._db_path.is_file():
-            if self.is_version_archived():
+            if self._is_archived_readonly_safe(ignore_corrupt=ignore_corrupt):
                 raise PermissionError("This completed essay version is archived and read-only.")
 
     @contextmanager
@@ -808,6 +693,24 @@ class SequenceStore:
         if not self._db_path.is_file():
             yield None
             return
+        if has_sqlite_sidecars(self._db_path):
+            if not self._read_only and not self._is_archived_readonly_safe():
+                with file_lock(self._lock_path):
+                    _validate_db_path(self._db_path, write=False)
+                    recover_hot_journal(
+                        self._db_path,
+                        sqlite_mod=sqlite3,
+                        configure_write=_configure_write_pragmas,
+                    )
+            else:
+                with open_readonly_recovered_connection(
+                    self._db_path,
+                    sqlite_mod=sqlite3,
+                    configure_readonly=_configure_readonly_pragmas,
+                    configure_write=_configure_write_pragmas,
+                ) as conn:
+                    yield conn
+                return
         conn = sqlite3.connect(
             _readonly_sqlite_uri(self._db_path),
             uri=True,
@@ -828,28 +731,39 @@ class SequenceStore:
             _validate_db_path(self._db_path, write=False)
             if not self._db_path.is_file():
                 raise FileNotFoundError(self._db_path)
-            conn = sqlite3.connect(
-                _readonly_sqlite_uri(self._db_path),
-                uri=True,
-                timeout=5.0,
-                isolation_level=None,
-            )
-            try:
-                _configure_readonly_pragmas(conn)
-                _validate_sqlite_schema(conn)
+            with open_readonly_recovered_connection(
+                self._db_path,
+                sqlite_mod=sqlite3,
+                configure_readonly=_configure_readonly_pragmas,
+                configure_write=_configure_write_pragmas,
+            ) as conn:
                 yield conn
-            finally:
-                conn.close()
             return
 
         _validate_db_path(self._db_path, write=True)
         self._refuse_readonly_target()
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
+            if is_legacy_readonly_folder(self._db_path.parent):
+                raise PermissionError(
+                    "This folder was created in a previous version of Essay Writer and is read-only."
+                )
             conn = sqlite3.connect(str(self._db_path), timeout=5.0, isolation_level=None)
             try:
                 _configure_write_pragmas(conn)
                 _validate_sqlite_schema(conn)
+                has_meta = conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+                ).fetchone()
+                if has_meta is not None:
+                    row = conn.execute(
+                        "SELECT value FROM meta WHERE key = ?",
+                        (_VERSION_ARCHIVED_META_KEY,),
+                    ).fetchone()
+                    if row is not None and str(row[0]) == "1":
+                        raise PermissionError(
+                            "This completed essay version is archived and read-only."
+                        )
                 yield conn
             finally:
                 conn.close()
@@ -860,33 +774,45 @@ class SequenceStore:
             pass
 
     def read_db_bytes(self) -> bytes | None:
-        """Return consistent raw bytes of ``sequence.db`` for backup snapshots, or None."""
+        """Return consistent committed bytes of ``sequence.db`` for backup snapshots, or None."""
         _validate_db_path(self._db_path, write=False)
         if not self._db_path.is_file():
             return None
-        if self._read_only:
-            data = self._db_path.read_bytes()
-            return data if is_sqlite_database_bytes(data) else None
+        if self._read_only or self._is_archived_readonly_safe(ignore_corrupt=True):
+            return snapshot_consistent_db_bytes(
+                self._db_path,
+                read_only=True,
+                sqlite_mod=sqlite3,
+                configure_readonly=_configure_readonly_pragmas,
+                configure_write=_configure_write_pragmas,
+            )
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=False)
             if not self._db_path.is_file():
                 return None
-            data = self._db_path.read_bytes()
-            return data if is_sqlite_database_bytes(data) else None
+            return snapshot_consistent_db_bytes(
+                self._db_path,
+                read_only=False,
+                sqlite_mod=sqlite3,
+                configure_readonly=_configure_readonly_pragmas,
+                configure_write=_configure_write_pragmas,
+            )
 
     def restore_db_bytes(self, data: bytes | bytearray) -> None:
-        """Atomically restore ``sequence.db`` bytes under the sequence lock."""
+        """Atomically restore ``sequence.db`` bytes under the sequence lock with zero sidecars."""
         self._require_writable()
         raw = bytes(data)
         if not is_sqlite_database_bytes(raw):
             raise ValueError("Backup sequence.db bytes do not have a valid SQLite header.")
         _validate_sqlite_bytes_schema(raw)
         _validate_db_path(self._db_path, write=True)
-        self._refuse_readonly_target()
+        self._refuse_readonly_target(ignore_corrupt=True)
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
-            self._refuse_readonly_target()
+            self._refuse_readonly_target(ignore_corrupt=True)
+            unlink_sqlite_sidecars(self._db_path)
             replace_bytes(self._db_path, raw)
+            unlink_sqlite_sidecars(self._db_path)
 
     def _sync_latest_manuscript_binding(
         self,
@@ -1111,6 +1037,8 @@ class SequenceStore:
             conn.execute("DELETE FROM meta WHERE key = ?", (_PLAN_APPROVED_META_KEY,))
             conn.execute("DELETE FROM meta WHERE key = ?", (_CONTRACT_REOPEN_REQUIRED_META_KEY,))
             conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFT_APPROVED_META_KEY,))
+            conn.execute("DELETE FROM meta WHERE key = ?", (_COMPILED_IR_META_KEY,))
+            conn.execute("DELETE FROM meta WHERE key = ?", (_COMPILED_DELIVERABLES_META_KEY,))
             conn.execute("DELETE FROM pending_tx WHERE action = 'approve_draft'")
             self._insert_provenance(
                 conn,
@@ -1686,16 +1614,19 @@ class SequenceStore:
         Survives sudden shutdowns and multi-day pauses for the acknowledged revision and
         automatically requires re-checking if a newer manuscript revision is saved.
         """
-        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
-        if not target_sha:
-            latest = self.load_latest_manuscript()
-            if latest is None:
-                raise ValueError(
-                    "Cannot acknowledge word count before a manuscript draft is saved."
-                )
-            target_sha = latest.ir_sha256
+        explicit_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
         now = _utc_now_iso()
         with self._write_tx() as conn:
+            target_sha = explicit_sha
+            if not target_sha:
+                row = conn.execute(
+                    "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    raise ValueError(
+                        "Cannot acknowledge word count before a manuscript draft is saved."
+                    )
+                target_sha = str(row[0])
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_WORD_COUNT_ACK_META_KEY, target_sha),
@@ -1736,15 +1667,17 @@ class SequenceStore:
         summary: str = "",
     ) -> str:
         """Bind explicit student Stop 1 approval to the current brief + argument plan."""
-        contract = self.load_contract()
-        claim_graph = self.load_claim_graph()
-        if contract is None or claim_graph is None:
-            raise ValueError(
-                "Save both your assignment summary and section argument plan before approving the plan."
-            )
-        plan_sha = _compute_plan_sha256(contract, claim_graph)
         now = _utc_now_iso()
         with self._write_tx() as conn:
+            c_row = conn.execute("SELECT payload_json FROM contracts WHERE id = 1").fetchone()
+            cg_row = conn.execute("SELECT payload_json FROM claim_graphs WHERE id = 1").fetchone()
+            if c_row is None or cg_row is None:
+                raise ValueError(
+                    "Save both your assignment summary and section argument plan before approving the plan."
+                )
+            contract = AssignmentContract.from_dict(json.loads(c_row[0]))
+            claim_graph = ClaimGraph.from_dict(json.loads(cg_row[0]))
+            plan_sha = _compute_plan_sha256(contract, claim_graph)
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_PLAN_APPROVED_META_KEY, plan_sha),
@@ -1833,22 +1766,24 @@ class SequenceStore:
         summary: str = "",
     ) -> str:
         """Bind explicit student Stop 4 approval to the exact reviewed manuscript ``ir_sha256``."""
-        latest = self.load_latest_manuscript()
-        if latest is None:
-            raise ValueError(
-                "No saved draft exists yet. Draft and review your sections before approving for Word export."
-            )
-        target_sha = (
-            ir_sha256.strip()
-            if isinstance(ir_sha256, str) and ir_sha256.strip()
-            else latest.ir_sha256
-        )
-        if target_sha != latest.ir_sha256:
-            raise ValueError(
-                "Your draft changed since you checked it. Review the latest draft before approving."
-            )
+        explicit_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
         now = _utc_now_iso()
         with self._write_tx() as conn:
+            row = conn.execute(
+                "SELECT revision, ir_sha256 FROM manuscript_revisions "
+                "ORDER BY revision DESC LIMIT 1"
+            ).fetchone()
+            if row is None:
+                raise ValueError(
+                    "No saved draft exists yet. Draft and review your sections before approving for Word export."
+                )
+            latest_rev = int(row[0])
+            latest_sha = str(row[1])
+            target_sha = explicit_sha or latest_sha
+            if target_sha != latest_sha:
+                raise ValueError(
+                    "Your draft changed since you checked it. Review the latest draft before approving."
+                )
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 (_DRAFT_APPROVED_META_KEY, target_sha),
@@ -1858,7 +1793,7 @@ class SequenceStore:
                 event_type="draft_approved_for_compile",
                 actor=actor,
                 summary=summary or "Student approved the reviewed draft for final Word export",
-                details={"ir_sha256": target_sha, "revision": latest.revision},
+                details={"ir_sha256": target_sha, "revision": latest_rev},
                 created_at=now,
             )
         return target_sha
@@ -2072,7 +2007,6 @@ class SequenceStore:
         now = _utc_now_iso()
 
         with self._write_tx(_allow_archived_reset=True) as conn:
-            self._essay_id = child_id
             conn.execute(
                 "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
                 ("sequence_id", child_id),
@@ -2207,6 +2141,7 @@ class SequenceStore:
                 created_at=now,
             )
 
+        self._essay_id = child_id
         return {
             "child_sequence_id": child_id,
             "parent_id": parent_clean,

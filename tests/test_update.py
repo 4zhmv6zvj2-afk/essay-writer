@@ -242,8 +242,9 @@ def test_download_accepts_a_github_asset_host(monkeypatch, tmp_path, host):
 
     monkeypatch.setattr(update.safe_url, "open_url", fake)
     dest = tmp_path / "asset"
-    update._download(f"https://{host}/owner/repo/releases/download/v9.9.9/file.tar.gz", dest)
-    assert seen == [f"https://{host}/owner/repo/releases/download/v9.9.9/file.tar.gz"]
+    url = f"https://{host}/{update.REPO}/releases/download/v9.9.9/file.tar.gz"
+    update._download(url, dest)
+    assert seen == [url]
     assert dest.read_bytes() == b"archive"
 
 
@@ -848,3 +849,151 @@ def test_release_tar_safe_extract_enforces_member_and_byte_caps(
         with tarfile.open(big_tar, "r:gz") as bundle:
             update._safe_extract(bundle, out_big)
     assert list(out_big.iterdir()) == []
+
+
+def test_checked_asset_url_pins_repo_and_rejects_userinfo_and_ports() -> None:
+    good = f"https://github.com/{update.REPO}/releases/download/v9.9.9/essay_writer-9.9.9.tar.gz"
+    assert update._checked_asset_url(good) == good
+    for bad in (
+        "https://github.com/attacker-org/evil-repo/releases/download/v9.9.9/essay_writer-9.9.9.tar.gz",
+        "https://alice:secret@" + f"github.com/{update.REPO}/releases/download/v9.9.9/a.tar.gz",
+        f"https://github.com:8443/{update.REPO}/releases/download/v9.9.9/a.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/../evil/a.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/%2e%2e/evil/a.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/v9.9.9/a%5cb.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/v9.9.9/a%00b.tar.gz",
+    ):
+        with pytest.raises(update.UpdateError, match="not allowed"):
+            update._checked_asset_url(bad)
+
+
+def test_bounded_tar_stream_caps_inner_read_and_seek_before_calling_inner() -> None:
+    calls: list[int] = []
+
+    class _FakeStream:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+            self._pos = 0
+
+        def read(self, size: int = -1) -> bytes:
+            calls.append(size)
+            if size < 0:
+                chunk = self._data[self._pos :]
+            else:
+                chunk = self._data[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            return chunk
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            if whence == 0:
+                self._pos = offset
+            elif whence == 1:
+                self._pos += offset
+            return self._pos
+
+        def tell(self) -> int:
+            return self._pos
+
+    fake = _FakeStream(b"A" * 500)
+    bounded = update._BoundedTarStream(fake, max_bytes=64)
+    with pytest.raises(update.UpdateError, match="size limit"):
+        bounded.read(10**9)
+    assert calls == [65]
+
+    fake2 = _FakeStream(b"B" * 32)
+    bounded2 = update._BoundedTarStream(fake2, max_bytes=64)
+    assert bounded2.read(16) == b"B" * 16
+    assert bounded2.seek(8, 0) == 8
+    with pytest.raises(update.UpdateError, match="size limit"):
+        bounded2.seek(65, 0)
+    with pytest.raises(update.UpdateError, match="seek mode"):
+        bounded2.seek(0, 2)
+
+
+def test_apply_update_handles_truncated_archive_and_symlink_lock_ancestor(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(update, "__version__", CURRENT)
+    monkeypatch.setattr(update, "is_developer_checkout", lambda: False)
+    full_bytes = _sdist_bytes(tmp_path)
+    trunc_bytes = full_bytes[: len(full_bytes) // 2]
+    trunc_sha = hashlib.sha256(trunc_bytes).hexdigest()
+
+    body = update.apply_update(
+        fetcher=lambda _u: _release(),
+        downloader=lambda _u, p: p.write_bytes(
+            f"{trunc_sha}  essay_writer-{LATEST}.tar.gz\n".encode()
+            if p.name == "SHA256SUMS"
+            else trunc_bytes
+        ),
+    )
+    assert body["ok"] is False
+    assert body["updated"] is False
+    assert "did not unpack" in body["reason"]
+
+    real_dir = tmp_path / "real_lock"
+    real_dir.mkdir()
+    sym_parent = tmp_path / "sym_lock"
+    sym_parent.symlink_to(real_dir, target_is_directory=True)
+    monkeypatch.setenv("ESSAY_WRITER_UPDATE_LOCK", str(sym_parent / "nested" / "update.lock"))
+    with pytest.raises(update.UpdateError, match="symbolic link"):
+        with update._update_lock():
+            pass
+
+
+def test_safe_extract_rejects_duplicate_members_and_pax_header_bomb(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io
+
+    dup_tar = tmp_path / "dup.tar.gz"
+    with tarfile.open(dup_tar, "w:gz") as bundle:
+        for name in ("essay_writer-9.9.9/ReadMe.txt", "essay_writer-9.9.9/readme.txt"):
+            info = tarfile.TarInfo(name)
+            info.size = 2
+            bundle.addfile(info, io.BytesIO(b"ok"))
+    with pytest.raises(update.UpdateError, match="duplicate"):
+        with tarfile.open(dup_tar, "r:gz") as bundle:
+            update._safe_extract(bundle, tmp_path / "out-dup")
+
+    pax_tar = tmp_path / "pax_bomb.tar.gz"
+    with tarfile.open(pax_tar, "w:gz", format=tarfile.PAX_FORMAT) as bundle:
+        info = tarfile.TarInfo("essay_writer-9.9.9/pyproject.toml")
+        info.pax_headers = {"comment": "A" * 200_000}
+        payload = b'[project]\nname = "essay-writer"\n'
+        info.size = len(payload)
+        bundle.addfile(info, io.BytesIO(payload))
+    monkeypatch.setattr(update, "MAX_ARCHIVE_UNPACKED_BYTES", 50_000)
+    with pytest.raises(update.UpdateError, match="size"):
+        with tarfile.open(pax_tar, "r:gz") as bundle:
+            update._safe_extract(bundle, tmp_path / "out-pax")
+
+
+def test_sum_for_project_root_and_error_redaction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = f"essay_writer-{LATEST}.tar.gz"
+    digest = "ab" * 32
+    assert update._sum_for(f"{digest}  {name}  extra\n", name) is None
+
+    fake_proj = tmp_path / "01_fake"
+    fake_proj.mkdir()
+    (fake_proj / "pyproject.toml").write_text(
+        '# name = "essay-writer"\n[project]\nname = "other"\n', encoding="utf-8"
+    )
+    real_proj = tmp_path / "02_real"
+    real_proj.mkdir()
+    (real_proj / "pyproject.toml").write_text(
+        '[project]\nname = "essay-writer"\n', encoding="utf-8"
+    )
+    assert update._project_root(tmp_path) == real_proj
+
+    def raise_secret(*_args, **_kwargs):
+        fake_key = "sk-or-" + "v1-" + ("0" * 20)
+        raise OSError(f"failed with {fake_key} for student@example.org")
+
+    monkeypatch.setattr(update.subprocess, "run", raise_secret)
+    report = update._health_report()
+    assert report["ok"] is False
+    assert "sk-or-v1-" not in report["reason"]
+    assert "student@example.org" not in report["reason"]

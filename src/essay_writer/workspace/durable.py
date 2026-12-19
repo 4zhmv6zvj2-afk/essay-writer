@@ -146,16 +146,29 @@ def is_lock_held(lock_path: Path | str) -> bool:
     return _lock_key(Path(lock_path)) in _held_locks()
 
 
+_OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
+
+
+def _is_os_root_symlink(path: Path) -> bool:
+    return (
+        path.is_absolute()
+        and path.parent == path.parent.parent
+        and path.name in _OS_ROOT_SYMLINK_NAMES
+    )
+
+
 def _refuse_symlink_lock(target: Path) -> None:
     if target.is_symlink():
         raise OSError(f"{target.name} cannot be a symlink.")
-    current = target.parent
-    while True:
-        if current.is_symlink():
-            raise OSError(f"{target.name} cannot live under a symlink.")
-        if current.exists() or current.parent == current:
-            break
-        current = current.parent
+    starts = (target.parent, Path.cwd()) if not target.is_absolute() else (target.parent,)
+    for start in starts:
+        current = start
+        while True:
+            if current.is_symlink() and not _is_os_root_symlink(current):
+                raise OSError(f"{target.name} cannot live under a symlink.")
+            if current.parent == current:
+                break
+            current = current.parent
 
 
 @contextmanager
