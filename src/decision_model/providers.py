@@ -273,11 +273,13 @@ def build_request_body(
     q_map = build_questions_map(questions, provider=provider)
     if q_map is None:
         return None
-    payload = {
+    payload: dict[str, Any] = {
         "model": model,
         input_field: input_text,
         "questions": q_map,
     }
+    if provider == "openrouter":
+        payload["provider"] = {"zdr": True, "data_collection": "deny"}
     encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     if len(encoded) > max_post_bytes:
         return None

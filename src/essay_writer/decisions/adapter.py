@@ -546,6 +546,7 @@ def build_decision_request_body(
         input_text,
         questions,
         input_field=input_field,
+        provider="openrouter" if enforce_openrouter_token_cap else None,
         max_post_bytes=safe_url.MAX_POST_BODY_BYTES,
         max_estimated_tokens=max_tokens,
     )
