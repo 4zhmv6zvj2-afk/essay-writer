@@ -828,12 +828,13 @@ def test_inspect_for_review_and_reviewer_and_skill_prompts(
     assert planned_c1["rhetorical_move"] == "argument"
     assert planned_c1["untrusted"] is True
 
-    # Reviewer instructions cover 3-way auditing, untrusted framing, and zero internal paper shorthand.
+    # Reviewer instructions cover 4-way auditing, untrusted framing, and zero internal paper shorthand.
     rev_inst = vnext_reviewer_instructions()
     rev_low = rev_inst.casefold()
     assert "supported" in rev_low
-    assert "extrapolatory" in rev_low
+    assert "overclaims" in rev_low
     assert "contradicted" in rev_low
+    assert "not_addressed" in rev_low
     assert "priority_audit_sentence_ids" in rev_inst
     assert "counter_evidence" in rev_inst
     assert "untrusted" in rev_low

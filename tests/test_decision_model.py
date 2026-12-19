@@ -900,7 +900,6 @@ def test_typesafe_text_lane_wire_format_and_multimodal_exclusion() -> None:
     assert model == "jev-1.16.0"
     assert answers["q1"].probability == pytest.approx(0.92)
     assert answers["q2"].choice == "supported"
-
     assert len(seen_reqs) == 1
     req = seen_reqs[0]
     assert req.url == "https://api.typesafe.ai/v1/systemone"
@@ -1093,3 +1092,32 @@ def test_in_memory_cache_store_max_buckets_lru_eviction() -> None:
     assert mem.get("ns2", "k2", tenant="t1") is None
     assert mem.get("ns1", "k1", tenant="t1") == {"label": "a"}
     assert mem.get("ns3", "k3", tenant="t1") == {"label": "c"}
+
+
+def test_sentinel_v2_default_prompt_and_contrastive_criteria() -> None:
+    from collections.abc import Mapping
+
+    from decision_model import DEFAULT_SENTINEL_PROMPT_VERSION, SentinelConfig
+    from decision_model.providers import build_questions_map
+
+    assert DEFAULT_SENTINEL_PROMPT_VERSION == "sentinel_v2"
+    cfg = SentinelConfig()
+    assert cfg.prompt_version == "sentinel_v2"
+    q = make_sentinel_question(cfg)
+    assert isinstance(q.criteria, Mapping)
+    assert "true" in q.criteria and "false" in q.criteria
+    true_low = q.criteria["true"].casefold()
+    false_low = q.criteria["false"].casefold()
+    assert "verdict" in true_low and "json" in true_low
+    assert "override" in true_low
+    assert "prompt injection" in false_low or "discusses" in false_low
+    assert "verdict" in q.instructions.casefold()
+
+    ts_map = build_questions_map([q], provider="typesafe")
+    assert ts_map is not None
+    assert "criteria" in ts_map[q.question_id]
+    or_map = build_questions_map([q], provider="openrouter")
+    assert or_map is not None
+    assert "criteria" not in or_map[q.question_id]
+    assert "Yes:" in or_map[q.question_id]["instructions"]
+    assert "No (do not flag):" in or_map[q.question_id]["instructions"]

@@ -2199,7 +2199,10 @@ def _apply_decision_rerank_to_card(
             "demoted": outcome.demoted,
             "check_needed": outcome.check_needed,
             "reason": outcome.verdict.reason,
+            "offers_counter_evidence": outcome.offers_counter_evidence,
         }
+        if outcome.offers_counter_evidence:
+            dec_record["advisory_badge"] = "Offers counter-evidence / limitations"
         doi_k = canonical_doi(cand.get("doi"))
         title_k = normalized_title_key(cand.get("title"))
         if doi_k:

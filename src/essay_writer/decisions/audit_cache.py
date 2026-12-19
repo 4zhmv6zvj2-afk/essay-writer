@@ -21,6 +21,7 @@ from essay_writer.domain.claim_audit import (
     CLAIM_VERDICT_LABELS,
     VALID_SEMANTIC_ADVISORY_FLAGS,
     ClaimVerdictLabel,
+    normalize_claim_verdict_label,
 )
 from essay_writer.domain.ir import AssignmentContract, EvidenceRecord
 from essay_writer.domain.source_relevance import sanitize_decision_text
@@ -48,14 +49,15 @@ _CACHE_NAMESPACES: Final[tuple[AuditKind, ...]] = ("plan", "claim", "claim_multi
 MAX_AUDIT_CACHE_BYTES: Final[int] = 256 * 1024
 MAX_AUDIT_ITEMS: Final[int] = 20
 MAX_RANGE_PAGES: Final[int] = 3
-PLAN_AUDIT_PROMPT_VERSION: Final[str] = "plan_audit_v3"
-CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_audit_v4"
+PLAN_AUDIT_PROMPT_VERSION: Final[str] = "plan_audit_v4"
+CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_audit_v5"
 MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_multimodal_audit_v4"
-SENTINEL_PROMPT_VERSION: Final[str] = "sentinel_v1"
+SENTINEL_PROMPT_VERSION: Final[str] = "sentinel_v2"
 
 PLAN_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
-    {"supports_claim", "weak_or_tangential", "contradicts_claim"}
+    {"supports_claim", "partial_or_weak", "not_addressed", "contradicts_claim"}
 )
+LEGACY_PLAN_LABEL_ALIASES: Final[dict[str, str]] = {"weak_or_tangential": "partial_or_weak"}
 
 _HOME_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"""(?:file://(?:localhost)?|[A-Za-z]:)?(?:<home>|<volume>)(?:[\\/][^\s"'`,;}\])<>]+)*""",
@@ -231,9 +233,16 @@ def _validate_cache_entry_full(
     allowed = _allowed_labels_for_kind(expected_kind)
     validated: dict[str, str] = {}
     for k, v in raw_verdicts.items():
-        if not isinstance(k, str) or not k or not isinstance(v, str) or v not in allowed:
+        if not isinstance(k, str) or not k or not isinstance(v, str):
             return None
-        validated[k] = v
+        canon_v = (
+            LEGACY_PLAN_LABEL_ALIASES.get(v, v)
+            if expected_kind == "plan"
+            else (normalize_claim_verdict_label(v) or v)
+        )
+        if canon_v not in allowed:
+            return None
+        validated[k] = canon_v
     failed_pages: tuple[str, ...] = ()
     if "render_failed_pages" in entry:
         raw_failed = entry.get("render_failed_pages")
@@ -324,8 +333,8 @@ def _validate_single_claim_entry(
     raw_model = entry.get("resolved_model", "")
     if not isinstance(raw_model, str):
         return None
-    verdict = entry.get("verdict")
-    if not isinstance(verdict, str) or verdict not in CLAIM_VERDICT_LABELS:
+    verdict = normalize_claim_verdict_label(entry.get("verdict"))
+    if verdict is None or verdict not in CLAIM_VERDICT_LABELS:
         return None
     advisory_flags: tuple[str, ...] = ()
     if "advisory_flags" in entry:
@@ -450,8 +459,8 @@ def _sanitize_cache_entry_for_write(
         out["verdicts"] = clean_verdicts
         has_payload = True
     elif "verdict" in raw_entry and audit_kind in {"claim", "claim_multimodal"}:
-        verdict = raw_entry.get("verdict")
-        if not isinstance(verdict, str) or verdict not in CLAIM_VERDICT_LABELS:
+        verdict = normalize_claim_verdict_label(raw_entry.get("verdict"))
+        if verdict is None or verdict not in CLAIM_VERDICT_LABELS:
             return None
         out["verdict"] = verdict
         has_payload = True

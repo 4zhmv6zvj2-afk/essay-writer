@@ -448,7 +448,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
         body = json.loads(kwargs["data"].decode("utf-8"))
         assert "state" in body and "input" not in body
         assert body["model"] == decision_client.DEFAULT_OPENROUTER_MODEL
-        assert len(body["questions"]) <= 20 * 3 + 1
+        assert len(body["questions"]) <= 20 * 4 + 1
         assert "prompt_injection_detected" in body["questions"]
         answers: dict[str, Any] = {}
         for qid, spec in body["questions"].items():
@@ -1368,7 +1368,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
     assert "provider=google_ai_studio" in rows[0]["reason"]
     assert "outcome=rate_limited" in rows[0]["reason"]
     assert "status=429" in rows[0]["reason"]
-    assert "questions=4" in rows[0]["reason"]
+    assert "questions=5" in rows[0]["reason"]
     assert "papers=1" in rows[0]["reason"]
     assert "elapsed_ms=" in rows[0]["reason"]
 
@@ -3101,7 +3101,9 @@ def test_apply_decision_verdicts_explicit_floors_non_rescuable_bands_and_monoton
     assert title_strong.verdict.band == "strong"
     assert title_strong.check_needed is False
 
-    # 5. Monotonicity across non-low-fit grid: title_only never outranks an identically scored normal paper.
+    # 5. Monotonicity across non-low-fit grid: title_only never outranks an identically scored
+    #    normal paper EXCEPT inside the scoped title_only rescue zone
+    #    (not is_low_fit and is_borderline and f >= 0.65 and blended >= 0.60 -> partial).
     rank_map = {"off_topic": 0, "weak": 1, "partial": 2, "strong": 3}
     for f_val in (0.30, 0.44, 0.49, 0.50, 0.55, 0.70, 0.90):
         for s_val in (0.20, 0.44, 0.45, 0.50, 0.55, 0.70, 0.90):
@@ -3111,10 +3113,22 @@ def test_apply_decision_verdicts_explicit_floors_non_rescuable_bands_and_monoton
             for l_val in (0.20, 0.50, 0.75, 0.95):
                 n_out = _eval_band(f_val, s_val, l_val, title_only=False)
                 t_out = _eval_band(f_val, s_val, l_val, title_only=True)
-                assert rank_map[t_out.verdict.band] <= rank_map[n_out.verdict.band], (
-                    f"title_only upgraded band for (f={f_val}, s={s_val}, l={l_val}): "
-                    f"normal={n_out.verdict.band}, title_only={t_out.verdict.band}"
+                blended_val = 0.35 * l_val + 0.65 * sem_val
+                in_scoped_rescue = (
+                    (f_val >= 0.30 and s_val >= 0.20)
+                    and (f_val < 0.50 or s_val < 0.45)
+                    and f_val >= 0.65
+                    and blended_val >= 0.60
                 )
+                if in_scoped_rescue:
+                    assert t_out.verdict.band == "partial"
+                    assert t_out.check_needed is True
+                    assert n_out.verdict.band == "weak"
+                else:
+                    assert rank_map[t_out.verdict.band] <= rank_map[n_out.verdict.band], (
+                        f"title_only upgraded band for (f={f_val}, s={s_val}, l={l_val}): "
+                        f"normal={n_out.verdict.band}, title_only={t_out.verdict.band}"
+                    )
 
 
 def test_study_type_other_or_unclear_decoupled_from_relevance_and_old_label_gone() -> None:
@@ -3245,7 +3259,7 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
     )
     or_papers = json.loads(inp_or)["papers"]
     assert 1 <= len(or_papers) < 10
-    assert len(qs_or) == len(or_papers) * 3 + 1
+    assert len(qs_or) == len(or_papers) * 4 + 1
     assert qs_or[-1].question_id == "prompt_injection_detected"
     assert len(pmap_or) == len(or_papers)
     assert all(p["abstract"].strip() != "" and len(p["abstract"]) <= 200 for p in or_papers)
@@ -4405,3 +4419,191 @@ def test_safe_url_gave_up_propagates_529_retry_after_to_decision_runtime(
     assert outcomes == ["overloaded"]
     assert decision_client.last_decision_outcomes() == {"typesafe": "overloaded"}
     assert "typesafe" not in decision_client.session_excluded_providers()
+
+
+def test_title_only_scoped_rescue_leaves_abstract_present_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain import source_relevance
+
+    ctx = RelevanceContext(
+        question="urban congestion pricing and bus reliability",
+        skip_off_topic=False,
+    )
+    filler_abs = " ".join(f"background{i}" for i in range(40))
+
+    def _eval(f: float, s: float, lex_val: float, *, title_only: bool) -> Any:
+        cand = {
+            "title": "Urban Congestion Pricing and Bus Reliability",
+            "abstract": "" if title_only else filler_abs,
+            "doi": "10.1000/rescue-probe",
+        }
+        fake_verdict = RelevanceVerdict(
+            band="strong" if lex_val >= 0.55 else "partial",
+            matched_terms=("urban", "congestion", "pricing"),
+            matched_bigrams=("congestion pricing",),
+            title_only=title_only,
+            reason="probe",
+        )
+        monkeypatch.setattr(
+            source_relevance,
+            "_evaluate_candidate",
+            lambda _c, _ctx, _prof=None: (fake_verdict, lex_val, 0),
+        )
+        out = apply_decision_verdicts(
+            [cand],
+            {
+                0: DecisionVerdict(
+                    discipline_fit=f, supports_argument=s, study_type="empirical_study"
+                )
+            },
+            ctx,
+            skip_off_topic=False,
+        )
+        return out[0][1]
+
+    # Exact case where is_borderline=True (s=0.40 < 0.45), is_low_fit=False,
+    # f=0.80 >= 0.65, sem=0.55*0.80+0.45*0.40=0.62, blended=0.35*0.60+0.65*0.62=0.613 >= 0.60
+    t_rescued = _eval(0.80, 0.40, 0.60, title_only=True)
+    assert t_rescued.verdict.band == "partial"
+    assert t_rescued.check_needed is True
+    assert (
+        t_rescued.verdict.reason
+        == "Title-only record shows strong discipline fit; verify full text before citing."
+    )
+    assert t_rescued.demoted is True
+
+    # Abstract-present paper at the exact same (f, s, blended) MUST NOT rescue
+    a_unrescued = _eval(0.80, 0.40, 0.60, title_only=False)
+    assert a_unrescued.verdict.band == "weak"
+    assert a_unrescued.check_needed is False
+
+    # Title-only paper below f < 0.65 or blended < 0.60 stays weak
+    t_low_f = _eval(0.64, 0.44, 0.90, title_only=True)
+    assert t_low_f.verdict.band == "weak"
+    t_low_blend = _eval(0.65, 0.35, 0.50, title_only=True)
+    assert t_low_blend.verdict.band == "weak"
+
+
+def test_rerank_contrastive_criteria_counter_evidence_budget_and_invariance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from collections.abc import Mapping
+
+    from essay_writer.decisions import rerank as decision_rerank
+    from essay_writer.research import search as search_mod
+
+    ctx = RelevanceContext(
+        question="Does congestion pricing improve bus reliability and reduce emissions?",
+        sub_questions=("What empirical evidence examines equity impacts?",),
+    )
+    # Build 25 papers with realistic abstracts (max 1200 chars each)
+    candidates = [
+        {
+            "title": f"Study {i}: Congestion pricing and urban transit reliability",
+            "abstract": (
+                "This empirical evaluation examines congestion pricing impacts on bus reliability, "
+                "travel times, and particulate emissions across metropolitan corridors. "
+            )
+            * 6,
+            "year": 2020 + (i % 5),
+            "doi": f"10.1000/batch-{i}",
+            "primary_topic": "Urban Transport Economics",
+        }
+        for i in range(25)
+    ]
+    input_text, questions, prefix_map = decision_rerank._build_rerank_payload(  # noqa: SLF001
+        candidates,
+        list(range(25)),
+        ctx,
+        enforce_openrouter_token_cap=True,
+    )
+    assert len(prefix_map) == 25
+    # 4 questions per paper (fit, support, type, counter) + 1 sentinel = 101
+    assert len(questions) == 25 * 4 + 1
+    q_by_id = {q.question_id: q for q in questions}
+    assert isinstance(q_by_id["p01_fit"].criteria, Mapping)
+    assert set(q_by_id["p01_fit"].criteria) == {"true", "false"}
+    assert isinstance(q_by_id["p01_support"].criteria, Mapping)
+    assert set(q_by_id["p01_support"].criteria) == {"true", "false"}
+    assert "p01_counter" in q_by_id and q_by_id["p01_counter"].kind == "noul"
+    assert isinstance(q_by_id["p01_counter"].criteria, Mapping)
+    assert set(q_by_id["p01_counter"].criteria) == {"true", "false"}
+
+    # Full 25-paper batch with pXX_counter must stay well under OPENROUTER_MAX_ESTIMATED_TOKENS = 24_000
+    or_body = decision_client.build_request_body(
+        decision_client.MAX_MODEL_PLACEHOLDER,
+        input_text,
+        questions,
+        input_field="state",
+        provider="openrouter",
+    )
+    assert or_body is not None
+    est_tokens = decision_client.estimate_decision_tokens(or_body)
+    assert est_tokens < decision_client.OPENROUTER_MAX_ESTIMATED_TOKENS
+
+    # Strict invariance: counter_evidence=0.99 NEVER alters band, sort_score, or demoted
+    c_pair = [
+        {
+            "title": "Congestion pricing bus reliability study A",
+            "abstract": "Empirical study of urban congestion pricing and bus reliability in cities. "
+            * 5,
+            "doi": "10.1000/inv-a",
+        },
+        {
+            "title": "Congestion pricing bus reliability study B",
+            "abstract": "Empirical study of urban congestion pricing and bus reliability in cities. "
+            * 5,
+            "doi": "10.1000/inv-b",
+        },
+    ]
+    out_none = apply_decision_verdicts(
+        c_pair,
+        {
+            0: DecisionVerdict(0.75, 0.70, "empirical_study", counter_evidence=0.0),
+            1: DecisionVerdict(0.75, 0.70, "empirical_study", counter_evidence=0.0),
+        },
+        ctx,
+    )
+    out_high = apply_decision_verdicts(
+        c_pair,
+        {
+            0: DecisionVerdict(0.75, 0.70, "empirical_study", counter_evidence=0.99),
+            1: DecisionVerdict(0.75, 0.70, "empirical_study", counter_evidence=0.10),
+        },
+        ctx,
+    )
+    assert [c["doi"] for c, _ in out_high] == [c["doi"] for c, _ in out_none]
+    by_doi_high = {c["doi"]: dec for c, dec in out_high}
+    by_doi_none = {c["doi"]: dec for c, dec in out_none}
+    for doi in ("10.1000/inv-a", "10.1000/inv-b"):
+        assert by_doi_high[doi].verdict.band == by_doi_none[doi].verdict.band
+        assert by_doi_high[doi].demoted == by_doi_none[doi].demoted
+        assert by_doi_high[doi].check_needed == by_doi_none[doi].check_needed
+    assert by_doi_high["10.1000/inv-a"].offers_counter_evidence is True
+    assert by_doi_high["10.1000/inv-b"].offers_counter_evidence is False
+
+    # Advisory badge attached in search result metadata with zero floats
+    card: dict[str, Any] = {
+        "openalex": {
+            "hits": [
+                {
+                    "title": "Congestion pricing bus reliability study A",
+                    "abstract": "Empirical study of urban congestion pricing and bus reliability. "
+                    * 5,
+                    "doi": "10.1000/inv-a",
+                }
+            ]
+        }
+    }
+    monkeypatch.setattr(search_mod, "resolver_mode", lambda: "live")
+    monkeypatch.setattr(
+        search_mod,
+        "rerank_search_candidates",
+        lambda *_a, **_kw: [out_high[0]],
+    )
+    search_mod._apply_decision_rerank_to_card(card, ctx)  # noqa: SLF001
+    dec_meta = card["openalex"]["hits"][0]["decision"]
+    assert dec_meta["offers_counter_evidence"] is True
+    assert dec_meta["advisory_badge"] == "Offers counter-evidence / limitations"
+    _no_floats_anywhere(card)

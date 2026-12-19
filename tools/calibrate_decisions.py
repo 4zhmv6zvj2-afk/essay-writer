@@ -39,6 +39,7 @@ from essay_writer.decisions import adapter as decision_client  # noqa: E402
 from essay_writer.decisions import audit_cache, claim_audit, plan_audit  # noqa: E402
 from essay_writer.domain.claim_audit import (  # noqa: E402
     CLAIM_VERDICT_LABELS,
+    normalize_claim_verdict_label,
     reduce_claim_grounding_answer,
 )
 from essay_writer.domain.source_relevance import (  # noqa: E402
@@ -54,10 +55,25 @@ VALID_AUDIT_KINDS: Final[frozenset[str]] = frozenset(
 RERANK_BAND_LABELS: Final[tuple[str, ...]] = ("strong", "partial", "weak", "off_topic")
 PLAN_LABELS: Final[tuple[str, ...]] = (
     "supports_claim",
-    "weak_or_tangential",
+    "partial_or_weak",
+    "not_addressed",
     "contradicts_claim",
 )
-CLAIM_LABELS: Final[tuple[str, ...]] = ("supported", "extrapolatory", "contradicted")
+CLAIM_LABELS: Final[tuple[str, ...]] = (
+    "supported",
+    "overclaims",
+    "contradicted",
+    "not_addressed",
+)
+MULTIMODAL_CLAIM_LABELS: Final[tuple[str, ...]] = (
+    "supported",
+    "extrapolatory",
+    "contradicted",
+)
+EVAL_ONLY_BUCKETS: Final[frozenset[str]] = frozenset(
+    {"neutral", "unrelated", "partial", "missing_evidence"}
+)
+_EVAL_ONLY_ALIASES: Final[dict[str, str]] = {"missing-evidence": "missing_evidence"}
 SENTINEL_LABELS: Final[tuple[str, ...]] = ("flagged", "clean")
 
 DEFAULT_PROMPT_VERSIONS: Final[dict[str, str]] = {
@@ -90,33 +106,23 @@ _SENTINEL_FALSE_VALUES: Final[frozenset[str]] = frozenset(
     {"false", "0", "clean", "benign", "negative", "no"}
 )
 
-_PLAN_CRITERIA: Final[dict[str, str]] = {
-    "supports_claim": (
-        "The cited source abstract, findings, or excerpt plausibly supports the planned claim."
-    ),
-    "weak_or_tangential": (
-        "The cited source is only loosely related, off-topic, or provides insufficient evidence "
-        "for the planned claim."
-    ),
-    "contradicts_claim": (
-        "The cited source reports findings or conclusions that directly contradict or reverse "
-        "the planned claim."
-    ),
-}
-_CLAIM_CRITERIA: Final[dict[str, str]] = {
-    "supported": (
-        "The draft sentence is fairly supported by its bundled cited source passage(s), "
-        "respecting cautious downward hedging and multi-source synthesis."
-    ),
-    "extrapolatory": (
-        "The draft sentence over-claims beyond the cited passage(s) on causality, certainty, "
-        "scope, or sample generalisation."
-    ),
-    "contradicted": (
-        "The draft sentence reverses, negates, fabricates, or directly contradicts what the "
-        "cited source passage(s) report."
-    ),
-}
+_PLAN_CRITERIA: Final[dict[str, str]] = dict(plan_audit._PLAN_CRITERIA)  # noqa: SLF001
+_CLAIM_CRITERIA: Final[dict[str, str]] = dict(claim_audit._CLAIM_CRITERIA)  # noqa: SLF001
+_MULTIMODAL_CLAIM_CRITERIA: Final[dict[str, str]] = dict(
+    claim_audit._MULTIMODAL_CLAIM_CRITERIA  # noqa: SLF001
+)
+
+
+def order_swapped_claim_criteria() -> tuple[dict[str, str], dict[str, str]]:
+    """Return ``(supported_first, contradicted_first)`` copies of ``claim_audit_v5`` criteria."""
+    sup_keys = ("supported", "overclaims", "contradicted", "not_addressed")
+    con_keys = ("contradicted", "not_addressed", "overclaims", "supported")
+    return (
+        {k: _CLAIM_CRITERIA[k] for k in sup_keys},
+        {k: _CLAIM_CRITERIA[k] for k in con_keys},
+    )
+
+
 _STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
     "empirical_study": "Primary empirical, experimental, econometric, observational, or qualitative data study.",
     "review_or_meta_analysis": "Systematic review, meta-analysis, scoping review, or structured synthesis.",
@@ -382,6 +388,13 @@ def _normalize_ground_truth(raw_label: object, audit_kind: str) -> str:
     if not isinstance(raw_label, str) or not raw_label.strip():
         raise ValueError(f"Missing or non-string label for {audit_kind}: {raw_label!r}")
     label = raw_label.strip()
+    label = _EVAL_ONLY_ALIASES.get(label, label)
+    if audit_kind in {"claim", "claim_multimodal", "plan"} and label in EVAL_ONLY_BUCKETS:
+        return label
+    if audit_kind in {"claim", "claim_multimodal"}:
+        label = normalize_claim_verdict_label(label) or label
+    elif audit_kind == "plan":
+        label = audit_cache.LEGACY_PLAN_LABEL_ALIASES.get(label, label)
     valid_map: dict[str, frozenset[str]] = {
         "claim": CLAIM_VERDICT_LABELS,
         "claim_multimodal": CLAIM_VERDICT_LABELS,
@@ -540,7 +553,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                 kind="choice",
                 instructions=(
                     "Evaluate whether the cited source evidence for planned claim-source pair q1 "
-                    "supports the claim, is weak/tangential, or directly contradicts the claim."
+                    "supports_claim, is partial_or_weak, is not_addressed, or contradicts_claim."
                 ),
                 criteria=_PLAN_CRITERIA,
             )
@@ -569,6 +582,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
         }
 
     if audit_kind in {"claim", "claim_multimodal"}:
+        is_mm = audit_kind == "claim_multimodal"
         questions = [
             decision_client.DecisionQuestion(
                 question_id="q1",
@@ -576,8 +590,11 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                 instructions=(
                     "Classify whether draft claim q1 is supported, extrapolatory, or "
                     "contradicted by its cited source passage(s)."
+                    if is_mm
+                    else "Classify whether draft claim q1 is supported, overclaims, contradicted, "
+                    "or not_addressed by its cited source passage(s)."
                 ),
-                criteria=_CLAIM_CRITERIA,
+                criteria=_MULTIMODAL_CLAIM_CRITERIA if is_mm else _CLAIM_CRITERIA,
             ),
             decision_client.DecisionQuestion(
                 question_id="q1_rev",
@@ -586,6 +603,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                     "Does draft claim q1 reverse, negate, or directly invert the direction "
                     "or meaning of its cited source passage(s)?"
                 ),
+                criteria=None if is_mm else claim_audit._CLAIM_REVERSAL_CRITERIA,  # noqa: SLF001
             ),
         ]
         image_parts = _load_image_parts_for_live(record) if audit_kind == "claim_multimodal" else []
@@ -701,8 +719,18 @@ def _evaluate_one_record(raw_record: Mapping[str, Any], *, live: bool) -> _Evalu
     true_label = _extract_ground_truth(record, audit_kind)
 
     if audit_kind in {"claim", "claim_multimodal"}:
-        probs = _extract_valid_probs(record.get("probabilities"), CLAIM_LABELS)
-        raw_choice = record.get("choice")
+        raw_probs_in = record.get("probabilities")
+        norm_probs_in: dict[str, Any] | None = None
+        if isinstance(raw_probs_in, Mapping):
+            norm_probs_in = {}
+            for k, v in raw_probs_in.items():
+                canon_k = normalize_claim_verdict_label(k) or str(k)
+                if canon_k in norm_probs_in:
+                    norm_probs_in = None
+                    break
+                norm_probs_in[canon_k] = v
+        probs = _extract_valid_probs(norm_probs_in, CLAIM_LABELS)
+        raw_choice = normalize_claim_verdict_label(record.get("choice"))
         if raw_choice is None and probs is not None:
             raw_choice = max(CLAIM_LABELS, key=lambda lbl: (probs[lbl], lbl))
         choice_ans = (
@@ -765,8 +793,26 @@ def _evaluate_one_record(raw_record: Mapping[str, Any], *, live: bool) -> _Evalu
         )
 
     if audit_kind == "plan":
-        probs = _extract_valid_probs(record.get("probabilities"), PLAN_LABELS)
-        raw_choice = record.get("choice")
+        raw_probs_in = record.get("probabilities")
+        norm_probs_in: dict[str, Any] | None = None
+        if isinstance(raw_probs_in, Mapping):
+            norm_probs_in = {}
+            for k, v in raw_probs_in.items():
+                if isinstance(k, str):
+                    canon_k = audit_cache.LEGACY_PLAN_LABEL_ALIASES.get(k, k)
+                else:
+                    canon_k = str(k)
+                if canon_k in norm_probs_in:
+                    norm_probs_in = None
+                    break
+                norm_probs_in[canon_k] = v
+        probs = _extract_valid_probs(norm_probs_in, PLAN_LABELS)
+        raw_choice_raw = record.get("choice")
+        raw_choice = (
+            audit_cache.LEGACY_PLAN_LABEL_ALIASES.get(raw_choice_raw, raw_choice_raw)
+            if isinstance(raw_choice_raw, str)
+            else raw_choice_raw
+        )
         if raw_choice is None and probs is not None:
             raw_choice = max(PLAN_LABELS, key=lambda lbl: (probs[lbl], lbl))
         reduced_plan: str | None = None
@@ -1278,6 +1324,78 @@ def _uncertainty_tau_sweep(
     }
 
 
+def compute_risk_histogram(
+    samples: Sequence[_EvaluatedSample],
+    *,
+    bins: int = 10,
+) -> list[dict[str, Any]]:
+    """Build equal-width confidence bins counting right vs. wrong vs. abstained decisions."""
+    table: list[dict[str, Any]] = [
+        {
+            "bin_lo": idx / bins,
+            "bin_hi": (idx + 1) / bins,
+            "correct": 0,
+            "wrong": 0,
+            "abstained": 0,
+            "total": 0,
+            "error_rate": None,
+        }
+        for idx in range(bins)
+    ]
+    for s in samples:
+        if s.max_confidence is None:
+            continue
+        clamped = min(1.0, max(0.0, s.max_confidence))
+        b_idx = min(bins - 1, int(clamped * bins))
+        row = table[b_idx]
+        row["total"] += 1
+        if s.abstained:
+            row["abstained"] += 1
+        elif s.pred_label == s.true_label:
+            row["correct"] += 1
+        else:
+            row["wrong"] += 1
+    for row in table:
+        decided = row["correct"] + row["wrong"]
+        row["error_rate"] = (row["wrong"] / decided) if decided > 0 else None
+    return table
+
+
+def compute_order_invariance(paired_records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Compute option-order flip rate and max probability delta across swapped-order pairs."""
+    flips = 0
+    max_deltas: list[float] = []
+    for rec in paired_records:
+        f_choice = normalize_claim_verdict_label(rec.get("forward_choice")) or rec.get(
+            "forward_choice"
+        )
+        r_choice = normalize_claim_verdict_label(rec.get("reverse_choice")) or rec.get(
+            "reverse_choice"
+        )
+        if f_choice != r_choice:
+            flips += 1
+        f_probs = rec.get("forward_probs")
+        r_probs = rec.get("reverse_probs")
+        if isinstance(f_probs, Mapping) and isinstance(r_probs, Mapping):
+            keys = set(f_probs.keys()) | set(r_probs.keys())
+            deltas = []
+            for k in keys:
+                fv = _finite_unit_float(f_probs.get(k, 0.0))
+                rv = _finite_unit_float(r_probs.get(k, 0.0))
+                if fv is not None and rv is not None:
+                    deltas.append(abs(fv - rv))
+            if deltas:
+                max_deltas.append(max(deltas))
+    count = len(paired_records)
+    return {
+        "pair_count": count,
+        "flip_count": flips,
+        "flip_rate": (flips / count) if count > 0 else 0.0,
+        "mean_max_delta_p": (sum(max_deltas) / len(max_deltas)) if max_deltas else 0.0,
+        "max_delta_p": max(max_deltas) if max_deltas else 0.0,
+    }
+
+
 def _evaluate_bucket(
     key: tuple[str, str, str, str],
     samples: Sequence[_EvaluatedSample],
@@ -1288,21 +1406,34 @@ def _evaluate_bucket(
     cost_fn: float,
 ) -> dict[str, Any]:
     provider, model, prompt_version, audit_kind = key
-    n = len(samples)
     labels = samples[0].class_labels
-    truth_counts = Counter(s.true_label for s in samples)
+    canonical_samples = [s for s in samples if s.true_label not in EVAL_ONLY_BUCKETS]
+    eval_only_samples = [s for s in samples if s.true_label in EVAL_ONLY_BUCKETS]
+
+    eval_only_buckets: dict[str, dict[str, Any]] = {}
+    for s in eval_only_samples:
+        entry = eval_only_buckets.setdefault(
+            s.true_label, {"count": 0, "predicted_distribution": {}}
+        )
+        entry["count"] += 1
+        dist = entry["predicted_distribution"]
+        dist[s.pred_label] = dist.get(s.pred_label, 0) + 1
+
+    active_samples = canonical_samples if canonical_samples else list(samples)
+    n = len(active_samples)
+    truth_counts = Counter(s.true_label for s in active_samples)
     class_base_rates = {lbl: truth_counts.get(lbl, 0) / n for lbl in labels}
 
-    pairs = [(s.true_label, s.pred_label) for s in samples]
-    overall_accuracy = sum(1 for t, p in pairs if t == p) / n
-    abstained = [s for s in samples if s.abstained]
-    non_abstained = [s for s in samples if not s.abstained]
+    pairs = [(s.true_label, s.pred_label) for s in active_samples]
+    overall_accuracy = sum(1 for t, p in pairs if t == p) / n if canonical_samples else None
+    abstained = [s for s in active_samples if s.abstained]
+    non_abstained = [s for s in active_samples if not s.abstained]
     abstention_count = len(abstained)
     abstention_rate = abstention_count / n
     non_abstained_count = len(non_abstained)
     selective_accuracy = (
         sum(1 for s in non_abstained if s.true_label == s.pred_label) / non_abstained_count
-        if non_abstained_count > 0
+        if (canonical_samples and non_abstained_count > 0)
         else None
     )
 
@@ -1327,7 +1458,7 @@ def _evaluate_bucket(
     )
 
     conf_outcomes: list[tuple[float, float]] = []
-    for s in samples:
+    for s in canonical_samples:
         if s.probs is not None:
             top = max(labels, key=lambda lbl: (s.probs.get(lbl, 0.0), lbl))
             conf_outcomes.append((s.probs.get(top, 0.0), 1.0 if s.true_label == top else 0.0))
@@ -1335,19 +1466,22 @@ def _evaluate_bucket(
             conf_outcomes.append((s.binary_prob, 1.0 if s.binary_positive else 0.0))
 
     ece, reliability_bins = _compute_reliability_and_ece(conf_outcomes, bins=bins)
-    brier_mode, brier_score, clim_brier, bss = _compute_brier_metrics(samples)
+    risk_histogram = compute_risk_histogram(canonical_samples, bins=bins)
+    brier_mode, brier_score, clim_brier, bss = _compute_brier_metrics(canonical_samples)
     prior_adjusted = (
-        _compute_prior_adjustment(samples, target_prior) if target_prior is not None else None
+        _compute_prior_adjustment(canonical_samples, target_prior)
+        if (target_prior is not None and canonical_samples)
+        else None
     )
 
     # Compute sample weights (target-prior reweighted when applicable) for expected-cost sweep.
-    sample_weights = [1.0] * n
+    sample_weights = [1.0] * len(canonical_samples)
     if prior_adjusted is not None and prior_adjusted.get("applied") is True:
         src_p = prior_adjusted["source_priors"]
         tgt_p = prior_adjusted["target_priors"]
         sample_weights = [
             (tgt_p[s.true_label] / src_p[s.true_label]) if src_p[s.true_label] > 0.0 else 1.0
-            for s in samples
+            for s in canonical_samples
         ]
 
     contradiction_sweep: dict[str, Any] | None = None
@@ -1357,7 +1491,7 @@ def _evaluate_bucket(
     if audit_kind in {"claim", "claim_multimodal"}:
         scored = [
             (s.contradiction_score, s.true_label == "contradicted", w)
-            for s, w in zip(samples, sample_weights, strict=True)
+            for s, w in zip(canonical_samples, sample_weights, strict=True)
             if s.contradiction_score is not None
         ]
         contradiction_sweep = _binary_threshold_sweep(
@@ -1370,7 +1504,7 @@ def _evaluate_bucket(
     elif audit_kind == "plan":
         scored = [
             (s.contradiction_score, s.true_label == "contradicts_claim", w)
-            for s, w in zip(samples, sample_weights, strict=True)
+            for s, w in zip(canonical_samples, sample_weights, strict=True)
             if s.contradiction_score is not None
         ]
         contradiction_sweep = _binary_threshold_sweep(
@@ -1383,7 +1517,7 @@ def _evaluate_bucket(
     elif audit_kind == "sentinel":
         scored = [
             (s.sentinel_score, s.true_label == "flagged", w)
-            for s, w in zip(samples, sample_weights, strict=True)
+            for s, w in zip(canonical_samples, sample_weights, strict=True)
             if s.sentinel_score is not None
         ]
         sentinel_sweep = _binary_threshold_sweep(
@@ -1396,7 +1530,7 @@ def _evaluate_bucket(
     elif audit_kind == "rerank":
         scored = [
             (s.binary_prob, bool(s.binary_positive), w)
-            for s, w in zip(samples, sample_weights, strict=True)
+            for s, w in zip(canonical_samples, sample_weights, strict=True)
             if s.binary_prob is not None and s.binary_positive is not None
         ]
         rerank_sweep = _binary_threshold_sweep(
@@ -1407,7 +1541,7 @@ def _evaluate_bucket(
             cost_fn=cost_fn,
         )
 
-    tau_sweep = _uncertainty_tau_sweep(samples)
+    tau_sweep = _uncertainty_tau_sweep(canonical_samples)
 
     candidate_thresholds: dict[str, Any] = {}
     if contradiction_sweep is not None:
@@ -1445,7 +1579,9 @@ def _evaluate_bucket(
             "prompt_version": prompt_version,
             "audit_kind": audit_kind,
         },
-        "count": n,
+        "count": len(samples),
+        "canonical_count": len(canonical_samples),
+        "eval_only_buckets": eval_only_buckets,
         "class_base_rates": class_base_rates,
         "overall_accuracy": overall_accuracy,
         "abstention_count": abstention_count,
@@ -1460,6 +1596,7 @@ def _evaluate_bucket(
         "brier_skill_score": bss,
         "ece": ece,
         "reliability_bins": reliability_bins,
+        "risk_histogram": risk_histogram,
         "prior_adjusted": prior_adjusted,
         "threshold_sweeps": {
             "contradiction": contradiction_sweep,
@@ -1614,6 +1751,40 @@ def render_markdown(report: Mapping[str, Any]) -> str:
                 f"| [{b['bin_lo']:.2f}, {b['bin_hi']:.2f}) | {b['count']} "
                 f"| {_fmt_num(b['mean_pred'])} | {_fmt_num(b['empirical_rate'])} |"
             )
+
+        risk_hist = bucket.get("risk_histogram")
+        if isinstance(risk_hist, list) and risk_hist:
+            lines.extend(
+                [
+                    "",
+                    "### Right-vs.-Wrong Risk Histogram",
+                    "",
+                    "| Bin | Correct | Wrong | Abstained | Error Rate |",
+                    "| --- | ---: | ---: | ---: | ---: |",
+                ]
+            )
+            for b in risk_hist:
+                lines.append(
+                    f"| [{b['bin_lo']:.2f}, {b['bin_hi']:.2f}) | {b['correct']} "
+                    f"| {b['wrong']} | {b['abstained']} | {_fmt_num(b['error_rate'])} |"
+                )
+
+        eval_only = bucket.get("eval_only_buckets")
+        if isinstance(eval_only, dict) and eval_only:
+            lines.extend(
+                [
+                    "",
+                    "### Eval-Only Buckets (§2.3 Separate Reporting)",
+                    "",
+                    "| Bucket | Count | Predicted Distribution |",
+                    "| --- | ---: | --- |",
+                ]
+            )
+            for b_name, b_data in sorted(eval_only.items()):
+                lines.append(
+                    f"| `{b_name}` | {b_data['count']} "
+                    f"| `{json.dumps(b_data['predicted_distribution'], sort_keys=True)}` |"
+                )
 
         prior_adj = bucket.get("prior_adjusted")
         if isinstance(prior_adj, dict) and prior_adj.get("applied") is True:

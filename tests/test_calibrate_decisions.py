@@ -689,3 +689,181 @@ def test_refuses_symlinks_workspace_writes_invalid_inputs_and_offline_live_mode(
     assert mod.main(["--input", str(live_in), "--live"]) == 1
     err = capsys.readouterr().err
     assert "error:" in err
+
+
+def test_pr_c_eval_only_buckets_order_invariance_and_risk_histogram() -> None:
+    mod = _load_calibrate_module()
+
+    # §2.3 eval-only buckets are accepted WITHOUT mapping to overclaims/extrapolatory
+    records = [
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+            "audit_kind": "claim",
+            "choice": "supported",
+            "probabilities": {
+                "supported": 0.85,
+                "overclaims": 0.05,
+                "contradicted": 0.05,
+                "not_addressed": 0.05,
+            },
+            "reversal_probability": 0.05,
+            "label": "supported",
+        },
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+            "audit_kind": "claim",
+            "choice": "overclaims",
+            "probabilities": {
+                "supported": 0.70,
+                "overclaims": 0.20,
+                "contradicted": 0.05,
+                "not_addressed": 0.05,
+            },
+            "reversal_probability": 0.05,
+            "label": "contradicted",
+        },
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+            "audit_kind": "claim",
+            "choice": "not_addressed",
+            "probabilities": {
+                "supported": 0.05,
+                "overclaims": 0.05,
+                "contradicted": 0.05,
+                "not_addressed": 0.85,
+            },
+            "reversal_probability": 0.05,
+            "label": "unrelated",
+        },
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+            "audit_kind": "claim",
+            "choice": "overclaims",
+            "probabilities": {
+                "supported": 0.20,
+                "overclaims": 0.65,
+                "contradicted": 0.05,
+                "not_addressed": 0.10,
+            },
+            "reversal_probability": 0.05,
+            "label": "partial",
+        },
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+            "audit_kind": "claim",
+            "choice": "not_addressed",
+            "probabilities": {
+                "supported": 0.05,
+                "overclaims": 0.05,
+                "contradicted": 0.05,
+                "not_addressed": 0.85,
+            },
+            "reversal_probability": 0.05,
+            "label": "neutral",
+        },
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": CLAIM_AUDIT_PROMPT_VERSION,
+            "audit_kind": "claim",
+            "choice": "not_addressed",
+            "probabilities": {
+                "supported": 0.05,
+                "overclaims": 0.10,
+                "contradicted": 0.05,
+                "not_addressed": 0.80,
+            },
+            "reversal_probability": 0.05,
+            "label": "missing_evidence",
+        },
+    ]
+    report = mod.evaluate_records(records, bins=5)
+    bucket = report["buckets"][0]
+    assert set(bucket["eval_only_buckets"].keys()) == {
+        "unrelated",
+        "partial",
+        "neutral",
+        "missing_evidence",
+    }
+    assert bucket["eval_only_buckets"]["unrelated"]["predicted_distribution"] == {
+        "not_addressed": 1
+    }
+    assert bucket["eval_only_buckets"]["partial"]["predicted_distribution"] == {"overclaims": 1}
+    assert bucket["canonical_count"] == 2
+    assert bucket["overall_accuracy"] == pytest.approx(0.5)
+
+    # Risk histogram (right vs wrong across confidence bins)
+    risk_hist = bucket["risk_histogram"]
+    assert len(risk_hist) == 5
+    assert sum(b["correct"] for b in risk_hist) == 1
+    assert sum(b["wrong"] for b in risk_hist) == 1
+
+    # Option-order invariance check (supported first vs contradicted first)
+    sup_first, con_first = mod.order_swapped_claim_criteria()
+    assert list(sup_first.keys())[0] == "supported"
+    assert list(con_first.keys())[0] == "contradicted"
+    assert (
+        set(sup_first.keys())
+        == set(con_first.keys())
+        == {
+            "supported",
+            "overclaims",
+            "contradicted",
+            "not_addressed",
+        }
+    )
+    inv = mod.compute_order_invariance(
+        [
+            {
+                "id": "p1",
+                "forward_choice": "supported",
+                "reverse_choice": "supported",
+                "forward_probs": {
+                    "supported": 0.80,
+                    "overclaims": 0.10,
+                    "contradicted": 0.05,
+                    "not_addressed": 0.05,
+                },
+                "reverse_probs": {
+                    "supported": 0.75,
+                    "overclaims": 0.15,
+                    "contradicted": 0.05,
+                    "not_addressed": 0.05,
+                },
+            },
+            {
+                "id": "p2",
+                "forward_choice": "overclaims",
+                "reverse_choice": "supported",
+                "forward_probs": {
+                    "supported": 0.45,
+                    "overclaims": 0.50,
+                    "contradicted": 0.03,
+                    "not_addressed": 0.02,
+                },
+                "reverse_probs": {
+                    "supported": 0.55,
+                    "overclaims": 0.40,
+                    "contradicted": 0.03,
+                    "not_addressed": 0.02,
+                },
+            },
+        ]
+    )
+    assert inv["pair_count"] == 2
+    assert inv["flip_count"] == 1
+    assert inv["flip_rate"] == pytest.approx(0.5)
+    assert inv["mean_max_delta_p"] == pytest.approx(0.075)
+    md = mod.render_markdown(report)
+    assert "Risk Histogram" in md
+    assert "Eval-Only Buckets" in md

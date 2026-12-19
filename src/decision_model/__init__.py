@@ -16,6 +16,8 @@ from decision_model.runtime import (
 )
 from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
 from decision_model.sentinel import (
+    DEFAULT_SENTINEL_CRITERIA,
+    DEFAULT_SENTINEL_PROMPT_VERSION,
     DEFAULT_SENTINEL_THRESHOLD,
     SENTINEL_INSTRUCTIONS,
     SENTINEL_QUESTION_ID,
@@ -76,6 +78,8 @@ __all__ = [
     "DEFAULT_GOOGLE_MODEL",
     "DEFAULT_OPENROUTER_MODEL",
     "DEFAULT_PROVIDER_MODELS",
+    "DEFAULT_SENTINEL_CRITERIA",
+    "DEFAULT_SENTINEL_PROMPT_VERSION",
     "DEFAULT_SENTINEL_THRESHOLD",
     "DEFAULT_TYPESAFE_MODEL",
     "DecisionAnswer",

@@ -402,7 +402,7 @@ def test_domain_claim_audit_pure_helpers_priority_flags_and_plan_warnings() -> N
         {"sentence_id": "s6", "citations": [{"support_signal": "grounded"}]},
     ]
     sem_flags = {
-        "s2": "extrapolatory",
+        "s2": "overclaims",
         "s4": "contradicted",
         "s6": "supported",
         "ghost_id": "contradicted",
@@ -414,7 +414,7 @@ def test_domain_claim_audit_pure_helpers_priority_flags_and_plan_warnings() -> N
     attached = attach_semantic_audit_flags(audit_items, sem_flags)
     assert [it["semantic_audit_flag"] for it in attached] == [
         None,
-        "extrapolatory",
+        "overclaims",
         None,
         "contradicted",
         None,
@@ -466,7 +466,7 @@ def test_domain_claim_audit_pure_helpers_priority_flags_and_plan_warnings() -> N
         graph,
         {
             "C1::S1": "contradicts_claim",
-            "C2::S1": "weak_or_tangential",
+            "C2::S1": "partial_or_weak",
             "C3::S1": "supports_claim",
             "C99::S1": "contradicts_claim",
         },
@@ -636,7 +636,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
                         "probabilities": {
                             "contradicts_claim": 0.91,
                             "supports_claim": 0.05,
-                            "weak_or_tangential": 0.04,
+                            "partial_or_weak": 0.04,
                         },
                     },
                     "p02": {
@@ -644,7 +644,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
                         "confidence": 0.88,
                         "probabilities": {
                             "supports_claim": 0.88,
-                            "weak_or_tangential": 0.10,
+                            "partial_or_weak": 0.10,
                             "contradicts_claim": 0.02,
                         },
                     },
@@ -1170,8 +1170,8 @@ def test_stop1_semantic_plan_warnings_separate_key_and_plan_sha_untouched(
                         "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
                     },
                     "p02": {
-                        "choice": "weak_or_tangential",
-                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                        "choice": "partial_or_weak",
+                        "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
                 }
             }
@@ -1336,9 +1336,9 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
             {
                 "answers": {
                     "c01": {
-                        "choice": "extrapolatory",
+                        "choice": "overclaims",
                         "probabilities": {
-                            "extrapolatory": 0.80,
+                            "overclaims": 0.80,
                             "supported": 0.15,
                             "contradicted": 0.05,
                         },
@@ -1348,7 +1348,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
                         "choice": "supported",
                         "probabilities": {
                             "supported": 0.85,
-                            "extrapolatory": 0.10,
+                            "overclaims": 0.10,
                             "contradicted": 0.05,
                         },
                     },
@@ -1357,7 +1357,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
                         "choice": "supported",
                         "probabilities": {
                             "supported": 0.85,
-                            "extrapolatory": 0.10,
+                            "overclaims": 0.10,
                             "contradicted": 0.05,
                         },
                     },
@@ -1383,7 +1383,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
         item["sentence_id"]: item["semantic_audit_flag"] for item in rctx["claim_audit_items"]
     }
     assert flags_by_id[s1_id] is None
-    assert flags_by_id[s2_id] == "extrapolatory"
+    assert flags_by_id[s2_id] == "overclaims"
     assert flags_by_id[s3_id] is None
     assert flags_by_id[s4_id] == "contradicted"
     # Place 4 retired: rubric checklist stays clean without classifier coverage notes, priority_rubric_criteria empty
@@ -1755,8 +1755,8 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
                         "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
                     },
                     "p02": {
-                        "choice": "weak_or_tangential",
-                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                        "choice": "partial_or_weak",
+                        "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
                 }
             }
@@ -1772,7 +1772,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
         source_texts_by_id=texts,
         cache_dir=cache_dir,
     )
-    assert res1 == {"C1::S1": "contradicts_claim", "C2::S2": "weak_or_tangential"}
+    assert res1 == {"C1::S1": "contradicts_claim", "C2::S2": "partial_or_weak"}
     assert hosts_called == ["generativelanguage.googleapis.com", "openrouter.ai"]
     assert not (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
@@ -2484,7 +2484,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     sents_in_order = [u.sentence_id for p in low_sec.paragraphs for u in p]
     assert verdicts[sents_in_order[0]] == "contradicted"
     assert verdicts[sents_in_order[1]] == "contradicted"  # promoted via c02_rev=0.88
-    assert verdicts[sents_in_order[2]] == "extrapolatory"
+    assert verdicts[sents_in_order[2]] == "overclaims"
     assert verdicts[sents_in_order[3]] == "supported"
     assert sents_in_order[4] not in verdicts  # page 14 beyond 3-page cap
     assert sents_in_order[5] not in verdicts  # pure quote skipped
@@ -2793,7 +2793,7 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
                         "choice": "supported",
                         "probabilities": {
                             "supported": 0.88,
-                            "extrapolatory": 0.08,
+                            "overclaims": 0.08,
                             "contradicted": 0.04,
                         },
                     }
@@ -2858,7 +2858,7 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     assert flags_by_sid[sids[0]] is None  # Text Lane supported -> None
     assert flags_by_sid[sids[1]] == "contradicted"  # Visual Lane contradicted
     assert flags_by_sid[sids[2]] == "contradicted"  # Visual Lane contradicted
-    assert flags_by_sid[sids[3]] == "extrapolatory"  # Visual Lane extrapolatory
+    assert flags_by_sid[sids[3]] == "overclaims"  # Visual Lane extrapolatory
     # Both contradicted sentences appear at the head of priority_audit_sentence_ids
     prio = rctx["priority_audit_sentence_ids"]
     assert prio[:2] == [sids[1], sids[2]]
@@ -3014,7 +3014,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
             if host == "generativelanguage.googleapis.com":
                 p_ans = {
                     "choice": "supports_claim",
-                    "probabilities": {"supports_claim": 0.88, "weak_or_tangential": 0.12},
+                    "probabilities": {"supports_claim": 0.88, "partial_or_weak": 0.12},
                 }
             else:
                 p_ans = {
@@ -3023,14 +3023,18 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
                 }
             return _resp({"answers": {qid: p_ans for qid in q_ids}})
         if host == "generativelanguage.googleapis.com":
+            is_mm_req = isinstance(body.get("input"), list)
+            lbl_g = "extrapolatory" if is_mm_req else "overclaims"
             c_ans = {
                 "choice": "supported",
-                "probabilities": {"supported": 0.85, "extrapolatory": 0.10, "contradicted": 0.05},
+                "probabilities": {"supported": 0.85, lbl_g: 0.10, "contradicted": 0.05},
             }
         else:
+            is_mm_req = isinstance(body.get("input"), list)
+            lbl = "extrapolatory" if is_mm_req else "overclaims"
             c_ans = {
-                "choice": "extrapolatory",
-                "probabilities": {"extrapolatory": 0.85, "supported": 0.10, "contradicted": 0.05},
+                "choice": lbl,
+                "probabilities": {lbl: 0.85, "supported": 0.10, "contradicted": 0.05},
             }
         answers: dict[str, Any] = {}
         for qid in q_ids:
@@ -3070,7 +3074,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=cold_dir,
         exclude_providers=("google_ai_studio",),
     )
-    assert res_claim_fb == {claim_sid: "extrapolatory"}
+    assert res_claim_fb == {claim_sid: "overclaims"}
     assert hosts_called == ["openrouter.ai"]
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
@@ -3086,7 +3090,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=cold_dir,
         exclude_providers=("google_ai_studio",),
     )
-    assert res_mm_fb == {mm_sid: "extrapolatory"}
+    assert res_mm_fb == {mm_sid: "overclaims"}
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
@@ -3169,7 +3173,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     plan_entries[poisoned_key]["resolved_provider"] = "openrouter"
     plan_entries[poisoned_key]["verdicts"] = {
         "C1": "contradicts_claim",
-        "C2": "weak_or_tangential",
+        "C2": "partial_or_weak",
     }
     cache_path.write_text(json.dumps(disk_data), encoding="utf-8")
     audit_cache.reset_audit_cache_for_tests()
@@ -3387,7 +3391,7 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
         EvidenceSpanRef,
     )
 
-    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
+    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v4"
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-skip-moves"))
@@ -3632,7 +3636,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
                         "choice": "supports_claim",
                         "probabilities": {
                             "supports_claim": 0.88,
-                            "weak_or_tangential": 0.10,
+                            "partial_or_weak": 0.10,
                             "contradicts_claim": 0.02,
                         },
                     },
@@ -3641,7 +3645,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
                         "choice": "contradicts_claim",
                         "probabilities": {
                             "supports_claim": 0.15,
-                            "weak_or_tangential": 0.20,
+                            "partial_or_weak": 0.20,
                             "contradicts_claim": 0.65,
                         },
                     },
@@ -3650,16 +3654,16 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
                         "choice": "contradicts_claim",
                         "probabilities": {
                             "supports_claim": 0.15,
-                            "weak_or_tangential": 0.30,
+                            "partial_or_weak": 0.30,
                             "contradicts_claim": 0.55,
                         },
                     },
                     # p04 = (C3, S4): weak_or_tangential -> NEVER emit plan-evidence-semantic-weak!
                     "p04": {
-                        "choice": "weak_or_tangential",
+                        "choice": "partial_or_weak",
                         "probabilities": {
                             "supports_claim": 0.20,
-                            "weak_or_tangential": 0.70,
+                            "partial_or_weak": 0.70,
                             "contradicts_claim": 0.10,
                         },
                     },
@@ -3683,7 +3687,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
     assert verdicts["C1::S1"] == "supports_claim"
     assert verdicts["C1::S2"] == "contradicts_claim"
     assert verdicts["C2::S3"] != "contradicts_claim"
-    assert verdicts["C3::S4"] == "weak_or_tangential"
+    assert verdicts["C3::S4"] == "partial_or_weak"
 
     # Disk cache has zero floats and did NOT cache C2::S3 as contradicts_claim
     cache_path = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
@@ -4483,7 +4487,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     # Moderate p_rev=0.68 with ambiguous distribution -> "uncertain" (never promotes to extrapolatory)
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"supported": 0.40, "contradicted": 0.35, "extrapolatory": 0.25}),
+            _choice("supported", {"supported": 0.40, "contradicted": 0.35, "overclaims": 0.25}),
             _rev(0.68),
         )
         == "uncertain"
@@ -4491,9 +4495,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     # Near-tie / low-margin distribution -> "uncertain"
     assert (
         reduce_claim_grounding_answer(
-            _choice(
-                "contradicted", {"contradicted": 0.38, "extrapolatory": 0.36, "supported": 0.26}
-            ),
+            _choice("contradicted", {"contradicted": 0.38, "overclaims": 0.36, "supported": 0.26}),
             _rev(0.05),
         )
         == "uncertain"
@@ -4501,14 +4503,14 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     # Monotonicity fix: (p_con=0.55, p_sup=0.45) and (p_con=0.54, p_sup=0.46) -> "uncertain"
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"contradicted": 0.55, "supported": 0.45, "extrapolatory": 0.0}),
+            _choice("supported", {"contradicted": 0.55, "supported": 0.45, "overclaims": 0.0}),
             _rev(0.20),
         )
         == "uncertain"
     )
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"contradicted": 0.54, "supported": 0.46, "extrapolatory": 0.0}),
+            _choice("supported", {"contradicted": 0.54, "supported": 0.46, "overclaims": 0.0}),
             _rev(0.20),
         )
         == "uncertain"
@@ -4516,7 +4518,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     # Moderate p_rev=0.60 even with high p_sup -> "uncertain"
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"supported": 0.85, "contradicted": 0.05, "extrapolatory": 0.10}),
+            _choice("supported", {"supported": 0.85, "contradicted": 0.05, "overclaims": 0.10}),
             _rev(0.60),
         )
         == "uncertain"
@@ -4524,7 +4526,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     # Tie between supported and extrapolatory -> "uncertain"
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"supported": 0.48, "extrapolatory": 0.48, "contradicted": 0.04}),
+            _choice("supported", {"supported": 0.48, "overclaims": 0.48, "contradicted": 0.04}),
             _rev(0.05),
         )
         == "uncertain"
@@ -4547,14 +4549,14 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     # Explicit extrapolatory & explicit supported
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"extrapolatory": 0.65, "supported": 0.25, "contradicted": 0.10}),
+            _choice("supported", {"overclaims": 0.65, "supported": 0.25, "contradicted": 0.10}),
             _rev(0.10),
         )
-        == "extrapolatory"
+        == "overclaims"
     )
     assert (
         reduce_claim_grounding_answer(
-            _choice("supported", {"supported": 0.85, "contradicted": 0.05, "extrapolatory": 0.10}),
+            _choice("supported", {"supported": 0.85, "contradicted": 0.05, "overclaims": 0.10}),
             _rev(0.10),
         )
         == "supported"
@@ -4584,8 +4586,9 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     assert VALID_SEMANTIC_AUDIT_STATUSES == frozenset(
         {
             "supported",
-            "extrapolatory",
+            "overclaims",
             "contradicted",
+            "not_addressed",
             "uncertain",
             "skipped_cap",
             "skipped_provider_error",
@@ -4596,7 +4599,7 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     )
     all_statuses = {
         "s1": "supported",
-        "s2": "extrapolatory",
+        "s2": "overclaims",
         "s3": "contradicted",
         "s4": "uncertain",
         "s5": "skipped_cap",
@@ -4608,20 +4611,20 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
     raw_items = [{"sentence_id": sid, "citations": []} for sid in all_statuses]
     attached = attach_semantic_audit_flags(
         raw_items,
-        {"s1": "supported", "s2": "extrapolatory", "s3": "contradicted", "s4": "uncertain"},
+        {"s1": "supported", "s2": "overclaims", "s3": "contradicted", "s4": "uncertain"},
         semantic_statuses=all_statuses,
     )
     assert {it["sentence_id"]: it["semantic_audit_status"] for it in attached} == all_statuses
     assert [it["semantic_audit_flag"] for it in attached[:5]] == [
         None,
-        "extrapolatory",
+        "overclaims",
         "contradicted",
         None,
         None,
     ]
     assert merge_priority_audit_sentence_ids(
         attached,
-        {"s1": "supported", "s2": "extrapolatory", "s3": "contradicted", "s4": "uncertain"},
+        {"s1": "supported", "s2": "overclaims", "s3": "contradicted", "s4": "uncertain"},
     ) == ["s3", "s2"]
 
     cov_partial = build_semantic_audit_coverage(
@@ -4707,7 +4710,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
 
     # _merge_semantic_claim_flags MUST be deleted from reviewer.py
     assert not hasattr(reviewer, "_merge_semantic_claim_flags")
-    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
+    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v5"
     assert audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
     assert claim_audit.LOW_TEXT_PAGE_CHAR_THRESHOLD == 150
 
@@ -4860,14 +4863,14 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
                         "probabilities": {
                             "supported": 0.85,
                             "contradicted": 0.05,
-                            "extrapolatory": 0.10,
+                            "overclaims": 0.10,
                         },
                     },
                     "c01_rev": {"probability": 0.10},
                     "c02": {
-                        "choice": "extrapolatory",
+                        "choice": "overclaims",
                         "probabilities": {
-                            "extrapolatory": 0.72,
+                            "overclaims": 0.72,
                             "supported": 0.20,
                             "contradicted": 0.08,
                         },
@@ -4927,7 +4930,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
     assert statuses["sec-1.p1.s1"] == "supported" and flags["sec-1.p1.s1"] is None
     assert statuses["sec-1.p1.s2"] == "uncertain" and flags["sec-1.p1.s2"] is None
     assert statuses["sec-1.p1.s3"] == "contradicted" and flags["sec-1.p1.s3"] == "contradicted"
-    assert statuses["sec-1.p1.s4"] == "extrapolatory" and flags["sec-1.p1.s4"] == "extrapolatory"
+    assert statuses["sec-1.p1.s4"] == "overclaims" and flags["sec-1.p1.s4"] == "overclaims"
     assert statuses["sec-1.p1.s5"] == "skipped_unopted" and flags["sec-1.p1.s5"] is None
     assert rctx["semantic_audit_coverage"] == {"audited": 4, "eligible": 4}
     assert "skipped_by_reason" not in rctx["semantic_audit_coverage"]
@@ -5164,7 +5167,7 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
                     "choice": "supported",
                     "probabilities": {
                         "supported": 0.88,
-                        "extrapolatory": 0.08,
+                        "overclaims": 0.08,
                         "contradicted": 0.04,
                     },
                 }
@@ -5318,7 +5321,7 @@ def test_text_lane_e2e_swapped_slots_scrubbed_preceding_sentence_and_ranked_page
                             "choice": "supported",
                             "probabilities": {
                                 "supported": 0.88,
-                                "extrapolatory": 0.08,
+                                "overclaims": 0.08,
                                 "contradicted": 0.04,
                             },
                         },
@@ -6937,7 +6940,7 @@ def test_v0152_domain_slot_and_pure_audit_helpers() -> None:
         {"sentence_id": "s_num", "citations": [{"support_signal": "number_mismatch"}]},
         {"sentence_id": "s_con", "citations": [{"support_signal": "grounded"}]},
     ]
-    verdicts = {"s_ext": "extrapolatory", "s_con": "contradicted", "s_pw": "supported"}
+    verdicts = {"s_ext": "overclaims", "s_con": "contradicted", "s_pw": "supported"}
     advisory = {
         "s_sec": ("secondary_citation_risk",),
         "s_pw": ("close_paraphrase_verify",),
@@ -6945,7 +6948,7 @@ def test_v0152_domain_slot_and_pure_audit_helpers() -> None:
     attached = attach_semantic_audit_flags(
         audit_items,
         verdicts,
-        semantic_statuses={"s_ext": "extrapolatory", "s_con": "contradicted", "s_pw": "supported"},
+        semantic_statuses={"s_ext": "overclaims", "s_con": "contradicted", "s_pw": "supported"},
         semantic_advisory_flags=advisory,
     )
     assert [it["semantic_advisory_flags"] for it in attached] == [
@@ -6958,7 +6961,7 @@ def test_v0152_domain_slot_and_pure_audit_helpers() -> None:
         [],
     ]
     cov = build_semantic_audit_coverage(
-        {"s_ext": "extrapolatory", "s_con": "contradicted", "s_pw": "supported"},
+        {"s_ext": "overclaims", "s_con": "contradicted", "s_pw": "supported"},
         eligible_sentence_ids=[it["sentence_id"] for it in audit_items],
     )
     assert cov["audited"] == 3 and cov["eligible"] == 7
@@ -8030,12 +8033,14 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     from essay_writer.workspace.paths import work_dir
 
     # 1. Version bumps and label sets
-    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
-    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
+    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v4"
+    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v5"
     assert audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
-    assert CLAIM_CHOICE_LABELS == frozenset({"supported", "extrapolatory", "contradicted"})
+    assert CLAIM_CHOICE_LABELS == frozenset(
+        {"supported", "overclaims", "contradicted", "not_addressed"}
+    )
     assert CLAIM_VERDICT_LABELS == frozenset(
-        {"supported", "extrapolatory", "contradicted", "uncertain"}
+        {"supported", "overclaims", "contradicted", "not_addressed", "uncertain"}
     )
 
     # 2. _resolve_plan_verdict_label strict distribution check
@@ -8043,7 +8048,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
             DecisionAnswer(question_id="p01", kind="choice", choice="contradicts_claim")
         )
-        == "weak_or_tangential"
+        == "partial_or_weak"
     )
     assert (
         plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
@@ -8054,7 +8059,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                 probabilities={"contradicts_claim": 0.80, "extra": 0.20},
             )
         )
-        == "weak_or_tangential"
+        == "partial_or_weak"
     )
     assert (
         plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
@@ -8065,7 +8070,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                 probabilities={"contradicts_claim": 0.70, "supports_claim": 0.10},
             )
         )
-        == "weak_or_tangential"
+        == "partial_or_weak"
     )
     assert (
         plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
@@ -8108,11 +8113,11 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                 "answers": {
                     "p01": {
                         "choice": "supports_claim",
-                        "probabilities": {"supports_claim": 0.90, "weak_or_tangential": 0.10},
+                        "probabilities": {"supports_claim": 0.90, "partial_or_weak": 0.10},
                     },
                     "p02": {
-                        "choice": "weak_or_tangential",
-                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                        "choice": "partial_or_weak",
+                        "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
                     "prompt_injection_detected": {"refused": True, "status": "safety_blocked"},
                 }
@@ -8132,7 +8137,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         cache_dir=refused_cache,
         sentinel_out=sentinel_map_refused,
     )
-    assert verdicts_refused == {"C1::S1": "supports_claim", "C2::S2": "weak_or_tangential"}
+    assert verdicts_refused == {"C1::S1": "supports_claim", "C2::S2": "partial_or_weak"}
     assert "prompt_injection_detected" in refused_qids[0]
     assert sentinel_map_refused == {}
     assert (refused_cache / audit_cache.AUDIT_CACHE_FILENAME).is_file()
@@ -8148,11 +8153,11 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                 "answers": {
                     "p01": {
                         "choice": "supports_claim",
-                        "probabilities": {"supports_claim": 0.90, "weak_or_tangential": 0.10},
+                        "probabilities": {"supports_claim": 0.90, "partial_or_weak": 0.10},
                     },
                     "p02": {
-                        "choice": "weak_or_tangential",
-                        "probabilities": {"weak_or_tangential": 0.80, "supports_claim": 0.20},
+                        "choice": "partial_or_weak",
+                        "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
                     "prompt_injection_detected": {"probability": 0.10},
                 }
@@ -8172,7 +8177,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         cache_dir=clean_cache,
         sentinel_out=sentinel_map_clean,
     )
-    assert verdicts_clean == {"C1::S1": "supports_claim", "C2::S2": "weak_or_tangential"}
+    assert verdicts_clean == {"C1::S1": "supports_claim", "C2::S2": "partial_or_weak"}
     assert sentinel_map_clean == {decision_client.SENTINEL_QUESTION_ID: False}
     assert (clean_cache / audit_cache.AUDIT_CACHE_FILENAME).is_file()
 
@@ -8196,7 +8201,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                     },
                     "p02": {
                         "choice": "supports_claim",
-                        "probabilities": {"supports_claim": 0.90, "weak_or_tangential": 0.10},
+                        "probabilities": {"supports_claim": 0.90, "partial_or_weak": 0.10},
                     },
                     "prompt_injection_detected": {"probability": 0.92},
                 }
@@ -8306,7 +8311,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                     "choice": "supported",
                     "probabilities": {
                         "supported": 0.48,
-                        "extrapolatory": 0.48,
+                        "overclaims": 0.48,
                         "contradicted": 0.04,
                     },
                 }
@@ -9026,3 +9031,226 @@ def test_dual_lane_cache_typesafe_text_and_gemini_visual_lanes(
     assert res2.coverage == {"audited": 2, "eligible": 2}
     assert hosts_called == []
     assert render_calls == []
+
+
+def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
+    from essay_writer.decisions.adapter import DecisionAnswer
+    from essay_writer.domain.claim_audit import (
+        CLAIM_CHOICE_LABELS,
+        CLAIM_VERDICT_LABELS,
+        VALID_SEMANTIC_AUDIT_FLAGS,
+        VALID_SEMANTIC_AUDIT_STATUSES,
+        attach_semantic_audit_flags,
+        merge_priority_audit_sentence_ids,
+        reduce_claim_grounding_answer,
+    )
+
+    # 1. Exact version bumps (Visual Lane stays v4)
+    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v5"
+    assert audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
+    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v4"
+    assert audit_cache.SENTINEL_PROMPT_VERSION == "sentinel_v2"
+
+    # 2. Verbatim 4-label Text Lane criteria & untouched 3-label Visual Lane criteria
+    assert claim_audit._CLAIM_CRITERIA == {  # noqa: SLF001
+        "supported": (
+            "The source backs this claim, including cautious downward hedging and fair "
+            "multi-source synthesis."
+        ),
+        "overclaims": (
+            "On-topic, but the claim stretches the source too far (causal leap, stronger "
+            "certainty, or broader scope/generalisation)."
+        ),
+        "contradicted": (
+            "The source says the opposite, reports a different number or direction, or "
+            "directly contradicts the claim."
+        ),
+        "not_addressed": (
+            "The source does not actually cover this claim (wrong page, wrong paper, or "
+            "missing information)."
+        ),
+    }
+    assert set(claim_audit._MULTIMODAL_CLAIM_CRITERIA.keys()) == {  # noqa: SLF001
+        "supported",
+        "extrapolatory",
+        "contradicted",
+    }
+    assert CLAIM_CHOICE_LABELS == frozenset(
+        {"supported", "overclaims", "contradicted", "not_addressed"}
+    )
+    assert CLAIM_VERDICT_LABELS == frozenset(
+        {"supported", "overclaims", "contradicted", "not_addressed", "uncertain"}
+    )
+    assert VALID_SEMANTIC_AUDIT_FLAGS == frozenset({"contradicted", "not_addressed", "overclaims"})
+    assert "overclaims" in VALID_SEMANTIC_AUDIT_STATUSES
+    assert "not_addressed" in VALID_SEMANTIC_AUDIT_STATUSES
+    assert "extrapolatory" not in VALID_SEMANTIC_AUDIT_STATUSES
+
+    # 3. 4-label reducer rules + legacy "extrapolatory" -> "overclaims" compat
+    def _c(lbl: str, probs: dict[str, float] | None) -> DecisionAnswer:
+        return DecisionAnswer(question_id="c01", kind="choice", choice=lbl, probabilities=probs)
+
+    def _r(p: float) -> DecisionAnswer:
+        return DecisionAnswer(question_id="c01_rev", kind="noul", probability=p)
+
+    assert (
+        reduce_claim_grounding_answer(
+            _c(
+                "not_addressed",
+                {
+                    "supported": 0.10,
+                    "overclaims": 0.15,
+                    "contradicted": 0.10,
+                    "not_addressed": 0.65,
+                },
+            ),
+            _r(0.05),
+        )
+        == "not_addressed"
+    )
+    assert (
+        reduce_claim_grounding_answer(
+            _c(
+                "extrapolatory",
+                {"supported": 0.20, "extrapolatory": 0.70, "contradicted": 0.10},
+            ),
+            _r(0.05),
+        )
+        == "overclaims"
+    )
+    # Contradiction OR rule overrides not_addressed / overclaims
+    assert (
+        reduce_claim_grounding_answer(
+            _c(
+                "not_addressed",
+                {
+                    "supported": 0.05,
+                    "overclaims": 0.05,
+                    "contradicted": 0.56,
+                    "not_addressed": 0.34,
+                },
+            ),
+            _r(0.36),
+        )
+        == "contradicted"
+    )
+    # Tie between overclaims and not_addressed -> uncertain
+    assert (
+        reduce_claim_grounding_answer(
+            _c(
+                "overclaims",
+                {
+                    "supported": 0.04,
+                    "overclaims": 0.46,
+                    "not_addressed": 0.46,
+                    "contradicted": 0.04,
+                },
+            ),
+            _r(0.05),
+        )
+        == "uncertain"
+    )
+
+    # 4. Priority tiers: Tier 0 contradicted, Tier 1 not_addressed / number_mismatch / no_overlap,
+    #    Tier 2 overclaims (or legacy extrapolatory) / secondary_citation_risk,
+    #    Tier 3 close_paraphrase_verify / excerpt_unlocated, then weak_overlap
+    items = [
+        {"sentence_id": "s_weak", "citations": [{"support_signal": "weak_overlap"}]},
+        {
+            "sentence_id": "s_pw",
+            "citations": [],
+            "semantic_advisory_flags": ["close_paraphrase_verify"],
+        },
+        {"sentence_id": "s_ovr_leg", "citations": []},
+        {"sentence_id": "s_na", "citations": []},
+        {"sentence_id": "s_num", "citations": [{"support_signal": "number_mismatch"}]},
+        {"sentence_id": "s_con", "citations": []},
+    ]
+    flags_in = {
+        "s_ovr_leg": "extrapolatory",
+        "s_na": "not_addressed",
+        "s_con": "contradicted",
+    }
+    attached = attach_semantic_audit_flags(items, flags_in, semantic_statuses=flags_in)
+    by_sid = {it["sentence_id"]: it for it in attached}
+    assert by_sid["s_ovr_leg"]["semantic_audit_flag"] == "overclaims"
+    assert by_sid["s_ovr_leg"]["semantic_audit_status"] == "overclaims"
+    assert by_sid["s_na"]["semantic_audit_flag"] == "not_addressed"
+    assert merge_priority_audit_sentence_ids(items, flags_in) == [
+        "s_con",
+        "s_na",
+        "s_num",
+        "s_ovr_leg",
+        "s_pw",
+        "s_weak",
+    ]
+
+    # 5. Stop 1 plan_audit_v4 4-label split + downgrade to partial_or_weak
+    assert audit_cache.PLAN_VERDICT_LABELS == frozenset(
+        {"supports_claim", "partial_or_weak", "not_addressed", "contradicts_claim"}
+    )
+    assert plan_audit._PLAN_CRITERIA == {  # noqa: SLF001
+        "supports_claim": (
+            "The cited source abstract, findings, or excerpt clearly supports the planned claim."
+        ),
+        "partial_or_weak": (
+            "The cited source is on-topic and touches related ideas, but only partially supports "
+            "the planned claim or leaves key parts unproven."
+        ),
+        "not_addressed": (
+            "The cited source does not address the planned claim (off-topic, wrong aspect, or "
+            "missing the claimed finding)."
+        ),
+        "contradicts_claim": (
+            "The cited source reports findings or conclusions that directly contradict or reverse "
+            "the planned claim."
+        ),
+    }
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="contradicts_claim",
+                probabilities={
+                    "supports_claim": 0.25,
+                    "partial_or_weak": 0.20,
+                    "not_addressed": 0.15,
+                    "contradicts_claim": 0.40,
+                },
+            )
+        )
+        == "partial_or_weak"
+    )
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="not_addressed",
+                probabilities={
+                    "supports_claim": 0.05,
+                    "partial_or_weak": 0.10,
+                    "not_addressed": 0.80,
+                    "contradicts_claim": 0.05,
+                },
+            )
+        )
+        == "not_addressed"
+    )
+    # Legacy weak_or_tangential normalizes safely instead of crashing
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="weak_or_tangential",
+                probabilities={
+                    "supports_claim": 0.10,
+                    "weak_or_tangential": 0.80,
+                    "contradicts_claim": 0.10,
+                },
+            )
+        )
+        == "partial_or_weak"
+    )
