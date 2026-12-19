@@ -135,7 +135,6 @@ Missing pages, DOIs, volumes, access dates, and journal titles stay blank when t
 
 ## What is not a source
 
-- `docs/samples-study.md` records synthetic teaching patterns for rubrics and feedback. Habits in that note, including reference-list lines, are not gathered sources and are not this style.
 - Background framing notes or brief-clarification answers in chat frame the question; they are not evidence.
 - Student names and student numbers are not written.
 

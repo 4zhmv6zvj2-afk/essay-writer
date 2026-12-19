@@ -23,7 +23,7 @@ from essay_writer.citations.textutil import WORD, count_words, norm_space, sente
 from essay_writer.citations.writer_markers import has_markers, mask_markers
 from essay_writer.workspace.paths import module_code
 
-# Word-count bands and citation counting from synthetic module briefs (`docs/samples-study.md`).
+# Word-count bands and citation counting from synthetic module briefs.
 # Document and record rules win when stated; pack `word_rules` fill in only what the documents leave silent.
 # Genre and default section shape from module briefs (`docs/academic-writing-helpers.md`).
 BRIEF_GENRE: dict[str, dict[str, Any]] = {

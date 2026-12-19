@@ -197,7 +197,6 @@ def test_one_host_words_describe_grok_build_only() -> None:
         "src/essay_writer/prompts/vnext/instructions.md",
         "src/essay_writer/prompts/vnext/antigravity_skill.md",
         "SECURITY.md",
-        ".cursor/skills/verify-essay-writer/SKILL.md",
     )
     for rel in targets:
         text = _read(rel)
@@ -284,15 +283,7 @@ def test_one_host_words_describe_grok_build_only() -> None:
     assert mid_status == _read("src/essay_writer/runtime/mid-status.md")
     assert "Cursor CLI or Grok Build" not in mid_status
 
-    skill = _read(".cursor/skills/verify-essay-writer/SKILL.md")
-    assert "The Build shell mounts" in skill
-    assert "Cursor and the Build shell" not in skill
-    assert ".cursor/mcp.json" not in skill
-
-    features_readme = _read(".cursor/skills/verify-essay-writer/features/README.md")
-    assert "Cursor and the Build shell" not in features_readme
-    assert "Cursor" not in features_readme
-
+    assert not (ROOT / ".cursor").exists()
     assert not (ROOT / "features" / "README.md").exists()
     assert not (ROOT / "features" / "stage-10-word.md").exists()
 
@@ -405,11 +396,10 @@ def test_workflow_7_tool_table_and_mid_status_stay_synced() -> None:
     assert "Open the Confirm card" not in draft_section
 
 
-_DOC_FRESHNESS_EXCLUDED_FILES = frozenset({"CHANGELOG.md", "HISTORY.md", "docs/pilot.md"})
+_DOC_FRESHNESS_EXCLUDED_FILES = frozenset({"CHANGELOG.md", "HISTORY.md"})
 _DOC_FRESHNESS_EXCLUDED_PREFIXES = ("tests/fixtures/", ".git/", ".venv/")
 _ACTIVE_DOC_PREFIXES = (
     "docs/",
-    ".cursor/skills/",
     "tools/doc_templates/",
     "src/essay_writer/prompts/",
     "src/essay_writer/runtime/",
@@ -425,6 +415,13 @@ _EXTERNAL_LINK_PREFIXES = ("http://", "https://", "mailto:", "#", "file://", "cu
 _RETIRED_DOC_PATHS = (
     "tests/conversations/",
     "essay_writer/first_run.py",
+    "docs/pilot.md",
+    "tools/pilot_simulation.py",
+    "tools/inspect_run.py",
+    "docs/memo-how-it-works-note.md",
+    "docs/writing-type-checklist.md",
+    "docs/samples-study.md",
+    ".cursor/skills/verify-essay-writer",
 )
 _CITED_TEST_FILE_RE = re.compile(r"\btest_[A-Za-z0-9_]+\.py\b")
 _STALE_DOC_PHRASES: tuple[tuple[str, re.Pattern[str], str], ...] = (

@@ -116,9 +116,8 @@ jobs:
       - name: Ruff
         if: matrix.python-version == '3.12'
         run: |
-          python -m py_compile .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
-          python -m ruff check src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
-          python -m ruff format --check --force-exclude src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
+          python -m ruff check src tests tools
+          python -m ruff format --check --force-exclude src tests tools
       - name: Mypy
         if: matrix.python-version == '3.12'
         run: python -m mypy src

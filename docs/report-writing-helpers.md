@@ -18,7 +18,7 @@ Open this file when the brief says report, case, or a named report module. A bus
 
 `MOD1004AA` is an individual business report. Prose and section jobs come from the Business PDF. Use headed sections and **one named supply chain**. In Phase 1, the kept decision is purpose and scope. The front matter is an executive summary.
 
-`RPT1008AA` is **out of product scope** until a brief and marking sample exist for that module (`docs/samples-study.md`). Do not default essay or MOD1004 report shape onto it. When a brief arrives, take the empirical quantitative shape from that brief only — not from the synthetic samples in `samples-study.md`.
+`RPT1008AA` is **out of product scope** until a brief and marking sample exist for that module. Do not default essay or MOD1004 report shape onto it. When a brief arrives, take the empirical quantitative shape from that brief only — not from synthetic samples.
 
 A “report essay” is the Business PDF’s own hybrid: an argument inside a report format. Follow the brief’s section plan first. The kept decision is still purpose and scope. The voice stays the Business PDF.
 

@@ -103,13 +103,10 @@ def test_prompt_text_ships_with_the_copy(monkeypatch):
 
 
 def test_project_mcp_attaches_essay_writer_without_the_reviewer():
-    config = json.loads((package_root() / ".cursor" / "mcp.json").read_text(encoding="utf-8"))
     template = mcp_template()
-    assert config["mcpServers"]["essay-writer"] == template["essay-writer"]
     assert template["essay-writer"]["command"] == "essay-writer"
     assert template["essay-writer"]["args"] == []
     assert template["essay-reviewer"]["args"] == ["--reviewer"]
-    assert "essay-reviewer" not in config["mcpServers"]
 
 
 def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):

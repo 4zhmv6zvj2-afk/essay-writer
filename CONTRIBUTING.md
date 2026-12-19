@@ -24,8 +24,8 @@ Run all local verification gates before sending a change:
 ```bash
 uv run pytest
 uv run pytest -m contract -q
-uv run ruff check src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
-uv run ruff format --check --force-exclude src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
+uv run ruff check src tests tools
+uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
