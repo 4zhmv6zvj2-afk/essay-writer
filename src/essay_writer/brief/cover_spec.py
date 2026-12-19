@@ -38,17 +38,18 @@ _HEADER_CODE_TITLE = re.compile(
     rf"[ \t]*(?::|[—–]|-[ \t])[ \t]*(?P<title>[A-Z][^\n]*)$"
 )
 _NON_MODULE_PREFIXES = frozenset(
-    "ANNEX ANSI APA APR ASSESS ASTM AUG AUTUMN AY BLDG BS CASE CHAP CLASS CODE COP "
-    "COURSE COVID CVE CWE DATE DEC DOI DRAFT EN ESSAY EU EXAM FALL FEB FIG FILE FINAL "
-    "FIPS FY GDPR GRADE GRANT GROUP HALL HEFCE HTML HTTP IEEE ISBN ISO ISSN ITEM JAN "
-    "JSON JUL JULY JUN JUNE LAB LEVEL MAR MAY MLA MODULE NHS NIST NO NOV OCT OECD "
-    "OWASP PAGE PAPER PART PP QAA QUIZ REF REPORT RFC ROOM SARS SDG SEC SECT SEM SEP "
-    "SEPT SPRING STEP STUDY SUMMER TAB TASK TEAM TEF TERM UK UKRI UN UNESCO UNIT US "
-    "VOL WCAG WEEK WHO WINTER YAML YEAR".split()
+    "ANNEX APA AY CHAP COVID DOI EU FIG FY HTML HTTP IEEE ISBN ISO ISSN JSON MLA "
+    "NO PAGE PART PP REF RFC SARS SEC SECT STEP TAB TASK TERM UK UN US VOL WEEK YAML".split()
+)
+_UNLABELLED_NON_MODULE_PREFIXES = frozenset(
+    "APR ASSESS AUG AUTUMN BLDG CASE CLASS CODE COURSE DATE DEC DRAFT ESSAY EXAM "
+    "FALL FEB FILE FINAL GRADE GRANT GROUP HALL ITEM JAN JUL JULY JUN JUNE LAB "
+    "LEVEL MAR MAY MODULE NOV OCT PAPER QUIZ REPORT ROOM SEM SEP SEPT SPRING "
+    "STUDY SUMMER TEAM UNIT WINTER YEAR".split()
 )
 _LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
 _TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
-_COVER_CLAUSE_BODY = r"((?:[^\n.]+|\.(?!\s+[A-Z]|\s*$))+)"
+_COVER_CLAUSE_BODY = r"([^\n.]++(?:\.(?!\s+[A-Z]|\s*$)[^\n.]*+)*+)"
 _TITLE_PAGE = re.compile(
     rf"(?im)^[ \t]*\|?[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*(?::\s*\|?|\|)\s*(.+)$"
 )
@@ -140,9 +141,11 @@ _REG_NON_COVER = re.compile(
     r"filename|file\s*name|name\s+(?:your|the)\s+(?:uploaded\s+)?file|"
     r"save\s+(?:your|the)\s+file\s+as|upload\s+(?:to|via|on)|"
     r"submit(?:ted|ting)?\s+(?:via|through|on|to)\s+(?:turnitin|moodle|blackboard|canvas|vle|portal)|"
-    r"log\s*in|login|sign\s*in|password|email|e-mail|subject\s+line|"
+    r"log\s*in|login|sign\s*in|password|subject\s+line|"
     r"extension\s+request|mitigating\s+circumstances|"
-    r"student\s+services|helpdesk|it\s+support|technical\s+issues?|contact\s+|"
+    r"student\s+services|helpdesk|it\s+support|support\s+desk|enquir(?:y|ies)|"
+    r"email(?:ing)?\s+(?:the\s+)?(?:department|office|admin|support|helpdesk|faculty|school)|"
+    r"contact\s+(?:student\s+services|support|helpdesk|the\s+(?:department|office|admin)|us)|"
     r"data\s+privacy|dataset|survey|anonymi[sz]ed|"
     r"companies\s+house|company|corporate|charity|vat|tax|vehicle|patent|clinical\s+trial|ethics"
     r")\b"
@@ -389,7 +392,10 @@ def _is_valid_module_code(code: str, *, unlabelled: bool = False) -> bool:
     prefix = prefix_match.group(1)
     if prefix in _NON_MODULE_PREFIXES:
         return False
-    if unlabelled and re.match(r"^[A-Z]{2,6}[ -](?:19|20)\d{2}$", code):
+    if unlabelled and (
+        prefix in _UNLABELLED_NON_MODULE_PREFIXES
+        or re.match(r"^[A-Z]{2,6}[ -](?:19|20)\d{2}$", code) is not None
+    ):
         return False
     return True
 
@@ -440,14 +446,19 @@ def _plain_brief(text: str) -> str:
     return unmarked_labels(plain)
 
 
-def _registration_asked(labels: str) -> bool:
+def _registration_asked(labels: str, *, cover_ask: str = "") -> bool:
     """True when a sentence asks for a registration number on the cover and does not cancel it."""
+    restrict_to_cover = bool(cover_ask.strip()) and _REG_ASK.search(cover_ask) is None
     for sentence in re.split(r"[\n.!?]+", labels):
         if _REG_ASK.search(sentence) is None:
             continue
         if _REG_NEG.search(sentence):
             continue
         if _REG_NON_COVER.search(sentence) and _REG_COVER_CUE.search(sentence) is None:
+            continue
+        if restrict_to_cover and (
+            _REG_COVER_CUE.search(sentence) is None and _ANONYMOUS_MARKING.search(sentence) is None
+        ):
             continue
         return True
     return False
@@ -821,10 +832,9 @@ def title_page_spec(text: str) -> dict[str, Any]:
         spec["name"] = "forbidden"
     elif _NAME_ON.search(labels):
         spec["name"] = "required"
-    spec["registration"] = _registration_asked(labels)
-    ask = "\n".join(
-        part for part in (_title_page_blob(labels), _marking_title_asks(labels)) if part
-    )
+    explicit_cover = _title_page_blob(labels)
+    spec["registration"] = _registration_asked(labels, cover_ask=explicit_cover)
+    ask = "\n".join(part for part in (explicit_cover, _marking_title_asks(labels)) if part)
     if ask:
         positive_clauses, negative_clauses = _split_cover_clauses(ask)
         positive_folded = "\n".join(positive_clauses).casefold()

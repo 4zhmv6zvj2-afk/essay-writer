@@ -654,6 +654,26 @@ class TestPhase1BriefIntakeHardening:
         assert detect_referencing_styles("APA referencing is prohibited. Use Harvard referencing.")[
             "supported_styles"
         ] == ["harvard_ctr"]
+        assert detect_referencing_styles(
+            "Referencing: Follow 'Cite Them Right' (Pears and Shields, 2022)."
+        )["supported_styles"] == ["harvard_ctr"]
+        assert detect_referencing_styles("Use Harvard referencing rather than using APA 7th.")[
+            "supported_styles"
+        ] == ["harvard_ctr"]
+        neg_chicago = detect_referencing_styles(
+            "Use Harvard referencing instead of following Chicago."
+        )
+        assert neg_chicago["supported_styles"] == ["harvard_ctr"]
+        assert neg_chicago["unsupported_styles"] == []
+        assert detect_referencing_styles("Use Harvard referencing at the university.")[
+            "supported_styles"
+        ] == ["harvard_ctr"]
+        assert (
+            detect_referencing_styles(
+                "Read the Harvard International Law Journal article before the lecture."
+            )["supported_styles"]
+            == []
+        )
 
         # Negative guards: prose topic, reading list, publisher, quoted title.
         assert detect_referencing_styles("Reference the UNSW case study using Harvard.")[
@@ -701,7 +721,7 @@ class TestPhase1BriefIntakeHardening:
         from essay_writer.brief.brief_io import brief_path
         from essay_writer.brief.vision import photo_problem, prepare_photo, saved_photo_words
         from essay_writer.citations.textutil import decode_stored_text
-        from essay_writer.mcp.tool_intake import _build_contract_from_args, handle_intake
+        from essay_writer.mcp.tool_intake import handle_intake
         from essay_writer.workspace.paths import work_dir
 
         payload = tmp_path / "payload.txt"
@@ -813,18 +833,23 @@ class TestPhase1BriefIntakeHardening:
         with pytest.raises(ValueError):
             saved_photo_words(linked_img)
 
-        # _build_contract_from_args normalises reflective diary, null word bounds, and tolerance.
-        contract = _build_contract_from_args(
+        # handle_intake(action="save_contract") normalises reflective diary, null bounds, and tolerance.
+        saved = handle_intake(
             {
+                "action": "save_contract",
+                "essay_id": seq,
                 "question": "Reflect on weekly clinical decisions.",
                 "genre": "reflective diary",
                 "min_words": None,
                 "max_words": None,
                 "target_words": 2000,
                 "tolerance": 0.05,
+                "confirm": True,
             }
         )
-        assert contract.genre == "reflective_diary"
-        assert contract.word_band.min_words == 1900
-        assert contract.word_band.max_words == 2100
-        assert contract.word_band.tolerance == 0.05
+        assert not saved.is_error
+        saved_contract = (saved.structured_content or {})["data"]["contract"]
+        assert saved_contract["genre"] == "reflective_diary"
+        assert saved_contract["word_band"]["min_words"] == 1900
+        assert saved_contract["word_band"]["max_words"] == 2100
+        assert saved_contract["word_band"]["tolerance"] == 0.05

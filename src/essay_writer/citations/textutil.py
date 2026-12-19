@@ -144,60 +144,26 @@ def unmarked_labels(text: str) -> str:
     """Drop markdown emphasis so Genre, Format, and Question labels can be read.
 
     **Genre:** report and *Format:* essay are the same labels as the plain lines.
-    Intra-word underscores (such as BUS_501) are preserved. The stored brief is unchanged.
+    Intra-word underscores in identifiers are preserved. The stored brief is unchanged.
     """
     if not isinstance(text, str) or not text:
         return ""
     return "\n".join(_EMPHASIS.sub("", line) for line in text.splitlines())
 
 
+_SENTENCE_SEP = re.compile(r"[\n!?;]|(?<!\d)\.(?!\d)")
+
+
 def _sentence_bounds(text: str, pos: int) -> tuple[int, int]:
     """Bounds (start, end) of the sentence or line containing ``pos``."""
     floor = max(0, pos - 400)
     ceil = min(len(text), pos + 400)
-    left = text.rfind("\n", floor, pos)
-    if left == -1:
-        left = floor - 1
-    for sep in (".", "!", "?", ";"):
-        idx = pos
-        while True:
-            found = text.rfind(sep, max(floor, left + 1), idx)
-            if found == -1:
-                break
-            if (
-                sep == "."
-                and found > 0
-                and found + 1 < len(text)
-                and text[found - 1].isdigit()
-                and text[found + 1].isdigit()
-            ):
-                idx = found
-                continue
-            left = max(left, found)
-            break
-    start = left + 1
-    right = ceil
-    nl = text.find("\n", pos, right)
-    if nl != -1:
-        right = min(right, nl)
-    for sep in (".", "!", "?", ";"):
-        idx = pos
-        while idx < right:
-            found = text.find(sep, idx, right)
-            if found == -1:
-                break
-            if (
-                sep == "."
-                and found > 0
-                and found + 1 < len(text)
-                and text[found - 1].isdigit()
-                and text[found + 1].isdigit()
-            ):
-                idx = found + 1
-                continue
-            right = found
-            break
-    return start, right
+    start = floor
+    for sep in _SENTENCE_SEP.finditer(text, floor, pos):
+        start = sep.end()
+    after = _SENTENCE_SEP.search(text, pos, ceil)
+    end = after.start() if after is not None else ceil
+    return start, end
 
 
 def _is_component_sentence(sentence: str, local_start: int | None = None) -> bool:

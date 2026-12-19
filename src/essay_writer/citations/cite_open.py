@@ -4342,51 +4342,9 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     if suffix == ".pdf":
         return open_for_citation(target, essay_id).text
     if suffix == ".docx":
-        from essay_writer.word.docx_primitives import (
-            MAX_DOCX_TABLE_CELLS,
-            MAX_DOCX_TEXT_CHARS,
-            iter_body_blocks,
-            open_docx_safe,
-            paragraph_text,
-            tc_text,
-        )
+        from essay_writer.word.docx_primitives import extract_docx_text
 
-        document = open_docx_safe(target)
-        chunks: list[str] = []
-        total_chars = 0
-        for kind, block in iter_body_blocks(document):
-            if kind == "p":
-                text = paragraph_text(block)
-                chunks.append(text)
-                total_chars += len(text) + 1
-                if total_chars >= MAX_DOCX_TEXT_CHARS:
-                    return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-            elif kind == "tbl":
-                seen_cells: set[Any] = set()
-                emitted_cells = 0
-                for tr in getattr(block, "tr_lst", ()):
-                    row_cells: list[str] = []
-                    for tc in getattr(tr, "tc_lst", ()):
-                        if tc in seen_cells:
-                            continue
-                        seen_cells.add(tc)
-                        emitted_cells += 1
-                        if emitted_cells > MAX_DOCX_TABLE_CELLS:
-                            break
-                        raw_cell = tc_text(tc)
-                        cell_clean = " ".join(
-                            part.strip() for part in raw_cell.splitlines() if part.strip()
-                        )
-                        row_cells.append(cell_clean)
-                    if row_cells and any(row_cells):
-                        line = " | ".join(row_cells)
-                        chunks.append(line)
-                        total_chars += len(line) + 1
-                        if total_chars >= MAX_DOCX_TEXT_CHARS:
-                            return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-                    if emitted_cells >= MAX_DOCX_TABLE_CELLS:
-                        break
-        return "\n".join(chunks)
+        return extract_docx_text(target)
 
     if is_image_suffix(suffix):
         return saved_photo_words(target)

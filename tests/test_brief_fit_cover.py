@@ -158,3 +158,15 @@ def test_cover_spec_negations_abbreviations_roles_and_negative_prose_guards(
     )
     prog_rec = read_assignment(ESSAY)
     assert prog_rec.get("programme") == "BSc Finance"
+
+    # Contact email inside a Title page ask keeps registration=True; outside admin note stays False.
+    contact_cover = title_page_spec("Title page: include your student ID and contact email.")
+    assert contact_cover["registration"] is True
+    assert "registration" in contact_cover["fields"]
+
+    outside_admin = title_page_spec(
+        "Email the department with your student ID for extension queries.\n"
+        "Title page: module code and word count.\n"
+    )
+    assert outside_admin["registration"] is False
+    assert "registration" not in outside_admin["fields"]

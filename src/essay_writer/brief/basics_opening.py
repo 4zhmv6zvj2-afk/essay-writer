@@ -13,6 +13,7 @@ from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import assignment_gate, mark_scheme_text
 from essay_writer.brief.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
 from essay_writer.brief.brief_io import (
+    CONTINUATION_HEAD,
     begin_brief_ask,
     brief_ask_active,
     end_brief_ask,
@@ -125,17 +126,11 @@ def _markdown_table_scores_summary(scheme: str, matched_index: int, band: str) -
                 next_nonempty = next(
                     (ln.strip() for ln in remaining[offset + 1 :] if ln.strip()), ""
                 )
-                if "|" in next_nonempty or re.match(
-                    r"(?i)^#{0,3}\s*(?:page\s+\d+|rubric|marking|assessment)\b[^\n]*(?:\bcont(?:inued|\.)\b|\d+$)",
-                    next_nonempty,
-                ):
+                if "|" in next_nonempty or CONTINUATION_HEAD.match(next_nonempty):
                     continue
                 break
             if "|" not in line:
-                if re.match(
-                    r"(?i)^#{0,3}\s*(?:page\s+\d+|rubric|marking|assessment)\b[^\n]*(?:\bcont(?:inued|\.)\b|\d+$)",
-                    stripped,
-                ):
+                if CONTINUATION_HEAD.match(stripped):
                     continue
                 break
             cells = _pipe_cells(line)

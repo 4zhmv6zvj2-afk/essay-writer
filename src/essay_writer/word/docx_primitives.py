@@ -250,6 +250,47 @@ def tc_text(tc: Any) -> str:
     return "\n".join(paragraphs)
 
 
+def extract_docx_text(path: Path) -> str:
+    """Read a Word document in body order, emitting each table row as a pipe-delimited line."""
+    document = open_docx_safe(path)
+    chunks: list[str] = []
+    total_chars = 0
+    for kind, block in iter_body_blocks(document):
+        if kind == "p":
+            text = paragraph_text(block)
+            chunks.append(text)
+            total_chars += len(text) + 1
+            if total_chars >= MAX_DOCX_TEXT_CHARS:
+                return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
+        elif kind == "tbl":
+            # Strong references to <w:tc> elements prevent CPython lxml proxy id reuse.
+            seen_cells: set[Any] = set()
+            emitted_cells = 0
+            for tr in getattr(block, "tr_lst", ()):
+                row_cells: list[str] = []
+                for tc in getattr(tr, "tc_lst", ()):
+                    if tc in seen_cells:
+                        continue
+                    seen_cells.add(tc)
+                    emitted_cells += 1
+                    if emitted_cells > MAX_DOCX_TABLE_CELLS:
+                        break
+                    raw_cell = tc_text(tc)
+                    cell_clean = " ".join(
+                        part.strip() for part in raw_cell.splitlines() if part.strip()
+                    )
+                    row_cells.append(cell_clean)
+                if row_cells and any(row_cells):
+                    line = " | ".join(row_cells)
+                    chunks.append(line)
+                    total_chars += len(line) + 1
+                    if total_chars >= MAX_DOCX_TEXT_CHARS:
+                        return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
+                if emitted_cells >= MAX_DOCX_TABLE_CELLS:
+                    break
+    return "\n".join(chunks)
+
+
 class EmptyFooter(Exception):
     """write_docx refuses to save a file whose footer has no page field."""
 

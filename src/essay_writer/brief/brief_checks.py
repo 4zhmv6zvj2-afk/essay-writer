@@ -396,20 +396,80 @@ def stated_word_totals(text: str) -> list[int]:
     return totals
 
 
+_WORD_RANGE = re.compile(
+    r"(?i)\b(\d{1,3}(?:,\d{3})+|\d{3,5})\s*(?:[-–—]|to)\s*(\d{1,3}(?:,\d{3})+|\d{3,5})(?:\s+words?\b)?"
+)
+
+
+def _stated_word_ranges(text: str) -> list[tuple[int, int]]:
+    """Whole-piece word-count ranges (low, high) stated in the brief."""
+    if not isinstance(text, str) or not text.strip():
+        return []
+    found: list[tuple[int, int]] = []
+    for line in text.splitlines():
+        for sentence in _SENTENCE_LINE.split(line):
+            if _NOT_TOTAL.search(sentence) or not _TOTAL_HINT.search(sentence):
+                continue
+            for match in _WORD_RANGE.finditer(sentence):
+                after = sentence[match.end() :]
+                if re.match(r"^\s*%", after):
+                    continue
+                before = sentence[max(0, match.start() - 50) : match.start()]
+                if _PART_LABEL.search(before) or _THRESHOLD_PREFIX.search(before):
+                    continue
+                if _is_prose_part_limit(sentence, match.start()):
+                    continue
+                low = int(match.group(1).replace(",", ""))
+                high = int(match.group(2).replace(",", ""))
+                if low > high:
+                    low, high = high, low
+                if not (100 <= low < high <= 20000):
+                    continue
+                directly_words = bool(re.search(r"(?i)words?\s*$", match.group(0)))
+                if (
+                    1900 <= low <= 2100
+                    and 1900 <= high <= 2100
+                    and (high - low) <= 20
+                    and not directly_words
+                ):
+                    continue
+                if (low, high) not in found:
+                    found.append((low, high))
+    return found
+
+
 def word_total_clash(text: str) -> str | None:
-    """A notice when the brief states two different whole-piece totals.
+    """A notice when the brief states conflicting whole-piece word totals or ranges.
 
     The band keeps following the first one. This names the clash and does not
     choose between them, and it does not block the save.
     """
     totals = stated_word_totals(text)
-    if len(totals) < 2:
-        return None
-    shown = " and ".join(f"{value:,}" for value in totals)
-    return (
-        f"The brief states more than one total word count ({shown}). "
-        "Check which one the brief means before planning the length."
-    )
+    if len(totals) >= 2:
+        shown = " and ".join(f"{value:,}" for value in totals)
+        return (
+            f"The brief states more than one total word count ({shown}). "
+            "Check which one the brief means before planning the length."
+        )
+    ranges = _stated_word_ranges(text)
+    if ranges and totals:
+        total = totals[0]
+        for low, high in ranges:
+            if not (low <= total <= high):
+                return (
+                    f"The brief states conflicting word counts ({low:,}–{high:,} and {total:,}). "
+                    "Check which one the brief means before planning the length."
+                )
+    if len(ranges) >= 2:
+        first_low, first_high = ranges[0]
+        for low, high in ranges[1:]:
+            if high < first_low or low > first_high:
+                return (
+                    f"The brief states conflicting word-count ranges "
+                    f"({first_low:,}–{first_high:,} and {low:,}–{high:,}). "
+                    "Check which one the brief means before planning the length."
+                )
+    return None
 
 
 def _heading_key(value: str) -> str:

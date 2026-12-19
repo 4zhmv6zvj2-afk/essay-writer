@@ -38,6 +38,12 @@ _GENRE_LINE = re.compile(
     r"(?:(?:an?[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?:[a-z]+[ \t]+){0,3})?"
     r"(essay|report|case[ \t]+study|dissertation|literature[ \t]+review)\b"
 )
+_PROSE_NON_DIARY_TASK = re.compile(
+    r"(?i)\b(?:write|produce|submit|this\s+(?:assignment|assessment|task)\s+is)\s+an?\s+"
+    r"(?:(?:individual|formal|academic|critical|extended|analytical|business|technical|"
+    r"research|financial|strategic|lab|laboratory|short|brief)\s+){0,3}"
+    r"(?:\d[\d,]*[- ]words?\s+)?(?:essay|report)\b"
+)
 _DIARY_NEG_BEFORE = re.compile(
     r"(?i)\b(?:not|no|never|unlike|rather\s+than|instead\s+of|without|avoid|"
     r"(?:do|must|should|shall|may|will)\s+not|don['’]t|mustn['’]t|shouldn['’]t|cannot|can['’]t)\b"
@@ -144,6 +150,8 @@ def diary_signals(text: str) -> bool:
         return False
     if _title_is_diary(labels):
         return True
+    if _has_unnegated_match(labels, _PROSE_NON_DIARY_TASK):
+        return False
     if _title_is_other(labels):
         return False
     if _SECTION_ONLY.search(labels):

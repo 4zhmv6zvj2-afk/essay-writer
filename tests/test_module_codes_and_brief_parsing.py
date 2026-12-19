@@ -348,6 +348,8 @@ def test_module_codes_positive_variants_and_non_module_traps() -> None:
         == "BUS_501"
     )
     assert module_id_from_brief("Module Code: MGT-7001B\nModule Title: Strategy") == "MGT-7001B"
+    assert module_id_from_brief("Module code: EN101\n") == "EN101"
+    assert module_id_from_brief("Module code: BS2010\n") == "BS2010"
 
     # Negative guards: months, seasons, acronyms+year, generic unit labels must not capture.
     for trap in (
@@ -449,3 +451,22 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
     pts_seq = _plant("CIVL3002", pts_brief)
     assert read_assignment(pts_seq)["mark_scheme"] is True
     assert "Hydrological modelling" in mark_scheme_text(pts_seq)
+
+    # Whitespace-delimited AU abbreviated grade-band header (plain-text / PDF without pipes).
+    ws_au_brief = (
+        "Module code: MGMT2008\nGenre: essay\nQuestion: Evaluate trade policy.\n\n"
+        "Assessment Criteria\n"
+        "Dimension      HD         D          C          P          F\n"
+        "Analysis       Original   Strong     Sound      Basic      Weak\n"
+    )
+    ws_au_seq = _plant("MGMT2008", ws_au_brief)
+    ws_au_rec = read_assignment(ws_au_seq)
+    assert ws_au_rec["mark_scheme"] is True
+    assert ws_au_rec["highest_band"] == "HD"
+
+    # Negative guard: plain prose mentioning single-letter initials does not trigger AU bands.
+    initials_brief = (
+        "Module code: MGMT2009\nGenre: essay\n"
+        "Question: Compare participants D, C, P, and F in the survey cohort.\n"
+    )
+    assert read_assignment(_plant("MGMT2009", initials_brief))["mark_scheme"] is False

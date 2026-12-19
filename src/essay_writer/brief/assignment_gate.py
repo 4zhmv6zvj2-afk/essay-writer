@@ -39,9 +39,15 @@ from essay_writer.brief.brief_contract import (
     writing_type_of,
 )
 from essay_writer.brief.brief_io import (
+    AU_ABBREV_BAND_RANKS,
+    CONTINUATION_HEAD,
     PERCENT_RE,
+    PLAIN_SECTION_STOP,
+    au_abbrev_bands_in_line,
+    candidate_brief_folders,
     marking_table_bounds,
     marking_table_span,
+    safe_folder_and_file,
 )
 from essay_writer.brief.cover_spec import (
     CoverFieldRow,
@@ -100,19 +106,6 @@ _WEIGHTS_HEAD = re.compile(
     r"(?im)^#{0,3}\s*(section\s+weights?|marking\s+breakdown|assessment\s+breakdown|"
     r"mark\s+breakdown|grade\s+breakdown|mark\s+allocation|points?\s+breakdown|weightings?)"
     r"(?:\s*\([^)\n]{0,40}\))?\s*:?\s*(.*)$"
-)
-_CONTINUATION_HEAD = re.compile(
-    r"(?i)^#{0,3}\s*+(?:"
-    r"(?:page\s++\d+|rubric|marking\s++(?:criteria|scheme|rubric|table)|"
-    r"assessment\s++criteria|grade\s++descriptors)[^\n]{0,40}\bcont(?:inued|\.)\b"
-    r"|page\s++\d+\s*+(?:\([^)\n]{0,30}\))?\s*+$"
-    r")"
-)
-_PLAIN_SCHEME_STOP = re.compile(
-    r"(?i)^(?:format|genre|word\s++(?:count|limit)|length|formatting|layout|presentation|"
-    r"title\s++page|cover\s++page|referencing(?:\s++style)?|submission(?:\s++(?:date|deadline|details?|requirements?|guidelines?))?|"
-    r"deadline|due\s++date|instructions?|general\s++instructions?|learning\s++outcomes?|"
-    r"module\s++(?:code|title|name)|course\s++(?:code|title|name)|programme|degree)\s*+:"
 )
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
@@ -212,18 +205,6 @@ _TABLE_UK_BAND = re.compile(
     r"(?P<label>high\s++distinction|distinction|exemplary|outstanding|excellent|"
     r"first\s++class|first|1st|merit|credit|2:1|2:2|3rd|pass|fail)\b(?![ \t]*+,[ \t]*+[a-z])"
 )
-_AU_ABBREV_BAND_RANKS = {
-    "HD": 100.0,
-    "D": 85.0,
-    "DN": 85.0,
-    "C": 65.0,
-    "CR": 65.0,
-    "P": 50.0,
-    "PS": 50.0,
-    "F": 0.0,
-    "FL": 0.0,
-    "N": 0.0,
-}
 _BAND_LINE = re.compile(
     r"(?im)^(?:"
     r"(?P<label>high distinction|distinction|excellent|outstanding|"
@@ -764,32 +745,13 @@ def _brief_text(essay_id: str) -> str:
 
 
 def _scheme_file(essay_id: str) -> str:
-    folders = [essay_dir(module_code(essay_id))]
-    wdir = work_dir(essay_id)
-    if wdir != folders[0]:
-        folders.append(wdir)
-    try:
-        ws_root = workspace_root().resolve()
-    except OSError:
-        return ""
-    for folder in folders:
+    for folder in candidate_brief_folders(essay_id):
         if folder.is_symlink() or not folder.is_dir():
-            continue
-        try:
-            folder_resolved = folder.resolve()
-        except OSError:
-            continue
-        if not folder_resolved.is_relative_to(ws_root):
             continue
         chunks: list[str] = []
         for name in _SCHEME_NAMES:
             path = folder / name
-            if path.is_symlink():
-                continue
-            try:
-                if not path.resolve().is_relative_to(folder_resolved):
-                    continue
-            except OSError:
+            if not safe_folder_and_file(folder, path):
                 continue
             if path.is_file() and path.stat().st_size > 0:
                 text = _read(path, essay_id).strip()
@@ -803,9 +765,9 @@ def _scheme_file(essay_id: str) -> str:
 def _continues_block_after_blank(next_line: str, opens: Callable[[str], bool] | None) -> bool:
     if not next_line:
         return False
-    if _CONTINUATION_HEAD.match(next_line):
+    if CONTINUATION_HEAD.match(next_line):
         return True
-    if next_line.startswith("#") or _PLAIN_SCHEME_STOP.match(next_line):
+    if next_line.startswith("#") or PLAIN_SECTION_STOP.match(next_line):
         return False
     if next_line.startswith("|"):
         return True
@@ -851,11 +813,11 @@ def _block_after(
                     continue
                 break
             if stripped.startswith("#"):
-                if taken and _CONTINUATION_HEAD.match(stripped):
+                if taken and CONTINUATION_HEAD.match(stripped):
                     pos += 1
                     continue
                 break
-            if taken and not stripped.startswith("|") and _PLAIN_SCHEME_STOP.match(stripped):
+            if taken and not stripped.startswith("|") and PLAIN_SECTION_STOP.match(stripped):
                 break
             if not taken and opens is not None and not opens(stripped):
                 break
@@ -869,7 +831,7 @@ def _block_after(
 
 
 def _points_weights_block(brief: str) -> str:
-    """Point-weighted marking breakdown (e.g., 40 pts / 35 pts / 25 pts) when no % weights exist."""
+    """Point-weighted marking breakdown (in points or marks) when no percentage weights exist."""
     block = _weights_block(brief)
     if block and _POINTS_RE.search(block) and not PERCENT_RE.search(block):
         return block
@@ -1213,12 +1175,12 @@ def _brief_without_scheme(brief: str) -> str:
                 skip = False
                 continue
             if stripped.startswith("#"):
-                if _CONTINUATION_HEAD.match(stripped):
+                if CONTINUATION_HEAD.match(stripped):
                     continue
                 skip = False
                 lines.append(line)
                 continue
-            if not stripped.startswith("|") and _PLAIN_SCHEME_STOP.match(stripped):
+            if not stripped.startswith("|") and PLAIN_SECTION_STOP.match(stripped):
                 skip = False
                 lines.append(line)
                 continue
@@ -1409,20 +1371,8 @@ def _highest_au_abbrev_band(text: str) -> str | None:
     best: str | None = None
     best_score = -1.0
     for line in text.splitlines():
-        if "|" in line:
-            cells = [cell.strip(" *`") for cell in line.strip().strip("|").split("|")]
-        elif "\t" in line or "  " in line:
-            cells = [cell.strip(" *`") for cell in re.split(r"\t| {2,}", line.strip())]
-        else:
-            continue
-        matched = [cell for cell in cells if cell in _AU_ABBREV_BAND_RANKS]
-        if not (
-            ("HD" in matched and len(matched) >= 2)
-            or (len(matched) >= 3 and bool({"D", "DN", "C", "CR"} & set(matched)))
-        ):
-            continue
-        for cell in matched:
-            score = _AU_ABBREV_BAND_RANKS[cell]
+        for cell in au_abbrev_bands_in_line(line):
+            score = AU_ABBREV_BAND_RANKS[cell]
             if score > best_score:
                 best_score = score
                 best = cell

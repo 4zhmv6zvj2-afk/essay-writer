@@ -354,6 +354,16 @@ def test_word_total_clash_catches_conflicting_caps_and_allows_compatible_bounds(
     assert stated_word_totals(penalty) == [2500]
     assert word_total_clash(penalty) is None
 
+    # Range-vs-single clash catches an out-of-range total and ignores an in-range total.
+    range_clash = (
+        "Length: 1,800–2,200 words (excluding references).\n"
+        "Submission summary: Total essay length is 3,000 words.\n"
+    )
+    assert word_total_clash(range_clash) is not None
+
+    range_compat = "Word count: 2,000 words (1,800–2,200 words, excluding references).\n"
+    assert word_total_clash(range_compat) is None
+
 
 def test_brief_contradictions_referencing_conflicts_choices_and_linear_time() -> None:
     import time

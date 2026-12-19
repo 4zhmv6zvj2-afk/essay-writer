@@ -31,7 +31,7 @@ _TABLE_HEADING = re.compile(
     r"assessment\s++criteria|grade\s++descriptors|marking\s++table|feedback\s++form|"
     r"(?:marking\s++|assessment\s++)?rubric)\b"
 )
-_CONTINUATION_HEAD = re.compile(
+CONTINUATION_HEAD = re.compile(
     r"(?i)^#{0,3}\s*+(?:"
     r"(?:page\s++\d+|rubric|marking\s++(?:criteria|scheme|rubric|table)|"
     r"assessment\s++criteria|grade\s++descriptors)[^\n]{0,40}\bcont(?:inued|\.)\b"
@@ -62,14 +62,25 @@ _NAMED_BAND_TOKEN = re.compile(
     r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|"
     r"pass|fail|(?:upper|middle|mid|lower)\s+(?:100|[1-9]?\d))\b"
 )
-_AU_ABBREV_BANDS = frozenset({"HD", "D", "DN", "C", "CR", "P", "PS", "F", "FL", "N"})
+AU_ABBREV_BAND_RANKS: dict[str, float] = {
+    "HD": 100.0,
+    "D": 85.0,
+    "DN": 85.0,
+    "C": 65.0,
+    "CR": 65.0,
+    "P": 50.0,
+    "PS": 50.0,
+    "F": 0.0,
+    "FL": 0.0,
+    "N": 0.0,
+}
 _TABULAR_SEP = re.compile(r"\||\t| {2,}")
 _RUBRIC_STOP_LABEL = re.compile(
     r"(?i)^#{0,3}\s*+(?:assignment\s++question|essay\s++question|report\s++question|"
     r"question|assessment\s++task|assignment\s++task|task\s++description|task|prompt|"
     r"assignment\s++ask|ask)\s*+(?::\s*+)?$"
 )
-_PLAIN_SECTION_STOP = re.compile(
+PLAIN_SECTION_STOP = re.compile(
     r"(?i)^(?:format|genre|word\s++(?:count|limit)|length|formatting|layout|presentation|"
     r"title\s++page|cover\s++page|referencing(?:\s++style)?|submission(?:\s++(?:date|deadline|details?|requirements?|guidelines?))?|"
     r"deadline|due\s++date|instructions?|general\s++instructions?|learning\s++outcomes?|"
@@ -108,7 +119,8 @@ def keep_opening(essay_id: str, opening: Any) -> None:
         cache[essay_id] = opening
 
 
-def _candidate_brief_folders(essay_id: str) -> list[Path]:
+def candidate_brief_folders(essay_id: str) -> list[Path]:
+    """Candidate folders for a brief or mark scheme: module folder, then version folder."""
     folders = [essay_dir(essay_id)]
     wdir = work_dir(essay_id)
     if wdir != folders[0]:
@@ -116,7 +128,8 @@ def _candidate_brief_folders(essay_id: str) -> list[Path]:
     return folders
 
 
-def _safe_folder_and_file(folder: Path, path: Path) -> bool:
+def safe_folder_and_file(folder: Path, path: Path) -> bool:
+    """True when ``folder`` and ``path`` have no symlinks and stay confined to the workspace."""
     if folder.is_symlink() or path.is_symlink():
         return False
     try:
@@ -152,14 +165,14 @@ def _decode_brief_fallback(path: Path) -> str:
 
 def brief_path(essay_id: str) -> Path | None:
     """First non-empty brief file (``brief.md``, ``brief.txt``, ``brief.docx``, ``brief.pdf``) on disk."""
-    for folder in _candidate_brief_folders(essay_id):
+    for folder in candidate_brief_folders(essay_id):
         if folder.is_symlink() or not folder.is_dir():
             continue
         for name in _BRIEF_READ_ORDER:
             if name not in BRIEF_NAMES:
                 continue
             path = folder / name
-            if not _safe_folder_and_file(folder, path):
+            if not safe_folder_and_file(folder, path):
                 continue
             if path.is_file() and path.stat().st_size > 0:
                 return path
@@ -186,7 +199,7 @@ def _read_module_brief(essay_id: str) -> str:
     # cite_open/pypdfium2.
     from essay_writer.citations.cite_open import read_gathered_text
 
-    for folder in _candidate_brief_folders(essay_id):
+    for folder in candidate_brief_folders(essay_id):
         if folder.is_symlink() or not folder.is_dir():
             continue
         chunks: list[str] = []
@@ -194,7 +207,7 @@ def _read_module_brief(essay_id: str) -> str:
             if name not in BRIEF_NAMES:
                 continue
             path = folder / name
-            if not _safe_folder_and_file(folder, path) or not path.is_file():
+            if not safe_folder_and_file(folder, path) or not path.is_file():
                 continue
             try:
                 chunks.append(read_gathered_text(path, essay_id))
@@ -209,25 +222,26 @@ def _read_module_brief(essay_id: str) -> str:
     return ""
 
 
-def _au_abbrev_band_count(line: str) -> int:
+def au_abbrev_bands_in_line(line: str) -> list[str]:
+    """Return AU abbreviated grade-band tokens from a pipe- or whitespace-aligned header line."""
     if not _TABULAR_SEP.search(line):
-        return 0
+        return []
     if "|" in line:
-        cells = [cell.strip(" *`") for cell in line.strip().strip("|").split("|")]
+        cells = [cell.strip(" *`:") for cell in line.strip().strip("|").split("|")]
     else:
-        cells = [cell.strip(" *`") for cell in re.split(r"\t| {2,}", line.strip())]
-    matched = [cell for cell in cells if cell in _AU_ABBREV_BANDS]
+        cells = [cell.strip(" *`:") for cell in re.split(r"\t| {2,}", line.strip())]
+    matched = [cell for cell in cells if cell in AU_ABBREV_BAND_RANKS]
     if "HD" in matched and len(matched) >= 2:
-        return len(matched)
+        return matched
     if len(matched) >= 3 and bool({"D", "DN", "C", "CR"} & set(matched)):
-        return len(matched)
-    return 0
+        return matched
+    return []
 
 
 def _text_has_band(text: str) -> bool:
     if _HAS_BAND.search(text):
         return True
-    return any(_au_abbrev_band_count(line) >= 2 for line in text.splitlines())
+    return any(len(au_abbrev_bands_in_line(line)) >= 2 for line in text.splitlines())
 
 
 def _rubric_band_count(text: str) -> int:
@@ -239,7 +253,7 @@ def _rubric_band_count(text: str) -> int:
         return max(
             len(ranges),
             len(_NAMED_BAND_TOKEN.findall(text)),
-            _au_abbrev_band_count(text),
+            len(au_abbrev_bands_in_line(text)),
         )
     return 0
 
@@ -253,7 +267,9 @@ def _is_rubric_header(lines: list[str], index: int) -> bool:
         return True
     if index + 1 < len(lines):
         nxt = unmarked_labels(lines[index + 1]).strip()
-        if nxt and len(_BAND_RANGE_TOKEN.findall(f"{raw} {nxt}")) >= 2:
+        if nxt and (
+            len(_BAND_RANGE_TOKEN.findall(f"{raw} {nxt}")) >= 2 or _rubric_band_count(nxt) >= 2
+        ):
             return True
     return False
 
@@ -271,7 +287,7 @@ def _heading_reaches_band(lines: list[str], start: int) -> bool:
             continue
         if _FORM_FIELD.match(stripped) or _RUBRIC_STOP_LABEL.match(stripped):
             return False
-        if not stripped.startswith("|") and _PLAIN_SECTION_STOP.match(stripped):
+        if not stripped.startswith("|") and PLAIN_SECTION_STOP.match(stripped):
             return False
         if stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
             return False
@@ -308,7 +324,7 @@ def marking_table_bounds(brief: str) -> tuple[int, int] | None:
             index > start
             and stripped.startswith("#")
             and not _TABLE_HEADING.match(stripped)
-            and not _CONTINUATION_HEAD.match(stripped)
+            and not CONTINUATION_HEAD.match(stripped)
         ):
             break
         if index > start and _RUBRIC_STOP_LABEL.match(stripped):
@@ -316,7 +332,7 @@ def marking_table_bounds(brief: str) -> tuple[int, int] | None:
         if (
             index > start
             and not stripped.startswith("|")
-            and _PLAIN_SECTION_STOP.match(stripped)
+            and PLAIN_SECTION_STOP.match(stripped)
             and not _text_has_band(stripped)
         ):
             break

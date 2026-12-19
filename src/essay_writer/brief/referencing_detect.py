@@ -32,12 +32,17 @@ _RESUME_BRIEF_SECTION_HEADING = re.compile(
     r"general\s++instructions?|formatting(?:\s++requirements?)?)[ \t]*+:?[ \t]*+$"
     r")"
 )
+_HARVARD_NON_REF_MOD = (
+    r"(?!(?:referencing|style|system|format|citations?|method|guide|"
+    r"at|in|for|on|to|with|by|from|and|or|is|are|must|should|will|was|were|the|this|that|your)\b)"
+    r"[a-z]++"
+)
 _HARVARD_NON_REF = re.compile(
-    r"(?i)\bharvard\s++(?:business|law|medical|kennedy|divinity|graduate|college|"
-    r"university(?:\s++press)?|press|case\s++stud(?:y|ies)|"
-    r"educational\s++review|school\s++of\s++public\s++health|public\s++health|"
-    r"design|extension|chan|health(?:\s++publishing)?|alumni|journal|review|"
-    r"gazette|crimson|institute|center|centre|library)\b"
+    rf"(?i)\bharvard\s++(?:"
+    rf"(?:{_HARVARD_NON_REF_MOD}\s++){{0,3}}"
+    rf"(?:review|journal|press|school|university|institute|center|centre|college|library|publishing|case\s++stud(?:y|ies))"
+    rf"|business|law|medical|kennedy|divinity|graduate"
+    rf")\b"
 )
 _HARVARD_PHRASE = re.compile(
     r"(?i)\b(?:"
@@ -159,7 +164,8 @@ _QUOTED_READ_BEFORE = re.compile(
 _QUOTED_CITE_AFTER = re.compile(r"^\s*\([^()\n]{2,60}\d{4}[^()\n]{0,20}\)")
 _PURE_STYLE_QUOTE = re.compile(
     r"(?i)^(?:"
-    r"(?:cite\s+them\s+right|australian|au|agps|unsw|uts|uk|british|ctr)?\s*harvard(?:\s*\([^)]+\))?"
+    r"(?:plymouth\s+)?cite\s+them\s+right(?:\s*\([^)]+\))?"
+    r"|(?:cite\s+them\s+right|australian|au|agps|unsw|uts|uk|british|ctr)?\s*harvard(?:\s*\([^)]+\))?"
     r"|apa(?:\s*\d+(?:st|nd|rd|th)?(?:\s*ed(?:ition)?\.?)?)?"
     r"|chicago|mla(?:\s*\d+(?:th)?)?|ieee|vancouver|oscola|mhra|turabian|ama|bluebook|acs|asa|cse|aglc\d*|rsc|nlm"
     r")(?:\s+(?:referencing|style|system|format|citations?)){0,2}$"
@@ -168,7 +174,7 @@ _STYLE_NEGATION = re.compile(
     r"(?i)\b(?:"
     r"not|no|never|unlike|without(?:\s++(?:using|following))?|"
     r"avoid(?:\s++(?:using|following|adopting))?|"
-    r"rather\s++than|instead\s++of|"
+    r"(?:rather\s++than|instead\s++of)(?:\s++(?:using|following|applying|adopting))?|"
     r"(?:do|must|should|shall|may|will)\s++not(?:\s++(?:use|follow|adopt|apply|cite\s++in|format\s++in))?|"
     r"(?:don['’]t|mustn['’]t|shouldn['’]t|won['’]t|cannot|can['’]t)"
     r"(?:\s++(?:use|follow|adopt|apply|cite\s++in|format\s++in))?|"
@@ -181,7 +187,8 @@ _COMPOUND_NEG_OPENER = re.compile(
     r"(?:don['’]t|mustn['’]t|shouldn['’]t|won['’]t|cannot|can['’]t)\s++(?:use|follow|adopt|apply)|"
     r"never\s++(?:use|follow|adopt|apply)|"
     r"avoid(?:\s++(?:using|following|adopting))?|"
-    r"neither|without(?:\s++(?:using|following))?|rather\s++than|instead\s++of|unlike"
+    r"neither|without(?:\s++(?:using|following))?|"
+    r"(?:rather\s++than|instead\s++of)(?:\s++(?:using|following|applying|adopting))?|unlike"
     r")\s++"
 )
 _COMPOUND_NEG_LIST_TAIL = re.compile(
@@ -209,15 +216,17 @@ _UNAMBIGUOUS_STYLE = re.compile(
     r"(?P<apa_ed>APA\s*(?:(?:[1-9]|1\d)(?:st|nd|rd|th)?)(?:\s*ed(?:ition)?\.?)?)"
     r"|(?P<mla_ed>MLA\s*(?:[7-9](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
     r"|(?P<oscola>(?:OSCOLA|MHRA|Turabian)(?:\s*\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?)"
-    r"|(?P<named>APA|Chicago|MLA|IEEE|Vancouver|OSCOLA|MHRA|Turabian|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)"
+    r"|(?P<named>APA|MLA|IEEE|OSCOLA|MHRA|Turabian|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)"
     r"(?:\s+\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?(?:\s+|-)"
     r"(?:style(?:\s+guide)?|footnote\s+style|endnote\s+style|numeric(?:al)?\s+(?:style|system)|"
     r"referencing(?:\s+(?:style|guidelines?))?|references?|citations?(?:\s+style)?|"
     r"author-date|notes\s+and\s+bibliography)"
+    r"|(?P<city_named>Chicago|Vancouver)"
+    r"(?:\s+\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?(?:\s+|-)"
+    r"(?:style\s+guide|footnote\s+style|endnote\s+style|numeric(?:al)?\s+(?:style|system)|"
+    r"referencing(?:\s+(?:style|guidelines?))?|references?|citations?(?:\s+style)?|"
+    r"author-date|notes\s+and\s+bibliography)"
     r")\b"
-)
-_CITY_STYLE_NON_REF_AFTER = re.compile(
-    r"(?i)^\s+(?:pizza|hot\s+dog|blues|jazz|house|architecture|school\s+of|housing|urbanism|tower)\b"
 )
 _CONTEXT_STYLE = re.compile(
     r"(?i)\b(?P<style>APA(?:\s*(?:[1-9]|1\d)(?:st|nd|rd|th)?)?|Chicago|MLA(?:\s*[7-9](?:th)?)?|IEEE(?!\s*\d{3,4}\b)|"
@@ -421,6 +430,152 @@ def _sentence_offers_choice(sentence: str, events: list[tuple[int, str, str]]) -
     return False
 
 
+def _scan_sentence_style_events(
+    sentence: str,
+    *,
+    is_ref_label: bool,
+) -> tuple[str, list[tuple[int, str, str]], bool, bool, bool]:
+    """Scan one sentence for unnegated style mentions and slash clashes."""
+    scan_sentence = _mask_non_instruction_spans(sentence)
+    scan_harvard = _HARVARD_NON_REF.sub(" ", scan_sentence)
+    has_slash_clash = _SLASH_CLASH_RE.search(scan_harvard) is not None
+    has_explicit_ctr = False
+    has_explicit_au = False
+    events: list[tuple[int, str, str]] = []
+
+    for h_match in _HARVARD_PHRASE.finditer(scan_harvard):
+        start, end = h_match.start(), h_match.end()
+        if _is_style_negated(scan_harvard, start, end):
+            continue
+        if h_match.group("explicit_ctr") is not None:
+            has_explicit_ctr = True
+            events.append((start, "harvard", "explicit_ctr"))
+        elif h_match.group("explicit_au") is not None:
+            has_explicit_au = True
+            events.append((start, "harvard", "explicit_au"))
+        else:
+            events.append((start, "harvard", "bare"))
+
+    for match in _UNAMBIGUOUS_STYLE.finditer(scan_sentence):
+        start, end = match.start(), match.end()
+        if _is_style_negated(scan_sentence, start, end):
+            continue
+        raw = (
+            match.group("apa_ed")
+            or match.group("mla_ed")
+            or match.group("oscola")
+            or match.group("named")
+            or match.group("city_named")
+        )
+        if raw:
+            events.append((start, "other", raw))
+
+    if is_ref_label or _REF_CONTEXT_CUE.search(scan_sentence):
+        for match in _CONTEXT_STYLE.finditer(scan_sentence):
+            start, end = match.start(), match.end()
+            if _is_style_negated(scan_sentence, start, end):
+                continue
+            style_raw = match.group("style")
+            base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
+            if base in _CONTEXT_VERB_STYLES:
+                if scan_sentence.startswith(("'s", "’s"), end):
+                    continue
+                prefix = scan_sentence[max(0, start - _STYLE_PREFIX_WINDOW) : start]
+                if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
+                    continue
+            events.append((start, "other", style_raw))
+
+    events.sort(key=lambda item: item[0])
+    return scan_sentence, events, has_explicit_ctr, has_explicit_au, has_slash_clash
+
+
+def _collect_brief_style_scan(
+    text: str,
+) -> tuple[
+    list[tuple[int, str, str]],
+    list[tuple[str, list[tuple[int, str, str]]]],
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+]:
+    ordered_events: list[tuple[int, str, str]] = []
+    sentence_records: list[tuple[str, list[tuple[int, str, str]]]] = []
+    has_explicit_ctr = False
+    has_explicit_au = False
+    has_au_uni_cue = False
+    has_uk_hk_uni_cue = False
+    has_slash_clash = False
+
+    for line_idx, line in enumerate(filter_non_reference_brief_lines(text)):
+        stripped_line = line.strip()
+        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None
+        line_has_prose_guard = _PROSE_TOPIC_GUARD.search(stripped_line) is not None
+        is_inst_meta_label = (
+            not line_has_prose_guard and _INSTITUTION_META_LABEL.match(stripped_line) is not None
+        )
+        is_cover_header_line = (
+            not line_has_prose_guard
+            and len(stripped_line) <= 95
+            and (
+                _COVER_HEADER_CUE.search(stripped_line) is not None
+                or (
+                    line_idx < 10
+                    and len(stripped_line.split()) <= 7
+                    and not stripped_line.endswith((".", "?", "!"))
+                )
+            )
+        )
+        for sentence in _REF_SENTENCE_BREAK.split(line):
+            if not sentence.strip():
+                continue
+            cleaned_harvard = _HARVARD_NON_REF.sub(" ", sentence)
+            has_ref_rubric_ctx = (
+                is_ref_label or _AU_REF_RUBRIC_CONTEXT.search(cleaned_harvard) is not None
+            )
+            if not has_au_uni_cue and _sentence_has_au_uni_cue(
+                sentence,
+                is_ref_label=is_ref_label,
+                is_inst_meta_label=is_inst_meta_label,
+                is_cover_header_line=is_cover_header_line,
+                has_ref_rubric_ctx=has_ref_rubric_ctx,
+                line_has_prose_guard=line_has_prose_guard,
+            ):
+                has_au_uni_cue = True
+            if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(
+                sentence,
+                is_ref_label=is_ref_label,
+                is_inst_meta_label=is_inst_meta_label,
+                is_cover_header_line=is_cover_header_line,
+                has_ref_rubric_ctx=has_ref_rubric_ctx,
+                line_has_prose_guard=line_has_prose_guard,
+            ):
+                has_uk_hk_uni_cue = True
+
+            scan_sentence, events, s_ctr, s_au, s_slash = _scan_sentence_style_events(
+                sentence, is_ref_label=is_ref_label
+            )
+            has_explicit_ctr = has_explicit_ctr or s_ctr
+            has_explicit_au = has_explicit_au or s_au
+            has_slash_clash = has_slash_clash or s_slash
+            if events:
+                sent_idx = len(sentence_records)
+                sentence_records.append((scan_sentence, events))
+                for _pos, kind, payload in events:
+                    ordered_events.append((sent_idx, kind, payload))
+
+    return (
+        ordered_events,
+        sentence_records,
+        has_explicit_ctr,
+        has_explicit_au,
+        has_au_uni_cue,
+        has_uk_hk_uni_cue,
+        has_slash_clash,
+    )
+
+
 def detect_referencing_styles(text: str) -> dict[str, Any]:
     """Return structured referencing-style detection for a brief or mark scheme.
 
@@ -482,118 +637,15 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
             _add_detected(label)
         return None
 
-    ordered_events: list[tuple[int, str, str]] = []
-    sentence_records: list[tuple[str, list[tuple[int, str, str]]]] = []
-    has_explicit_ctr = False
-    has_explicit_au = False
-    has_au_uni_cue = False
-    has_uk_hk_uni_cue = False
-    has_slash_clash = False
-
-    for line_idx, line in enumerate(filter_non_reference_brief_lines(text)):
-        stripped_line = line.strip()
-        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None
-        line_has_prose_guard = _PROSE_TOPIC_GUARD.search(stripped_line) is not None
-        is_inst_meta_label = (
-            not line_has_prose_guard and _INSTITUTION_META_LABEL.match(stripped_line) is not None
-        )
-        line_words = stripped_line.split()
-        is_cover_header_line = (
-            not line_has_prose_guard
-            and len(stripped_line) <= 95
-            and (
-                _COVER_HEADER_CUE.search(stripped_line) is not None
-                or (
-                    line_idx < 10
-                    and len(line_words) <= 7
-                    and not stripped_line.endswith((".", "?", "!"))
-                )
-            )
-        )
-        for sentence in _REF_SENTENCE_BREAK.split(line):
-            if not sentence.strip():
-                continue
-            cleaned_harvard = _HARVARD_NON_REF.sub(" ", sentence)
-            has_ref_rubric_ctx = (
-                is_ref_label or _AU_REF_RUBRIC_CONTEXT.search(cleaned_harvard) is not None
-            )
-            if not has_au_uni_cue and _sentence_has_au_uni_cue(
-                sentence,
-                is_ref_label=is_ref_label,
-                is_inst_meta_label=is_inst_meta_label,
-                is_cover_header_line=is_cover_header_line,
-                has_ref_rubric_ctx=has_ref_rubric_ctx,
-                line_has_prose_guard=line_has_prose_guard,
-            ):
-                has_au_uni_cue = True
-            if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(
-                sentence,
-                is_ref_label=is_ref_label,
-                is_inst_meta_label=is_inst_meta_label,
-                is_cover_header_line=is_cover_header_line,
-                has_ref_rubric_ctx=has_ref_rubric_ctx,
-                line_has_prose_guard=line_has_prose_guard,
-            ):
-                has_uk_hk_uni_cue = True
-
-            scan_sentence = _mask_non_instruction_spans(sentence)
-            scan_harvard = _HARVARD_NON_REF.sub(" ", scan_sentence)
-            if _SLASH_CLASH_RE.search(scan_harvard):
-                has_slash_clash = True
-
-            events: list[tuple[int, str, str]] = []
-            for h_match in _HARVARD_PHRASE.finditer(scan_harvard):
-                start, end = h_match.start(), h_match.end()
-                if _is_style_negated(scan_harvard, start, end):
-                    continue
-                if h_match.group("explicit_ctr") is not None:
-                    has_explicit_ctr = True
-                    events.append((start, "harvard", "explicit_ctr"))
-                elif h_match.group("explicit_au") is not None:
-                    has_explicit_au = True
-                    events.append((start, "harvard", "explicit_au"))
-                else:
-                    events.append((start, "harvard", "bare"))
-
-            for match in _UNAMBIGUOUS_STYLE.finditer(scan_sentence):
-                start, end = match.start(), match.end()
-                if _is_style_negated(scan_sentence, start, end):
-                    continue
-                raw = (
-                    match.group("apa_ed")
-                    or match.group("mla_ed")
-                    or match.group("oscola")
-                    or match.group("named")
-                )
-                if raw:
-                    base_raw = re.sub(r"\d+$", "", raw.split(" ", 1)[0].casefold())
-                    if base_raw in _CITY_STYLES and _CITY_STYLE_NON_REF_AFTER.match(
-                        scan_sentence, end
-                    ):
-                        continue
-                    events.append((start, "other", raw))
-
-            if is_ref_label or _REF_CONTEXT_CUE.search(scan_sentence):
-                for match in _CONTEXT_STYLE.finditer(scan_sentence):
-                    start, end = match.start(), match.end()
-                    if _is_style_negated(scan_sentence, start, end):
-                        continue
-                    style_raw = match.group("style")
-                    base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
-                    if base in _CONTEXT_VERB_STYLES:
-                        if scan_sentence.startswith(("'s", "’s"), end):
-                            continue
-                        prefix = scan_sentence[max(0, start - _STYLE_PREFIX_WINDOW) : start]
-                        if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
-                            continue
-                    events.append((start, "other", style_raw))
-
-            events.sort(key=lambda item: item[0])
-            if events:
-                sent_idx = len(sentence_records)
-                sentence_records.append((scan_sentence, events))
-                for _pos, kind, payload in events:
-                    ordered_events.append((sent_idx, kind, payload))
+    (
+        ordered_events,
+        sentence_records,
+        has_explicit_ctr,
+        has_explicit_au,
+        has_au_uni_cue,
+        has_uk_hk_uni_cue,
+        has_slash_clash,
+    ) = _collect_brief_style_scan(text)
 
     if has_explicit_ctr and not has_explicit_au:
         bare_harvard_target = "harvard_ctr"
@@ -607,12 +659,11 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
     sent_supported: dict[int, set[str]] = {}
     for sent_idx, kind, payload in ordered_events:
         if kind == "harvard":
-            if payload == "explicit_ctr":
-                resolved = "harvard_ctr"
-            elif payload == "explicit_au":
-                resolved = "harvard_au"
-            else:
-                resolved = bare_harvard_target
+            resolved = (
+                "harvard_ctr"
+                if payload == "explicit_ctr"
+                else ("harvard_au" if payload == "explicit_au" else bare_harvard_target)
+            )
             _add_supported(resolved)
             sent_supported.setdefault(sent_idx, set()).add(resolved)
         else:
@@ -627,11 +678,10 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
             style_conflict = True
         else:
             all_supported = set(supported)
-            has_choice_sentence = any(
+            style_conflict = not any(
                 sent_supported.get(idx) == all_supported and _sentence_offers_choice(sent, evs)
                 for idx, (sent, evs) in enumerate(sentence_records)
             )
-            style_conflict = not has_choice_sentence
 
     recommended = supported[0] if supported else "harvard_ctr"
     return {

@@ -494,3 +494,20 @@ def test_explicit_format_negations_and_report_modifiers_override_diary_heuristic
         )
         != "diary"
     )
+
+    # Negative-context guard: an essay or report discussing a reflective log/portfolio stays essay/report.
+    for code, prose_brief, expected in (
+        (
+            "NURS3004",
+            "Write an essay discussing a reflective portfolio in clinical practice, analysing evidence and decisions.\n",
+            "essay",
+        ),
+        (
+            "NURS3005",
+            "Write a report evaluating a reflective log in nursing training, analysing evidence and decisions.\n",
+            "report",
+        ),
+    ):
+        assert genre_from_brief_text(prose_brief) != "diary", code
+        _write_brief(code, prose_brief)
+        assert read_assignment(_open(code))["format"] == expected, code
