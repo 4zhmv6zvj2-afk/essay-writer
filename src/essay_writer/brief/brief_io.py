@@ -222,20 +222,57 @@ def _read_module_brief(essay_id: str) -> str:
     return ""
 
 
+_AU_ABBREV_TIERS: dict[str, int] = {
+    "HD": 4,
+    "D": 3,
+    "DN": 3,
+    "C": 2,
+    "CR": 2,
+    "P": 1,
+    "PS": 1,
+    "F": 0,
+    "FL": 0,
+    "N": 0,
+}
+
+
+def _contiguous_canonical_au_bands(line: str) -> list[str]:
+    """Return 3+ contiguous AU band tokens in canonical ascending or descending tier order."""
+    tokens = [tok.strip(" *`:") for tok in line.strip().split()]
+    best: list[str] = []
+    n = len(tokens)
+    for start in range(n):
+        first = tokens[start]
+        if first not in _AU_ABBREV_TIERS:
+            continue
+        for step in (-1, 1):
+            run = [first]
+            expected_tier = _AU_ABBREV_TIERS[first] + step
+            pos = start + 1
+            while pos < n and tokens[pos] in _AU_ABBREV_TIERS:
+                if _AU_ABBREV_TIERS[tokens[pos]] != expected_tier:
+                    break
+                run.append(tokens[pos])
+                expected_tier += step
+                pos += 1
+            if len(run) >= 3 and len(run) > len(best):
+                best = run
+    return best
+
+
 def au_abbrev_bands_in_line(line: str) -> list[str]:
-    """Return AU abbreviated grade-band tokens from a pipe- or whitespace-aligned header line."""
-    if not _TABULAR_SEP.search(line):
-        return []
-    if "|" in line:
-        cells = [cell.strip(" *`:") for cell in line.strip().strip("|").split("|")]
-    else:
-        cells = [cell.strip(" *`:") for cell in re.split(r"\t| {2,}", line.strip())]
-    matched = [cell for cell in cells if cell in AU_ABBREV_BAND_RANKS]
-    if "HD" in matched and len(matched) >= 2:
-        return matched
-    if len(matched) >= 3 and bool({"D", "DN", "C", "CR"} & set(matched)):
-        return matched
-    return []
+    """Return AU abbreviated grade-band tokens from a tabular or canonical PDF header line."""
+    if _TABULAR_SEP.search(line):
+        if "|" in line:
+            cells = [cell.strip(" *`:") for cell in line.strip().strip("|").split("|")]
+        else:
+            cells = [cell.strip(" *`:") for cell in re.split(r"\t| {2,}", line.strip())]
+        matched = [cell for cell in cells if cell in AU_ABBREV_BAND_RANKS]
+        if "HD" in matched and len(matched) >= 2:
+            return matched
+        if len(matched) >= 3 and bool({"D", "DN", "C", "CR"} & set(matched)):
+            return matched
+    return _contiguous_canonical_au_bands(line)
 
 
 def _text_has_band(text: str) -> bool:
@@ -249,13 +286,10 @@ def _rubric_band_count(text: str) -> int:
     ranges = _BAND_RANGE_TOKEN.findall(text)
     if len(ranges) >= 2:
         return len(ranges)
+    au_count = len(au_abbrev_bands_in_line(text))
     if _TABULAR_SEP.search(text):
-        return max(
-            len(ranges),
-            len(_NAMED_BAND_TOKEN.findall(text)),
-            len(au_abbrev_bands_in_line(text)),
-        )
-    return 0
+        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)), au_count)
+    return au_count
 
 
 def _is_rubric_header(lines: list[str], index: int) -> bool:

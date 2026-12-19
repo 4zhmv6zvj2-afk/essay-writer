@@ -470,3 +470,19 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
         "Question: Compare participants D, C, P, and F in the survey cohort.\n"
     )
     assert read_assignment(_plant("MGMT2009", initials_brief))["mark_scheme"] is False
+
+    # Single-space collapsed PDF AU band headers (canonical descending and ascending order).
+    from essay_writer.brief.brief_io import au_abbrev_bands_in_line
+
+    pdf_desc_brief = (
+        "Module code: MGMT2010\nGenre: essay\nQuestion: Evaluate trade policy.\n\n"
+        "Criterion HD D C P F\n"
+        "Analysis Original Strong Sound Basic Weak\n"
+    )
+    pdf_desc_rec = read_assignment(_plant("MGMT2010", pdf_desc_brief))
+    assert pdf_desc_rec["mark_scheme"] is True
+    assert pdf_desc_rec["highest_band"] == "HD"
+
+    assert au_abbrev_bands_in_line("Criterion F P C D HD") == ["F", "P", "C", "D", "HD"]
+    assert au_abbrev_bands_in_line("Compare options A B C D in the table.") == []
+    assert au_abbrev_bands_in_line("Sections C P cover methodology.") == []
