@@ -570,6 +570,14 @@ def test_normalize_and_format_author_are_idempotent(text: str) -> None:
     assert format_harvard_author(fmt_org1, organisation=True) == fmt_org1
 
 
+def _initials_key(person: tuple[str, str]) -> tuple[str, str]:
+    family, given = person
+    return (
+        _upper_surname(family).casefold(),
+        given_initials(given).casefold(),
+    )
+
+
 @_FAST
 @example(people=[("Smith", "Jane")], year="2022", with_et_al=False)
 @example(people=[("İbrahim", "Ahmet")], year="2024", with_et_al=True)
@@ -579,7 +587,7 @@ def test_normalize_and_format_author_are_idempotent(text: str) -> None:
     with_et_al=False,
 )
 @given(
-    people=st.lists(_person_strategy(), min_size=1, max_size=5),
+    people=st.lists(_person_strategy(), min_size=1, max_size=5, unique_by=_initials_key),
     year=st.sampled_from(["", "2022", "2024"]),
     with_et_al=st.booleans(),
 )

@@ -123,7 +123,7 @@ _SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE
 )
 _SECONDARY_AUTHOR_SPLIT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*(?:,\s*(?:and|&)\s+|,|\band\b|&)\s*", re.IGNORECASE
+    r"\s*+(?:,\s*+(?:and|&)\s++|,|\band\b|&)\s*+", re.IGNORECASE
 )
 _SECONDARY_PARTICLE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:van\s+der|van\s+den|van\s+['\u2019]t|von\s+der|de\s+la|de\s+los|de\s+las|"
@@ -1135,7 +1135,7 @@ _VISUAL_REF_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _VISUAL_LABEL_STRIP_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:table|figure|fig\.?)\s+\d+[A-Za-z]?\s*[.:–—-]?\s*",
+    r"^\s*(?:table|figure|fig\.?)\s+\d+[A-Za-z]?\s*+[.:–—-]?\s*+",
     re.IGNORECASE,
 )
 _VISUAL_STOPWORDS: Final[frozenset[str]] = frozenset(

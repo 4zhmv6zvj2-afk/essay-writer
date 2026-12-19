@@ -22,7 +22,9 @@ INVENT = "not-in-sources"
 ARGUMENT = "argument"
 
 _CITE = re.compile(r"\([^)]*\d{4}[^)]*\)")
-_SECTION_HEAD = re.compile(r"(?im)^\s*(?:#{1,3}\s*)?(?:section titles|sections)\s*:?\s*$")
+_SECTION_HEAD = re.compile(
+    r"(?im)^\s*(?:#{1,3}\s*)?(?:section titles|sections)[^\S\r\n]*+:?[^\S\r\n]*+$"
+)
 _SECTION_ITEM = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.+?)\s*$")
 _SECTION_NAMED = re.compile(r"(?im)^\s*section\s*:\s*(.+?)\s*$")
 _MD_HEAD = re.compile(r"(?m)^#{1,3}\s+(.+?)\s*$")

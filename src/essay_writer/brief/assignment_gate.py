@@ -102,11 +102,13 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
-_SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*:?\s*(.*)$")
+_SCHEME_HEAD = re.compile(
+    r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)[^\S\r\n]*+:?[^\S\r\n]*+(.*)$"
+)
 _WEIGHTS_HEAD = re.compile(
     r"(?im)^#{0,3}\s*(section\s+weights?|marking\s+breakdown|assessment\s+breakdown|"
     r"mark\s+breakdown|grade\s+breakdown|mark\s+allocation|points?\s+breakdown|weightings?)"
-    r"(?:\s*\([^)\n]{0,40}\))?\s*:?\s*(.*)$"
+    r"(?:\s*\([^)\n]{0,40}\))?[^\S\r\n]*+:?[^\S\r\n]*+(.*)$"
 )
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
@@ -222,9 +224,9 @@ _STOP = COMMON_STOPWORDS | frozenset(
         "before",
     }
 )
-BAND_RANGE = re.compile(r"(\d{1,3})\s*%?\s*[-–]\s*(\d{1,3})\s*%?")
+BAND_RANGE = re.compile(r"(\d{1,3})\s*+%?\s*+[-–]\s*(\d{1,3})\s*%?")
 _NUMERIC_BAND = re.compile(
-    r"(?<!\d)(?P<label>\d{1,3}\s*%?\s*\+|\d{1,3}\s*%?\s*[-–]\s*\d{1,3}\s*%?)(?!\d)"
+    r"(?<!\d)(?P<label>\d{1,3}\s*+%?\s*+\+|\d{1,3}\s*+%?\s*+[-–]\s*\d{1,3}\s*%?)(?!\d)"
 )
 _NOTCHED_BAND = re.compile(r"(?i)\b(?P<label>(?:upper|middle|lower)\s++(?P<score>100|[1-9]?\d))\b")
 _TABLE_UK_BAND = re.compile(
@@ -333,8 +335,8 @@ _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 # open a weights block. A labelled field or ordinary prose does not, whatever
 # percentage it carries, so `Word count: ... 10%` is not read as a weight.
 _PLAIN_WEIGHT_ROW = re.compile(
-    r"(?i)^\s*(?:[-*•]\s*|\d{1,2}[.)]\s*)?[A-Za-z][A-Za-z &/'().,\-]{0,63}"
-    r"\s*(?:—|–|-|:)?\s*\d{1,3}(?:\.\d+)?\s*(?:%|pts?|points?|marks?)\s*[.]?\s*$"
+    r"(?i)^\s*+(?:(?:[-*•]|\d{1,2}[.)])\s*+)?[A-Za-z](?:[A-Za-z &/'().,\-]{0,62}[A-Za-z&/'().,\-])?"
+    r"(?:\s*+[—–\-:]\s*+|\s*+)\d{1,3}(?:\.\d+)?\s*+(?:%|pts?|points?|marks?)\s*+(?:\.\s*+)?$"
 )
 _WEIGHT_HEADER_WORDS = frozenset(
     {
@@ -1240,9 +1242,9 @@ _TASK_STOP_HEADING = re.compile(
     r"submission(?:\s+(?:details|guidelines?|instructions|requirements|deadline|date))?|"
     r"learning\s+outcomes?|word\s+count|referencing|guidance|deliverables|"
     r"format|genre|formatting|presentation|assessment\s+type|assignment\s+type|"
-    r"module\s+code|module\s+title)\s*:?\s*$|"
+    r"module\s+code|module\s+title)\s*+:?\s*+$|"
     r"(?:word\s+count|assessment\s+type|assignment\s+type|module\s+(?:code|title)|"
-    r"submission\s+(?:date|deadline)|due\s+date|weighting)\s*(?:\t| {2,})\S)"
+    r"submission\s+(?:date|deadline)|due\s+date|weighting)(?:[^\S\r\n\t]*+\t[^\S\r\n]*+|[^\S\r\n\t]{2,}+)\S)"
 )
 
 

@@ -11,6 +11,10 @@ helper's own temp write, and secret files created at 0600 stay on this list.
 import re
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.contract
+
 ROOT = Path(__file__).parents[1] / "src" / "essay_writer"
 
 ALLOWED = {

@@ -7,6 +7,7 @@ import functools
 import importlib
 import pkgutil
 import re
+import re._parser as re_parser
 import subprocess
 import sys
 import time
@@ -35,7 +36,244 @@ _ADVERSARIAL_REGEX_PAYLOADS = (
     "1" * 80 + "x",
     "[" + "@S1, " * 35 + "bad",
     "  " * 60 + "x",
+    " " * 600 + "!",
+    "a" + " " * 600 + "!",
+    "a" + " | " * 250 + "!",
+    "|" * 400 + "!",
+    ":" * 400 + "!",
+    "no abstract available" + " " * 600 + "x",
+    "Harvard" + " " * 600 + "x",
+    "mark scheme" + " " * 600 + "x",
+    "1" + " " * 600 + "!",
+    "weighting" + " " * 600 + "!",
 )
+
+_ALL_WS: frozenset[str] = frozenset(chr(i) for i in range(0x110000) if chr(i).isspace())
+
+
+def _pure_ws_chars(node: tuple[object, object]) -> frozenset[str]:
+    """Return matched whitespace chars only when node is a pure-whitespace atom."""
+    op, av = node
+    if op is re_parser.SUBPATTERN:
+        body = list(av[3])  # type: ignore[index]
+        return _pure_ws_chars(body[0]) if len(body) == 1 else frozenset()
+    if op is re_parser.ATOMIC_GROUP:
+        body = list(av)  # type: ignore[call-overload]
+        return _pure_ws_chars(body[0]) if len(body) == 1 else frozenset()
+    if op is re_parser.BRANCH:
+        union: set[str] = set()
+        for br in av[1]:  # type: ignore[index]
+            branch_items = list(br)
+            if len(branch_items) != 1:
+                return frozenset()
+            chars = _pure_ws_chars(branch_items[0])
+            if not chars:
+                return frozenset()
+            union |= chars
+        return frozenset(union)
+    if op is re_parser.CATEGORY:
+        return _ALL_WS if av == re_parser.CATEGORY_SPACE else frozenset()
+    if op is re_parser.LITERAL and isinstance(av, int):
+        ch = chr(av)
+        return frozenset({ch}) if ch in _ALL_WS else frozenset()
+    if op is re_parser.IN and isinstance(av, list):
+        neg = bool(av) and av[0][0] is re_parser.NEGATE
+        items = av[1:] if neg else av
+        if neg:
+            if not any(
+                sop is re_parser.CATEGORY and sav == re_parser.CATEGORY_NOT_SPACE
+                for sop, sav in items
+            ):
+                return frozenset()
+            excluded: set[str] = set()
+            for sop, sav in items:
+                if sop is re_parser.LITERAL and isinstance(sav, int) and chr(sav) in _ALL_WS:
+                    excluded.add(chr(sav))
+                elif sop is re_parser.RANGE and isinstance(sav, tuple):
+                    lo, hi = sav
+                    excluded |= {ch for ch in _ALL_WS if lo <= ord(ch) <= hi}
+            return _ALL_WS - excluded
+        matched: set[str] = set()
+        for sop, sav in items:
+            if sop is re_parser.CATEGORY and sav == re_parser.CATEGORY_SPACE:
+                matched |= _ALL_WS
+            elif sop is re_parser.LITERAL and isinstance(sav, int) and chr(sav) in _ALL_WS:
+                matched.add(chr(sav))
+            elif sop is re_parser.RANGE and isinstance(sav, tuple):
+                lo, hi = sav
+                if hi - lo > 0x110000:
+                    return frozenset()
+                for cp in range(lo, hi + 1):
+                    ch = chr(cp)
+                    if ch not in _ALL_WS:
+                        return frozenset()
+                    matched.add(ch)
+            else:
+                return frozenset()
+        return frozenset(matched)
+    return frozenset()
+
+
+def _repeat_ws_chars(node: tuple[object, object], *, non_poss_only: bool) -> frozenset[str]:
+    op, av = node
+    ops = (
+        (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT)
+        if non_poss_only
+        else (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT, re_parser.POSSESSIVE_REPEAT)
+    )
+    if op in ops:
+        _lo, hi, sub = av  # type: ignore[misc]
+        if hi is re_parser.MAXREPEAT and len(sub) == 1:
+            return _pure_ws_chars(sub[0])
+    return frozenset()
+
+
+def _is_nullable_node(node: tuple[object, object]) -> bool:
+    op, av = node
+    if op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT, re_parser.POSSESSIVE_REPEAT):
+        lo, _hi, sub = av  # type: ignore[misc]
+        return lo == 0 or all(_is_nullable_node(s) for s in sub)
+    if op is re_parser.SUBPATTERN:
+        return all(_is_nullable_node(s) for s in av[3])  # type: ignore[index]
+    if op is re_parser.BRANCH:
+        return any(all(_is_nullable_node(s) for s in br) for br in av[1])  # type: ignore[index]
+    if op in (re_parser.ASSERT, re_parser.ASSERT_NOT, re_parser.AT):
+        return True
+    if op is re_parser.ATOMIC_GROUP:
+        return all(_is_nullable_node(s) for s in av)  # type: ignore[attr-defined]
+    return False
+
+
+def _leading_ws_repeat(node: tuple[object, object], *, non_poss_only: bool) -> frozenset[str]:
+    direct = _repeat_ws_chars(node, non_poss_only=non_poss_only)
+    if direct:
+        return direct
+    op, av = node
+    if op is re_parser.SUBPATTERN:
+        out: set[str] = set()
+        for s in av[3]:  # type: ignore[index]
+            out |= _leading_ws_repeat(s, non_poss_only=non_poss_only)
+            if not _is_nullable_node(s):
+                break
+        return frozenset(out)
+    if op is re_parser.ATOMIC_GROUP:
+        out = set()
+        for s in av:  # type: ignore[attr-defined]
+            out |= _leading_ws_repeat(s, non_poss_only=non_poss_only)
+            if not _is_nullable_node(s):
+                break
+        return frozenset(out)
+    if op is re_parser.BRANCH:
+        out = set()
+        for br in av[1]:  # type: ignore[index]
+            for s in br:
+                out |= _leading_ws_repeat(s, non_poss_only=non_poss_only)
+                if not _is_nullable_node(s):
+                    break
+        return frozenset(out)
+    if op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT, re_parser.POSSESSIVE_REPEAT):
+        out = set()
+        for s in av[2]:  # type: ignore[index]
+            out |= _leading_ws_repeat(s, non_poss_only=non_poss_only)
+            if not _is_nullable_node(s):
+                break
+        return frozenset(out)
+    return frozenset()
+
+
+def _trailing_non_poss_ws_repeat(node: tuple[object, object]) -> frozenset[str]:
+    direct = _repeat_ws_chars(node, non_poss_only=True)
+    if direct:
+        return direct
+    op, av = node
+    if op is re_parser.SUBPATTERN:
+        out: set[str] = set()
+        for s in reversed(list(av[3])):  # type: ignore[index]
+            out |= _trailing_non_poss_ws_repeat(s)
+            if not _is_nullable_node(s):
+                break
+        return frozenset(out)
+    if op is re_parser.BRANCH:
+        out = set()
+        for br in av[1]:  # type: ignore[index]
+            for s in reversed(list(br)):
+                out |= _trailing_non_poss_ws_repeat(s)
+                if not _is_nullable_node(s):
+                    break
+        return frozenset(out)
+    if op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT):
+        out = set()
+        for s in reversed(list(av[2])):  # type: ignore[index]
+            out |= _trailing_non_poss_ws_repeat(s)
+            if not _is_nullable_node(s):
+                break
+        return frozenset(out)
+    return frozenset()
+
+
+def _is_ws_only_nullable_seq(seq: object) -> bool:
+    for node in seq:  # type: ignore[attr-defined]
+        if _is_nullable_node(node):
+            continue
+        op, av = node
+        if op is re_parser.SUBPATTERN and _is_ws_only_nullable_seq(av[3]):
+            continue
+        if (
+            op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT, re_parser.POSSESSIVE_REPEAT)
+            and av[1] is re_parser.MAXREPEAT
+            and len(av[2]) == 1
+            and _pure_ws_chars(av[2][0])
+        ):
+            continue
+        return False
+    return True
+
+
+def _has_nested_ws_loop(node: tuple[object, object]) -> bool:
+    op, av = node
+    if op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT) and av[1] is re_parser.MAXREPEAT:  # type: ignore[index]
+        sub = list(av[2])  # type: ignore[index]
+        has_inner_ws = any(_leading_ws_repeat(s, non_poss_only=False) for s in sub)
+        if has_inner_ws and _is_ws_only_nullable_seq(sub):
+            return True
+    return False
+
+
+def _seq_has_overlapping_ws(seq: object) -> bool:
+    items = list(seq)  # type: ignore[call-overload]
+    for i, node in enumerate(items):
+        op, av = node
+        if _has_nested_ws_loop(node):
+            return True
+        if op is re_parser.SUBPATTERN and _seq_has_overlapping_ws(av[3]):
+            return True
+        if op is re_parser.BRANCH and any(_seq_has_overlapping_ws(br) for br in av[1]):
+            return True
+        if op in (re_parser.ASSERT, re_parser.ASSERT_NOT) and _seq_has_overlapping_ws(av[1]):
+            return True
+        if op is re_parser.ATOMIC_GROUP and _seq_has_overlapping_ws(av):
+            return True
+        if op in (
+            re_parser.MAX_REPEAT,
+            re_parser.MIN_REPEAT,
+            re_parser.POSSESSIVE_REPEAT,
+        ) and _seq_has_overlapping_ws(av[2]):
+            return True
+        tail_ws = _trailing_non_poss_ws_repeat(node)
+        if tail_ws:
+            j = i + 1
+            while j < len(items):
+                head_ws = _leading_ws_repeat(items[j], non_poss_only=False)
+                if tail_ws & head_ws:
+                    return True
+                if not _is_nullable_node(items[j]):
+                    break
+                j += 1
+    return False
+
+
+def _has_overlapping_ws_quantifier(pattern: str, flags: int = 0) -> bool:
+    return _seq_has_overlapping_ws(re_parser.parse(pattern, flags))
 
 
 @functools.cache
@@ -106,6 +344,59 @@ def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
                         slow.append(f"{modinfo.name}.{attr}: {elapsed:.3f}s on {payload[:24]!r}")
     assert checked > 100
     assert slow == []
+
+
+def test_compiled_src_regexes_avoid_overlapping_whitespace_backtracking() -> None:
+    """Reject adjacent non-possessive whitespace quantifiers across optional delimiters."""
+    for bad in (
+        r"(\s)+\s*",
+        r"(?P<x>\s)+\s*",
+        r"\s*(\s)+",
+        r"\s*(\s)++",
+        r"([ \t])+\s*",
+        r"(?: |\t)+\s*",
+        r"[\t-\r]+\s*",
+        r"\u2003*\s*",
+        r"\s*%?\s*",
+        r"\s*–?\s*",
+        r"\s*\s*",
+        r"\s*(foo)?\s*",
+        r"\s*(?:x(?:y)?)?\s*",
+        r"(\s*)%?\s*",
+        r"\s*(?P<x>\s*)",
+        r"(?=\s*\s*)",
+        r"(\s*)+",
+        r"(\s+)+",
+        r"\s*\s++",
+        r"\s*\s*+",
+        r"\s*(?:\t| {2,})\S",
+    ):
+        assert _has_overlapping_ws_quantifier(bad), bad
+    for good in (
+        r"\s*+%?\s*+",
+        r"\n[ \t]*\n+",
+        r"[^\S\r\n]*+:?[^\S\r\n]*+",
+        r"(?:[A-Z]\.\s++)+",
+        r"[a-z ]+\s*",
+        r"[^\s\r\n]+\s*",
+    ):
+        assert not _has_overlapping_ws_quantifier(good), good
+
+    violations: list[str] = []
+    checked = 0
+    for pkg in (essay_writer, camp_cite):
+        for modinfo in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
+            if "._vendor" in modinfo.name or modinfo.name.endswith(".__main__"):
+                continue
+            mod = importlib.import_module(modinfo.name)
+            for attr, val in vars(mod).items():
+                if not isinstance(val, re.Pattern) or not isinstance(val.pattern, str):
+                    continue
+                checked += 1
+                if _has_overlapping_ws_quantifier(val.pattern, val.flags):
+                    violations.append(f"{modinfo.name}.{attr}")
+    assert checked > 100
+    assert violations == []
 
 
 def test_author_particles_table_has_one_owner() -> None:

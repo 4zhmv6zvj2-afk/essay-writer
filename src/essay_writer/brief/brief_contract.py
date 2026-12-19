@@ -65,8 +65,8 @@ _PROGRAMME_LINE = re.compile(
     r"(?:program(?:me)?|degree(?:[ \t]++(?:title|name))?)[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)([^\n]++)$"
 )
 _REPORT_LIST_HEAD = re.compile(
-    r"(?i)^\s*#{0,3}\s*(?:(?:required|report|main)\s+){0,2}"
-    r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*:?\s*$"
+    r"(?i)^\s*+(?:#{1,3}\s*+)?(?:(?:required|report|main)\s+){0,2}"
+    r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*+:?\s*+$"
 )
 _REPORT_LIST_ITEM = re.compile(r"^\s*+(?:[-*]|\d{1,2}[.)])\s++(\S.*)$")
 
