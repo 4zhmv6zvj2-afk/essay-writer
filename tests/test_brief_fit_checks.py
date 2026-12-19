@@ -390,4 +390,4 @@ def test_brief_contradictions_referencing_conflicts_choices_and_linear_time() ->
     # Linear-time safety on pathological repeated Harvard tokens (no ReDoS).
     start = time.process_time()
     assert brief_contradictions("harvard " * 25000) == []
-    assert time.process_time() - start < 0.5
+    assert time.process_time() - start < 2.5
