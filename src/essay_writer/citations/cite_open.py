@@ -1539,7 +1539,7 @@ def extract_pdf_pages(data: bytes) -> list[str]:
     fallback = _page_texts_fallback(data)
     if _looks_like_text_fallback(data, fallback):
         return fallback
-    return [""]
+    return [""] * max(1, len(fallback))
 
 
 def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
