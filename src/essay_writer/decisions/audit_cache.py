@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from decision_model import DEFAULT_SENTINEL_PROMPT_VERSION, scrub_local_paths
 from decision_model.cache import has_any_float as _dm_has_any_float
 from decision_model.cache import sha256_canonical as _dm_sha256_canonical
 from essay_writer.decisions import adapter as decision_client
@@ -52,24 +53,13 @@ MAX_RANGE_PAGES: Final[int] = 3
 PLAN_AUDIT_PROMPT_VERSION: Final[str] = "plan_audit_v4"
 CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_audit_v5"
 MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION: Final[str] = "claim_multimodal_audit_v4"
-SENTINEL_PROMPT_VERSION: Final[str] = "sentinel_v2"
+SENTINEL_PROMPT_VERSION: Final[str] = DEFAULT_SENTINEL_PROMPT_VERSION
 
 PLAN_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
     {"supports_claim", "partial_or_weak", "not_addressed", "contradicts_claim"}
 )
 LEGACY_PLAN_LABEL_ALIASES: Final[dict[str, str]] = {"weak_or_tangential": "partial_or_weak"}
 
-_HOME_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?:file://(?:localhost)?|[A-Za-z]:)?(?:<home>|<volume>)(?:[\\/][^\s"'`,;}\])<>]+)*""",
-    re.IGNORECASE,
-)
-_LOCAL_ABS_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?<![A-Za-z0-9._-])(?:file://(?:localhost)?/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+|~[\\/][^\s"'`,;}\])<>]+|(?<!/)/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+)""",
-    re.IGNORECASE,
-)
-_WINDOWS_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?<![A-Za-z0-9._-])[A-Za-z]:[\\/][^\s"'`,;}\])<>]+"""
-)
 _PDF_TRAILER_ID_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"/ID\s*+\[\s*+<[0-9A-Fa-f]{1,64}>\s*+<[0-9A-Fa-f]{1,64}>\s*+\]"
 )
@@ -129,9 +119,7 @@ def scrub_audit_text(text: object, *, max_chars: int) -> str:
             break
         cleaned = next_cleaned
     cleaned = redaction.scrub(cleaned)
-    cleaned = _HOME_TAIL_RE.sub("[path]", cleaned)
-    cleaned = _LOCAL_ABS_PATH_RE.sub("[path]", cleaned)
-    cleaned = _WINDOWS_PATH_RE.sub("[path]", cleaned)
+    cleaned = scrub_local_paths(cleaned)
     cleaned = " ".join(cleaned.split()).strip()
     if len(cleaned) <= max_chars:
         return cleaned

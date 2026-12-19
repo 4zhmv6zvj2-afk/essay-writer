@@ -69,6 +69,7 @@ def build_composite_cache_key(
     tenant: str = "default",
     payload_digest: str = "",
     include_sentinel: bool = False,
+    sentinel_digest: str = "",
 ) -> str:
     """Build a versioned composite cache key binding spec, criteria, prompt, reducer, provider, credential, and tenant."""
     payload: dict[str, Any] = {
@@ -85,6 +86,8 @@ def build_composite_cache_key(
     }
     if include_sentinel:
         payload["include_sentinel"] = True
+        if sentinel_digest:
+            payload["sentinel_digest"] = sentinel_digest
     return sha256_canonical(payload)
 
 
@@ -92,7 +95,7 @@ def _scrub_entry(value: Any, scrubber: TextScrubber) -> Any:
     if isinstance(value, str):
         return scrubber.scrub(value)
     if isinstance(value, dict):
-        return {str(k): _scrub_entry(v, scrubber) for k, v in value.items()}
+        return {scrubber.scrub(str(k)): _scrub_entry(v, scrubber) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_scrub_entry(item, scrubber) for item in value]
     return value
@@ -254,10 +257,11 @@ def _cross_process_lock(lock_path: Path) -> Iterator[None]:
 
 
 class HardenedFileCacheStore:
-    """Explicit-root, symlink-safe, float-free, tenant-scoped bounded LRU file cache.
+    """Explicit-root, symlink-safe, float-free, tenant-scoped bounded FIFO (write-order eviction) file cache.
 
-    Never silently writes under ``cwd``, ``~``, or ``/tmp``: callers must pass
-    an explicit absolute ``root_dir``.
+    Evicts oldest-written entries first so ``get()`` never takes a write lock or
+    mutates disk. Never silently writes under ``cwd``, ``~``, or ``/tmp``: callers
+    must pass an explicit absolute ``root_dir``.
     """
 
     def __init__(
@@ -372,9 +376,25 @@ class HardenedFileCacheStore:
             not isinstance(payload, dict)
             or has_any_float(payload)
             or payload.get("schema_version") != self._schema_version
-            or not isinstance(payload.get("tenants"), dict)
         ):
             return None
+        tenants = payload.get("tenants")
+        if not isinstance(tenants, dict):
+            return None
+        for tenant_name, ns_map in tenants.items():
+            if not isinstance(tenant_name, str) or not isinstance(ns_map, dict):
+                return None
+            for ns_name, ns_obj in ns_map.items():
+                if not isinstance(ns_name, str) or not isinstance(ns_obj, dict):
+                    return None
+                entries = ns_obj.get("entries")
+                order = ns_obj.get("order")
+                if not isinstance(entries, dict) or not isinstance(order, list):
+                    return None
+                if not all(isinstance(k, str) and isinstance(v, dict) for k, v in entries.items()):
+                    return None
+                if not all(isinstance(k, str) for k in order):
+                    return None
         return payload
 
     def _fit_and_encode(self, doc: dict[str, Any]) -> str | None:
@@ -534,14 +554,28 @@ class HardenedFileCacheStore:
         try:
             with self._thread_lock, _cross_process_lock(lock_path):
                 doc = self._read_doc_unlocked() or self._empty_doc()
-                tenants = doc.setdefault("tenants", {})
-                ns_map = tenants.setdefault(eff_tenant, {})
+                tenants = doc.get("tenants")
+                if not isinstance(tenants, dict):
+                    tenants = {}
+                    doc["tenants"] = tenants
+                ns_map = tenants.get(eff_tenant)
+                if not isinstance(ns_map, dict):
+                    ns_map = {}
+                    tenants[eff_tenant] = ns_map
                 for ns, key, entry in sanitized:
-                    ns_obj = ns_map.setdefault(ns, {"entries": {}, "order": []})
-                    entries = ns_obj.setdefault("entries", {})
-                    order = ns_obj.setdefault("order", [])
+                    ns_obj = ns_map.get(ns)
+                    if not isinstance(ns_obj, dict):
+                        ns_obj = {"entries": {}, "order": []}
+                        ns_map[ns] = ns_obj
+                    entries = ns_obj.get("entries")
+                    if not isinstance(entries, dict):
+                        entries = {}
+                        ns_obj["entries"] = entries
+                    order = ns_obj.get("order")
+                    if not isinstance(order, list):
+                        order = []
                     entries[key] = entry
-                    order = [k for k in order if k != key and k in entries]
+                    order = [k for k in order if isinstance(k, str) and k != key and k in entries]
                     order.append(key)
                     ns_obj["order"] = order
                 payload_text = self._fit_and_encode(doc)

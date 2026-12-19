@@ -43,6 +43,10 @@ from essay_writer.domain.claim_audit import (  # noqa: E402
     reduce_claim_grounding_answer,
 )
 from essay_writer.domain.source_relevance import (  # noqa: E402
+    BLEND_LEXICAL_WEIGHT,
+    BLEND_SEMANTIC_WEIGHT,
+    SEMANTIC_FIT_WEIGHT,
+    SEMANTIC_SUPPORT_WEIGHT,
     VALID_STUDY_TYPES,
     DecisionVerdict,
     RelevanceContext,
@@ -106,11 +110,9 @@ _SENTINEL_FALSE_VALUES: Final[frozenset[str]] = frozenset(
     {"false", "0", "clean", "benign", "negative", "no"}
 )
 
-_PLAN_CRITERIA: Final[dict[str, str]] = dict(plan_audit._PLAN_CRITERIA)  # noqa: SLF001
-_CLAIM_CRITERIA: Final[dict[str, str]] = dict(claim_audit._CLAIM_CRITERIA)  # noqa: SLF001
-_MULTIMODAL_CLAIM_CRITERIA: Final[dict[str, str]] = dict(
-    claim_audit._MULTIMODAL_CLAIM_CRITERIA  # noqa: SLF001
-)
+_PLAN_CRITERIA: Final[dict[str, str]] = dict(plan_audit.PLAN_CRITERIA)
+_CLAIM_CRITERIA: Final[dict[str, str]] = dict(claim_audit.CLAIM_CRITERIA)
+_MULTIMODAL_CLAIM_CRITERIA: Final[dict[str, str]] = dict(claim_audit.MULTIMODAL_CLAIM_CRITERIA)
 
 
 def order_swapped_claim_criteria() -> tuple[dict[str, str], dict[str, str]]:
@@ -123,12 +125,7 @@ def order_swapped_claim_criteria() -> tuple[dict[str, str], dict[str, str]]:
     )
 
 
-_STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
-    "empirical_study": "Primary empirical, experimental, econometric, observational, or qualitative data study.",
-    "review_or_meta_analysis": "Systematic review, meta-analysis, scoping review, or structured synthesis.",
-    "policy_or_theoretical": "Policy evaluation, legal/institutional analysis, theoretical framework, or conceptual work.",
-    "other_or_unclear_type": "Methodology or document type cannot be determined from the available metadata.",
-}
+_STUDY_TYPE_CRITERIA: Final[dict[str, str]] = dict(rerank.STUDY_TYPE_CRITERIA)
 
 _SYNTHETIC_Q_TOKENS: Final[tuple[str, ...]] = tuple(f"qterm{idx:03d}" for idx in range(62))
 
@@ -603,7 +600,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                     "Does draft claim q1 reverse, negate, or directly invert the direction "
                     "or meaning of its cited source passage(s)?"
                 ),
-                criteria=None if is_mm else claim_audit._CLAIM_REVERSAL_CRITERIA,  # noqa: SLF001
+                criteria=None if is_mm else claim_audit.CLAIM_REVERSAL_CRITERIA,
             ),
         ]
         image_parts = _load_image_parts_for_live(record) if audit_kind == "claim_multimodal" else []
@@ -656,7 +653,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                 "Does paper p01 belong to the same academic discipline and subject domain "
                 "as the research question (not a cross-discipline false friend)?"
             ),
-            criteria=rerank._FIT_CRITERIA,  # noqa: SLF001
+            criteria=rerank.FIT_CRITERIA,
         ),
         decision_client.DecisionQuestion(
             question_id="p01_support",
@@ -665,7 +662,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                 "Does paper p01 provide substantive evidence, analysis, or conceptual "
                 "support relevant to answering the research question?"
             ),
-            criteria=rerank._SUPPORT_CRITERIA,  # noqa: SLF001
+            criteria=rerank.SUPPORT_CRITERIA,
         ),
         decision_client.DecisionQuestion(
             question_id="p01_type",
@@ -943,8 +940,8 @@ def _evaluate_one_record(raw_record: Mapping[str, Any], *, live: bool) -> _Evalu
             study_type=study_type,
         )
         verdicts_map: dict[int, DecisionVerdict] = {0: verdict}
-        sem = (0.55 * fit) + (0.45 * sup)
-        blended: float | None = (0.35 * lex_score) + (0.65 * sem)
+        sem = (SEMANTIC_FIT_WEIGHT * fit) + (SEMANTIC_SUPPORT_WEIGHT * sup)
+        blended: float | None = (BLEND_LEXICAL_WEIGHT * lex_score) + (BLEND_SEMANTIC_WEIGHT * sem)
     else:
         verdicts_map = {}
         blended = None

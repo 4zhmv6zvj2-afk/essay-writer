@@ -3739,8 +3739,8 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         EvidenceSpanRef,
     )
 
-    # Hard floor invariant: no tier in _PLAN_SHRINK_BUDGETS shrinks excerpt_chars below 300.
-    assert all(budget[3] >= 300 for budget in plan_audit._PLAN_SHRINK_BUDGETS)  # noqa: SLF001
+    # Hard floor invariant: no tier in PLAN_SHRINK_BUDGETS shrinks excerpt_chars below 300.
+    assert all(budget[3] >= 300 for budget in plan_audit.PLAN_SHRINK_BUDGETS)
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -6267,12 +6267,9 @@ def test_claim_passage_shrink_floor_400_and_batch_split_never_crushes_passages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
 
-    # 1. Zero sub-400 tiers exist in _CLAIM_SHRINK_BUDGETS
-    assert claim_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
-    assert all(
-        page_lim >= 400
-        for _sent_lim, page_lim in claim_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
-    )
+    # 1. Zero sub-400 tiers exist in CLAIM_SHRINK_BUDGETS
+    assert claim_audit.CLAIM_SHRINK_BUDGETS
+    assert all(page_lim >= 400 for _sent_lim, page_lim in claim_audit.CLAIM_SHRINK_BUDGETS)
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -7252,7 +7249,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
     monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", len(_small_b) + 10)
     monkeypatch.setattr(
         claim_audit,
-        "_CLAIM_SHRINK_BUDGETS",
+        "CLAIM_SHRINK_BUDGETS",
         ((600, 4500), (240, 400)),
     )
     res_shrink = claim_audit.audit_draft_grounding(
@@ -9055,7 +9052,7 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
     assert audit_cache.SENTINEL_PROMPT_VERSION == "sentinel_v2"
 
     # 2. Verbatim 4-label Text Lane criteria & untouched 3-label Visual Lane criteria
-    assert claim_audit._CLAIM_CRITERIA == {  # noqa: SLF001
+    assert claim_audit.CLAIM_CRITERIA == {
         "supported": (
             "The source backs this claim, including cautious downward hedging and fair "
             "multi-source synthesis."
@@ -9073,7 +9070,7 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
             "missing information)."
         ),
     }
-    assert set(claim_audit._MULTIMODAL_CLAIM_CRITERIA.keys()) == {  # noqa: SLF001
+    assert set(claim_audit.MULTIMODAL_CLAIM_CRITERIA.keys()) == {
         "supported",
         "extrapolatory",
         "contradicted",
@@ -9192,7 +9189,7 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
     assert audit_cache.PLAN_VERDICT_LABELS == frozenset(
         {"supports_claim", "partial_or_weak", "not_addressed", "contradicts_claim"}
     )
-    assert plan_audit._PLAN_CRITERIA == {  # noqa: SLF001
+    assert plan_audit.PLAN_CRITERIA == {
         "supports_claim": (
             "The cited source abstract, findings, or excerpt clearly supports the planned claim."
         ),
@@ -9209,6 +9206,7 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
             "the planned claim."
         ),
     }
+    # When contra_prob < 0.60, distribution-wins selects the argmax non-contradiction label.
     assert (
         plan_audit.resolve_plan_verdict_label(
             DecisionAnswer(
@@ -9223,7 +9221,7 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
                 },
             )
         )
-        == "partial_or_weak"
+        == "supports_claim"
     )
     assert (
         plan_audit.resolve_plan_verdict_label(
@@ -9256,4 +9254,159 @@ def test_pr_c_claim_audit_v5_plan_audit_v4_and_visual_lane_isolation() -> None:
             )
         )
         == "partial_or_weak"
+    )
+
+
+def test_legacy_extrapolatory_cached_verdict_reads_as_overclaims(tmp_path: Path) -> None:
+    """Legacy 'extrapolatory' cached entries (single-claim and verdicts-map) read as 'overclaims'."""
+    cache_dir = tmp_path / "legacy_cache"
+    cache_dir.mkdir(mode=0o700)
+    disk_doc = {
+        "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
+        "namespaces": {
+            "plan": {"entries": {}, "order": []},
+            "claim": {
+                "entries": {
+                    "k_single": {
+                        "audit_kind": "claim",
+                        "resolved_provider": "typesafe",
+                        "resolved_model": "jev-1.16.0",
+                        "verdict": "extrapolatory",
+                    },
+                    "k_map": {
+                        "audit_kind": "claim",
+                        "resolved_provider": "typesafe",
+                        "resolved_model": "jev-1.16.0",
+                        "verdicts": {"s1": "extrapolatory", "s2": "supported"},
+                    },
+                },
+                "order": ["k_single", "k_map"],
+            },
+            "claim_multimodal": {"entries": {}, "order": []},
+        },
+    }
+    (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text(
+        json.dumps(disk_doc), encoding="utf-8"
+    )
+
+    loaded = audit_cache.read_disk_cache(cache_dir)
+    assert loaded is not None
+
+    single_hit = audit_cache.lookup_single_claim_from_snapshot(
+        loaded,
+        cache_dir,
+        "k_single",
+        audit_kind="claim",
+        provider_preference="typesafe",
+        expected_primary_provider="typesafe",
+    )
+    assert single_hit is not None
+    assert single_hit[0] == "overclaims"
+
+    map_hit = audit_cache.cache_lookup(
+        cache_dir,
+        "k_map",
+        audit_kind="claim",
+        provider_preference="typesafe",
+        expected_primary_provider="typesafe",
+    )
+    assert map_hit == {"s1": "overclaims", "s2": "supported"}
+
+
+def test_plan_verdict_distribution_wins_over_disagreeing_choice() -> None:
+    """plan_audit.resolve_plan_verdict_label prefers valid probabilities over raw choice."""
+    from essay_writer.decisions import plan_audit
+    from essay_writer.decisions.adapter import DecisionAnswer
+
+    # Disagreeing raw choice loses to argmax among non-contradiction labels when contra < 0.60.
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="supports_claim",
+                probabilities={
+                    "supports_claim": 0.15,
+                    "partial_or_weak": 0.20,
+                    "not_addressed": 0.50,
+                    "contradicts_claim": 0.15,
+                },
+            )
+        )
+        == "not_addressed"
+    )
+    # choice=None is accepted when probabilities are valid.
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice=None,
+                probabilities={
+                    "supports_claim": 0.55,
+                    "partial_or_weak": 0.25,
+                    "not_addressed": 0.10,
+                    "contradicts_claim": 0.10,
+                },
+            )
+        )
+        == "supports_claim"
+    )
+    # Tie prefers norm_choice if tied at max, else conservative order partial_or_weak > not_addressed > supports_claim.
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="not_addressed",
+                probabilities={
+                    "supports_claim": 0.40,
+                    "not_addressed": 0.40,
+                    "contradicts_claim": 0.20,
+                },
+            )
+        )
+        == "not_addressed"
+    )
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="contradicts_claim",
+                probabilities={
+                    "supports_claim": 0.30,
+                    "not_addressed": 0.30,
+                    "contradicts_claim": 0.40,
+                },
+            )
+        )
+        == "not_addressed"
+    )
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="contradicts_claim",
+                probabilities={
+                    "supports_claim": 0.30,
+                    "partial_or_weak": 0.30,
+                    "contradicts_claim": 0.40,
+                },
+            )
+        )
+        == "partial_or_weak"
+    )
+    # Overflowing int probability (10**400) degrades cleanly instead of crashing.
+    assert (
+        plan_audit.resolve_plan_verdict_label(
+            DecisionAnswer(
+                question_id="p01",
+                kind="choice",
+                choice="supports_claim",
+                probabilities={"supports_claim": 10**400},  # type: ignore[dict-item]
+            )
+        )
+        == "supports_claim"
     )

@@ -10,7 +10,7 @@
 
 ## Plain-English Check Labels (Single Source of Truth)
 
-When optional claim checking is turned on for your draft (Phase 4 Text Lane), every checked sentence gets one of these plain-English labels. *(This table matches `_CLAIM_CRITERIA` in `src/essay_writer/decisions/claim_audit.py` word-for-word and is linked from our setup and calibration guides.)*
+When optional claim checking is turned on for your draft (Phase 4 Text Lane), every checked sentence gets one of these plain-English labels. *(This table matches `CLAIM_CRITERIA` in `src/essay_writer/decisions/claim_audit.py` word-for-word and is linked from our setup and calibration guides.)*
 
 | Label | Plain-English Meaning | What Happens Next |
 | --- | --- | --- |
@@ -64,7 +64,7 @@ Why separate fast triage from the final check? In a real essay, genuine contradi
 When you turn on optional claim checking (`ESSAY_WRITER_DECISION_AUDIT`), Phase 4 runs two strictly separate checking lanes:
 
 - **Text Lane (`claim_audit_v5`):** Checks paraphrased cited sentences against their opened page text using a **4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)**. Including `not_addressed` keeps unrelated or wrong-page citations from forcing false `contradicted` or `overclaims` labels, while the separate `_rev` yes/no probability targets sign, direction, negation, or number reversals directly.
-- **Visual Lane (`claim_multimodal_audit_v4` — Google options only):** When a cited PDF page contains charts, tables, diagrams, large images, or very little extractable text, up to 3 pages are checked in memory (never saved to disk; never sent to TypeSafe AI or OpenRouter). **Visual Lane stays 3-label (`supported`, `extrapolatory`, `contradicted`) until the `MuSciClaims` multimodal benchmark finishes.**
+- **Visual Lane (`claim_multimodal_audit_v4` — Google options only):** When a cited PDF page contains charts, tables, diagrams, large images, or very little extractable text, up to 3 pages are checked in memory (never saved to disk; never sent to TypeSafe AI or OpenRouter). **The Visual Lane *prompt* stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until the `MuSciClaims` multimodal benchmark finishes; the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).**
 
 ---
 
@@ -93,12 +93,12 @@ When you turn on optional claim checking (`ESSAY_WRITER_DECISION_AUDIT`), Phase 
 
 ### A.3 Stop 1 (`plan_audit_v4`) & Phase 4 (`claim_audit_v5`) Reduction Rules
 
-- **Stop 1 (`plan_audit_v4`):** 4-way choice over `supports_claim`, `partial_or_weak`, `not_addressed`, `contradicts_claim` (legacy alias `weak_or_tangential` → `partial_or_weak`). When a valid probability distribution ($\sum p_i \in [0.98, 1.02]$) is present, `"contradicts_claim"` is emitted iff $P(\text{contradicts\_claim}) \ge 0.60$; raw `contradicts_claim` below `0.60` (or with no distribution) demotes to `"partial_or_weak"`.
+- **Stop 1 (`plan_audit_v4`):** 4-way choice over `supports_claim`, `partial_or_weak`, `not_addressed`, `contradicts_claim` (legacy alias `weak_or_tangential` → `partial_or_weak`). When a valid probability distribution ($\sum p_i \in [0.98, 1.02]$) is present, `"contradicts_claim"` is emitted iff $P(\text{contradicts\_claim}) \ge 0.60$; otherwise the $\arg\max$ non-contradiction label (`supports_claim`, `partial_or_weak`, `not_addressed`) is chosen (preferring raw `choice` on ties, else conservative order `partial_or_weak` > `not_addressed` > `supports_claim`). Raw `contradicts_claim` with no valid distribution demotes to `"partial_or_weak"`.
 - **Phase 4 Text Lane (`claim_audit_v5`):** Uses **4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)**. `reduce_claim_grounding_answer` (in `src/essay_writer/domain/claim_audit.py`) normalises legacy `extrapolatory` → `overclaims` and validates $\sum p_i \in [0.98, 1.02]$ before applying:
   1. `"contradicted"` if $p_{\text{rev}} \ge 0.70 \lor (p_{\text{con}} \ge 0.55 \land p_{\text{rev}} \ge 0.35) \lor p_{\text{con}} \ge 0.70$.
   2. Otherwise, if $p_{\text{con}} < 0.40 \land p_{\text{rev}} < 0.50$, picks $\arg\max$ over `{overclaims, not_addressed, supported}` iff `best_p >= 0.45`, `best_p > p_con`, and `best_p` strictly beats the other two non-contradicted labels.
   3. Otherwise returns `"uncertain"` (abstention). If the distribution is missing, $p_{\text{rev}} \ge 0.70$ still emits `"contradicted"`, else `"uncertain"`.
-- **Visual Lane (`claim_multimodal_audit_v4`):** Remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until `MuSciClaims` completes.
+- **Visual Lane (`claim_multimodal_audit_v4`):** The prompt remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until `MuSciClaims` completes; the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
 - **Reviewer Priority Queue (`merge_priority_audit_sentence_ids`):**
   - **Tier 0:** semantic `contradicted`
   - **Tier 1:** semantic `not_addressed` or deterministic `number_mismatch` / `no_overlap`

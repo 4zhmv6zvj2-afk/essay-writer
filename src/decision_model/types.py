@@ -68,6 +68,7 @@ DEFAULT_PROVIDER_MODELS: Final[dict[str, tuple[str, ...]]] = {
 DEFAULT_GOOGLE_MODEL: Final[str] = DEFAULT_PROVIDER_MODELS["google_ai_studio"][0]
 DEFAULT_TYPESAFE_MODEL: Final[str] = DEFAULT_PROVIDER_MODELS["typesafe"][0]
 DEFAULT_OPENROUTER_MODEL: Final[str] = DEFAULT_PROVIDER_MODELS["openrouter"][0]
+DEFAULT_SENTINEL_PROMPT_VERSION: Final[str] = "sentinel_v2"
 DEFAULT_DEADLINE_SECONDS: Final[float] = 10.0
 OPENROUTER_MAX_ESTIMATED_TOKENS: Final[int] = 24_000
 MAX_RESPONSE_BYTES: Final[int] = 512 * 1024
@@ -227,7 +228,7 @@ class CheckSpec:
     thresholds: Mapping[str, float] = field(default_factory=dict)
     prompt_version: str = "v1"
     model_hint: str | None = None
-    sentinel_version: str = "sentinel_v2"
+    sentinel_version: str = DEFAULT_SENTINEL_PROMPT_VERSION
     sentinel_threshold: float = 0.75
     reducer_version: str = "v1"
     schema_version: int = 2
@@ -239,12 +240,15 @@ class CheckSpec:
             raise ValueError(f"Unsupported check mode: {self.mode!r}")
         if not isinstance(self.instructions, str) or not self.instructions.strip():
             raise ValueError("instructions must be a non-empty string")
-        if (
-            isinstance(self.sentinel_threshold, bool)
-            or not isinstance(self.sentinel_threshold, (int, float))
-            or not math.isfinite(float(self.sentinel_threshold))
-            or not (0.0 <= float(self.sentinel_threshold) <= 1.0)
+        if isinstance(self.sentinel_threshold, bool) or not isinstance(
+            self.sentinel_threshold, (int, float)
         ):
+            raise ValueError("sentinel_threshold must be a finite number in [0.0, 1.0]")
+        try:
+            thresh = float(self.sentinel_threshold)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError("sentinel_threshold must be a finite number in [0.0, 1.0]") from exc
+        if not math.isfinite(thresh) or not (0.0 <= thresh <= 1.0):
             raise ValueError("sentinel_threshold must be a finite number in [0.0, 1.0]")
 
     def to_question(self, question_id: str | None = None) -> DecisionQuestion:
@@ -582,11 +586,19 @@ class StaticCredentialBroker:
         self._gcp_project = gcp_project_id if is_valid_gcp_project_id(gcp_project_id) else None
         self._adc = adc
         self._tenant = tenant.strip() if isinstance(tenant, str) and tenant.strip() else "default"
-        self._salt = (
-            bytes(fingerprint_salt)
-            if fingerprint_salt is not None and len(fingerprint_salt) >= 16
-            else os.urandom(32)
-        )
+        if fingerprint_salt is not None:
+            if not isinstance(fingerprint_salt, (bytes, bytearray)) or len(fingerprint_salt) < 16:
+                raise ValueError("fingerprint_salt must be at least 16 bytes")
+            self._salt = bytes(fingerprint_salt)
+            self._has_stable_salt = True
+        else:
+            self._salt = os.urandom(32)
+            self._has_stable_salt = False
+
+    @property
+    def has_stable_salt(self) -> bool:
+        """True when an explicit stable ``fingerprint_salt`` (>= 16 bytes) was supplied."""
+        return self._has_stable_salt
 
     def provider_preference(self) -> str:
         raw = self._provider_pref

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
+from decision_model import scrub_local_paths
+from decision_model.providers import parse_probabilities
 from essay_writer.decisions import adapter
 from essay_writer.diagnostics import operator_event, redaction
 from essay_writer.domain.source_relevance import (
@@ -24,34 +25,29 @@ from essay_writer.research import safe_url
 
 _DIAG_TOOL: Final[str] = "decision_rerank"
 _ABSTRACT_CHAR_BUDGETS: Final[tuple[int, ...]] = (adapter.MAX_PAPER_ABSTRACT_CHARS, 800, 400, 200)
-_FIT_CRITERIA: Final[dict[str, str]] = {
+FIT_CRITERIA: Final[dict[str, str]] = {
     "true": "Same academic discipline and subject domain as the research question.",
     "false": "Different field or cross-discipline false friend (shared words, wrong topic).",
 }
-_SUPPORT_CRITERIA: Final[dict[str, str]] = {
+SUPPORT_CRITERIA: Final[dict[str, str]] = {
     "true": "Provides substantive evidence, findings, or theory relevant to the question.",
     "false": "Passing mention, tangential note, or lacks material to answer the question.",
 }
-_COUNTER_CRITERIA: Final[dict[str, str]] = {
+COUNTER_CRITERIA: Final[dict[str, str]] = {
     "true": "Explicitly reports null/opposite findings, caveats, limitations, or counter-evidence.",
     "false": "Neutral discussion, supportive findings, or lacks counter-evidence or limitations.",
 }
-_STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
+STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
     "empirical_study": "Primary empirical, experimental, econometric, observational, or qualitative data study.",
     "review_or_meta_analysis": "Systematic review, meta-analysis, scoping review, or structured synthesis.",
     "policy_or_theoretical": "Policy evaluation, legal/institutional analysis, theoretical framework, or conceptual work.",
     "other_or_unclear_type": "Methodology or document type cannot be determined from the available metadata.",
 }
-_HOME_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?:file://(?:localhost)?|[A-Za-z]:)?(?:<home>|<volume>)(?:[\\/][^\s"'`,;}\])<>]+)*""",
-    re.IGNORECASE,
-)
-_LOCAL_ABS_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?<![A-Za-z0-9._-])(?:file://(?:localhost)?/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+|~[\\/][^\s"'`,;}\])<>]+|(?<!/)/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+)""",
-    re.IGNORECASE,
-)
-_WINDOWS_PATH_RE: Final[re.Pattern[str]] = re.compile(
-    r"""(?<![A-Za-z0-9._-])[A-Za-z]:[\\/][^\s"'`,;}\])<>]+"""
+_STUDY_TYPE_TIE_ORDER: Final[tuple[StudyType, ...]] = (
+    "other_or_unclear_type",
+    "policy_or_theoretical",
+    "review_or_meta_analysis",
+    "empirical_study",
 )
 
 
@@ -73,9 +69,7 @@ def _scrub_rerank_query_text(text: object, *, max_chars: int) -> str:
             break
         cleaned = next_cleaned
     cleaned = redaction.scrub(cleaned)
-    cleaned = _HOME_TAIL_RE.sub("[path]", cleaned)
-    cleaned = _LOCAL_ABS_PATH_RE.sub("[path]", cleaned)
-    cleaned = _WINDOWS_PATH_RE.sub("[path]", cleaned)
+    cleaned = scrub_local_paths(cleaned)
     cleaned = " ".join(cleaned.split()).strip()
     if len(cleaned) <= max_chars:
         return cleaned
@@ -146,7 +140,7 @@ def _build_rerank_payload(
                     f"Does paper {pid} belong to the same academic discipline and subject domain "
                     "as the research question (not a cross-discipline false friend)?"
                 ),
-                criteria=_FIT_CRITERIA,
+                criteria=FIT_CRITERIA,
             )
         )
         questions.append(
@@ -157,7 +151,7 @@ def _build_rerank_payload(
                     f"Does paper {pid} provide substantive evidence, analysis, or conceptual "
                     "support relevant to answering the research question?"
                 ),
-                criteria=_SUPPORT_CRITERIA,
+                criteria=SUPPORT_CRITERIA,
             )
         )
         questions.append(
@@ -165,7 +159,7 @@ def _build_rerank_payload(
                 question_id=f"{pid}_type",
                 kind="choice",
                 instructions=f"Classify paper {pid}'s methodology or document type from its metadata.",
-                criteria=_STUDY_TYPE_CRITERIA,
+                criteria=STUDY_TYPE_CRITERIA,
             )
         )
         questions.append(
@@ -176,7 +170,7 @@ def _build_rerank_payload(
                     f"Does paper {pid} explicitly report null or opposite findings, caveats, "
                     "methodological limitations, or counter-evidence?"
                 ),
-                criteria=_COUNTER_CRITERIA,
+                criteria=COUNTER_CRITERIA,
             )
         )
 
@@ -268,13 +262,29 @@ def _answers_to_verdicts(
         ans_counter = answers.get(f"{pid}_counter")
         if ans_fit is None or ans_sup is None or ans_type is None:
             continue
-        if ans_fit.probability is None or ans_sup.probability is None or ans_type.choice is None:
+        if ans_fit.probability is None or ans_sup.probability is None:
             continue
-        study_type: StudyType = (
-            ans_type.choice  # type: ignore[assignment]
-            if ans_type.choice in VALID_STUDY_TYPES
-            else "other_or_unclear_type"
+        raw_probs = ans_type.probabilities
+        valid_probs = (
+            parse_probabilities(dict(raw_probs), allowed_keys=VALID_STUDY_TYPES)
+            if isinstance(raw_probs, Mapping) and raw_probs
+            else None
         )
+        if valid_probs is not None:
+            best_p = max(valid_probs.values())
+            tied = [lbl for lbl in _STUDY_TYPE_TIE_ORDER if valid_probs.get(lbl) == best_p]
+            if isinstance(ans_type.choice, str) and ans_type.choice in tied:
+                study_type: StudyType = ans_type.choice  # type: ignore[assignment]
+            else:
+                study_type = tied[0]
+        elif ans_type.choice is None:
+            continue
+        else:
+            study_type = (
+                ans_type.choice  # type: ignore[assignment]
+                if ans_type.choice in VALID_STUDY_TYPES
+                else "other_or_unclear_type"
+            )
         counter_prob = (
             ans_counter.probability
             if (ans_counter is not None and ans_counter.probability is not None)

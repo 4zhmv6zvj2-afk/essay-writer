@@ -37,6 +37,7 @@ import urllib.request
 from collections.abc import Callable
 from typing import Any, Literal
 
+from decision_model.types import MAX_POST_BODY_BYTES as MAX_POST_BODY_BYTES
 from essay_writer.diagnostics.incident import note
 from essay_writer.workspace import setup_store
 
@@ -45,7 +46,6 @@ DEFAULT_PORTS = {"http": 80, "https": 443}
 MAX_REDIRECTS = 3
 MAX_RESOLVED_ADDRESSES = 8
 MAX_URL_LENGTH = 4096
-MAX_POST_BODY_BYTES = 128 * 1024
 MAX_MULTIMODAL_POST_BODY_BYTES = 6 * 1024 * 1024
 MULTIMODAL_POST_ALLOWED_HOSTS = frozenset(
     {"aiplatform.googleapis.com", "generativelanguage.googleapis.com"}
