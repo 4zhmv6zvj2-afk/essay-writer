@@ -17,3 +17,7 @@ When a change consolidates ownership of a file format, lookup table, or domain i
 ## 4. Observable-artifact assertions
 
 Prefer asserting on tool replies, persisted JSON/Markdown files, or `.docx` XML over inspecting private helper names or source strings (see `docs/testing.md#contract-pins`).
+
+## 5. Minimal comments (fix code first; comment only as a last resort)
+
+If a piece of code feels like it needs a comment, fix the code first: rename symbols, extract a small helper, encode the invariant in a type or constant, move cross-cutting rules into docs, and lock the behaviour down with a test. Write a `#` comment only when there is genuinely no other way around it — tool directives (`# noqa`, `# type: ignore[...]`, `# pragma: no cover`) or an external constraint outside our control (an upstream API quirk, OS edge case, regex ReDoS limit, or counterintuitive external specification rule) that even clear code cannot convey on its own. Avoid section banners (`# --- ... ---`) and "what" narration, and prune redundant comments opportunistically when touching an existing file.
