@@ -236,7 +236,7 @@ _INDIVIDUAL_WORK = re.compile(
 _TOTAL_100 = re.compile(
     r"(?i)(?:"
     r"\|\s*(?:total|overall|sum)\b[^|\n]*\|\s*100\s*%\s*\|?"
-    r"|\b(?:total|overall|sum)\s*(?:\||:|=|-|is|of)?\s*100\s*%"
+    r"|\b(?:total|overall|sum)\s*+(?:\||:|=|-|is|of)?\s*+100\s*%"
     r")"
 )
 _COUNTED = re.compile(r"(\d{2,5})\s*(?:words?\b)?")

@@ -35,6 +35,19 @@ _ADVERSARIAL_REGEX_PAYLOADS = (
     "1" * 80 + "x",
     "[" + "@S1, " * 35 + "bad",
     "  " * 60 + "x",
+    " " * 600 + "!",
+    "a" + " " * 600 + "!",
+    "a" + " | " * 250 + "!",
+    "|" * 400 + "!",
+    ":" * 400 + "!",
+    "no abstract available" + " " * 600 + "x",
+    "Harvard" + " " * 600 + "x",
+    "mark scheme" + " " * 600 + "x",
+)
+_OVERLAPPING_WS_QUANTIFIER_RE = re.compile(
+    r"(?:\\s|\[[^\]]*(?:\\s| \\t|\\t )[^\]]*\])(?:\*(?!\+)|\+(?!\+))"
+    r"(?:(?:\\?[:|,;/\-=\.\s]|\[[^\]]+\])\?(?!\+)|#\{0,\d+\}|(?:\(\?:[^()]*\)\?(?!\+)))"
+    r"(?:\\s|\[[^\]]*(?:\\s| \\t|\\t )[^\]]*\])(?:\*(?!\+)|\+(?!\+))"
 )
 
 
@@ -106,6 +119,26 @@ def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
                         slow.append(f"{modinfo.name}.{attr}: {elapsed:.3f}s on {payload[:24]!r}")
     assert checked > 100
     assert slow == []
+
+
+def test_compiled_src_regexes_avoid_overlapping_whitespace_backtracking() -> None:
+    """Reject adjacent non-possessive whitespace quantifiers across optional delimiters."""
+    violations: list[str] = []
+    checked = 0
+    for pkg in (essay_writer, camp_cite):
+        for modinfo in pkgutil.walk_packages(pkg.__path__, pkg.__name__ + "."):
+            if "._vendor" in modinfo.name or modinfo.name.endswith(".__main__"):
+                continue
+            mod = importlib.import_module(modinfo.name)
+            for attr, val in vars(mod).items():
+                if not isinstance(val, re.Pattern) or not isinstance(val.pattern, str):
+                    continue
+                checked += 1
+                match = _OVERLAPPING_WS_QUANTIFIER_RE.search(val.pattern)
+                if match is not None:
+                    violations.append(f"{modinfo.name}.{attr}: {match.group(0)!r}")
+    assert checked > 100
+    assert violations == []
 
 
 def test_author_particles_table_has_one_owner() -> None:

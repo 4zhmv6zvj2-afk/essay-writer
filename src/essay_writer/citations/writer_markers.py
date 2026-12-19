@@ -45,7 +45,7 @@ _MODEL_REF_KEYS = (
 )
 _REF_HEADING = re.compile(
     r"^\s*(?:#{1,6}\s*|[-*+•]\s*)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?\s*)?"
-    r"(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited)(?:\*\*|__)?\s*:?\s*$",
+    r"(?:references|reference\s+list|list\s+of\s+references|bibliography|works\s+cited)(?:\*\*|__)?\s*+:?\s*+$",
     re.IGNORECASE,
 )
 _INLINE_REF_LABEL = re.compile(
@@ -258,7 +258,7 @@ _EXPLICIT_ET_AL = re.compile(
     re.UNICODE,
 )
 _JOINT_TAIL = re.compile(
-    rf"(?P<sep>\s*,?\s*(?:and|&)\s+)(?P<last>{_AUTHOR_UNIT}{_POSSESSIVE})\s*$",
+    rf"(?P<sep>(?<!\s)\s*+(?:,\s*+)?(?:and|&)\s++)(?P<last>{_AUTHOR_UNIT}{_POSSESSIVE})\s*$",
     re.UNICODE,
 )
 _AUTHOR_UNIT_END = re.compile(

@@ -214,7 +214,7 @@ _EMPIRICAL_SCORE_MODIFIER_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:depression|anxiety|apgar|likert|credit|test|iq|z|t|f1|brier|propensity|"
     r"risk|pain|symptom|quality|readability|severity|composite|mean|median|average|"
     r"baseline|clinical|cognitive|wellbeing|satisfaction|mood|sleep|stress|mobility|"
-    r"tumou?r|cancer|histologic(?:al)?|pathologic(?:al)?)\s*[- ]?\s*$",
+    r"tumou?r|cancer|histologic(?:al)?|pathologic(?:al)?)\s*+[- ]?\s*+$",
     re.IGNORECASE,
 )
 _NUMERIC_SCORE_OR_MARK_LABEL_RE: Final[re.Pattern[str]] = re.compile(
@@ -225,13 +225,13 @@ _NUMERIC_SCORE_OR_MARK_LABEL_RE: Final[re.Pattern[str]] = re.compile(
 )
 _GRADE_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:overall\s+|final\s+|estimated\s+|predicted\s+)?grade\s*(?::|is|of|=)\s*"
-    r"(?:first(?:\s*-?\s*class)?|2:1|2:2|upper\s+second|lower\s+second|third(?:\s*-?\s*class)?|"
+    r"(?:first(?:\s*+-?\s*+class)?|2:1|2:2|upper\s+second|lower\s+second|third(?:\s*+-?\s*+class)?|"
     r"distinction|merit|pass|fail|(?-i:[A-F][+-]?)|\d{1,3}\s*(?:%|/\s*100)?)(?!\w)",
     re.IGNORECASE,
 )
 _WOULD_SCORE_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:would\s+(?:score|earn|receive|get)|earns?|scores?|deserves?)(?:\s+an?)?\s+"
-    r"(?:\d{1,3}\s*(?:%|/\s*\d{1,3}|out\s+of\s+\d{1,3})|first(?:\s*-?\s*class)?|2:1|2:2|"
+    r"(?:\d{1,3}\s*(?:%|/\s*\d{1,3}|out\s+of\s+\d{1,3})|first(?:\s*+-?\s*+class)?|2:1|2:2|"
     r"upper\s+second|lower\s+second|distinction|merit|(?-i:[A-F][+-]?))(?!\w)",
     re.IGNORECASE,
 )

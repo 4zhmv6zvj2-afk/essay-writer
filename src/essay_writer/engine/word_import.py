@@ -230,7 +230,7 @@ _INSTITUTION_CONNECTORS: Final[frozenset[str]] = frozenset(
     {"of", "the", "for", "and", "&", "in", "on", "to", "at", "by", "with"}
 )
 _OUTSIDE_CITED_IN_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\(\s*(?P<primary_year>{_YEAR_CORE_PAT})\s*\)\s*,?\s*(?:as\s+)?(?:cited|quoted)\s+in\s+"
+    rf"\(\s*(?P<primary_year>{_YEAR_CORE_PAT})\s*\)\s*+,?\s*+(?:as\s++)?(?:cited|quoted)\s+in\s+"
     rf"(?P<sec_author>[^()\n]{{2,140}}?)\s*\(\s*(?P<sec_year>{_YEAR_CORE_PAT})"
     rf"(?:,\s*+pp?\.?\s*+(?P<sec_page>{_PAGE_SPAN_CORE})"
     rf"|:\s*+(?P<sec_colon_page>\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?)"

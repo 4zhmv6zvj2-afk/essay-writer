@@ -1135,7 +1135,7 @@ _VISUAL_REF_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _VISUAL_LABEL_STRIP_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:table|figure|fig\.?)\s+\d+[A-Za-z]?\s*[.:–—-]?\s*",
+    r"^\s*(?:table|figure|fig\.?)\s+\d+[A-Za-z]?\s*+[.:–—-]?\s*+",
     re.IGNORECASE,
 )
 _VISUAL_STOPWORDS: Final[frozenset[str]] = frozenset(

@@ -76,7 +76,7 @@ _TITLE_PAGE_WITH = re.compile(
 _TITLE_PAGE_ON = re.compile(
     rf"(?im){_TITLE_LEAD}"
     r"(?:"
-    r"on\s+(?:the|a|an|your)\s+(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*,?\s*"
+    r"on\s+(?:the|a|an|your)\s+(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*+,?\s*+"
     r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.!?\n]+)"
     r"|"
     r"(?:please\s+)?(?:include|show|list|state|provide|put|give)\s+([^.!?\n]+?)\s+"
@@ -178,11 +178,11 @@ _REG_NEG = re.compile(
     rf")"
 )
 _TITLE_HEADING = re.compile(
-    r"(?i)^\s*#{0,3}\s*(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*:?\s*$"
+    r"(?i)^\s*+(?:#{1,3}\s*+)?(?:anonymous\s+)?(?:title|cover)\s+(?:page|sheet)\s*+:?\s*+$"
 )
 _TITLE_BULLET = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _TITLE_NEXT = re.compile(
-    r"(?i)^\s*#{0,3}\s*(?:aim|assignment(?:\s+task|\s+question)?|question|task|"
+    r"(?i)^\s*+(?:#{1,3}\s*+)?(?:aim|assignment(?:\s+task|\s+question)?|question|task|"
     r"format|genre|module\s+code|module\s+title|word\s+count|submission|pages|"
     r"referencing|harvard|marking|assessment\s+criteria|"
     r"length|structure|presentation|margins?|layout|formatting|tutorials?|"

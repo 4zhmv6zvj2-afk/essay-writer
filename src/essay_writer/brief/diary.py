@@ -80,10 +80,10 @@ _WORD_NUM = {
     "twelve": 12,
 }
 _LIST_HEAD = re.compile(
-    r"(?i)^\s*#{0,3}\s*"
+    r"(?i)^\s*+(?:#{1,3}\s*+)?"
     r"(?:entries|sections|occasions|workshops?)"
     r"(?:\s+[A-Za-z][A-Za-z'-]*){0,4}"
-    r"\s*:?\s*$"
+    r"\s*+:?\s*+$"
 )
 _LIST_ITEM = re.compile(r"^\s*+(?:[-*•]|\d{1,2}[.)])\s++(\S.*)$")
 _BUDGET_UNIT = (

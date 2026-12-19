@@ -140,7 +140,7 @@ _PLEASE_CITE = re.compile(
     r"please\s+cite(?:\s+this\s+article)?\s+as:\s*([^\n]+)",
     re.IGNORECASE,
 )
-_PLEASE_AUTHOR = re.compile(r"^([A-Z][A-Za-z'’\-]+),\s*([A-Z](?:\s*\.?\s*[A-Z])*\.?)")
+_PLEASE_AUTHOR = re.compile(r"^([A-Z][A-Za-z'’\-]+),\s*([A-Z](?:\s*+\.?\s*+[A-Z])*\.?)")
 _SURNAME_FIRST = re.compile(
     r"^([A-Z][A-Za-z'’\-]+(?:\s+[A-Z][A-Za-z'’\-]+)+),\s+([A-Z](?:\.[A-Z])*\.?|[A-Z][A-Za-z.\-]+(?:\s+[A-Z][A-Za-z.\-]+)*)\.?$"
 )
@@ -306,11 +306,11 @@ _BYLINE_SPLIT = re.compile(r"\s*(?:,|;|·|•|\band\b|&)\s*", re.IGNORECASE)
 _AFFIL_TAIL_CHARS = "0123456789*†‡§¶"
 _AFFIL_TAIL = re.compile(r"[\d*†‡§¶]++$")
 _ARTICLE = re.compile(
-    r"\b(?:article\s*(?:number|no\.?|id)|art\.?\s*(?:number|no\.?|id)|e-?locator)\s*[:.#]?\s*([A-Za-z]?\d{3,8})\b(?![-/]\d)",
+    r"\b(?:article\s*(?:number|no\.?|id)|art\.?\s*(?:number|no\.?|id)|e-?locator)\s*+[:.#]?\s*+([A-Za-z]?\d{3,8})\b(?![-/]\d)",
     re.IGNORECASE,
 )
 _ARTICLE_SHORT = re.compile(
-    r"\barticle\s*[:.#]?\s*([A-Za-z]\d{4,8}|\d{5,8})\b(?![-/]\d)",
+    r"\barticle\s*+[:.#]?\s*+([A-Za-z]\d{4,8}|\d{5,8})\b(?![-/]\d)",
     re.IGNORECASE,
 )
 _ELOCATOR = re.compile(r"(?<![A-Za-z0-9./_-])(e\d{5,8})(?![A-Za-z0-9/_-]|\.\d)")
@@ -348,8 +348,8 @@ _NARRATIVE_PAGE = re.compile(
 _YEAR_TOKEN = re.compile(r"^(?:1[6-9]\d{2}|20\d{2})$")
 _BRACKET_WITH_YEAR = re.compile(r"\(((?:[^()\n\d]++|\d(?!\d{3}))*+\d{4}[^()\n]*+)\)")
 _PAGE_ITEM = re.compile(
-    r"\s*([^,;()\n]+),\s*(\d{4}[a-z]?),\s*pp?\.\s*"
-    r"(\d+(?:\s*[–-]\s*\d+)?|[ivxlc]{1,9}(?:\s*[–-]\s*[ivxlc]{1,9})?)\s*"
+    r"\A\s*+([^\s,;()\n][^,;()\n]*),\s*+(\d{4}[a-z]?),\s*+pp?\.\s*+"
+    r"(\d+(?:\s*+[–-]\s*+\d+)?|[ivxlc]{1,9}(?:\s*+[–-]\s*+[ivxlc]{1,9})?)\s*+\Z"
 )
 _ET_AL_LABEL = re.compile(r"\s+et\s+al\.?", re.IGNORECASE)
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
