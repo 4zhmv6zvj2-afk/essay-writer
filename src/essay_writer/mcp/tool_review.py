@@ -296,7 +296,7 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
                 summary=str(stale_refused["reason"]),
                 next_step=str(stale_refused["next"]),
                 essay_id=seq_id,
-                data={"current_ir_sha256": ctx.manuscript.ir_sha256, "stale_draft": True},
+                data={"stale_draft": True},
             )
         if provided_ir != ctx.manuscript.ir_sha256:
             stale_refused = refuse(
@@ -312,7 +312,7 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
                 summary=str(stale_refused["reason"]),
                 next_step=str(stale_refused["next"]),
                 essay_id=seq_id,
-                data={"current_ir_sha256": ctx.manuscript.ir_sha256, "stale_draft": True},
+                data={"stale_draft": True},
             )
 
         rubric_rows = _parse_review_rubric_rows(args.get("rubric_rows"), contract=ctx.contract)

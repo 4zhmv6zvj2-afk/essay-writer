@@ -1343,8 +1343,12 @@ def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
         assert sc is not None
         assert sc["ok"] is False
         assert sc["error_code"] == "review-stale-draft"
-        assert sc["data"]["stale_draft"] is True
-        assert sc["data"]["current_ir_sha256"] == expected_sha
+        assert sc["data"] == {"stale_draft": True}
+        assert "current_ir_sha256" not in sc["data"]
+        assert expected_sha not in json.dumps(sc)
+        for item in res.content:
+            if isinstance(item, types.TextContent):
+                assert expected_sha not in item.text
         for field in (sc["summary"], sc["next_step"] or ""):
             assert not sha_hex_re.search(field), field
             assert not jargon_re.search(field), field
@@ -1408,7 +1412,7 @@ def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
     ]
     assert "review-stale-draft" in codes, codes
 
-    # 3. Also test case-variant / padded wrong value (bypass probe) is refused.
+    # 3. Also test uppercase case-variant value (bypass probe) is refused.
     res_upper = dispatch_reviewer_tool(
         "essay_review",
         {
