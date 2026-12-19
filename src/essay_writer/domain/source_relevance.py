@@ -13,6 +13,9 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
+from camp_cite.identifiers import (
+    canonical_doi as canonical_doi,
+)
 from essay_writer.domain.ir import (
     AssignmentContract,
     CitationAnchor,
@@ -43,9 +46,6 @@ from essay_writer.domain.numeric_grounding import (
 )
 from essay_writer.domain.source_identity import (
     BIDI_AND_CONTROL_TRANS as _BIDI_AND_CONTROL_TRANS,
-)
-from essay_writer.domain.source_identity import (
-    canonical_doi as canonical_doi,
 )
 from essay_writer.domain.source_identity import (
     collect_retracted_candidate_index,

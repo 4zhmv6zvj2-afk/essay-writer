@@ -22,6 +22,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from camp_cite.identifiers import (
+    canonical_doi as canonical_doi,
+)
 from camp_cite.names import (
     AUTHOR_PARTICLES as AUTHOR_PARTICLES,
 )
@@ -89,9 +92,6 @@ from camp_cite.names import (
 )
 from camp_cite.names import (
     title_caps_surname_word as title_caps_surname_word,
-)
-from essay_writer.domain.source_identity import (
-    canonical_doi as canonical_doi,
 )
 from essay_writer.domain.source_identity import (
     is_retracted_source as is_retracted_source,

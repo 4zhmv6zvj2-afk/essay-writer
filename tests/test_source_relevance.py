@@ -1419,7 +1419,8 @@ def test_placeholder_abstract_and_canonical_doi_are_linear_time_and_reject_post_
 ):
     import time
 
-    from essay_writer.domain import source_relevance
+    from camp_cite import identifiers as camp_cite_identifiers
+    from essay_writer.domain import source_identity, source_relevance
     from essay_writer.research import sources
 
     t0 = time.monotonic()
@@ -1433,5 +1434,8 @@ def test_placeholder_abstract_and_canonical_doi_are_linear_time_and_reject_post_
     # Truncating at 256 chars must never leave a trailing ``..`` path segment.
     assert source_relevance.canonical_doi("10.1000/" + "a" * 245 + "/..x") == ""
 
-    # Single-owner consolidation: sources re-exports the domain implementation directly.
+    # Single-owner consolidation: canonical_doi lives in camp_cite.identifiers and is_retracted_source in source_identity.
+    assert sources.canonical_doi is camp_cite_identifiers.canonical_doi
+    assert source_relevance.canonical_doi is camp_cite_identifiers.canonical_doi
+    assert source_identity.canonical_doi is camp_cite_identifiers.canonical_doi
     assert sources.is_retracted_source is source_relevance.is_retracted_source

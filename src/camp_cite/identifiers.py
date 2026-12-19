@@ -3,10 +3,49 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from typing import Final
 from urllib.parse import urlsplit, urlunsplit
 
-_DOI_HOSTS = frozenset({"doi.org", "dx.doi.org"})
-_DOI_LABEL = re.compile(r"^doi:\s*", re.IGNORECASE)
+MAX_DOI_CHARS: Final[int] = 256
+_MAX_DOI_INPUT_CHARS: Final[int] = 2048
+_DOI_HOSTS = frozenset({"doi.org", "dx.doi.org", "www.doi.org"})
+_DOI_LABEL = re.compile(r"\Adoi:\s*", re.IGNORECASE)
+_DOI_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"\A(?:https://(?:(?:dx|www)\.)?doi\.org(?::443)?|"
+    r"http://(?:(?:dx|www)\.)?doi\.org(?::80)?|"
+    r"(?:(?:dx|www)\.)?doi\.org)/(.+)\Z",
+    re.IGNORECASE,
+)
+_DOI_SAFE_PCT_RE: Final[re.Pattern[str]] = re.compile(r"%(?:2f|28|29|3a|3b)", re.IGNORECASE)
+_DOI_SAFE_PCT_MAP: Final[dict[str, str]] = {
+    "%2f": "/",
+    "%28": "(",
+    "%29": ")",
+    "%3a": ":",
+    "%3b": ";",
+}
+_DOI_INVISIBLE_TRANS: Final[dict[int, int | None]] = {
+    0x200B: None,
+    0x200C: None,
+    0x200D: None,
+    0x2060: None,
+    0xFEFF: None,
+    **{code: None for code in range(0x80, 0xA0)},
+    0x061C: None,
+    0x200E: None,
+    0x200F: None,
+    0x202A: None,
+    0x202B: None,
+    0x202C: None,
+    0x202D: None,
+    0x202E: None,
+    0x2066: None,
+    0x2067: None,
+    0x2068: None,
+    0x2069: None,
+    **{code: None for code in range(0xE0000, 0xE0080)},
+}
 _ISBN_PREFIX = re.compile(r"^isbn(?:[-\s]?(?:10|13))?[:\s]*", re.IGNORECASE)
 _ISSN_PREFIX = re.compile(r"^issn[:\s]*", re.IGNORECASE)
 _PMID_PREFIX = re.compile(
@@ -72,30 +111,74 @@ def is_doi_url(value: object) -> bool:
     return _extract_doi_url_path(_scalar_text(value)) is not None
 
 
-def canonical_doi(value: object) -> str:
-    """DOI with the URL and ``doi:`` label removed, trailing dot dropped, case folded."""
-    raw = _scalar_text(value).casefold()
-    while raw:
-        extracted = _extract_doi_url_path(raw)
-        updated = extracted if extracted is not None else raw
-        updated = _DOI_LABEL.sub("", updated).strip().rstrip(".")
-        if updated == raw:
+def _strip_doi_trailing_punct(raw: str) -> str:
+    end = len(raw)
+    open_p = raw.count("(")
+    close_p = raw.count(")")
+    open_b = raw.count("[")
+    close_b = raw.count("]")
+    while end > 0:
+        ch = raw[end - 1]
+        if ch in ".,;/":
+            end -= 1
+        elif ch == ")" and close_p > open_p:
+            end -= 1
+            close_p -= 1
+        elif ch == "]" and close_b > open_b:
+            end -= 1
+            close_b -= 1
+        else:
             break
-        raw = updated
-    if not raw:
+    return raw[:end]
+
+
+def canonical_doi(value: object) -> str:
+    """Normalise a DOI string to sanitised lowercase bare ``10....`` form (<= 256 chars)."""
+    if not isinstance(value, str) or len(value) > _MAX_DOI_INPUT_CHARS:
         return ""
+    cleaned = unicodedata.normalize("NFC", value).translate(_DOI_INVISIBLE_TRANS).strip()
+    if not cleaned:
+        return ""
+    for _ in range(6):
+        updated = _DOI_LABEL.sub("", cleaned).strip()
+        url_match = _DOI_URL_RE.fullmatch(updated)
+        if url_match is not None:
+            path = url_match.group(1).lstrip("/")
+            if "?" in path:
+                path = path.split("?", 1)[0]
+            if "#" in path:
+                path = path.split("#", 1)[0]
+            updated = path.strip()
+        updated = _DOI_SAFE_PCT_RE.sub(
+            lambda m: _DOI_SAFE_PCT_MAP[m.group(0).lower()],
+            updated,
+        )
+        updated = _strip_doi_trailing_punct(updated).strip()
+        if updated == cleaned:
+            break
+        cleaned = updated
+        if not cleaned:
+            return ""
+    cleaned = cleaned.casefold()
+    if not cleaned:
+        return ""
+    if len(cleaned) > MAX_DOI_CHARS:
+        cleaned = cleaned[:MAX_DOI_CHARS]
+        if any(seg in {".", ".."} for seg in cleaned.split("/")):
+            return ""
+        cleaned = _strip_doi_trailing_punct(cleaned).strip()
     if (
-        "://" in raw
-        or "?" in raw
-        or "#" in raw
-        or "\\" in raw
-        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in raw)
+        not cleaned
+        or "://" in cleaned
+        or "?" in cleaned
+        or "#" in cleaned
+        or "\\" in cleaned
+        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned)
     ):
         return ""
-    segments = raw.split("/")
-    if any(seg in {"..", "."} for seg in segments):
+    if any(seg in {".", ".."} for seg in cleaned.split("/")):
         return ""
-    return raw
+    return cleaned
 
 
 def strip_trailing_url_punct(text: str) -> str:

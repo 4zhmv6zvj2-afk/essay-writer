@@ -1,6 +1,6 @@
 """Pure zero-I/O source identity, JATS/HTML sanitisation, placeholder detection, and dedup helpers.
 
-Depends solely on stdlib and ``essay_writer.domain.manuscript_codec``.
+Depends solely on stdlib, ``camp_cite.identifiers``, and ``essay_writer.domain.manuscript_codec``.
 """
 
 from __future__ import annotations
@@ -11,10 +11,14 @@ import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
+from camp_cite.identifiers import (
+    MAX_DOI_CHARS as MAX_DOI_CHARS,
+)
+from camp_cite.identifiers import (
+    canonical_doi as canonical_doi,
+)
 from essay_writer.domain.manuscript_codec import ZERO_WIDTH_TRANS
 
-MAX_DOI_CHARS: Final[int] = 256
-_MAX_DOI_INPUT_CHARS: Final[int] = 2048
 _STANDALONE_PLACEHOLDER_MAX_CHARS: Final[int] = 120
 
 _UNICODE_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\.[0-9]+)?", re.UNICODE)
@@ -53,19 +57,6 @@ _BOILERPLATE_NOTICE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
-_DOI_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"\Adoi:\s*", re.IGNORECASE)
-_DOI_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A(?:https?://)?(?:(?:dx|www)\.)?doi\.org(?::(?:80|443))?/(.+)\Z",
-    re.IGNORECASE,
-)
-_DOI_SAFE_PCT_RE: Final[re.Pattern[str]] = re.compile(r"%(?:2f|28|29|3a|3b)", re.IGNORECASE)
-_DOI_SAFE_PCT_MAP: Final[dict[str, str]] = {
-    "%2f": "/",
-    "%28": "(",
-    "%29": ")",
-    "%3a": ":",
-    "%3b": ";",
-}
 _PREPRINT_DOI_PREFIXES: Final[tuple[str, ...]] = (
     "10.48550/arxiv.",
     "10.1101/",
@@ -111,23 +102,6 @@ BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     **ZERO_WIDTH_TRANS,
     **{code: None for code in range(0x00, 0x20) if code not in (0x09, 0x0A, 0x0D)},
     0x7F: None,
-    **{code: None for code in range(0x80, 0xA0)},
-    0x061C: None,
-    0x200E: None,
-    0x200F: None,
-    0x202A: None,
-    0x202B: None,
-    0x202C: None,
-    0x202D: None,
-    0x202E: None,
-    0x2066: None,
-    0x2067: None,
-    0x2068: None,
-    0x2069: None,
-    **{code: None for code in range(0xE0000, 0xE0080)},
-}
-_DOI_INVISIBLE_TRANS: Final[dict[int, int | None]] = {
-    **ZERO_WIDTH_TRANS,
     **{code: None for code in range(0x80, 0xA0)},
     0x061C: None,
     0x200E: None,
@@ -218,76 +192,6 @@ def is_placeholder_abstract(
             continue
         return False
     return found_placeholder
-
-
-def _strip_doi_trailing_punct(raw: str) -> str:
-    end = len(raw)
-    open_p = raw.count("(")
-    close_p = raw.count(")")
-    open_b = raw.count("[")
-    close_b = raw.count("]")
-    while end > 0:
-        ch = raw[end - 1]
-        if ch in ".,;/":
-            end -= 1
-        elif ch == ")" and close_p > open_p:
-            end -= 1
-            close_p -= 1
-        elif ch == "]" and close_b > open_b:
-            end -= 1
-            close_b -= 1
-        else:
-            break
-    return raw[:end]
-
-
-def canonical_doi(raw: object) -> str:
-    """Normalise a DOI string to sanitised lowercase bare ``10....`` form (<= 256 chars)."""
-    if not isinstance(raw, str) or len(raw) > _MAX_DOI_INPUT_CHARS:
-        return ""
-    cleaned = unicodedata.normalize("NFC", raw).translate(_DOI_INVISIBLE_TRANS).strip()
-    if not cleaned:
-        return ""
-    for _ in range(6):
-        updated = _DOI_LABEL_RE.sub("", cleaned).strip()
-        url_match = _DOI_URL_RE.fullmatch(updated)
-        if url_match is not None:
-            path = url_match.group(1).lstrip("/")
-            if "?" in path:
-                path = path.split("?", 1)[0]
-            if "#" in path:
-                path = path.split("#", 1)[0]
-            updated = path.strip()
-        updated = _DOI_SAFE_PCT_RE.sub(
-            lambda m: _DOI_SAFE_PCT_MAP[m.group(0).lower()],
-            updated,
-        )
-        updated = _strip_doi_trailing_punct(updated).strip()
-        if updated == cleaned:
-            break
-        cleaned = updated
-        if not cleaned:
-            return ""
-    cleaned = cleaned.casefold()
-    if not cleaned:
-        return ""
-    if len(cleaned) > MAX_DOI_CHARS:
-        cleaned = cleaned[:MAX_DOI_CHARS]
-        if any(seg in {".", ".."} for seg in cleaned.split("/")):
-            return ""
-        cleaned = _strip_doi_trailing_punct(cleaned).strip()
-    if (
-        not cleaned
-        or "://" in cleaned
-        or "?" in cleaned
-        or "#" in cleaned
-        or "\\" in cleaned
-        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned)
-    ):
-        return ""
-    if any(seg in {".", ".."} for seg in cleaned.split("/")):
-        return ""
-    return cleaned
 
 
 def is_preprint_doi(doi: object) -> bool:
