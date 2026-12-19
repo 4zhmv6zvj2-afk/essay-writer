@@ -513,6 +513,23 @@ class TestBriefRegexRedosSafety:
             ("rubric_stop_spaces", lambda: marking_table_span(task_payload)),
             ("citations_exclude_repeat", lambda: citations_excluded_from_text(exclude_payload)),
         ]
+        from essay_writer.brief.brief_checks import stated_word_totals, word_total_clash
+        from essay_writer.brief.brief_contract import genre_from_brief_text
+        from essay_writer.brief.cover_spec import module_id_from_brief, title_page_spec
+
+        genre_pipe_bomb = "Genre:" + (" " * 5000) + "|"
+        title_pipe_bomb = "Title page:" + (" " * 5000) + "|"
+        leading_spaces_bomb = (" " * 50_000) + "X"
+        comma_digits_bomb = "word count: 1," + ("000," * 50_000) + "X"
+        cases.extend(
+            [
+                ("genre_pipe_spaces", lambda: genre_from_brief_text(genre_pipe_bomb)),
+                ("title_pipe_spaces", lambda: title_page_spec(title_pipe_bomb)),
+                ("module_code_spaces", lambda: module_id_from_brief(leading_spaces_bomb)),
+                ("word_range_commas", lambda: word_total_clash(comma_digits_bomb)),
+                ("word_totals_commas", lambda: stated_word_totals(comma_digits_bomb)),
+            ]
+        )
         for label, fn in cases:
             start = time.process_time()
             fn()
@@ -585,6 +602,8 @@ class TestPhase1BriefIntakeHardening:
 
         min_only = word_band_from_brief_text("Word count requirement: minimum 2,000 words.")
         assert min_only["min"] >= 2000
+        no_fewer = word_band_from_brief_text("Word count: no fewer than 2,000 words.")
+        assert no_fewer["min"] == 2000
 
         tol_five = word_band_from_brief_text("Word count: 2,500 words ±5%, excluding references.")
         assert tol_five["min"] == 2375
@@ -595,6 +614,10 @@ class TestPhase1BriefIntakeHardening:
             "Abstract: 200 words.\nPart A: 1,000 words.\nTotal word count: 2,500 words.\n"
         )
         assert part_and_total["limit"] == 2500
+        abs_excl = word_band_from_brief_text(
+            "Abstract: 200 words, references excluded.\nWord count: 2,500 words.\n"
+        )
+        assert abs_excl["limit"] == 2500
 
         abs_strict = word_band_from_brief_text(
             "Essay length: 2,500 words (±10%).\n"
@@ -674,6 +697,29 @@ class TestPhase1BriefIntakeHardening:
             )["supported_styles"]
             == []
         )
+        assert detect_referencing_styles(
+            'Read "APA 7th Edition" before starting. Use Harvard referencing.'
+        )["supported_styles"] == ["harvard_ctr"]
+        assert detect_referencing_styles("Read 'Cite Them Right'. Use APA 7th referencing.")[
+            "supported_styles"
+        ] == ["apa7"]
+        assert detect_referencing_styles("Not APA or Harvard.")["supported_styles"] == []
+
+        bullet_choice = detect_referencing_styles(
+            "Referencing: You may choose between the following referencing styles:\n"
+            "- Harvard\n"
+            "- APA 7th\n"
+        )
+        assert bullet_choice["supported_styles"] == ["harvard_ctr", "apa7"]
+        assert bullet_choice["choice_required"] is True
+        assert bullet_choice["style_conflict"] is False
+
+        req_reading = (
+            "Referencing: Use Harvard referencing.\n\n"
+            "Required Reading:\n"
+            "- APA 7th Edition Manual (2020).\n"
+        )
+        assert detect_referencing_styles(req_reading)["supported_styles"] == ["harvard_ctr"]
 
         # Negative guards: prose topic, reading list, publisher, quoted title.
         assert detect_referencing_styles("Reference the UNSW case study using Harvard.")[
@@ -762,7 +808,18 @@ class TestPhase1BriefIntakeHardening:
                 }
             )
 
-        # OS system directory source path is refused.
+        # OS system directory source path is refused (including mixed-case APFS variants).
+        from essay_writer.mcp.tool_intake import _refuse_system_source_path
+
+        for sys_path in (
+            Path("/private/ETC/hosts"),
+            Path("/system/Library/foo"),
+            Path("/USR/bin/env"),
+        ):
+            with pytest.raises(ValueError):
+                _refuse_system_source_path(sys_path)
+        _refuse_system_source_path(payload)
+
         etc_hosts = Path("/etc/hosts")
         if etc_hosts.is_file():
             with pytest.raises(ValueError):

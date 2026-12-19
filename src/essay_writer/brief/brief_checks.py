@@ -22,6 +22,7 @@ from essay_writer.brief.referencing_detect import detect_referencing_styles
 from essay_writer.citations.textutil import (
     WORD,
     count_words,
+    is_component_word_sentence,
     norm_space,
     sentences,
     word_band_from_brief_text,
@@ -269,7 +270,7 @@ def section_budgets(text: str) -> list[dict[str, Any]]:
 _SECTION_NUMBER = re.compile(r"^\s*(?:\d{1,2}(?:\.\d+)*[.)]?\s*)+")
 
 
-_WORD_COUNT = re.compile(r"(?i)\b(\d{1,3}(?:,\d{3})+|\d{2,5})\s+words?\b")
+_WORD_COUNT = re.compile(r"(?i)(?<![\d,])(\d{1,3}(?:,\d{3}){1,2}|\d{2,5})[ \t]++words?\b")
 _TOTAL_HINT = re.compile(
     r"(?i)\b(?:total|overall|whole|words?|word\s*count|essay|report|assignment|piece|submission|coursework|diary)\b"
 )
@@ -280,19 +281,23 @@ _MIN_BOUND_CUE = re.compile(r"(?i)\b(?:minimum|at\s+least|no\s+(?:less|fewer)\s+
 _MAX_BOUND_CUE = re.compile(
     r"(?i)\b(?:maximum|at\s+most|capped\s+at|no\s+more\s+than|not\s+exceed(?:ing)?)\b"
 )
-_THRESHOLD_PREFIX = re.compile(r"(?i)\b(?:under|below|fewer\s+than|less\s+than|per|every)\s*$")
-_RANGE_TOKEN = re.compile(r"\d[\d,]*\s*(?:[-–—]|to)\s*\d[\d,]*")
+_THRESHOLD_PREFIX = re.compile(
+    r"(?i)(?:\b(?:under|below|per|every)|(?<!\bno\s)(?<!\bnot\s)\b(?:fewer\s+than|less\s+than))\s*$"
+)
+_RANGE_TOKEN = re.compile(r"(?<![\d,])\d[\d,]*+\s*+(?:[-–—]|to)\s*+\d[\d,]*+")
 _SENTENCE_LINE = re.compile(r"(?<=[.!?])\s+")
 # Parts that have their own length. A count next to one is not the whole-piece
 # total. Longer reference-list phrasings come first so they win over "references".
 _PART_NOUNS = (
-    r"abstract|executive summary|lists? of references?|reference lists?|references list|"
+    r"abstract|executive summary|introduction|conclusion|part\s+[a-z0-9]+|section\s+[a-z0-9]+|"
+    r"lists? of references?|reference lists?|references list|"
     r"reference list|references?|bibliography|appendix|appendices|contents|"
     r"title page|cover page"
 )
 _PART_LABEL = re.compile(rf"(?i)\b(?:{_PART_NOUNS})\b[\s:()\-–—]{{0,8}}$")
 # The same part as the subject of a sentence: "The abstract is limited to 150 words."
 _PART_SUBJECT = re.compile(rf"(?i)^\s*(?:(?:the|a|an|your|its|this|that)\s+)?(?:{_PART_NOUNS})\b")
+_REF_SUBJECT_ONLY = re.compile(r"(?i)^\s*(?:the\s+)?references?\b")
 # Words a sentence may put between that subject and the count. Anything else
 # means the count belongs to something other than the part.
 _PART_LIMIT_GAP = frozenset(
@@ -386,6 +391,10 @@ def stated_word_totals(text: str) -> list[int]:
                     continue
                 if _is_prose_part_limit(sentence, match.start()):
                     continue
+                if not _REF_SUBJECT_ONLY.match(sentence) and is_component_word_sentence(
+                    sentence, match.start()
+                ):
+                    continue
                 value = int(match.group(1).replace(",", ""))
                 if not (100 <= value <= 20000):
                     continue
@@ -397,7 +406,8 @@ def stated_word_totals(text: str) -> list[int]:
 
 
 _WORD_RANGE = re.compile(
-    r"(?i)\b(\d{1,3}(?:,\d{3})+|\d{3,5})\s*(?:[-–—]|to)\s*(\d{1,3}(?:,\d{3})+|\d{3,5})(?:\s+words?\b)?"
+    r"(?i)(?<![\d,])(\d{1,3}(?:,\d{3}){1,2}|\d{3,5})\s*+(?:[-–—]|to)\s*+"
+    r"(\d{1,3}(?:,\d{3}){1,2}|\d{3,5})(?:\s++words?\b)?"
 )
 
 
@@ -418,6 +428,10 @@ def _stated_word_ranges(text: str) -> list[tuple[int, int]]:
                 if _PART_LABEL.search(before) or _THRESHOLD_PREFIX.search(before):
                     continue
                 if _is_prose_part_limit(sentence, match.start()):
+                    continue
+                if not _REF_SUBJECT_ONLY.match(sentence) and is_component_word_sentence(
+                    sentence, match.start()
+                ):
                     continue
                 low = int(match.group(1).replace(",", ""))
                 high = int(match.group(2).replace(",", ""))

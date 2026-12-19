@@ -34,9 +34,9 @@ _SECTION_ONLY = re.compile(
     r"(?i)\b(?:reflective section|reflection section|section (?:on|of) reflection)\b"
 )
 _GENRE_LINE = re.compile(
-    r"(?im)^[ \t]*\|?[ \t]*(?:genre|format)[ \t]*(?::[ \t]*\|?|\|)[ \t]*"
-    r"(?:(?:an?[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?:[a-z]+[ \t]+){0,3})?"
-    r"(essay|report|case[ \t]+study|dissertation|literature[ \t]+review)\b"
+    r"(?im)^[ \t]*+(?:\|[ \t]*+)?(?:genre|format)[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+    r"(?:(?:an?[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?:[a-z]++[ \t]++){0,3})?"
+    r"(essay|report|case[ \t]++study|dissertation|literature[ \t]++review)\b"
 )
 _PROSE_NON_DIARY_TASK = re.compile(
     r"(?i)\b(?:write|produce|submit|this\s+(?:assignment|assessment|task)\s+is)\s+an?\s+"

@@ -170,3 +170,14 @@ def test_cover_spec_negations_abbreviations_roles_and_negative_prose_guards(
     )
     assert outside_admin["registration"] is False
     assert "registration" not in outside_admin["fields"]
+
+    # Anonymous marking stays active when trailing clause says "student name is not required".
+    anon_colon = title_page_spec("Anonymous marking: student name is not required.")
+    assert anon_colon["name"] == "forbidden"
+
+    # Standalone "must not include" negations and mid-sentence comma name exclusions.
+    assert title_page_spec("The title page must not include the word count.")["fields"] == []
+    assert title_page_spec("The title page must not include the assignment title.")["fields"] == []
+    mid_neg = title_page_spec("Title page: include module code, not your name, and word count.")
+    assert mid_neg["name"] == "forbidden"
+    assert set(mid_neg["fields"]) == {"module_code", "word_count"}

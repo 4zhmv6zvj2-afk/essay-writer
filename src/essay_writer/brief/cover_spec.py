@@ -17,15 +17,18 @@ NUMBER_KEYS = frozenset({"student_number", "student_id", "student_no", "registra
 _CODE_CORE = r"[A-Z]{2,6}(?:[ _-]?\d{3,4}[A-Z]{0,8})"
 _CODE_BOUNDARY = r"(?!\d|-\d|\.\d)\b"
 _MODULE_CODE = re.compile(
-    rf"(?m)^[ \t]*\|?[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
-    rf"(?i:(?:module|course|unit|subject|paper)(?:[ \t]+code\b[ \t]*(?:[:\-][ \t]*\|?|\|)?|[ \t]*(?:[:\-][ \t]*\|?|\|)))"
-    rf"[ \t]*({_CODE_CORE}){_CODE_BOUNDARY}"
+    rf"(?m)^[ \t]*+(?:\|[ \t]*+)?(?:#{{1,3}}[ \t]++)?(?:[-*•][ \t]++)?"
+    rf"(?i:(?:module|course|unit|subject|paper)"
+    rf"(?:[ \t]++code\b[ \t]*+(?:[:\-][ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)?|"
+    rf"[ \t]*+(?:[:\-][ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)))"
+    rf"({_CODE_CORE}){_CODE_BOUNDARY}"
 )
 _INLINE_MODULE_CODE = re.compile(
     rf"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*({_CODE_CORE}){_CODE_BOUNDARY}"
 )
 _MODULE_TITLE = re.compile(
-    r"(?im)^[ \t]*\|?[ \t]*(?:module|course|unit|subject|paper)[ \t]+(?:title|name)[ \t]*(?::[ \t]*\|?|\|)[ \t]*(\S.*)$"
+    r"(?im)^[ \t]*+(?:\|[ \t]*+)?(?:module|course|unit|subject|paper)[ \t]++(?:title|name)"
+    r"[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(\S[^\n]*+)$"
 )
 _LABELLED_CODE_TITLE = re.compile(
     rf"(?m)^[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
@@ -51,7 +54,8 @@ _LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
 _TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
 _COVER_CLAUSE_BODY = r"([^\n.]++(?:\.(?!\s+[A-Z]|\s*$)[^\n.]*+)*+)"
 _TITLE_PAGE = re.compile(
-    rf"(?im)^[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*:\s*\|?\s*([^|\n]+)$"
+    rf"(?im)^[ \t]*+{_LIST_MARKER}?(?:title|cover)[ \t]++(?:page|sheet)"
+    r"(?:\s*+\([^()\n]{1,40}\))?[ \t]*+:[ \t]*+(?:\|[ \t]*+)?([^|\n]++)$"
 )
 _TITLE_PAGE_SAYS = re.compile(
     rf"(?im){_TITLE_LEAD}"
@@ -108,9 +112,10 @@ _ANONYMOUS_MARKING = re.compile(
 )
 _ANONYMOUS_NEG_BEFORE = re.compile(r"(?i)\b(?:no|not|non[- ]?|without)\s*$")
 _ANONYMOUS_NEG_AFTER = re.compile(
-    r"(?i)^[^.;!?\n]{0,48}\b(?:does\s+not\s+apply|do\s+not\s+apply|doesn['\u2019]t\s+apply|"
-    r"will\s+not\s+apply|is\s+not\s+(?:used|applied|required|in\s+(?:place|effect|use))|"
-    r"not\s+(?:used|applied|required|applicable)|n/?a)\b"
+    r"(?i)^[ \t]*+(?:(?:here|for\s++this\s++(?:module|assignment|assessment|task|coursework))\s++)?"
+    r"(?:does\s++not\s++apply|do\s++not\s++apply|doesn['\u2019]t\s++apply|"
+    r"will\s++not\s++apply|is\s++not\s++(?:used|applied|required|in\s++(?:place|effect|use))|"
+    r"not\s++(?:used|applied|required|applicable)|n/?a)\b"
 )
 _NON_STUDENT_NAME_ASK = re.compile(
     r"(?i)\b(?:(?:module|course|unit|programme|program|academic|clinical)\s+)?"
@@ -226,7 +231,9 @@ _PROGRAMME_FIELD = re.compile(
     r")$"
 )
 _BRIEF_PROGRAMME_LINE = re.compile(
-    r"(?im)^\s*(?:[-*•]\s+)?(?:\*\*)?(?:(?:degree|course)\s+)?(?:program(?:me)?|degree(?:\s+(?:title|name))?)(?:\*\*)?\s*(?::\s*\|?|\|)\s*(.+?)\s*$"
+    r"(?im)^[ \t]*+(?:[-*•][ \t]++)?(?:\*\*)?(?:(?:degree|course)[ \t]++)?"
+    r"(?:program(?:me)?|degree(?:[ \t]++(?:title|name))?)(?:\*\*)?[ \t]*+"
+    r"(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)([^\n]++)$"
 )
 _BANDISH = re.compile(
     r"(?i)\b(?:thin|partial|sound|clear|exact|consistent|coherent|competent|"
@@ -332,7 +339,12 @@ _ASK_TRAIL = re.compile(
 _NEG_START = re.compile(
     r"(?i)^(?:(?:the|a|an|your)\s+(?:title|cover)\s+(?:page|sheet)\s+)?"
     r"(?:do not|don['\u2019]t|must not|should not|cannot|may not|never|"
+    r"not\s+(?:include|contain|show|display|list|have|put|state|print|add|mention|write)\b|"
     r"not your|without|omit|exclude|remove|leave off|no\b)"
+)
+_INLINE_NAME_EXCLUSION_TAIL = re.compile(
+    r"(?i)^((?:not|without)\s+(?:your\s+)?(?:student\s+)?name|no\s+(?:student\s+)?name)"
+    r"\s*,\s*(?:(?:and|but|plus)\s+)?(.+)$"
 )
 _CLAUSE_NEG_SPLIT = re.compile(
     r"(?i)(?:;\s*|,\s*(?:and\s+)?(?=(?:not\s+your|without\b|no\s+(?:student\s+)?|must\s+not|should\s+not|do\s+not|don['\u2019]t|omit\b|exclude\b))|"
@@ -578,7 +590,17 @@ def _split_cover_clauses(ask: str) -> tuple[list[str], list[str]]:
                 if not clause:
                     continue
                 if _NEG_START.search(clause) or _NAME_OFF.search(clause):
-                    negative.append(clause)
+                    inline_tail = _INLINE_NAME_EXCLUSION_TAIL.match(clause)
+                    if inline_tail is not None:
+                        negative.append(inline_tail.group(1).strip())
+                        rest_clause = inline_tail.group(2).strip(" ,;:-*")
+                        if rest_clause:
+                            if _NEG_START.search(rest_clause) or _NAME_OFF.search(rest_clause):
+                                negative.append(rest_clause)
+                            else:
+                                positive.append(rest_clause)
+                    else:
+                        negative.append(clause)
                 elif _REG_ASK.search(clause) and _REG_NEG.search(clause):
                     negative.append(clause)
                 else:

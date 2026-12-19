@@ -12,6 +12,7 @@ from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     essay_dir,
     refuse_absolute_symlink_chain,
+    refuse_internal_volume,
     work_dir,
     workspace_root,
 )
@@ -33,7 +34,7 @@ _TABLE_HEADING = re.compile(
 )
 CONTINUATION_HEAD = re.compile(
     r"(?i)^#{0,3}\s*+(?:"
-    r"(?:page\s++\d+|rubric|marking\s++(?:criteria|scheme|rubric|table)|"
+    r"(?:page\s++\d+|rubric|mark(?:ing)?\s++(?:criteria|scheme|rubric|table)|"
     r"assessment\s++criteria|grade\s++descriptors)[^\n]{0,40}\bcont(?:inued|\.)\b"
     r"|page\s++\d+\s*+(?:\([^)\n]{0,30}\))?\s*+$"
     r")"
@@ -44,7 +45,7 @@ _FORM_FIELD = re.compile(
     r"areas for improvement|marker(?:['’]s|s)? comments)\b"
 )
 _HAS_BAND = re.compile(
-    r"(?im)(?:\d{1,3}\s*+\+|\d{1,3}\s*+[-–]\s*+\d{1,3}|"
+    r"(?im)(?:(?<![\d,])(?:\d{1,3}\s*+\+|\d{1,3}\s*+[-–]\s*+\d{1,3})(?!\d)|"
     r"\b(?:high\s++distinction|distinction|merit|credit|"
     r"first\s++class|1st(?:\s++class)?|upper\s++second|lower\s++second|2:1|2:2|3rd(?:\s++class)?|"
     r"(?:upper|middle|mid|lower)\s++(?:100|[1-9]?\d))\b|"
@@ -57,7 +58,7 @@ _RUBRIC_LEAD = re.compile(
     r"component|dimension|aspect|area|element|domain|"
     r"classification|category|grade|band)\b"
 )
-_BAND_RANGE_TOKEN = re.compile(r"(?<!\d)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
+_BAND_RANGE_TOKEN = re.compile(r"(?<![\d,])(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
 _NAMED_BAND_TOKEN = re.compile(
     r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|"
     r"pass|fail|(?:upper|middle|mid|lower)\s+(?:100|[1-9]?\d))\b"
@@ -211,10 +212,11 @@ def _read_module_brief(essay_id: str) -> str:
                 continue
             try:
                 chunks.append(read_gathered_text(path, essay_id))
-            except ValueError:
-                fallback = _decode_brief_fallback(path)
-                if fallback:
-                    chunks.append(fallback)
+            except ValueError as exc:
+                if "not utf-8" in str(exc).casefold() and not refuse_internal_volume(path):
+                    fallback = _decode_brief_fallback(path)
+                    if fallback:
+                        chunks.append(fallback)
             except OSError:
                 continue
         if chunks:
@@ -222,28 +224,54 @@ def _read_module_brief(essay_id: str) -> str:
     return ""
 
 
+_RANK_TO_TIER = {rank: tier for tier, rank in enumerate(sorted(set(AU_ABBREV_BAND_RANKS.values())))}
 _AU_ABBREV_TIERS: dict[str, int] = {
-    "HD": 4,
-    "D": 3,
-    "DN": 3,
-    "C": 2,
-    "CR": 2,
-    "P": 1,
-    "PS": 1,
-    "F": 0,
-    "FL": 0,
-    "N": 0,
+    code: _RANK_TO_TIER[rank] for code, rank in AU_ABBREV_BAND_RANKS.items()
 }
+_CANONICAL_NAMED_BAND_RE = re.compile(
+    r"(?i)\b(high\s+distinction|distinction|first\s+class|1st|first|merit|credit|2:1|2:2|3rd|pass|fail)\b"
+)
+_CANONICAL_NAMED_RANK: dict[str, float] = {
+    "high distinction": 100.0,
+    "distinction": 85.0,
+    "first class": 84.0,
+    "first": 80.0,
+    "1st": 80.0,
+    "merit": 70.0,
+    "credit": 65.0,
+    "2:1": 65.0,
+    "2:2": 55.0,
+    "pass": 50.0,
+    "3rd": 45.0,
+    "fail": 0.0,
+}
+_TRAILING_PROSE_WORD = re.compile(r"\b[a-z]{2,}\b")
+
+
+def _valid_header_prefix(prefix: str) -> bool:
+    cleaned = unmarked_labels(prefix).strip(" *`|:–—-")
+    if not cleaned:
+        return True
+    return _RUBRIC_LEAD.fullmatch(cleaned) is not None
+
+
+def _has_trailing_lowercase_prose(suffix: str) -> bool:
+    cleaned = re.sub(r"\([^)]*\)", " ", suffix)
+    return _TRAILING_PROSE_WORD.search(cleaned) is not None
 
 
 def _contiguous_canonical_au_bands(line: str) -> list[str]:
-    """Return 3+ contiguous AU band tokens in canonical ascending or descending tier order."""
-    tokens = [tok.strip(" *`:") for tok in line.strip().split()]
+    """Return 4+ contiguous AU band tokens in canonical order on a non-prose header line."""
+    raw_tokens = line.strip().split()
+    tokens = [tok.strip(" *`:") for tok in raw_tokens]
     best: list[str] = []
     n = len(tokens)
     for start in range(n):
         first = tokens[start]
         if first not in _AU_ABBREV_TIERS:
+            continue
+        prefix = " ".join(raw_tokens[:start])
+        if not _valid_header_prefix(prefix):
             continue
         for step in (-1, 1):
             run = [first]
@@ -255,8 +283,10 @@ def _contiguous_canonical_au_bands(line: str) -> list[str]:
                 run.append(tokens[pos])
                 expected_tier += step
                 pos += 1
-            if len(run) >= 3 and len(run) > len(best):
-                best = run
+            if len(run) >= 4:
+                suffix = " ".join(raw_tokens[pos:])
+                if not _has_trailing_lowercase_prose(suffix) and len(run) > len(best):
+                    best = run
     return best
 
 
@@ -265,20 +295,49 @@ def au_abbrev_bands_in_line(line: str) -> list[str]:
     if _TABULAR_SEP.search(line):
         if "|" in line:
             cells = [cell.strip(" *`:") for cell in line.strip().strip("|").split("|")]
+            matched = [cell for cell in cells if cell in AU_ABBREV_BAND_RANKS]
+            tiers = {_AU_ABBREV_TIERS[c] for c in matched}
+            if len(tiers) >= 3 or ("HD" in matched and len(tiers) >= 2):
+                return matched
         else:
             cells = [cell.strip(" *`:") for cell in re.split(r"\t| {2,}", line.strip())]
-        matched = [cell for cell in cells if cell in AU_ABBREV_BAND_RANKS]
-        if "HD" in matched and len(matched) >= 2:
-            return matched
-        if len(matched) >= 3 and bool({"D", "DN", "C", "CR"} & set(matched)):
-            return matched
+            band_indices = [i for i, cell in enumerate(cells) if cell in AU_ABBREV_BAND_RANKS]
+            matched = [cells[i] for i in band_indices]
+            tiers = {_AU_ABBREV_TIERS[c] for c in matched}
+            if len(tiers) >= 3:
+                trailing = " ".join(cells[band_indices[-1] + 1 :])
+                if not _has_trailing_lowercase_prose(trailing):
+                    return matched
     return _contiguous_canonical_au_bands(line)
+
+
+def canonical_named_bands_in_line(line: str) -> list[str]:
+    """Return 3+ canonical named grade bands in monotonic rank order on a header line."""
+    matches = list(_CANONICAL_NAMED_BAND_RE.finditer(line))
+    if len(matches) < 3:
+        return []
+    prefix = line[: matches[0].start()]
+    suffix = line[matches[-1].end() :]
+    if not _valid_header_prefix(prefix) or _has_trailing_lowercase_prose(suffix):
+        return []
+    labels = [re.sub(r"\s+", " ", m.group(1)).strip() for m in matches]
+    ranks = [_CANONICAL_NAMED_RANK[lbl.casefold()] for lbl in labels]
+    if len(set(ranks)) < 3:
+        return []
+    strictly_desc = all(ranks[i] > ranks[i + 1] for i in range(len(ranks) - 1))
+    strictly_asc = all(ranks[i] < ranks[i + 1] for i in range(len(ranks) - 1))
+    if strictly_desc or strictly_asc:
+        return labels
+    return []
 
 
 def _text_has_band(text: str) -> bool:
     if _HAS_BAND.search(text):
         return True
-    return any(len(au_abbrev_bands_in_line(line)) >= 2 for line in text.splitlines())
+    return any(
+        len(au_abbrev_bands_in_line(line)) >= 2 or len(canonical_named_bands_in_line(line)) >= 3
+        for line in text.splitlines()
+    )
 
 
 def _rubric_band_count(text: str) -> int:
@@ -287,9 +346,10 @@ def _rubric_band_count(text: str) -> int:
     if len(ranges) >= 2:
         return len(ranges)
     au_count = len(au_abbrev_bands_in_line(text))
+    named_canonical = len(canonical_named_bands_in_line(text))
     if _TABULAR_SEP.search(text):
-        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)), au_count)
-    return au_count
+        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)), au_count, named_canonical)
+    return max(au_count, named_canonical)
 
 
 def _is_rubric_header(lines: list[str], index: int) -> bool:
@@ -363,12 +423,7 @@ def marking_table_bounds(brief: str) -> tuple[int, int] | None:
             break
         if index > start and _RUBRIC_STOP_LABEL.match(stripped):
             break
-        if (
-            index > start
-            and not stripped.startswith("|")
-            and PLAIN_SECTION_STOP.match(stripped)
-            and not _text_has_band(stripped)
-        ):
+        if index > start and not stripped.startswith("|") and PLAIN_SECTION_STOP.match(stripped):
             break
         end = index + 1
     while end > start and not lines[end - 1].strip():

@@ -15,7 +15,7 @@ _REF_SENTENCE_BREAK = re.compile(
 _IGNORED_REF_SECTION_HEADING = re.compile(
     r"(?i)^[ \t]*(?:#{1,6}[ \t]++|[-*+•][ \t]++)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?[ \t]++)?"
     r"(?:references|reference\s++list|list\s++of\s++references|bibliography|works\s++cited|"
-    r"(?:recommended|further|essential|core|suggested|indicative|key|additional|set|prescribed|course)\s++"
+    r"(?:recommended|further|essential|core|suggested|indicative|key|additional|set|prescribed|course|required)\s++"
     r"(?:readings?|texts?|sources?|bibliography)|"
     r"reading\s++list|sample\s++references?)(?:\*\*|__)?[ \t]*+:?[ \t]*+$"
 )
@@ -137,8 +137,8 @@ _AU_REF_RUBRIC_CONTEXT = re.compile(
     r"library(?:\s++guide)?|libguides?)\b"
 )
 _INSTITUTION_META_LABEL = re.compile(
-    r"(?i)^[ \t]*\|?[ \t]*(?:institution|university|faculty|school|department|college|"
-    r"course|unit|module|subject|campus|programme|program|guide|library|website|url)\s*+(?::|\|)"
+    r"(?i)^[ \t]*+(?:\|[ \t]*+)?(?:institution|university|faculty|school|department|college|"
+    r"course|unit|module|subject|campus|programme|program|guide|library|website|url)[ \t]*+(?::|\|)"
 )
 _COVER_HEADER_CUE = re.compile(
     r"(?i)\b(?:faculty|school\s++of|(?:business|law|medical|graduate)\s++school|"
@@ -147,8 +147,8 @@ _COVER_HEADER_CUE = re.compile(
     r"unit\s++(?:guide|outline)|subject\s++(?:guide|outline)|marking\s++criteria|handbook|syllabus)\b"
 )
 _REF_LINE_LABEL = re.compile(
-    r"(?i)^\s*\|?\s*(?:referencing|reference|citation|citations|bibliography|style\s+guide)"
-    r"(?:\s+(?:style|system|format|guide))?\s*(?::\s*\|?|\|)"
+    r"(?i)^[ \t]*+(?:\|[ \t]*+)?(?:referencing|reference|citation|citations|bibliography|style[ \t]++guide)"
+    r"(?:[ \t]++(?:style|system|format|guide))?[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
 )
 _REF_CONTEXT_CUE = re.compile(
     r"(?i)\b(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
@@ -187,7 +187,7 @@ _COMPOUND_NEG_OPENER = re.compile(
     r"(?:don['’]t|mustn['’]t|shouldn['’]t|won['’]t|cannot|can['’]t)\s++(?:use|follow|adopt|apply)|"
     r"never\s++(?:use|follow|adopt|apply)|"
     r"avoid(?:\s++(?:using|following|adopting))?|"
-    r"neither|without(?:\s++(?:using|following))?|"
+    r"not|neither|without(?:\s++(?:using|following))?|"
     r"(?:rather\s++than|instead\s++of)(?:\s++(?:using|following|applying|adopting))?|unlike"
     r")\s++"
 )
@@ -267,6 +267,12 @@ _CHOICE_CUE = re.compile(
     r"either\s++style|both\s++(?:styles?\s++)?(?:are\s++)?(?:accepted|acceptable|permitted|allowed)|"
     r"(?:are|is)\s++(?:also\s++)?(?:accepted|acceptable|permitted|allowed))\b"
 )
+_CHOICE_LIST_OPENER = re.compile(
+    r"(?i)\b(?:choose\s++(?:between|from)|choice\s++(?:of|between)|"
+    r"(?:may|can)\s++(?:use|choose|follow)\s++(?:either|any\s++of)|"
+    r"either\s++of\s++the\s++following|following\s++(?:referencing\s++)?styles?)\b"
+)
+_LIST_ITEM_LINE = re.compile(r"^[ \t]*+(?:[-*•+]|\d{1,2}[.)])[ \t]++")
 _SLASH_CLASH_RE = re.compile(r"(?i)\b(?:harvard\s*+/\s*+apa|apa\s*+/\s*+harvard)\b")
 
 
@@ -323,15 +329,13 @@ def _mask_non_instruction_spans(sentence: str) -> str:
 
     def _replace_quote(match: re.Match[str]) -> str:
         inner = match.group(0)[1:-1].strip()
-        if _PURE_STYLE_QUOTE.fullmatch(inner):
-            return match.group(0)
         before = masked[max(0, match.start() - 32) : match.start()]
         after = masked[match.end() : match.end() + 48]
-        if (
-            _QUOTED_READ_BEFORE.search(before)
-            or _QUOTED_CITE_AFTER.match(after)
-            or len(inner.split()) >= 3
-        ):
+        if _QUOTED_READ_BEFORE.search(before):
+            return " " * len(match.group(0))
+        if _PURE_STYLE_QUOTE.fullmatch(inner):
+            return match.group(0)
+        if _QUOTED_CITE_AFTER.match(after) or len(inner.split()) >= 3:
             return " " * len(match.group(0))
         return match.group(0)
 
@@ -493,7 +497,7 @@ def _collect_brief_style_scan(
     text: str,
 ) -> tuple[
     list[tuple[int, str, str]],
-    list[tuple[str, list[tuple[int, str, str]]]],
+    list[tuple[str, list[tuple[int, str, str]], int | None]],
     bool,
     bool,
     bool,
@@ -501,16 +505,28 @@ def _collect_brief_style_scan(
     bool,
 ]:
     ordered_events: list[tuple[int, str, str]] = []
-    sentence_records: list[tuple[str, list[tuple[int, str, str]]]] = []
+    sentence_records: list[tuple[str, list[tuple[int, str, str]], int | None]] = []
     has_explicit_ctr = False
     has_explicit_au = False
     has_au_uni_cue = False
     has_uk_hk_uni_cue = False
     has_slash_clash = False
+    active_choice_group: int | None = None
+    next_choice_group = 0
 
     for line_idx, line in enumerate(filter_non_reference_brief_lines(text)):
         stripped_line = line.strip()
-        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None
+        is_list_item = _LIST_ITEM_LINE.match(stripped_line) is not None
+        if not is_list_item:
+            if _CHOICE_LIST_OPENER.search(stripped_line) and stripped_line.endswith(":"):
+                next_choice_group += 1
+                active_choice_group = next_choice_group
+            else:
+                active_choice_group = None
+        line_choice_group = active_choice_group if is_list_item else None
+        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None or (
+            line_choice_group is not None
+        )
         line_has_prose_guard = _PROSE_TOPIC_GUARD.search(stripped_line) is not None
         is_inst_meta_label = (
             not line_has_prose_guard and _INSTITUTION_META_LABEL.match(stripped_line) is not None
@@ -561,7 +577,7 @@ def _collect_brief_style_scan(
             has_slash_clash = has_slash_clash or s_slash
             if events:
                 sent_idx = len(sentence_records)
-                sentence_records.append((scan_sentence, events))
+                sentence_records.append((scan_sentence, events, line_choice_group))
                 for _pos, kind, payload in events:
                     ordered_events.append((sent_idx, kind, payload))
 
@@ -678,10 +694,16 @@ def detect_referencing_styles(text: str) -> dict[str, Any]:
             style_conflict = True
         else:
             all_supported = set(supported)
-            style_conflict = not any(
+            group_supported: dict[int, set[str]] = {}
+            for idx, (_sent, _evs, grp) in enumerate(sentence_records):
+                if grp is not None:
+                    group_supported.setdefault(grp, set()).update(sent_supported.get(idx, ()))
+            has_choice_sentence = any(
                 sent_supported.get(idx) == all_supported and _sentence_offers_choice(sent, evs)
-                for idx, (sent, evs) in enumerate(sentence_records)
+                for idx, (sent, evs, _grp) in enumerate(sentence_records)
             )
+            has_choice_group = any(styles == all_supported for styles in group_supported.values())
+            style_conflict = not (has_choice_sentence or has_choice_group)
 
     recommended = supported[0] if supported else "harvard_ctr"
     return {

@@ -45,6 +45,7 @@ from essay_writer.brief.brief_io import (
     PLAIN_SECTION_STOP,
     au_abbrev_bands_in_line,
     candidate_brief_folders,
+    canonical_named_bands_in_line,
     marking_table_bounds,
     marking_table_span,
     safe_folder_and_file,
@@ -127,27 +128,53 @@ _DIARY_KIND = (
 )
 _FORMAT_KIND = rf"({_DIARY_KIND}|{_REPORT_KIND}|{_ESSAY_KIND})"
 _FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*\|?[ \t]*format[ \t]*(?::[ \t]*\|?|\|)[ \t]*(?:an?[ \t]+)?(?:individual[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+    rf"(?im)^[ \t]*+(?:\|[ \t]*+)?format[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+    rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
 )
 _GENRE_FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*\|?[ \t]*genre[ \t]*(?::[ \t]*\|?|\|)[ \t]*(?:an?[ \t]+)?(?:individual[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+    rf"(?im)^[ \t]*+(?:\|[ \t]*+)?genre[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+    rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
 )
 # Same question, whichever field the brief uses. Question wins over Title.
 _QUESTION_FIELDS = (
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*assignment\s+question[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*essay\s+question[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*report\s+question[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*question[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*assessment\s+task[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*assignment\s+task[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*task\s+description[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*task[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*prompt[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*assignment\s+ask[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*ask[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*essay\s+title[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*assessment\s+title[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*\|?[ \t]*title[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+)$"),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?essay\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?report\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assessment\s++task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?task\s++description[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(r"(?im)^[ \t]*+(?:\|[ \t]*+)?task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?prompt[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++ask[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(r"(?im)^[ \t]*+(?:\|[ \t]*+)?ask[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?essay\s++title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assessment\s++title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
 )
 _QUESTION_LABELS = (
     "assignment question",
@@ -214,14 +241,19 @@ _BAND_LINE = re.compile(
 )
 BAND_RANK = {
     "high distinction": 100,
+    "exemplary": 95,
     "outstanding": 95,
     "excellent": 90,
     "distinction": 85,
     "first class": 84,
     "first": 80,
+    "1st": 80,
     "merit": 70,
     "credit": 65,
+    "2:1": 65,
+    "2:2": 55,
     "pass": 50,
+    "3rd": 45,
     "fail": 0,
 }
 
@@ -1416,29 +1448,19 @@ def _highest_band(text: str) -> str | None:
             best_score = score
             best_label = re.sub(r"\s+", " ", match.group("label")).strip()
     if best_label is None:
-        uk_ranks = {
-            "high distinction": 100.0,
-            "exemplary": 95.0,
-            "outstanding": 95.0,
-            "excellent": 90.0,
-            "distinction": 85.0,
-            "first class": 84.0,
-            "first": 80.0,
-            "1st": 80.0,
-            "merit": 70.0,
-            "credit": 65.0,
-            "2:1": 65.0,
-            "2:2": 55.0,
-            "3rd": 45.0,
-            "pass": 50.0,
-            "fail": 0.0,
-        }
         for match in _TABLE_UK_BAND.finditer(text):
             label = re.sub(r"\s+", " ", match.group("label")).strip()
-            score = uk_ranks.get(label.casefold(), -1.0)
+            score = float(BAND_RANK.get(label.casefold(), -1))
             if score > best_score:
                 best_score = score
                 best_label = label
+    if best_label is None:
+        for line in text.splitlines():
+            for label in canonical_named_bands_in_line(line):
+                score = float(BAND_RANK.get(label.casefold(), -1))
+                if score > best_score:
+                    best_score = score
+                    best_label = label
     if best_label is None:
         return _highest_au_abbrev_band(text)
     return best_label
@@ -1782,7 +1804,7 @@ def store_brief_answer(
 
 
 _EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
-    r"(?im)^[ \t]*\|?[ \t]*(?:word\s+(?:count|limit)|length)\s*(?::|\|)"
+    r"(?im)^[ \t]*+(?:\|[ \t]*+)?(?:word[ \t]++(?:count|limit)|length)[ \t]*+(?::|\|)"
 )
 
 

@@ -364,6 +364,13 @@ def test_word_total_clash_catches_conflicting_caps_and_allows_compatible_bounds(
     range_compat = "Word count: 2,000 words (1,800–2,200 words, excluding references).\n"
     assert word_total_clash(range_compat) is None
 
+    assert stated_word_totals("Word count: no fewer than 2,000 words.") == [2000]
+    abstract_strict = (
+        "Word count: 2,500 words.\nThe abstract has a strict maximum word limit of 150 words.\n"
+    )
+    assert stated_word_totals(abstract_strict) == [2500]
+    assert word_total_clash(abstract_strict) is None
+
 
 def test_brief_contradictions_referencing_conflicts_choices_and_linear_time() -> None:
     import time

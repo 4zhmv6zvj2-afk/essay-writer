@@ -420,11 +420,11 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
     mp_opening = standard_opening(mp_seq)
     assert "Policy feasibility" in mp_opening
 
-    # Plain-text tail stop and curly apostrophe Marker’s comments.
+    # Plain-text tail stop (even with numeric ranges on Word count/Referencing) and curly apostrophe.
     pdf_style = (
         "Module code: ECON3001\nMarking Criteria\n"
         "Criterion | 70-100 | 60-69\nAnalysis | Great | Good\n"
-        "Format: Essay\nWord count: 2,500 words\n"
+        "Word count: 2,000-2,500 words.\nReferencing: 10-20%\n"
     )
     assert marking_table_bounds(pdf_style) == (1, 4)
     curly = (
@@ -432,6 +432,15 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
         "Marker\u2019s comments:\nWell done.\n"
     )
     assert marking_table_bounds(curly) == (0, 3)
+
+    # "## Mark scheme (continued)" continuation heading is kept.
+    ms_cont = (
+        "Module code: PUBH4011\nGenre: essay\nQuestion: Assess screening.\n\n"
+        "## Mark scheme\n| Criterion | 70-100 | 60-69 |\n| --- | --- | --- |\n"
+        "| Rigour | Original | Strong |\n\n"
+        "## Mark scheme (continued)\n| Clarity | Crisp | Clear |\n"
+    )
+    assert "Clarity" in mark_scheme_text(_plant("PUBH4011", ms_cont))
 
     # Decimal % weights and point-based weights.
     assert PERCENT_RE.findall("12.5% / 50% / 37.5%") == ["12.5", "50", "37.5"]
@@ -486,3 +495,16 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
     assert au_abbrev_bands_in_line("Criterion F P C D HD") == ["F", "P", "C", "D", "HD"]
     assert au_abbrev_bands_in_line("Compare options A B C D in the table.") == []
     assert au_abbrev_bands_in_line("Sections C P cover methodology.") == []
+    assert au_abbrev_bands_in_line("Grades C P F are used.") == []
+    assert au_abbrev_bands_in_line("Compare D C P F cohorts.") == []
+    assert au_abbrev_bands_in_line("Option   HD   D   grades") == []
+
+    # Single-space UK/AU named band headers.
+    named_ss = (
+        "Module code: MGMT2011\nGenre: essay\nQuestion: Evaluate trade policy.\n\n"
+        "Criterion High Distinction Distinction Credit Pass Fail\n"
+        "Analysis Original Strong Sound Basic Weak\n"
+    )
+    named_ss_rec = read_assignment(_plant("MGMT2011", named_ss))
+    assert named_ss_rec["mark_scheme"] is True
+    assert named_ss_rec["highest_band"] == "High Distinction"

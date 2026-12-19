@@ -58,10 +58,11 @@ GENERIC_ENTRY_RE = re.compile(r"(?i)\bentry\s+\d+\b")
 GENERIC_HEADING_RE = re.compile(r"(?i)^entry\s+\d+$")
 REPORT_HEADING_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
 _BRIEF_GENRE_LINE = re.compile(
-    r"(?im)^[ \t]*\|?[ \t]*genre[ \t]*(?::[ \t]*\|?|\|)[ \t]*([^\n|]+?)[ \t]*$"
+    r"(?im)^[ \t]*+(?:\|[ \t]*+)?genre[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)([^\n|]++)$"
 )
 _PROGRAMME_LINE = re.compile(
-    r"(?im)^[ \t]*(?:[-*•][ \t]+)?(?:(?:degree|course)[ \t]+)?(?:program(?:me)?|degree(?:[ \t]+(?:title|name))?)[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+?)[ \t]*$"
+    r"(?im)^[ \t]*+(?:[-*•][ \t]++)?(?:(?:degree|course)[ \t]++)?"
+    r"(?:program(?:me)?|degree(?:[ \t]++(?:title|name))?)[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)([^\n]++)$"
 )
 _REPORT_LIST_HEAD = re.compile(
     r"(?i)^\s*#{0,3}\s*(?:(?:required|report|main)\s+){0,2}"
@@ -81,6 +82,10 @@ def genre_from_brief_text(text: str) -> str | None:
     match = _BRIEF_GENRE_LINE.search(plain)
     if match is not None:
         raw = re.sub(r"\s+", " ", match.group(1)).strip(" .").casefold()
+        raw = re.sub(r"\(\s*(?:not|no|unlike|rather\s+than|instead\s+of)\b[^)]*\)", " ", raw)
+        raw = re.sub(
+            r"(?:[-–—,;]\s*|\s+)(?:not|unlike|rather\s+than|instead\s+of)\b.*$", "", raw
+        ).strip(" .:-–—")
         if re.search(
             r"\b(?:reflective\s+(?:diary|journal|log|portfolio)|learning\s+(?:diary|journal|log)|diary)\b",
             raw,

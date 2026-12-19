@@ -85,16 +85,19 @@ _INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
         *(name.casefold() for name in SETUP_SENSITIVE_FILES),
     }
 )
-_BLOCKED_SYSTEM_ROOTS: Final[tuple[Path, ...]] = (
-    Path("/etc"),
-    Path("/private/etc"),
-    Path("/System"),
-    Path("/usr"),
-    Path("/bin"),
-    Path("/sbin"),
-    Path("/proc"),
-    Path("/sys"),
-    Path("/dev"),
+_BLOCKED_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
+    tuple(part.casefold() for part in root.parts)
+    for root in (
+        Path("/etc"),
+        Path("/private/etc"),
+        Path("/System"),
+        Path("/usr"),
+        Path("/bin"),
+        Path("/sbin"),
+        Path("/proc"),
+        Path("/sys"),
+        Path("/dev"),
+    )
 )
 
 
@@ -107,8 +110,9 @@ def _refuse_system_source_path(src: Path) -> None:
     for candidate in candidates:
         if not candidate.is_absolute():
             continue
-        for root in _BLOCKED_SYSTEM_ROOTS:
-            if candidate == root or candidate.is_relative_to(root):
+        folded_parts = tuple(part.casefold() for part in candidate.parts)
+        for root_parts in _BLOCKED_SYSTEM_ROOT_PARTS:
+            if folded_parts[: len(root_parts)] == root_parts:
                 raise ValueError("Cannot upload files from operating-system directories.")
 
 

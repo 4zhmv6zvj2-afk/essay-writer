@@ -18,9 +18,9 @@ from essay_writer.research.sources import family_name
 
 _EMPHASIS = re.compile(r"[*`]+|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])")
 _WORD_TOKEN = re.compile(r"(?i)\bwords?\b")
-_RANGE = re.compile(r"(\d[\d,]*)\s*(?:–|-|—|to)\s*(\d[\d,]*)")
+_RANGE = re.compile(r"(?<![\d,])(\d[\d,]*+)\s*+(?:–|-|—|to)\s*+(\d[\d,]*+)")
 _STATED_COUNT = re.compile(
-    r"(?i)\b(\d[\d,]*)[ \t]+words?\b(?![ \t]+(?:limit|count|length|band|target|budget)\b)"
+    r"(?i)(?<![\d,])(\d[\d,]*+)[ \t]++words?\b(?![ \t]+(?:limit|count|length|band|target|budget)\b)"
 )
 _SECTION_NEAR = re.compile(
     r"(?i)\b(?:each|per|every)\s+(?:entry|section|part)\b|\bper[- ]entry\b|\beach entry\b"
@@ -39,7 +39,8 @@ _COMPONENT_SUBJECT = re.compile(
     r"references|bibliography|appendix|appendices)\b"
 )
 _NON_TOTAL_PREFIX = re.compile(
-    r"(?i)\b(?:per|every|for\s+each|under|below|fewer\s+than|less\s+than|over\s+by|exceeds?\s+by)\s*$"
+    r"(?i)(?:\b(?:per|every|for\s+each|under|below|over\s+by|exceeds?\s+by)|"
+    r"(?<!\bno\s)(?<!\bnot\s)\b(?:fewer\s+than|less\s+than))\s*$"
 )
 _PENALTY_CUE = re.compile(
     r"(?i)(?:-\s*\d+(?:\.\d+)?\s*%|\bpenalt(?:y|ies)|penalis|penaliz|deduct(?:ed|ion)?\b)"
@@ -166,15 +167,13 @@ def _sentence_bounds(text: str, pos: int) -> tuple[int, int]:
     return start, end
 
 
-def _is_component_sentence(sentence: str, local_start: int | None = None) -> bool:
-    if re.search(r"(?i)\b(?:not\s+counted|excluded|not\s+included)\b", sentence):
-        return False
+def is_component_word_sentence(sentence: str, local_start: int | None = None) -> bool:
     head = sentence if local_start is None else sentence[:local_start]
     if _COMPONENT_LABEL.search(head):
         return True
-    if _COMPONENT_SUBJECT.match(sentence):
-        return True
-    return False
+    if re.search(r"(?i)\b(?:not\s+counted|excluded|not\s+included)\b", sentence):
+        return False
+    return _COMPONENT_SUBJECT.match(sentence) is not None
 
 
 def _count_role(text: str, start: int, end: int) -> str:
@@ -193,7 +192,7 @@ def _count_role(text: str, start: int, end: int) -> str:
     window = text[sent_start : min(len(text), end + 40)]
     if _SECTION_NEAR.search(window):
         return "section"
-    if _is_component_sentence(sentence, local_start):
+    if is_component_word_sentence(sentence, local_start):
         return "component"
     return "total"
 
@@ -227,7 +226,7 @@ def _has_global_strict_max(text: str) -> bool:
         for sentence in re.split(r"(?<!\d)[.!?]+(?!\d)", raw_line):
             if not sentence.strip():
                 continue
-            if _SECTION_NEAR.search(sentence) or _is_component_sentence(sentence):
+            if _SECTION_NEAR.search(sentence) or is_component_word_sentence(sentence):
                 continue
             if _STRICT_MAX_GLOBAL.search(sentence):
                 return True

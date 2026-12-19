@@ -495,6 +495,9 @@ def test_explicit_format_negations_and_report_modifiers_override_diary_heuristic
         != "diary"
     )
 
+    assert genre_from_brief_text("Genre: Essay (not a reflective diary)") == "essay"
+    assert genre_from_brief_text("Genre: Report - not a diary") == "report"
+
     # Negative-context guard: an essay or report discussing a reflective log/portfolio stays essay/report.
     for code, prose_brief, expected in (
         (
