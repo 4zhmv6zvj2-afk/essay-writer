@@ -38,6 +38,11 @@ flowchart LR
     P4 --> P5["Phase 5<br/>Approval & Word<br/>Files (Stop 4)"]
 ```
 
+- **Stop 1:** Approve your brief and argument plan before drafting begins.
+- **Stop 2:** Optional pause if any planned PDFs are still missing (lets you upload, retry, or drop them).
+- **Stop 3:** Complete the optional 1-page Micro Writing Sheet in Word or skip it explicitly.
+- **Stop 4:** Approve the independently reviewed draft before final Word compilation.
+
 ### 2. The 3-Step Checking Funnel (Why Fast Flags Never Auto-Block)
 
 ```mermaid
@@ -53,7 +58,7 @@ Why separate fast triage from the final check? In a real essay, genuine contradi
 
 | Check Layer | What It Catches | What It Leaves to You (or Stage 2) |
 | --- | --- | --- |
-| **Local Rules (Always On)** | Missing PDFs, unprinted pages, retracted papers, altered direct quotes, mismatched numbers, zero keyword overlap, word count, referencing format | Whether a paraphrase captures the author's nuance or argument strength |
+| **Local Rules (Always On)** | Missing PDFs, invented or out-of-range page numbers, retracted papers, altered direct quotes, mismatched numbers, zero keyword overlap, word count, referencing format | Whether a paraphrase captures the author's nuance or argument strength |
 | **Stage 1 Fast Triage (Opt-In)** | Wrong-field papers sharing keywords, potential counter-evidence papers, likely plan/claim contradictions, overclaiming, off-topic/wrong-page citations, possible secondary citations or close paraphrasing, suspicious injected text | Deciding whether a flagged sentence is genuinely wrong after reading the opened passage |
 | **Stage 2 Independent Reviewer** | Contradictions, fabrications, or clear off-argument mismatches visibly confirmed in the opened excerpt; qualitative rubric gaps (weakest area & what to fix first) | Your judgement, final argument choices, personal review, and university submission (never predicts marks or grades) |
 
@@ -63,7 +68,7 @@ Why separate fast triage from the final check? In a real essay, genuine contradi
 
 When you turn on optional claim checking (`ESSAY_WRITER_DECISION_AUDIT`), Phase 4 runs two strictly separate checking lanes:
 
-- **Text Lane (`claim_audit_v5`):** Checks paraphrased cited sentences against their opened page text using a **4-label catch-all option (`not_addressed`) + targeted reversal Noul (`_rev`)**. Including `not_addressed` keeps unrelated or wrong-page citations from forcing false `contradicted` or `overclaims` labels, while the separate `_rev` yes/no probability targets sign, direction, negation, or number reversals directly.
+- **Text Lane (`claim_audit_v5`):** Checks paraphrased cited sentences against their opened page text using a **4-label catch-all option (`not_addressed`) + targeted reversal `noul` (`_rev`, a binary yes/no probability question)**. Including `not_addressed` keeps unrelated or wrong-page citations from forcing false `contradicted` or `overclaims` labels, while the separate `_rev` yes/no probability targets sign, direction, negation, or number reversals directly.
 - **Visual Lane (`claim_multimodal_audit_v4` — Google options only):** When a cited PDF page contains charts, tables, diagrams, large images, or very little extractable text, up to 3 pages are checked in memory (never saved to disk; never sent to TypeSafe AI or OpenRouter — TypeSafe remains strictly text-only in production). **The Visual Lane *prompt* stays 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` while Vertex AI `gemini-decision-2` `MuSciClaims` coverage remains partial due to DSQ throttling (a separate TypeSafe 90-item `MuSciClaims` run was benchmark-only; see [decision-calibration-report.md](decision-calibration-report.md) §4.5); the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).**
 
 ---
@@ -115,7 +120,7 @@ We evaluated and follow TypeSafe's *When to act on confidence* guidance: we thre
 | Component | Constant / Version | Value |
 | --- | --- | --- |
 | **Phase 2 Rerank** | Batch caps & token budget | `25` Google / `20` OpenRouter / `24,000` OpenRouter est. tokens |
-| **Phase 2 Rerank** | `title_only` threshold & rescue | `< 20` non-placeholder tokens; rescue to `partial` when `not is_low_fit and f >= 0.65 and blended >= 0.60` |
+| **Phase 2 Rerank** | `title_only` threshold & rescue | `< 20` non-placeholder tokens; rescue to `partial` when `not is_low_fit and is_borderline and f >= 0.65 and blended >= 0.60` |
 | **Phase 2 Rerank** | Blend weights & counter badge | $\text{sem}=0.55f+0.45s$, $\text{blended}=0.35\text{lex\_norm}+0.65\text{sem}$; `COUNTER_EVIDENCE_THRESHOLD=0.75` |
 | **Stop 1 Plan Audit** | Version, caps, skipped moves | `plan_audit_v4`, `MAX_AUDIT_ITEMS=20`, `PLAN_MIN_EXCERPT_CHARS=300`, `PLAN_CONTRADICTION_MIN_PROB=0.60`, skips `{"counter_evidence","method_critique"}` |
 | **Phase 4 Text Lane** | Version, caps, wall clock | `claim_audit_v5` (4-label + `_rev`), `MAX_CLAIM_AUDIT_SENTENCES=60`, `25.0s` wall clock, `8.0s`/batch, `5` claims (`12` `google_cloud` solo + `1.0s` 429 retry), `CLAIM_MIN_PASSAGE_CHARS=400`, `250` preceding chars |

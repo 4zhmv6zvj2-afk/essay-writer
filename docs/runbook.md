@@ -15,11 +15,11 @@ These writes stay outside that replace. Each one is a stream, a download, or a t
 - A pack backup writes bytes inside a staging directory, then renames that directory.
 - A photo note is published only after the photo file has moved.
 
-Secret files are still written in place and flushed. They are not sequence state.
+Secret files are written atomically via `replace_secret_bytes` (`tempfile.mkstemp`, `fchmod 0600`, `fsync`, and `os.replace`), never written as `0644` and narrowed later. They are not sequence state.
 
 ## A look-up that does not answer
 
-A read has a connect timeout and a read timeout. The default is 20 seconds for both. A GET or HEAD retries a timeout, a DNS failure, a dropped connection, HTTP 429, or HTTP 500, 502, 503, or 504. It tries three times. The wait doubles from a twentieth of a second and adds a small jitter from the clock. A POST, and any other write, tries once. A retry and the fallback after the last try are recorded in incident.jsonl. The student is not stopped. The message names the next step, such as trying the look-up again or using a direct link or a smaller file.
+A read has a connect timeout and a read timeout. The default is 20 seconds for both. A GET or HEAD retries a timeout, a DNS failure, a dropped connection, HTTP 429, or HTTP 500, 502, 503, 504, or 529. It tries three times. The wait doubles from a twentieth of a second and adds a small jitter from the clock. A POST, and any other write, tries once. A retry and the fallback after the last try are recorded in incident.jsonl. The student is not stopped. The message names the next step, such as trying the look-up again or using a direct link or a smaller file.
 
 A response over the byte cap is not returned in part. A redirect stops after three hops. A page cursor that repeats stops the gather. The page cap stops a cursor that keeps changing. None of these write a partial sequence file. The bytes already on disk stay until a later successful save.
 
@@ -27,7 +27,7 @@ A response over the byte cap is not returned in part. A redirect stops after thr
 
 Pre-update folders that have `state.json`, `draft.json`, `sources.json`, `tracking/stage.json`, or `.drafts/` without `sequence.db` are detected as **Previous version (read-only)** (`legacy-format-readonly`). Current vNext tools never alter those folders: existing PDFs and Word drafts remain safely untouched so students can finish them directly in Microsoft Word or start a fresh sequence in `sequence.db` format using the same brief and PDFs.
 
-When inspecting older fixtures (`tests/fixtures/state/`), read-only loaders fill missing known fields in memory (`state-field-filled` / `pointer-field-filled`), preserve unknown fields (`state-unknown-field`), and never rewrite damaged files (`state-damaged` / `pointer-damaged`).
+When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loaders fill missing known fields in memory (`state-field-filled`), preserve unknown fields (`state-unknown-field`), and never rewrite damaged files (`state-damaged`).
 
 ## Verify a release in five minutes
 
@@ -39,6 +39,14 @@ uv run essay-writer --health
 ```
 
 The version check exits 0 when `pyproject.toml`, `uv.lock`, and the newest `CHANGELOG.md` release heading agree with that tag. `## Unreleased` does not count as a release heading. `--health` prints JSON. Read `version` and require the version being released. `build_commit` is empty in a source checkout, so compare it only when the copy carries a marker or the environment supplies one.
+
+### Pre-Release Quick-Scan Check
+
+1. Check the GitHub repository description and topics match the current product.
+2. Check `README.md` *At a Glance* and `ARCHITECTURE.md` match any new capabilities.
+3. Before minor or major releases, run a zero-context docs-only review (giving a fresh reader or AI only `README.md`, `docs/`, and the repo description — no `src/` code) before tagging.
+
+Note that `tests/test_docs_truth.py` runs automatically inside `release.yml` (via `python -m pytest -q`) to catch mechanical drift.
 
 The published bytes are checked from the GitHub release, not from this checkout. Download the wheel, the sdist, `SHA256SUMS`, each `*.sigstore.json`, and `provenance.intoto.jsonl` into one folder, then run the checksum, `cosign verify-blob`, and `gh attestation verify` commands in the README section "Verify a release". Do not publish a release whose checksum or attestation fails.
 
@@ -82,7 +90,7 @@ Ask for these, and nothing that contains the essay:
 
 Open the zip. What `support.zip` contains, and what `essay-writer --debug-tail` prints, is in [Incident record](operator-log.md#incident-record) and [Opt-in record](operator-log.md#opt-in-record). `debug.log` and `ml-events.jsonl` are not in the zip. When the student already had debug on, `essay-writer --debug-export` is a separate zip and it is redacted. Do not turn debug on to produce that zip.
 
-A line is enough to name the tool, the stage, the code, and the build. Match the code to `docs/refusals.md`. Match `build_commit` in `--health` to `health.json`. Match `state_sha256` to the sequence file only when the student still has that file. Do not ask the student to paste the essay.
+A line is enough to name the tool, the stage, the code, and the build. Match the code to `docs/refusals.md`. Match `build_commit` in `--health` to `health.json`. For current `sequence.db` essays, inspect the privacy-scrubbed `sequence-snapshot.json` included by `essay_system(action="support_bundle")` (CLI `essay-writer --support-bundle` does not include `sequence-snapshot.json`, and `files.json` carries legacy `state_sha256` hashes only). Do not ask the student to paste the essay.
 
 ## A bad release
 
@@ -106,17 +114,17 @@ The student is not stopped. The incident line uses a stable code such as `read-b
 
 ## A corrupted state file
 
-`state-damaged` means a legacy `state.json` is not a JSON object. `pointer-damaged` means a legacy stage progress record is not a JSON object. For current `sequence.db` essays, restore a verified snapshot via `essay_system(action="backups", mode="list" | "restore")` and ask for `support.zip` (which includes a privacy-scrubbed `sequence-snapshot.json`). Do not tell the student to delete `sequence.db` or `state.json`.
+`state-damaged` means a legacy `state.json` is not a JSON object. For current `sequence.db` essays, restore a verified snapshot via `essay_system(action="backups", mode="list" | "restore")` and ask for `support.zip` (generated via `essay_system(action="support_bundle")`, which includes a privacy-scrubbed `sequence-snapshot.json`). Do not tell the student to delete `sequence.db` or `state.json`.
 
-`essay-writer --debug-wipe` removes `incident.jsonl`, `incident.jsonl.1`, `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1`. It does not remove sequence state. The file list is in [Operator log](operator-log.md).
+There is no `essay-writer --debug-wipe` CLI flag. To clear `incident.jsonl`, `incident.jsonl.1`, `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1` without touching sequence state, call the internal Python helper `essay_writer.diagnostics.debug_log.essay_debug_wipe("delete the logs")` or remove those files manually. The file list is in [Operator log](operator-log.md).
 
 ## Local diagnostics
 
 Before writing ad-hoc inspection scripts for a live or recorded run, use the read-only tools under `tools/`:
 
-- `tools/inspect_run.py <version-dir>` — bounded read-only summary of `sequence.db` (or legacy `state.json`/`sources.json`), `pdf-read-gaps.json`, `extracted-text/`, workspace `debug.log`/`incident.jsonl` tails, and `.docx` section/footer/word-count structure (`--json` for machine-readable output).
+- `tools/inspect_run.py <version-dir>` — bounded read-only summary of legacy JSON files (`state.json`, `tracking/stage.json`, `sources.json`), `pdf-read-gaps.json`, `extracted-text/`, workspace `debug.log`/`incident.jsonl` tails, and `.docx` section/footer/word-count structure (`--json` for machine-readable output). It does **not** read `sequence.db`.
 - `tools/incident_triage.py` — aggregates `incident.jsonl` rows and pilot-run fault counts.
-- `tools/citation_report.py` — inspects recorded citation rendering and Harvard verification cases.
+- `tools/citation_report.py` — inspects recorded citation rendering and Harvard verification cases via `camp_cite_adapter`.
 
 On macOS Antigravity installs, the live workspace and logs live under `~/Library/Application Support/EssayWriter/app/`, and native crash traces (such as `libpdfium.dylib` faults) live under `~/Library/Logs/DiagnosticReports/`.
 

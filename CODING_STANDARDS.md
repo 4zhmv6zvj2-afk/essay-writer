@@ -4,7 +4,7 @@ Deterministic rules (formatting, imports, types, import-graph cycles, refusal `n
 
 ## 1. Joint-state interactions
 
-When a change clears, migrates, or updates one persisted record class (such as `pdf-read-gaps.json`, `state.json`, `tracking/stage.json`, or `sources.json`), check that a sibling active record on the same file or key survives intact. Require a test exercising both records simultaneously rather than each in isolation.
+When a change clears, migrates, or updates one persisted record class (such as `sequence.db` via `store/sequence_db.py`, `setup.secrets.json` via `workspace/setup_store.py`, `.decision-audit-cache.json`, or `pdf-read-gaps.json`), check that a sibling active record on the same file or key survives intact. Require a test exercising both records simultaneously rather than each in isolation.
 
 ## 2. Negative-context prose guards
 

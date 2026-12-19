@@ -14,12 +14,18 @@ Paste the output of `essay-writer --health` (includes `build_commit`).
 
 - Python version:
 - OS:
-- Install method (`uv sync` or `pip`):
+- Install method (Antigravity App, Grok Bot, `./bootstrap.sh`, `uv sync`, or hash-pinned `pip`):
+
+## Support bundle (recommended)
+
+- Attach `support.zip` from `essay_system(action="support_bundle")` or `essay-writer --support-bundle` (no essays or secrets):
+- Essay / sequence ID (e.g., `MOD1004AA-1`):
+- Phase / step you were on:
 
 ## Debug (optional)
 
 - Was `ESSAY_WRITER_DEBUG=1` set?
-- If yes, attach the zip from `essay-writer --debug-export` (secrets removed).
+- If yes, attach the redacted zip from `essay-writer --debug-export` (secrets removed; do not turn debug on just to reproduce this).
 
 ## What happened
 
