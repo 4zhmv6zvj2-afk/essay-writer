@@ -30,6 +30,10 @@ Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/es
 
 For manual or offline install notes, see [docs/antigravity-setup.md](docs/antigravity-setup.md).
 
+### DeepSeek Harness (`dsh`)
+
+If you use **DeepSeek Harness**, attach the local plugin bundle with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). It mounts `essay_writer` and `essay_reviewer` over stdio, writes zero secrets to disk, and shares `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
+
 ### Linux (or other MCP hosts)
 
 Download a verified release archive and run `./bootstrap.sh` (or, from a git checkout, `uv sync --extra dev`), then attach the `essay-writer` and `essay-writer --reviewer` stdio servers to your MCP host. Native Windows is not supported. To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).

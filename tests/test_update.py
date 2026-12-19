@@ -792,6 +792,7 @@ def test_apply_update_reports_antigravity_plugin_refresh_success_and_failure(
         pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
         health_runner=lambda: _health_payload(LATEST),
         antigravity_refresher=lambda: {"ok": True, "host": "antigravity"},
+        dsh_refresher=lambda: None,
     )
     assert ok_body["ok"] is True
     assert ok_body["updated"] is True
@@ -803,6 +804,7 @@ def test_apply_update_reports_antigravity_plugin_refresh_success_and_failure(
         pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
         health_runner=lambda: _health_payload(LATEST),
         antigravity_refresher=lambda: {"ok": False, "reason": "disk full"},
+        dsh_refresher=lambda: None,
     )
     assert fail_body["ok"] is False
     assert fail_body["updated"] is False
@@ -810,6 +812,114 @@ def test_apply_update_reports_antigravity_plugin_refresh_success_and_failure(
     assert fail_body["environment_changed"] is True
     assert fail_body["rolled_back"] is False
     assert fail_body["antigravity_plugin"] == {"ok": False, "reason": "disk full"}
+
+
+def test_refresh_dsh_plugin_skips_when_absent_and_refreshes_when_installed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    plugin_dir = tmp_path / ".essay-writer" / "dsh-plugin"
+    monkeypatch.setattr(update, "default_dsh_plugin_dir", lambda: plugin_dir)
+
+    # Absent bundle dir -> no-op (returns None, does not invoke subprocess).
+    assert update._refresh_dsh_plugin() is None
+
+    # Installed bundle with reviewer -> invokes --attach-dsh and pins interpreter.
+    plugin_dir.mkdir(parents=True)
+    (plugin_dir / "package.json").write_text(
+        '{"name": "@local/essay-writer-mcp"}\n', encoding="utf-8"
+    )
+    (plugin_dir / "cordis.patch.yml").write_text(
+        "- insert:\n"
+        "    - id: essay-writer-mcp\n"
+        "      serverName: essay_writer\n"
+        "    - id: essay-writer-reviewer-mcp\n"
+        "      serverName: essay_reviewer\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
+    seen: list[tuple[list[str], dict[str, str]]] = []
+
+    def fake_run(argv, **kwargs):
+        seen.append((list(argv), dict(kwargs.get("env") or {})))
+
+        class _Result:
+            returncode = 0
+            stdout = json.dumps({"ok": True, "host": "dsh", "written": ["package.json"]})
+            stderr = ""
+
+        return _Result()
+
+    monkeypatch.setattr(update.subprocess, "run", fake_run)
+    refreshed = update._refresh_dsh_plugin()
+    assert refreshed == {"ok": True, "host": "dsh", "written": ["package.json"]}
+    assert seen[0][0] == [sys.executable, "-m", "essay_writer", "--attach-dsh"]
+    assert seen[0][1]["ESSAY_WRITER_INTERPRETER"] == sys.executable
+
+    # Installed bundle without reviewer -> preserves --no-reviewer.
+    (plugin_dir / "cordis.patch.yml").write_text(
+        "- insert:\n    - id: essay-writer-mcp\n      serverName: essay_writer\n",
+        encoding="utf-8",
+    )
+    seen.clear()
+    update._refresh_dsh_plugin()
+    assert seen[0][0] == [
+        sys.executable,
+        "-m",
+        "essay_writer",
+        "--attach-dsh",
+        "--no-reviewer",
+    ]
+
+    # Symlinked bundle dir -> refused.
+    sym_dir = tmp_path / "sym-dsh-plugin"
+    sym_dir.symlink_to(plugin_dir)
+    monkeypatch.setattr(update, "default_dsh_plugin_dir", lambda: sym_dir)
+    bad = update._refresh_dsh_plugin()
+    assert bad is not None and bad["ok"] is False
+    assert "symbolic link" in bad["reason"]
+
+
+def test_apply_update_reports_dsh_plugin_refresh_success_and_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(update, "__version__", CURRENT)
+    monkeypatch.setattr(update, "is_developer_checkout", lambda: False)
+    archive_bytes = _sdist_bytes(tmp_path)
+    digest = hashlib.sha256(archive_bytes).hexdigest()
+
+    def download(url, path: Path) -> None:
+        if path.name == "SHA256SUMS":
+            path.write_text(f"{digest}  essay_writer-{LATEST}.tar.gz\n", encoding="utf-8")
+        else:
+            path.write_bytes(archive_bytes)
+
+    ok_body = update.apply_update(
+        fetcher=lambda url: _release(),
+        downloader=download,
+        pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        health_runner=lambda: _health_payload(LATEST),
+        antigravity_refresher=lambda: None,
+        dsh_refresher=lambda: {"ok": True, "host": "dsh"},
+    )
+    assert ok_body["ok"] is True
+    assert ok_body["updated"] is True
+    assert ok_body["dsh_plugin"] == {"ok": True, "host": "dsh"}
+
+    fail_body = update.apply_update(
+        fetcher=lambda url: _release(),
+        downloader=download,
+        pip_runner=lambda command, cwd: {"returncode": 0, "stdout": "", "stderr": ""},
+        health_runner=lambda: _health_payload(LATEST),
+        antigravity_refresher=lambda: {"ok": True, "host": "antigravity"},
+        dsh_refresher=lambda: {"ok": False, "reason": "profile locked"},
+    )
+    assert fail_body["ok"] is False
+    assert fail_body["updated"] is False
+    assert fail_body["installed"] is True
+    assert fail_body["environment_changed"] is True
+    assert fail_body["rolled_back"] is False
+    assert fail_body["antigravity_plugin"] == {"ok": True, "host": "antigravity"}
+    assert fail_body["dsh_plugin"] == {"ok": False, "reason": "profile locked"}
 
 
 def test_release_tar_safe_extract_enforces_member_and_byte_caps(
