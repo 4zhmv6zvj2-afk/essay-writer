@@ -53,6 +53,8 @@ dsh plugin --profile <profile> add <bundle_dir>
 
 and verifies that `<dsh_home>/profiles/<profile>/package.json` lists `@local/essay-writer-mcp` in both `dependencies` and `dsh.profile.bundles`.
 
+If DeepSeek Harness Desktop was already running, reload the Essay Writer plugin or restart DeepSeek Harness Desktop so the updated tools load.
+
 If registration cannot complete automatically, the written bundle stays intact and the command reports `ok: true`, `registered: false`, and a clear `next_step`:
 
 - **CLI not found (`cli_missing`):** Open DeepSeek Harness → **Plugins** → **Add plugin** → select `~/.essay-writer/dsh-plugin` (or your `--plugin-dir`).
