@@ -245,10 +245,10 @@ def test_decision_reranker_skill_and_guide_hardening_details() -> None:
         "docs/decision-reranker-setup.md",
         installed_doc,
         installed_bin,
-        "essay-writer --set-keys --key <google_cloud|gemini|openrouter>",
+        "essay-writer --set-keys --key <google_cloud|gemini|typesafe|openrouter>",
         "essay-writer --test-keys --key <",
-        "essay-writer --clear-key <google_cloud|gemini|openrouter>",
-        "essay-writer --set-provider <google_cloud|gemini|openrouter|local|auto>",
+        "essay-writer --clear-key <google_cloud|gemini|typesafe|openrouter>",
+        "essay-writer --set-provider <google_cloud|gemini|typesafe|openrouter|local|auto>",
         "gcloud auth application-default login",
         "gcloud auth application-default set-quota-project",
     ):

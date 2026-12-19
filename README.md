@@ -173,7 +173,7 @@ Reference docs for contributors:
 - [docs/gates.md](docs/gates.md): local fast gate script and CI path filters.
 - [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md): optional decision & reranker model setup.
 - [docs/verification-methodology.md](docs/verification-methodology.md): end-to-end deterministic, Decision AI, and isolated reviewer verification architecture.
-- [docs/decision-calibration-report.md](docs/decision-calibration-report.md): 4-vendor Decision AI calibration benchmark, rare-event precision, and threshold report.
+- [docs/decision-calibration-report.md](docs/decision-calibration-report.md): 5-model-family Decision AI calibration benchmark, rare-event precision, and threshold report.
 - [docs/operator-log.md](docs/operator-log.md): debug log, event stream, and internal environment overrides.
 - [docs/runbook.md](docs/runbook.md): five-minute release check, student support bundle, and immutable-release hotfix.
 - [docs/writing-type-checklist.md](docs/writing-type-checklist.md): requirements for adding a new writing type.
