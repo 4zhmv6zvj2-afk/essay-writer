@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
+from camp_cite._audit_helpers import split_after_title_sentence
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.identifiers import is_doi_url
 from camp_cite.model import CheckIssue, SourceCard
@@ -56,6 +57,14 @@ _APA_REF_DATE_DOT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _URL_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>()\"']{4,260}")
+_ENDS_WITH_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![^\s<>()\"'])https?://[^\s<>()\"']++$",
+    re.IGNORECASE,
+)
+_ENDS_WITH_ORIG_WORK_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*+Original\s++work\s++published\s++[^()]{1,40}\)$",
+    re.IGNORECASE,
+)
 _SINGLE_QUOTED_TITLE_AFTER_DATE_RE: Final[re.Pattern[str]] = re.compile(
     r"^['\u2018][^'\u2018\u2019]{2,260}['\u2019](?:\s*+,|\.?$)"
 )
@@ -177,6 +186,16 @@ def check_apa_in_text_citation(
                     suggestion="Use 'as cited in' for secondary sources in APA 7th Edition.",
                 )
             )
+    if cit.etal_italic is True:
+        issues.append(
+            CheckIssue(
+                code="intext-etal-italic-apa",
+                severity="warning",
+                message=f"Citation {safe_raw} italicises 'et al.'.",
+                location=cit.location,
+                suggestion="Set 'et al.' in roman (non-italic) type in APA 7th Edition.",
+            )
+        )
     if cit.year_raw.strip().casefold().startswith("no date"):
         issues.append(
             CheckIssue(
@@ -322,11 +341,11 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
     date_m = _REF_DATE_PAREN_RE.search(ref.raw)
     if date_m is not None:
         after_date = ref.raw[date_m.end() :].lstrip(". ")
-        if "." in after_date:
-            post_title = after_date.split(".", 1)[1]
+        post_title = split_after_title_sentence(after_date)
+        if post_title:
             post_title_no_url = re.sub(r"https?://\S+", "", post_title)
             post_title_no_url = _AVAILABLE_AT_RE.sub("", post_title_no_url)
-            post_title_no_url = _ACCESSED_RE.sub("", post_title_no_url)
+            post_title_no_url = _ACCESSED_RE.sub("", post_title_no_url).lstrip()
             city_m = _PUBLISHER_CITY_RE.search(post_title_no_url)
             if city_m is not None and city_m.group(1).strip().casefold() not in {
                 "available at",
@@ -343,6 +362,22 @@ def check_apa_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                         suggestion="Omit publisher location/city in APA 7th Edition.",
                     )
                 )
+    if (
+        not is_legal
+        and ref.raw
+        and ref.raw[-1] not in ".?!"
+        and _ENDS_WITH_URL_RE.search(ref.raw) is None
+        and _ENDS_WITH_ORIG_WORK_RE.search(ref.raw) is None
+    ):
+        issues.append(
+            CheckIssue(
+                code="ref-missing-terminal-period-apa",
+                severity="warning",
+                message=f"{ref.location} is missing a closing period.",
+                location=ref.location,
+                suggestion="End each APA 7th reference entry (without a trailing DOI/URL) with a period.",
+            )
+        )
     return tuple(issues)
 
 

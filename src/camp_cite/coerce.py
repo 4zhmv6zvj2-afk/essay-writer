@@ -8,6 +8,7 @@ alias map, one jurisdiction/handle/text sanitizer, and lossless bidirectional
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -23,7 +24,10 @@ from camp_cite.model import (
 )
 from camp_cite.names import (
     ET_AL_TAIL,
+    is_generational_suffix,
+    is_initials_only,
     is_organisation_name,
+    is_personal_given_token,
     split_given_suffix,
     split_natural_person_parts,
 )
@@ -296,11 +300,68 @@ def strip_control_and_bidi(value: str) -> str:
     return _CONTROL_AND_BIDI_RE.sub("", value)
 
 
+_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    r"<(/?)(a|abbr|b|big|br|cite|code|del|div|em|font|i|ins|kbd|mark|p|q|s|samp|small|span|strong|sub|sup|u|var)"
+    r"(?:\s++[A-Za-z_:][\w:.-]*+\s*+=\s*+[^<>]{0,200})?\s*+/?>",
+    re.IGNORECASE,
+)
+_CLOSING_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    r"</(a|b|i|p|q|s|u)\s*+>",
+    re.IGNORECASE,
+)
+_HTML_ENTITY_RE: Final[re.Pattern[str]] = re.compile(
+    r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+)
+
+
+def _strip_html_tags(value: str) -> str:
+    closed_single = {m.group(1).casefold() for m in _CLOSING_HTML_TAG_RE.finditer(value)}
+    cleaned = value
+    for _ in range(3):
+
+        def _repl(match: re.Match[str], *, cur: str = cleaned) -> str:
+            is_close = bool(match.group(1))
+            tag = match.group(2).casefold()
+            raw_tok = match.group(0)
+            if not is_close and len(tag) == 1 and "=" not in raw_tok and tag not in closed_single:
+                pos = match.start()
+                if pos > 0 and cur[pos - 1].isalnum() and not (pos >= 2 and cur[pos - 2] == "<"):
+                    return raw_tok
+            return ""
+
+        updated = _HTML_TAG_RE.sub(_repl, cleaned)
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
+def _decode_safe_html_entities(value: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        ent = match.group(0)
+        if ent.startswith("&#"):
+            body = ent[3:-1] if ent[2] in "xX" else ent[2:-1]
+            base = 16 if ent[2] in "xX" else 10
+            if int(body, base) == 0:
+                return ""
+        decoded = html.unescape(ent)
+        if decoded in {"<", ">"}:
+            return ent
+        return decoded
+
+    return _HTML_ENTITY_RE.sub(_repl, value)
+
+
 def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
-    """Strip control/bidi characters, collapse line breaks/tabs, and bound length."""
+    """Strip control/bidi characters and HTML markup, decode entities, collapse spaces, and bound length."""
     if not value:
         return ""
     cleaned = _CONTROL_AND_BIDI_RE.sub("", value)
+    if "<" in cleaned:
+        cleaned = _strip_html_tags(cleaned)
+    if "&" in cleaned:
+        cleaned = _decode_safe_html_entities(cleaned)
+        cleaned = _CONTROL_AND_BIDI_RE.sub("", cleaned)
     cleaned = _WHITESPACE_RUN_RE.sub(" ", cleaned).strip()
     if max_len > 0 and len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip()
@@ -788,6 +849,24 @@ def contributor_from_mapping(
     )
 
 
+def _split_inverted_author_pairs(chunk: str) -> list[str]:
+    if chunk.count(",") < 3:
+        return [chunk]
+    segs = [seg.strip() for seg in chunk.split(",") if seg.strip()]
+    if len(segs) < 4 or len(segs) % 2 != 0:
+        return [chunk]
+    for idx in range(1, len(segs), 2):
+        given_seg = segs[idx]
+        if is_generational_suffix(given_seg):
+            return [chunk]
+        tokens = given_seg.split()
+        if not is_initials_only(given_seg) and not (
+            tokens and all(is_personal_given_token(tok) for tok in tokens)
+        ):
+            return [chunk]
+    return [f"{segs[i]}, {segs[i + 1]}" for i in range(0, len(segs), 2)]
+
+
 def contributors_from_raw(
     raw_list: object,
     raw_str: object,
@@ -839,9 +918,11 @@ def contributors_from_raw(
     if ";" in text:
         parts = [p.strip() for p in text.split(";") if p.strip()]
     else:
-        parts = [
-            p.strip().rstrip(",").strip() for p in _CONJUNCTION_SPLIT_RE.split(text) if p.strip()
-        ]
+        parts = []
+        for raw_part in _CONJUNCTION_SPLIT_RE.split(text):
+            cleaned_part = raw_part.strip().rstrip(",").strip()
+            if cleaned_part:
+                parts.extend(_split_inverted_author_pairs(cleaned_part))
     for part in parts[:MAX_CONTRIBUTOR_COUNT]:
         contributors.append(contributor_from_string(part, is_org=False, role=role))
     return tuple(contributors), has_et_al
@@ -1094,6 +1175,30 @@ def _apply_org_abbreviation(
     return (updated,)
 
 
+def _dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contributor, ...]:
+    if len(contributors) <= 1:
+        return contributors
+    seen: set[tuple[object, ...]] = set()
+    out: list[Contributor] = []
+    for c in contributors:
+        key = (
+            c.is_organisation,
+            c.is_mononym,
+            c.static_ordering,
+            c.family.strip().casefold(),
+            c.given.strip().casefold(),
+            c.non_dropping_particle.strip().casefold(),
+            c.dropping_particle.strip().casefold(),
+            c.suffix.strip().casefold(),
+            c.literal.strip().casefold(),
+            c.role.strip().casefold(),
+        )
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return tuple(out)
+
+
 def mapping_to_source_card(
     source: Mapping[str, Any],
     *,
@@ -1111,36 +1216,43 @@ def mapping_to_source_card(
     is_org = source.get("organisation") is True or source.get("organization") is True
     raw_authors = source.get("authors")
     has_structured_authors = isinstance(raw_authors, (list, tuple)) and bool(raw_authors)
-    authors, has_et_al = contributors_from_raw(
+    raw_parsed_authors, has_et_al = contributors_from_raw(
         raw_authors,
         source.get("author"),
         is_org=is_org,
         role="author",
     )
+    authors = _dedupe_contributors(raw_parsed_authors)
+    authors_deduped = len(authors) < len(raw_parsed_authors)
     org_abbr = clean_scalar(source.get("organisation_abbreviation")) or clean_scalar(
         source.get("organization_abbreviation")
     )
     if org_abbr:
         authors = _apply_org_abbreviation(authors, org_abbr)
 
-    editors, _ = contributors_from_raw(
+    raw_parsed_editors, _ = contributors_from_raw(
         source.get("editors"),
         source.get("editor"),
         is_org=False,
         role="editor",
     )
-    translators, _ = contributors_from_raw(
+    editors = _dedupe_contributors(raw_parsed_editors)
+    editors_deduped = len(editors) < len(raw_parsed_editors)
+    raw_parsed_translators, _ = contributors_from_raw(
         source.get("translators"),
         source.get("translator"),
         is_org=False,
         role="translator",
     )
+    translators = _dedupe_contributors(raw_parsed_translators)
+    translators_deduped = len(translators) < len(raw_parsed_translators)
     other_contributors, _ = contributors_from_raw(
         source.get("other_contributors"),
         None,
         is_org=False,
         role="contributor",
     )
+    other_contributors = _dedupe_contributors(other_contributors)
 
     raw_source_type_explicit = clean_scalar(source.get("raw_source_type"))
     raw_type_field = clean_scalar(source.get("type"))
@@ -1256,20 +1368,24 @@ def mapping_to_source_card(
                 break
             extra[key_str] = sanitize_text_field(str(v), max_len=MAX_FREE_TEXT_LEN)
             user_extra_count += 1
-    if not has_structured_authors and source.get("author") is not None:
+    if not has_structured_authors and not authors_deduped and source.get("author") is not None:
         extra["legacy_author"] = sanitize_text_field(
             clean_scalar(source.get("author")), max_len=MAX_FREE_TEXT_LEN
         )
     if is_org and not has_structured_authors:
         extra["legacy_organisation"] = "true"
-    if not isinstance(source.get("editors"), (list, tuple)) and isinstance(
-        source.get("editor"), str
+    if (
+        not editors_deduped
+        and not isinstance(source.get("editors"), (list, tuple))
+        and isinstance(source.get("editor"), str)
     ):
         extra["legacy_editor"] = sanitize_text_field(
             clean_scalar(source.get("editor")), max_len=MAX_FREE_TEXT_LEN
         )
-    if not isinstance(source.get("translators"), (list, tuple)) and isinstance(
-        source.get("translator"), str
+    if (
+        not translators_deduped
+        and not isinstance(source.get("translators"), (list, tuple))
+        and isinstance(source.get("translator"), str)
     ):
         extra["legacy_translator"] = sanitize_text_field(
             clean_scalar(source.get("translator")), max_len=MAX_FREE_TEXT_LEN

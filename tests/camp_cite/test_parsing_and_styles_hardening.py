@@ -1197,3 +1197,90 @@ def test_blank_spacer_rejects_tracked_paragraph_mark_revisions_in_ppr_and_rpr(
     assert 'w:id="11"' in raw_xml and "<w:del " in raw_xml
     assert 'w:id="12"' in raw_xml and "<w:ins " in raw_xml
     assert 'w:id="13"' in raw_xml and "<w:moveFrom " in raw_xml
+
+
+def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pages() -> None:
+    from camp_cite.coerce import mapping_to_source_card, sanitize_text_field
+    from camp_cite.names import is_organisation_name, split_natural_person
+
+    # 1. Compound surname prefix St. and Spanish particles los/las (positive + negative)
+    assert split_natural_person("Clare St. John") == ("St. John", "Clare")
+    assert split_natural_person("John St.") is None
+    assert split_natural_person("First St.") is None
+    assert split_natural_person("Ana de los Reyes") == ("de los Reyes", "Ana")
+    assert split_natural_person("Elena de las Heras") == ("de las Heras", "Elena")
+    assert split_natural_person("Carlos Reyes") == ("Reyes", "Carlos")
+    assert is_organisation_name("Academies, John") is False
+    assert is_organisation_name("Blake, Ada and Colette") is False
+    assert is_organisation_name("Blake, Ada & Turner") is False
+    assert is_organisation_name("Blake, Turner & Co.") is True
+    assert is_organisation_name("Blake, Turner and Partners") is True
+
+    # 2. HTML tags & entities stripped; math, placeholders, nested tags, and angle URLs handled safely
+    assert (
+        sanitize_text_field("Dynamics of <i>Escherichia coli</i> &amp; CO<sub>2</sub>")
+        == "Dynamics of Escherichia coli & CO2"
+    )
+    assert sanitize_text_field("Significant at p < 0.05") == "Significant at p < 0.05"
+    assert sanitize_text_field("For any n <s and m> 0") == "For any n <s and m> 0"
+    assert sanitize_text_field("P(a<b>)") == "P(a<b>)"
+    assert sanitize_text_field("<b<b>>text") == "text"
+    assert sanitize_text_field("R&D <cost> & metrics") == "R&D <cost> & metrics"
+    assert sanitize_text_field("See <https://example.org>") == "See <https://example.org>"
+    assert sanitize_text_field("q?a=1&copy=2&not=0") == "q?a=1&copy=2&not=0"
+    assert sanitize_text_field("&lt;script&gt;") == "&lt;script&gt;"
+    assert sanitize_text_field("&#x202e;safe&#x00;") == "safe"
+    assert sanitize_text_field("A &amp; B &#38; C &#x26; D") == "A & B & C & D"
+
+    # 3. Exact duplicate contributors removed preserving first-seen order
+    card = mapping_to_source_card(
+        {
+            "source_id": "S1",
+            "source_type": "journal_article",
+            "authors": ["SMITH, JANE", "SMITH, JANE", "Mononym"],
+            "year": "2023",
+            "title": "Urban transit trends",
+            "container_title": "Journal of Transport",
+            "volume": "14",
+            "issue": "(3)",
+            "pages": "pp. 12--28",
+        }
+    )
+    assert len(card.authors) == 2
+    assert card.authors[0].family == "SMITH"
+    assert card.authors[1].family == "Mononym"
+
+    # 4. ALL-CAPS normalization, wrapped issue parentheses, and double-hyphen ranges across all 3 styles
+    for style_id, expected_snippet in (
+        ("harvard_ctr", "pp. 12\u201328"),
+        ("harvard_au", "pp. 12-28"),
+        ("apa7", "12\u201328"),
+    ):
+        gen = generate([card], style_id=style_id)
+        txt = gen.entries[0].text
+        assert "SMITH" not in txt and "JANE" not in txt, (style_id, txt)
+        assert "Smith, J" in txt, (style_id, txt)
+        assert "((" not in txt and "no. (" not in txt, (style_id, txt)
+        assert "--" not in txt and expected_snippet in txt, (style_id, txt)
+
+    # Single-page negative check stays singular p. 42
+    single = mapping_to_source_card(
+        {
+            "source_id": "S2",
+            "source_type": "journal_article",
+            "authors": ["Rowan, Ada"],
+            "year": "2023",
+            "title": "Single page note",
+            "container_title": "Journal of Notes",
+            "volume": "2",
+            "pages": "42",
+        }
+    )
+    assert "p. 42" in generate([single], style_id="harvard_ctr").entries[0].text
+    assert "p. 42" in generate([single], style_id="harvard_au").entries[0].text
+
+    # 3-letter VCC ALL-CAPS given names (ASH, ART) reduce to single initial in harvard_au
+    from camp_cite.styles.harvard_au._authors import format_initials_stacked
+
+    for given_caps, expected in (("ASH", "A"), ("ART", "A"), ("JA", "JA"), ("SRK", "SRK")):
+        assert format_initials_stacked(given_caps) == expected

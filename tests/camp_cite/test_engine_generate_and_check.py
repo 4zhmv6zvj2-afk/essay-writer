@@ -1084,3 +1084,284 @@ def test_check_cross_style_lints_missing_year_and_honest_summary(tmp_path: Path)
     assert "No issues found in automated checks" in rep_docx.summary
     assert "plain-text italics" not in rep_docx.summary
     assert not any("plain-text" in note.casefold() for note in rep_docx.coverage.notes)
+
+
+def test_docx_security_relative_tmp_symlink_duplicates_and_xml_parts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from camp_cite.docx_io import reject_symlink_chain
+
+    # 1. Relative ./tmp symlink must NEVER inherit macOS /tmp root exemption
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    (workdir / "tmp").symlink_to(outside)
+    monkeypatch.chdir(workdir)
+    with pytest.raises(DocxRefusalError) as sym_exc:
+        reject_symlink_chain(Path("tmp/rel_out.docx"))
+    assert sym_exc.value.code == "symlink-refused"
+
+    # Genuine macOS-style root path remains usable (smoke test via tmp_path file)
+    clean_docx = _write_docx(
+        outside / "clean.docx",
+        [("See (Rowan, 2022).", "Normal", False), ("References", "Heading 1", False)],
+    )
+    assert read_docx(clean_docx).body_paragraphs
+
+    # 2. Unsafe zip member names & duplicates refused
+    def _rewrite_zip(
+        dest: Path, extra: tuple[str, bytes], *, replace_existing: bool = False
+    ) -> Path:
+        with zipfile.ZipFile(clean_docx, "r") as zin, zipfile.ZipFile(dest, "w") as zout:
+            for info in zin.infolist():
+                if replace_existing and info.filename == extra[0]:
+                    continue
+                zout.writestr(info, zin.read(info.filename))
+            zout.writestr(extra[0], extra[1])
+        return dest
+
+    for bad_name in (
+        "../../evil.xml",
+        "./word/document.xml",
+        "word//document.xml",
+        "word/document.xml/",
+        "word/document.xml ",
+        "word/extra.xml/ ",
+        "word/extra.xml ",
+        "word/extra.xml.",
+        "word\\document.xml",
+        "/word/document.xml",
+        "C:evil.xml",
+    ):
+        bad_zip = _rewrite_zip(outside / f"bad_{abs(hash(bad_name))}.docx", (bad_name, b"<x/>"))
+        with pytest.raises(DocxRefusalError):
+            read_docx(bad_zip)
+
+    from camp_cite._docx_security import is_xml_part_name
+
+    assert is_xml_part_name("word/extra.xml/ ") is True
+    assert is_xml_part_name("word/extra.xml.") is True
+
+    # Genuine directory entry like word/ stays allowed
+    dir_zip = _rewrite_zip(outside / "with_dir.docx", ("word/", b""))
+    assert read_docx(dir_zip).body_paragraphs
+
+    # Duplicate word/document.xml masking XXE refused
+    dup_zip = outside / "dup_xxe.docx"
+    with zipfile.ZipFile(clean_docx, "r") as zin, zipfile.ZipFile(dup_zip, "w") as zout:
+        clean_doc = zin.read("word/document.xml")
+        for info in zin.infolist():
+            if info.filename == "word/document.xml":
+                zout.writestr(info, b'<!DOCTYPE foo [<!ENTITY x "y">]><x/>')
+            else:
+                zout.writestr(info, zin.read(info.filename))
+        zout.writestr("word/document.xml", clean_doc)
+    with pytest.raises(DocxRefusalError):
+        read_docx(dup_zip)
+
+    # 3. XXE inside word/settings.xml refused consistently by read_docx
+    settings_xxe = _rewrite_zip(
+        outside / "settings_xxe.docx",
+        ("word/settings.xml", b'<?xml version="1.0"?><!DOCTYPE s [<!ENTITY e "1">]><s/>'),
+        replace_existing=True,
+    )
+    with pytest.raises(DocxRefusalError) as xxe_exc:
+        read_docx(settings_xxe)
+    assert xxe_exc.value.code == "unsafe-xml"
+
+    # 4. UTF-32LE/BE DOCTYPE tokens refused
+    for enc in ("utf-32le", "utf-32be"):
+        u32_xxe = _rewrite_zip(
+            outside / f"u32_{enc}.docx",
+            ("word/settings.xml", "<!DOCTYPE s><s/>".encode(enc)),
+            replace_existing=True,
+        )
+        with pytest.raises(DocxRefusalError) as u32_exc:
+            read_docx(u32_xxe)
+        assert u32_exc.value.code == "unsafe-xml"
+
+
+def test_strict_lint_precision_and_recall_paired_cases(tmp_path: Path) -> None:
+    from docx import Document
+
+    # APA7 abbreviated title NOT flagged as publisher city; real single-sentence city IS flagged
+    ok_abbrev = check(
+        TextDraftInput(
+            body="Historical context matters (Rowan, 2020).",
+            references="Rowan, L. (2020). U.S. coastal policy: Field lessons. Harbour Press.",
+        ),
+        style_id="apa7",
+    )
+    assert ok_abbrev.verdict == "ready", ok_abbrev.issues
+    for city_ref in (
+        "Rowan, L. (2020). Coastal design. London: Harbour Press.",
+        "Rowan, L. (2020). Coastal design. New York, NY: Harbour Press.",
+    ):
+        bad_city = check(
+            TextDraftInput(body="Context matters (Rowan, 2020).", references=city_ref),
+            style_id="apa7",
+        )
+        assert "ref-publisher-city-in-apa" in {i.code for i in bad_city.issues}
+
+    # Corporate/firm authors with commas + and/& NOT flagged; genuine multi-author errors ARE flagged
+    ok_apa_corp = check(
+        TextDraftInput(
+            body="Report confirms (National Academies of Sciences, Engineering, and Medicine, 2022).",
+            references="National Academies of Sciences, Engineering, and Medicine. (2022). Climate report. National Academies Press.",
+        ),
+        style_id="apa7",
+    )
+    assert ok_apa_corp.verdict == "ready", ok_apa_corp.issues
+    bad_apa_multi = check(
+        TextDraftInput(
+            body="Report confirms (Blake and Turner, 2022).",
+            references="Blake, A., & Turner, B. (2022). Climate report. Press.",
+        ),
+        style_id="apa7",
+    )
+    assert "intext-and-in-apa-parenthetical" in {i.code for i in bad_apa_multi.issues}
+
+    ok_ctr_firm = check(
+        TextDraftInput(
+            body="Guidance (Blake, Turner & Co., 2020).",
+            references="Blake, Turner & Co. (2020) Annual review. Blake, Turner & Co.",
+        ),
+        style_id="harvard_ctr",
+    )
+    assert ok_ctr_firm.verdict == "ready", ok_ctr_firm.issues
+    bad_ctr_multi = check(
+        TextDraftInput(
+            body="Guidance (Blake & Turner, 2020).",
+            references="Blake, A. and Turner, B. (2020) Annual review. Harbour Press.",
+        ),
+        style_id="harvard_ctr",
+    )
+    assert "intext-ampersand-in-harvard" in {i.code for i in bad_ctr_multi.issues}
+
+    # CTR colon-branded publisher imprint NOT flagged; genuine city IS flagged
+    ok_imprint = check(
+        TextDraftInput(
+            body="Theory holds (Rowan, 2023).",
+            references="Rowan, T. (2023) Coastal design. Routledge: Taylor & Francis.",
+        ),
+        style_id="harvard_ctr",
+    )
+    assert ok_imprint.verdict == "ready", ok_imprint.issues
+    for city_ref in (
+        "Rowan, T. (2023) Coastal design. London: Routledge.",
+        "Rowan, T. (2023) Coastal design. Oxford: OUP.",
+        "Rowan, T. (2023) Coastal design. London: Thames & Hudson.",
+        "Rowan, T. (2023) Coastal design. New York: John Wiley & Sons.",
+    ):
+        bad_ctr_city = check(
+            TextDraftInput(body="Theory holds (Rowan, 2023).", references=city_ref),
+            style_id="harvard_ctr",
+        )
+        assert "ref-publisher-city-in-harvard" in {i.code for i in bad_ctr_city.issues}
+
+    # Premature et al. on 3-author works flagged in CTR and AU (4-author allowed)
+    bad_ctr_3 = check(
+        TextDraftInput(
+            body="Claims hold (Alden et al., 2021).",
+            references="Alden, P., Brooks, R. and Clark, S. (2021) Flood reform. Harbour Press.",
+        ),
+        style_id="harvard_ctr",
+    )
+    assert "intext-et-al-cutoff-harvard" in {i.code for i in bad_ctr_3.issues}
+    bad_au_3 = check(
+        TextDraftInput(
+            body="Claims hold (Alden et al. 2021).",
+            references="Alden, P, Brooks, R & Clark, S 2021, Flood reform, Harbour Press, Sydney.",
+        ),
+        style_id="harvard_au",
+    )
+    assert "intext-et-al-cutoff-harvard-au" in {i.code for i in bad_au_3.issues}
+
+    # Collision regression: 4-author and 2-author refs sharing (lead_key, year) must NOT falsely flag et al.
+    colliding_ctr = check(
+        TextDraftInput(
+            body="Claims hold (Alden et al., 2021).",
+            references=(
+                "Alden, P., Brooks, R., Clark, S. and Drew, T. (2021) First study. Harbour Press.\n"
+                "Alden, P. and Brooks, R. (2021) Second study. Harbour Press."
+            ),
+        ),
+        style_id="harvard_ctr",
+    )
+    assert "intext-et-al-cutoff-harvard" not in {i.code for i in colliding_ctr.issues}
+
+    # APA7 missing terminal period on book without DOI/URL; exempt when ending in URL or original-work note
+    bad_period = check(
+        TextDraftInput(
+            body="Claims hold (Rowan, 2023).",
+            references="Rowan, T. (2023). Coastal design. Harbour Press",
+        ),
+        style_id="apa7",
+    )
+    assert "ref-missing-terminal-period-apa" in {i.code for i in bad_period.issues}
+    ok_url = check(
+        TextDraftInput(
+            body="Claims hold (Rowan, 2023).",
+            references="Rowan, T. (2023). Coastal design. https://example.org/book",
+        ),
+        style_id="apa7",
+    )
+    assert "ref-missing-terminal-period-apa" not in {i.code for i in ok_url.issues}
+    ok_orig_work = check(
+        TextDraftInput(
+            body="Classic work holds (Freud, 1908/2010).",
+            references="Freud, S. (2010). Collected essays. Basic Books. (Original work published 1908)",
+        ),
+        style_id="apa7",
+    )
+    assert "ref-missing-terminal-period-apa" not in {i.code for i in ok_orig_work.issues}
+
+    # Harvard AU flags CTR-style 8(3) volume/issue format; allows vol. 8, no. 3
+    bad_au_vol = check(
+        TextDraftInput(
+            body="Claims hold (Rowan 2023).",
+            references="Rowan, T 2023, 'Coastal design', Marine Policy, 8(3), pp. 10-20.",
+        ),
+        style_id="harvard_au",
+    )
+    assert "ref-vol-format-harvard-au" in {i.code for i in bad_au_vol.issues}
+    ok_au_vol = check(
+        TextDraftInput(
+            body="Claims hold (Rowan 2023).",
+            references="Rowan, T 2023, 'Coastal design', Marine Policy, vol. 8, no. 3, pp. 10-20.",
+        ),
+        style_id="harvard_au",
+    )
+    assert "ref-vol-format-harvard-au" not in {i.code for i in ok_au_vol.issues}
+
+    # Tier 2: run-level et al. italics (CTR roman et al., APA7 italic et al., APA7 plain title + italic et al.)
+    d_ctr = Document()
+    d_ctr.add_paragraph("Study agrees (Alden et al., 2022).")
+    d_ctr.add_heading("References", level=1)
+    pr_ctr = d_ctr.add_paragraph()
+    pr_ctr.add_run("Alden, P., Brooks, R., Clark, S. and Drew, T. (2022) ")
+    pr_ctr.add_run("Coastal policy").italic = True
+    pr_ctr.add_run(". Harbour Press.")
+    p_ctr = tmp_path / "ctr_roman_etal.docx"
+    d_ctr.save(str(p_ctr))
+    assert "intext-etal-not-italic-harvard" in {
+        i.code for i in check(p_ctr, style_id="harvard_ctr").issues
+    }
+
+    d_apa = Document()
+    pa = d_apa.add_paragraph()
+    pa.add_run("Study agrees (Alden ")
+    pa.add_run("et al.").italic = True
+    pa.add_run(", 2022).")
+    d_apa.add_heading("References", level=1)
+    pr_apa = d_apa.add_paragraph()
+    pr_apa.add_run("Alden, P., ")
+    pr_apa.add_run("et al.").italic = True
+    pr_apa.add_run(" (2022). Coastal policy. Harbour Press.")
+    p_apa = tmp_path / "apa_italic_etal.docx"
+    d_apa.save(str(p_apa))
+    apa_codes = {i.code for i in check(p_apa, style_id="apa7").issues}
+    assert "intext-etal-italic-apa" in apa_codes
+    assert "ref-missing-italics" in apa_codes

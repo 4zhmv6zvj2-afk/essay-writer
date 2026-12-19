@@ -11,6 +11,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 
+from camp_cite._audit_helpers import BOOK_PUBLISHER_CUES as _BOOK_PUBLISHER_CUES
+from camp_cite._legal_detect import parse_neutral_case_ref, parse_statute_chapter_ref
 from camp_cite.model import (
     Contributor,
     ParseCandidate,
@@ -89,22 +91,6 @@ _ARTICLE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 _CHAPTER_IN_APA_RE: Final[re.Pattern[str]] = re.compile(
     r"^In\s++(?:([^()]{2,140})\(\s*+Eds?\.?\s*+\),\s*+)?(.+)$",
-)
-_BOOK_PUBLISHER_CUES: Final[tuple[str, ...]] = (
-    "university press",
-    "publishers",
-    "publishing",
-    "routledge",
-    "penguin",
-    "springer",
-    "wiley",
-    "elsevier",
-    "pearson",
-    "macmillan",
-    "bloomsbury",
-    "palgrave",
-    "mcgraw-hill",
-    "sage",
 )
 _NEWS_CUES: Final[tuple[str, ...]] = (
     "guardian",
@@ -475,6 +461,30 @@ def _parse_single_apa_reference(raw_line: str, index: int) -> ParseCandidate:
     line = " ".join(raw_line.strip().split())
     if not line or len(line) < 10 or has_placeholder_brackets(line):
         return make_unparsed_reference(raw_line)
+
+    legal_core, _pd, _od, legal_acc, _dyn, legal_doi, legal_url, legal_ax = _strip_apa_tails(
+        line, PartialDate(status="published")
+    )
+    legal_cand = parse_statute_chapter_ref(
+        legal_core,
+        index,
+        raw_text=raw_line.strip(),
+        accessed_date=legal_acc,
+        doi=legal_doi,
+        url=legal_url,
+        arxiv_id=legal_ax,
+    ) or parse_neutral_case_ref(
+        legal_core,
+        index,
+        require_quoted=False,
+        raw_text=raw_line.strip(),
+        accessed_date=legal_acc,
+        doi=legal_doi,
+        url=legal_url,
+        arxiv_id=legal_ax,
+    )
+    if legal_cand is not None and legal_cand.card is not None:
+        return replace(legal_cand, card=tag_parsed_provenance(legal_cand.card))
 
     date_m = _REF_DATE_PAREN_RE.search(line)
     if date_m is None:

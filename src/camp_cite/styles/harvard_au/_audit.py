@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
+from camp_cite._legal_detect import is_statute_chapter_ref
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import CheckIssue, SourceCard, SourceType
 from camp_cite.names import fold_sort_text, is_organisation_name
@@ -94,6 +95,9 @@ _AU_JURIS_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _CASE_V_RE: Final[re.Pattern[str]] = re.compile(r"\bv\.?\s++[A-Z]")
+_CTR_VOL_ISSUE_RE: Final[re.Pattern[str]] = re.compile(
+    r",\s++\d{1,3}\(\d{1,4}[A-Za-z]?\)(?=[,.]|\s|$)"
+)
 
 
 def is_unsw_title_led_without_author(card: SourceCard) -> bool:
@@ -284,6 +288,21 @@ def check_unsw_in_text_citation(
                     suggestion="Harvard (Australian / UNSW) shortens 4 or more authors to roman 'FirstAuthor et al.'.",
                 )
             )
+        elif (
+            not is_org
+            and re.search(r"\bet\s++al\.?", cit.author_text, re.IGNORECASE) is not None
+            and (ref_count := context.ref_author_counts.get((cit.lead_key, cit.year_norm), 0))
+            and 1 < ref_count < 4
+        ):
+            issues.append(
+                CheckIssue(
+                    code="intext-et-al-cutoff-harvard-au",
+                    severity="error",
+                    message=f"Citation {safe_raw} uses 'et al.' for a {ref_count}-author work.",
+                    location=cit.location,
+                    suggestion="Harvard (Australian / UNSW) lists all authors for works with up to 3 authors; use roman 'et al.' only for 4 or more.",
+                )
+            )
         if cit.is_secondary and cit.secondary_connector == "as cited in":
             issues.append(
                 CheckIssue(
@@ -357,6 +376,16 @@ def check_unsw_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ..
                 message=f"{ref.location} joins authors with 'and' instead of '&'.",
                 location=ref.location,
                 suggestion="Use '&' before the final author in Harvard (Australian / UNSW) references.",
+            )
+        )
+    if not is_legal_reporter and _CTR_VOL_ISSUE_RE.search(ref.after_date):
+        issues.append(
+            CheckIssue(
+                code="ref-vol-format-harvard-au",
+                severity="error",
+                message=f"{ref.location} uses 'volume(issue)' format instead of 'vol. X, no. Y'.",
+                location=ref.location,
+                suggestion="Format journal volume and issue as 'vol. X, no. Y' in Harvard (Australian / UNSW).",
             )
         )
     if _AVAILABLE_AT_RE.search(ref.raw):
@@ -440,6 +469,7 @@ def score_unsw_style_detection(signals: StyleDetectionSignals) -> StyleDetection
         is_au_statute_ref = _AU_LEGAL_STATUTE_REF_RE.search(raw) is not None
         has_unsw_unparen = (
             not line.is_legal_reporter
+            and not is_statute_chapter_ref(raw)
             and not line.has_paren_date
             and split_unsw_author_year(raw) is not None
         )

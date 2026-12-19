@@ -66,7 +66,9 @@ AUTHOR_PARTICLES = frozenset(
         "du",
         "ibn",
         "la",
+        "las",
         "le",
+        "los",
         "op",
         "te",
         "ten",
@@ -144,6 +146,7 @@ KNOWN_ORGANISATIONS = frozenset(
 _ORG_WORDS = frozenset(
     {
         "academy",
+        "academies",
         "administration",
         "agency",
         "alliance",
@@ -492,6 +495,7 @@ _OF_HEADWORDS = frozenset(
     }
 )
 _CORP_SUFFIXES = frozenset({"corp", "gmbh", "inc", "llc", "llp", "ltd", "plc", "pty"})
+_FIRM_CONJUNCTION_SUFFIXES = frozenset({"associates", "co", "company", "partners", "sons"})
 
 
 def fold_name(text: str) -> str:
@@ -592,6 +596,9 @@ def surname_start_index(words: Sequence[str], *, has_leading_given: bool = False
             or is_surname_particle(words[start])
             or is_capitalized_surname_particle(words[start])
         ):
+            start -= 1
+            continue
+        if prev == "St." and (start > 1 or has_leading_given):
             start -= 1
             continue
         break
@@ -852,6 +859,10 @@ def _has_multiword_org_cue(raw_tokens: list[str], words: list[str]) -> bool:
         return True
     if any(word in _CORP_SUFFIXES for word in words[1:]):
         return True
+    if len(words) >= 3 and words[-1] in _FIRM_CONJUNCTION_SUFFIXES and words[-2] == "and":
+        return True
+    if len(raw_tokens) >= 3 and raw_tokens[-2] == "&" and words[-1] in _FIRM_CONJUNCTION_SUFFIXES:
+        return True
     if len(words) >= 3 and "for" in words[1:-1]:
         return True
     for idx, word in enumerate(words[:-1]):
@@ -889,10 +900,21 @@ def is_organisation_name(value: str) -> bool:
         if len(parts) == 2:
             given_core, _suffix = split_given_suffix(parts[1])
             after_tokens = given_core.split()
-            if is_initials_only(given_core) or (
-                after_tokens
-                and all(is_personal_given_token(tok) for tok in after_tokens)
-                and not is_organisation_name(parts[0])
+            after_words = [
+                re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", tok).casefold() for tok in after_tokens
+            ]
+            is_firm_tail = (
+                len(after_words) >= 3
+                and after_words[-1] in _FIRM_CONJUNCTION_SUFFIXES
+                and (after_words[-2] == "and" or after_tokens[-2] == "&")
+            )
+            if not is_firm_tail and (
+                is_initials_only(given_core)
+                or (
+                    after_tokens
+                    and all(is_personal_given_token(tok) for tok in after_tokens)
+                    and not is_organisation_name(parts[0])
+                )
             ):
                 return False
     raw_tokens = cleaned.split()

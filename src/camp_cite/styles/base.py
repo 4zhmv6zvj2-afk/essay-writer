@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from types import MappingProxyType
 from typing import Any, Final, Protocol, runtime_checkable
 
 from camp_cite.coerce import normalize_source_type
@@ -97,6 +98,7 @@ class ExtractedCitationInfo:
     secondary_connector: str = ""
     is_collapsed_continuation: bool = False
     has_author_year_comma: bool = False
+    etal_italic: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +108,7 @@ class InTextCheckContext:
     colliding_lead_years: frozenset[tuple[str, str]] = frozenset()
     org_ref_keys: frozenset[str] = frozenset()
     title_led_film_keys: frozenset[str] = frozenset()
+    ref_author_counts: Mapping[tuple[str, str], int] = MappingProxyType({})
 
 
 @dataclass(frozen=True)

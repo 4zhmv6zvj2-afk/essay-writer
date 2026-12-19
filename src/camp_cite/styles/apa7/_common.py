@@ -27,7 +27,7 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
-from camp_cite.pages import page_prefix
+from camp_cite.pages import clean_issue_value, page_prefix
 from camp_cite.styles.apa7._authors import (
     clean_str,
     format_natural_contributors_list,
@@ -57,7 +57,7 @@ _RAW_SHORT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{1,3})(?!\d)
 _EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
 _PAGE_LABEL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
 _PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]{1,2}\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
     re.ASCII,
 )
 _HAS_RANGE_DASH: Final[re.Pattern[str]] = re.compile(r"[-\u2010\u2011\u2012\u2013\u2014]")
@@ -824,7 +824,7 @@ def append_publisher(
 def append_journal_source(builder: RunBuilder, card: SourceCard) -> None:
     journal = format_container_title(card, target_casing="title")
     vol = _VOLUME_PREFIX.sub("", clean_str(card.volume)).strip()
-    issue = clean_str(card.issue)
+    issue = clean_issue_value(clean_str(card.issue))
     suppl = clean_str(card.supplement)
     article_num = format_article_number_apa(card.article_number)
     pages = format_pages_apa(card.pages)

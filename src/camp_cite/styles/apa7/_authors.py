@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from camp_cite.coerce import normalize_handle, normalize_source_type
 from camp_cite.model import Contributor, SourceCard, SourceType
-from camp_cite.names import fold_sort_text
+from camp_cite.names import fold_sort_text, normalize_surname_case
 
 _LEADING_ARTICLE = re.compile(r"^(?:a|an|the)\s+", re.IGNORECASE)
 _HYPHEN_CHARS = re.compile(r"[-\u2010\u2011\u2012\u2013]")
@@ -107,7 +107,7 @@ def surname_block(contributor: Contributor) -> str:
             clean_str(contributor.literal)
             or f"{clean_str(contributor.family)} {clean_str(contributor.given)}".strip()
         )
-    family = clean_str(contributor.family)
+    family = normalize_surname_case(clean_str(contributor.family))
     ndp = clean_str(contributor.non_dropping_particle)
     if ndp:
         if family and not fold_sort_text(family).startswith(fold_sort_text(ndp) + " "):
