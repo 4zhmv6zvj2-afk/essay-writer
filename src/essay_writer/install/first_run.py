@@ -21,6 +21,7 @@ from essay_writer.diagnostics.operator_event import (
 )
 from essay_writer.install import (
     antigravity_plugin,
+    dsh_plugin,
     first_run_host,
     first_run_install,
     host_env,
@@ -29,6 +30,10 @@ from essay_writer.install import (
 from essay_writer.install.antigravity_plugin import (
     attach_antigravity_plugin,
     default_antigravity_plugin_dir,
+)
+from essay_writer.install.dsh_plugin import (
+    attach_dsh_plugin,
+    default_dsh_plugin_dir,
 )
 from essay_writer.install.first_run_host import (
     attach_build_mcp,
@@ -101,7 +106,9 @@ __all__ = [
     # Host config and attach.
     "attach_antigravity_plugin",
     "attach_build_mcp",
+    "attach_dsh_plugin",
     "default_antigravity_plugin_dir",
+    "default_dsh_plugin_dir",
     "enable_build_mcp",
     "expose_writer_on_path",
     "grok_config_home",
@@ -150,7 +157,9 @@ def _parse(args: list[str]) -> dict[str, Any]:
     copy_path: str | None = None
     mac_handoff: str | None = None
     plugin_dir: str | None = None
+    dsh_profile: str | None = None
     attach_antigravity = False
+    attach_dsh = False
     attach_mcp = False
     allow_grok_install: bool | None = None
     grok_sha256: str | None = None
@@ -205,6 +214,14 @@ def _parse(args: list[str]) -> dict[str, Any]:
         elif token == "--attach-antigravity":
             attach_antigravity = True
             action = "attach_antigravity"
+        elif token == "--attach-dsh":
+            attach_dsh = True
+            action = "attach_dsh"
+        elif token == "--dsh-profile":
+            index += 1
+            if index >= len(args) or not args[index].strip():
+                raise ValueError("--dsh-profile needs a profile name")
+            dsh_profile = args[index].strip()
         elif token == "--plugin-dir":
             index += 1
             if index >= len(args) or not args[index].strip():
@@ -219,6 +236,8 @@ def _parse(args: list[str]) -> dict[str, Any]:
         else:
             raise ValueError(token)
         index += 1
+    if attach_antigravity and attach_dsh:
+        raise ValueError("--attach-dsh cannot combine with --attach-antigravity")
     if attach_antigravity and attach_mcp:
         raise ValueError("--attach-antigravity cannot combine with --attach-mcp")
     if attach_antigravity and (
@@ -229,8 +248,18 @@ def _parse(args: list[str]) -> dict[str, Any]:
         raise ValueError("--attach-antigravity does not install Grok")
     if attach_antigravity and grok_sha256 is not None:
         raise ValueError("--attach-antigravity does not take --grok-sha256")
-    if plugin_dir is not None and action != "attach_antigravity":
-        raise ValueError("--plugin-dir requires --attach-antigravity")
+    if attach_dsh and attach_mcp:
+        raise ValueError("--attach-dsh cannot combine with --attach-mcp")
+    if attach_dsh and (upload or upload_sha256 is not None or dest or copy_path or mac_handoff):
+        raise ValueError("--attach-dsh does not unpack, copy, or remember")
+    if attach_dsh and allow_grok_install is not None:
+        raise ValueError("--attach-dsh does not install Grok")
+    if attach_dsh and grok_sha256 is not None:
+        raise ValueError("--attach-dsh does not take --grok-sha256")
+    if dsh_profile is not None and action != "attach_dsh":
+        raise ValueError("--dsh-profile requires --attach-dsh")
+    if plugin_dir is not None and action not in {"attach_antigravity", "attach_dsh"}:
+        raise ValueError("--plugin-dir requires --attach-antigravity or --attach-dsh")
     if action == "copy" and (upload or dest):
         raise ValueError("--copy-to-mac does not unpack or install")
     if action == "attach" and upload:
@@ -251,6 +280,7 @@ def _parse(args: list[str]) -> dict[str, Any]:
         "copy_path": copy_path,
         "mac_handoff": mac_handoff,
         "plugin_dir": plugin_dir,
+        "dsh_profile": dsh_profile,
         "allow_grok_install": allow_grok_install,
         "grok_sha256": grok_sha256,
         "upload_sha256": upload_sha256,
@@ -340,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
             "       [--grok-sha256 SHA256]\n"
             "       essay-writer [--install-upload ZIP --upload-sha256 SHA256] [--attach-mcp]\n"
             "       [--attach-antigravity [--plugin-dir FOLDER]]\n"
+            "       [--attach-dsh [--dsh-profile NAME] [--plugin-dir FOLDER]]\n"
             "       [--copy-to-mac PATH] [--remember-mac-dir FOLDER] [--no-reviewer]\n"
             "       [--install-grok] [--grok-sha256 SHA256]\n"
             f"{exc}\n"
@@ -353,6 +384,18 @@ def main(argv: list[str] | None = None) -> int:
     elif parsed["action"] == "attach_antigravity":
         result = antigravity_plugin.attach_antigravity_plugin(
             reviewer=parsed["reviewer"],
+            plugin_dir=Path(parsed["plugin_dir"]) if parsed["plugin_dir"] else None,
+        )
+        if result.get("ok"):
+            health_check = first_run_install.install_self_check()
+            result["health_check"] = health_check
+            if not health_check.get("ok"):
+                result["ok"] = False
+                result["reason"] = "essay_health did not pass after attach."
+    elif parsed["action"] == "attach_dsh":
+        result = dsh_plugin.attach_dsh_plugin(
+            reviewer=parsed["reviewer"],
+            profile=parsed["dsh_profile"],
             plugin_dir=Path(parsed["plugin_dir"]) if parsed["plugin_dir"] else None,
         )
         if result.get("ok"):

@@ -225,6 +225,7 @@ def test_apply_update_uses_uv_fallback_and_reports_needs_uv(
         ),
         health_runner=lambda: _health_payload("9.9.9"),
         antigravity_refresher=lambda: None,
+        dsh_refresher=lambda: None,
     )
     assert ok_res["ok"] is True
     assert calls[0][:5] == ["/fake/uv", "pip", "install", "--python", sys.executable]
@@ -237,6 +238,7 @@ def test_apply_update_uses_uv_fallback_and_reports_needs_uv(
         pip_runner=lambda _cmd, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
         health_runner=lambda: _health_payload("9.9.9"),
         antigravity_refresher=lambda: None,
+        dsh_refresher=lambda: None,
     )
     assert missing_res["ok"] is False
     assert missing_res["reason"] == "needs_uv"
@@ -509,15 +511,20 @@ def test_apply_update_keeps_lock_held_across_health_and_antigravity_refresh(
         observed["antigravity"] = _probe_lock_state(lock_path)
         return {"ok": True, "host": "antigravity"}
 
+    def dsh_refresher() -> dict[str, Any]:
+        observed["dsh"] = _probe_lock_state(lock_path)
+        return {"ok": True, "host": "dsh"}
+
     res = update.apply_update(
         fetcher=lambda _url: _release(),
         downloader=download,
         pip_runner=pip_runner,
         health_runner=health_runner,
         antigravity_refresher=antigravity_refresher,
+        dsh_refresher=dsh_refresher,
     )
     assert res["ok"] is True
-    assert observed == {"pip": "busy", "health": "busy", "antigravity": "busy"}
+    assert observed == {"pip": "busy", "health": "busy", "antigravity": "busy", "dsh": "busy"}
     assert _probe_lock_state(lock_path) == "acquired"
 
 

@@ -33,6 +33,7 @@ from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.vnext_health import health_read
 from essay_writer.install import host_env
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
+from essay_writer.install.dsh_plugin import default_dsh_plugin_dir, dsh_reviewer_enabled
 from essay_writer.research import safe_url
 from essay_writer.workspace.durable import try_flock_nonblocking, unlock_fd
 from essay_writer.workspace.paths import has_symlink_ancestor
@@ -668,6 +669,48 @@ def _refresh_antigravity_plugin() -> dict[str, Any] | None:
     return payload
 
 
+def _refresh_dsh_plugin() -> dict[str, Any] | None:
+    """Refresh an existing DeepSeek Harness plugin bundle using the newly installed code.
+
+    Returns None when no DeepSeek Harness plugin bundle is installed in this user's home.
+    """
+    plugin_dir = default_dsh_plugin_dir()
+    if plugin_dir.is_symlink() or has_symlink_ancestor(plugin_dir):
+        return {"ok": False, "reason": "DeepSeek Harness plugin directory is a symbolic link"}
+    manifest_path = plugin_dir / "package.json"
+    patch_path = plugin_dir / "cordis.patch.yml"
+    if not (manifest_path.is_file() or patch_path.is_file()):
+        return None
+    command = [sys.executable, "-m", "essay_writer", "--attach-dsh"]
+    if not dsh_reviewer_enabled(plugin_dir):
+        command.append("--no-reviewer")
+    env = dict(os.environ)
+    env.setdefault("ESSAY_WRITER_INTERPRETER", sys.executable)
+    try:
+        completed = subprocess.run(
+            command,
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=env,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {
+            "ok": False,
+            "reason": (
+                f"DeepSeek Harness plugin refresh did not finish: {redaction.scrub(str(exc))}"
+            ),
+        }
+    try:
+        payload = json.loads(completed.stdout)
+    except json.JSONDecodeError:
+        return {"ok": False, "reason": "DeepSeek Harness plugin refresh did not return JSON"}
+    if not isinstance(payload, dict):
+        return {"ok": False, "reason": "DeepSeek Harness plugin refresh did not return an object"}
+    return payload
+
+
 def _verify_cosign_bundle(artifact: Path, bundle: Path) -> None:
     """Verify artifact against its Sigstore bundle using the pinned release workflow identity."""
     cosign = shutil.which("cosign")
@@ -712,6 +755,7 @@ def apply_update(
     pip_runner: Callable[[list[str], Path], dict[str, Any]] | None = None,
     health_runner: Callable[[], dict[str, Any]] | None = None,
     antigravity_refresher: Callable[[], dict[str, Any] | None] | None = None,
+    dsh_refresher: Callable[[], dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """Install the newest release over this copy. Never touches the essay tree."""
     current = __version__
@@ -765,6 +809,7 @@ def apply_update(
     run_pip = pip_runner or _pip
     run_health = health_runner or _health_report
     refresh_antigravity = antigravity_refresher or _refresh_antigravity_plugin
+    refresh_dsh = dsh_refresher or _refresh_dsh_plugin
     with tempfile.TemporaryDirectory(prefix="essay-writer-update-") as temporary:
         folder = Path(temporary)
         archive = folder / wanted
@@ -932,6 +977,27 @@ def apply_update(
                         "antigravity_plugin": antigravity_plugin,
                         "url": check["url"],
                     }
+                dsh_plugin = refresh_dsh()
+                if dsh_plugin is not None and dsh_plugin.get("ok") is not True:
+                    failed_body: dict[str, Any] = {
+                        "ok": False,
+                        "updated": False,
+                        "installed": True,
+                        "environment_changed": True,
+                        "rolled_back": False,
+                        "current": current,
+                        "latest": latest,
+                        "reason": (
+                            "The new version installed, but refreshing the DeepSeek Harness plugin failed. "
+                            "The environment was not rolled back."
+                        ),
+                        "health": health,
+                        "dsh_plugin": dsh_plugin,
+                        "url": check["url"],
+                    }
+                    if antigravity_plugin is not None:
+                        failed_body["antigravity_plugin"] = antigravity_plugin
+                    return failed_body
         except UpdateError as exc:
             return {
                 "ok": False,
@@ -954,4 +1020,6 @@ def apply_update(
     }
     if antigravity_plugin is not None:
         result["antigravity_plugin"] = antigravity_plugin
+    if dsh_plugin is not None:
+        result["dsh_plugin"] = dsh_plugin
     return result

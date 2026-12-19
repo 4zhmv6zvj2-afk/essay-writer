@@ -27,6 +27,8 @@ _FIRST_RUN_FLAGS = frozenset(
         "--install-upload",
         "--attach-mcp",
         "--attach-antigravity",
+        "--attach-dsh",
+        "--dsh-profile",
         "--plugin-dir",
         "--copy-to-mac",
         "--remember-mac-dir",
@@ -240,6 +242,7 @@ def main(argv: list[str] | None = None) -> None:
             "[--install-grok] [--grok-sha256 SHA256] | "
             "--attach-mcp [--no-reviewer] [--install-grok] [--grok-sha256 SHA256] | "
             "--attach-antigravity [--plugin-dir FOLDER] [--no-reviewer] | "
+            "--attach-dsh [--dsh-profile NAME] [--plugin-dir FOLDER] [--no-reviewer] | "
             "--copy-to-mac PATH | --remember-mac-dir FOLDER]"
         )
     run_vnext_writer_stdio()
