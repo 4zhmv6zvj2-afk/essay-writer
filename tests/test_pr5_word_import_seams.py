@@ -758,8 +758,15 @@ def test_archive_security_hardening_symlink_ancestor_doctype_dups_and_ratio(
         with pytest.raises(ValueError, match="duplicate|unsafe"):
             validate_docx_archive(dup_docx)
 
-    # Trailing-space .xml and .vml parts carrying DOCTYPE/ENTITY are rejected.
-    for part_name in ("word/document.xml ", "word/drawings/vmlDrawing1.vml"):
+    # Trailing-space .xml, .vml, and trailing-slash XML/rels entries carrying DOCTYPE/ENTITY are rejected,
+    # while a genuine directory entry like word/ remains accepted.
+    for part_name in (
+        "word/document.xml ",
+        "word/drawings/vmlDrawing1.vml",
+        "word/comments.xml/",
+        "word/extra.xml/",
+        "word/extra.xml/ ",
+    ):
         bad_part_buf = io.BytesIO()
         with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(bad_part_buf, "w") as zout:
             for item in zin.infolist():
@@ -768,8 +775,15 @@ def test_archive_security_hardening_symlink_ancestor_doctype_dups_and_ratio(
                 part_name,
                 b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x "y">]><root/>',
             )
-        with pytest.raises(ValueError, match="disallowed XML"):
+        with pytest.raises(ValueError, match="disallowed XML|unsafe"):
             validate_docx_archive(bad_part_buf.getvalue())
+
+    dir_ok_buf = io.BytesIO()
+    with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(dir_ok_buf, "w") as zout:
+        zout.writestr("word/", b"")
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+    validate_docx_archive(dir_ok_buf.getvalue())
 
     # Spoofed oversized compress_size in central directory header rejected.
     spoof_buf = io.BytesIO()
@@ -911,7 +925,8 @@ def test_word_import_tables_notes_smarttags_unicode_locators_and_cover_guards(
             "<w:p><w:r><w:t>ZW (O\u2019Connor, 2020\u200b) and Contrast\u2014O\u2019Connor (2020)\u2014shows "
             "and Contrast\u2014Results (2020)\u2014unchanged and O\u2019Connor (2021) stays unlinked.</w:t></w:r></w:p>"
             "<w:p><w:r><w:t>Locators (O\u2019Connor 2020: iv\u2013vi) and (O\u2019Connor, 2020, pp. 12, 15) "
-            "and bad (O\u2019Connor 2020: invalid).</w:t></w:r></w:p>"
+            "and (O\u2019Connor, 2020, pp. 12\u201314, 18) and (O\u2019Connor, 2020, pp. iv, vi) "
+            "and bad (O\u2019Connor 2020: invalid) and bad2 (O\u2019Connor, 2020, pp. 12, apple).</w:t></w:r></w:p>"
             "<w:p>"
             '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
             '<w:r><w:instrText xml:space="preserve"> CITATION S2 \\p "14" </w:instrText></w:r>'
@@ -991,8 +1006,21 @@ def test_word_import_tables_notes_smarttags_unicode_locators_and_cover_guards(
     assert "O’Connor (2021) stays unlinked." in full_text
     assert "@S4" not in full_text
     assert "[@S1, pp. iv-vi]" in full_text
-    assert "[@S1, pp. 12, 15]" in full_text
+    assert "[@S1, p. 12; @S1, p. 15]" in full_text
+    assert "[@S1, pp. 12-14; @S1, p. 18]" in full_text
+    assert "[@S1, p. iv; @S1, p. vi]" in full_text
     assert "(O’Connor 2020: invalid)" in full_text
+    assert "(O’Connor, 2020, pp. 12, apple)" in full_text
+    from essay_writer.citations.writer_markers import parse_markers
+
+    for expected_marker in (
+        "[@S1, p. 12; @S1, p. 15]",
+        "[@S1, pp. 12-14; @S1, p. 18]",
+        "[@S1, p. iv; @S1, p. vi]",
+    ):
+        parsed = parse_markers(expected_marker)
+        assert parsed.broken == ()
+        assert len(parsed.spans) == 1
     assert "[@S2, p. 14]" in full_text
     assert "(Smith 2020: 15)" in full_text
     assert "O’Connor [@S1, p. 9]" in full_text

@@ -59,6 +59,7 @@ _UNSAFE_XML_WIDE_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = tuple(
 )
 _UNSAFE_XML_TAIL_BYTES: Final[int] = 64
 _WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
+_XML_EXTS: Final[tuple[str, ...]] = (".xml", ".rels", ".vml")
 
 
 def strip_control_and_bidi(text: str) -> str:
@@ -126,7 +127,11 @@ def is_unsafe_zip_member_name(name: str) -> bool:
         return True
     if _WINDOWS_DRIVE_RE.match(name) is not None:
         return True
-    trimmed = name[:-1] if name.endswith("/") else name
+    trimmed = name.rstrip()
+    if trimmed.endswith("/"):
+        trimmed = trimmed[:-1]
+        if trimmed.rstrip().casefold().endswith(_XML_EXTS):
+            return True
     if not trimmed:
         return True
     return any(part in ("", ".", "..") for part in trimmed.split("/"))
@@ -276,9 +281,9 @@ def validate_docx_archive(
             if info.file_size > MAX_DOCX_MEMBER_BYTES:
                 raise ValueError("Word document contains an oversized ZIP member.")
             _check_compression_ratio(info.file_size, info.compress_size, archive_len)
-            folded_trimmed = info.filename.rstrip().casefold()
+            folded_trimmed = info.filename.rstrip().rstrip("/").casefold()
             is_rels = folded_trimmed.endswith(".rels")
-            is_xml = is_rels or folded_trimmed.endswith((".xml", ".vml"))
+            is_xml = is_rels or folded_trimmed.endswith(_XML_EXTS)
             if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
                 raise ValueError("Word document relationships exceed size limit.")
             member_total = 0

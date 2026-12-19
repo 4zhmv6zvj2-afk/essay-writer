@@ -425,6 +425,17 @@ def _extract_tail_locator(match: re.Match[str]) -> str:
     ).strip()
 
 
+def _format_single_page_item(source_id: str, page: str) -> str:
+    if _PAGE_RANGE_SEP_RE.search(page):
+        normalized_range = _PAGE_RANGE_SEP_RE.sub("-", page)
+        if normalized_range.replace("-", "").isalpha():
+            normalized_range = normalized_range.lower()
+        return f"@{source_id}, pp. {normalized_range}"
+    if page.isalpha():
+        page = page.lower()
+    return f"@{source_id}, p. {page}"
+
+
 def _format_marker_item(source_id: str, raw_page: str) -> str:
     safe_page = sanitize_citation_page(raw_page)
     if safe_page is None:
@@ -437,14 +448,13 @@ def _format_marker_item(source_id: str, raw_page: str) -> str:
     page = _PAGE_PREFIX_RE.sub("", safe_page).strip()
     if not page:
         return f"@{source_id}"
-    if _PAGE_RANGE_SEP_RE.search(page) or "," in page:
-        normalized_range = _PAGE_RANGE_SEP_RE.sub("-", page)
-        if normalized_range.replace("-", "").replace(",", "").replace(" ", "").isalpha():
-            normalized_range = normalized_range.lower()
-        return f"@{source_id}, pp. {normalized_range}"
-    if page.isalpha():
-        page = page.lower()
-    return f"@{source_id}, p. {page}"
+    if "," in page:
+        pieces = [_PAGE_PREFIX_RE.sub("", seg).strip() for seg in page.split(",")]
+        formatted = [_format_single_page_item(source_id, piece) for piece in pieces if piece]
+        if formatted:
+            return "; ".join(formatted)
+        return f"@{source_id}"
+    return _format_single_page_item(source_id, page)
 
 
 def _bracket_marker_spans(text: str) -> list[tuple[int, int]]:
