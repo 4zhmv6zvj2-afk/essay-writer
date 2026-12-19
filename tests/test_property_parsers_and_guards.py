@@ -8,7 +8,7 @@ import os
 import zipfile
 
 import pytest
-from hypothesis import example, given, settings
+from hypothesis import assume, example, given, settings
 from hypothesis import strategies as st
 
 from camp_cite import page_value_kind
@@ -85,6 +85,7 @@ def test_safe_url_trusted_networks_never_widens_outside_fake_ip_range(raw: str) 
 )
 def test_safe_url_rejects_non_http_schemes(scheme: str, tail: str) -> None:
     url = f"{scheme}://{tail}" if scheme else tail
+    assume(not url.strip().casefold().startswith(("http:", "https:")))
     with pytest.raises(safe_url.BlockedURL):
         safe_url.validate_url(url)
 
