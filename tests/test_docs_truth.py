@@ -403,3 +403,201 @@ def test_workflow_7_tool_table_and_mid_status_stay_synced() -> None:
     assert mid_status == _read("docs/templates/mid-status.md")
     draft_section = mid_status.split("## draft", 1)[1].split("## quality", 1)[0]
     assert "Open the Confirm card" not in draft_section
+
+
+_DOC_FRESHNESS_EXCLUDED_FILES = frozenset({"CHANGELOG.md", "HISTORY.md", "docs/pilot.md"})
+_DOC_FRESHNESS_EXCLUDED_PREFIXES = ("tests/fixtures/", ".git/", ".venv/")
+_ACTIVE_DOC_PREFIXES = (
+    "docs/",
+    ".cursor/skills/",
+    "tools/doc_templates/",
+    "src/essay_writer/prompts/",
+    "src/essay_writer/runtime/",
+    "src/decision_model/",
+    ".github/",
+)
+_RUNTIME_MIRROR_LINK_BASES = {
+    "src/essay_writer/runtime/referencing-harvard.md": ROOT / "docs",
+    "src/essay_writer/runtime/mid-status.md": ROOT / "docs" / "templates",
+}
+_MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+_EXTERNAL_LINK_PREFIXES = ("http://", "https://", "mailto:", "#", "file://", "customization://")
+_RETIRED_DOC_PATHS = (
+    "tests/conversations/",
+    "essay_writer/first_run.py",
+)
+_CITED_TEST_FILE_RE = re.compile(r"\btest_[A-Za-z0-9_]+\.py\b")
+_STALE_DOC_PHRASES: tuple[tuple[str, re.Pattern[str], str], ...] = (
+    (
+        "not APA",
+        re.compile(r"\bnot\s+apa\b", re.IGNORECASE),
+        "Essay Writer supports UK Harvard, Australian Harvard, and APA 7th Edition.",
+    ),
+    (
+        "Harvard Referencing only",
+        re.compile(r"\bharvard referencing only\b", re.IGNORECASE),
+        "Cover all three supported referencing styles instead of claiming Harvard only.",
+    ),
+    (
+        "first-draft Word file",
+        re.compile(r"\bfirst-draft word file\b", re.IGNORECASE),
+        "Describe the vNext Phase 3-5 draft and final Word compile flow instead of Stage 6 first-draft Word files.",
+    ),
+)
+_STANDALONE_ESSAY_SETUP_RE = re.compile(
+    r"\b(?:call|pass\b[^.\n]{0,40}\bto|wait\b[^.\n]{0,40}\bbefore)\s+`?essay_setup`?\b"
+    r"|\b`?essay_setup`?\s+(?:confirm|still\s+refuses|arguments|with\s+step)\b",
+    re.IGNORECASE,
+)
+_NEGATED_DEBUG_WIPE_RE = re.compile(r"\bno\s+`?(?:essay-writer\s+)?--debug-wipe`?", re.IGNORECASE)
+
+
+def _iter_active_markdown_files() -> list[Path]:
+    """Return tracked active Markdown docs and prompt files, excluding historical archives."""
+    found: list[Path] = []
+    for path in sorted(ROOT.rglob("*.md")):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in _DOC_FRESHNESS_EXCLUDED_FILES or rel.startswith(_DOC_FRESHNESS_EXCLUDED_PREFIXES):
+            continue
+        if "/" not in rel or rel.startswith(_ACTIVE_DOC_PREFIXES):
+            found.append(path)
+    return found
+
+
+def _iter_active_student_operator_docs() -> list[Path]:
+    """Return active student/operator docs and prompts (`.md` and `.txt`), excluding archives."""
+    docs = list(_iter_active_markdown_files())
+    for rel in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt"):
+        path = ROOT / rel
+        if path.is_file():
+            docs.append(path)
+    return docs
+
+
+def test_architecture_names_every_src_package_and_subpackage() -> None:
+    """ARCHITECTURE.md names every top-level src/ package and every src/essay_writer/ subpackage."""
+    architecture = _read("ARCHITECTURE.md")
+    src_dir = ROOT / "src"
+    top_packages = sorted(
+        path.name
+        for path in src_dir.iterdir()
+        if path.is_dir()
+        and path.name != "__pycache__"
+        and any(child.suffix == ".py" for child in path.iterdir())
+    )
+    ew_dir = src_dir / "essay_writer"
+    subpackages = sorted(
+        path.name
+        for path in ew_dir.iterdir()
+        if path.is_dir() and path.name != "__pycache__" and any(path.rglob("*.py"))
+    )
+    missing_top = [name for name in top_packages if name not in architecture]
+    missing_sub = [name for name in subpackages if name not in architecture]
+    assert not missing_top and not missing_sub, (
+        "ARCHITECTURE.md is missing package entries — "
+        f"top-level src/ packages: {missing_top}; "
+        f"src/essay_writer/ subpackages: {missing_sub}. "
+        "Document each package directory in ARCHITECTURE.md."
+    )
+
+
+def test_active_docs_links_resolve_and_omit_retired_paths() -> None:
+    """Every relative Markdown link in active docs resolves, and zero active docs cite retired paths."""
+    live_test_files = {p.name for p in (ROOT / "tests").rglob("test_*.py")}
+    broken_links: list[str] = []
+    retired_hits: list[str] = []
+    for path in _iter_active_markdown_files():
+        rel = path.relative_to(ROOT).as_posix()
+        base_dir = _RUNTIME_MIRROR_LINK_BASES.get(rel, path.parent)
+        in_fence = False
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            for match in _MD_LINK_RE.finditer(line):
+                raw_target = match.group(1).strip()
+                if not raw_target or raw_target.startswith(_EXTERNAL_LINK_PREFIXES):
+                    continue
+                target_path = raw_target.split("#", 1)[0].split(" ", 1)[0]
+                if not target_path:
+                    continue
+                if not (base_dir / target_path).resolve().exists():
+                    broken_links.append(
+                        f"{rel}:{lineno}: broken link '{raw_target}' "
+                        f"(expected at '{(base_dir / target_path).as_posix()}'). "
+                        "Update or remove the dead link."
+                    )
+            for retired in _RETIRED_DOC_PATHS:
+                if retired in line:
+                    retired_hits.append(
+                        f"{rel}:{lineno}: cites retired path '{retired}'. "
+                        "Replace with the live v0.16.x path or remove the stale reference."
+                    )
+            for test_match in _CITED_TEST_FILE_RE.finditer(line):
+                name = test_match.group(0)
+                if name not in live_test_files:
+                    retired_hits.append(
+                        f"{rel}:{lineno}: cites missing test file '{name}' "
+                        "(not found under tests/). Update or remove the stale test path."
+                    )
+    assert not broken_links and not retired_hits, "\n".join([*broken_links, *retired_hits])
+
+
+def test_active_docs_and_prompts_have_no_stale_vnext_claims() -> None:
+    """Active student/operator docs and prompts omit retired claims, CLI flags, and standalone MCP names."""
+    violations: list[str] = []
+    for path in _iter_active_student_operator_docs():
+        rel = path.relative_to(ROOT).as_posix()
+        if rel == "tests/test_docs_truth.py":
+            continue
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for label, pattern, fix in _STALE_DOC_PHRASES:
+                if pattern.search(line):
+                    violations.append(f"{rel}:{lineno}: contains stale phrase '{label}'. {fix}")
+            if "--debug-wipe" in line and not _NEGATED_DEBUG_WIPE_RE.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: claims non-existent '--debug-wipe' CLI flag. "
+                    "Point operators to essay_writer.diagnostics.debug_log.essay_debug_wipe "
+                    "or manual log-file deletion instead."
+                )
+            if _STANDALONE_ESSAY_SETUP_RE.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: directs a standalone MCP 'essay_setup' call. "
+                    'Use essay_system(action="setup", step="preview"|"save") instead.'
+                )
+    assert not violations, "\n".join(violations)
+
+
+def test_readme_and_workflow_cover_all_referencing_guides_and_genres() -> None:
+    """README.md and docs/workflow.md both cover all 3 referencing guides and all 3 genres."""
+    guides = ("referencing-harvard.md", "referencing-harvard-au.md", "referencing-apa.md")
+    missing: list[str] = []
+    for rel in ("README.md", "docs/workflow.md"):
+        text = _read(rel)
+        lowered = text.casefold()
+        for guide in guides:
+            if guide not in text:
+                missing.append(
+                    f"{rel}: missing referencing guide '{guide}'. "
+                    "List all three supported guides (UK Harvard, Australian Harvard, APA 7th)."
+                )
+        for genre in ("essay", "report"):
+            if genre not in lowered:
+                missing.append(
+                    f"{rel}: missing genre '{genre}'. "
+                    "Document all three valid genres (essay, report, reflective_diary)."
+                )
+        if rel == "docs/workflow.md":
+            if "reflective_diary" not in text:
+                missing.append(
+                    f"{rel}: missing genre token 'reflective_diary'. "
+                    "Include the exact genre enum value in docs/workflow.md."
+                )
+        elif "reflective_diary" not in text and "reflective diary" not in lowered:
+            missing.append(
+                f"{rel}: missing genre 'reflective diary' / 'reflective_diary'. "
+                "Document all three valid genres (essay, report, reflective diary)."
+            )
+    assert not missing, "\n".join(missing)

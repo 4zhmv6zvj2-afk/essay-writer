@@ -1,5 +1,8 @@
 # Run a simulated pilot
 
+> [!NOTE]
+> **Historical archive (pre-`v0.12`, 10-stage architecture):** This document describes an earlier simulated pilot harness from before the `v0.12` vNext single-database cutover. It is superseded by the vNext `sequence.db` pytest suite and `tools/release_acceptance.py`. The recorded run and synthetic path notes below are kept only as historical context.
+
 You run four synthetic students against an installed essay-writer wheel, then read a plain-text report. These runs are simulations. They are not validation with real students. The tools do not change product behavior.
 
 ## Install and simulate

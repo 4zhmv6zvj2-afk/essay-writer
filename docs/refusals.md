@@ -7,10 +7,10 @@ The where column is a file name. The test owns the codes.
 
 | code | student copy | disposition | next step | where |
 | --- | --- | --- | --- | --- |
-| no-brief | (built at the tool) | refuse | Add the assignment brief, then answer the format or the question. | assignment_gate.py |
-| answer | (built at the tool) | refuse | The brief is unchanged. This stage was not saved. | assignment_gate.py |
-| named-parts | (built at the tool) | refuse | The reason sentence names the next step. | assignment_gate.py |
-| brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | assignment_gate.py |
+| no-brief | (built at the tool) | refuse | Add the assignment brief, then answer the format or the question. | brief/assignment_gate.py |
+| answer | (built at the tool) | refuse | The brief is unchanged. This stage was not saved. | brief/assignment_gate.py |
+| named-parts | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
+| brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
 | assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
 | basics-pass | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
 | assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
@@ -94,3 +94,28 @@ The where column is a file name. The test owns the codes.
 | rubric-numeric-score-forbidden | (built at the tool) | refuse | Rewrite the examiner feedback in plain qualitative language tied to the rubric criteria without marks out of 100 or predicted grades, then record the verdict again. | mcp/common.py |
 | evidence-source-in-use | (built at the tool) | refuse | Remove or replace citations to that source in your argument plan or saved draft first, then try removing the source again. | mcp/tool_research.py |
 | review-stale-draft | (built at the tool) | refuse | Inspect the latest saved draft again, then record the review outcome. | mcp/tool_review.py |
+
+## vNext MCP `error_code` and `WorkflowGateError` refusals
+
+The live 8-tool MCP surface (`server_vnext.py` and per-tool handlers under `src/essay_writer/mcp/`) returns structured `error_code` values alongside plain-English `summary` and `next_step` fields. These entries are kept separate from the `refuse()`/`note()` table above (which `tests/test_refusals.py` audits directly against `refuse()` and incident-log calls).
+
+- `plan-approval-required` (`WorkflowGateError` / `CompileError`, `engine/fsm.py`, `mcp/tool_research.py`, `mcp/transactions.py`, `engine/compiler.py`) — Contract or argument plan is missing or unapproved; review and approve the assignment summary and section plan before drafting or compiling.
+- `writing-sheet-required` (`WorkflowGateError`, `engine/fsm.py`) — Micro Writing Sheet decision is still pending; offer the sheet and import notes, or record an explicit skip before drafting.
+- `missing-sequence` (`mcp/tool_draft.py`, `mcp/tool_compile.py`) — No essay sequence exists for the requested ID; create or resume an essay project first.
+- `missing-manuscript` (`engine/compiler.py`, `mcp/tool_draft.py`) — No saved draft sections exist yet; draft and save at least one section first.
+- `unreviewed-manuscript` (`engine/compiler.py`) — Draft has changed or lacks a passing independent review verdict for the current `ir_sha256`; run `essay_review` on the latest draft first.
+- `review-stale-draft` (`mcp/tool_review.py`, also recorded via `refuse()` above) — `record_verdict` omitted `ir_sha256` or passed a hash that no longer matches the inspected manuscript; call `essay_review(action="inspect")` again and record the verdict against the latest draft.
+- `student-approval-required` (`engine/compiler.py`) — Review passed, but Stop 4 student approval has not been recorded for this draft revision; review the draft and call `essay_compile(action="approve_draft")`.
+- `gate-blockers` (`engine/compiler.py`) — Required citation, source, contract, or stylometry gate blockers remain; fix the flagged items and re-run independent review.
+- `rubric-numeric-score-forbidden` (`engine/reviewer.py`, `mcp/common.py`, also recorded via `refuse()` above) — Reviewer feedback contained marks out of 100, numeric scores, or predicted grades; rewrite in qualitative rubric language and record the verdict again.
+- `evidence-source-in-use` (`engine/research_ops.py`, `mcp/tool_research.py`, also recorded via `refuse()` above) — Source cannot be pruned while cited by the argument plan or saved draft; remove or replace citations first.
+- `reviewer-seat-required` (`mcp/server_vnext.py`) — `essay_review` was called on the writer server; run independent review on the isolated `--reviewer` connection.
+- `writer-seat-only` (`mcp/server_vnext.py`) — A writer tool was called on the reviewer server; switch back to the writer connection.
+- `legacy-format-readonly` (`mcp/common.py`) — Pre-update folder has no `sequence.db` and stays strictly read-only; edit existing Word files in Word or start a fresh essay from the same brief and PDFs.
+- `version-archived-readonly` (`engine/compiler.py`, `mcp/common.py`, `mcp/transactions.py`, also recorded via `refuse()` above) — Completed compiled version is archived read-only; upload an edited Word file or clone a new version to make changes.
+- `module-archived` (`mcp/common.py`) — Target module is manually archived; confirm reopening or unarchive it before mutating.
+- `invalid-roll-forward-stage` (`mcp/common.py`, also recorded via `refuse()` above) — Roll-forward refused Stage 5 / Compile / Complete / Archive or an unknown stage; choose Stage 4 (default) or Stages 1–3.
+- `tx-stale` / `tx-missing` (`mcp/transactions.py`, `mcp/common.py`) — Staged `pending_tx` preview is missing or invalidated because underlying data changed; generate a fresh preview before confirming.
+- `delete-preview-failed` / `delete-confirm-failed` (`mcp/tool_project.py`) — Delete preview or whole-module confirmation failed; check module name, scope, and `previewFingerprint` and preview again.
+- `invalid-input` / `invalid-mode` / `invalid-version` / `missing-version` / `same-version` / `invalid-output-dir` / `symlink-refused` / `repo-write-refused` / `not-found` / `unknown-action` / `unknown-tool` (`mcp/server_vnext.py`, `mcp/common.py`, per-tool handlers, `engine/compiler.py`) — Argument, path, target-version, or tool/action validation failures; follow the returned `next_step` message.
+- `word-render-failed` / `storage-error` / `io-error` (`engine/compiler.py`, `mcp/common.py`) — Deliverable generation or storage/I/O errors; check file locks/permissions, retry, or pack a privacy-scrubbed support bundle via `essay_system(action="support_bundle")`.

@@ -15,7 +15,7 @@ Drive the student path on the writer tools. The Build shell mounts the 7 writer 
 
 Keep one run on its own student folder. Set `ESSAY_WRITER_ROOT` to that folder. It must sit outside this checkout. On a machine where `/workspace` is the checkout, omitting `app_path` and `kb1_path` would write into the checkout. Always name both paths, and keep them outside the checkout.
 
-Do not print `CONSENSUS_API_KEY`, `OPENALEX_API_KEY`, or `ESSAY_WRITER_UNPAYWALL_EMAIL`. The helper forwards those values into the server process when they are already set. It does not put them on a tool argument.
+Do not print `CONSENSUS_API_KEY`, `OPENALEX_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, or `TYPESAFE_API_KEY`. The helper forwards `CONSENSUS_API_KEY`, `OPENALEX_API_KEY`, `ESSAY_WRITER_UNPAYWALL_EMAIL`, `GEMINI_API_KEY`, and `OPENROUTER_API_KEY` into the server process when they are already set (it does not currently forward `TYPESAFE_API_KEY`, so optional TypeSafe reranking stays off in the helper). It never puts keys on a tool argument.
 
 The script reads the installed package version. Doctor fails when `essay_system(action="health")` reports a different version.
 
@@ -50,7 +50,7 @@ Doctor starts a new server on the same `ESSAY_WRITER_ROOT` and calls `essay_syst
 - `ok` and `alive` are true.
 - `version` is the installed package version.
 - `app_path` is this run's student folder.
-- The mounted tools include `essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, and `essay_system` (and never `essay_review` on the writer server; the legacy compatibility helper flags still reference `essay_search`, `essay_health`, `essay_research_full`, and `essay_draft_render_word`).
+- The mounted tools include all 7 writer tools: `essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite` (and never `essay_review` on the writer server). For test compatibility, `scripts/verify-essay-writer` still carries legacy helper flags referencing `essay_search`, `essay_health`, `essay_research_full`, and `essay_draft_render_word`.
 - Consensus, OpenAlex, and Unpaywall are reported as present or absent. The values are not included.
 
 `essay-writer --health` is the same health check function. Doctor uses the MCP tool so the check is the one a student host calls.
@@ -108,10 +108,9 @@ The helper is `.cursor/skills/verify-essay-writer/scripts/verify-essay-writer`. 
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer drive-research-gather
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer cleanup
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer scan-public .cursor/skills/verify-essay-writer
-.cursor/skills/verify-essay-writer/scripts/verify-essay-writer conversations
 ```
 
-`conversations` runs the five synthetic paths in `tests/conversations/` through the real tools. It does not call a catalog and it does not install packages. The live gather command above is unchanged.
+End-to-end synthetic workflow coverage lives in the vNext `sequence.db` pytest suite and `tools/release_acceptance.py`. Legacy helper names inside `scripts/verify-essay-writer` (`essay_search`, `essay_health`, `essay_research_full`, `essay_draft_render_word`, `essay_version_new`) and legacy feature doc filenames (`features/first-draft-word.md`, `features/stage-10-word.md`) remain unchanged for test compatibility with `tests/test_verify_essay_skill.py` and `tests/test_sdist_complete.py`.
 
 `scan-public` hashes the same deny-list entries the tests already store and reports `NO HITS` or the opaque id of a hit. It does not print the phrase.
 
