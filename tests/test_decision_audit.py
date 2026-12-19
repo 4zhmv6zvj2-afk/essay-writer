@@ -1423,6 +1423,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": rctx["manuscript"]["ir_sha256"],
             "passed": True,
             "examiner_summary": "The essay weighs the opened transport evidence accurately.",
         },
@@ -2882,6 +2883,7 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": r_ok2["data"]["ir_sha256"],
             "passed": False,
             "examiner_summary": "Chart claims need correction against Figure 1 and Table 1.",
         },
@@ -7925,6 +7927,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ctx2.manuscript.ir_sha256,
             "passed": True,
             "examiner_summary": "Claims align with the cited passages.",
         },

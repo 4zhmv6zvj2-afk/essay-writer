@@ -576,6 +576,7 @@ def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.Monke
         {
             "action": "record_verdict",
             "essay_id": "URB7010-1",
+            "ir_sha256": sc_inspect["data"]["ir_sha256"],
             "passed": True,
             "rubric_rows": [
                 {
@@ -1309,11 +1310,14 @@ def test_vnext_delegated_actions_and_edge_branches(
     )
     # Commit draft citing unknown @S99 so Gate 1 hard blocker fires!
     commit_section(store, "sec-1", "Intro", "Claim citing unknown source [@S99].")
+    ms_blocked = store.load_latest_manuscript()
+    assert ms_blocked is not None
     res_rev_blocked = dispatch_reviewer_tool(
         "essay_review",
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ms_blocked.ir_sha256,
             "passed": True,
             "revision_tickets": [
                 {

@@ -460,6 +460,7 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                             {
                                 "action": "record_verdict",
                                 "essay_id": essay_id,
+                                "ir_sha256": inspected["data"]["ir_sha256"],
                                 "passed": True,
                                 "rubric_rows": [
                                     {

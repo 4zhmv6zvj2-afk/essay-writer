@@ -180,8 +180,15 @@ def test_compile_returns_complete_phase_and_version_archived_immediately(
             ),
         },
     )
-    _reviewer_ok({"action": "inspect", "essay_id": seq_id})
-    _reviewer_ok({"action": "record_verdict", "essay_id": seq_id, "passed": True})
+    inspected = _reviewer_ok({"action": "inspect", "essay_id": seq_id})
+    _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": inspected["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     approved = _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": seq_id})
     assert approved["phase"] == "COMPILE"
 

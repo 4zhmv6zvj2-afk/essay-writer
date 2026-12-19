@@ -51,8 +51,10 @@ _REVIEWER_INSTRUCTIONS: Final[str] = (
     "`severity='advisory'` for minor overclaiming, secondary-attribution, or close-paraphrase "
     "notes). Also evaluate argument strength, qualitative rubric gaps (weakest area and what to "
     "fix first), and natural voice.\n"
-    "3. Call `essay_review(action='record_verdict', essay_id=..., passed=..., ...)` to "
-    "seal your verdict to the exact inspected draft. Required gate blockers and blocker claim "
+    "3. Call `essay_review(action='record_verdict', essay_id=..., ir_sha256=..., passed=..., ...)` "
+    "with the exact `ir_sha256` returned by `inspect` to seal your verdict to the exact inspected "
+    "draft. If the draft changed meanwhile, the tool refuses with a stale-draft error and you must "
+    "call `inspect` again before recording a verdict. Required gate blockers and blocker claim "
     "mismatches automatically prevent a PASS verdict.\n"
     "4. Write concise, plain-English qualitative feedback (`examiner_summary` in 2-4 sentences) "
     "tied to the student's saved rubric criteria — NEVER emit marks out of 100, numeric scores, "
@@ -663,6 +665,13 @@ REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "properties": {
                 "action": {"type": "string", "enum": ["inspect", "record_verdict"]},
                 "essay_id": {"type": "string"},
+                "ir_sha256": {
+                    "type": "string",
+                    "description": (
+                        "Exact manuscript IR SHA-256 returned by essay_review(action='inspect'); "
+                        "required on record_verdict so stale verdicts cannot seal a newer draft."
+                    ),
+                },
                 "passed": {"type": "boolean"},
                 "rubric_rows": {
                     "type": "array",
