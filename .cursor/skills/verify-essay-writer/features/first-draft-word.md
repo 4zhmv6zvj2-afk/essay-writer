@@ -26,7 +26,7 @@ Preconditions:
 - **Review.** Start a second server with `python -m essay_writer --reviewer` and the same `ESSAY_WRITER_ROOT`. Call `essay_review(action="inspect")` then `essay_review(action="record_verdict", ir_sha256=<from inspect>, passed=true)`. The writer server does not mount `essay_review`.
 - **Proof.** Check that `Essay-writer/<module>/versions/<n>/sequence.db` records the passing `review_verdicts` row bound to the latest manuscript revision and that `essay_compile(action="preview")` reports `review_passed: true` and `student_approved: false`.
 
-`drive-research-gather` stops after research gathering. Run the calls above when you verify this feature, or run the pytest vNext suite for end-to-end proof.
+The helper script stops after `launch` and `check-setup`. Run the calls above directly against the MCP servers when you verify this feature, or run the pytest vNext suite for end-to-end proof.
 
 ## Gotchas
 

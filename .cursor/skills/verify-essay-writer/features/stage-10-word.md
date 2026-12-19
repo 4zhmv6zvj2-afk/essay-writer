@@ -26,7 +26,7 @@ Preconditions:
 - **Compile deliverables.** Call `essay_compile(action="compile", copy_to_documents=true)` (omit `copy_to_documents` or pass `false` to keep files strictly in the workspace folder). Compilation writes `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` (plus `<module>-track-changes-v<N-1>-to-v<N>.docx` on Version 2+) inside `Essay-writer/<module>/versions/<n>/` and does not submit. Use `essay_compile(action="track_changes", from_version=..., to_version=...)` to compare any two saved versions on demand.
 - **Proof.** Verify all four core artifacts exist (and the Track Changes comparison `.docx` on Version 2+), `<module>-provenance.json` carries `docx_sha256` matching `<module>-final.docx` and `student_approved_ir_sha256`, and compiling without Stop 4 approval refuses with `student-approval-required`.
 
-`drive-research-gather` does not reach final compilation. Run the calls above, or run the pytest vNext end-to-end suite for full proof.
+The helper script stops after `launch` and `check-setup`. Run the calls above directly against the MCP servers when you verify this feature, or run the pytest vNext end-to-end suite for full proof.
 
 ## Gotchas
 

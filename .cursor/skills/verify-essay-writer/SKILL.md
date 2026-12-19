@@ -33,7 +33,7 @@ What that does:
 2. Installs the hash-pinned packages in `requirements-runtime.txt` with `pip install --require-hashes` under `/tmp/essay-verify-student/deps` when `essay_writer` or `mcp` cannot be imported. The checkout is imported from `src` on `PYTHONPATH`.
 3. Starts `python -m essay_writer` on stdio with `ESSAY_WRITER_ROOT` set to the student folder.
 4. Calls `essay_system(action="setup")` with `step` `preview`, then `save`. `app_path` is the student folder. `kb1_path` is the KB1 folder. `acknowledge_skipped_searches` is true so a missing stored email or key does not block the folders. Values already in the environment are not sent as arguments.
-5. Checks that `Essay-writer/`, `uploads/`, and `loose/` exist, then calls `essay_system(action="health")`. Ready means `alive` is true, `version` is the installed package version, and `app_path` is the student folder.
+5. Checks that `Essay-writer/`, `uploads/`, and `loose/` exist, calls `essay_system(action="health")`, and lists the mounted tools via `list_tools()`. Ready means `alive` is true, `version` is the installed package version, and `app_path` is the student folder.
 
 Override the folders with `ESSAY_WRITER_ROOT`, `ESSAY_WRITER_VERIFY_KB1`, `ESSAY_WRITER_VERIFY_DEPS`, and `ESSAY_WRITER_VERIFY_RUN`. Pass `--run-dir` when the run directory is not under `/tmp/essay-verify-*`. Evidence defaults to `/tmp/essay-verify-evidence` (`ESSAY_WRITER_EVIDENCE`).
 
@@ -45,48 +45,36 @@ Run this before a drive, and again whenever a tool looks wrong.
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer check-setup
 ```
 
-Doctor starts a new server on the same `ESSAY_WRITER_ROOT` and calls `essay_system(action="health")`. It passes only when all of these hold.
+Doctor starts a new server on the same `ESSAY_WRITER_ROOT`, calls `essay_system(action="health")`, and inspects the mounted tool list with `list_tools()`. It passes only when all of these hold.
 
 - `ok` and `alive` are true.
 - `version` is the installed package version.
 - `app_path` is this run's student folder.
-- The mounted tools include all 7 writer tools: `essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite` (and never `essay_review` on the writer server). For test compatibility, `scripts/verify-essay-writer` still carries legacy helper flags referencing `essay_search`, `essay_health`, `essay_research_full`, and `essay_draft_render_word`.
+- The mounted tools include all 7 writer tools: `essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`, and never `essay_review` on the writer server.
 - Consensus, OpenAlex, and Unpaywall are reported as present or absent. The values are not included.
 
 `essay-writer --health` is the same health check function. Doctor uses the MCP tool so the check is the one a student host calls.
 
 ## Drive
 
-Read `features/README.md`, then the feature file. One command drives the research gather and citation list.
+The helper script handles launch, health verification, public-wording scans, and cleanup. To verify feature workflows, read `features/README.md`, then the matching feature file, and drive the live vNext MCP tools directly against the launched student folder:
 
-```bash
-.cursor/skills/verify-essay-writer/scripts/verify-essay-writer drive-research-gather
-```
+- Writer server (`python -m essay_writer`): `essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and `camp_cite`.
+- Reviewer server (`python -m essay_writer --reviewer`): `essay_review` only.
 
-That command places `brief.md` in `loose/`, files it with `essay_intake`, opens sequence 1 with `essay_project(action="create")`, and runs `essay_research(action="search")`. The brief states a question and 2000 words. It states no source count. The floor for that brief is 16.
-
-OpenAlex is called. Consensus is called when a key is already in the environment and `ESSAY_WRITER_CONSENSUS` is not `0`. Unpaywall runs only when an email is already in the environment. Save writes `Essay-writer/<module>/versions/<n>/search-results.json` and does not call the catalogs again.
-
-The distinct citation-list work count is the number of gathered records that have a title, an author, and a year. The helper counts those with `essay_writer.research.min_sources.distinct_works` on the OpenAlex and Consensus hits stored on the card.
-
-When the gather is not blocked and search saved an abstract or a PDF, the helper runs `essay_research(action="critical_review")` and saves verified evidence into `sequence.db`. Sources are the locators search returned whose text uses a word from the assignment question. Clarify fields are left open.
-
-The command exits 2 when a citation list or a `.docx` is written while the distinct count is under 16 and the card still has `further_page` true. That is a failed journey. Do not lower the floor or skip the remaining pages to make it pass.
-
-The drafted-section review and final Word compile flows are mapped and not driven by this command. Use their feature files when you drive them.
+For end-to-end automated coverage across the full `sequence.db` workflow, run the pytest vNext suite and `tools/release_acceptance.py`.
 
 ## Evidence
 
 The helper writes proof under `/tmp/essay-verify-evidence/`.
 
 - `launch.json` records the student folder, the version, and the mounted tool names.
-- `doctor.json` records the health check.
-- `research-gather.json` records the distinct works (title, author, year), the floor, which catalogs ran, and whether the citation list or a Word draft was written.
+- `doctor.json` records the health check and live `list_tools()` verification.
 - `run-state.json` records the folders cleanup will remove.
 - `cleanup.txt` lists the evidence names that were still there after cleanup.
 - `deny-list.txt` is the public-wording scan result when you run `scan-public`.
 
-The files name titles, authors, and years returned by the catalogs. They do not name keys or email addresses.
+The files do not record keys or email addresses.
 
 ## Cleanup
 
@@ -100,18 +88,15 @@ Run cleanup after a failed drive as well, so a broken attempt does not leave a s
 
 ## Helpers
 
-The helper is `.cursor/skills/verify-essay-writer/scripts/verify-essay-writer`. It is executable.
+The helper is `.cursor/skills/verify-essay-writer/scripts/verify-essay-writer`. It is executable and exposes four subcommands:
 
 ```bash
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer launch
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer check-setup
-.cursor/skills/verify-essay-writer/scripts/verify-essay-writer drive-research-gather
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer cleanup
 .cursor/skills/verify-essay-writer/scripts/verify-essay-writer scan-public .cursor/skills/verify-essay-writer
 ```
 
-End-to-end synthetic workflow coverage lives in the vNext `sequence.db` pytest suite and `tools/release_acceptance.py`. Legacy helper names inside `scripts/verify-essay-writer` (`essay_search`, `essay_health`, `essay_research_full`, `essay_draft_render_word`, `essay_version_new`) and legacy feature doc filenames (`features/first-draft-word.md`, `features/stage-10-word.md`) remain unchanged for test compatibility with `tests/test_verify_essay_skill.py` and `tests/test_sdist_complete.py`.
-
 `scan-public` hashes the same deny-list entries the tests already store and reports `NO HITS` or the opaque id of a hit. It does not print the phrase.
 
-Feature recipes live in `features/`. When the product tools change, update the feature file that names the tool, then run that feature once and keep the evidence.
+Feature recipes live in `features/` (the legacy filenames `features/first-draft-word.md` and `features/stage-10-word.md` are retained for sdist compatibility). When the product tools change, update the feature file that names the tool, then run that feature once and keep the evidence.
