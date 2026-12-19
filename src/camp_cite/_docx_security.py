@@ -7,6 +7,7 @@ import posixpath
 import re
 import stat
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any, Final
 
@@ -15,6 +16,15 @@ MAX_DOCX_RELS_BYTES: Final[int] = 1 * 1024 * 1024
 MAX_DOCX_RELS_ENTRIES: Final[int] = 5_000
 MAX_DOCX_REL_TARGET_LEN: Final[int] = 2_048
 NEW_FILE_MODE: Final[int] = 0o644
+CORE_XML_MEMBERS: Final[frozenset[str]] = frozenset(
+    {
+        "word/document.xml",
+        "word/styles.xml",
+        "word/footnotes.xml",
+        "word/endnotes.xml",
+        "word/comments.xml",
+    }
+)
 
 UNSAFE_XML_TOKENS: Final[tuple[bytes, ...]] = (
     b"<!ENTITY",
@@ -160,6 +170,112 @@ def check_compression_ratio(
         )
 
 
+def read_and_check_zip_member(
+    zf: zipfile.ZipFile,
+    info: zipfile.ZipInfo,
+    *,
+    archive_len: int,
+    total_uncompressed: int,
+    total_compressed: int,
+    rels_total_bytes: int,
+    max_name_bytes: int,
+    max_member_bytes: int,
+    max_total_uncompressed: int,
+    min_ratio_bytes: int,
+    max_ratio: float,
+    refusal_cls: type[Exception],
+) -> tuple[bytes | None, int, int, int]:
+    """Stream one ZIP member enforcing size, compression ratio, and cumulative ``.rels`` bounds."""
+    if len(info.filename.encode("utf-8", errors="surrogatepass")) > max_name_bytes:
+        raise refusal_cls(
+            "zip-bounds-exceeded",
+            "This Word archive contains an oversized internal entry name.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    if info.file_size > max_member_bytes:
+        raise refusal_cls(
+            "zip-bounds-exceeded",
+            "This Word archive contains an oversized internal file.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    is_rels = not info.is_dir() and is_rels_part_name(info.filename)
+    if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
+        raise refusal_cls(
+            "zip-bounds-exceeded",
+            "This Word document relationships exceed size limit.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    check_compression_ratio(
+        info.file_size,
+        info.compress_size,
+        archive_len,
+        min_bytes=min_ratio_bytes,
+        max_ratio=max_ratio,
+        refusal_cls=refusal_cls,
+    )
+    total_compressed += info.compress_size
+    keep_xml = not info.is_dir() and (
+        info.filename in CORE_XML_MEMBERS or is_xml_part_name(info.filename)
+    )
+    member_chunks: list[bytes] = []
+    member_total = 0
+    try:
+        with zf.open(info, "r") as handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                member_total += len(chunk)
+                total_uncompressed += len(chunk)
+                if member_total > max_member_bytes or total_uncompressed > max_total_uncompressed:
+                    raise refusal_cls(
+                        "zip-bounds-exceeded",
+                        "This Word archive expands beyond safe memory limits.",
+                        "Re-save a clean copy of the document in Word and try again.",
+                    )
+                if is_rels:
+                    rels_total_bytes += len(chunk)
+                    if rels_total_bytes > MAX_DOCX_RELS_BYTES:
+                        raise refusal_cls(
+                            "zip-bounds-exceeded",
+                            "This Word document relationships exceed size limit.",
+                            "Re-save a clean copy of the document in Word and try again.",
+                        )
+                check_compression_ratio(
+                    member_total,
+                    info.compress_size,
+                    archive_len,
+                    min_bytes=min_ratio_bytes,
+                    max_ratio=max_ratio,
+                    refusal_cls=refusal_cls,
+                )
+                check_compression_ratio(
+                    total_uncompressed,
+                    total_compressed,
+                    archive_len,
+                    min_bytes=min_ratio_bytes,
+                    max_ratio=max_ratio,
+                    refusal_cls=refusal_cls,
+                )
+                if keep_xml:
+                    member_chunks.append(chunk)
+    except (zipfile.BadZipFile, RuntimeError) as exc:
+        msg = str(exc).casefold()
+        if "encrypted" in msg or "password" in msg:
+            raise refusal_cls(
+                "encrypted-docx",
+                "This Word file is password-protected or encrypted and cannot be read.",
+                "Remove password protection before checking.",
+            ) from exc
+        raise refusal_cls(
+            "corrupt-docx",
+            "This Word archive is damaged and cannot be read cleanly.",
+            "Open the file in Word and re-save it as .docx, then try checking again.",
+        ) from exc
+    payload = b"".join(member_chunks) if keep_xml else None
+    return payload, total_uncompressed, total_compressed, rels_total_bytes
+
+
 def validate_rels_root(
     root: Any,
     *,
@@ -228,6 +344,7 @@ def write_bytes_atomic(
     refusal_cls: type[Exception],
 ) -> None:
     """Write ``payload`` atomically via temp file + fsync + replace/link with consistent mode."""
+    reject_symlink_chain(dest, refusal_cls)
     dest.parent.mkdir(parents=True, exist_ok=True)
     reject_symlink_chain(dest, refusal_cls)
     mode = _target_file_mode(dest, overwrite=overwrite)

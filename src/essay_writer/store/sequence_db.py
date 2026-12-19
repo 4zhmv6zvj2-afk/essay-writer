@@ -41,6 +41,7 @@ from essay_writer.domain.ir import (
     content_sha256,
 )
 from essay_writer.store.sequence_db_recovery import (
+    SEQUENCE_DB_NAME,
     has_sqlite_sidecars,
     is_legacy_readonly_folder_for,
     is_sqlite_database_bytes,
@@ -70,7 +71,6 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 
-SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 SOURCES_NAME: Final[str] = "sources.json"
 DRAFT_JSON_NAME: Final[str] = "draft.json"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]

@@ -100,14 +100,18 @@ def _read_regular_file_nofollow(path: Path) -> bytes | None:
         if not stat.S_ISREG(st.st_mode):
             os.close(fd)
             return None
-        with os.fdopen(fd, "rb") as handle:
+        handle = os.fdopen(fd, "rb")
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None
+    try:
+        with handle:
             return handle.read()
     except OSError:
         return None
-
-
-def _is_version_archived_sequence(essay_id: str, *, db_path: Path | None = None) -> bool:
-    return is_version_archived_readonly(essay_id, db_path=db_path)
 
 
 def _refuse_readonly_restore_target(essay_id: str) -> dict[str, Any] | None:
@@ -120,7 +124,7 @@ def _refuse_readonly_restore_target(essay_id: str) -> dict[str, Any] | None:
             wrote=False,
             stored=False,
         )
-    if _is_version_archived_sequence(essay_id):
+    if is_version_archived_readonly(essay_id):
         return refuse(
             "essay-id",
             f"{essay_id} is archived and read-only. Nothing was written.",
@@ -738,10 +742,18 @@ def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
     refuse_absolute_symlink_chain(output)
     refuse_absolute_symlink_chain(output / "reviews")
     refuse_repo_write(output)
+    annotation = loaded.get("annotation")
+    if isinstance(annotation, tuple):
+        ann_dest = output / annotation[0]
+        if ann_dest.is_symlink():
+            raise OSError(f"{ann_dest.name} cannot be a symlink.")
+    for item in loaded["reviews"]:
+        rev_dest = output / "reviews" / f"{item['paper_id']}.md"
+        if rev_dest.is_symlink():
+            raise OSError(f"{rev_dest.name} cannot be a symlink.")
     seq_db = loaded.get("sequence_db")
     if isinstance(seq_db, bytes):
         SequenceStore(essay_id).restore_db_bytes(seq_db)
-    annotation = loaded.get("annotation")
     if isinstance(annotation, tuple):
         name, data = annotation
         dest = output / name
@@ -816,7 +828,7 @@ def create_sequence_backup(
         raise PermissionError(
             "This folder was created in a previous version of Essay Writer and is read-only."
         )
-    if _is_version_archived_sequence(essay_id, db_path=validated_db):
+    if is_version_archived_readonly(essay_id, db_path=validated_db):
         raise PermissionError("This completed essay version is archived and read-only.")
     store = SequenceStore(essay_id, db_path=validated_db)
     raw_db = store.read_db_bytes()
@@ -962,7 +974,7 @@ def restore_sequence_backup(
         raise PermissionError(
             "This folder was created in a previous version of Essay Writer and is read-only."
         )
-    if _is_version_archived_sequence(essay_id, db_path=validated_db):
+    if is_version_archived_readonly(essay_id, db_path=validated_db):
         raise PermissionError("This completed essay version is archived and read-only.")
     verified = verify_sequence_backup(
         essay_id,

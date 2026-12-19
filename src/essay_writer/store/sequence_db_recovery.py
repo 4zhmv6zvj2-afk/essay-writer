@@ -17,13 +17,13 @@ from typing import Any, Final
 
 from essay_writer.domain.ir import ManuscriptIR
 from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.paths import OS_ROOT_SYMLINK_NAMES
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 _LEGACY_DRAFTS_DIRNAME: Final[str] = ".drafts"
 SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 SQLITE_MIN_BYTES: Final[int] = 100
 SQLITE_SIDECAR_SUFFIXES: Final[tuple[str, ...]] = ("-journal", "-wal", "-shm")
-_SYSTEM_ROOT_SYMLINKS: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 
 ALLOWED_TABLES: Final[frozenset[str]] = frozenset(
     {
@@ -55,7 +55,7 @@ def _is_macos_system_root_symlink(path: Path) -> bool:
     return (
         path.is_absolute()
         and path.parent == path.parent.parent
-        and path.name in _SYSTEM_ROOT_SYMLINKS
+        and path.name in OS_ROOT_SYMLINK_NAMES
     )
 
 
@@ -459,10 +459,15 @@ def sanitize_imported_db_conn(
                     "SELECT revision, payload_json FROM manuscript_revisions ORDER BY revision ASC"
                 ).fetchall()
                 for rev_num, payload_text in ms_rows:
-                    parsed = json.loads(payload_text)
-                    if not isinstance(parsed, dict):
-                        continue
-                    ms = ManuscriptIR.from_dict(parsed)
+                    try:
+                        parsed = json.loads(payload_text)
+                        if not isinstance(parsed, dict):
+                            continue
+                        ms = ManuscriptIR.from_dict(parsed)
+                    except (TypeError, KeyError, ValueError) as exc:
+                        raise ValueError(
+                            "Imported sequence.db contains malformed manuscript data."
+                        ) from exc
                     rewritten = ManuscriptIR(
                         sequence_id=target_essay_id,
                         revision=ms.revision,

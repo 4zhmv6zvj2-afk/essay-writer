@@ -321,15 +321,17 @@ def _checked_asset_url(url: str) -> str:
     if parts.scheme != "https" or host not in _ASSET_HOSTS:
         raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
     if host == "github.com":
-        path = parts.path
+        raw_path = parts.path
+        decoded_path = urllib.parse.unquote(raw_path)
         expected_prefix = f"/{REPO}/releases/download/"
-        if (
-            not path.startswith(expected_prefix)
-            or "\\" in path
-            or "\x00" in path
-            or ".." in path.split("/")
-        ):
-            raise UpdateError(f"the release asset host is not allowed: {host}")
+        for candidate in (raw_path, decoded_path):
+            if (
+                not candidate.startswith(expected_prefix)
+                or "\\" in candidate
+                or "\x00" in candidate
+                or ".." in candidate.split("/")
+            ):
+                raise UpdateError(f"the release asset host is not allowed: {host}")
     return url
 
 
@@ -355,22 +357,35 @@ def _download(url: str, path: Path) -> None:
 class _BoundedTarStream:
     """Decompressing stream wrapper capping uncompressed tar stream bytes (including PAX headers)."""
 
-    def __init__(self, inner: gzip.GzipFile, max_bytes: int) -> None:
+    def __init__(self, inner: Any, max_bytes: int) -> None:
         self._inner = inner
         self._max_bytes = max_bytes
         self._high_water = 0
 
     def read(self, size: int = -1) -> bytes:
-        chunk = self._inner.read(size)
         pos = self._inner.tell()
-        if pos > self._high_water:
-            self._high_water = pos
-            if self._high_water > self._max_bytes:
-                raise UpdateError("the release archive exceeds the unpacked size limit")
+        if pos > self._max_bytes:
+            raise UpdateError("the release archive exceeds the unpacked size limit")
+        remaining = self._max_bytes - pos
+        to_read = remaining + 1 if (size < 0 or size > remaining + 1) else size
+        chunk = self._inner.read(to_read)
+        new_pos = self._inner.tell()
+        if new_pos > self._high_water:
+            self._high_water = new_pos
+        if new_pos > self._max_bytes or (pos + len(chunk)) > self._max_bytes:
+            raise UpdateError("the release archive exceeds the unpacked size limit")
         return chunk
 
     def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
-        pos = self._inner.seek(offset, whence)
+        if whence == os.SEEK_SET:
+            target = offset
+        elif whence == os.SEEK_CUR:
+            target = self._inner.tell() + offset
+        else:
+            raise UpdateError("the release archive seek mode is not supported")
+        if target < 0 or target > self._max_bytes:
+            raise UpdateError("the release archive exceeds the unpacked size limit")
+        pos = self._inner.seek(target, os.SEEK_SET)
         if pos > self._max_bytes:
             raise UpdateError("the release archive exceeds the unpacked size limit")
         return pos

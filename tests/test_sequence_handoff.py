@@ -1241,3 +1241,35 @@ def test_handoff_symlinks_freeze_collisions_remap_and_limits(
     res_bomb = essay_handoff("import", step="preview", archive_path=str(z_bomb))
     assert res_bomb["ok"] is False
     assert "compression ratio" in res_bomb["reason"].casefold()
+
+
+def test_handoff_draft_cleanup_preserves_sibling_sequence_drafts_in_same_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
+    monkeypatch.setattr(
+        "essay_writer.install.mac_handoff.visible_canonical_mac_handoff_dir", lambda: None
+    )
+
+    for seq_id in ("MOD2005AA-1", "MOD2005AA-2"):
+        num = seq_id.rsplit("-", 1)[1]
+        (ws / "Essay-writer" / "MOD2005AA" / "versions" / num).mkdir(parents=True)
+        SequenceStore(seq_id).initialize()
+
+    # Stage previews for both sequences in the same module simultaneously
+    prev1 = essay_handoff("export", step="preview", essay_id="MOD2005AA-1")
+    prev2 = essay_handoff("export", step="preview", essay_id="MOD2005AA-2")
+    assert prev1["ok"] is True and prev2["ok"] is True
+
+    # Saving MOD2005AA-1 must NOT wipe MOD2005AA-2's pending draft
+    save1 = essay_handoff("export", step="save", essay_id="MOD2005AA-1")
+    assert save1["ok"] is True
+    save2 = essay_handoff("export", step="save", essay_id="MOD2005AA-2")
+    assert save2["ok"] is True
+    # After both are consumed, empty draft directories are pruned cleanly
+    assert not (ws / "Essay-writer" / ".handoff-drafts" / "MOD2005AA").exists()

@@ -131,9 +131,13 @@ def test_sequence_handoff_exports_rubric_meta_databases_and_remaps_cleanly(
     save_state(seq1, state)
 
     # Export
-    exp_prev = sequence_handoff.essay_handoff("export", "preview", essay_id=seq1)
+    exp_prev = sequence_handoff.essay_handoff(
+        "export", "preview", essay_id=seq1, reject_legacy_versions=False
+    )
     assert exp_prev["ok"] is True, exp_prev
-    exp_save = sequence_handoff.essay_handoff("export", "save", essay_id=seq1)
+    exp_save = sequence_handoff.essay_handoff(
+        "export", "save", essay_id=seq1, reject_legacy_versions=False
+    )
     assert exp_save["ok"] is True, exp_save
 
     zip_path = seq1_dir / "output" / exp_save["filename"]

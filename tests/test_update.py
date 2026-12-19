@@ -859,9 +859,55 @@ def test_checked_asset_url_pins_repo_and_rejects_userinfo_and_ports() -> None:
         "https://alice:secret@" + f"github.com/{update.REPO}/releases/download/v9.9.9/a.tar.gz",
         f"https://github.com:8443/{update.REPO}/releases/download/v9.9.9/a.tar.gz",
         f"https://github.com/{update.REPO}/releases/download/../evil/a.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/%2e%2e/evil/a.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/v9.9.9/a%5cb.tar.gz",
+        f"https://github.com/{update.REPO}/releases/download/v9.9.9/a%00b.tar.gz",
     ):
         with pytest.raises(update.UpdateError, match="not allowed"):
             update._checked_asset_url(bad)
+
+
+def test_bounded_tar_stream_caps_inner_read_and_seek_before_calling_inner() -> None:
+    calls: list[int] = []
+
+    class _FakeStream:
+        def __init__(self, data: bytes) -> None:
+            self._data = data
+            self._pos = 0
+
+        def read(self, size: int = -1) -> bytes:
+            calls.append(size)
+            if size < 0:
+                chunk = self._data[self._pos :]
+            else:
+                chunk = self._data[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            return chunk
+
+        def seek(self, offset: int, whence: int = 0) -> int:
+            if whence == 0:
+                self._pos = offset
+            elif whence == 1:
+                self._pos += offset
+            return self._pos
+
+        def tell(self) -> int:
+            return self._pos
+
+    fake = _FakeStream(b"A" * 500)
+    bounded = update._BoundedTarStream(fake, max_bytes=64)
+    with pytest.raises(update.UpdateError, match="size limit"):
+        bounded.read(10**9)
+    assert calls == [65]
+
+    fake2 = _FakeStream(b"B" * 32)
+    bounded2 = update._BoundedTarStream(fake2, max_bytes=64)
+    assert bounded2.read(16) == b"B" * 16
+    assert bounded2.seek(8, 0) == 8
+    with pytest.raises(update.UpdateError, match="size limit"):
+        bounded2.seek(65, 0)
+    with pytest.raises(update.UpdateError, match="seek mode"):
+        bounded2.seek(0, 2)
 
 
 def test_apply_update_handles_truncated_archive_and_symlink_lock_ancestor(
