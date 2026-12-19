@@ -187,18 +187,21 @@ def classify_download(status: int, content_type: str | None, body: bytes) -> str
     if not raw.strip():
         return "empty"
     pdf_type = kind in _PDF_TYPES or kind == ""
-    if (
+    is_2xx_pdf = (
         200 <= code < 300
         and pdf_magic(raw)
         and kind not in _HTML_TYPES
         and pdf_type
         and not _looks_like_html(raw)
-    ):
-        return "paper" if b"%%EOF" in raw else "read-gap"
+    )
+    if is_2xx_pdf and b"%%EOF" in raw:
+        return "paper"
     if _paywall_text(raw):
         return "paywall"
     if kind in _HTML_TYPES or _looks_like_html(raw):
         return "html-abstract"
+    if is_2xx_pdf:
+        return "read-gap"
     return "not-pdf"
 
 
