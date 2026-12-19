@@ -30,6 +30,9 @@ _SENTENCE_END_RE: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'\u201d\u2019)\]
 _PDF_ENCRYPT_NAME_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"/(?:E|#45)(?:n|#6[eE])(?:c|#63)(?:r|#72)(?:y|#79)(?:p|#70)(?:t|#74)(?![A-Za-z0-9_])"
 )
+_VISUAL_LINE_BASELINE_TOLERANCE_PT: Final[float] = 3.5
+_CLOSING_PUNCT: Final[str] = ".,;:!?)]}"
+_OPENING_PUNCT: Final[str] = "([{"
 
 
 def has_pdf_encrypt_name(data: bytes) -> bool:
@@ -156,11 +159,52 @@ def repeated_edge_skeletons_for_pages(
     return repeated, len(folio_pages) >= 3
 
 
-def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> str | None:
-    """Reorder clean two-column prose pages into left-then-right reading order.
+def _join_visual_lines(col_items: Sequence[tuple[float, float, float, float, str]]) -> list[str]:
+    if not col_items:
+        return []
+    lines: list[tuple[float, float, float, list[tuple[float, float, float, float, str]]]] = []
+    for item in sorted(col_items, key=lambda it: (-it[3], it[0])):
+        _, bottom, _, top, _ = item
+        matched_idx: int | None = None
+        for idx, (line_bottom, band_bottom, band_top, _members) in enumerate(lines):
+            overlaps = bottom < band_top and top > band_bottom
+            if overlaps or abs(bottom - line_bottom) <= _VISUAL_LINE_BASELINE_TOLERANCE_PT:
+                matched_idx = idx
+                break
+        if matched_idx is None:
+            lines.append((bottom, bottom, top, [item]))
+        else:
+            line_bottom, band_bottom, band_top, members = lines[matched_idx]
+            members.append(item)
+            lines[matched_idx] = (
+                line_bottom,
+                min(band_bottom, bottom),
+                max(band_top, top),
+                members,
+            )
 
-    Returns ``None`` for single-column prose, tabular grids, or pages where a
-    wide block overlaps the vertical band of the two columns.
+    lines.sort(key=lambda entry: -entry[2])
+    rendered: list[str] = []
+    for _, _, _, members in lines:
+        members.sort(key=lambda it: it[0])
+        parts: list[str] = []
+        for it in members:
+            text = it[4]
+            if not text:
+                continue
+            if parts and text[0] not in _CLOSING_PUNCT and parts[-1][-1] not in _OPENING_PUNCT:
+                parts.append(" ")
+            parts.append(text)
+        if parts:
+            rendered.append("".join(parts))
+    return rendered
+
+
+def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> str | None:
+    """Reorder clean interleaved two-column prose pages into left-then-right reading order.
+
+    Returns ``None`` for already-ordered streams, single-column prose, tabular grids,
+    or pages where a wide block overlaps the vertical band of the two columns.
     """
     objs = list(
         itertools.islice(
@@ -197,6 +241,22 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
     spanning = [it for it in items if it[0] < gutter_x < it[2]]
     if len(left_col) < 2 or len(right_col) < 2:
         return None
+
+    column_switches = 0
+    prev_col: str | None = None
+    for it in items:
+        if it[2] <= gutter_x:
+            col = "L"
+        elif it[0] >= gutter_x:
+            col = "R"
+        else:
+            continue
+        if prev_col is not None and prev_col != col:
+            column_switches += 1
+        prev_col = col
+    if column_switches < 2:
+        return None
+
     col_y_min = max(min(it[1] for it in left_col), min(it[1] for it in right_col))
     col_y_max = min(max(it[3] for it in left_col), max(it[3] for it in right_col))
     if col_y_min >= col_y_max:
@@ -214,16 +274,12 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
     ):
         return None
 
-    headers = sorted(
-        (it for it in spanning if it[1] >= col_y_max - 2.0), key=lambda it: (-it[3], it[0])
-    )
-    footers = sorted(
-        (it for it in spanning if it[3] <= col_y_min + 2.0), key=lambda it: (-it[3], it[0])
-    )
-    ordered = [
-        *headers,
-        *sorted(left_col, key=lambda it: (-it[3], it[0])),
-        *sorted(right_col, key=lambda it: (-it[3], it[0])),
-        *footers,
+    headers = [it for it in spanning if it[1] >= col_y_max - 2.0]
+    footers = [it for it in spanning if it[3] <= col_y_min + 2.0]
+    ordered_lines = [
+        *_join_visual_lines(headers),
+        *_join_visual_lines(left_col),
+        *_join_visual_lines(right_col),
+        *_join_visual_lines(footers),
     ]
-    return "\n".join(it[4] for it in ordered)
+    return "\n".join(ordered_lines)

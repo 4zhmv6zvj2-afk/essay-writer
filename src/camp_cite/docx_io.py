@@ -23,6 +23,9 @@ from camp_cite._docx_security import (
     UNSAFE_XML_TOKENS as _UNSAFE_XML_TOKENS,
 )
 from camp_cite._docx_security import (
+    check_compression_ratio as _check_compression_ratio,
+)
+from camp_cite._docx_security import (
     is_xml_part_name as _is_xml_part_name,
 )
 from camp_cite._docx_security import (
@@ -428,7 +431,9 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                 "Remove password protection before checking.",
             )
 
+        archive_len = len(raw)
         total_uncompressed = 0
+        total_compressed = 0
         for info in infos:
             if (
                 len(info.filename.encode("utf-8", errors="surrogatepass"))
@@ -445,6 +450,15 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                     "This Word archive contains an oversized internal file.",
                     "Re-save a clean copy of the document in Word and try again.",
                 )
+            _check_compression_ratio(
+                info.file_size,
+                info.compress_size,
+                archive_len,
+                min_bytes=COMPRESSION_RATIO_MIN_BYTES,
+                max_ratio=MAX_COMPRESSION_RATIO,
+                refusal_cls=DocxRefusalError,
+            )
+            total_compressed += info.compress_size
 
             member_chunks: list[bytes] = []
             member_total = 0
@@ -465,16 +479,22 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                                 "This Word archive expands beyond safe memory limits.",
                                 "Re-save a clean copy of the document in Word and try again.",
                             )
-                        if (
-                            member_total >= COMPRESSION_RATIO_MIN_BYTES
-                            and info.compress_size > 0
-                            and (member_total / info.compress_size) > MAX_COMPRESSION_RATIO
-                        ):
-                            raise DocxRefusalError(
-                                "zip-bounds-exceeded",
-                                "This Word archive has an unsafe compression ratio.",
-                                "Re-save a clean copy of the document in Word and try again.",
-                            )
+                        _check_compression_ratio(
+                            member_total,
+                            info.compress_size,
+                            archive_len,
+                            min_bytes=COMPRESSION_RATIO_MIN_BYTES,
+                            max_ratio=MAX_COMPRESSION_RATIO,
+                            refusal_cls=DocxRefusalError,
+                        )
+                        _check_compression_ratio(
+                            total_uncompressed,
+                            total_compressed,
+                            archive_len,
+                            min_bytes=COMPRESSION_RATIO_MIN_BYTES,
+                            max_ratio=MAX_COMPRESSION_RATIO,
+                            refusal_cls=DocxRefusalError,
+                        )
                         if info.filename in {
                             "word/document.xml",
                             "word/styles.xml",
