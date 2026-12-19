@@ -60,6 +60,13 @@ from essay_writer.domain.manuscript_codec import (
     is_non_page_locator,
     parse_section_markdown,
 )
+from essay_writer.engine.word_import_ooxml import (
+    author_candidate_starts,
+    extract_body_and_table_entries,
+    extract_note_entries,
+    preserve_narrative_field_author,
+    strip_zero_width,
+)
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     is_organisation_name,
@@ -161,9 +168,10 @@ _YEAR_CORE_PAT: Final[str] = (
 _PAGE_SPAN_CORE: Final[str] = (
     rf"(?:\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?|{STRICT_ROMAN_PAT}(?:\s*+[-–—]\s*+{STRICT_ROMAN_PAT})?)"
 )
+_PAGE_LIST_CORE: Final[str] = rf"{_PAGE_SPAN_CORE}(?:\s*+,\s*+{_PAGE_SPAN_CORE}){{0,8}}"
 _PAGE_TAIL_PAT: Final[str] = (
-    rf"(?:(?:,\s*+(?P<page_label>pp?\.?)\s*+(?P<page>{_PAGE_SPAN_CORE})"
-    rf"|:\s*+(?P<colon_page>\d{{1,6}}(?:\s*+[-–—]\s*+\d{{1,6}})?)"
+    rf"(?:(?:,\s*+(?P<page_label>pp?\.?)\s*+(?P<page>{_PAGE_LIST_CORE})"
+    rf"|:\s*+(?P<colon_page>{_PAGE_LIST_CORE})"
     rf"|,\s*+(?P<non_page>{NON_PAGE_LOCATOR_PAT})))"
 )
 _CITE_ITEM_TAIL_RE: Final[re.Pattern[str]] = re.compile(
@@ -417,6 +425,17 @@ def _extract_tail_locator(match: re.Match[str]) -> str:
     ).strip()
 
 
+def _format_single_page_item(source_id: str, page: str) -> str:
+    if _PAGE_RANGE_SEP_RE.search(page):
+        normalized_range = _PAGE_RANGE_SEP_RE.sub("-", page)
+        if normalized_range.replace("-", "").isalpha():
+            normalized_range = normalized_range.lower()
+        return f"@{source_id}, pp. {normalized_range}"
+    if page.isalpha():
+        page = page.lower()
+    return f"@{source_id}, p. {page}"
+
+
 def _format_marker_item(source_id: str, raw_page: str) -> str:
     safe_page = sanitize_citation_page(raw_page)
     if safe_page is None:
@@ -429,14 +448,13 @@ def _format_marker_item(source_id: str, raw_page: str) -> str:
     page = _PAGE_PREFIX_RE.sub("", safe_page).strip()
     if not page:
         return f"@{source_id}"
-    if _PAGE_RANGE_SEP_RE.search(page):
-        normalized_range = _PAGE_RANGE_SEP_RE.sub("-", page)
-        if normalized_range.replace("-", "").isalpha():
-            normalized_range = normalized_range.lower()
-        return f"@{source_id}, pp. {normalized_range}"
-    if page.isalpha():
-        page = page.lower()
-    return f"@{source_id}, p. {page}"
+    if "," in page:
+        pieces = [_PAGE_PREFIX_RE.sub("", seg).strip() for seg in page.split(",")]
+        formatted = [_format_single_page_item(source_id, piece) for piece in pieces if piece]
+        if formatted:
+            return "; ".join(formatted)
+        return f"@{source_id}"
+    return _format_single_page_item(source_id, page)
 
 
 def _bracket_marker_spans(text: str) -> list[tuple[int, int]]:
@@ -792,7 +810,7 @@ def _build_citation_lookup(
 
 
 _VIS_PAGE_RE: Final[re.Pattern[str]] = re.compile(
-    rf"(?i)(?:\bpp?\.?\s*+({_PAGE_SPAN_CORE})|,\s*+({NON_PAGE_LOCATOR_PAT}))"
+    rf"(?i)(?:,\s*+({NON_PAGE_LOCATOR_PAT})|\bpp?\.?\s*+({_PAGE_LIST_CORE})|:\s*+({_PAGE_LIST_CORE})(?!:))"
 )
 
 
@@ -809,30 +827,31 @@ def _citation_field_visible_edited(
     expected_pages = sorted(
         _norm_field_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
     )
-    page_scan_surface = vis_clean
+    clean_visible = strip_zero_width(vis_clean)
+    page_scan_surface = clean_visible
     if (
         len(items) == 1
-        and vis_clean.startswith("(")
-        and vis_clean.endswith(")")
-        and "cited" in vis_clean.casefold()
+        and clean_visible.startswith("(")
+        and clean_visible.endswith(")")
+        and "cited" in clean_visible.casefold()
     ):
-        sec_chk = parse_secondary_citation_clause(vis_clean[1:-1], include_locator=True)
+        sec_chk = parse_secondary_citation_clause(clean_visible[1:-1], include_locator=True)
         if sec_chk is not None:
             page_scan_surface = sec_chk[3]
     visible_pages = sorted(
         _norm_field_page_key(p)
-        for g_page, g_non_page in _VIS_PAGE_RE.findall(page_scan_surface)
-        if (p := sanitize_citation_page(g_page or g_non_page))
+        for g_non_page, g_page, g_colon_page in _VIS_PAGE_RE.findall(page_scan_surface)
+        if (p := sanitize_citation_page(g_page or g_colon_page or g_non_page))
     )
     if expected_pages != visible_pages:
         return True
 
     if (
-        vis_clean.startswith("(")
-        and vis_clean.endswith(")")
-        and "cited" not in vis_clean.casefold()
+        clean_visible.startswith("(")
+        and clean_visible.endswith(")")
+        and "cited" not in clean_visible.casefold()
     ):
-        parts = [p.strip() for p in vis_clean[1:-1].split(";") if p.strip()]
+        parts = [p.strip() for p in clean_visible[1:-1].split(";") if p.strip()]
         expected_ids = {sid for sid, _ in items}
         expected_years: set[str] = set()
         for sid in expected_ids:
@@ -867,102 +886,122 @@ def _citation_field_visible_edited(
     return False
 
 
+def _extract_single_paragraph(
+    para: Any,
+    lookup: _CitationLookup,
+    style_names: Mapping[str, str],
+    *,
+    allow_heading_and_break: bool,
+) -> tuple[_ExtractedParagraph | None, int]:
+    if allow_heading_and_break and is_page_break_paragraph(para._p):
+        return (
+            _ExtractedParagraph(
+                text="",
+                is_heading_style=False,
+                is_page_break=True,
+                field_relinked=0,
+            ),
+            0,
+        )
+
+    is_heading_style = (
+        paragraph_style_name(para, style_names).casefold().startswith("heading")
+        if allow_heading_and_break
+        else False
+    )
+
+    rebuilt: list[str] = []
+    field_relinked = 0
+    segments = paragraph_segments(para)
+    if segments:
+        for kind, payload in segments:
+            if kind == "text":
+                rebuilt.append(strip_control_and_bidi(str(payload)))
+                continue
+            items, visible = payload
+            vis_clean = strip_control_and_bidi(str(visible)).strip()
+            if not vis_clean:
+                continue
+            if items and all(
+                sid in lookup.active_ids and sanitize_citation_page(pg) is not None
+                for sid, pg in items
+            ):
+                if _citation_field_visible_edited(items, vis_clean, lookup):
+                    rebuilt.append(vis_clean)
+                    continue
+                if (
+                    vis_clean.startswith("(")
+                    and vis_clean.endswith(")")
+                    and "cited" in vis_clean.casefold()
+                ):
+                    if len(items) == 1:
+                        secondary = parse_secondary_citation_clause(
+                            vis_clean[1:-1], include_locator=True
+                        )
+                        if secondary is not None:
+                            primary_author, primary_year, primary_locator, _ = secondary
+                            prim_tail = f", {primary_locator}" if primary_locator else ""
+                            rebuilt.append(
+                                f"[{primary_author}, {primary_year}{prim_tail}, cited in "
+                                f"{_format_marker_item(items[0][0], items[0][1])}]"
+                            )
+                            field_relinked += 1
+                            continue
+                    elif any(
+                        parse_secondary_citation_clause(seg.strip()) is not None
+                        for seg in vis_clean[1:-1].split(";")
+                    ):
+                        rebuilt.append(vis_clean)
+                        continue
+                if len(items) == 1 and not vis_clean.startswith("("):
+                    if not str(items[0][1]).strip():
+                        rebuilt.append(f"@{items[0][0]}")
+                    else:
+                        rebuilt.append(
+                            preserve_narrative_field_author(
+                                vis_clean, _format_marker_item(items[0][0], items[0][1])
+                            )
+                        )
+                else:
+                    formatted = [_format_marker_item(sid, pg) for sid, pg in items]
+                    rebuilt.append("[" + "; ".join(formatted) + "]")
+                field_relinked += len(items)
+            else:
+                rebuilt.append(strip_control_and_bidi(str(visible)))
+        text = "".join(rebuilt).strip()
+    else:
+        text = paragraph_text(para).strip()
+
+    if not text:
+        return None, 0
+    return (
+        _ExtractedParagraph(
+            text=text,
+            is_heading_style=is_heading_style,
+            is_page_break=False,
+            field_relinked=field_relinked,
+        ),
+        field_relinked,
+    )
+
+
 def _extract_paragraphs(
     document: Any,
     lookup: _CitationLookup,
 ) -> tuple[list[_ExtractedParagraph], int]:
     style_names = docx_style_names(document)
-    extracted: list[_ExtractedParagraph] = []
-    total_field_relinked = 0
-
-    for para in document.paragraphs:
-        if is_page_break_paragraph(para._p):
-            extracted.append(
-                _ExtractedParagraph(
-                    text="",
-                    is_heading_style=False,
-                    is_page_break=True,
-                    field_relinked=0,
-                )
-            )
-            continue
-
-        style_name = paragraph_style_name(para, style_names)
-        is_heading_style = style_name.casefold().startswith("heading")
-
-        rebuilt: list[str] = []
-        field_relinked = 0
-        segments = paragraph_segments(para)
-        if segments:
-            for kind, payload in segments:
-                if kind == "text":
-                    rebuilt.append(strip_control_and_bidi(str(payload)))
-                    continue
-                items, visible = payload
-                vis_clean = strip_control_and_bidi(str(visible)).strip()
-                if not vis_clean:
-                    continue
-                if items and all(
-                    sid in lookup.active_ids and sanitize_citation_page(pg) is not None
-                    for sid, pg in items
-                ):
-                    if _citation_field_visible_edited(items, vis_clean, lookup):
-                        rebuilt.append(vis_clean)
-                        continue
-                    if (
-                        vis_clean.startswith("(")
-                        and vis_clean.endswith(")")
-                        and "cited" in vis_clean.casefold()
-                    ):
-                        if len(items) == 1:
-                            secondary = parse_secondary_citation_clause(
-                                vis_clean[1:-1], include_locator=True
-                            )
-                            if secondary is not None:
-                                primary_author, primary_year, primary_locator, _ = secondary
-                                prim_tail = f", {primary_locator}" if primary_locator else ""
-                                rebuilt.append(
-                                    f"[{primary_author}, {primary_year}{prim_tail}, cited in "
-                                    f"{_format_marker_item(items[0][0], items[0][1])}]"
-                                )
-                                field_relinked += 1
-                                continue
-                        elif any(
-                            parse_secondary_citation_clause(seg.strip()) is not None
-                            for seg in vis_clean[1:-1].split(";")
-                        ):
-                            rebuilt.append(vis_clean)
-                            continue
-                    if (
-                        len(items) == 1
-                        and not vis_clean.startswith("(")
-                        and not str(items[0][1]).strip()
-                    ):
-                        rebuilt.append(f"@{items[0][0]}")
-                    else:
-                        formatted = [_format_marker_item(sid, pg) for sid, pg in items]
-                        rebuilt.append("[" + "; ".join(formatted) + "]")
-                    field_relinked += len(items)
-                else:
-                    rebuilt.append(strip_control_and_bidi(str(visible)))
-            text = "".join(rebuilt).strip()
-        else:
-            text = paragraph_text(para).strip()
-
-        if not text:
-            continue
-
-        total_field_relinked += field_relinked
-        extracted.append(
-            _ExtractedParagraph(
-                text=text,
-                is_heading_style=is_heading_style,
-                is_page_break=False,
-                field_relinked=field_relinked,
-            )
-        )
-
-    return extracted, total_field_relinked
+    return extract_body_and_table_entries(
+        document,
+        extract_para=lambda para, allow: _extract_single_paragraph(
+            para, lookup, style_names, allow_heading_and_break=allow
+        ),
+        make_row_item=lambda row_text, relinked: _ExtractedParagraph(
+            text=row_text,
+            is_heading_style=False,
+            is_page_break=False,
+            field_relinked=relinked,
+        ),
+    )
 
 
 def _is_explicit_cover_line(
@@ -1021,7 +1060,7 @@ def _looks_like_cover_block(
         ):
             continue
         return False
-    return True
+    return has_explicit
 
 
 def _strip_cover_and_references(
@@ -1587,7 +1626,7 @@ def _relink_parenthetical_citations(
                 else:
                     if pg and is_non_page_locator(pg):
                         page_sfx = f", {pg}"
-                    elif pg and _PAGE_RANGE_SEP_RE.search(pg) is None:
+                    elif pg and _PAGE_RANGE_SEP_RE.search(pg) is None and "," not in pg:
                         page_sfx = f", p. {pg}"
                     elif pg:
                         page_sfx = f", pp. {pg}"
@@ -1643,10 +1682,9 @@ def _match_preceding_author(
     if not stripped_right or not years:
         return None
 
-    token_starts = [m.start() for m in re.finditer(r"\S+", stripped_right)]
-    if not token_starts:
+    candidate_starts = author_candidate_starts(stripped_right)
+    if not candidate_starts:
         return None
-    candidate_starts = token_starts[-14:]
 
     for pos in candidate_starts:
         phrase = stripped_right[pos:].strip()
@@ -1813,7 +1851,8 @@ def _relink_paragraph_citations(
     text: str,
     lookup: _CitationLookup,
 ) -> tuple[str, int, list[str]]:
-    step0, relinked_narr_sec, unrec_sec = _relink_narrative_secondary_citations(text, lookup)
+    clean_text = strip_zero_width(text)
+    step0, relinked_narr_sec, unrec_sec = _relink_narrative_secondary_citations(clean_text, lookup)
     step0b, relinked_group_first = _relink_narrative_group_first_mentions(step0, lookup)
     step1, relinked_paren, unrecognized = _relink_parenthetical_citations(step0b, lookup)
     step2, relinked_narr = _relink_narrative_citations(step1, lookup)
@@ -1887,6 +1926,7 @@ def import_edited_word_manuscript(
     evidence: EvidenceCatalog,
     parent_manuscript: ManuscriptIR | None,
     referencing_style: str | None = None,
+    docx_bytes: bytes | None = None,
 ) -> WordImportResult:
     """Import a student-edited ``.docx`` file into a clean, re-linked ``ManuscriptIR``."""
     if not isinstance(sequence_id, str) or not sequence_id.strip():
@@ -1898,9 +1938,10 @@ def import_edited_word_manuscript(
     if target.suffix.lower() != ".docx":
         raise ValueError("Edited draft must be a Word (.docx) file.")
 
-    raw_bytes = read_docx_bytes_bounded(target)
+    raw_bytes = bytes(docx_bytes) if docx_bytes is not None else read_docx_bytes_bounded(target)
     docx_sha256 = hashlib.sha256(raw_bytes).hexdigest()
     document = open_docx_safe(raw_bytes)
+    style_names = docx_style_names(document)
 
     active_style = normalize_essay_style(
         referencing_style
@@ -1909,11 +1950,20 @@ def import_edited_word_manuscript(
     )
     lookup = _build_citation_lookup(evidence, referencing_style=active_style)
     extracted, field_relinked = _extract_paragraphs(document, lookup)
+    note_items, note_field_relinked = extract_note_entries(
+        raw_bytes,
+        extract_para=lambda para, allow: _extract_single_paragraph(
+            para, lookup, style_names, allow_heading_and_break=allow
+        ),
+    )
     body_paragraphs, cover_title, stripped_cover, stripped_refs = _strip_cover_and_references(
         extracted,
         contract=contract,
         parent_manuscript=parent_manuscript,
     )
+    if note_items:
+        body_paragraphs.extend(note_items)
+        field_relinked += note_field_relinked
 
     if not body_paragraphs:
         raise ValueError(

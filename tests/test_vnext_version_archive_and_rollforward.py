@@ -1327,6 +1327,40 @@ def test_import_edited_word_in_place_preserves_word_citation_fields_and_relinks_
     assert citation_blockers == []
 
 
+def test_roll_forward_reads_edited_docx_once_preventing_toctou_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import patch
+
+    from essay_writer.engine import roll_forward as rf_mod
+
+    seq_id, _folder, compiled_docx = _seed_compiled_v1(tmp_path, monkeypatch, module="URB9305")
+    original_bytes = compiled_docx.read_bytes()
+    alt_doc = Document()
+    alt_doc.add_heading("Introduction", level=1)
+    alt_doc.add_paragraph("Swapped concurrent file content.")
+    alt_path = tmp_path / "swapped-alt.docx"
+    alt_doc.save(str(alt_path))
+    alt_bytes = alt_path.read_bytes()
+
+    edited_docx = tmp_path / "toctou-edited.docx"
+    edited_docx.write_bytes(original_bytes)
+
+    real_import = rf_mod.import_edited_word_manuscript
+
+    def _swap_and_import(path: Path, **kwargs: Any) -> Any:
+        Path(path).write_bytes(alt_bytes)
+        return real_import(path, **kwargs)
+
+    with patch.object(rf_mod, "import_edited_word_manuscript", side_effect=_swap_and_import):
+        rolled = roll_forward_sequence(seq_id, target_stage=4, edited_docx_path=edited_docx)
+
+    stored_copy = sequence_dir("URB9305", 2) / "imported-edits.docx"
+    stored_sha = hashlib.sha256(stored_copy.read_bytes()).hexdigest()
+    assert stored_sha == rolled["imported_docx_sha256"]
+    assert stored_sha == hashlib.sha256(original_bytes).hexdigest()
+
+
 def test_engine_package_has_zero_direct_docx_imports() -> None:
     """Every module under src/essay_writer/engine/ routes Word operations through word/ helpers."""
     engine_dir = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "engine"

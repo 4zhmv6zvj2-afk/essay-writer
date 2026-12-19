@@ -38,10 +38,9 @@ MAX_AUTHOR_CHARS: Final[int] = 120
 DEFAULT_TRACK_AUTHOR: Final[str] = "Essay Writer"
 
 _XML_SPACE: Final[str] = "{http://www.w3.org/XML/1998/namespace}space"
-_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
-    r"[A-Za-z0-9]+(?:[-'\u2019][A-Za-z0-9]+)*|[^\w\s]|\s+"
-)
-_WORD_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]")
+_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\w+(?:[-'\u2019]\w+)*|[^\w\s]|\s+")
+_WORD_CHAR_RE: Final[re.Pattern[str]] = re.compile(r"\w")
+_DEL_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(\n|\t)")
 _OS_ROOT_SYMLINKS: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 
 
@@ -289,10 +288,18 @@ class _RevisionEmitter:
                 para._p.append(del_el)
                 run = para.add_run()
                 font(run, size, bold=bold)
-                del_text = OxmlElement("w:delText")
-                del_text.set(_XML_SPACE, "preserve")
-                del_text.text = text
-                run._r.append(del_text)
+                for piece in _DEL_BREAK_RE.split(text):
+                    if not piece:
+                        continue
+                    if piece == "\n":
+                        run._r.append(OxmlElement("w:br"))
+                    elif piece == "\t":
+                        run._r.append(OxmlElement("w:tab"))
+                    else:
+                        del_text = OxmlElement("w:delText")
+                        del_text.set(_XML_SPACE, "preserve")
+                        del_text.text = piece
+                        run._r.append(del_text)
                 del_el.append(run._r)
 
 

@@ -389,6 +389,7 @@ def roll_forward_sequence(
                 contract=contract,
                 evidence=evidence,
                 parent_manuscript=parent_ms,
+                docx_bytes=edited_bytes,
             )
             replace_bytes(staging / "imported-edits.docx", edited_bytes)
 
