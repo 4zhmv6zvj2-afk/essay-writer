@@ -194,8 +194,9 @@ def _check_compression_ratio(
         raise ValueError("Word document contains a suspiciously compressed ZIP member.")
 
 
-def read_docx_bytes_bounded(path: Path) -> bytes:
+def read_docx_bytes_bounded(path: Path, *, max_bytes: int | None = None) -> bytes:
     """Read a Word document file once without following symlinks into bounded bytes."""
+    file_limit = MAX_DOCX_FILE_BYTES if max_bytes is None else max_bytes
     source = Path(path)
     try:
         refuse_absolute_symlink_chain(source)
@@ -216,12 +217,12 @@ def read_docx_bytes_bounded(path: Path) -> bytes:
         raise
     chunks: list[bytes] = []
     total = 0
-    limit = MAX_DOCX_FILE_BYTES + 1
+    limit = file_limit + 1
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise ValueError("Word document must be a regular file.")
-        if st.st_size > MAX_DOCX_FILE_BYTES:
+        if st.st_size > file_limit:
             raise ValueError("Word document exceeds size limit.")
         while total < limit:
             chunk = os.read(fd, min(65536, limit - total))
@@ -231,19 +232,24 @@ def read_docx_bytes_bounded(path: Path) -> bytes:
             chunks.append(chunk)
     finally:
         os.close(fd)
-    if total > MAX_DOCX_FILE_BYTES:
+    if total > file_limit:
         raise ValueError("Word document exceeds size limit.")
     return b"".join(chunks)
 
 
-def validate_docx_archive(source: Path | bytes | bytearray) -> None:
+def validate_docx_archive(
+    source: Path | bytes | bytearray,
+    *,
+    max_bytes: int | None = None,
+) -> None:
     """Enforce compressed size, member count, path/symlink, relationship, and uncompressed bounds."""
+    file_limit = MAX_DOCX_FILE_BYTES if max_bytes is None else max_bytes
     if isinstance(source, (bytes, bytearray)):
-        if len(source) > MAX_DOCX_FILE_BYTES:
+        if len(source) > file_limit:
             raise ValueError("Word document exceeds size limit.")
         raw_bytes = bytes(source)
     else:
-        raw_bytes = read_docx_bytes_bounded(Path(source))
+        raw_bytes = read_docx_bytes_bounded(Path(source), max_bytes=file_limit)
     archive_len = len(raw_bytes)
     with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
         infos = archive.infolist()

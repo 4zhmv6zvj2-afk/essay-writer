@@ -46,10 +46,14 @@ from essay_writer.word.docx_ooxml import (
     iter_note_part_roots,
     iter_table_row_paragraphs,
     parse_xml_safe,
-    read_docx_bytes_bounded,
     read_zip_member_bounded,
     strip_control_and_bidi,
-    validate_docx_archive,
+)
+from essay_writer.word.docx_ooxml import (
+    read_docx_bytes_bounded as _read_docx_bytes_bounded,
+)
+from essay_writer.word.docx_ooxml import (
+    validate_docx_archive as _validate_docx_archive,
 )
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 
@@ -102,11 +106,21 @@ _REEXPORTED_OOXML = (
     extract_docx_note_paragraphs_from_bytes,
     iter_body_blocks,
     iter_table_row_paragraphs,
-    validate_docx_archive,
 )
 _has_unsafe_xml_decl = has_unsafe_xml_decl
 _is_unsafe_zip_member_name = is_unsafe_zip_member_name
 _find_zip_member = find_zip_member
+
+
+def read_docx_bytes_bounded(path: Path) -> bytes:
+    """Read a Word document file once without following symlinks into bounded bytes."""
+    return _read_docx_bytes_bounded(path, max_bytes=MAX_DOCX_FILE_BYTES)
+
+
+def validate_docx_archive(source: Path | bytes | bytearray) -> None:
+    """Enforce compressed size, member count, path/symlink, relationship, and uncompressed bounds."""
+    _validate_docx_archive(source, max_bytes=MAX_DOCX_FILE_BYTES)
+
 
 DOCX_OPEN_ERRORS = (
     OSError,
