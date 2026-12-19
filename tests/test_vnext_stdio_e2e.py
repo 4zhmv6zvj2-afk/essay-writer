@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import anyio
+import pytest
 from docx import Document
 from helpers import make_standard_pdf
-from mcp import ClientSession
+from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.shared.exceptions import MCPError
 
 from essay_writer.mcp.server_vnext import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
 
@@ -234,10 +236,20 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                 assert tuple(t.name for t in w_tools.tools) == WRITER_TOOL_NAMES
 
                 # Physical seat isolation over live stdio: writer seat refuses essay_review.
-                refused_review = await writer.call_tool(
-                    "essay_review", {"action": "inspect", "essay_id": essay_id}
+                with pytest.raises(MCPError) as review_exc:
+                    await writer.call_tool(
+                        "essay_review", {"action": "inspect", "essay_id": essay_id}
+                    )
+                assert review_exc.value.code == types.INVALID_PARAMS
+                assert "reviewer connection" in review_exc.value.message.lower()
+
+                with pytest.raises(MCPError) as unknown_w_exc:
+                    await writer.call_tool("nonexistent_secret_tool", {"action": "list"})
+                assert unknown_w_exc.value.code == types.INVALID_PARAMS
+                assert "nonexistent_secret_tool" not in unknown_w_exc.value.message
+                assert (
+                    "not available on the writer connection" in unknown_w_exc.value.message.lower()
                 )
-                assert refused_review.is_error is True
 
                 created = await _call_ok(
                     writer,
@@ -442,10 +454,21 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                         assert tuple(t.name for t in r_tools.tools) == REVIEWER_TOOL_NAMES
 
                         # Physical seat isolation over live stdio: reviewer seat refuses writer tools.
-                        refused_draft = await reviewer.call_tool(
-                            "essay_draft", {"action": "gates", "essay_id": essay_id}
+                        with pytest.raises(MCPError) as draft_exc:
+                            await reviewer.call_tool(
+                                "essay_draft", {"action": "gates", "essay_id": essay_id}
+                            )
+                        assert draft_exc.value.code == types.INVALID_PARAMS
+                        assert "reviewer connection" in draft_exc.value.message.lower()
+
+                        with pytest.raises(MCPError) as unknown_r_exc:
+                            await reviewer.call_tool("another_unknown_tool", {"action": "list"})
+                        assert unknown_r_exc.value.code == types.INVALID_PARAMS
+                        assert "another_unknown_tool" not in unknown_r_exc.value.message
+                        assert (
+                            "not available on the reviewer connection"
+                            in unknown_r_exc.value.message.lower()
                         )
-                        assert refused_draft.is_error is True
 
                         inspected = await _call_ok(
                             reviewer,

@@ -571,7 +571,7 @@ def test_roll_forward_stages_1_2_3_via_upload_file_and_clean_clone(
     "caps",
     [
         {"elicitation": {"form": {}}},
-        {"_meta": {"capabilities": {"elicitation": {"form": {}}}}},
+        {"_meta": {types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}}}},
     ],
     ids=["mcp-2025-11-25", "mcp-2026-07-28"],
 )
@@ -609,8 +609,12 @@ def test_roll_forward_elicitation_popup_accept_cancel_other_valid_stage5_refusal
         assert res_cancel.structured_content["data"]["cancelled"] is True
         assert len(sess_cancel.calls) == 1
         props = sess_cancel.calls[0]["requested_schema"]["properties"]
-        assert "Stage 4 — Verify and revise (Recommended)" in props["decision"]["enumNames"]
-        assert "Cancel — keep Version 1 as it is" in props["decision"]["enumNames"]
+        assert props["decision"]["oneOf"] == [
+            {"const": "confirm", "title": "Stage 4 — Verify and revise (Recommended)"},
+            {"const": "discard", "title": "Cancel — keep Version 1 as it is"},
+        ]
+        assert "enum" not in props["decision"]
+        assert "enumNames" not in props["decision"]
         assert "other_stage" in props
         assert not sequence_dir(module, 2).exists()
         assert _snapshot_tree_hashes(v1_folder) == v1_hashes
@@ -1004,7 +1008,9 @@ def test_manually_archived_module_reopen_confirm_cancel_popup_and_chat_fallback(
                 "start_stage": "4",
                 "reopen_archived_module": True,
             },
-            client_capabilities={"_meta": {"capabilities": {"elicitation": {"form": {}}}}},
+            client_capabilities={
+                "_meta": {types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}}}
+            },
             session=sess_upload,
         )
         assert res_upload.is_error is False
@@ -1614,10 +1620,12 @@ def test_build_elicitation_request_roll_forward_and_reopen_copy_and_skill_budget
     assert "Version 1" in rf_req["params"]["message"]
     assert "safely archived" in rf_req["params"]["message"]
     rf_props = rf_req["params"]["requestedSchema"]["properties"]
-    assert rf_props["decision"]["enumNames"] == [
-        "Stage 4 — Verify and revise (Recommended)",
-        "Cancel — keep Version 1 as it is",
+    assert rf_props["decision"]["oneOf"] == [
+        {"const": "confirm", "title": "Stage 4 — Verify and revise (Recommended)"},
+        {"const": "discard", "title": "Cancel — keep Version 1 as it is"},
     ]
+    assert "enum" not in rf_props["decision"]
+    assert "enumNames" not in rf_props["decision"]
     assert "other_stage" in rf_props
 
     reopen_pending = PendingAction(
@@ -1639,9 +1647,12 @@ def test_build_elicitation_request_roll_forward_and_reopen_copy_and_skill_budget
     reopen_req = build_elicitation_request(reopen_pending)
     assert reopen_req["params"]["message"].startswith("Reopen Archived Module — URB9506")
     reopen_props = reopen_req["params"]["requestedSchema"]["properties"]
-    assert (
-        "Reopen URB9506 and start Version 2 (Recommended)" in reopen_props["decision"]["enumNames"]
-    )
+    assert reopen_props["decision"]["oneOf"][0] == {
+        "const": "confirm",
+        "title": "Reopen URB9506 and start Version 2 (Recommended)",
+    }
+    assert "enum" not in reopen_props["decision"]
+    assert "enumNames" not in reopen_props["decision"]
 
     # Antigravity skill has exact chat lead-in, exact 2 ask_question choices, and instructions < 6,000 bytes.
     skill_rules = prompt_text("vnext/antigravity_skill.md", "rules")

@@ -334,8 +334,12 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
         props = params["requestedSchema"]["properties"]
         assert props["decision"]["title"] == title
         assert props["decision"]["description"] == desc
-        assert props["decision"]["enum"] == ["confirm", "discard"]
-        assert props["decision"]["enumNames"] == enum_names
+        assert "enum" not in props["decision"]
+        assert "enumNames" not in props["decision"]
+        assert props["decision"]["oneOf"] == [
+            {"const": "confirm", "title": enum_names[0]},
+            {"const": "discard", "title": enum_names[1]},
+        ]
         assert props["note"]["description"] == note_desc
 
         # Also verify empty diff_preview still starts with header.
@@ -366,8 +370,12 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
         assert req_other["params"]["message"] == f"Other {other_action}\n\nDiff excerpt"
         props = req_other["params"]["requestedSchema"]["properties"]
         assert props["decision"]["title"] == "Decision"
-        assert props["decision"]["enum"] == ["confirm", "discard"]
-        assert props["decision"]["enumNames"] == ["Confirm and save", "Discard preview"]
+        assert "enum" not in props["decision"]
+        assert "enumNames" not in props["decision"]
+        assert props["decision"]["oneOf"] == [
+            {"const": "confirm", "title": "Confirm and save"},
+            {"const": "discard", "title": "Discard preview"},
+        ]
         assert props["note"]["description"] == "Optional note or brief edit instruction."
 
 
@@ -380,7 +388,7 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
     "caps",
     [
         {"elicitation": {"form": {}}},
-        {"_meta": {"capabilities": {"elicitation": {"form": {}}}}},
+        {"_meta": {types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}}}},
     ],
     ids=["mcp-2025-11-25", "mcp-2026-07-28"],
 )
@@ -408,9 +416,9 @@ def test_auto_popup_checkpoints_confirm_flow_without_stage_preview(
         sc_plan = _assert_output_schema("essay_research", res_plan)
         assert len(sess_plan.calls) == 1
         assert sess_plan.calls[0]["message"].startswith("Checkpoint 1 — Approve Essay Plan")
-        assert sess_plan.calls[0]["requested_schema"]["properties"]["decision"]["enumNames"] == [
-            "Approve plan and start drafting",
-            "Not yet — request changes",
+        assert sess_plan.calls[0]["requested_schema"]["properties"]["decision"]["oneOf"] == [
+            {"const": "confirm", "title": "Approve plan and start drafting"},
+            {"const": "discard", "title": "Not yet — request changes"},
         ]
         assert sc_plan["phase"] == "MICRO_SHEET_AND_DRAFTING"
         assert sc_plan["data"]["staged"] is False
@@ -439,9 +447,9 @@ def test_auto_popup_checkpoints_confirm_flow_without_stage_preview(
         sc_skip = _assert_output_schema("essay_draft", res_skip)
         assert len(sess_skip.calls) == 1
         assert sess_skip.calls[0]["message"].startswith("Checkpoint 3 — Micro Writing Sheet")
-        assert sess_skip.calls[0]["requested_schema"]["properties"]["decision"]["enumNames"] == [
-            "Skip writing sheet and start drafting",
-            "Cancel — fill writing sheet first",
+        assert sess_skip.calls[0]["requested_schema"]["properties"]["decision"]["oneOf"] == [
+            {"const": "confirm", "title": "Skip writing sheet and start drafting"},
+            {"const": "discard", "title": "Cancel — fill writing sheet first"},
         ]
         assert sc_skip["data"]["staged"] is False
         assert sc_skip["data"]["elicitation_resolved"] is True
@@ -477,9 +485,9 @@ def test_auto_popup_checkpoints_confirm_flow_without_stage_preview(
         sc_draft = _assert_output_schema("essay_compile", res_draft)
         assert len(sess_draft.calls) == 1
         assert sess_draft.calls[0]["message"].startswith("Checkpoint 4 — Final Draft Approval")
-        assert sess_draft.calls[0]["requested_schema"]["properties"]["decision"]["enumNames"] == [
-            "Approve final draft for Word export",
-            "Not yet — request revisions",
+        assert sess_draft.calls[0]["requested_schema"]["properties"]["decision"]["oneOf"] == [
+            {"const": "confirm", "title": "Approve final draft for Word export"},
+            {"const": "discard", "title": "Not yet — request revisions"},
         ]
         assert sc_draft["phase"] == "COMPILE"
         assert sc_draft["data"]["staged"] is False
@@ -969,5 +977,547 @@ def test_non_elicitation_host_executes_checkpoints_directly(
         assert sc_draft["data"]["ready"] is True
         assert store.is_draft_approved_for_compile() is True
         assert store.list_pending_tx() == []
+
+    anyio.run(_run)
+
+
+@pytest.mark.contract
+def test_elicitation_schemas_match_v2025_and_v2026_titled_enum_and_forbid_enum_names() -> None:
+    import ast
+
+    import mcp_types._v2025_11_25 as v25
+    import mcp_types._v2026_07_28 as v26
+    from pydantic import ValidationError
+
+    all_actions = (
+        "roll_forward",
+        "reopen_module_roll_forward",
+        "approve_plan",
+        "writing_sheet_skip",
+        "approve_draft",
+        "commit_section",
+        "delete_project",
+        "restore_backup",
+    )
+    for action in all_actions:
+        pending = PendingAction(
+            tx_id="tx-0123456789abcdef",
+            action=action,
+            summary=f"Confirm {action}",
+            diff_preview="Preview line",
+            base_ir_sha256="a" * 64,
+            payload={
+                "kind": action,
+                "module": "URB7080",
+                "parent_num": 1,
+                "child_num": 2,
+                "from_docx": True,
+                "parent_archived": True,
+            },
+            created_at="2026-07-01T00:00:00+00:00",
+        )
+        req = build_elicitation_request(pending)
+        params = req["params"]
+        types.ElicitRequestFormParams.model_validate(params)
+        v25.ElicitRequestFormParams.model_validate(params)
+        v26.ElicitRequestFormParams.model_validate(params)
+
+        decision = params["requestedSchema"]["properties"]["decision"]
+        assert "enum" not in decision, action
+        assert "enumNames" not in decision, action
+        v25.TitledSingleSelectEnumSchema.model_validate(decision)
+        v26.TitledSingleSelectEnumSchema.model_validate(decision)
+        with pytest.raises(ValidationError):
+            v25.LegacyTitledEnumSchema.model_validate(decision)
+        with pytest.raises(ValidationError):
+            v26.LegacyTitledEnumSchema.model_validate(decision)
+
+    # Scan src/essay_writer/mcp/*.py AST string literals for deprecated "enumNames".
+    mcp_dir = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "mcp"
+    for py_file in sorted(mcp_dir.glob("*.py")):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                assert "enumNames" not in node.value, f"{py_file.name}: found enumNames literal"
+
+
+def test_mrtr_2026_07_28_live_server_round_trips_and_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mcp_types._v2026_07_28 as v26
+    from mcp.shared.memory import create_client_server_memory_streams
+    from mcp.shared.message import SessionMessage
+    from mcp.types import JSONRPCRequest, JSONRPCResponse
+
+    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.server_vnext import build_vnext_writer_server
+
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7090", number=1)
+
+    meta_elicit = {
+        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+        types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}},
+    }
+    meta_no_elicit = {
+        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+        types.CLIENT_CAPABILITIES_META_KEY: {},
+    }
+
+    async def _rpc_call(
+        req_params: dict[str, Any],
+    ) -> dict[str, Any]:
+        srv = build_vnext_writer_server()
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            c_read, c_write = client_streams
+            s_read, s_write = server_streams
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    srv.run,
+                    s_read,
+                    s_write,
+                    srv.create_initialization_options(),
+                )
+                await c_write.send(
+                    SessionMessage(
+                        JSONRPCRequest(
+                            jsonrpc="2.0",
+                            id=1,
+                            method="tools/call",
+                            params=req_params,
+                        )
+                    )
+                )
+                reply = await c_read.receive()
+                assert isinstance(reply, SessionMessage)
+                root_msg = reply.message
+                assert isinstance(root_msg, JSONRPCResponse), f"Unexpected error: {root_msg}"
+                tg.cancel_scope.cancel()
+                return dict(root_msg.result)
+
+    async def _run() -> None:
+        # 1. Round-trip 1 -> InputRequiredResult with valid 2026-07-28 oneOf schema.
+        rt1_plan = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_research",
+                "arguments": {"action": "approve_plan", "essay_id": seq_id},
+            }
+        )
+        assert rt1_plan["resultType"] == "input_required"
+        tx_plan = rt1_plan["requestState"]
+        assert isinstance(tx_plan, str) and tx_plan.startswith("tx-")
+        elicit_req = rt1_plan["inputRequests"][MRTR_CONFIRM_INPUT_KEY]
+        v26.ElicitRequestFormParams.model_validate(elicit_req["params"])
+        decision_schema = elicit_req["params"]["requestedSchema"]["properties"]["decision"]
+        v26.TitledSingleSelectEnumSchema.model_validate(decision_schema)
+        assert "enum" not in decision_schema and "enumNames" not in decision_schema
+
+        # 2. Cross-action tx_id mismatch refusal: replay approve_plan tx_id under writing_sheet_skip.
+        mismatch = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_draft",
+                "arguments": {"action": "writing_sheet_skip", "essay_id": seq_id},
+                "requestState": tx_plan,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "confirm"}}
+                },
+            }
+        )
+        assert mismatch["isError"] is True
+        assert mismatch["structuredContent"]["error_code"] == "tx-missing"
+        # Original staged tx_plan must still be intact!
+        assert store.load_pending_tx(tx_plan) is not None
+
+        # 3. Round-trip 2: accept + discard leaves plan unapproved and clears pending tx.
+        rt2_discard = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_research",
+                "arguments": {"action": "approve_plan", "essay_id": seq_id},
+                "requestState": tx_plan,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "discard"}}
+                },
+            }
+        )
+        assert rt2_discard["resultType"] == "complete"
+        assert rt2_discard["isError"] is False
+        assert rt2_discard["structuredContent"]["data"]["decision"] == "discard"
+        assert store.is_plan_approved() is False
+
+        # 4. Decline and cancel also discard cleanly.
+        for action_choice in ("decline", "cancel"):
+            r1 = await _rpc_call(
+                {
+                    "_meta": meta_elicit,
+                    "name": "essay_research",
+                    "arguments": {"action": "approve_plan", "essay_id": seq_id},
+                }
+            )
+            assert r1["resultType"] == "input_required"
+            r2 = await _rpc_call(
+                {
+                    "_meta": meta_elicit,
+                    "name": "essay_research",
+                    "arguments": {"action": "approve_plan", "essay_id": seq_id},
+                    "requestState": r1["requestState"],
+                    "inputResponses": {MRTR_CONFIRM_INPUT_KEY: {"action": action_choice}},
+                }
+            )
+            assert r2["resultType"] == "complete"
+            assert r2["isError"] is False
+            assert r2["structuredContent"]["data"]["decision"] == "discard"
+            assert store.is_plan_approved() is False
+
+        # 5. Accept + confirm approves plan.
+        rt1_ok = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_research",
+                "arguments": {"action": "approve_plan", "essay_id": seq_id},
+            }
+        )
+        rt2_ok = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_research",
+                "arguments": {"action": "approve_plan", "essay_id": seq_id},
+                "requestState": rt1_ok["requestState"],
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {
+                        "action": "accept",
+                        "content": {"decision": "confirm", "note": "Looks good"},
+                    }
+                },
+            }
+        )
+        assert rt2_ok["resultType"] == "complete"
+        assert rt2_ok["isError"] is False
+        assert rt2_ok["structuredContent"]["data"]["plan_approved"] is True
+        assert rt2_ok["structuredContent"]["data"]["student_note"] == "Looks good"
+        assert store.is_plan_approved() is True
+
+        # 6. Writing sheet skip MRTR round-trip with note.
+        rt1_skip = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_draft",
+                "arguments": {"action": "writing_sheet_skip", "essay_id": seq_id},
+            }
+        )
+        assert rt1_skip["resultType"] == "input_required"
+        rt2_skip = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_draft",
+                "arguments": {"action": "writing_sheet_skip", "essay_id": seq_id},
+                "requestState": rt1_skip["requestState"],
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {
+                        "action": "accept",
+                        "content": {"decision": "confirm", "note": "Direct tone"},
+                    }
+                },
+            }
+        )
+        assert rt2_skip["resultType"] == "complete"
+        assert rt2_skip["structuredContent"]["data"]["writing_sheet_status"] == "skipped"
+        assert rt2_skip["structuredContent"]["data"]["student_note"] == "Direct tone"
+
+        # 7. Stale base_ir_sha256: stage commit_section, advance draft, then resume -> tx-stale.
+        rt1_sec = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_draft",
+                "arguments": {
+                    "action": "commit_section",
+                    "essay_id": seq_id,
+                    "section_id": "sec-1",
+                    "heading": "Introduction",
+                    "body_markdown": "Road pricing cuts peak traffic by 18 percent [@S1, p. 12].",
+                    "stage_preview": True,
+                },
+            }
+        )
+        assert rt1_sec["resultType"] == "input_required"
+        stale_tx = rt1_sec["requestState"]
+        # Advance draft so base_ir_sha256 changes.
+        direct_commit = dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "commit_section",
+                "essay_id": seq_id,
+                "section_id": "sec-1",
+                "heading": "Introduction",
+                "body_markdown": (
+                    "Updated draft: congestion charges cut peak traffic [@S1, p. 12]."
+                ),
+            },
+        )
+        assert direct_commit.is_error is False
+        latest_before_stale = store.load_latest_manuscript()
+        assert latest_before_stale is not None
+        rt2_stale = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_draft",
+                "arguments": {
+                    "action": "commit_section",
+                    "essay_id": seq_id,
+                    "section_id": "sec-1",
+                    "heading": "Introduction",
+                    "body_markdown": "Road pricing cuts peak traffic by 18 percent [@S1, p. 12].",
+                    "stage_preview": True,
+                },
+                "requestState": stale_tx,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "confirm"}}
+                },
+            }
+        )
+        assert rt2_stale["resultType"] == "complete"
+        assert rt2_stale["isError"] is True
+        assert rt2_stale["structuredContent"]["error_code"] == "tx-stale"
+        latest_after_stale = store.load_latest_manuscript()
+        assert latest_after_stale is not None
+        assert latest_after_stale.ir_sha256 == latest_before_stale.ir_sha256
+
+        # Also prove _on_call_tool on 2026-07-28 NEVER calls session.elicit_form.
+        sentinel_sess = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+        )
+        srv_direct = build_vnext_writer_server()
+        w_call = srv_direct.get_request_handler("tools/call")
+        assert w_call is not None
+
+        class _Ctx26:
+            session = sentinel_sess
+            protocol_version = "2026-07-28"
+            request_id = "req-mrtr-1"
+            meta = {
+                types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}},
+            }
+
+        mrtr_direct = await w_call.handler(
+            _Ctx26(),  # type: ignore[arg-type]
+            types.CallToolRequestParams(
+                name="essay_draft",
+                arguments={
+                    "action": "commit_section",
+                    "essay_id": seq_id,
+                    "section_id": "sec-2",
+                    "heading": "Equity Analysis",
+                    "body_markdown": (
+                        "Outer commuters faced higher weekly fares without rail [@S2, p. 5]."
+                    ),
+                    "stage_preview": True,
+                },
+            ),
+        )
+        assert isinstance(mrtr_direct, types.InputRequiredResult)
+        assert sentinel_sess.calls == []
+
+        # Also prove 2026-07-28 without elicitation never calls session.elicit_form or returns InputRequiredResult.
+        class _Ctx26NoElicit:
+            session = sentinel_sess
+            protocol_version = "2026-07-28"
+            request_id = "req-mrtr-2"
+            meta = {
+                types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+                types.CLIENT_CAPABILITIES_META_KEY: {},
+            }
+
+        fb_direct = await w_call.handler(
+            _Ctx26NoElicit(),  # type: ignore[arg-type]
+            types.CallToolRequestParams(
+                name="essay_draft",
+                arguments={
+                    "action": "commit_section",
+                    "essay_id": seq_id,
+                    "section_id": "sec-2",
+                    "heading": "Equity Analysis",
+                    "body_markdown": (
+                        "Outer commuters faced higher weekly fares without rail [@S2, p. 5]."
+                    ),
+                    "stage_preview": True,
+                },
+            ),
+        )
+        assert isinstance(fb_direct, types.CallToolResult)
+        assert sentinel_sess.calls == []
+
+        # 8. 2026-07-28 chat_fallback when host omits elicitation capability.
+        fb = await _rpc_call(
+            {
+                "_meta": meta_no_elicit,
+                "name": "essay_draft",
+                "arguments": {
+                    "action": "commit_section",
+                    "essay_id": seq_id,
+                    "section_id": "sec-2",
+                    "heading": "Equity Analysis",
+                    "body_markdown": (
+                        "Outer commuters faced higher weekly fares without rail [@S2, p. 5]."
+                    ),
+                    "stage_preview": True,
+                },
+            }
+        )
+        assert fb["resultType"] == "complete"
+        assert fb["isError"] is False
+        assert fb["structuredContent"]["data"]["staged"] is True
+        assert fb["structuredContent"]["data"]["confirmation"]["mode"] == "chat_fallback"
+        fb_tx = fb["structuredContent"]["data"]["tx_id"]
+        confirmed_fb = await _rpc_call(
+            {
+                "_meta": meta_no_elicit,
+                "name": "essay_draft",
+                "arguments": {
+                    "action": "confirm_action",
+                    "essay_id": seq_id,
+                    "tx_id": fb_tx,
+                },
+            }
+        )
+        assert confirmed_fb["resultType"] == "complete"
+        assert confirmed_fb["isError"] is False
+        assert confirmed_fb["structuredContent"]["data"]["resolution"]["status"] == "confirmed"
+
+    anyio.run(_run)
+
+
+def test_mrtr_2026_07_28_roll_forward_with_other_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp.shared.memory import create_client_server_memory_streams
+    from mcp.shared.message import SessionMessage
+    from mcp.types import JSONRPCRequest, JSONRPCResponse
+
+    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.server_vnext import build_vnext_writer_server
+
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, _store, _contract, _graph = _seed_project(root, module="URB7091", number=1)
+
+    meta_elicit = {
+        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+        types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}},
+    }
+
+    async def _rpc_call(req_params: dict[str, Any]) -> dict[str, Any]:
+        srv = build_vnext_writer_server()
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            c_read, c_write = client_streams
+            s_read, s_write = server_streams
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    srv.run,
+                    s_read,
+                    s_write,
+                    srv.create_initialization_options(),
+                )
+                await c_write.send(
+                    SessionMessage(
+                        JSONRPCRequest(
+                            jsonrpc="2.0",
+                            id=1,
+                            method="tools/call",
+                            params=req_params,
+                        )
+                    )
+                )
+                reply = await c_read.receive()
+                assert isinstance(reply, SessionMessage)
+                root_msg = reply.message
+                assert isinstance(root_msg, JSONRPCResponse), f"Unexpected error: {root_msg}"
+                tg.cancel_scope.cancel()
+                return dict(root_msg.result)
+
+    async def _run() -> None:
+        # Advance to compiled V1 first so roll-forward creates V2 cleanly.
+        assert (
+            dispatch_writer_tool(
+                "essay_research", {"action": "approve_plan", "essay_id": seq_id}
+            ).is_error
+            is False
+        )
+        assert (
+            dispatch_writer_tool(
+                "essay_draft", {"action": "writing_sheet_skip", "essay_id": seq_id}
+            ).is_error
+            is False
+        )
+        _draft_and_pass_review(seq_id)
+        assert (
+            dispatch_writer_tool(
+                "essay_compile", {"action": "approve_draft", "essay_id": seq_id}
+            ).is_error
+            is False
+        )
+        comp = dispatch_writer_tool("essay_compile", {"action": "compile", "essay_id": seq_id})
+        assert comp.is_error is False
+
+        rt1 = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {
+                    "action": "clone",
+                    "module": "URB7091",
+                    "parent": seq_id,
+                    "stage_preview": True,
+                },
+            }
+        )
+        assert rt1["resultType"] == "input_required"
+        rf_tx = rt1["requestState"]
+        assert MRTR_CONFIRM_INPUT_KEY in rt1["inputRequests"]
+
+        # Mismatched parent/module is refused without consuming rf_tx.
+        bad_parent = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {
+                    "action": "clone",
+                    "module": "OTHER99",
+                    "parent": "OTHER99-1",
+                },
+                "requestState": rf_tx,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "confirm"}}
+                },
+            }
+        )
+        assert bad_parent["isError"] is True
+        assert bad_parent["structuredContent"]["error_code"] == "tx-missing"
+
+        # Valid confirm with other_stage="3" rolls forward to V2 starting at drafting.
+        rt2 = await _rpc_call(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {
+                    "action": "clone",
+                    "module": "URB7091",
+                    "parent": seq_id,
+                },
+                "requestState": rf_tx,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {
+                        "action": "accept",
+                        "content": {"decision": "confirm", "other_stage": "3"},
+                    }
+                },
+            }
+        )
+        assert rt2["resultType"] == "complete"
+        assert rt2["isError"] is False
+        assert rt2["structuredContent"]["essay_id"] == "URB7091-2"
+        assert rt2["structuredContent"]["data"]["other_stage"] == "3"
+        assert rt2["structuredContent"]["data"]["roll_forward"]["target_stage"] == 3
 
     anyio.run(_run)

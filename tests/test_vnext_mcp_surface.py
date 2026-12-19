@@ -288,7 +288,7 @@ def test_vnext_exact_tool_counts_isolation_and_valid_output_schemas() -> None:
 
 
 @pytest.mark.contract
-def test_vnext_instructions_under_6kb_and_zero_deprecated_mcp_primitives() -> None:
+def test_vnext_instructions_under_6kb_and_zero_forbidden_mcp_primitives() -> None:
     instructions = vnext_instructions()
     encoded = instructions.encode("utf-8")
     assert 500 < len(encoded) < 6000, f"vNext instructions size {len(encoded)} bytes must be < 6000"
@@ -302,12 +302,19 @@ def test_vnext_instructions_under_6kb_and_zero_deprecated_mcp_primitives() -> No
     assert "subagent" in instructions.lower()
     assert "2 points" in instructions and "3 points" in instructions and "4 points" in instructions
 
-    # Zero deprecated MCP 2026-07-28 primitives anywhere in src/essay_writer/mcp/.
+    # Zero unneeded server-initiated or legacy MCP method strings anywhere in src/essay_writer/mcp/.
+    forbidden_methods = (
+        "sampling/createMessage",
+        "roots/list",
+        "logging/setLevel",
+        "resources/subscribe",
+        "notifications/initialized",
+    )
     mcp_dir = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "mcp"
     for py_file in sorted(mcp_dir.rglob("*.py")):
         src = py_file.read_text(encoding="utf-8")
-        assert "sampling/createMessage" not in src, py_file.name
-        assert "roots/list" not in src, py_file.name
+        for method in forbidden_methods:
+            assert method not in src, f"{py_file.name}: {method}"
 
 
 # ---------------------------------------------------------------------------
@@ -1674,8 +1681,12 @@ def test_health_privacy_filters_capabilities_and_protocol_version(
     for caps, expected_form in (
         ({"elicitation": {}}, True),
         ({"elicitation": {"form": {}}}, True),
+        ({"elicitation": True}, False),
+        ({"elicitation": {"form": True}}, False),
         ({"elicitation": {"url": {}}}, False),
-        ({"_meta": {"capabilities": {"elicitation": {"form": {}}}}}, True),
+        ({"elicitation": {"unknownMode": {}}}, False),
+        ({"_meta": {types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}}}}, True),
+        ({"_meta": {"capabilities": {"elicitation": {"form": {}}}}}, False),
         ({"capabilities": {"elicitation": {"url": {}}}}, False),
         (None, False),
     ):
@@ -1691,7 +1702,10 @@ def test_health_privacy_filters_capabilities_and_protocol_version(
         {"action": "health"},
         client_capabilities={
             "_meta": {
-                "capabilities": {"elicitation": {"form": {}}, "extra": "secret"},
+                types.CLIENT_CAPABILITIES_META_KEY: {
+                    "elicitation": {"form": {}},
+                    "extra": "secret",
+                },
                 "progressToken": "secret-token",
             }
         },
@@ -1837,3 +1851,212 @@ def test_health_distinguishes_explicit_empty_capabilities_from_missing_over_tool
         h = anyio.run(_call, ctx)
         assert h["mcp_client_capabilities"] is None
         assert h["mcp_form_elicitation"] is False
+
+
+@pytest.mark.contract
+def test_all_eight_tools_carry_explicit_tool_annotations() -> None:
+    expected_hints: dict[str, tuple[bool, bool, bool, bool]] = {
+        # (read_only_hint, destructive_hint, idempotent_hint, open_world_hint)
+        "essay_project": (False, True, False, False),
+        "essay_intake": (False, False, False, False),
+        "essay_research": (False, False, False, True),
+        "essay_draft": (False, True, False, False),
+        "essay_compile": (False, False, False, False),
+        "essay_system": (False, True, False, True),
+        "camp_cite": (False, False, False, True),
+        "essay_review": (False, False, False, False),
+    }
+    all_specs = (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS)
+    assert len(all_specs) == 8
+    seen: set[str] = set()
+    for spec in all_specs:
+        seen.add(spec.name)
+        assert spec.annotations is not None, f"{spec.name} missing annotations"
+        ann = spec.annotations
+        for hint_name in (
+            "read_only_hint",
+            "destructive_hint",
+            "idempotent_hint",
+            "open_world_hint",
+        ):
+            assert isinstance(getattr(ann, hint_name), bool), f"{spec.name}.{hint_name} not bool"
+        assert (
+            ann.read_only_hint,
+            ann.destructive_hint,
+            ann.idempotent_hint,
+            ann.open_world_hint,
+        ) == expected_hints[spec.name]
+        if spec.name in {"essay_intake", "essay_compile", "essay_review"}:
+            assert ann.destructive_hint is False
+            assert ann.open_world_hint is False
+    assert seen == set(expected_hints)
+
+
+@pytest.mark.contract
+def test_protocol_version_floor_and_2026_07_28_wire_calls(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp.shared.memory import create_client_server_memory_streams
+    from mcp.shared.message import SessionMessage
+    from mcp.types import JSONRPCError, JSONRPCRequest, JSONRPCResponse
+
+    setup_workspace(tmp_path, monkeypatch)
+
+    async def _send_raw(
+        srv: Any,
+        requests: list[tuple[int, str, dict[str, Any]]],
+    ) -> dict[int, JSONRPCResponse | JSONRPCError]:
+        responses: dict[int, JSONRPCResponse | JSONRPCError] = {}
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            c_read, c_write = client_streams
+            s_read, s_write = server_streams
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    srv.run,
+                    s_read,
+                    s_write,
+                    srv.create_initialization_options(),
+                )
+                for req_id, method, params in requests:
+                    msg = SessionMessage(
+                        JSONRPCRequest(jsonrpc="2.0", id=req_id, method=method, params=params)
+                    )
+                    await c_write.send(msg)
+                    reply = await c_read.receive()
+                    assert isinstance(reply, SessionMessage)
+                    root = reply.message
+                    assert isinstance(root, (JSONRPCResponse, JSONRPCError))
+                    responses[req_id] = root
+                tg.cancel_scope.cancel()
+        return responses
+
+    for label, srv_builder, expected_count, sample_tool, sample_args in (
+        ("writer", build_vnext_writer_server, 7, "camp_cite", {"action": "styles"}),
+        (
+            "reviewer",
+            build_vnext_reviewer_server,
+            1,
+            "essay_review",
+            {"action": "inspect", "essay_id": "NOPE-1"},
+        ),
+    ):
+        for old_ver in ("2024-11-05", "2025-03-26", "2025-06-18"):
+            srv = srv_builder()
+            replies = anyio.run(
+                _send_raw,
+                srv,
+                [
+                    (
+                        1,
+                        "initialize",
+                        {
+                            "protocolVersion": old_ver,
+                            "capabilities": {},
+                            "clientInfo": {"name": "test-client", "version": "1.0"},
+                        },
+                    )
+                ],
+            )
+            err = replies[1]
+            assert isinstance(err, JSONRPCError), f"{label} accepted {old_ver}"
+            assert err.error.code == types.UNSUPPORTED_PROTOCOL_VERSION
+            assert err.error.data == {
+                "supported": ["2026-07-28", "2025-11-25"],
+                "requested": old_ver,
+            }
+
+        # 2025-11-25 handshake succeeds and negotiates 2025-11-25.
+        srv25 = srv_builder()
+        replies25 = anyio.run(
+            _send_raw,
+            srv25,
+            [
+                (
+                    1,
+                    "initialize",
+                    {
+                        "protocolVersion": "2025-11-25",
+                        "capabilities": {},
+                        "clientInfo": {"name": "test-client", "version": "1.0"},
+                    },
+                )
+            ],
+        )
+        ok25 = replies25[1]
+        assert isinstance(ok25, JSONRPCResponse)
+        assert ok25.result["protocolVersion"] == "2025-11-25"
+
+        # 2026-07-28 stateless tools/list and tools/call succeed with per-request _meta.
+        srv26 = srv_builder()
+        meta_2026 = {
+            types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+            types.CLIENT_CAPABILITIES_META_KEY: {},
+        }
+        replies26 = anyio.run(
+            _send_raw,
+            srv26,
+            [
+                (1, "tools/list", {"_meta": meta_2026}),
+                (
+                    2,
+                    "tools/call",
+                    {"_meta": meta_2026, "name": sample_tool, "arguments": sample_args},
+                ),
+            ],
+        )
+        list_resp = replies26[1]
+        call_resp = replies26[2]
+        assert isinstance(list_resp, JSONRPCResponse), f"{label} tools/list failed: {list_resp}"
+        assert len(list_resp.result["tools"]) == expected_count
+        assert isinstance(call_resp, JSONRPCResponse), f"{label} tools/call failed: {call_resp}"
+        assert call_resp.result["resultType"] == "complete"
+
+
+def test_on_call_tool_rejects_wrong_seat_and_unknown_tools_with_invalid_params() -> None:
+    from mcp.shared.exceptions import MCPError
+
+    writer_srv = build_vnext_writer_server()
+    reviewer_srv = build_vnext_reviewer_server()
+
+    async def _run() -> None:
+        w_call = writer_srv.get_request_handler("tools/call")
+        r_call = reviewer_srv.get_request_handler("tools/call")
+        assert w_call is not None and r_call is not None
+
+        with pytest.raises(MCPError) as w_seat:
+            await w_call.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(
+                    name="essay_review", arguments={"action": "inspect", "essay_id": "X-1"}
+                ),
+            )
+        assert w_seat.value.code == types.INVALID_PARAMS
+        assert "reviewer connection" in w_seat.value.message.lower()
+
+        with pytest.raises(MCPError) as w_unk:
+            await w_call.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(name="bogus_secret_name", arguments={}),
+            )
+        assert w_unk.value.code == types.INVALID_PARAMS
+        assert "bogus_secret_name" not in w_unk.value.message
+        assert "essay_project" in w_unk.value.message
+
+        with pytest.raises(MCPError) as r_seat:
+            await r_call.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(name="essay_draft", arguments={"action": "gates"}),
+            )
+        assert r_seat.value.code == types.INVALID_PARAMS
+        assert "reviewer connection" in r_seat.value.message.lower()
+
+        with pytest.raises(MCPError) as r_unk:
+            await r_call.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(name="other_bogus_tool", arguments={}),
+            )
+        assert r_unk.value.code == types.INVALID_PARAMS
+        assert "other_bogus_tool" not in r_unk.value.message
+        assert "essay_review" in r_unk.value.message
+
+    anyio.run(_run)

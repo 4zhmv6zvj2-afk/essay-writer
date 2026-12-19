@@ -16,17 +16,27 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
+from mcp import types
+
 from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
 from essay_writer.workspace.paths import path_has_symlink_from, workspace_root
 
+MIN_PROTOCOL_VERSION: Final[str] = "2025-11-25"
 SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-11-25")
+MRTR_CONFIRM_INPUT_KEY: Final[str] = "confirm"
 ROLL_FORWARD_STAGED_ACTIONS: Final[frozenset[str]] = frozenset(
     {"roll_forward", "reopen_module_roll_forward"}
 )
 _ROLL_FORWARD_PENDING_DIRNAME: Final[str] = ".pending-rollforward"
 _TX_ID_RE: Final[re.Pattern[str]] = re.compile(r"^tx-[0-9a-f]{16}$")
+
+
+def is_valid_tx_id(tx_id: Any) -> bool:
+    """Return True when ``tx_id`` matches the strict ``tx-<16 hex>`` transaction format."""
+    return isinstance(tx_id, str) and _TX_ID_RE.fullmatch(tx_id.strip()) is not None
+
 
 ConfirmDecision = Literal["confirm", "discard"]
 ConfirmStatus = Literal["confirmed", "discarded", "stale", "missing"]
@@ -248,17 +258,17 @@ def resolve_pending_action[T](
     )
 
 
-def _extract_capabilities_mapping(
+def extract_capabilities_mapping(
     client_capabilities: Mapping[str, Any] | None,
 ) -> Mapping[str, Any] | None:
-    if client_capabilities is None:
-        return None
+    """Unwrap declared MCP client capabilities across 2025-11-25 and 2026-07-28 envelopes."""
     if not isinstance(client_capabilities, Mapping):
         return None
-    # Support 2026-07-28 per-request `_meta.capabilities` as well as 2025-11-25 top-level caps.
     meta = client_capabilities.get("_meta")
-    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
-        return meta["capabilities"]
+    if isinstance(meta, Mapping):
+        meta_caps = meta.get(types.CLIENT_CAPABILITIES_META_KEY)
+        if isinstance(meta_caps, Mapping):
+            return meta_caps
     nested = client_capabilities.get("capabilities")
     if isinstance(nested, Mapping):
         return nested
@@ -267,30 +277,18 @@ def _extract_capabilities_mapping(
 
 def supports_elicitation(client_capabilities: Mapping[str, Any] | None) -> bool:
     """Return True when the host declares Form-mode MCP elicitation (2025-11-25 / 2026-07-28)."""
-    caps = _extract_capabilities_mapping(client_capabilities)
+    caps = extract_capabilities_mapping(client_capabilities)
     if caps is None:
         return False
     raw = caps.get("elicitation")
-    if raw is None or raw is False:
-        return False
-    if raw is True:
-        return True
     if not isinstance(raw, Mapping):
         return False
-
     # Empty `{}` declares default form-mode elicitation per MCP 2025-11-25 compatibility rules.
     if len(raw) == 0:
         return True
-
     if "form" in raw:
-        form_cap = raw["form"]
-        return form_cap is not None and form_cap is not False
-
-    # If only `url` mode is advertised (without `form`), Form-mode elicitation is unavailable.
-    if "url" in raw:
-        return False
-
-    return True
+        return isinstance(raw["form"], Mapping)
+    return False
 
 
 @dataclass(frozen=True)
@@ -298,7 +296,7 @@ class _CheckpointPopupCopy:
     header: str
     decision_title: str
     decision_description: str
-    enum_names: tuple[str, str]
+    option_titles: tuple[str, str]
     note_description: str
 
 
@@ -309,7 +307,7 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
         decision_description=(
             "Approve this essay plan to unlock drafting, or decline to make changes first."
         ),
-        enum_names=("Approve plan and start drafting", "Not yet — request changes"),
+        option_titles=("Approve plan and start drafting", "Not yet — request changes"),
         note_description="Optional feedback or requested changes to the plan.",
     ),
     "writing_sheet_skip": _CheckpointPopupCopy(
@@ -318,7 +316,10 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
         decision_description=(
             "Skip the short Micro Writing Sheet and start drafting now, or cancel to fill one out first."
         ),
-        enum_names=("Skip writing sheet and start drafting", "Cancel — fill writing sheet first"),
+        option_titles=(
+            "Skip writing sheet and start drafting",
+            "Cancel — fill writing sheet first",
+        ),
         note_description="Optional reason or voice preference.",
     ),
     "approve_draft": _CheckpointPopupCopy(
@@ -327,7 +328,7 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
         decision_description=(
             "Approve this reviewed draft to create your final Word file, or decline to request revisions."
         ),
-        enum_names=("Approve final draft for Word export", "Not yet — request revisions"),
+        option_titles=("Approve final draft for Word export", "Not yet — request revisions"),
         note_description="Optional revision note if you want changes first.",
     ),
 }
@@ -499,8 +500,45 @@ def resolve_roll_forward_action[T](
     )
 
 
-def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
-    """Build an MCP ``elicitation/create`` Form-mode request with structured chat fallback."""
+def _titled_decision_schema(
+    *,
+    title: str,
+    description: str,
+    confirm_title: str,
+    discard_title: str,
+) -> dict[str, Any]:
+    return {
+        "type": "string",
+        "title": title,
+        "description": description,
+        "oneOf": [
+            {"const": "confirm", "title": confirm_title},
+            {"const": "discard", "title": discard_title},
+        ],
+    }
+
+
+def _validate_decision_schema(decision: Mapping[str, Any]) -> None:
+    if decision.get("type") != "string":
+        raise ValueError("Elicitation decision schema must have type='string'.")
+    if "enum" in decision:
+        raise ValueError("Elicitation decision schema must use oneOf, not enum.")
+    one_of = decision.get("oneOf")
+    if not isinstance(one_of, list) or len(one_of) == 0:
+        raise ValueError("Elicitation decision schema must include a non-empty oneOf list.")
+    for item in one_of:
+        if not isinstance(item, Mapping):
+            raise ValueError("Elicitation oneOf entries must be mappings.")
+        const_val = item.get("const")
+        title_val = item.get("title")
+        if not isinstance(const_val, str) or not const_val.strip():
+            raise ValueError("Elicitation oneOf entries require a non-empty const string.")
+        if not isinstance(title_val, str) or not title_val.strip():
+            raise ValueError("Elicitation oneOf entries require a non-empty title string.")
+
+
+def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequestFormParams:
+    """Build and validate MCP Form-mode ``ElicitRequestFormParams`` using ``oneOf`` titles."""
     if not isinstance(pending, PendingAction):
         raise TypeError(f"pending must be PendingAction, got {type(pending).__name__}")
 
@@ -543,51 +581,35 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
         message = (
             f"{header}\n\n{lead}\n\n{preview_excerpt}" if preview_excerpt else f"{header}\n\n{lead}"
         )
-        return {
-            "method": "elicitation/create",
-            "params": {
-                "mode": "form",
-                "message": message,
-                "requestedSchema": {
-                    "type": "object",
-                    "properties": {
-                        "decision": {
-                            "type": "string",
-                            "title": "Starting stage",
-                            "description": (
-                                "Choose Stage 4 (Verify and revise) to check and review your edits, "
-                                f"or cancel to keep Version {parent_num} as it is."
-                            ),
-                            "enum": ["confirm", "discard"],
-                            "enumNames": [
-                                "Stage 4 — Verify and revise (Recommended)",
-                                f"Cancel — keep Version {parent_num} as it is",
-                            ],
-                        },
-                        "other_stage": {
-                            "type": "string",
-                            "title": "Other stage (optional)",
-                            "description": (
-                                "Optional: leave blank for Stage 4, or type Stage 1 (brief), "
-                                "Stage 2 (sources and plan), or Stage 3 (drafting). "
-                                "Stage 5 (final Word export) is not allowed until edits are checked."
-                            ),
-                        },
+        raw_params: dict[str, Any] = {
+            "mode": "form",
+            "message": message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "decision": _titled_decision_schema(
+                        title="Starting stage",
+                        description=(
+                            "Choose Stage 4 (Verify and revise) to check and review your edits, "
+                            f"or cancel to keep Version {parent_num} as it is."
+                        ),
+                        confirm_title="Stage 4 — Verify and revise (Recommended)",
+                        discard_title=f"Cancel — keep Version {parent_num} as it is",
+                    ),
+                    "other_stage": {
+                        "type": "string",
+                        "title": "Other stage (optional)",
+                        "description": (
+                            "Optional: leave blank for Stage 4, or type Stage 1 (brief), "
+                            "Stage 2 (sources and plan), or Stage 3 (drafting). "
+                            "Stage 5 (final Word export) is not allowed until edits are checked."
+                        ),
                     },
-                    "required": ["decision"],
                 },
-            },
-            "fallback": {
-                "tx_id": pending.tx_id,
-                "action": pending.action,
-                "summary": pending.summary,
-                "diff_preview": pending.diff_preview,
-                "base_ir_sha256": pending.base_ir_sha256,
-                "created_at": pending.created_at,
+                "required": ["decision"],
             },
         }
-
-    if pending.action == "reopen_module_roll_forward":
+    elif pending.action == "reopen_module_roll_forward":
         module = str(pending.payload.get("module") or "this module")
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
@@ -597,86 +619,68 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
             if preview_excerpt
             else f"{header}\n\n{pending.summary}"
         )
-        return {
-            "method": "elicitation/create",
-            "params": {
-                "mode": "form",
-                "message": message,
-                "requestedSchema": {
-                    "type": "object",
-                    "properties": {
-                        "decision": {
-                            "type": "string",
-                            "title": "Reopen archived module",
-                            "description": (
-                                f"Reopen {module} and start Version {child_num} while keeping "
-                                f"Version {parent_num} permanently archived, or cancel to leave both untouched."
-                            ),
-                            "enum": ["confirm", "discard"],
-                            "enumNames": [
-                                f"Reopen {module} and start Version {child_num} (Recommended)",
-                                f"Cancel — keep {module} and Version {parent_num} archived",
-                            ],
-                        },
-                        "other_stage": {
-                            "type": "string",
-                            "title": "Other stage (optional)",
-                            "description": (
-                                "Optional: leave blank for the selected stage (default Stage 4), "
-                                "or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
-                            ),
-                        },
-                    },
-                    "required": ["decision"],
-                },
-            },
-            "fallback": {
-                "tx_id": pending.tx_id,
-                "action": pending.action,
-                "summary": pending.summary,
-                "diff_preview": pending.diff_preview,
-                "base_ir_sha256": pending.base_ir_sha256,
-                "created_at": pending.created_at,
-            },
-        }
-
-    copy = _CHECKPOINT_POPUP_COPY.get(pending.action)
-    if copy is not None:
-        message = (
-            f"{copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
-            if preview_excerpt
-            else f"{copy.header}\n\n{pending.summary}"
-        )
-        decision_title = copy.decision_title
-        decision_description = copy.decision_description
-        enum_names = list(copy.enum_names)
-        note_description = copy.note_description
-    else:
-        message = (
-            f"{pending.summary}\n\n{preview_excerpt}"
-            if preview_excerpt
-            else f"Confirm this update: {pending.summary}"
-        )
-        decision_title = "Decision"
-        decision_description = "Choose whether to save this change or discard the preview."
-        enum_names = ["Confirm and save", "Discard preview"]
-        note_description = "Optional note or brief edit instruction."
-
-    return {
-        "method": "elicitation/create",
-        "params": {
+        raw_params = {
             "mode": "form",
             "message": message,
             "requestedSchema": {
                 "type": "object",
                 "properties": {
-                    "decision": {
+                    "decision": _titled_decision_schema(
+                        title="Reopen archived module",
+                        description=(
+                            f"Reopen {module} and start Version {child_num} while keeping "
+                            f"Version {parent_num} permanently archived, or cancel to leave both untouched."
+                        ),
+                        confirm_title=f"Reopen {module} and start Version {child_num} (Recommended)",
+                        discard_title=f"Cancel — keep {module} and Version {parent_num} archived",
+                    ),
+                    "other_stage": {
                         "type": "string",
-                        "title": decision_title,
-                        "description": decision_description,
-                        "enum": ["confirm", "discard"],
-                        "enumNames": enum_names,
+                        "title": "Other stage (optional)",
+                        "description": (
+                            "Optional: leave blank for the selected stage (default Stage 4), "
+                            "or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
+                        ),
                     },
+                },
+                "required": ["decision"],
+            },
+        }
+    else:
+        copy = _CHECKPOINT_POPUP_COPY.get(pending.action)
+        if copy is not None:
+            message = (
+                f"{copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
+                if preview_excerpt
+                else f"{copy.header}\n\n{pending.summary}"
+            )
+            decision_title = copy.decision_title
+            decision_description = copy.decision_description
+            confirm_title, discard_title = copy.option_titles
+            note_description = copy.note_description
+        else:
+            message = (
+                f"{pending.summary}\n\n{preview_excerpt}"
+                if preview_excerpt
+                else f"Confirm this update: {pending.summary}"
+            )
+            decision_title = "Decision"
+            decision_description = "Choose whether to save this change or discard the preview."
+            confirm_title, discard_title = ("Confirm and save", "Discard preview")
+            note_description = "Optional note or brief edit instruction."
+
+        raw_params = {
+            "mode": "form",
+            "message": message,
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "decision": _titled_decision_schema(
+                        title=decision_title,
+                        description=decision_description,
+                        confirm_title=confirm_title,
+                        discard_title=discard_title,
+                    ),
                     "note": {
                         "type": "string",
                         "title": "Optional note",
@@ -685,7 +689,31 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
                 },
                 "required": ["decision"],
             },
+        }
+
+    decision_prop = raw_params["requestedSchema"]["properties"]["decision"]
+    _validate_decision_schema(decision_prop)
+    return types.ElicitRequestFormParams.model_validate(raw_params)
+
+
+def build_mrtr_input_required(pending: PendingAction) -> types.InputRequiredResult:
+    """Build an MCP ``2026-07-28`` MRTR ``InputRequiredResult`` for a staged ``PendingAction``."""
+    return types.InputRequiredResult(
+        request_state=pending.tx_id,
+        input_requests={
+            MRTR_CONFIRM_INPUT_KEY: types.ElicitRequest(
+                params=build_elicitation_form_params(pending),
+            ),
         },
+    )
+
+
+def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
+    """Build an MCP ``elicitation/create`` Form-mode request with structured chat fallback."""
+    form_params = build_elicitation_form_params(pending)
+    return {
+        "method": "elicitation/create",
+        "params": form_params.model_dump(by_alias=True, exclude_none=True),
         "fallback": {
             "tx_id": pending.tx_id,
             "action": pending.action,
@@ -730,37 +758,8 @@ class ElicitationOutcome:
     fallback_reason: str | None = None
 
 
-async def attempt_form_elicitation(
-    pending: PendingAction,
-    *,
-    session: Any | None,
-    client_capabilities: Mapping[str, Any] | None = None,
-    related_request_id: Any | None = None,
-) -> ElicitationOutcome:
-    """Invoke ``session.elicit_form`` when supported by the host; return fallback outcome otherwise.
-
-    Never raises on unsupported hosts or transport/protocol failures so the durable
-    ``pending_tx`` row in ``sequence.db`` always survives cleanly for chat confirmation.
-    """
-    if not supports_elicitation(client_capabilities):
-        return ElicitationOutcome(attempted=False, decision=None, fallback_reason="unsupported")
-    elicit_fn = getattr(session, "elicit_form", None)
-    if not callable(elicit_fn):
-        return ElicitationOutcome(attempted=False, decision=None, fallback_reason="no_session")
-
-    request = build_elicitation_request(pending)
-    params = request["params"]
-    try:
-        response = await elicit_fn(
-            message=str(params["message"]),
-            requested_schema=dict(params["requestedSchema"]),
-            related_request_id=related_request_id,
-        )
-    except Exception:
-        return ElicitationOutcome(
-            attempted=True, decision=None, fallback_reason="elicitation_error"
-        )
-
+def parse_elicitation_response(response: Any) -> ElicitationOutcome:
+    """Parse an MCP ``ElicitResult`` (or mapping) identically across back-channel and MRTR flows."""
     raw_action = getattr(response, "action", None)
     if raw_action is None and isinstance(response, Mapping):
         raw_action = response.get("action")
@@ -797,3 +796,37 @@ async def attempt_form_elicitation(
             fallback_reason="missing_decision",
         )
     return ElicitationOutcome(attempted=True, decision=None, fallback_reason="unexpected_response")
+
+
+async def attempt_form_elicitation(
+    pending: PendingAction,
+    *,
+    session: Any | None,
+    client_capabilities: Mapping[str, Any] | None = None,
+    related_request_id: Any | None = None,
+) -> ElicitationOutcome:
+    """Invoke ``session.elicit_form`` when supported by the host; return fallback outcome otherwise.
+
+    Never raises on unsupported hosts or transport/protocol failures so the durable
+    ``pending_tx`` row in ``sequence.db`` always survives cleanly for chat confirmation.
+    """
+    if not supports_elicitation(client_capabilities):
+        return ElicitationOutcome(attempted=False, decision=None, fallback_reason="unsupported")
+    elicit_fn = getattr(session, "elicit_form", None)
+    if not callable(elicit_fn):
+        return ElicitationOutcome(attempted=False, decision=None, fallback_reason="no_session")
+
+    request = build_elicitation_request(pending)
+    params = request["params"]
+    try:
+        response = await elicit_fn(
+            message=str(params["message"]),
+            requested_schema=dict(params["requestedSchema"]),
+            related_request_id=related_request_id,
+        )
+    except Exception:
+        return ElicitationOutcome(
+            attempted=True, decision=None, fallback_reason="elicitation_error"
+        )
+
+    return parse_elicitation_response(response)

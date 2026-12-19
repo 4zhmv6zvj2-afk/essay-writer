@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from essay_writer.mcp.confirm_mw import (
+    MIN_PROTOCOL_VERSION,
+    MRTR_CONFIRM_INPUT_KEY,
     ROLL_FORWARD_STAGED_ACTIONS,
     SUPPORTED_PROTOCOL_VERSIONS,
     ConfirmResolution,
@@ -10,9 +12,14 @@ from essay_writer.mcp.confirm_mw import (
     ElicitationOutcome,
     attempt_form_elicitation,
     build_confirmation_prompt,
+    build_elicitation_form_params,
     build_elicitation_request,
+    build_mrtr_input_required,
     delete_roll_forward_action,
+    extract_capabilities_mapping,
+    is_valid_tx_id,
     load_roll_forward_action,
+    parse_elicitation_response,
     resolve_pending_action,
     resolve_roll_forward_action,
     stage_pending_action,
@@ -42,6 +49,8 @@ from essay_writer.mcp.transactions import (
 )
 
 __all__ = [
+    "MIN_PROTOCOL_VERSION",
+    "MRTR_CONFIRM_INPUT_KEY",
     "REVIEWER_TOOL_NAMES",
     "REVIEWER_TOOL_SPECS",
     "ROLL_FORWARD_STAGED_ACTIONS",
@@ -54,7 +63,9 @@ __all__ = [
     "StagedTxKind",
     "attempt_form_elicitation",
     "build_confirmation_prompt",
+    "build_elicitation_form_params",
     "build_elicitation_request",
+    "build_mrtr_input_required",
     "build_vnext_reviewer_server",
     "build_vnext_writer_server",
     "delete_roll_forward_action",
@@ -62,7 +73,10 @@ __all__ = [
     "dispatch_writer_tool",
     "dispatch_writer_tool_async",
     "execute_confirmed_payload",
+    "extract_capabilities_mapping",
+    "is_valid_tx_id",
     "load_roll_forward_action",
+    "parse_elicitation_response",
     "resolve_pending_action",
     "resolve_roll_forward_action",
     "resolve_staged_tx",

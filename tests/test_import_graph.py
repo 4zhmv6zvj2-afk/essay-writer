@@ -1074,12 +1074,18 @@ def test_store_does_not_import_engine_or_mcp() -> None:
 
 
 _FORBIDDEN_MCP_IO_MODULES = frozenset({"sqlite3", "docx", "pypdfium2"})
-_DEPRECATED_MCP_METHODS = ("sampling/createMessage", "roots/list")
+_FORBIDDEN_MCP_METHODS = (
+    "sampling/createMessage",
+    "roots/list",
+    "logging/setLevel",
+    "resources/subscribe",
+    "notifications/initialized",
+)
 
 
 @pytest.mark.contract
 def test_mcp_layer_is_thin_transport_shell() -> None:
-    """src/essay_writer/mcp/ imports zero sqlite3/docx/pypdfium2 and zero deprecated MCP 2026-07-28 methods."""
+    """src/essay_writer/mcp/ imports zero sqlite3/docx/pypdfium2 and zero unneeded server-initiated or legacy MCP methods."""
     graph = import_graph()
     assert "mcp" in graph.modules
     assert "mcp.server_vnext" in graph.modules
@@ -1087,7 +1093,7 @@ def test_mcp_layer_is_thin_transport_shell() -> None:
 
     mcp_dir = PACKAGE / "mcp"
     import_violations: list[tuple[str, str]] = []
-    deprecated_literal_hits: list[tuple[str, str]] = []
+    forbidden_literal_hits: list[tuple[str, str]] = []
     for path in sorted(mcp_dir.rglob("*.py")):
         mod_id = _module_id(path)
         tree = _parse_module(path)
@@ -1103,11 +1109,11 @@ def test_mcp_layer_is_thin_transport_shell() -> None:
                     if root_mod in _FORBIDDEN_MCP_IO_MODULES:
                         import_violations.append((mod_id, node.module))
             elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                for deprecated in _DEPRECATED_MCP_METHODS:
-                    if deprecated in node.value:
-                        deprecated_literal_hits.append((mod_id, deprecated))
+                for forbidden in _FORBIDDEN_MCP_METHODS:
+                    if forbidden in node.value:
+                        forbidden_literal_hits.append((mod_id, forbidden))
     assert import_violations == []
-    assert deprecated_literal_hits == []
+    assert forbidden_literal_hits == []
 
 
 @pytest.mark.contract

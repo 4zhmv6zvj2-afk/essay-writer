@@ -2,8 +2,8 @@
 
 Designed for dual-era MCP ``2025-11-25`` + ``2026-07-28`` using stateless per-request
 handlers, valid JSON Schema ``outputSchema`` on every tool, dual ``structuredContent``
-+ plain-English student ``content`` replies, and zero deprecated host-sampling or
-roots primitives.
++ plain-English student ``content`` replies, and zero unneeded server-initiated
+host-sampling or roots primitives.
 
 This module is the thin dispatcher, elicitation coordinator, stdio server builder,
 and backwards-compatible re-export facade over the per-tool modules in
@@ -13,14 +13,18 @@ and backwards-compatible re-export facade over the per-tool modules in
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final, Literal
 
 import anyio
 import mcp.server.stdio as mcp_stdio
 from mcp import types
 from mcp.server.lowlevel import Server
+from mcp.server.lowlevel.server import HandlerResult, ServerRequestContext
+from mcp.server.runner import CallNext
+from mcp.shared.exceptions import MCPError
 
 from essay_writer import __version__
+from essay_writer.domain.ir import PendingAction
 from essay_writer.engine.compiler import compile_deliverables
 from essay_writer.engine.fsm import resume_status
 from essay_writer.engine.research_ops import ResearchProviders
@@ -34,9 +38,16 @@ from essay_writer.mcp.common import (
     store_for,
 )
 from essay_writer.mcp.confirm_mw import (
+    MIN_PROTOCOL_VERSION,
+    MRTR_CONFIRM_INPUT_KEY,
     ROLL_FORWARD_STAGED_ACTIONS,
+    SUPPORTED_PROTOCOL_VERSIONS,
     attempt_form_elicitation,
+    build_mrtr_input_required,
+    is_valid_tx_id,
     load_roll_forward_action,
+    parse_elicitation_response,
+    supports_elicitation,
 )
 from essay_writer.mcp.schemas import (
     REVIEWER_TOOL_NAMES,
@@ -64,6 +75,9 @@ from essay_writer.research.resolvers import (
 )
 from essay_writer.research.search import essay_dig
 from essay_writer.workspace.sequence_handoff import essay_handoff
+from essay_writer.workspace.vnext_projects import (
+    normalize_version_target,
+)
 from essay_writer.workspace.vnext_projects import (
     vnext_project_delete as essay_project_delete,
 )
@@ -194,27 +208,43 @@ def dispatch_writer_tool(
         )
 
 
-async def _maybe_resolve_with_elicitation(
+_MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
+    ("essay_draft", "commit_section"): frozenset({"commit_section"}),
+    ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
+    ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
+    ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
+    ("essay_system", "backups"): frozenset({"restore_backup"}),
+    ("essay_project", "delete"): frozenset({"delete_project"}),
+    ("essay_project", "create"): ROLL_FORWARD_STAGED_ACTIONS,
+    ("essay_project", "clone"): ROLL_FORWARD_STAGED_ACTIONS,
+    ("essay_intake", "upload_file"): ROLL_FORWARD_STAGED_ACTIONS,
+}
+
+
+def _uses_mrtr_elicitation(protocol_version: str | None) -> bool:
+    return isinstance(protocol_version, str) and types.version.is_version_at_least(
+        protocol_version, "2026-07-28"
+    )
+
+
+def _load_staged_pending(
     result: types.CallToolResult,
     *,
     arguments: Mapping[str, Any] | None,
-    client_capabilities: Mapping[str, Any] | None,
-    session: Any | None,
-    related_request_id: Any | None,
-) -> types.CallToolResult:
-    """Invoke live MCP Form Elicitation for staged previews when supported, with durable fallback."""
+) -> tuple[PendingAction | None, bool, types.CallToolResult | None]:
+    """Load the staged ``PendingAction`` referenced by a tool result, or an error result."""
     if result.is_error or not isinstance(result.structured_content, Mapping):
-        return result
+        return None, False, None
     structured = dict(result.structured_content)
     data = structured.get("data")
     if not isinstance(data, Mapping) or data.get("staged") is not True:
-        return result
+        return None, False, None
     tx_id = data.get("tx_id")
     essay_id = structured.get("essay_id")
     if not isinstance(tx_id, str) or not tx_id.strip():
-        return result
+        return None, False, None
     if not isinstance(essay_id, str) or not essay_id.strip():
-        return result
+        return None, False, None
 
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     tool_name = str(structured.get("tool") or "essay_draft")
@@ -226,14 +256,36 @@ async def _maybe_resolve_with_elicitation(
         str(raw_pending_meta.get("action") or "") if isinstance(raw_pending_meta, Mapping) else ""
     )
 
-    is_roll_forward = False
-    pending = None
     if staged_action in ROLL_FORWARD_STAGED_ACTIONS:
         try:
             rf_pending = load_roll_forward_action(tx_id)
         except Exception as exc:
             code, message, next_step = format_student_error(exc)
-            return make_result(
+            return (
+                None,
+                False,
+                make_result(
+                    tool=tool_name,
+                    action=action_name,
+                    ok=False,
+                    error_code=code,
+                    summary=message,
+                    next_step=next_step,
+                    essay_id=essay_id,
+                ),
+            )
+        if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
+            return rf_pending, True, None
+
+    try:
+        store = store_for(essay_id, args)
+        pending = store.load_pending_tx(tx_id)
+    except Exception as exc:
+        code, message, next_step = format_student_error(exc)
+        return (
+            None,
+            False,
+            make_result(
                 tool=tool_name,
                 action=action_name,
                 ok=False,
@@ -241,16 +293,238 @@ async def _maybe_resolve_with_elicitation(
                 summary=message,
                 next_step=next_step,
                 essay_id=essay_id,
-            )
-        if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
-            pending = rf_pending
-            is_roll_forward = True
+            ),
+        )
+    return pending, False, None
 
-    if pending is None:
-        store = store_for(essay_id, args)
-        pending = store.load_pending_tx(tx_id)
-        if pending is None:
-            return result
+
+def _resolve_mrtr_resumption(
+    *,
+    tool_name: str,
+    arguments: Mapping[str, Any] | None,
+    request_state: str | None,
+    input_responses: Mapping[str, Any],
+) -> types.CallToolResult:
+    """Resume a ``2026-07-28`` MRTR ``InputRequiredResult`` without re-staging."""
+    args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
+    action_name = str(args.get("action") or "")
+    essay_id = optional_str(args, "essay_id")
+
+    allowed_actions = _MRTR_ALLOWED_STAGED_ACTIONS.get((tool_name, action_name))
+    if allowed_actions is None:
+        return make_result(
+            tool=tool_name,
+            action=action_name or "unknown",
+            ok=False,
+            error_code="tx-missing",
+            summary="That confirmation cannot be resumed for this action. Start a fresh preview to continue.",
+            essay_id=essay_id,
+        )
+
+    cleaned_tx_id = request_state.strip() if isinstance(request_state, str) else ""
+    if not cleaned_tx_id or not is_valid_tx_id(cleaned_tx_id):
+        return make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=False,
+            error_code="tx-missing",
+            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+            essay_id=essay_id,
+        )
+
+    tx_kind: Literal["pending_tx", "roll_forward"]
+    pending: PendingAction | None = None
+    db_exists = False
+    try:
+        if essay_id is None and (tool_name, action_name) == ("essay_project", "delete"):
+            delete_module = optional_str(args, "module")
+            delete_version = optional_str(args, "version")
+            if delete_module and delete_version:
+                essay_id = normalize_version_target(delete_module, delete_version)
+
+        if allowed_actions == ROLL_FORWARD_STAGED_ACTIONS:
+            tx_kind = "roll_forward"
+            rf_pending = load_roll_forward_action(cleaned_tx_id)
+            if rf_pending is not None:
+                if rf_pending.action not in allowed_actions:
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview does not match this action. Start a fresh preview to continue.",
+                        essay_id=essay_id,
+                    )
+                rf_parent_id = str(rf_pending.payload.get("parent_id") or "")
+                rf_module = str(rf_pending.payload.get("module") or "")
+                caller_module = optional_str(args, "module")
+                caller_parent = optional_str(args, "parent")
+                if essay_id is not None and essay_id != rf_parent_id:
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview belongs to a different essay. Start a fresh preview to continue.",
+                        essay_id=essay_id,
+                    )
+                if caller_module is not None and (
+                    not rf_module or caller_module.casefold() != rf_module.casefold()
+                ):
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview belongs to a different module. Start a fresh preview to continue.",
+                        essay_id=essay_id,
+                    )
+                if caller_parent is not None:
+                    norm_parent = (
+                        normalize_version_target(rf_module, caller_parent)
+                        if rf_module
+                        else caller_parent
+                    )
+                    if norm_parent != rf_parent_id and caller_parent != rf_parent_id:
+                        return make_result(
+                            tool=tool_name,
+                            action=action_name,
+                            ok=False,
+                            error_code="tx-missing",
+                            summary="That preview belongs to a different version. Start a fresh preview to continue.",
+                            essay_id=essay_id,
+                        )
+                pending = rf_pending
+                if essay_id is None and rf_parent_id:
+                    essay_id = rf_parent_id
+        else:
+            tx_kind = "pending_tx"
+            if not essay_id:
+                return make_result(
+                    tool=tool_name,
+                    action=action_name,
+                    ok=False,
+                    error_code="tx-missing",
+                    summary="No essay ID was supplied for this confirmation. Start a fresh preview to continue.",
+                )
+            ro = store_for(essay_id, args, read_only=True)
+            db_exists = ro.exists()
+            if db_exists:
+                pending = ro.load_pending_tx(cleaned_tx_id)
+                if pending is not None and pending.action not in allowed_actions:
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview does not match this action. Generate a fresh preview to continue.",
+                        essay_id=essay_id,
+                    )
+    except Exception as exc:
+        code, message, next_step = format_student_error(exc)
+        return make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=False,
+            error_code=code,
+            summary=message,
+            next_step=next_step,
+            essay_id=essay_id,
+        )
+
+    outcome = parse_elicitation_response(input_responses.get(MRTR_CONFIRM_INPUT_KEY))
+    if outcome.decision is None:
+        if pending is not None:
+            conf: dict[str, Any] = {
+                "mode": "chat_fallback",
+                "pending": {
+                    "tx_id": pending.tx_id,
+                    "action": pending.action,
+                    "summary": pending.summary,
+                    "diff_preview": pending.diff_preview,
+                    "base_ir_sha256": pending.base_ir_sha256,
+                    "created_at": pending.created_at,
+                },
+            }
+            if outcome.fallback_reason:
+                conf["fallback_reason"] = outcome.fallback_reason
+            return make_result(
+                tool=tool_name,
+                action=action_name,
+                ok=True,
+                summary=f"Preview ready: {pending.summary}. Confirm to save or discard to cancel.",
+                essay_id=essay_id,
+                data={"staged": True, "tx_id": cleaned_tx_id, "confirmation": conf},
+            )
+        if tx_kind == "pending_tx" and db_exists and essay_id:
+            return resolve_staged_tx(
+                tool=tool_name,
+                action=action_name,
+                essay_id=essay_id,
+                tx_id=cleaned_tx_id,
+                decision="discard",
+                args=args,
+                tx_kind="pending_tx",
+                elicitation_resolved=True,
+                essay_project_delete_fn=essay_project_delete,
+            )
+        return make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=False,
+            error_code="tx-missing",
+            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+            essay_id=essay_id,
+        )
+
+    if not essay_id:
+        return make_result(
+            tool=tool_name,
+            action=action_name,
+            ok=False,
+            error_code="tx-missing",
+            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+        )
+
+    return resolve_staged_tx(
+        tool=tool_name,
+        action=action_name,
+        essay_id=essay_id,
+        tx_id=cleaned_tx_id,
+        decision=outcome.decision,
+        args=args,
+        tx_kind=tx_kind,
+        note=outcome.note,
+        override_stage=outcome.other_stage or None,
+        elicitation_resolved=True,
+        essay_project_delete_fn=essay_project_delete,
+    )
+
+
+async def _maybe_resolve_with_elicitation(
+    result: types.CallToolResult,
+    *,
+    arguments: Mapping[str, Any] | None,
+    client_capabilities: Mapping[str, Any] | None,
+    session: Any | None,
+    related_request_id: Any | None,
+) -> types.CallToolResult:
+    """Invoke live MCP Form Elicitation for staged previews when supported, with durable fallback."""
+    pending, is_roll_forward, err_result = _load_staged_pending(result, arguments=arguments)
+    if err_result is not None:
+        return err_result
+    if pending is None or not isinstance(result.structured_content, Mapping):
+        return result
+
+    structured = dict(result.structured_content)
+    data = structured.get("data")
+    if not isinstance(data, Mapping):
+        return result
+    tx_id = str(data.get("tx_id") or "")
+    essay_id = str(structured.get("essay_id") or "")
+    args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
+    tool_name = str(structured.get("tool") or "essay_draft")
+    action_name = str(structured.get("action") or "confirm_action")
 
     outcome = await attempt_form_elicitation(
         pending,
@@ -421,6 +695,29 @@ def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
     return merged_caps if has_caps else None
 
 
+async def _enforce_min_protocol_version(
+    ctx: ServerRequestContext[Any, Any],
+    call_next: CallNext,
+) -> HandlerResult:
+    if ctx.method == "initialize" and isinstance(ctx.params, Mapping):
+        ver = ctx.params.get("protocolVersion")
+        if isinstance(ver, str) and not types.version.is_version_at_least(
+            ver, MIN_PROTOCOL_VERSION
+        ):
+            raise MCPError(
+                types.UNSUPPORTED_PROTOCOL_VERSION,
+                (
+                    f"Unsupported MCP protocol version {ver!r}. "
+                    f"Minimum supported version is {MIN_PROTOCOL_VERSION}."
+                ),
+                data=types.UnsupportedProtocolVersionErrorData(
+                    supported=list(SUPPORTED_PROTOCOL_VERSIONS),
+                    requested=ver,
+                ).model_dump(mode="json"),
+            )
+    return await call_next(ctx)
+
+
 def build_vnext_writer_server() -> Server[Any]:
     """Build the stateless 7-tool vNext MCP writer server."""
 
@@ -429,7 +726,26 @@ def build_vnext_writer_server() -> Server[Any]:
     ) -> types.ListToolsResult:
         return types.ListToolsResult(tools=list(WRITER_TOOL_SPECS))
 
-    async def _on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+    async def _on_call_tool(
+        ctx: Any, params: types.CallToolRequestParams
+    ) -> types.CallToolResult | types.InputRequiredResult:
+        if params.name == "essay_review":
+            raise MCPError(
+                types.INVALID_PARAMS,
+                (
+                    "Independent review runs only on the separate reviewer connection so the draft "
+                    "cannot be changed during review. Call essay_review on the reviewer connection instead."
+                ),
+            )
+        if params.name not in WRITER_TOOL_NAMES:
+            raise MCPError(
+                types.INVALID_PARAMS,
+                (
+                    "That tool is not available on the writer connection. Use one of the available "
+                    "writer tools: essay_project, essay_intake, essay_research, essay_draft, "
+                    "essay_compile, essay_system, or camp_cite."
+                ),
+            )
         refused = _reject_wire_db_path(params.name, params.arguments)
         if refused is not None:
             return refused
@@ -437,6 +753,29 @@ def build_vnext_writer_server() -> Server[Any]:
         protocol_version = _extract_protocol_version(ctx)
         session = getattr(ctx, "session", None)
         request_id = getattr(ctx, "request_id", None)
+        if _uses_mrtr_elicitation(protocol_version):
+            if params.input_responses is not None:
+                return _resolve_mrtr_resumption(
+                    tool_name=params.name,
+                    arguments=params.arguments,
+                    request_state=params.request_state,
+                    input_responses=params.input_responses,
+                )
+            result = dispatch_writer_tool(
+                params.name,
+                params.arguments,
+                client_capabilities=caps,
+                protocol_version=protocol_version,
+            )
+            if supports_elicitation(caps):
+                pending, _is_rf, err_result = _load_staged_pending(
+                    result, arguments=params.arguments
+                )
+                if err_result is not None:
+                    return err_result
+                if pending is not None:
+                    return build_mrtr_input_required(pending)
+            return result
         return await dispatch_writer_tool_async(
             params.name,
             params.arguments,
@@ -446,7 +785,7 @@ def build_vnext_writer_server() -> Server[Any]:
             related_request_id=request_id,
         )
 
-    return Server(
+    server = Server(
         name="essay-writer",
         version=__version__,
         title="Essay Writer",
@@ -454,6 +793,8 @@ def build_vnext_writer_server() -> Server[Any]:
         on_list_tools=_on_list_tools,
         on_call_tool=_on_call_tool,
     )
+    server.middleware.append(_enforce_min_protocol_version)
+    return server
 
 
 def build_vnext_reviewer_server() -> Server[Any]:
@@ -465,12 +806,30 @@ def build_vnext_reviewer_server() -> Server[Any]:
         return types.ListToolsResult(tools=list(REVIEWER_TOOL_SPECS))
 
     async def _on_call_tool(_ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+        if params.name in WRITER_TOOL_NAMES:
+            raise MCPError(
+                types.INVALID_PARAMS,
+                (
+                    "The independent reviewer connection only runs essay_review to inspect drafts "
+                    "and record review verdicts. Switch back to the writer connection to edit, "
+                    "research, or compile the essay."
+                ),
+            )
+        if params.name not in REVIEWER_TOOL_NAMES:
+            raise MCPError(
+                types.INVALID_PARAMS,
+                (
+                    "That tool is not available on the reviewer connection. Use essay_review on "
+                    "the reviewer connection, or switch back to the writer connection for drafting "
+                    "and project tools."
+                ),
+            )
         refused = _reject_wire_db_path(params.name, params.arguments)
         if refused is not None:
             return refused
         return dispatch_reviewer_tool(params.name, params.arguments)
 
-    return Server(
+    server = Server(
         name="essay-reviewer",
         version=__version__,
         title="Essay Reviewer",
@@ -478,6 +837,8 @@ def build_vnext_reviewer_server() -> Server[Any]:
         on_list_tools=_on_list_tools,
         on_call_tool=_on_call_tool,
     )
+    server.middleware.append(_enforce_min_protocol_version)
+    return server
 
 
 async def _serve_stdio(server: Server[Any]) -> None:
