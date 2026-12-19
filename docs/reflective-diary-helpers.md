@@ -8,7 +8,7 @@ The mark scheme is the constitution: it says what good is. The brief is the enga
 
 Where the mark scheme and the brief disagree on what is scored, on the format, on the word band, or on alignment, the mark scheme wins. Where the brief states the task, the title page, identity, and the module code, the brief prevails.
 
-Do not invent sources. Approve the checkpoint before locking the plan or final draft. Citations stay Harvard Referencing (`docs/referencing-harvard.md`). A brief that says to spell every author in the text does not replace that guide. In the text, two or three authors are all named. Four or more authors use et al. The reference list names every author.
+Do not invent sources. Approve the checkpoint before locking the plan or final draft. Citations follow the assignment's confirmed referencing style: **Harvard (Cite Them Right, UK, 13th ed.)** (`docs/referencing-harvard.md`, default when silent), **Harvard (Australian / UNSW)** (`docs/referencing-harvard-au.md`), or **APA 7th Edition** (`docs/referencing-apa.md`). For UK **Harvard Referencing** (`harvard_ctr`), a brief that says to spell every author in the text does not replace that guide: in the text, two or three authors are all named, four or more authors use `et al.`, and the reference list names every author.
 
 Shared checklists, clue words, source use, and academic style are in `docs/academic-writing-helpers.md`. This file follows the shared five-phase workflow (`Phase 1` to `Phase 5`) rather than repeating separate lists.
 
@@ -70,11 +70,11 @@ The chat opens with three things the student can check.
 2. What kind of writing this is. A reflective diary, when the signals above match. Do not answer that the brief names no format merely because it never says essay or report.
 3. The ask, in the brief’s own words. Restate the aim and the assignment task, including when those headings are not labelled Question or Task.
 
-Also say how many entries, the lengths the brief gives, what the title page carries, and that citations use Harvard Referencing.
+Also say how many entries, the lengths the brief gives, what the title page carries, and the confirmed referencing style (UK Harvard, Australian Harvard, or APA 7th).
 
 Say, briefly, what kind of reflection this is: a personal account that analyses and evaluates, linked to theory, not a feelings log and not a thesis essay. The brief’s own task is the version that is followed.
 
-When the mark table lives only in the brief, the copy used for scoring is `marking-table.md` next to the brief. The student does not receive that copy as part of the diary. The criteria, the marks, the bands, and the words in each cell stay as printed. Do not rename a band. Leave out the marker’s form fields: participant number, comments, strengths, and areas for improvement. If the brief already has its own mark-scheme file, that file stays the copy.
+Rubric criteria extracted from the brief or mark scheme are saved onto the assignment contract (`AssignmentContract.rubric_criteria`) inside `sequence.db`. The criteria, weights, bands, and descriptions stay faithful to the printed rubric; do not rename a band, and leave out marker form fields (participant number, comments, strengths, and areas for improvement). The student does not receive a marker form as part of the diary.
 
 ### Phase 1 (`INGEST_CONTRACT`): Establish the entries
 
@@ -92,7 +92,7 @@ Approve Stop 1 before the kept decision and diary plan are locked for drafting.
 
 #### Annotated bibliography and critical review
 
-Do not restate these research checklists here. Use the shared checklists in `docs/academic-writing-helpers.md`. Citations follow Harvard Referencing.
+Do not restate these research checklists here. Use the shared checklists in `docs/academic-writing-helpers.md`. Citations follow the confirmed referencing style (`docs/referencing-harvard.md`, `docs/referencing-harvard-au.md`, or `docs/referencing-apa.md`).
 
 A source earns its place because it helps analyse an entry: the decision or the event, the theory, or the impact the brief asks for. The reference list at the end of a sample diary is not a reading list. Critical-review notes stay source material and are not pasted in as the diary entries.
 
@@ -120,13 +120,13 @@ If anything changes, show what changed and why from the gathered sources, update
 
 ### Phase 3 (`MICRO_SHEET_AND_DRAFTING`): Write your first draft
 
-Drafting chat stays quiet until the sections are saved.
+Complete Stop 3 (Micro Writing Sheet via `writing_sheet_create` / `writing_sheet_import`, or `writing_sheet_skip`), then draft one entry at a time via `next_section` → `commit_section` as detailed in `docs/academic-writing-helpers.md`. Drafting chat stays quiet until the sections are saved.
 
 The draft is the entries from the plan, in the voice the brief allows. Each entry walks the chain. Description opens the entry. Analysis applies theory or evidence to the decision or the event. Evaluation judges the impact, including a limit. The writer’s own response says what changed. The wording moves from what was felt at the time to a reasoned judgement, with room for uncertainty and for a concession.
 
 The draft uses only the headings the brief allows. It does not add an essay introduction and conclusion around the entries unless the brief asks for them. It does not add report sections. It does not include the marker’s comments block. It does not copy a sample’s length, its references, or its citation habits.
 
-In-text citations are Harvard Referencing: family name and year. The compiled Word reference list uses each gathered source in full (author, year, title, and publisher or URL when that source has them). A surname alone is not an entry.
+During Phase 3 drafting, cite saved sources using strict `@S#` markers only (`[@S#]`, `[@S#, p. N]`, `[@S3; @S7]`, or `@S#`), never raw author-year citations or a model-written reference list (Gate 1 blocks both). In Phase 5, the compiler turns those markers into the confirmed referencing style and builds the full References list from the verified evidence catalogue in `sequence.db` (author, year, title, and publisher or URL when that source has them). A surname alone is not an entry.
 
 Word counts are met. An entry length stays on the entry, and the total stays on the whole body.
 
@@ -134,7 +134,7 @@ Word counts are met. An entry length stays on the entry, and the total stays on 
 
 #### Re-read and make changes
 
-Use the shared checklist in `docs/academic-writing-helpers.md`. The read checks the diary: the headings the brief allows, the word counts, the chain in every entry, the voice the brief allows, and learning across the entries when that was asked for. A changed Word file rolls forward onto Version `N+1` (Stages 1–4, default Stage 4 — Verify and revise) and leaves the earlier copy in place.
+Use the shared checklist in `docs/academic-writing-helpers.md`. The read checks the diary: the headings the brief allows, the word counts, the chain in every entry, the voice the brief allows, and learning across the entries when that was asked for. A changed Word file rolls forward onto Version `N+1` (`Stages 1–4` in the roll-forward UI correspond to Phases 1–4; default Stage 4 — Verify and revise) and leaves the earlier copy in place.
 
 #### Ask for feedback
 
@@ -156,7 +156,7 @@ The edit improves the diary. It does not turn it into a third-person essay, and 
 
 #### References and citations
 
-Harvard stays the Harvard Referencing guide. Use `docs/referencing-harvard.md` only. A brief line about spelling every author in the text is not adopted. Complete independent review (`essay_review`) and Stop 4 approval before the tool compiles `.docx`.
+Follow the confirmed referencing style: **Harvard (Cite Them Right, UK, 13th ed.)** (`docs/referencing-harvard.md`, default when silent), **Harvard (Australian / UNSW)** (`docs/referencing-harvard-au.md`), or **APA 7th Edition** (`docs/referencing-apa.md`). Under UK Harvard (`harvard_ctr`), a brief line asking to spell every author in the text is not adopted (`et al.` applies from four or more authors in text; the reference list names every author). Complete independent review (`essay_review`) and Stop 4 approval before the tool compiles `.docx`.
 
 ### Phase 5 (`COMPILE`): Finish the Word file
 

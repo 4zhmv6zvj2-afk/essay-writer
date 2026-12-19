@@ -43,15 +43,15 @@ A synthetic draft appends a citation to a general sentence. The source may be re
 
 ## Pattern 4 — word count belongs to the brief
 
-One synthetic brief counts 3,000 words ±10% and excludes in-text Harvard references. Another counts 2,000 words ±10% and includes them. Section budgets differ too.
+One synthetic brief counts 3,000 words ±10% and excludes in-text citations. Another counts 2,000 words ±10% and includes them. Section budgets differ too, and a reflective diary may specify both a total body band and per-entry lengths.
 
-**Product rule:** the band, the exclusions, and the section budgets come from the brief for that essay id. A count outside the band blocks Word unless a person acknowledges it. A section budget is a note, not a block.
+**Product rule:** the total `word_band`, the citation-exclusion flag, and any section budgets come from the brief saved onto `AssignmentContract` for that essay id. A total body count outside `word_band` blocks Word compilation until a person acknowledges it (`essay_draft(action="acknowledge_word_count")`). A per-section budget is an advisory note, not a block.
 
-## Pattern 5 — Harvard comes from the referencing guide, not memory
+## Pattern 5 — referencing comes from the style guide, not memory
 
-Both synthetic briefs require Harvard. The product uses the checked referencing guide shape in `docs/referencing-harvard.md`. Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
+Both synthetic briefs in this note require Harvard. Across live runs, the product uses the checked guide for the essay's confirmed style: **Harvard (Cite Them Right, UK, 13th ed.)** (`docs/referencing-harvard.md`, default when silent), **Harvard (Australian / UNSW)** (`docs/referencing-harvard-au.md`), or **APA 7th Edition** (`docs/referencing-apa.md`). Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
 
-**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local referencing guide export replaces the generic shape when one is present.
+**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local referencing guide supplied in the brief overrides generic shape notes where supported.
 
 ## Pattern 6 — Word shape is shared, with brief overrides
 
@@ -59,18 +59,20 @@ The synthetic examples share a cover shape: module code and word count, and prog
 
 **Product rule:** the brief overrides the shared shape. No student name unless the brief requires one. The student owns what they submit and must follow their school's rules.
 
-## Pattern 7 — three genres, three shapes
+## Pattern 7 — three supported genres, three shapes
 
-- **Essay:** thesis, argument, evidence, conclusion.
-- **Report:** purpose and scope, findings, recommendations.
-- **Quantitative report:** rationale, aim, questions, framework, hypotheses, method, findings, discussion, limitations, appendices.
+- **Essay (`essay`):** thesis, argument, evidence, conclusion.
+- **Report (`report`):** purpose and scope, headed sections, findings, evaluation, and recommendations where asked.
+- **Reflective diary (`reflective_diary`):** named entries in brief order linking decisions or learning events to theory and evidence, in the voice the brief allows.
 
-**Product rule:** do not force one genre's shape onto another. A reflective section inside an essay or report does not turn the whole piece into a reflective diary. A quantitative report stays out of scope until a brief and marking sample exist for that module.
+**Out of scope:** empirical **quantitative reports** (rationale, hypotheses, method, findings, discussion, limitations, appendices) remain out of scope until a brief and marking sample exist for that module.
+
+**Product rule:** do not force one genre's shape onto another. A reflective section inside an essay or report does not turn the whole piece into a reflective diary.
 
 ## What the product must not infer
 
 - A band from a source count.
-- A conclusion from a clarify answer.
+- A conclusion from a brief-clarification or background framing answer.
 - A citation from a reference-list line.
 - The content of a section the draft does not carry.
 - A real institution, module, or student identity.
@@ -78,14 +80,14 @@ The synthetic examples share a cover shape: module code and word count, and prog
 
 ## What this note supports
 
-The product checks that this note exercises:
+The live product checks that this note exercises:
 
-- brief contradictions (`brief_checks`)
-- weighted-section notes (`mark_fit`)
-- decorative-citation blockers (`validate`, `gates`)
-- word rules (`validate`)
-- Harvard stage 9 shape (`docs/referencing-harvard.md`)
-- Word shape and cover rules
-- `not-in-sources`
+- brief contradictions (`brief/brief_checks.py`)
+- weighted rubric criteria and qualitative gap review (`engine/reviewer.py`, `domain/claim_audit.py`)
+- decorative-citation and claim-to-source checks (`engine/gates.py`, `engine/reviewer.py`, `domain/claim_audit.py`)
+- total `word_band` and cover rules (`engine/gates.py`)
+- Phase 5 citation and References compilation via `camp_cite` (`docs/referencing-harvard.md`, `docs/referencing-harvard-au.md`, `docs/referencing-apa.md`)
+- Word shape and cover rules (`word/render.py`)
+- `not-in-sources` (no invented citations or unverified sources)
 
 This note is a teaching aid, not a second product backlog and not a marking service. The brief in front of the run is the requirement.

@@ -14,7 +14,7 @@ Essay Writer and Camp Cite implement **Harvard (Australian / UNSW)** (`style_id:
 
 ## Core In-Text Rules (Official UNSW Guide)
 
-| Rule | `harvard_au` Behavior |
+| Rule | `harvard_au` Behaviour |
 |---|---|
 | **Author–year separator** | **No comma** for author-led entries: `(Karskens 1997, p. 23)`. **Comma** for title-led films: `(*My Brilliant Career*, 1979)`. |
 | **Page / pinpoint locators** | Comma after year: `(Smith 2020, p. 45)`, `(Smith 2020, pp. 23-38)`. Generates hyphens matching UNSW examples; `check()` and Version 2 Word re-linking accept both ASCII hyphens and AGPS en-dashes (`–`). |
@@ -31,9 +31,9 @@ Essay Writer and Camp Cite implement **Harvard (Australian / UNSW)** (`style_id:
 
 - **Ordering:** Alphabetical by first author surname (or organisation, or title when authorless), then chronological for the same author, then by title for same-year works (`2020a`, `2020b`).
 - **Authors:** `Surname, Initial(s)` with **undotted stacked initials** (`Karskens, G`, `Leeder, SR`), `&` before the final author (no Oxford comma), all authors listed in full. Edited collections place the role before the year: `Hudson, W & Bolton, G (eds) 1997,` (singular `(ed.)` with dot, plural `(eds)` without dot).
-- **Year:** Unparenthesized and followed by a comma: `1997,`, `2020a,`, `n.d.,`, `in press,`.
+- **Year:** Unparenthesised and followed by a comma: `1997,`, `2020a,`, `n.d.,`, `in press,`.
 - **Title casing:** Minimal (sentence) case for book, chapter, article, report, thesis, and news titles; maximal (Title) case for journal and newspaper titles.
-- **Separators, edition & publication details:** Comma-separated elements ending with a full stop; **`Publisher, Place.`** (`Hyland House, Melbourne.`). Second and later editions use `2nd edn` (no period).
+- **Separators, edition & publication details:** Comma-separated elements ending with a full stop; **`Publisher, Place.`** (`Hyland House, Melbourne.`). Second and later editions use `2nd edn` (no full stop).
 - **Online access & DOI:**
   - Online web tail: `, accessed Day Month Year, <URL>.` (`check()` and parsing also accept AGPS/RMIT `viewed` and bare URLs).
   - Journal / e-book DOI: `, DOI:10.xxxx.` and omits the `accessed` date when a DOI is present (unless the source is flagged `is_dynamic_web=True`). `check()` and parsing also accept `doi:` and `https://doi.org/`.
@@ -64,7 +64,7 @@ Essay Writer and Camp Cite implement **Harvard (Australian / UNSW)** (`style_id:
 
 Australian universities share the classic AGPS-influenced comma-separated Harvard backbone, but individual library guides differ on minor formatting conventions. `harvard_au` implements the **UNSW Sydney** guide faithfully and documents known differences honestly so students can check their own rubric:
 
-- **Monash University:** Follows closely on unparenthesized `Year,` and comma-separated entries, but Monash's local Harvard guide uses `et al.` from 4+ authors with subtle punctuation variations on edited collections and online access wording (some faculties also prescribe APA 7th).
+- **Monash University:** Follows closely on unparenthesised `Year,`, comma-separated entries, and `et al.` from 4+ authors, though Monash's local Harvard guide has subtle punctuation variations on edited collections and online access wording (some faculties also prescribe APA 7th).
 - **University of Queensland (UQ):** Uses AGPS-derived author-date conventions in select schools while most UQ faculties use APA 7th; some UQ Harvard templates use `viewed` or omit angle brackets around URLs.
 - **University of Adelaide:** Closely aligned with UNSW / AGPS 6th, with minor local preferences on `viewed` vs `accessed` and DOI formatting (`https://doi.org/...` vs `DOI:10.xxxx`).
 - **University of Sydney (USYD):** Publishes 2019-era local tweaks (including dotted initials and `https://doi.org/` preferences in several templates) rather than strict UNSW undotted stacked initials.
