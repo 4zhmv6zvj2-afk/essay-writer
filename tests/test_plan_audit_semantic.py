@@ -1673,3 +1673,57 @@ def test_plan_audit_records_provenance_run_and_fallback_hops(
             "fallback_to_local": False,
         }
     ]
+
+
+def test_audit_claim_graph_on_version_archived_sequence_writes_no_audit_files(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.engine.research_ops import audit_claim_graph
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import work_dir
+
+    seq_id = "ARC9105-1"
+    seq_folder = work_dir(seq_id)
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    contract, catalog, graph, _texts = _build_minimal_plan_fixture(seq_folder)
+    store = SequenceStore(seq_id, db_path=seq_folder / "sequence.db")
+    store.save_contract(contract, actor="student")
+    store.save_evidence(catalog, actor="assistant")
+    store.save_claim_graph(graph, actor="assistant")
+    sec = parse_section_markdown(
+        "sec-1",
+        "Analysis",
+        "Peak cordon tolls reduced central car traffic [@S1, p. 1].",
+    )
+    ms = _build_manuscript(
+        seq_id,
+        (sec,),
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    store.save_manuscript(ms, actor="assistant")
+    store.mark_version_archived(ms.ir_sha256, actor="system")
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PlanArch"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: _resp(
+            {
+                "answers": {
+                    "p01": {"choice": "supports_claim"},
+                    "p02": {"choice": "supports_claim"},
+                }
+            }
+        ),
+    )
+
+    res = audit_claim_graph(store, graph)
+    assert res.graph == graph
+    assert not (seq_folder / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).exists()

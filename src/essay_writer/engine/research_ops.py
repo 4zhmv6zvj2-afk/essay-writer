@@ -536,6 +536,7 @@ def _run_semantic_plan_audit_best_effort(
             page_maps_by_source_id=page_maps,
             cited_file_fingerprints=files_fp,
             cache_dir=base_dir,
+            is_archived=store.is_version_archived(),
             sentinel_out=sentinel_out,
             fallback_out=fallback_out,
         )

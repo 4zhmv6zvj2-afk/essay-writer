@@ -451,6 +451,7 @@ def audit_plan_evidence(
     page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None = None,
     cited_file_fingerprints: Sequence[tuple[str, str, int, int]] = (),
     cache_dir: Path | None = None,
+    is_archived: bool = False,
     is_live: Callable[[], bool] | None = None,
     transport: safe_url.Transport | None = None,
     outcomes_out: list[str] | None = None,
@@ -690,32 +691,33 @@ def audit_plan_evidence(
         if hint is not None:
             fallback_out.update(hint)
     fallback_hops = provenance_store.fallback_hops_from_tracker(fallback_tracker)
-    archived = audit_cache.is_archived_dir(resolved_dir, essay_id)
+    archived = bool(is_archived) or audit_cache.is_archived_dir(resolved_dir, essay_id)
     if evaluated is None:
-        if fallback_hops:
+        if fallback_hops and not archived:
             provenance_store.record_decision_provenance_run(
                 resolved_dir,
                 stage="plan_audit",
                 fallback_hops=fallback_hops,
-                is_archived=archived,
+                is_archived=False,
                 essay_id=essay_id,
             )
         return None
     answers, provider_name, model_name = evaluated
-    provenance_store.record_decision_provenance_run(
-        resolved_dir,
-        stage="plan_audit",
-        providers_used=[
-            {
-                "provider": provider_name,
-                "model": model_name,
-                "prompt_version": PLAN_AUDIT_PROMPT_VERSION,
-            }
-        ],
-        fallback_hops=fallback_hops,
-        is_archived=archived,
-        essay_id=essay_id,
-    )
+    if not archived:
+        provenance_store.record_decision_provenance_run(
+            resolved_dir,
+            stage="plan_audit",
+            providers_used=[
+                {
+                    "provider": provider_name,
+                    "model": model_name,
+                    "prompt_version": PLAN_AUDIT_PROMPT_VERSION,
+                }
+            ],
+            fallback_hops=fallback_hops,
+            is_archived=False,
+            essay_id=essay_id,
+        )
 
     sentinel_flag = decision_client.evaluate_sentinel_answer(
         answers.get(decision_client.SENTINEL_QUESTION_ID)
@@ -760,6 +762,7 @@ def audit_plan_evidence(
             expected_primary_provider=expected_primary,
             prompt_version=PLAN_AUDIT_PROMPT_VERSION,
             graph_sha256=graph_sha,
+            force_memory_only=archived,
         )
     return verdicts
 
