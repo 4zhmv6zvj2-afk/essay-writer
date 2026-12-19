@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import runpy
 import stat
+import sys
 import zipfile
 from pathlib import Path
 
@@ -57,7 +59,7 @@ def _runner(calls: list[tuple[list[str], Path]]):
     return run
 
 
-def test_prompt_text_ships_with_the_copy():
+def test_prompt_text_ships_with_the_copy(monkeypatch):
     root = package_root() / "FIRST-RUN.txt"
     packaged = package_root() / "src" / "essay_writer" / "FIRST-RUN.txt"
     assert root.is_file()
@@ -85,8 +87,19 @@ def test_prompt_text_ships_with_the_copy():
     assert "grok --version" in text
     assert "defaults to Cursor" not in text
     assert "mid_office_shell" not in text
-    bootstrap = (package_root() / "first_run.py").read_text(encoding="utf-8")
-    assert "python_bootstrap.bootstrap" in bootstrap
+    seen: list[tuple[list[str], Path]] = []
+
+    def fake_bootstrap(argv: list[str], root: Path) -> int:
+        seen.append((list(argv), Path(root)))
+        return 0
+
+    monkeypatch.setattr("essay_writer.install.python_bootstrap.bootstrap", fake_bootstrap)
+    monkeypatch.setattr(sys, "argv", ["first_run.py", "--attach-mcp"])
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_path(str(package_root() / "first_run.py"), run_name="__main__")
+    assert exited.value.code == 0
+    assert seen == [(["--attach-mcp"], package_root().resolve())]
 
 
 def test_project_mcp_attaches_essay_writer_without_the_reviewer():

@@ -1,6 +1,5 @@
 """Wipe for the app-folder run logs. Speech only; no settings toggle."""
 
-import inspect
 import json
 
 from helpers import open_sequence
@@ -12,7 +11,8 @@ from essay_writer.diagnostics.debug_log import (
     wipe_operator_log_files,
 )
 from essay_writer.diagnostics.redaction import LOG_FILENAME, ML_EVENTS_FILENAME
-from essay_writer.install.setup import essay_setup
+from essay_writer.install.setup import essay_setup, setup_prompt
+from essay_writer.mcp.server_vnext import WRITER_TOOL_SPECS, dispatch_writer_tool
 
 PHRASES = (
     "delete the logs",
@@ -85,5 +85,27 @@ def test_refused_speech_does_not_touch_the_logs(workspace, monkeypatch):
 
 
 def test_no_wipe_button_or_settings_toggle(workspace):
-    setup_src = inspect.getsource(essay_setup)
-    assert "wipe" not in setup_src.casefold()
+    preview = essay_setup(
+        app_path=str(workspace / "app"),
+        kb1_path=str(workspace / "kb1"),
+        step="preview",
+    )
+    assert preview["ok"] is True
+    assert "wipe" not in json.dumps(preview).casefold()
+    assert "wipe" not in setup_prompt().casefold()
+
+    system_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_system")
+    assert "wipe" not in (system_spec.description or "").casefold()
+    assert "wipe" not in json.dumps(system_spec.input_schema).casefold()
+
+    dispatched = dispatch_writer_tool(
+        "essay_system",
+        {
+            "action": "setup",
+            "app_path": str(workspace / "app"),
+            "kb1_path": str(workspace / "kb1"),
+            "step": "preview",
+        },
+    )
+    assert dispatched.is_error is False
+    assert "wipe" not in json.dumps(dispatched.structured_content).casefold()

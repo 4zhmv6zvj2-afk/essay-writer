@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import io
 import os
 import threading
@@ -428,12 +427,34 @@ def test_bound_reader_closes_its_session_when_the_log_write_fails(workspace, mon
     assert build_status._sessions[opened]["stage"] == ""
 
 
-def test_build_covered_one_bind_for_both_shells():
-    """essay-midlog-c1. The reader binds the run folder before it writes any exit line."""
-    reader = inspect.getsource(follow_mid_process)
-    assert "bind_workspace_root(home)" in reader
-    assert "live_workspace_root()" in reader
-    assert "if shell" not in reader
+@pytest.mark.parametrize("shell", ("grok", "cursor"))
+def test_build_covered_one_bind_for_both_shells(shell, workspace, monkeypatch):
+    """essay-midlog-c1. Both shells bind the start run folder and leave a moved root clean."""
+    from essay_writer.diagnostics import build_status
+
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    seq = open_sequence()
+    original_log = debug_log_path(seq)
+    original_session = work_dir(seq) / "mid-session.json"
+    begin_mid_build(seq, "gathering", subject=QUESTION)
+    assert original_session.is_file()
+
+    hold, thread = _hold_reader(seq, shell)
+    later = _move_root(workspace, monkeypatch)
+    _finish_reader(hold, thread)
+
+    assert seq not in build_status._sessions
+    assert session_open(seq) is False
+    assert original_session.is_file() is False
+    assert not (later / "Essay-writer" / ESSAY).exists()
+    assert list(later.rglob("debug.log")) == []
+    assert list(later.rglob("mid-session.json")) == []
+    _no_stop_line(seq)
+
+    if shell == "grok":
+        assert original_log.is_file()
+        original_text = original_log.read_text(encoding="utf-8")
+        assert "shell=Build" in original_text and "shell_event=exit" in original_text
 
 
 def test_ac5_build_covered_cursor_and_grok_share_rules():
