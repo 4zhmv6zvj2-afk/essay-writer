@@ -745,7 +745,7 @@ class GoogleOAuthTokenCache:
                 if cached is not None:
                     self._cache.pop(cache_key, None)
 
-        if deadline_seconds <= 0.0:
+        if not (deadline_seconds > 0.0):
             return None
 
         finite_deadline = math.isfinite(deadline_seconds)
@@ -753,7 +753,14 @@ class GoogleOAuthTokenCache:
         refresh_lock = self._get_refresh_lock(cache_key)
         if finite_deadline:
             wait_seconds = deadline_at - self._clock.monotonic()
-            if wait_seconds <= 0.0 or not refresh_lock.acquire(timeout=wait_seconds):
+            if not (wait_seconds > 0.0):
+                return None
+            wait_seconds = min(wait_seconds, threading.TIMEOUT_MAX)
+            try:
+                acquired = refresh_lock.acquire(timeout=wait_seconds)
+            except (OverflowError, ValueError):
+                return None
+            if not acquired:
                 return None
         else:
             refresh_lock.acquire()
@@ -769,7 +776,7 @@ class GoogleOAuthTokenCache:
                     self._cache.pop(cache_key, None)
 
             remaining = (deadline_at - now_locked) if finite_deadline else deadline_seconds
-            if remaining <= 0.0:
+            if not (remaining > 0.0):
                 return None
 
             form = urllib.parse.urlencode(

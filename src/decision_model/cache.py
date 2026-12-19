@@ -387,9 +387,13 @@ class HardenedFileCacheStore:
             for ns_name, ns_obj in ns_map.items():
                 if not isinstance(ns_name, str) or not isinstance(ns_obj, dict):
                     return None
-                if not isinstance(ns_obj.get("entries"), dict) or not isinstance(
-                    ns_obj.get("order"), list
-                ):
+                entries = ns_obj.get("entries")
+                order = ns_obj.get("order")
+                if not isinstance(entries, dict) or not isinstance(order, list):
+                    return None
+                if not all(isinstance(k, str) and isinstance(v, dict) for k, v in entries.items()):
+                    return None
+                if not all(isinstance(k, str) for k in order):
                     return None
         return payload
 
@@ -571,7 +575,7 @@ class HardenedFileCacheStore:
                     if not isinstance(order, list):
                         order = []
                     entries[key] = entry
-                    order = [k for k in order if k != key and k in entries]
+                    order = [k for k in order if isinstance(k, str) and k != key and k in entries]
                     order.append(key)
                     ns_obj["order"] = order
                 payload_text = self._fit_and_encode(doc)

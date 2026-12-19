@@ -1214,6 +1214,13 @@ def test_overflow_int_in_response_and_oauth_expires_in() -> None:
         SentinelConfig(threshold=huge)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="threshold"):
         SentinelConfig(threshold=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="sentinel_threshold"):
+        CheckSpec(
+            spec_id="c1",
+            mode="noul",
+            instructions="Check.",
+            sentinel_threshold=huge,  # type: ignore[arg-type]
+        )
 
     # Provider response with 10**400 probability -> invalid_response fallback (returns None).
     q = [DecisionQuestion(question_id="q1", kind="noul", instructions="Check.")]
@@ -1271,6 +1278,29 @@ def test_overflow_int_in_response_and_oauth_expires_in() -> None:
     assert res2 is not None
     assert res2[2] is False
     assert oauth_calls == 2
+
+    # NaN deadline returns None cleanly without blocking; huge finite deadline avoids OverflowError.
+    assert (
+        cache.get_access_token(
+            adc=adc,
+            project="demo-proj-1",
+            tenant="t1",
+            transport=_StubTransport(oauth_huge_expires),
+            deadline_seconds=float("nan"),
+        )
+        is None
+    )
+    assert oauth_calls == 2
+    res_huge_dl = cache.get_access_token(
+        adc=adc,
+        project="demo-proj-1",
+        tenant="t1",
+        transport=_StubTransport(oauth_huge_expires),
+        deadline_seconds=1e300,
+    )
+    assert res_huge_dl is not None
+    assert res_huge_dl[0] == "ya29.test-huge-tok"
+    assert oauth_calls == 3
 
 
 def test_evaluate_check_sentinel_config_affects_cache_key() -> None:
@@ -1443,6 +1473,17 @@ def test_hardened_file_cache_malformed_nested_shape_and_key_scrubbing(tmp_path: 
     # Writing over malformed nested JSON succeeds cleanly with no AttributeError.
     store.put_many([("ns", "k1", {"label": "ok"})], tenant="default")
     assert store.get("ns", "k1", tenant="default") == {"label": "ok"}
+
+    # Unhashable non-string elements in order list fail cleanly and self-heal on write.
+    store.cache_path.write_text(
+        json.dumps(
+            {"schema_version": 2, "tenants": {"default": {"ns": {"entries": {}, "order": [[]]}}}}
+        ),
+        encoding="utf-8",
+    )
+    assert store.get("ns", "k1", tenant="default") is None
+    store.put_many([("ns", "k2", {"label": "healed"})], tenant="default")
+    assert store.get("ns", "k2", tenant="default") == {"label": "healed"}
 
     # Dict keys carrying secrets or local paths are scrubbed before persistence.
     secret_key = f"sk-{'or-v1-'}{'AbCd1234567890'}"
