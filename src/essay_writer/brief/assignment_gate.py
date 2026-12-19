@@ -103,12 +103,12 @@ from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
 _SCHEME_HEAD = re.compile(
-    r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)[ \t]*+:?[ \t]*+(.*)$"
+    r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)[^\S\r\n]*+:?[^\S\r\n]*+(.*)$"
 )
 _WEIGHTS_HEAD = re.compile(
     r"(?im)^#{0,3}\s*(section\s+weights?|marking\s+breakdown|assessment\s+breakdown|"
     r"mark\s+breakdown|grade\s+breakdown|mark\s+allocation|points?\s+breakdown|weightings?)"
-    r"(?:\s*\([^)\n]{0,40}\))?[ \t]*+:?[ \t]*+(.*)$"
+    r"(?:\s*\([^)\n]{0,40}\))?[^\S\r\n]*+:?[^\S\r\n]*+(.*)$"
 )
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
@@ -1244,7 +1244,7 @@ _TASK_STOP_HEADING = re.compile(
     r"format|genre|formatting|presentation|assessment\s+type|assignment\s+type|"
     r"module\s+code|module\s+title)\s*+:?\s*+$|"
     r"(?:word\s+count|assessment\s+type|assignment\s+type|module\s+(?:code|title)|"
-    r"submission\s+(?:date|deadline)|due\s+date|weighting)\s*(?:\t| {2,})\S)"
+    r"submission\s+(?:date|deadline)|due\s+date|weighting)(?:[^\S\r\n\t]*+\t[^\S\r\n]*+|[^\S\r\n\t]{2,}+)\S)"
 )
 
 

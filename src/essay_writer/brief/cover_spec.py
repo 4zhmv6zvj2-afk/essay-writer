@@ -24,7 +24,7 @@ _MODULE_CODE = re.compile(
     rf"({_CODE_CORE}){_CODE_BOUNDARY}"
 )
 _INLINE_MODULE_CODE = re.compile(
-    rf"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*({_CODE_CORE}){_CODE_BOUNDARY}"
+    rf"(?i:\bmodule(?:\s++code\b\s*+[:\-]?|\s*+[:\-]))\s*+({_CODE_CORE}){_CODE_BOUNDARY}"
 )
 _MODULE_TITLE = re.compile(
     r"(?im)^[ \t]*+(?:\|[ \t]*+)?(?:module|course|unit|subject|paper)[ \t]++(?:title|name)"
