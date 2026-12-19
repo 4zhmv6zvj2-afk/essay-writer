@@ -386,9 +386,7 @@ def test_a_failed_download_does_not_leave_a_partial_file(workspace, monkeypatch)
     monkeypatch.setattr(safe_url, "_open", transport)
     target = workspace / "essay-writer.tar.gz"
     with pytest.raises(update.UpdateError) as caught:
-        update._download(
-            "https://github.com/example/essay-writer/releases/download/v0/a.tgz", target
-        )
+        update._download(f"https://github.com/{update.REPO}/releases/download/v0/a.tgz", target)
     assert calls["n"] == 3
     assert target.exists() is False
     assert "Try" in str(caught.value)

@@ -7,7 +7,6 @@ remains the sole owner of ``sqlite3`` imports in the package.
 from __future__ import annotations
 
 import json
-import shutil
 import stat
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
@@ -16,7 +15,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.domain.ir import ManuscriptIR
-from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import OS_ROOT_SYMLINK_NAMES
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
@@ -147,7 +146,7 @@ def validate_sqlite_bytes(
         raise ValueError("SQLite database bytes are truncated.")
     with tempfile.TemporaryDirectory(prefix=".seq-validate-") as tmp_dir:
         tmp_db = Path(tmp_dir) / "validate.db"
-        tmp_db.write_bytes(raw)
+        replace_bytes(tmp_db, raw)
         conn = sqlite_mod.connect(
             readonly_sqlite_uri(tmp_db),
             uri=True,
@@ -210,10 +209,10 @@ def recover_hot_journal(
 def _copy_db_and_sidecars_to_temp(db_path: Path, tmp_dir: Path) -> Path:
     refuse_symlink_sidecars(db_path)
     tmp_db = tmp_dir / db_path.name
-    shutil.copyfile(db_path, tmp_db)
+    replace_bytes(tmp_db, db_path.read_bytes())
     for sidecar in sidecar_paths(db_path):
         if sidecar.is_file() and not sidecar.is_symlink():
-            shutil.copyfile(sidecar, tmp_dir / sidecar.name)
+            replace_bytes(tmp_dir / sidecar.name, sidecar.read_bytes())
     return tmp_db
 
 
