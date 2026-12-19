@@ -331,6 +331,26 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
         option_titles=("Approve final draft for Word export", "Not yet — request revisions"),
         note_description="Optional revision note if you want changes first.",
     ),
+    "delete_project": _CheckpointPopupCopy(
+        header="Delete Essay",
+        decision_title="Delete confirmation",
+        decision_description="Permanently delete this essay project, or cancel to keep it.",
+        option_titles=("Permanently delete essay", "Cancel — keep essay"),
+        note_description="Optional note.",
+    ),
+    "restore_backup": _CheckpointPopupCopy(
+        header="Restore Backup Snapshot",
+        decision_title="Restore confirmation",
+        decision_description=(
+            "Restore this saved backup snapshot and overwrite your current draft state, "
+            "or cancel to keep your current draft."
+        ),
+        option_titles=(
+            "Restore backup (overwrite current draft)",
+            "Cancel — keep current draft",
+        ),
+        note_description="Optional note.",
+    ),
 }
 
 
