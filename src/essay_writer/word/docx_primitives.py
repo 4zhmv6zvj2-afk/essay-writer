@@ -30,6 +30,7 @@ from essay_writer.diagnostics.incident import note
 from essay_writer.model_contract import ContractRefusal, parse_word_title
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
+from essay_writer.workspace.paths import refuse_absolute_symlink_chain
 
 if TYPE_CHECKING:
     from docx.document import Document as DocumentType
@@ -46,6 +47,8 @@ MAX_DOCX_FILE_BYTES = 50 * 1024 * 1024
 MAX_DOCX_ENTRIES = 2_000
 MAX_DOCX_MEMBER_BYTES = 20 * 1024 * 1024
 MAX_DOCX_TOTAL_UNCOMPRESSED = 64 * 1024 * 1024
+MAX_DOCX_COMPRESSION_RATIO = 100
+MIN_COMPRESSION_RATIO_CHECK_BYTES = 1 * 1024 * 1024
 MAX_DOCX_MEMBER_NAME_BYTES = 512
 MAX_DOCX_RELS_BYTES = 1 * 1024 * 1024
 MAX_DOCX_RELS_ENTRIES = 5_000
@@ -66,12 +69,14 @@ MAX_STYLES_XML_BYTES: Final[int] = 2 * 1024 * 1024
 _UNSAFE_XML_DECL_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE
 )
-_UNSAFE_XML_UTF16_TOKENS: Final[tuple[bytes, ...]] = (
-    "<!ENTITY".encode("utf-16le"),
-    "<!DOCTYPE".encode("utf-16le"),
-    "<!ENTITY".encode("utf-16be"),
-    "<!DOCTYPE".encode("utf-16be"),
+_UNSAFE_XML_WIDE_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = tuple(
+    re.compile(
+        b"|".join(re.escape(token.encode(enc)) for token in ("<!DOCTYPE", "<!ENTITY")),
+        re.IGNORECASE,
+    )
+    for enc in ("utf-16le", "utf-16be", "utf-32le", "utf-32be")
 )
+_UNSAFE_XML_TAIL_BYTES: Final[int] = 64
 _SAFE_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
 )
@@ -127,8 +132,7 @@ def read_zip_member_bounded(
 def _has_unsafe_xml_decl(raw: bytes) -> bool:
     if _UNSAFE_XML_DECL_RE.search(raw) is not None:
         return True
-    upper = raw.upper()
-    return any(tok in upper or tok in raw for tok in _UNSAFE_XML_UTF16_TOKENS)
+    return any(pattern.search(raw) is not None for pattern in _UNSAFE_XML_WIDE_PATTERNS)
 
 
 def parse_xml_safe(raw: bytes) -> Any | None:
@@ -209,11 +213,16 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
         total = 0
         rels_total_bytes = 0
         rels_total_entries = 0
+        seen_names: set[str] = set()
         for info in infos:
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise ValueError("Word document must not contain symlink ZIP members.")
             if _is_unsafe_zip_member_name(info.filename):
                 raise ValueError("Word document contains an unsafe ZIP member path.")
+            folded_name = info.filename.lstrip("/").casefold()
+            if folded_name in seen_names:
+                raise ValueError("Word document contains duplicate ZIP member names.")
+            seen_names.add(folded_name)
             if (
                 len(info.filename.encode("utf-8", errors="surrogatepass"))
                 > MAX_DOCX_MEMBER_NAME_BYTES
@@ -221,11 +230,18 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
                 raise ValueError("Word document contains an oversized ZIP member name.")
             if info.file_size > MAX_DOCX_MEMBER_BYTES:
                 raise ValueError("Word document contains an oversized ZIP member.")
+            if info.file_size > MIN_COMPRESSION_RATIO_CHECK_BYTES and (
+                info.compress_size <= 0
+                or info.file_size > info.compress_size * MAX_DOCX_COMPRESSION_RATIO
+            ):
+                raise ValueError("Word document contains a suspiciously compressed ZIP member.")
             is_rels = info.filename.casefold().endswith(".rels")
+            is_xml = is_rels or info.filename.casefold().endswith(".xml")
             if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
                 raise ValueError("Word document relationships exceed size limit.")
             member_total = 0
             rels_chunks: list[bytes] = []
+            xml_tail = b""
             with archive.open(info, "r") as handle:
                 while True:
                     chunk = handle.read(65536)
@@ -235,6 +251,18 @@ def validate_docx_archive(source: Path | bytes | bytearray) -> None:
                     total += len(chunk)
                     if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
                         raise ValueError("Word document uncompressed size exceeds limit.")
+                    if member_total > MIN_COMPRESSION_RATIO_CHECK_BYTES and (
+                        info.compress_size <= 0
+                        or member_total > info.compress_size * MAX_DOCX_COMPRESSION_RATIO
+                    ):
+                        raise ValueError(
+                            "Word document contains a suspiciously compressed ZIP member."
+                        )
+                    if is_xml:
+                        window = xml_tail + chunk
+                        if _has_unsafe_xml_decl(window):
+                            raise ValueError("Word document contains disallowed XML declarations.")
+                        xml_tail = window[-_UNSAFE_XML_TAIL_BYTES:]
                     if is_rels:
                         rels_total_bytes += len(chunk)
                         if rels_total_bytes > MAX_DOCX_RELS_BYTES:
@@ -257,8 +285,10 @@ def strip_control_and_bidi(text: str) -> str:
 def read_docx_bytes_bounded(path: Path) -> bytes:
     """Read a Word document file once without following symlinks into bounded bytes."""
     source = Path(path)
-    if source.is_symlink():
-        raise ValueError("Word document must not be a symlink.")
+    try:
+        refuse_absolute_symlink_chain(source)
+    except OSError as exc:
+        raise ValueError("Word document must not be a symlink.") from exc
     flags = os.O_RDONLY
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
@@ -397,6 +427,57 @@ def iter_table_tc_elements(
             emitted += 1
             if emitted >= max_cells:
                 return
+
+
+def iter_body_blocks(document: Any) -> Iterator[tuple[str, Any]]:
+    """Yield ``("p", <w:p>)`` and ``("tbl", <w:tbl>)`` children of a document body in order."""
+    doc_el = getattr(document, "element", None)
+    body_el = getattr(doc_el, "body", None) if doc_el is not None else None
+    if body_el is None:
+        return
+    for child in body_el:
+        tag = getattr(child, "tag", None)
+        if tag == _W_P:
+            yield ("p", child)
+        elif tag == _W_TBL:
+            yield ("tbl", child)
+
+
+def iter_table_row_paragraphs(
+    tbl_el: Any,
+    *,
+    max_cells: int = MAX_DOCX_TABLE_CELLS,
+) -> Iterator[tuple[tuple[Any, ...], ...]]:
+    """Yield rows of unique cells as tuples of ``<w:p>`` elements, bounded by ``max_cells``."""
+    seen: set[int] = set()
+    emitted = 0
+
+    def _walk_tbl(node: Any) -> Iterator[tuple[tuple[Any, ...], ...]]:
+        nonlocal emitted
+        for tr in node.findall(_W_TR):
+            row_cells: list[tuple[Any, ...]] = []
+            for tc in tr.findall(_W_TC):
+                ident = id(tc)
+                if ident in seen:
+                    continue
+                seen.add(ident)
+                emitted += 1
+                if emitted > max_cells:
+                    return
+                direct_ps = tuple(tc.findall(_W_P))
+                if direct_ps:
+                    row_cells.append(direct_ps)
+                for nested in tc.findall(_W_TBL):
+                    if row_cells:
+                        yield tuple(row_cells)
+                        row_cells = []
+                    yield from _walk_tbl(nested)
+                    if emitted > max_cells:
+                        return
+            if row_cells:
+                yield tuple(row_cells)
+
+    yield from _walk_tbl(tbl_el)
 
 
 def tc_text(tc: Any) -> str:
@@ -660,6 +741,7 @@ _W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
 _W_TAB = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}tab"
 _W_BR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}br"
 _W_CR = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}cr"
+_W_NO_BREAK_HYPHEN = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}noBreakHyphen"
 _W_FLD_CHAR = qn("w:fldChar")
 _W_FLD_CHAR_TYPE = qn("w:fldCharType")
 _W_FLD_SIMPLE = qn("w:fldSimple")
@@ -693,6 +775,9 @@ def _collect_revision_text(node: Any, out: list[str], *, root: Any) -> None:
         if tag == _W_T:
             if child.text:
                 out.append(child.text)
+            continue
+        if tag == _W_NO_BREAK_HYPHEN:
+            out.append("-")
             continue
         if tag == _W_TAB:
             out.append("\t")
@@ -757,8 +842,8 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
                 else:
                     chunks.append(node.text)
             return
-        if tag in (_W_TAB, _W_BR, _W_CR):
-            piece = "\t" if tag == _W_TAB else "\n"
+        if tag in (_W_TAB, _W_BR, _W_CR, _W_NO_BREAK_HYPHEN):
+            piece = "-" if tag == _W_NO_BREAK_HYPHEN else ("\t" if tag == _W_TAB else "\n")
             if depth > 0:
                 if in_result:
                     result_parts.append(piece)
@@ -795,7 +880,17 @@ def is_page_break_paragraph(p_el: Any) -> bool:
     if paragraph_text(p_el).strip():
         return False
     w_type = qn("w:type")
-    return any(br.get(w_type) == "page" for br in p_el.iter(_W_BR))
+    stack = [p_el]
+    while stack:
+        node = stack.pop()
+        for child in node:
+            tag = getattr(child, "tag", None)
+            if tag in SKIP_REVISION_TAGS:
+                continue
+            if tag == _W_BR and child.get(w_type) == "page":
+                return True
+            stack.append(child)
+    return False
 
 
 @dataclass(frozen=True)
@@ -1019,6 +1114,13 @@ _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/mai
 _W14_NS: Final[str] = "http://schemas.microsoft.com/office/word/2010/wordml"
 _W15_NS: Final[str] = "http://schemas.microsoft.com/office/word/2012/wordml"
 _W_BODY: Final[str] = f"{{{_W_NS}}}body"
+_W_TBL: Final[str] = f"{{{_W_NS}}}tbl"
+_W_TR: Final[str] = f"{{{_W_NS}}}tr"
+_W_TC: Final[str] = f"{{{_W_NS}}}tc"
+_W_FOOTNOTE: Final[str] = f"{{{_W_NS}}}footnote"
+_W_ENDNOTE: Final[str] = f"{{{_W_NS}}}endnote"
+_W_TYPE: Final[str] = f"{{{_W_NS}}}type"
+_NOTE_SEPARATOR_TYPES: Final[frozenset[str]] = frozenset({"separator", "continuationSeparator"})
 _W_COMMENT: Final[str] = f"{{{_W_NS}}}comment"
 _W_COMMENT_RANGE_START: Final[str] = f"{{{_W_NS}}}commentRangeStart"
 _W_COMMENT_RANGE_END: Final[str] = f"{{{_W_NS}}}commentRangeEnd"
@@ -1135,6 +1237,9 @@ def _collect_comment_node_text(comment_el: Any) -> str:
             if node.text:
                 chunks.append(node.text)
             return
+        if tag == _W_NO_BREAK_HYPHEN:
+            chunks.append("-")
+            return
         if tag == _W_TAB:
             chunks.append(" ")
             return
@@ -1148,14 +1253,16 @@ def _collect_comment_node_text(comment_el: Any) -> str:
     return _sanitize_comment_body("".join(chunks))
 
 
-def _comment_para_id(comment_el: Any) -> str:
-    """Return the last ``w14:paraId`` inside a ``<w:comment>`` element, if present."""
-    p_nodes = comment_el.findall(_W_P)
-    for p_el in reversed(p_nodes):
-        para_id = p_el.get(_W14_PARA_ID)
-        if para_id:
-            return str(para_id).strip()
-    return ""
+def _comment_para_ids(comment_el: Any) -> tuple[str, ...]:
+    """Return all normalized ``w14:paraId`` values inside a ``<w:comment>`` element."""
+    ids: list[str] = []
+    seen: set[str] = set()
+    for p_el in comment_el.findall(_W_P):
+        para_id = str(p_el.get(_W14_PARA_ID) or "").strip().lower()
+        if para_id and para_id not in seen:
+            seen.add(para_id)
+            ids.append(para_id)
+    return tuple(ids)
 
 
 def _parse_comments_extended(
@@ -1176,10 +1283,10 @@ def _parse_comments_extended(
     parent_by_para: dict[str, str] = {}
     done_by_para: dict[str, bool] = {}
     for elem in root.iter(_W15_COMMENT_EX):
-        para_id = str(elem.get(_W15_PARA_ID) or "").strip()
+        para_id = str(elem.get(_W15_PARA_ID) or "").strip().lower()
         if not para_id:
             continue
-        parent_id = str(elem.get(_W15_PARA_ID_PARENT) or "").strip()
+        parent_id = str(elem.get(_W15_PARA_ID_PARENT) or "").strip().lower()
         if parent_id:
             parent_by_para[para_id] = parent_id
         done_raw = elem.get(_W15_DONE)
@@ -1199,8 +1306,12 @@ def _collect_document_comment_anchors(
     if body_el is None or not known_ids:
         return {}, {}
 
+    closed_ids: frozenset[str] = frozenset(
+        cid for end_el in body_el.iter(_W_COMMENT_RANGE_END) if (cid := end_el.get(_W_ID))
+    )
     excerpt_cap = MAX_TUTOR_EXCERPT_CHARS * 2
     active_ids: list[str] = []
+    unclosed_para_stack: list[list[str]] = []
     excerpt_chunks: dict[str, list[str]] = {}
     excerpt_lens: dict[str, int] = {}
     fallback_para: dict[str, str] = {}
@@ -1249,6 +1360,8 @@ def _collect_document_comment_anchors(
             if cid is not None and cid in known_ids:
                 if cid not in active_ids:
                     active_ids.append(cid)
+                    if cid not in closed_ids and unclosed_para_stack:
+                        unclosed_para_stack[-1].append(cid)
                 anchor_headings.setdefault(cid, current_heading)
                 if current_para_el is not None:
                     fallback_para.setdefault(cid, _current_para_visible())
@@ -1268,6 +1381,13 @@ def _collect_document_comment_anchors(
                     fallback_para.setdefault(cid, _current_para_visible())
             return
 
+        if tag == _W_TC:
+            saved_heading = current_heading
+            for child in node:
+                _walk(child, in_para=in_para)
+            current_heading = saved_heading
+            return
+
         if tag == _W_P and not in_para:
             if active_ids:
                 for cid in active_ids:
@@ -1278,6 +1398,7 @@ def _collect_document_comment_anchors(
             prev_cache = current_para_text_cache
             current_para_el = node
             current_para_text_cache = None
+            unclosed_para_stack.append([])
 
             style_name = paragraph_style_name(node, style_names)
             is_heading_style = style_name.casefold().startswith("heading")
@@ -1291,6 +1412,9 @@ def _collect_document_comment_anchors(
             for child in node:
                 _walk(child, in_para=True)
 
+            for unclosed_cid in unclosed_para_stack.pop():
+                if unclosed_cid in active_ids:
+                    active_ids.remove(unclosed_cid)
             current_para_el = prev_para
             current_para_text_cache = prev_cache
             return
@@ -1298,6 +1422,10 @@ def _collect_document_comment_anchors(
         if tag == _W_T:
             if node.text:
                 _append_active(node.text)
+            return
+
+        if tag == _W_NO_BREAK_HYPHEN:
+            _append_active("-")
             return
 
         if tag in (_W_TAB, _W_BR, _W_CR):
@@ -1320,6 +1448,36 @@ def _collect_document_comment_anchors(
         excerpts[cid] = cleaned
         headings[cid] = anchor_headings.get(cid, "")
     return excerpts, headings
+
+
+def extract_docx_note_paragraphs_from_bytes(raw_bytes: bytes) -> tuple[Any, ...]:
+    """Extract non-separator paragraph elements from ``word/footnotes.xml`` and ``word/endnotes.xml``."""
+    paragraphs: list[Any] = []
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
+            for part_name, note_tag in (
+                ("word/footnotes.xml", _W_FOOTNOTE),
+                ("word/endnotes.xml", _W_ENDNOTE),
+            ):
+                member = _find_zip_member(archive, part_name)
+                if member is None:
+                    continue
+                try:
+                    part_bytes = read_zip_member_bounded(archive, member, MAX_DOCX_MEMBER_BYTES)
+                except ValueError:
+                    continue
+                root = parse_xml_safe(part_bytes)
+                if root is None:
+                    continue
+                for note_el in root.findall(note_tag):
+                    note_type = str(note_el.get(_W_TYPE) or "").strip()
+                    if note_type in _NOTE_SEPARATOR_TYPES:
+                        continue
+                    for p_el in note_el.findall(_W_P):
+                        paragraphs.append(p_el)
+    except (zipfile.BadZipFile, KeyError, OSError):
+        return ()
+    return tuple(paragraphs)
 
 
 def extract_docx_comments_from_bytes(
@@ -1345,7 +1503,7 @@ def extract_docx_comments_from_bytes(
             if comments_root is None:
                 return ()
 
-            raw_entries: list[tuple[str, str, str | None, str, str]] = []
+            raw_entries: list[tuple[str, str, str | None, str, tuple[str, ...]]] = []
             for comment_el in comments_root.iter(_W_COMMENT):
                 if len(raw_entries) >= MAX_TUTOR_COMMENTS:
                     break
@@ -1360,16 +1518,20 @@ def extract_docx_comments_from_bytes(
                     or "Tutor"
                 )
                 date_val = _sanitize_comment_date(comment_el.get(_W_DATE))
-                para_id = _comment_para_id(comment_el)
-                raw_entries.append((raw_id, author, date_val, comment_text, para_id))
+                para_ids = _comment_para_ids(comment_el)
+                raw_entries.append((raw_id, author, date_val, comment_text, para_ids))
 
             if not raw_entries:
                 return ()
 
             parent_by_para, done_by_para = _parse_comments_extended(archive)
-            raw_id_by_para = {
-                para_id: raw_id for raw_id, _, _, _, para_id in raw_entries if para_id and raw_id
-            }
+            raw_id_by_para: dict[str, str] = {}
+            para_ids_by_raw_id: dict[str, tuple[str, ...]] = {}
+            for raw_id, _, _, _, para_ids in raw_entries:
+                if raw_id:
+                    para_ids_by_raw_id[raw_id] = para_ids
+                    for pid in para_ids:
+                        raw_id_by_para.setdefault(pid, raw_id)
 
             known_ids = frozenset(raw_id for raw_id, _, _, _, _ in raw_entries if raw_id)
             body_el: Any = None
@@ -1408,13 +1570,50 @@ def extract_docx_comments_from_bytes(
                 known_headings=known_headings,
             )
 
-            def _resolve_thread_fields(raw_id: str, para_id: str) -> tuple[str, str, bool]:
+            missing_ids = frozenset(cid for cid in known_ids if not excerpts.get(cid))
+            if missing_ids:
+                for note_part in ("word/footnotes.xml", "word/endnotes.xml"):
+                    if not missing_ids:
+                        break
+                    note_member = _find_zip_member(archive, note_part)
+                    if note_member is None:
+                        continue
+                    try:
+                        note_bytes = read_zip_member_bounded(
+                            archive, note_member, MAX_DOCX_MEMBER_BYTES
+                        )
+                    except ValueError:
+                        continue
+                    note_root = parse_xml_safe(note_bytes)
+                    if note_root is None:
+                        continue
+                    note_excerpts, note_headings = _collect_document_comment_anchors(
+                        note_root,
+                        known_ids=missing_ids,
+                        style_names=style_names,
+                        known_headings=known_headings,
+                    )
+                    for cid, exc_text in note_excerpts.items():
+                        if exc_text:
+                            excerpts[cid] = exc_text
+                            if not headings.get(cid) and note_headings.get(cid):
+                                headings[cid] = note_headings[cid]
+                    missing_ids = frozenset(cid for cid in missing_ids if not excerpts.get(cid))
+
+            def _resolve_thread_fields(
+                raw_id: str, para_ids: tuple[str, ...]
+            ) -> tuple[str, str, bool]:
                 excerpt = excerpts.get(raw_id, "")
                 heading = headings.get(raw_id, "")
-                resolved = done_by_para.get(para_id, False) if para_id else False
-                resolved_explicit = para_id in done_by_para if para_id else False
+                resolved = False
+                resolved_explicit = False
+                for pid in reversed(para_ids):
+                    if pid in done_by_para:
+                        resolved = done_by_para[pid]
+                        resolved_explicit = True
+                        break
 
-                cur_para = para_id
+                cur_para = next((pid for pid in reversed(para_ids) if pid in parent_by_para), "")
                 seen_paras: set[str] = set()
                 steps = 0
                 while cur_para and cur_para in parent_by_para and steps < 16:
@@ -1427,19 +1626,38 @@ def extract_docx_comments_from_bytes(
                         excerpt = excerpts.get(parent_raw_id, "")
                     if not heading and parent_raw_id:
                         heading = headings.get(parent_raw_id, "")
-                    if not resolved_explicit and parent_para in done_by_para:
-                        resolved = done_by_para[parent_para]
-                        resolved_explicit = True
-                    cur_para = parent_para
+                    if not resolved_explicit:
+                        if parent_para in done_by_para:
+                            resolved = done_by_para[parent_para]
+                            resolved_explicit = True
+                        elif parent_raw_id:
+                            for sib_pid in reversed(para_ids_by_raw_id.get(parent_raw_id, ())):
+                                if sib_pid in done_by_para:
+                                    resolved = done_by_para[sib_pid]
+                                    resolved_explicit = True
+                                    break
+                    if parent_para in parent_by_para:
+                        cur_para = parent_para
+                    elif parent_raw_id:
+                        cur_para = next(
+                            (
+                                sib_pid
+                                for sib_pid in reversed(para_ids_by_raw_id.get(parent_raw_id, ()))
+                                if sib_pid in parent_by_para
+                            ),
+                            "",
+                        )
+                    else:
+                        cur_para = ""
                     steps += 1
                 return excerpt, heading, resolved
 
             extracted: list[TutorComment] = []
-            for idx, (raw_id, author, date_val, comment_text, para_id) in enumerate(
+            for idx, (raw_id, author, date_val, comment_text, para_ids) in enumerate(
                 raw_entries, start=1
             ):
                 quoted_excerpt, section_heading, is_resolved = _resolve_thread_fields(
-                    raw_id, para_id
+                    raw_id, para_ids
                 )
                 extracted.append(
                     TutorComment(

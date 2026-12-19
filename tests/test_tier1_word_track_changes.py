@@ -821,6 +821,91 @@ def test_on_demand_compare_archived_v1_against_uncompiled_v2_draft(
     assert _snapshot_tree_hashes(v2_folder) == v2_hashes
 
 
+def test_track_changes_preserves_unicode_underscores_large_fallback_and_del_breaks(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.word.track_changes import MAX_WORD_DIFF_TOKENS
+
+    old_unicode = "Müller studied café naïve résumé 日本語 foo_bar in 2020."
+    new_unicode = "Müller studied café naïve résumé 日本語 foo_bar in 2021."
+    out_uni = tmp_path / "unicode-tc.docx"
+    stats_uni = write_track_changes_docx(
+        out_uni,
+        module="UNI101",
+        from_version=1,
+        to_version=2,
+        from_sections=[TrackChangesSection(heading="Findings", paragraphs=(old_unicode,))],
+        to_sections=[TrackChangesSection(heading="Findings", paragraphs=(new_unicode,))],
+    )
+    assert stats_uni.insertions == 1
+    assert stats_uni.deletions == 1
+    uni_xml = _assert_valid_track_changes_docx(out_uni)
+    accepted = "".join(
+        el.text or ""
+        for p in uni_xml.findall(f".//{{{_W_NS}}}body/{{{_W_NS}}}p")
+        for el in p.iter()
+        if el.tag == f"{{{_W_NS}}}t"
+        and not any(anc.tag == f"{{{_W_NS}}}del" for anc in el.iterancestors())
+    )
+    assert "Müller studied café naïve résumé 日本語 foo_bar in 2021." in accepted
+
+    out_cjk = tmp_path / "cjk-tc.docx"
+    stats_cjk = write_track_changes_docx(
+        out_cjk,
+        module="UNI102",
+        from_version=1,
+        to_version=2,
+        from_sections=[TrackChangesSection(heading="概要", paragraphs=("日本語の文章です。",))],
+        to_sections=[
+            TrackChangesSection(heading="概要", paragraphs=("改訂された日本語の文章です。",))
+        ],
+    )
+    assert stats_cjk.insertions >= 1
+    assert stats_cjk.deletions >= 1
+    assert stats_cjk.changed_paragraphs == 1
+
+    # Large fallback (> MAX_WORD_DIFF_TOKENS) must still keep Unicode words intact.
+    prefix = " ".join(f"w{i}" for i in range(MAX_WORD_DIFF_TOKENS + 50))
+    out_large = tmp_path / "large-unicode-tc.docx"
+    write_track_changes_docx(
+        out_large,
+        module="UNI103",
+        from_version=1,
+        to_version=2,
+        from_sections=[
+            TrackChangesSection(heading="Data", paragraphs=(f"{prefix} Müller résumé.",))
+        ],
+        to_sections=[
+            TrackChangesSection(heading="Data", paragraphs=(f"{prefix} Müller résumé revised.",))
+        ],
+    )
+    large_xml = _assert_valid_track_changes_docx(out_large)
+    large_accepted = "".join(
+        el.text or ""
+        for el in large_xml.iter(f"{{{_W_NS}}}t")
+        if not any(anc.tag == f"{{{_W_NS}}}del" for anc in el.iterancestors())
+    )
+    assert "Müller résumé revised." in large_accepted
+
+    # Deleted line breaks and tabs emit <w:br/> and <w:tab/> instead of raw control chars in w:delText.
+    out_br = tmp_path / "del-breaks-tc.docx"
+    write_track_changes_docx(
+        out_br,
+        module="UNI104",
+        from_version=1,
+        to_version=2,
+        from_sections=[TrackChangesSection(heading="Lines", paragraphs=("Alpha\nBeta\tEnd",))],
+        to_sections=[TrackChangesSection(heading="Lines", paragraphs=("Gamma",))],
+    )
+    br_xml = _assert_valid_track_changes_docx(out_br)
+    del_nodes = br_xml.findall(f".//{{{_W_NS}}}del")
+    assert del_nodes
+    del_texts = [el.text or "" for d in del_nodes for el in d.findall(f".//{{{_W_NS}}}delText")]
+    assert all("\n" not in txt and "\t" not in txt for txt in del_texts)
+    assert any(d.findall(f".//{{{_W_NS}}}br") for d in del_nodes)
+    assert any(d.findall(f".//{{{_W_NS}}}tab") for d in del_nodes)
+
+
 def test_essay_compile_schema_includes_track_changes_action_and_version_params() -> None:
     spec = next(t for t in WRITER_TOOL_SPECS if t.name == "essay_compile")
     props = spec.input_schema["properties"]

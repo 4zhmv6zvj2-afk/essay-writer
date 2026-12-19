@@ -1789,6 +1789,8 @@ def _run_visible_text(run: Any) -> str:
     for child in run:
         if child.tag == qn("w:t") and child.text:
             parts.append(child.text)
+        elif child.tag == qn("w:noBreakHyphen"):
+            parts.append("-")
         elif child.tag == qn("w:tab"):
             parts.append("\t")
         elif child.tag in {qn("w:br"), qn("w:cr")}:
@@ -1807,6 +1809,7 @@ def _iter_para_children(element: Any) -> list[Any]:
             qn("w:moveTo"),
             qn("w:sdt"),
             qn("w:sdtContent"),
+            qn("w:smartTag"),
         }:
             nodes.extend(_iter_para_children(child))
     return nodes
@@ -1870,6 +1873,8 @@ def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
                 text = ""
                 if child.tag == qn("w:t") and child.text:
                     text = child.text
+                elif child.tag == qn("w:noBreakHyphen"):
+                    text = "-"
                 elif child.tag == qn("w:tab"):
                     text = "\t"
                 elif child.tag in {qn("w:br"), qn("w:cr")}:

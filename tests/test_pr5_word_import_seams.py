@@ -245,7 +245,7 @@ def test_docx_primitives_rejects_missing_malformed_xxe_oversized_traversal_and_s
     )
     assert extract_docx_comments(bad_xml) == ()
 
-    # XXE (UTF-8 and UTF-16LE) -> empty tuple
+    # XXE (UTF-8 and UTF-16LE) -> refused at archive validation and empty at byte parser
     xxe_utf8 = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
         b'<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>'
@@ -256,7 +256,9 @@ def test_docx_primitives_rejects_missing_malformed_xxe_oversized_traversal_and_s
     xxe_docx = _inject_parts(
         base, tmp_path / "xxe.docx", extra_parts={"word/comments.xml": xxe_utf8}
     )
-    assert extract_docx_comments(xxe_docx) == ()
+    with pytest.raises(ValueError, match="disallowed XML"):
+        extract_docx_comments(xxe_docx)
+    assert extract_docx_comments_from_bytes(xxe_docx.read_bytes()) == ()
 
     xxe_utf16 = (
         '<?xml version="1.0" encoding="UTF-16"?>'
@@ -268,16 +270,31 @@ def test_docx_primitives_rejects_missing_malformed_xxe_oversized_traversal_and_s
     xxe16_docx = _inject_parts(
         base, tmp_path / "xxe16.docx", extra_parts={"word/comments.xml": xxe_utf16}
     )
-    assert extract_docx_comments(xxe16_docx) == ()
+    with pytest.raises(ValueError, match="disallowed XML"):
+        extract_docx_comments(xxe16_docx)
+    assert extract_docx_comments_from_bytes(xxe16_docx.read_bytes()) == ()
 
-    # Oversized comments.xml -> empty tuple
+    # Oversized comments.xml: deflated repetitive payload trips zip-bomb ratio guard;
+    # stored payload tests MAX_COMMENTS_XML_BYTES bound directly.
     big_xml = _make_comments_xml(
         [{"id": "0", "author": "Tutor", "text": "X" * (MAX_COMMENTS_XML_BYTES + 1024)}]
     )
     big_docx = _inject_parts(
         base, tmp_path / "oversized.docx", extra_parts={"word/comments.xml": big_xml}
     )
-    assert extract_docx_comments(big_docx) == ()
+    with pytest.raises(ValueError, match="compressed"):
+        extract_docx_comments(big_docx)
+    big_stored_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(base, "r") as zin,
+        zipfile.ZipFile(big_stored_buf, "w", compression=zipfile.ZIP_STORED) as zout,
+    ):
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/comments.xml", big_xml)
+    big_stored = tmp_path / "oversized-stored.docx"
+    big_stored.write_bytes(big_stored_buf.getvalue())
+    assert extract_docx_comments(big_stored) == ()
 
     # Filesystem symlink -> refused
     sym = tmp_path / "symlink.docx"
@@ -680,3 +697,254 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
     assert "[@S6; @S7; @S8]" in intro_out
     assert "@S6" in intro_out
     assert "@S8" in intro_out
+
+
+def test_archive_security_hardening_symlink_ancestor_doctype_dups_and_ratio(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.word.docx_primitives import open_docx_safe, read_docx_bytes_bounded
+
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    base = _build_base_docx(real_dir / "essay.docx", [("Introduction", "Body prose.")])
+
+    # Symlinked ancestor directory refused (matching execute_roll_forward_payload).
+    sym_dir = tmp_path / "sym_dir"
+    sym_dir.symlink_to(real_dir)
+    with pytest.raises(ValueError, match="symlink"):
+        read_docx_bytes_bounded(sym_dir / "essay.docx")
+    with pytest.raises(ValueError, match="symlink"):
+        import_edited_word_manuscript(
+            sym_dir / "essay.docx",
+            sequence_id="seq-sym-anc",
+            contract=_sample_contract("harvard_ctr"),
+            evidence=_sample_evidence(),
+            parent_manuscript=None,
+        )
+
+    # <!DOCTYPE / <!ENTITY in word/document.xml rejected across UTF-8, UTF-16LE/BE, UTF-32LE/BE.
+    for enc in ("utf-8", "utf-16le", "utf-16be", "utf-32le", "utf-32be"):
+        doc_xml = (
+            '<?xml version="1.0"?>'
+            '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+            f'<w:document xmlns:w="{_W_NS}"><w:body/></w:document>'
+        ).encode(enc)
+        bad_doc = _inject_parts(
+            base,
+            tmp_path / f"doctype-{enc}.docx",
+            extra_parts={"word/document.xml": doc_xml},
+        )
+        with pytest.raises(ValueError, match="disallowed XML"):
+            validate_docx_archive(bad_doc)
+        with pytest.raises(ValueError, match="disallowed XML"):
+            open_docx_safe(bad_doc)
+
+    # Duplicate ZIP member names (exact and case-variant) rejected.
+    for dup_name in ("word/comments.xml", "WORD/COMMENTS.XML"):
+        dup_buf = io.BytesIO()
+        with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(dup_buf, "w") as zout:
+            for item in zin.infolist():
+                zout.writestr(item, zin.read(item.filename))
+            zout.writestr("word/comments.xml", b"<w:comments/>")
+            zout.writestr(dup_name, b"<w:comments/>")
+        dup_docx = tmp_path / f"dup-{dup_name.replace('/', '_')}.docx"
+        dup_docx.write_bytes(dup_buf.getvalue())
+        with pytest.raises(ValueError, match="duplicate"):
+            validate_docx_archive(dup_docx)
+
+    # Extreme compression ratio (> 100x once uncompressed > 1 MB) rejected; small parts pass.
+    bomb_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(base, "r") as zin,
+        zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for item in zin.infolist():
+            if item.filename == "word/document.xml":
+                payload = (
+                    f'<w:document xmlns:w="{_W_NS}"><w:body>'
+                    + ("<w:p><w:r><w:t>" + ("A" * 1000) + "</w:t></w:r></w:p>") * 1500
+                    + "</w:body></w:document>"
+                ).encode()
+                zout.writestr(item, payload)
+            else:
+                zout.writestr(item, zin.read(item.filename))
+    bomb_docx = tmp_path / "ratio-bomb.docx"
+    bomb_docx.write_bytes(bomb_buf.getvalue())
+    with pytest.raises(ValueError, match="compressed"):
+        validate_docx_archive(bomb_docx)
+
+    # Small (< 1 MB) repetitive legitimate XML part still passes.
+    small_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(base, "r") as zin,
+        zipfile.ZipFile(small_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for item in zin.infolist():
+            if item.filename == "word/document.xml":
+                payload = (
+                    f'<w:document xmlns:w="{_W_NS}"><w:body>'
+                    + ("<w:p><w:r><w:t>" + ("A" * 500) + "</w:t></w:r></w:p>") * 50
+                    + "</w:body></w:document>"
+                ).encode()
+                zout.writestr(item, payload)
+            else:
+                zout.writestr(item, zin.read(item.filename))
+    validate_docx_archive(small_buf.getvalue())
+
+
+def test_word_import_tables_notes_smarttags_unicode_locators_and_cover_guards(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.word.docx_primitives import is_page_break_paragraph
+
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transport equity",
+                authors=("O'Connor, M.",),
+                year="2020",
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Transit pricing",
+                authors=("Smith, J.",),
+                year="2020",
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Urban corridors",
+                authors=("Smith, K.",),
+                year="2020",
+            ),
+            EvidenceRecord(
+                source_id="S4",
+                title="Apostrophe negative check",
+                authors=("Connor, R.",),
+                year="2021",
+            ),
+        )
+    )
+    contract = _sample_contract("harvard_au")
+
+    # Deleted page break does NOT count as a page break paragraph; active one does.
+    del_pb = etree.fromstring(
+        f'<w:p xmlns:w="{_W_NS}"><w:del><w:r><w:br w:type="page"/></w:r></w:del></w:p>'
+    )
+    live_pb = etree.fromstring(f'<w:p xmlns:w="{_W_NS}"><w:r><w:br w:type="page"/></w:r></w:p>')
+    assert is_page_break_paragraph(del_pb) is False
+    assert is_page_break_paragraph(live_pb) is True
+
+    # Build a rich .docx testing:
+    # - opening body prose with citation before first heading (must NOT be stripped as cover)
+    # - smartTag + noBreakHyphen
+    # - table cell with citation
+    # - zero-width char inside citation
+    # - em-dash before narrative author + negative non-author after em-dash + apostrophe guard
+    # - colon Roman range + discontinuous comma pages + negative invalid colon tail
+    # - CITATION field colon page (positive + negative edited) + narrative field with page
+    # - footnote & endnote citations + ignored separator notes
+    doc_xml = etree.tostring(
+        etree.fromstring(
+            f'<w:document xmlns:w="{_W_NS}">'
+            "<w:body>"
+            "<w:p><w:r><w:t>According to O\u2019Connor (2020) policy varies across districts</w:t></w:r></w:p>"
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Analysis</w:t></w:r></w:p>'
+            "<w:p>"
+            "<w:r><w:t>Smart </w:t></w:r>"
+            '<w:smartTag w:element="cite"><w:r><w:t>O\u2019Connor (2020)</w:t></w:r></w:smartTag>'
+            "<w:r><w:t> pages 12</w:t></w:r><w:r><w:noBreakHyphen/></w:r><w:r><w:t>14.</w:t></w:r>"
+            "</w:p>"
+            "<w:p><w:r><w:t>ZW (O\u2019Connor, 2020\u200b) and Contrast\u2014O\u2019Connor (2020)\u2014shows "
+            "and Contrast\u2014Results (2020)\u2014unchanged and O\u2019Connor (2021) stays unlinked.</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>Locators (O\u2019Connor 2020: iv\u2013vi) and (O\u2019Connor, 2020, pp. 12, 15) "
+            "and bad (O\u2019Connor 2020: invalid).</w:t></w:r></w:p>"
+            "<w:p>"
+            '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> CITATION S2 \\p "14" </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            "<w:r><w:t>(Smith 2020: 14)</w:t></w:r>"
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+            "<w:r><w:t> </w:t></w:r>"
+            '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> CITATION S2 \\p "14" </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            "<w:r><w:t>(Smith 2020: 15)</w:t></w:r>"
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+            "<w:r><w:t> </w:t></w:r>"
+            '<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+            '<w:r><w:instrText xml:space="preserve"> CITATION S1 \\p "9" </w:instrText></w:r>'
+            '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+            "<w:r><w:t>O\u2019Connor (2020, p. 9)</w:t></w:r>"
+            '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+            "</w:p>"
+            "<w:tbl><w:tr>"
+            "<w:tc><w:p><w:r><w:t>Metric</w:t></w:r></w:p></w:tc>"
+            "<w:tc><w:p><w:r><w:t>Evidence (O\u2019Connor, 2020, p. 8)</w:t></w:r></w:p></w:tc>"
+            "</w:tr></w:tbl>"
+            "<w:sectPr/></w:body></w:document>"
+        ),
+        xml_declaration=True,
+        encoding="UTF-8",
+    )
+    footnotes_xml = etree.tostring(
+        etree.fromstring(
+            f'<w:footnotes xmlns:w="{_W_NS}">'
+            '<w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:t>SEP_IGNORE</w:t></w:r></w:p></w:footnote>'
+            '<w:footnote w:id="1"><w:p><w:r><w:t>Footnote cite (O\u2019Connor, 2020).</w:t></w:r></w:p></w:footnote>'
+            "</w:footnotes>"
+        ),
+        xml_declaration=True,
+        encoding="UTF-8",
+    )
+    endnotes_xml = etree.tostring(
+        etree.fromstring(
+            f'<w:endnotes xmlns:w="{_W_NS}">'
+            '<w:endnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:t>CONT_IGNORE</w:t></w:r></w:p></w:endnote>'
+            '<w:endnote w:id="1"><w:p><w:r><w:t>Endnote cite (O\u2019Connor, 2020).</w:t></w:r></w:p></w:endnote>'
+            "</w:endnotes>"
+        ),
+        xml_declaration=True,
+        encoding="UTF-8",
+    )
+    base = _build_base_docx(tmp_path / "rich-base.docx", [("Analysis", "Placeholder.")])
+    rich_docx = _inject_parts(
+        base,
+        tmp_path / "rich-import.docx",
+        extra_parts={
+            "word/document.xml": doc_xml,
+            "word/footnotes.xml": footnotes_xml,
+            "word/endnotes.xml": endnotes_xml,
+        },
+    )
+
+    res = import_edited_word_manuscript(
+        rich_docx,
+        sequence_id="seq-rich-edge",
+        contract=contract,
+        evidence=evidence,
+        parent_manuscript=None,
+        referencing_style="harvard_au",
+    )
+    assert res.stripped_cover_lines == 0
+    full_text = "\n".join(
+        " ".join(u.text for u in para) for sec in res.manuscript.sections for para in sec.paragraphs
+    )
+    assert "According to @S1 policy varies across districts" in full_text
+    assert "Smart @S1 pages 12-14." in full_text
+    assert "ZW [@S1]" in full_text
+    assert "Contrast—@S1—shows" in full_text
+    assert "Contrast—Results (2020)—unchanged" in full_text
+    assert "O’Connor (2021) stays unlinked." in full_text
+    assert "@S4" not in full_text
+    assert "[@S1, pp. iv-vi]" in full_text
+    assert "[@S1, pp. 12, 15]" in full_text
+    assert "(O’Connor 2020: invalid)" in full_text
+    assert "[@S2, p. 14]" in full_text
+    assert "(Smith 2020: 15)" in full_text
+    assert "O’Connor [@S1, p. 9]" in full_text
+    assert "Metric | Evidence [@S1, p. 8]" in full_text
+    assert "Footnote cite [@S1]." in full_text
+    assert "Endnote cite [@S1]." in full_text
+    assert "SEP_IGNORE" not in full_text
+    assert "CONT_IGNORE" not in full_text

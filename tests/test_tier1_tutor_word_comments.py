@@ -50,6 +50,7 @@ from essay_writer.engine.word_import import (
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+from essay_writer.word.docx_primitives import extract_docx_comments_from_bytes
 from essay_writer.workspace.paths import sequence_dir, work_dir
 
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -596,7 +597,7 @@ def test_extract_docx_comments_blocks_xxe_bounds_oversized_xml_and_caps_counts_a
     doc.add_paragraph("Base body prose.")
     doc.save(str(base_docx))
 
-    # 1. XXE payload in word/comments.xml -> safely returns () without reading /etc/passwd!
+    # 1. XXE payload in word/comments.xml -> rejected at archive validation and empty at byte parser.
     xxe_xml = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
         b'<!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>'
@@ -605,16 +606,31 @@ def test_extract_docx_comments_blocks_xxe_bounds_oversized_xml_and_caps_counts_a
         b"</w:comments>"
     )
     xxe_docx = _inject_zip_members(base_docx, tmp_path / "xxe.docx", comments_xml=xxe_xml)
-    assert extract_docx_comments(xxe_docx) == ()
+    with pytest.raises(ValueError, match="disallowed XML"):
+        extract_docx_comments(xxe_docx)
+    assert extract_docx_comments_from_bytes(xxe_docx.read_bytes()) == ()
 
-    # 2. Oversized word/comments.xml (> MAX_COMMENTS_XML_BYTES = 2 MiB) -> bounded safely!
+    # 2. Oversized word/comments.xml (> MAX_COMMENTS_XML_BYTES = 2 MiB):
+    # deflated repetitive payload trips zip-bomb ratio guard; stored payload returns () cleanly.
     big_filler = "A" * (MAX_COMMENTS_XML_BYTES + 100_000)
     oversized_xml = _build_comments_xml([{"id": "0", "author": "Tutor", "text": big_filler}])
     assert len(oversized_xml) > MAX_COMMENTS_XML_BYTES
     oversized_docx = _inject_zip_members(
         base_docx, tmp_path / "oversized-comments.docx", comments_xml=oversized_xml
     )
-    assert extract_docx_comments(oversized_docx) == ()
+    with pytest.raises(ValueError, match="compressed"):
+        extract_docx_comments(oversized_docx)
+    oversized_stored_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(base_docx, "r") as zin,
+        zipfile.ZipFile(oversized_stored_buf, "w", compression=zipfile.ZIP_STORED) as zout,
+    ):
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        zout.writestr("word/comments.xml", oversized_xml)
+    oversized_stored = tmp_path / "oversized-comments-stored.docx"
+    oversized_stored.write_bytes(oversized_stored_buf.getvalue())
+    assert extract_docx_comments(oversized_stored) == ()
 
     # 3. Runaway comment count (250 comments) -> strictly capped at MAX_TUTOR_COMMENTS (200).
     many_comments_xml = _build_comments_xml(
@@ -1094,3 +1110,127 @@ def test_roll_forward_upload_without_comments_and_non_rollforward_upload_stay_cl
     assert up_brief.is_error is False
     assert (work_dir(v2_id) / "brief-with-admin-comment.docx").is_file()
     assert SequenceStore.open_readonly(v2_id).load_tutor_comments() == []
+
+
+def test_comment_extraction_table_heading_scope_unclosed_range_multipara_reply_and_notes(
+    tmp_path: Path,
+) -> None:
+    base_docx = tmp_path / "comment-edge-cases.docx"
+    doc = Document()
+    doc.add_heading("Introduction", level=1)
+    p_unclosed = doc.add_paragraph("First anchored sentence.")
+    doc.add_paragraph("Unrelated second paragraph.")
+
+    table = doc.add_table(rows=1, cols=1)
+    cell_p = table.cell(0, 0).paragraphs[0]
+    cell_p.style = doc.styles["Heading 2"]
+    cell_p.text = "Table Cell Subheading"
+
+    p_after_tbl = doc.add_paragraph()
+    p_multi_a = doc.add_paragraph()
+    p_multi_b = doc.add_paragraph()
+    doc.save(str(base_docx))
+
+    # Inject raw OOXML anchors directly into word/document.xml for exact structural testing.
+    body_buf = io.BytesIO()
+    with zipfile.ZipFile(base_docx, "r") as zin:
+        doc_root = etree.fromstring(zin.read("word/document.xml"))
+        body = doc_root.find(f"{_W}body")
+        assert body is not None
+        body_ps = body.findall(f"{_W}p")
+        # 1) Unclosed commentRangeStart id='1' in p_unclosed (no matching commentRangeEnd anywhere).
+        start_1 = etree.Element(f"{_W}commentRangeStart")
+        start_1.set(f"{_W}id", "1")
+        body_ps[1].insert(0, start_1)
+        # 2) Point comment id='2' after the table cell Heading 2 -> must keep 'Introduction'.
+        ref_2_r = etree.SubElement(body_ps[3], f"{_W}r")
+        etree.SubElement(ref_2_r, f"{_W}t").text = "Post-table claim."
+        ref_2 = etree.SubElement(etree.SubElement(body_ps[3], f"{_W}r"), f"{_W}commentReference")
+        ref_2.set(f"{_W}id", "2")
+        # 3) Body-sibling multi-paragraph closed range id='3' containing w:noBreakHyphen.
+        p_idx = list(body).index(body_ps[4])
+        r_start_3 = etree.Element(f"{_W}commentRangeStart")
+        r_start_3.set(f"{_W}id", "3")
+        body.insert(p_idx, r_start_3)
+        r_nbh = etree.SubElement(body_ps[4], f"{_W}r")
+        etree.SubElement(r_nbh, f"{_W}t").text = "Cross"
+        etree.SubElement(r_nbh, f"{_W}noBreakHyphen")
+        etree.SubElement(r_nbh, f"{_W}t").text = "border data."
+        etree.SubElement(etree.SubElement(body_ps[5], f"{_W}r"), f"{_W}t").text = " Second line."
+        r_end_3 = etree.Element(f"{_W}commentRangeEnd")
+        r_end_3.set(f"{_W}id", "3")
+        body.insert(list(body).index(body_ps[5]) + 1, r_end_3)
+
+        # Keep unused local variables referenced cleanly in structure.
+        assert p_unclosed is not None and p_after_tbl is not None
+        assert p_multi_a is not None and p_multi_b is not None
+
+        w14 = "http://schemas.microsoft.com/office/word/2010/wordml"
+        w15 = "http://schemas.microsoft.com/office/word/2012/wordml"
+        comments_xml = etree.tostring(
+            etree.fromstring(
+                f'<w:comments xmlns:w="{_W_NS}" xmlns:w14="{w14}">'
+                '<w:comment w:id="1" w:author="Dr. A"><w:p><w:r><w:t>Unclosed note.</w:t></w:r></w:p></w:comment>'
+                '<w:comment w:id="2" w:author="Dr. B"><w:p><w:r><w:t>After table.</w:t></w:r></w:p></w:comment>'
+                '<w:comment w:id="3" w:author="Dr. C">'
+                '<w:p w14:paraId="AAAA1111"><w:r><w:t>Parent para 1.</w:t></w:r></w:p>'
+                '<w:p w14:paraId="BBBB2222"><w:r><w:t>Parent para 2.</w:t></w:r></w:p>'
+                "</w:comment>"
+                '<w:comment w:id="4" w:author="Student">'
+                '<w:p w14:paraId="CCCC3333"><w:r><w:t>Reply text.</w:t></w:r></w:p>'
+                "</w:comment>"
+                '<w:comment w:id="5" w:author="Dr. D">'
+                "<w:p><w:r><w:t>Check footnote source.</w:t></w:r></w:p>"
+                "</w:comment>"
+                "</w:comments>"
+            ),
+            xml_declaration=True,
+            encoding="UTF-8",
+        )
+        comments_ext_xml = etree.tostring(
+            etree.fromstring(
+                f'<w15:commentsEx xmlns:w15="{w15}">'
+                '<w15:commentEx w15:paraId="bbbb2222" w15:done="1"/>'
+                '<w15:commentEx w15:paraId="cccc3333" w15:paraIdParent="aaaa1111" w15:done="0"/>'
+                "</w15:commentsEx>"
+            ),
+            xml_declaration=True,
+            encoding="UTF-8",
+        )
+        footnotes_xml = etree.tostring(
+            etree.fromstring(
+                f'<w:footnotes xmlns:w="{_W_NS}">'
+                '<w:footnote w:id="1">'
+                '<w:p><w:commentRangeStart w:id="5"/>'
+                "<w:r><w:t>Footnote target text.</w:t></w:r>"
+                '<w:commentRangeEnd w:id="5"/></w:p>'
+                "</w:footnote></w:footnotes>"
+            ),
+            xml_declaration=True,
+            encoding="UTF-8",
+        )
+
+        with zipfile.ZipFile(body_buf, "w") as zout:
+            for item in zin.infolist():
+                if item.filename == "word/document.xml":
+                    zout.writestr(item, etree.tostring(doc_root, xml_declaration=True))
+                else:
+                    zout.writestr(item, zin.read(item.filename))
+            zout.writestr("word/comments.xml", comments_xml)
+            zout.writestr("word/commentsExtended.xml", comments_ext_xml)
+            zout.writestr("word/footnotes.xml", footnotes_xml)
+
+    edge_docx = tmp_path / "comment-edges-final.docx"
+    edge_docx.write_bytes(body_buf.getvalue())
+    comments = extract_docx_comments(edge_docx)
+    assert len(comments) == 5
+
+    c1, c2, c3, c4, c5 = comments
+    assert c1.quoted_excerpt == "First anchored sentence."
+    assert c2.section_heading == "Introduction"
+    assert c3.quoted_excerpt == "Cross-border data. Second line."
+    assert c3.resolved is True
+    assert c4.quoted_excerpt == "Cross-border data. Second line."
+    assert c4.section_heading == "Introduction"
+    assert c4.resolved is False
+    assert c5.quoted_excerpt == "Footnote target text."
