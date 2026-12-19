@@ -19,6 +19,7 @@ from helpers import docx_citation_fields, harvard_cite, make_standard_pdf
 from essay_writer.citations.cite_open import (
     _extract_page_of,
     _printed_numbers,
+    extract_printed_page_map,
     open_for_citation,
     page_span_printed,
 )
@@ -480,3 +481,51 @@ def test_prose_sentence_and_non_roman_headers_never_invent_folios() -> None:
     assert _extract_page_of(payload, is_edge=True, total_pages=4) is None
     assert _printed_numbers([payload, payload], None) == ()
     assert time.process_time() - t0 < 0.5
+
+
+def test_bare_lowercase_roman_front_matter_sequence_and_stray_negative(tmp_path: Path) -> None:
+    romans = (
+        "i",
+        "ii",
+        "iii",
+        "iv",
+        "v",
+        "vi",
+        "vii",
+        "viii",
+        "ix",
+        "x",
+        "xi",
+        "xii",
+        "xiii",
+        "xiv",
+    )
+    pages = [[f"Front matter text for {r}.", r] for r in romans] + [
+        ["Body chapter one.", "1"],
+        ["Body chapter two.", "2"],
+        ["Body chapter three.", "3"],
+    ]
+    pdf_path = tmp_path / "roman_front.pdf"
+    pdf_path.write_bytes(make_standard_pdf(pages))
+    opened = open_for_citation(pdf_path, write_cache=False)
+    expected = (*romans, "1", "2", "3")
+    assert opened.printed_pages == expected
+    assert page_span_printed("i-xiv", opened.printed_pages) is True
+    pmap = extract_printed_page_map(pdf_path)
+    assert set(expected).issubset(pmap.keys())
+
+    # Negative control: stray isolated 'i' or 'v' without a sequential Roman run is rejected.
+    assert _printed_numbers(["Some lone preface text.\ni\n"], None) == ()
+    assert _printed_numbers(["Body page text.\nv\n", "Next page text.\n1\n"], None) == ("1",)
+
+    # Sparse Roman pages whose edge-stripped body would otherwise be empty stay in extract_printed_page_map.
+    sparse_pages = [["Series Header", r] for r in ("i", "ii", "iii")] + [
+        ["Series Header", "Body page one.", "1"],
+        ["Series Header", "Body page two.", "2"],
+    ]
+    sparse_pdf = tmp_path / "sparse_roman.pdf"
+    sparse_pdf.write_bytes(make_standard_pdf(sparse_pages))
+    sparse_opened = open_for_citation(sparse_pdf, write_cache=False)
+    sparse_map = extract_printed_page_map(sparse_pdf)
+    assert sparse_opened.printed_pages == ("i", "ii", "iii", "1", "2")
+    assert set(sparse_opened.printed_pages) == set(sparse_map.keys())

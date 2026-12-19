@@ -35,6 +35,14 @@ import pypdfium2 as pdfium
 
 from essay_writer.brief.vision import is_image_suffix, saved_photo_words
 from essay_writer.citations.camp_cite_adapter import normalize_author, page_value_kind
+from essay_writer.citations.pdf_grounding_helpers import (
+    PDF_TYPOGRAPHIC_NORMALIZE_MAP,
+    extract_two_column_page_text,
+    has_pdf_encrypt_name,
+    is_bare_roman_front_matter,
+    repeated_edge_skeletons_for_pages,
+    select_edge_line_indices,
+)
 from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.diagnostics.incident import note
 from essay_writer.domain.manuscript_codec import format_roman_page, parse_roman_page
@@ -53,10 +61,12 @@ from essay_writer.workspace.paths import (
     SEQUENCE_ID,
     TEXT_SUFFIXES,
     module_code,
+    refuse_absolute_symlink_chain,
     relative,
     sequence_number,
     uploads_dir,
     work_dir,
+    workspace_root,
 )
 
 PART_LIMIT = 20_000_000
@@ -421,18 +431,16 @@ def _strip_repeated_edge_headers_per_page(
     printed_pages: Sequence[str] = (),
 ) -> list[str]:
     """Return 1:1 per-page texts with repeated page-edge headers/footers and edge folios stripped."""
-    if len(page_texts) < 3:
+    if len(page_texts) < 2:
         return list(page_texts)
 
     printed_set = frozenset(p.strip() for p in printed_pages if isinstance(p, str) and p.strip())
     page_lines: list[list[str]] = [page.splitlines() for page in page_texts]
     edge_sets: list[set[int]] = []
-    skeleton_pages: dict[str, set[int]] = {}
     folio_pages: set[int] = set()
 
     for page_idx, lines in enumerate(page_lines):
-        non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
-        edges = set(non_empty[:2]) | set(non_empty[-2:])
+        edges = select_edge_line_indices(lines)
         edge_sets.append(edges)
         for idx in edges:
             raw = lines[idx].strip()
@@ -440,12 +448,15 @@ def _strip_repeated_edge_headers_per_page(
                 continue
             if _is_standalone_edge_folio(raw, printed_set):
                 folio_pages.add(page_idx)
-            skel = _edge_line_skeleton(raw)
-            if skel and (skel != "#" or not printed_set):
-                skeleton_pages.setdefault(skel, set()).add(page_idx)
 
-    repeated_skeletons = {skel for skel, pages in skeleton_pages.items() if len(pages) >= 3}
-    strip_folios = len(folio_pages) >= 3
+    repeated_skeletons, strip_folios = repeated_edge_skeletons_for_pages(
+        page_lines,
+        edge_sets,
+        skeleton_fn=_edge_line_skeleton,
+        folio_pages=folio_pages,
+        printed_set=printed_set,
+        max_edge_chars=_MAX_EDGE_HEADER_CHARS,
+    )
     if not repeated_skeletons and not strip_folios:
         return list(page_texts)
 
@@ -1292,6 +1303,7 @@ _LIGATURE_AND_CONTROL_TABLE = str.maketrans(
         "\ufb05": "st",
         "\ufb06": "st",
         "\u00a0": " ",
+        **PDF_TYPOGRAPHIC_NORMALIZE_MAP,
         "\x02": None,
         "\u00ad": None,
         "\ufeff": None,
@@ -1376,6 +1388,10 @@ def _extract_page_text_pypdfium2(
         stacked_lines = _stacked_text_object_lines(page, textpage)
         if stacked_lines is not None:
             return "\n".join(stacked_lines)
+    elif raw:
+        two_col = extract_two_column_page_text(page, textpage, pdfium)
+        if two_col is not None:
+            return two_col
     return raw
 
 
@@ -1437,7 +1453,7 @@ def _looks_like_text_fallback(data: bytes, fallback_pages: list[str]) -> bool:
     """True when fallback text came from unencrypted text streams, not binary noise."""
     if not any(page.strip() for page in fallback_pages):
         return False
-    if b"/Encrypt" in data:
+    if has_pdf_encrypt_name(data):
         return False
     joined = "\n".join(fallback_pages)
     visible = [ch for ch in joined if not ch.isspace()]
@@ -1506,15 +1522,24 @@ def _page_texts_fallback(data: bytes) -> list[str]:
 
 def extract_pdf_pages(data: bytes) -> list[str]:
     """Extract normalized per-page text from PDF bytes with bounded fallback."""
+    if not data or not pdf_magic(data):
+        return [""]
     pages = _extract_pages_pypdfium2(data)
     if pages is not None:
         if any(page.strip() for page in pages):
             return pages
+        if has_pdf_encrypt_name(data):
+            return [""]
         fallback = _page_texts_fallback(data)
         if _looks_like_text_fallback(data, fallback):
             return fallback
         return pages or [""]
-    return _page_texts_fallback(data)
+    if has_pdf_encrypt_name(data):
+        return [""]
+    fallback = _page_texts_fallback(data)
+    if _looks_like_text_fallback(data, fallback):
+        return fallback
+    return [""] * max(1, len(fallback))
 
 
 def _mask_gaps(data: bytes, gaps: list[dict[str, Any]]) -> bytes:
@@ -2410,6 +2435,9 @@ def _extract_fallback_folio_hits(
         extracted: list[str] = []
         if _BARE_FOLIO_TOKEN.fullmatch(token):
             extracted.append(token)
+        elif is_edge and is_bare_roman_front_matter(token):
+            extracted.append(token)
+            soft_hits.add(token)
         elif is_edge:
             extracted.extend(_edge_folio_tokens(token, total_pages=total_pages, soft_out=soft_hits))
         for item in extracted:
@@ -3352,6 +3380,12 @@ def open_for_citation(
 ) -> OpenedPaper:
     """Read one PDF for citation. Size is not a reason to refuse the file."""
     target = Path(path)
+    try:
+        refuse_absolute_symlink_chain(target)
+        if not target.is_absolute():
+            refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
+    except OSError:
+        return OpenedPaper("", (), None, None, True)
     if target.is_symlink():
         return OpenedPaper("", (), None, None, True)
     if essay_id:
@@ -3449,7 +3483,7 @@ def extract_printed_page_map(
     cleaned_pages = _strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
     page_map: dict[str, str] = {}
     for page_idx, tokens in enumerate(by_page):
-        page_body = cleaned_pages[page_idx].strip()
+        page_body = cleaned_pages[page_idx].strip() or page_texts[page_idx].strip()
         if not page_body:
             continue
         for token in tokens:

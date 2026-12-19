@@ -12,7 +12,6 @@ import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
@@ -34,8 +33,15 @@ from essay_writer.domain.manuscript_codec import (
     normalize_quote_text_with_hyphen_wraps,
     parse_roman_page,
     quote_appears_in_normalized,
+    quote_appears_in_text,
     strip_citation_markers,
     strip_punctuation_footnote_superscripts,
+)
+from essay_writer.domain.numeric_grounding import (
+    HYPHEN_LINEWRAP_EXT_RE,
+    extract_numeric_facts_v2,
+    find_running_header_start,
+    running_header_page_token,
 )
 
 RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
@@ -547,7 +553,6 @@ _DOI_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:https?://(?:dx\.)?doi\.org/|doi:\s*)",
     re.IGNORECASE,
 )
-_HYPHEN_LINEWRAP_RE: Final[re.Pattern[str]] = re.compile(r"([A-Za-z])-\r?\n([a-z])")
 _EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
     r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
@@ -558,36 +563,6 @@ _STANDALONE_ROMAN_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([ivxlc]{1,
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
-
-# Strictly linear O(N) possessive regexes for lean numeric fact extraction.
-_PERCENT_FACT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9.,])(\d++(?:,\d{3})*+(?:\.\d++)?)\s*+(?:%|percent\b|per\s++cent\b)",
-    re.IGNORECASE,
-)
-_SAMPLE_SIZE_FACT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9_])[nN]\s*+=\s*+(\d++(?:,\d{3})*+(?:\.\d++)?)(?![A-Za-z0-9%])"
-)
-_CURRENCY_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])(US\$|AU\$|HK\$|\$|£|€|USD|GBP|EUR|AUD|HKD)\s*+(\d++(?:,\d{3})*+(?:\.\d++)?)(?![A-Za-z0-9%])",
-    re.IGNORECASE,
-)
-_CURRENCY_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9.,$£€])(\d++(?:,\d{3})*+(?:\.\d++)?)\s*+(USD|GBP|EUR|AUD|HKD)\b",
-    re.IGNORECASE,
-)
-_CURRENCY_CANONICAL: Final[dict[str, str]] = {
-    "$": "$",
-    "us$": "$",
-    "usd": "$",
-    "£": "£",
-    "gbp": "£",
-    "€": "€",
-    "eur": "€",
-    "au$": "AUD ",
-    "aud": "AUD ",
-    "hk$": "HKD ",
-    "hkd": "HKD ",
-}
 
 _BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
     **ZERO_WIDTH_TRANS,
@@ -2201,6 +2176,33 @@ def _extract_full_page_text(
             if collected:
                 return "\n".join(collected), target_tok, clipped, False
 
+    # 2b. Running headers with embedded folios (e.g. "14   J. Smith").
+    hdr_idx = find_running_header_start(lines, allowed_tokens)
+    if hdr_idx is not None:
+        collected = []
+        total_chars = 0
+        clipped = False
+        for idx in range(hdr_idx + 1, len(lines)):
+            stripped = lines[idx].strip()
+            if not stripped:
+                continue
+            next_tok = running_header_page_token(stripped)
+            if next_tok is not None and next_tok.casefold() not in allowed_tokens:
+                break
+            if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
+                break
+            sep = 1 if collected else 0
+            if total_chars + len(stripped) + sep > max_page_chars:
+                remaining = max_page_chars - total_chars - sep
+                if remaining > 0:
+                    collected.append(stripped[:remaining])
+                clipped = True
+                break
+            collected.append(stripped)
+            total_chars += len(stripped) + sep
+        if collected:
+            return "\n".join(collected), target_tok, clipped, False
+
     # 3. Inline "Page N" / "p. N" fallback when no standalone page markers exist.
     has_any_standalone = any(_standalone_page_token(line) is not None for line in lines)
     if has_any_standalone:
@@ -2305,7 +2307,7 @@ def extract_best_passage(
             page_clipped = clipped
 
     # Rejoin hyphenated PDF line-wraps ("-\n" before lowercase letters) in O(N).
-    dehyphenated = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", scope_text)
+    dehyphenated = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", scope_text)
     segments = _split_into_segments(dehyphenated, max_chars)
     if not segments:
         fallback = " ".join(dehyphenated.split())
@@ -2458,59 +2460,20 @@ def extract_full_page_text(
     )
     if extracted is None:
         return None
-    return _HYPHEN_LINEWRAP_RE.sub(r"\1\2", extracted)
-
-
-def _round_half_up_int(raw_num: str) -> int | None:
-    cleaned = raw_num.replace(",", "").strip()
-    if not cleaned:
-        return None
-    int_part = cleaned.split(".", 1)[0].lstrip("+-")
-    if len(int_part) > 18:
-        return None
-    try:
-        val = Decimal(cleaned)
-        return int(val.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    except InvalidOperation:
-        return None
+    return HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", extracted)
 
 
 def extract_key_numeric_facts(text: str) -> tuple[str, ...]:
-    """Extract normalized integer-rounded percentages, sample sizes, and currency amounts.
+    """Extract normalized signed, scaled, half-up-rounded numeric facts in linear O(N) time.
 
     Ignores citation years (1900-2099), page numbers (``p. 12``, ``pp. 12-14``),
-    and legal locators (``s. 12``, ``para. 4``, ``Art. 8``). Runs in linear O(N) time.
+    and legal locators (``s. 12``, ``para. 4``, ``Art. 8``).
     """
-    if not isinstance(text, str) or not text:
-        return ()
-    dehyphenated = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)
-    cleaned = strip_citation_markers(dehyphenated)
-    cleaned = unicodedata.normalize("NFC", cleaned).translate(_BIDI_AND_CONTROL_TRANS)
-
-    hits: list[tuple[int, str]] = []
-    for m in _PERCENT_FACT_RE.finditer(cleaned):
-        rounded = _round_half_up_int(m.group(1))
-        if rounded is not None:
-            hits.append((m.start(), f"{rounded}%"))
-    for m in _SAMPLE_SIZE_FACT_RE.finditer(cleaned):
-        rounded = _round_half_up_int(m.group(1))
-        if rounded is not None:
-            hits.append((m.start(), f"n={rounded}"))
-    for m in _CURRENCY_PREFIX_RE.finditer(cleaned):
-        unit = _CURRENCY_CANONICAL.get(m.group(1).casefold())
-        rounded = _round_half_up_int(m.group(2))
-        if unit is not None and rounded is not None:
-            hits.append((m.start(), f"{unit}{rounded}"))
-    for m in _CURRENCY_SUFFIX_RE.finditer(cleaned):
-        rounded = _round_half_up_int(m.group(1))
-        unit = _CURRENCY_CANONICAL.get(m.group(2).casefold())
-        if unit is not None and rounded is not None:
-            hits.append((m.start(), f"{unit}{rounded}"))
-
-    if not hits:
-        return ()
-    hits.sort(key=lambda item: item[0])
-    return tuple(dict.fromkeys(label for _pos, label in hits))
+    return extract_numeric_facts_v2(
+        text,
+        clean_text_fn=strip_citation_markers,
+        bidi_trans=_BIDI_AND_CONTROL_TRANS,
+    )
 
 
 def assess_claim_grounding(
@@ -2541,7 +2504,7 @@ def assess_claim_grounding(
             cached = source_token_cache.get(sid)
             if cached is not None:
                 return cached
-        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        tokens = frozenset(tokenize_academic_terms(HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)))
         if source_token_cache is not None and sid:
             source_token_cache[sid] = tokens
         return tokens
@@ -2575,7 +2538,7 @@ def assess_claim_grounding(
             max_page_chars=12_000,
         )
         if extracted_page is not None:
-            page_text = _HYPHEN_LINEWRAP_RE.sub(r"\1\2", extracted_page)
+            page_text = HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", extracted_page)
 
     match_mode: MatchMode
     excerpt = ""
@@ -2640,7 +2603,8 @@ def assess_claim_grounding(
     if (
         page_text is not None
         and not page_boundary_explicit
-        and (bool(numeric_mismatches) or (bool(unique_q) and not overlap_terms))
+        and bool(unique_q)
+        and not overlap_terms
     ):
         full_tokens = _cached_full_tokens(source_id, source_text)
         full_overlap = tuple(tok for tok in unique_q if tok in full_tokens)
@@ -2770,7 +2734,7 @@ class SourceGroundingIndex:
         text = self._texts.get(source_id)
         if text is None:
             return frozenset()
-        tokens = frozenset(tokenize_academic_terms(_HYPHEN_LINEWRAP_RE.sub(r"\1\2", text)))
+        tokens = frozenset(tokenize_academic_terms(HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", text)))
         self._token_cache[source_id] = tokens
         return tokens
 
@@ -2853,6 +2817,37 @@ class SourceGroundingIndex:
         return bool(
             secondary and quote_appears_in_normalized(norm_quote, "", extra_norm_sources=secondary)
         )
+
+    def contains_quote_on_page(
+        self,
+        source_id: str,
+        page: str,
+        quote: str,
+        *,
+        normalized: bool = False,
+    ) -> bool | None:
+        """Check ``quote`` within a resolved cited page/range; return None if page is unresolved."""
+        src_text = self._texts.get(source_id)
+        if src_text is None or not page.strip() or is_non_page_locator(page):
+            return None
+        page_text, _tok, _clipped, _explicit = _extract_full_page_text(
+            src_text, page, max_page_chars=12_000
+        )
+        if page_text is None:
+            return None
+        norm_quote = quote if normalized else normalize_quote_text(quote)
+        if not norm_quote:
+            return False
+        if quote_appears_in_text(norm_quote, page_text):
+            return True
+        edge_text = self._edge_texts.get(source_id)
+        if edge_text:
+            edge_page, _etok, _eclipped, _eexplicit = _extract_full_page_text(
+                edge_text, page, max_page_chars=12_000
+            )
+            if edge_page is not None and quote_appears_in_text(norm_quote, edge_page):
+                return True
+        return False
 
     def ground_sentence_anchors(
         self,
