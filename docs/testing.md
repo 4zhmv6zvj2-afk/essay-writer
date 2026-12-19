@@ -54,7 +54,7 @@ in `docs/gates.md`. A documentation-only pull request also skips the full suite 
 | Path | Purpose |
 | --- | --- |
 | `tests/test_*.py` | One behaviour area per file, named for what it covers. Acceptance-criterion tests label the cases `AC1`, `AC2`, … in the function name and docstring; the label is a stable local id, not a tracker reference. |
-| `tests/helpers.py` | Shared builders (call a tool, read a result). |
+| `tests/helpers.py` | Shared builders (`setup_workspace`, `write_standard_pdf`, `json_url_response`, tool calls, result readers). |
 | `tests/pty_support.py` | Terminal-backed tests; skipped when no pty is available. |
 | `tests/fixtures/` | Synthetic assignments, answer keys, and logs. No student work. |
 | `tests/camp_cite/` | Standalone `camp_cite` referencing tests (alongside `tests/test_mcp_camp_cite.py` for the MCP tool handler). |
@@ -141,6 +141,14 @@ Permanent `@pytest.mark.contract` architectural guardrails in `tests/test_import
 
 - Every behaviour change lands with a test; a bug fix lands with a regression
   test that fails before the fix.
+- Add new tests to the feature's existing test module rather than creating new
+  chronological PR, wave, polish, or fix bucket files (`test_pr*`,
+  `test_wave*`, `*_polish.py`, `*_fixes.py`).
+- Reuse shared builders in `tests/helpers.py` instead of copy-pasting local
+  workspace, PDF, or URL stub helpers:
+  `setup_workspace(tmp_path, monkeypatch, isolate_home=...)`,
+  `write_standard_pdf(folder, rel, pages)`, and
+  `json_url_response(url, payload, status=..., headers=...)`.
 - Assert the observable result: the tool's returned dict, the file it wrote, the
   Word XML it produced. Do not assert on log lines or private helper names
   unless the name is the published contract.
