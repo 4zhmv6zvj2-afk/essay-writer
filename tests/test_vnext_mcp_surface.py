@@ -1392,3 +1392,322 @@ def test_mcp_helper_exports_and_unknown_action_dispatch_all_writer_tools(
         assert res.structured_content["action"] == "nonexistent_action"
         assert res.structured_content["error_code"] == "unknown-action", tool_name
         _assert_plain_english(res)
+
+
+# ---------------------------------------------------------------------------
+# 3. Health MCP Session Protocol Version, Capabilities, and Privacy Filtering
+# ---------------------------------------------------------------------------
+
+
+class _FakeSession:
+    def __init__(
+        self,
+        *,
+        client_capabilities: Any = None,
+        client_params: Any = None,
+        protocol_version: Any = None,
+    ) -> None:
+        self.client_capabilities = client_capabilities
+        self.client_params = client_params
+        self.protocol_version = protocol_version
+
+
+class _FakeClientParams:
+    def __init__(self, capabilities: Any = None) -> None:
+        self.capabilities = capabilities
+
+
+class _FakeRequestContext:
+    def __init__(
+        self,
+        *,
+        session: Any = None,
+        protocol_version: Any = None,
+        meta: Any = None,
+        request_id: Any = 1,
+    ) -> None:
+        self.session = session
+        self.protocol_version = protocol_version
+        self.meta = meta
+        self.request_id = request_id
+
+
+def test_health_reports_2025_and_2026_mcp_session_capabilities_and_protocol_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    writer_srv = build_vnext_writer_server()
+    health_spec = _tool_spec_by_name("essay_system")
+
+    async def _call(ctx: Any) -> dict[str, Any]:
+        w_call = writer_srv.get_request_handler("tools/call")
+        assert w_call is not None
+        res = await w_call.handler(
+            ctx,
+            types.CallToolRequestParams(name="essay_system", arguments={"action": "health"}),
+        )
+        assert res.is_error is False
+        sc = _assert_conforms_to_output_schema(health_spec, res)
+        _assert_plain_english(res)
+        return dict(sc["data"]["health"])
+
+    # 1. No-session call via dispatch_writer_tool and tools/call(ctx=None)
+    direct = dispatch_writer_tool("essay_system", {"action": "health"})
+    sc_direct = _assert_conforms_to_output_schema(health_spec, direct)
+    h_direct = sc_direct["data"]["health"]
+    assert h_direct["mcp_protocol_version"] is None
+    assert h_direct["mcp_client_capabilities"] is None
+    assert h_direct["mcp_form_elicitation"] is False
+
+    h_none = anyio.run(_call, None)
+    assert h_none["mcp_protocol_version"] is None
+    assert h_none["mcp_client_capabilities"] is None
+    assert h_none["mcp_form_elicitation"] is False
+
+    # 2. 2025-11-25 handshake via session.client_params.capabilities + ctx.protocol_version
+    caps_2025 = types.ClientCapabilities(
+        elicitation=types.ElicitationCapability(form=types.FormElicitationCapability()),
+        roots=types.RootsCapability(list_changed=True),
+    )
+    ctx_2025 = _FakeRequestContext(
+        session=_FakeSession(
+            client_capabilities=None,
+            client_params=_FakeClientParams(capabilities=caps_2025),
+        ),
+        protocol_version=" 2025-11-25 ",
+    )
+    h_2025 = anyio.run(_call, ctx_2025)
+    assert h_2025["mcp_protocol_version"] == "2025-11-25"
+    assert h_2025["mcp_client_capabilities"] == {
+        "elicitation": {"form": {}},
+        "roots": {"listChanged": True},
+    }
+    assert h_2025["mcp_form_elicitation"] is True
+
+    # 3. 2026-07-28 handshake via session.client_capabilities with client_params=None
+    caps_2026 = types.ClientCapabilities(
+        elicitation=types.ElicitationCapability(url=types.UrlElicitationCapability()),
+    )
+    ctx_2026 = _FakeRequestContext(
+        session=_FakeSession(
+            client_capabilities=caps_2026,
+            client_params=None,
+            protocol_version="2026-07-28",
+        ),
+        protocol_version=None,
+    )
+    h_2026 = anyio.run(_call, ctx_2026)
+    assert h_2026["mcp_protocol_version"] == "2026-07-28"
+    assert h_2026["mcp_client_capabilities"] == {"elicitation": {"url": {}}}
+    assert h_2026["mcp_form_elicitation"] is False
+
+    # 4. session.client_capabilities is preferred over session.client_params.capabilities when both exist
+    ctx_prefer = _FakeRequestContext(
+        session=_FakeSession(
+            client_capabilities={"elicitation": {"url": {}}},
+            client_params=_FakeClientParams(capabilities={"elicitation": {"form": {}}}),
+        ),
+        protocol_version="2026-07-28",
+    )
+    h_prefer = anyio.run(_call, ctx_prefer)
+    assert h_prefer["mcp_client_capabilities"] == {"elicitation": {"url": {}}}
+    assert h_prefer["mcp_form_elicitation"] is False
+
+    # 5. 2026-07-28 per-request _meta[CLIENT_CAPABILITIES_META_KEY] merges/overrides session caps
+    meta_key = types.CLIENT_CAPABILITIES_META_KEY
+    ctx_meta = _FakeRequestContext(
+        session=_FakeSession(
+            client_capabilities={"roots": {"listChanged": False}, "elicitation": {"url": {}}},
+            client_params=None,
+        ),
+        protocol_version="2026-07-28",
+        meta={
+            meta_key: types.ClientCapabilities(
+                elicitation=types.ElicitationCapability(form=types.FormElicitationCapability()),
+            ),
+            "progressToken": "secret-progress-token",
+            "capabilities": {"sampling": {}},
+        },
+    )
+    extracted = server_vnext._extract_request_capabilities(ctx_meta)
+    assert extracted == {
+        "roots": {"listChanged": False},
+        "elicitation": {"form": {}},
+    }
+    assert "progressToken" not in extracted
+    assert "sampling" not in extracted
+
+    h_meta = anyio.run(_call, ctx_meta)
+    assert h_meta["mcp_protocol_version"] == "2026-07-28"
+    assert h_meta["mcp_client_capabilities"] == {
+        "roots": {"listChanged": False},
+        "elicitation": {"form": {}},
+    }
+    assert h_meta["mcp_form_elicitation"] is True
+
+    # 6. Legacy _meta["capabilities"] is NOT read by _extract_request_capabilities
+    ctx_legacy_meta = _FakeRequestContext(
+        session=_FakeSession(client_capabilities=None, client_params=None),
+        protocol_version="2026-07-28",
+        meta={"capabilities": {"elicitation": {"form": {}}}},
+    )
+    assert server_vnext._extract_request_capabilities(ctx_legacy_meta) is None
+    h_legacy_meta = anyio.run(_call, ctx_legacy_meta)
+    assert h_legacy_meta["mcp_client_capabilities"] is None
+    assert h_legacy_meta["mcp_form_elicitation"] is False
+
+    # 7. _extract_protocol_version helper handles whitespace, empty, and non-strings
+    assert server_vnext._extract_protocol_version(None) is None
+    assert (
+        server_vnext._extract_protocol_version(
+            _FakeRequestContext(
+                protocol_version="   ",
+                session=_FakeSession(protocol_version=" 2026-07-28 "),
+            )
+        )
+        == "2026-07-28"
+    )
+    assert (
+        server_vnext._extract_protocol_version(
+            _FakeRequestContext(
+                protocol_version=12345,
+                session=_FakeSession(protocol_version=""),
+            )
+        )
+        is None
+    )
+
+
+def test_health_privacy_filters_capabilities_and_protocol_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    health_spec = _tool_spec_by_name("essay_system")
+
+    # Standard keys keep only structural shapes; strings/paths/lists/numbers/secrets stripped.
+    noisy_caps: dict[str, Any] = {
+        "elicitation": {
+            "form": {
+                "endpoint": "https://user:pass@example.com/hook",
+                "nested_flag": True,
+                "count": 42,
+                "items": ["a", "b"],
+                "empty_sub": {},
+                "null_sub": None,
+                "/Users/alice/secret": {},
+            },
+            "note": "sk-proj-1234567890abcdef",
+        },
+        "sampling": True,
+        "roots": "not-a-bool",
+        "tasks": {"list": {}, "cancel": False, "path": "/Users/example/private/essay"},
+        "experimental": {
+            "vendor.alpha/feature": {"api_key": "sk-secret-value-123456"},
+            "io.modelcontextprotocol/ui": {"url": "https://example.org/ui"},
+            "/Users/alice/private": {},
+            "../escape": {},
+            "sk-1234567890abcdef": {},
+            "vendor/api_key": {},
+            "C:/Users/alice/key": {},
+            "has space": {},
+            "email@example.com": {},
+        },
+        "extensions": {
+            "com.example/ext-b": {"token": "Bearer abc123"},
+            "com.example/ext-a": {},
+            "bad\\slash": {},
+        },
+        "client_info": {"name": "PrivateHost", "version": "9.9.9"},
+        "unexpected_top_level": {"secret": "must-not-leak"},
+    }
+    res = dispatch_writer_tool(
+        "essay_system",
+        {"action": "health"},
+        client_capabilities=noisy_caps,
+        protocol_version="/Users/alice/bad-version",
+    )
+    sc = _assert_conforms_to_output_schema(health_spec, res)
+    h = sc["data"]["health"]
+    assert h["mcp_protocol_version"] is None
+    assert h["mcp_client_capabilities"] == {
+        "elicitation": {
+            "form": {
+                "nested_flag": True,
+                "empty_sub": {},
+                "null_sub": None,
+            }
+        },
+        "sampling": True,
+        "tasks": {"list": {}, "cancel": False},
+        "experimental": ["io.modelcontextprotocol/ui", "vendor.alpha/feature"],
+        "extensions": ["com.example/ext-a", "com.example/ext-b"],
+    }
+    assert h["mcp_form_elicitation"] is True
+
+    # Ensure zero leaked secrets/paths anywhere in serialized output
+    dumped = json.dumps(sc)
+    for forbidden in (
+        "sk-proj-",
+        "sk-secret",
+        "sk-1234567890",
+        "Bearer",
+        "PrivateHost",
+        "unexpected_top_level",
+        "/Users/alice",
+        "/Users/example",
+        "example.com/hook",
+        "email@example.com",
+    ):
+        assert forbidden not in dumped, f"Leaked {forbidden!r} in health output"
+
+    # Empty dict vs None distinction, and form-elicitation matrix
+    res_empty = dispatch_writer_tool(
+        "essay_system",
+        {"action": "health"},
+        client_capabilities={},
+        protocol_version="2025-11-25",
+    )
+    h_empty = res_empty.structured_content["data"]["health"]  # type: ignore[index]
+    assert h_empty["mcp_client_capabilities"] == {}
+    assert h_empty["mcp_form_elicitation"] is False
+
+    for caps, expected_form in (
+        ({"elicitation": {}}, True),
+        ({"elicitation": {"form": {}}}, True),
+        ({"elicitation": {"url": {}}}, False),
+        ({"_meta": {"capabilities": {"elicitation": {"form": {}}}}}, True),
+        ({"capabilities": {"elicitation": {"url": {}}}}, False),
+        (None, False),
+    ):
+        r = dispatch_writer_tool(
+            "essay_system",
+            {"action": "health"},
+            client_capabilities=caps,
+        )
+        assert r.structured_content["data"]["health"]["mcp_form_elicitation"] is expected_form  # type: ignore[index]
+
+    r_wrapped = dispatch_writer_tool(
+        "essay_system",
+        {"action": "health"},
+        client_capabilities={
+            "_meta": {
+                "capabilities": {"elicitation": {"form": {}}, "extra": "secret"},
+                "progressToken": "secret-token",
+            }
+        },
+    )
+    h_wrapped = r_wrapped.structured_content["data"]["health"]  # type: ignore[index]
+    assert h_wrapped["mcp_client_capabilities"] == {"elicitation": {"form": {}}}
+    assert h_wrapped["mcp_form_elicitation"] is True
+
+    # Empty experimental / extensions dicts are omitted; invalid protocol versions become None
+    for bad_ver in ("has space", "a" * 33, "../1.0", "http://x", ""):
+        r_bad = dispatch_writer_tool(
+            "essay_system",
+            {"action": "health"},
+            client_capabilities={"experimental": {}, "extensions": {}},
+            protocol_version=bad_ver,
+        )
+        h_bad = r_bad.structured_content["data"]["health"]  # type: ignore[index]
+        assert h_bad["mcp_protocol_version"] is None
+        assert h_bad["mcp_client_capabilities"] == {}
