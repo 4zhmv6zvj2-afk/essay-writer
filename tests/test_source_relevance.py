@@ -1319,3 +1319,192 @@ def test_build_floor_card_scores_each_unique_hit_at_most_once_across_pages(
     assert card["gather"]["relevant_count"] == 3
     # 5 + 5 + 1 = 11 unique hits across 3 pages; each scored at most once (not 5 + 10 + 11 = 26).
     assert score_calls == 11
+
+
+def test_jats_math_preservation_placeholders_canonical_doi_and_distinct_doi_dedup() -> None:
+    import time
+
+    from essay_writer.domain import source_relevance
+    from essay_writer.research import sources
+
+    # 1. Long JATS tags stripped in O(N) while mathematical inequalities are preserved
+    long_tag = (
+        '<jats:italic xmlns:jats="http://www.ncbi.nlm.nih.gov/JATS1">Arabidopsis</jats:italic>'
+    )
+    assert source_relevance.strip_jats_html(f"{long_tag} CO<sub>2</sub>") == "Arabidopsis CO2"
+    math_prose = "Effect size p < 0.05 and delta > 0.2 across all trials."
+    assert source_relevance.sanitize_evidence_text(math_prose) == math_prose
+
+    t0 = time.monotonic()
+    _ = sources.author_groups("a" + (" " * 6000) + "b")
+    _ = sources._norm_title_for_match("<a " * 6000)
+    assert time.monotonic() - t0 < 0.5
+
+    # 2. Placeholder abstracts rejected; real prose containing "none" / "not available" is kept
+    for ph in ("No abstract available", "Abstract not available.", "N/A", "None", "Not available."):
+        assert source_relevance.is_placeholder_abstract(ph) is True
+    assert (
+        source_relevance.is_placeholder_abstract(
+            "None of the participants dropped out during the twelve-month randomised trial."
+        )
+        is False
+    )
+    assert (
+        source_relevance.is_placeholder_abstract(
+            "Pre-1990 panel data are not available, so we estimate post-1990 inflation dynamics."
+        )
+        is False
+    )
+
+    # 3. Single-owner canonical_doi across sources & source_relevance
+    assert sources.canonical_doi is source_relevance.canonical_doi
+    assert sources.canonical_doi("DOI: https://www.doi.org/10.1038%2Fnature12373?utm=1);") == (
+        "10.1038/nature12373"
+    )
+    assert sources.canonical_doi("10.1000/foo(bar)") == "10.1000/foo(bar)"
+    assert sources.canonical_doi("10.1000/../escape") == ""
+
+    # 4. Distinct non-preprint DOIs sharing a generic title stay distinct; preprint+published merges
+    ctx = RelevanceContext(question="climate policy carbon pricing")
+    two_distinct = [
+        {
+            "title": "Climate Policy",
+            "doi": "10.1000/paper-a",
+            "url": "https://example.org/a.pdf",
+            "abstract": "Climate policy carbon pricing analysis A.",
+        },
+        {
+            "title": "Climate Policy",
+            "doi": "10.1000/paper-b",
+            "url": "https://example.org/b.pdf",
+            "abstract": "Climate policy carbon pricing analysis B.",
+        },
+    ]
+    ranked_distinct = rank_and_filter_candidates(two_distinct, ctx, dedupe_by_doi=True)
+    assert {row["doi"] for row in ranked_distinct} == {"10.1000/paper-a", "10.1000/paper-b"}
+
+    preprint_and_published = [
+        {
+            "title": "Climate Policy",
+            "doi": "10.48550/arXiv.2401.00099",
+            "pdf_url": "https://arxiv.org/pdf/2401.00099.pdf",
+            "url": "https://arxiv.org/pdf/2401.00099.pdf",
+            "abstract": "",
+            "cited_by_count": 0,
+        },
+        {
+            "title": "Climate Policy",
+            "doi": "10.1038/s41586-024-00099-0",
+            "oa_url": "https://example.org/published",
+            "url": "https://example.org/published",
+            "abstract": "Climate policy carbon pricing empirical synthesis.",
+            "cited_by_count": 95,
+        },
+    ]
+    merged_pp = rank_and_filter_candidates(preprint_and_published, ctx, dedupe_by_doi=True)
+    assert len(merged_pp) == 1
+    assert merged_pp[0]["cited_by_count"] == 95
+    assert "empirical synthesis" in merged_pp[0]["abstract"]
+    assert merged_pp[0]["doi"] == "10.1038/s41586-024-00099-0"
+
+    preprint_and_retracted = [
+        dict(preprint_and_published[0]),
+        {**preprint_and_published[1], "retracted": True},
+    ]
+    assert rank_and_filter_candidates(preprint_and_retracted, ctx, dedupe_by_doi=True) == []
+
+
+def test_placeholder_abstract_and_canonical_doi_are_linear_time_and_reject_post_truncation_dotdot() -> (
+    None
+):
+    import time
+
+    from camp_cite import identifiers as camp_cite_identifiers
+    from essay_writer.domain import source_identity, source_relevance
+    from essay_writer.research import sources
+
+    t0 = time.monotonic()
+    assert source_relevance.is_placeholder_abstract("." * 20_000 + "x") is False
+    assert (time.monotonic() - t0) < 0.5
+
+    t1 = time.monotonic()
+    assert source_relevance.canonical_doi("doi:" * 250_000) == ""
+    assert (time.monotonic() - t1) < 0.5
+
+    # Truncating at 256 chars must never leave a trailing ``..`` path segment.
+    assert source_relevance.canonical_doi("10.1000/" + "a" * 245 + "/..x") == ""
+
+    # Single-owner consolidation: canonical_doi lives in camp_cite.identifiers and is_retracted_source in source_identity.
+    assert sources.canonical_doi is camp_cite_identifiers.canonical_doi
+    assert source_relevance.canonical_doi is camp_cite_identifiers.canonical_doi
+    assert source_identity.canonical_doi is camp_cite_identifiers.canonical_doi
+    assert sources.is_retracted_source is source_relevance.is_retracted_source
+
+
+def test_decision_batch_and_verdicts_preserve_distinct_dois_and_suppress_retracted_preprint_twins() -> (
+    None
+):
+    from essay_writer.domain.source_relevance import (
+        DecisionVerdict,
+        apply_decision_verdicts,
+        select_decision_batch_indices,
+    )
+
+    ctx = RelevanceContext(
+        question="How does climate policy affect carbon pricing?",
+    )
+    distinct_same_title = [
+        {
+            "title": "Climate Policy",
+            "doi": "10.1000/a",
+            "abstract": "Climate policy carbon pricing analysis A.",
+        },
+        {
+            "title": "Climate Policy",
+            "doi": "10.1000/b",
+            "abstract": "Climate policy carbon pricing analysis B.",
+        },
+    ]
+    assert select_decision_batch_indices(distinct_same_title, ctx) == [0, 1]
+    strong_dv = DecisionVerdict(
+        discipline_fit=0.9,
+        supports_argument=0.9,
+        study_type="empirical_study",
+    )
+    verdict_rows = apply_decision_verdicts(
+        distinct_same_title, {0: strong_dv, 1: strong_dv}, ctx, dedupe_by_doi=True
+    )
+    assert {cand["doi"] for cand, _out in verdict_rows} == {"10.1000/a", "10.1000/b"}
+
+    retracted_and_preprint = [
+        {
+            "title": "Climate Policy",
+            "doi": "10.1038/s41586-024-00099-0",
+            "abstract": "Climate policy carbon pricing empirical synthesis.",
+            "retracted": True,
+        },
+        {
+            "title": "Climate Policy",
+            "doi": "10.48550/arxiv.2401.2",
+            "abstract": "Climate policy carbon pricing preprint synthesis.",
+        },
+    ]
+    assert select_decision_batch_indices(retracted_and_preprint, ctx) == []
+    assert (
+        apply_decision_verdicts(
+            retracted_and_preprint, {1: strong_dv}, ctx, dedupe_by_doi=True, skip_off_topic=True
+        )
+        == []
+    )
+    kept_merged = apply_decision_verdicts(
+        retracted_and_preprint, {1: strong_dv}, ctx, dedupe_by_doi=True, skip_off_topic=False
+    )
+    assert len(kept_merged) == 1
+    assert kept_merged[0][0].get("retracted") is True
+    assert kept_merged[0][1].verdict.band == "off_topic"
+    kept_unmerged = apply_decision_verdicts(
+        retracted_and_preprint, {1: strong_dv}, ctx, dedupe_by_doi=False, skip_off_topic=False
+    )
+    assert len(kept_unmerged) == 2
+    assert all(cand.get("retracted") is True for cand, _out in kept_unmerged)
+    assert all(out.verdict.band == "off_topic" for _cand, out in kept_unmerged)

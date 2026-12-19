@@ -85,6 +85,17 @@ _INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
         *(name.casefold() for name in SETUP_SENSITIVE_FILES),
     }
 )
+_WINDOWS_RESERVED_STEMS: Final[frozenset[str]] = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+_MAX_UPLOAD_FILENAME_CHARS: Final[int] = 200
 _BLOCKED_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
     tuple(part.casefold() for part in root.parts)
     for root in (
@@ -160,6 +171,14 @@ def _upload_file_to_vnext_folder(
         raise ValueError("Target filenames cannot be hidden or have leading/trailing whitespace.")
     if any(part.strip().casefold() in {"output", "versions"} for part in target_parts):
         raise ValueError("Cannot upload directly into reserved output or version archive folders.")
+    for part in target_parts:
+        if (
+            len(part) > _MAX_UPLOAD_FILENAME_CHARS
+            or len(part.encode("utf-8")) > _MAX_UPLOAD_FILENAME_CHARS
+        ):
+            raise ValueError("Target filename is too long (maximum 200 characters).")
+        if part.strip().split(".", 1)[0].casefold() in _WINDOWS_RESERVED_STEMS:
+            raise ValueError("Target filename uses a reserved operating-system device name.")
     dest_root.mkdir(parents=True, exist_ok=True)
     target = confine(dest_root, target_rel.strip())
     refuse_symlink_chain(target, dest_root)

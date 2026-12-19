@@ -59,7 +59,12 @@ from essay_writer.research.resolvers import (
     openalex_snowball,
 )
 from essay_writer.research.search import essay_dig
-from essay_writer.research.search_state import index_search_card_metadata
+from essay_writer.research.search_state import (
+    index_search_card_metadata,
+    is_retracted_in_index,
+    retracted_dois_in_search_card,
+    retracted_titles_in_search_card,
+)
 from essay_writer.research.sources import canonical_doi, valid_doi
 from essay_writer.store.sequence_db import SequenceStore
 
@@ -629,6 +634,8 @@ def save_verified_evidence(
         base_dir=base_dir,
     )
     meta_index = index_search_card_metadata(store.essay_id)
+    card_retracted_dois = retracted_dois_in_search_card(store.essay_id)
+    card_retracted_titles = retracted_titles_in_search_card(store.essay_id)
     saved_contract = store.load_contract() if store.exists() else None
     relevance_ctx = build_relevance_context(store, contract=saved_contract)
 
@@ -671,13 +678,23 @@ def save_verified_evidence(
         registry_check = registry_checks_by_key.get((rec.doi, rec.title, rec.year))
 
         final_rec = rec
-        if (
+        rec_probe: dict[str, Any] = {
+            "doi": rec.doi,
+            "title": rec.title,
+            "retracted": rec.retracted,
+        }
+        retracted_in_card = is_retracted_in_index(
+            rec_probe, card_retracted_dois, card_retracted_titles
+        )
+        retracted_in_registry = (
             isinstance(registry_check, Mapping)
             and registry_check.get("retracted_by_registry") is True
-        ):
+        )
+        if retracted_in_registry or retracted_in_card:
             if not final_rec.retracted:
                 final_rec = replace(final_rec, retracted=True)
-            registry_retracted_ids.append(final_rec.source_id)
+            if retracted_in_registry:
+                registry_retracted_ids.append(final_rec.source_id)
         updated_records.append(final_rec)
 
         provenance_badges_by_id[final_rec.source_id] = build_source_provenance_badge(
@@ -902,7 +919,8 @@ def _resolve_snowball_seeds(
     matching_records = [
         rec
         for rec in evidence.records
-        if wanted_ids is None or rec.source_id.strip().casefold() in wanted_ids
+        if not rec.retracted
+        and (wanted_ids is None or rec.source_id.strip().casefold() in wanted_ids)
     ]
 
     resolved_dois: list[str] = []

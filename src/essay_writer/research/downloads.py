@@ -32,7 +32,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any
 
 from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.domain.source_relevance import (
@@ -61,11 +61,13 @@ from essay_writer.research.download_state import (
 )
 from essay_writer.research.search_state import (
     enrich_candidate_rows,
+    is_retracted_in_index,
     iter_search_card_bucket_hits,
     load_search_card,
     retracted_dois_in_search_card,
+    retracted_titles_in_search_card,
 )
-from essay_writer.research.sources import canonical_doi, is_retracted_source
+from essay_writer.research.sources import canonical_doi
 from essay_writer.student_voice import say
 from essay_writer.word.essay_draft import (
     DownloadDeliverables,
@@ -100,13 +102,6 @@ Fetch = Callable[[str], tuple[int, str | None, bytes]]
 LEFTOVERS_TOOL = "essay_download_remaining"
 
 
-class _GapOnlySave(TypedDict):
-    gap_only: Literal[True]
-    path: str
-    read_gaps: list[dict[str, object]]
-    bytes_leave_machine: bool
-
-
 STUCK_AFTER = timedelta(minutes=10)
 MAX_ATTEMPTS = 3
 MAX_PAPER_BYTES = 25 * 1024 * 1024
@@ -128,6 +123,7 @@ _FETCH_ERRORS = (
 
 _HTML_TYPES = frozenset({"text/html", "application/xhtml+xml", "application/xhtml"})
 _PDF_TYPES = frozenset({"application/pdf", "application/x-pdf", "application/octet-stream"})
+_PDF_OBJ_RE = re.compile(rb"\b\d+\s+\d+\s+obj\b")
 _PAYWALL_MARKERS = (
     "paywall",
     "subscribe to",
@@ -137,6 +133,10 @@ _PAYWALL_MARKERS = (
     "rent this article",
     "sign in to download",
     "log in to access",
+    "access through your institution",
+    "you do not have access to this content",
+    "institutional access required",
+    "sign in via your institution",
 )
 BUCKET_LABELS = BUCKET_LABELS
 
@@ -151,7 +151,9 @@ def _looks_like_html(body: bytes) -> bool:
     sample = body[:4096].lstrip().lower()
     if sample.startswith((b"<!doctype html", b"<html", b"<head", b"<body")):
         return True
-    return b"<html" in sample[:800] or b"<!doctype html" in sample[:800]
+    if pdf_magic(body):
+        return b"<html" in sample[:800] or b"<!doctype html" in sample[:800]
+    return b"<html" in sample or b"<!doctype html" in sample
 
 
 def _paywall_text(body: bytes) -> bool:
@@ -159,11 +161,19 @@ def _paywall_text(body: bytes) -> bool:
     return any(marker in text for marker in _PAYWALL_MARKERS)
 
 
-def classify_download(status: int, content_type: str | None, body: bytes) -> str:
-    """Return paper, html-abstract, 404, paywall, empty, or not-pdf.
+def _has_valid_pdf_structure(raw: bytes) -> bool:
+    if not readable_pdf(raw):
+        return False
+    has_obj = _PDF_OBJ_RE.search(raw) is not None and b"endobj" in raw
+    has_trailer = b"xref" in raw or b"startxref" in raw or b"trailer" in raw
+    return has_obj or (has_trailer and b"/Type" in raw[:8192])
 
-    A paper requires PDF magic and a content-type that is not HTML. HTML
-    served as application/pdf is an HTML abstract page.
+
+def classify_download(status: int, content_type: str | None, body: bytes) -> str:
+    """Return paper, html-abstract, 404, paywall, empty, read-gap, or not-pdf.
+
+    A paper requires HTTP 2xx, PDF magic, complete PDF structure, and a non-HTML
+    content-type. HTML served as application/pdf is an HTML abstract page.
     """
     code = int(status or 0)
     raw = body or b""
@@ -172,28 +182,26 @@ def classify_download(status: int, content_type: str | None, body: bytes) -> str
         return "404"
     if code in {401, 402, 403}:
         return "paywall"
+    if code == 429 and safe_url.is_quota_cap_body(raw):
+        return "paywall"
     if not raw.strip():
         return "empty"
     pdf_type = kind in _PDF_TYPES or kind == ""
-    has_pdf_structure = b"%%EOF" in raw or b"endobj" in raw or b"/Type" in raw[:8192]
-    # A %PDF- prefix on an HTML or plain-text paywall stub is not a saved PDF;
-    # a real structured PDF with %PDF- magic is a paper even if its title mentions paywalls.
-    if (
-        pdf_magic(raw)
+    is_2xx_pdf = (
+        200 <= code < 300
+        and pdf_magic(raw)
         and kind not in _HTML_TYPES
         and pdf_type
         and not _looks_like_html(raw)
-        and (has_pdf_structure or not _paywall_text(raw))
-    ):
+    )
+    if is_2xx_pdf and b"%%EOF" in raw:
         return "paper"
     if _paywall_text(raw):
         return "paywall"
-    if (
-        kind in _HTML_TYPES
-        or _looks_like_html(raw)
-        or (kind in _PDF_TYPES and _looks_like_html(raw))
-    ):
+    if kind in _HTML_TYPES or _looks_like_html(raw):
         return "html-abstract"
+    if is_2xx_pdf:
+        return "read-gap"
     return "not-pdf"
 
 
@@ -415,6 +423,16 @@ def _result(
     }
 
 
+def _safe_nonneg_int(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, int):
+        return max(0, value)
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return int(value.strip())
+    return 0
+
+
 def _merge_download_state(
     disk: DownloadStateRecord,
     local: DownloadStateRecord,
@@ -447,7 +465,8 @@ def _merge_download_state(
             if (
                 existing is None
                 or url in fetched_set
-                or int(failure.get("attempts", 0)) >= int(existing.get("attempts", 0))
+                or _safe_nonneg_int(failure.get("attempts", 0))
+                >= _safe_nonneg_int(existing.get("attempts", 0))
             ):
                 failures_by_url[url] = failure
     merged_failures = list(failures_by_url.values())
@@ -455,7 +474,10 @@ def _merge_download_state(
     disk_attempts = disk.get("attempts") or {}
     local_attempts = local.get("attempts") or {}
     merged_attempts: dict[str, int] = {
-        url: max(int(disk_attempts.get(url, 0)), int(local_attempts.get(url, 0)))
+        url: max(
+            _safe_nonneg_int(disk_attempts.get(url, 0)),
+            _safe_nonneg_int(local_attempts.get(url, 0)),
+        )
         for url in set(disk_attempts) | set(local_attempts)
     }
 
@@ -616,15 +638,6 @@ def _commit_candidate(
         if saved is None:
             attempts[url] = attempts.get(url, 0) + 1
             _upsert_failure(state["failures"], _failure_row(candidate, "empty", attempts[url]))
-        elif "gap_only" in saved:
-            attempts[url] = attempts.get(url, 0) + 1
-            row = _failure_row(candidate, "read-gap", attempts[url])
-            if isinstance(saved.get("path"), str) and saved["path"]:
-                row["path"] = saved["path"]
-            gaps = saved.get("read_gaps")
-            if isinstance(gaps, list) and gaps:
-                row["read_gaps"] = gaps
-            _upsert_failure(state["failures"], row)
         else:
             state["failures"] = [item for item in state["failures"] if item.get("url") != url]
             state["papers"].append(saved)
@@ -678,6 +691,7 @@ def _run_work_loop(
     workers = max(1, min(int(MAX_DOWNLOAD_WORKERS), len(fetchable_hosts)))
     if workers <= 1:
         next_idx = 0
+        saw_exhausted = False
         while next_idx < len(work):
             if (
                 now is None
@@ -695,8 +709,7 @@ def _run_work_loop(
                 continue
             if attempts.get(url, 0) >= MAX_ATTEMPTS:
                 seen.add(url)
-                state["stopped"] = True
-                state["stop_reason"] = "retries"
+                saw_exhausted = True
                 next_idx += 1
                 continue
             bucket, body = _fetch_bucket(url, getter)
@@ -720,12 +733,16 @@ def _run_work_loop(
             next_idx += 1
             if should_break:
                 break
+        if not fetched and saw_exhausted and not state.get("stopped"):
+            state["stopped"] = True
+            state["stop_reason"] = "retries"
         if next_idx < len(work):
             skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
         return
 
     bound_root = bound_workspace_root()
     next_idx = 0
+    saw_exhausted = False
     scheduled: set[int] = set()
     results: dict[int, tuple[str, bytes]] = {}
     in_flight: dict[Future[tuple[str, bytes]], tuple[int, str]] = {}
@@ -739,7 +756,7 @@ def _run_work_loop(
         return url not in paper_urls and attempts.get(url, 0) < MAX_ATTEMPTS and _http_url(url)
 
     def _drain_ready() -> None:
-        nonlocal next_idx, run_bytes, live_mark, buffered_bytes, stopped_loop
+        nonlocal next_idx, run_bytes, live_mark, buffered_bytes, stopped_loop, saw_exhausted
         while next_idx < len(work):
             if (
                 now is None
@@ -758,38 +775,16 @@ def _run_work_loop(
                 continue
             if attempts.get(url, 0) >= MAX_ATTEMPTS:
                 seen.add(url)
-                state["stopped"] = True
-                state["stop_reason"] = "retries"
+                saw_exhausted = True
                 next_idx += 1
                 continue
             if not _http_url(url):
-                run_bytes, live_mark, should_break = _commit_candidate(
-                    essay_id,
-                    candidate,
-                    "empty",
-                    b"",
-                    state=state,
-                    attempts=attempts,
-                    paper_urls=paper_urls,
-                    fetched=fetched,
-                    run_bytes=run_bytes,
-                    moment=moment,
-                    now=now,
-                    live_mark=live_mark,
-                )
-                if state.get("stop_reason") == "budget":
-                    stopped_loop = True
+                bucket, body = "empty", b""
+            else:
+                if next_idx not in results:
                     return
-                seen.add(url)
-                next_idx += 1
-                if should_break:
-                    stopped_loop = True
-                    return
-                continue
-            if next_idx not in results:
-                return
-            bucket, body = results.pop(next_idx)
-            buffered_bytes -= len(body)
+                bucket, body = results.pop(next_idx)
+                buffered_bytes -= len(body)
             run_bytes, live_mark, should_break = _commit_candidate(
                 essay_id,
                 candidate,
@@ -867,6 +862,9 @@ def _run_work_loop(
         finally:
             for future in in_flight:
                 future.cancel()
+    if not fetched and saw_exhausted and not state.get("stopped"):
+        state["stopped"] = True
+        state["stop_reason"] = "retries"
     if next_idx < len(work):
         skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
 
@@ -1014,12 +1012,13 @@ def _save_pdf(
     candidate: DownloadCandidate,
     body: bytes,
     papers: Sequence[SavedPaperRow],
-) -> SavedPaperRow | _GapOnlySave | None:
-    if not pdf_magic(body):
+) -> SavedPaperRow | None:
+    if not pdf_magic(body) or not _has_valid_pdf_structure(body):
         return None
     folder = uploads_dir(essay_id)
     folder.mkdir(parents=True, exist_ok=True)
-    stem = pdf_stem(candidate.get("doi"), candidate["url"])
+    clean_doi = canonical_doi(candidate.get("doi")) or None
+    stem = pdf_stem(clean_doi, candidate["url"])
     existing = _matching_sibling_pdf(folder, stem, body)
     reused = existing is not None
     if existing is not None:
@@ -1028,13 +1027,14 @@ def _save_pdf(
         taken = {
             item_path.name.casefold()
             for item_path in folder.iterdir()
-            if item_path.is_file() and item_path.suffix.casefold() == ".pdf"
+            if (item_path.is_file() or item_path.is_symlink())
+            and item_path.suffix.casefold() == ".pdf"
         }
         for item in papers:
             raw = item.get("path")
             if isinstance(raw, str) and raw:
                 taken.add(raw.rsplit("/", 1)[-1].casefold())
-        name = _pdf_name(candidate.get("doi"), candidate["url"], taken)
+        name = _pdf_name(clean_doi, candidate["url"], taken)
         path = folder / name
 
     if research_file(essay_id, str(path), save=True) is None:
@@ -1042,33 +1042,18 @@ def _save_pdf(
     if not reused:
         replace_bytes(path, body)
 
-    if not readable_pdf(body) or len(body) > PART_LIMIT:
+    if len(body) > PART_LIMIT:
         chopped = chop_pdf(path)
         gaps = chopped.get("gaps") or []
-        readable_parts = chopped.get("parts") or []
-        if readable_pdf(body) and len(body) > PART_LIMIT:
-            row = _paper_row(candidate, path)
-            if gaps:
-                row["read_gaps"] = gaps
-            return row
-        if readable_parts:
-            first = readable_parts[0]
-            part_path = first.get("path")
-            if isinstance(part_path, str):
-                row = _paper_row(candidate, Path(part_path))
-                if gaps:
-                    row["read_gaps"] = gaps
-                return row
-        return {
-            "gap_only": True,
-            "path": relative(path),
-            "read_gaps": gaps,
-            "bytes_leave_machine": False,
-        }
+        row = _paper_row(candidate, path)
+        if gaps:
+            row["read_gaps"] = gaps
+        return row
     with path.open("rb") as handle:
         saved = handle.read(1024)
     if not pdf_magic(saved):
-        path.unlink(missing_ok=True)
+        if not reused:
+            path.unlink(missing_ok=True)
         return None
     return _paper_row(candidate, path)
 
@@ -1112,18 +1097,16 @@ def leftover_addresses(
         dest.append(row)
 
     retracted_dois = retracted_dois_in_search_card(card)
+    retracted_titles = retracted_titles_in_search_card(card)
 
     for item in state.get("failures") or []:
-        if isinstance(item, dict) and not is_retracted_source(item):
-            item_doi = canonical_doi(item.get("doi"))
-            if not (item_doi and item_doi in retracted_dois):
-                add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
+        if isinstance(item, dict) and not is_retracted_in_index(
+            item, retracted_dois, retracted_titles
+        ):
+            add(item.get("url"), doi=item.get("doi"), title=item.get("title"))
 
     for bucket_name, hit in iter_search_card_bucket_hits(card):
-        if is_retracted_source(hit):
-            continue
-        hit_doi = canonical_doi(hit.get("doi"))
-        if hit_doi and hit_doi in retracted_dois:
+        if is_retracted_in_index(hit, retracted_dois, retracted_titles):
             continue
         url_keys: tuple[str, ...] = (
             ("pdf_url", "oa_url", "open_access_url", "url")
@@ -1137,10 +1120,7 @@ def leftover_addresses(
         for item in extra_candidates:
             if not isinstance(item, Mapping):
                 continue
-            if is_retracted_source(item):
-                continue
-            item_doi = canonical_doi(item.get("doi"))
-            if item_doi and item_doi in retracted_dois:
+            if is_retracted_in_index(item, retracted_dois, retracted_titles):
                 continue
             for url_key in ("pdf_url", "oa_url", "open_access_url", "url"):
                 if relevance_context is None:
@@ -1161,10 +1141,10 @@ def leftover_addresses(
             if not isinstance(record, dict):
                 continue
             for source in record.get("sources") or []:
-                if isinstance(source, dict) and not is_retracted_source(source):
-                    src_doi = canonical_doi(source.get("doi"))
-                    if not (src_doi and src_doi in retracted_dois):
-                        add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
+                if isinstance(source, dict) and not is_retracted_in_index(
+                    source, retracted_dois, retracted_titles
+                ):
+                    add(source.get("url"), doi=source.get("doi"), title=source.get("title"))
 
     if relevance_context is None:
         return without_keepers(essay_id, found)

@@ -48,6 +48,8 @@ from essay_writer.research.sources import (
     is_retracted_source,
     issued_count,
     part_names,
+    propagate_retraction,
+    safe_source_record_stem,
     same_source,
     short_form,
     stable_source_id,
@@ -442,8 +444,8 @@ def _note_record_path(note_raw: str, essay_id: str | None = None) -> Path | None
 
 def _source_record_path(essay_id: str, source_id: str) -> Path | None:
     """The opened source's own record. It is not stored inside the saved sources."""
-    ident = source_id.strip().replace("\\", "_").replace("/", "_")
-    if not ident or ident in {".", ".."}:
+    ident = safe_source_record_stem(source_id)
+    if not ident:
         return None
     return work_dir(essay_id) / "output" / "source-records" / f"{ident}.record.json"
 
@@ -596,49 +598,49 @@ def _store_list_official(
     opened: dict[str, Any],
     locator: str,
 ) -> dict[str, str] | None:
-    """Write the list's own copy, including the short form taken from the refresh.
-
-    The entry keeps the short id and the author list already on disk. The save
-    that follows reads the entry's own display author, so an empty list fills
-    from that author and a stored list is kept. The opened gathered source
-    keeps no authors list, so structured names are not read here.
-    """
+    """Write the refreshed official fields and short form onto the saved list."""
     with sources_lock(essay_id):
         record = _raw(essay_id)
         entries = [dict(item) for item in record.get("entries") or []]
         source_id = _text(entry.get("source_id"))
         previous_locator = _text(entry.get("locator"))
-        found = None
-        for item in entries:
-            if source_id and _text(item.get("source_id")) == source_id:
-                found = item
-                break
-        if found is None:
-            for item in entries:
-                if previous_locator and _text(item.get("locator")) == previous_locator:
-                    found = item
-                    break
+        found = next(
+            (item for item in entries if source_id and _text(item.get("source_id")) == source_id),
+            None,
+        ) or next(
+            (
+                item
+                for item in entries
+                if previous_locator and _text(item.get("locator")) == previous_locator
+            ),
+            None,
+        )
         if found is None:
             return None
         for key in _OFFICIAL:
             found[key] = official[key]
         if locator:
             found["locator"] = locator
-        found["in_text"] = short_in_text(official["author"], official["year"])
-        basis = dict(opened)
-        basis["id"] = official["source_id"]
-        for key in _OFFICIAL:
-            if key != "source_id":
-                basis[key] = official[key]
-        found["reference"] = full_reference(basis)
+        propagate_retraction(found, opened)
+        style = (
+            _text(record.get("referencing_style")) or _text(found.get("referencing_style")) or None
+        )
+        found["in_text"] = short_in_text(
+            official["author"], official["year"], referencing_style=style, source=found
+        )
+        basis = {
+            **opened,
+            "id": official["source_id"],
+            **{k: official[k] for k in _OFFICIAL if k != "source_id"},
+        }
+        found["reference"] = full_reference(basis, referencing_style=style)
         for key in _PRINT_FIELDS:
             found[key] = _text(opened.get(key))
         record["entries"] = entries
         _save(essay_id, record)
         stored = {key: _text(found.get(key)) for key in _OFFICIAL}
-        stored["in_text"] = _text(found.get("in_text"))
-        stored["reference"] = _text(found.get("reference"))
-        stored["locator"] = _text(found.get("locator"))
+        for key in ("in_text", "reference", "locator"):
+            stored[key] = _text(found.get(key))
         return stored
 
 
@@ -970,13 +972,9 @@ def _enrich_frozen(
     kept = _freeze(previous, note)
     enriched_official: dict[str, str] = {}
     repaired_from: dict[str, str] = {}
+    propagate_retraction(kept, previous, incoming)
     if not isinstance(incoming, Mapping) or _text(incoming.get("conflict")):
         return kept, enriched_official, repaired_from
-    if is_retracted_source(incoming):
-        kept["retracted"] = True
-        notice = _text(incoming.get("retraction_doi"))
-        if notice:
-            kept["retraction_doi"] = notice
     if not _text(kept.get("source_id")):
         incoming_id = _text(incoming.get("id") or incoming.get("source_id"))
         if incoming_id:
@@ -1065,27 +1063,20 @@ def _sync_official_records(
 
     source_id = _text(entry.get("source_id"))
     source_path = _source_record_path(essay_id, source_id) if source_id else None
-    if source_path is not None and source_path.is_file():
-        data = read_json(source_path)
-        if isinstance(data, dict):
-            changed = False
-            for key, value in enriched_official.items():
-                if _should_update(_text(data.get(key)), key):
-                    data[key] = value
-                    changed = True
-            if changed:
-                write_json(source_path, data, mkdir=True)
     note_path = _note_record_path(_text(entry.get("note")), essay_id)
-    if note_path is not None and note_path.is_file():
-        data = read_json(note_path)
-        if isinstance(data, dict):
-            changed = False
-            for key, value in enriched_official.items():
-                if _should_update(_text(data.get(key)), key):
-                    data[key] = value
-                    changed = True
-            if changed:
-                write_json(note_path, data, mkdir=True)
+    for record_path in (source_path, note_path):
+        if record_path is None or not record_path.is_file():
+            continue
+        data = read_json(record_path)
+        if not isinstance(data, dict):
+            continue
+        changed = False
+        for key, value in enriched_official.items():
+            if _should_update(_text(data.get(key)), key):
+                data[key] = value
+                changed = True
+        if changed:
+            write_json(record_path, data, mkdir=True)
 
 
 def all_gathered(essay_id: str) -> list[dict[str, Any]]:
@@ -1115,8 +1106,13 @@ def all_gathered(essay_id: str) -> list[dict[str, Any]]:
                 continue
             if depth == "summary" and has_full and _is_stale_summary_stub(item):
                 continue
-            if _match(found, item) is None:
+            existing = _match(found, item)
+            if existing is None:
                 found.append(item)
+            elif is_retracted_source(item) and not is_retracted_source(existing):
+                updated = dict(existing)
+                propagate_retraction(updated, item)
+                found[found.index(existing)] = updated
     return found
 
 

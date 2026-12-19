@@ -16,12 +16,15 @@ from __future__ import annotations
 
 import hashlib
 import html
+import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from camp_cite.identifiers import canonical_doi as canonical_doi
+from camp_cite.identifiers import (
+    canonical_doi as canonical_doi,
+)
 from camp_cite.names import (
     AUTHOR_PARTICLES as AUTHOR_PARTICLES,
 )
@@ -89,6 +92,13 @@ from camp_cite.names import (
 )
 from camp_cite.names import (
     title_caps_surname_word as title_caps_surname_word,
+)
+from essay_writer.domain.source_identity import (
+    is_retracted_source as is_retracted_source,
+)
+from essay_writer.domain.source_identity import (
+    strip_jats_html,
+    transliterate_unicode,
 )
 
 _ORG_EXACT = KNOWN_ORGANISATIONS
@@ -171,6 +181,31 @@ _SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
 _STRICT_DOI = re.compile(r"^10\.\d{4,9}/[^\s?#\\]+$")
 _SAFE_DOI = re.compile(r"^10\.\d{1,9}/[^\s?#\\]+$")
 _YEAR_TAIL = r"\d{4}[a-z]?"
+_ASCII_YEAR_ISO = re.compile(
+    r"^([12]\d{3})(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?:[T\s].*)?)?$"
+)
+
+
+def parse_calendar_year(value: object) -> str:
+    """Return a 4-digit ASCII calendar year (1000..2100) or empty string."""
+    if isinstance(value, bool) or value is None:
+        return ""
+    if isinstance(value, int):
+        return str(value) if 1000 <= value <= 2100 else ""
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            year_val = int(value)
+            return str(year_val) if 1000 <= year_val <= 2100 else ""
+        return ""
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw or not raw.isascii():
+            return ""
+        match = _ASCII_YEAR_ISO.fullmatch(raw)
+        if match is not None:
+            year_val = int(match.group(1))
+            return match.group(1) if 1000 <= year_val <= 2100 else ""
+    return ""
 
 
 def text(value: object) -> str:
@@ -184,17 +219,42 @@ def text(value: object) -> str:
     return ""
 
 
-def is_retracted_source(source: object) -> bool:
-    """True when a source record or hit is marked retracted."""
-    if not isinstance(source, Mapping):
+def propagate_retraction(target: dict[str, Any], *incoming: object) -> bool:
+    """Fail-safe OR retraction flags and notice DOI onto ``target``; return True if retracted."""
+    if not (is_retracted_source(target) or any(is_retracted_source(src) for src in incoming)):
         return False
-    for key in ("retracted", "is_retracted"):
-        raw = source.get(key)
-        if raw is True:
-            return True
-        if isinstance(raw, str) and raw.strip().casefold() == "true":
-            return True
-    return False
+    target["retracted"] = True
+    if not text(target.get("retraction_doi")):
+        for src in incoming:
+            if isinstance(src, Mapping):
+                notice = text(src.get("retraction_doi"))
+                if notice:
+                    target["retraction_doi"] = notice
+                    break
+    return True
+
+
+def safe_source_record_stem(source_id: str) -> str | None:
+    """Collision-free, NUL-safe filename stem for ``output/source-records/<stem>.record.json``."""
+    if (
+        not isinstance(source_id, str)
+        or "\x00" in source_id
+        or "\r" in source_id
+        or "\n" in source_id
+    ):
+        return None
+    raw = source_id.strip()
+    if not raw or raw in {".", ".."}:
+        return None
+    ident = raw.replace("\\", "_").replace("/", "_")
+    if not ident or ident in {".", ".."}:
+        return None
+    ident_bytes = ident.encode("utf-8")
+    if "_" in raw or "\\" in raw or "~" in raw or len(ident_bytes) > 180:
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+        prefix = ident_bytes[:160].decode("utf-8", errors="ignore")
+        return f"{prefix}~{digest}"
+    return ident
 
 
 def valid_doi(value: object, *, strict_prefix: bool = True) -> str:
@@ -218,15 +278,34 @@ def doi_key(value: object) -> str:
 
 
 def fold_piece(value: str) -> str:
-    """Letters and digits only, for a title or an author comparison."""
-    return re.sub(r"[^a-z0-9]+", " ", value.casefold()).strip()
+    """Letters and digits only (diacritic-folded, non-Latin preserved), for title/author comparison."""
+    folded = transliterate_unicode(value)
+    return re.sub(r"[^\w]+|_", " ", folded).strip()
 
 
 def slug(value: object) -> str:
     """Letters and digits run together. A non-string is blank."""
     if not isinstance(value, str):
         return ""
-    return re.sub(r"[^a-z0-9]+", "", value.casefold())
+    folded = transliterate_unicode(value)
+    return re.sub(r"[^\w]+|_", "", folded)
+
+
+def doi_matches_text_bounded(raw_doi: object, raw_text: object) -> bool:
+    """True when ``raw_doi`` appears in ``raw_text`` at non-alphanumeric boundaries."""
+    doi = canonical_doi(raw_doi)
+    if len(slug(doi)) < TOKEN_MIN or not isinstance(raw_text, str) or not raw_text.strip():
+        return False
+    haystack = re.sub(r"%2f", "/", raw_text.casefold())
+    chunks = re.findall(r"[a-z0-9]+", doi)
+    if not chunks:
+        return False
+    pattern = (
+        r"(?<![a-z0-9])"
+        + r"[^a-z0-9]{1,3}".join(re.escape(chunk) for chunk in chunks)
+        + r"(?![a-z0-9])"
+    )
+    return re.search(pattern, haystack) is not None
 
 
 def family_token(author: str) -> str:
@@ -248,15 +327,8 @@ def author_text(record: Mapping[str, Any]) -> str:
 
 
 def year_text(record: Mapping[str, Any]) -> str:
-    """A calendar year. Anything that is not a whole number is blank."""
-    year = record.get("year")
-    if isinstance(year, bool):
-        return ""
-    if isinstance(year, int):
-        return str(year)
-    if isinstance(year, str) and year.strip().isdigit():
-        return year.strip()
-    return ""
+    """A 4-digit ASCII calendar year. Anything else is blank."""
+    return parse_calendar_year(record.get("year"))
 
 
 def title_text(record: Mapping[str, Any]) -> str:
@@ -398,9 +470,9 @@ def _title_token(title: str) -> str:
 def _fit_work(author: str, title: str, year: str) -> str:
     body = f"{author}|{_title_token(title)}|{year}"
     ident = f"work:{body}"
-    if len(ident) <= _ID_LIMIT:
+    if body.isascii() and len(ident) <= _ID_LIMIT:
         return ident
-    return "work:" + hashlib.sha256(body.encode()).hexdigest()[:24]
+    return "work:" + hashlib.sha256(body.encode("utf-8")).hexdigest()[:24]
 
 
 def _ids_author(record: Mapping[str, Any]) -> str:
@@ -413,13 +485,7 @@ def _ids_author(record: Mapping[str, Any]) -> str:
 
 
 def _ids_year(record: Mapping[str, Any]) -> str:
-    year = record.get("year")
-    if isinstance(year, bool) or year is None:
-        return ""
-    if isinstance(year, int):
-        return str(year)
-    raw = text(year)
-    return raw if raw.isdigit() else ""
+    return parse_calendar_year(record.get("year"))
 
 
 def stable_source_id(record: Mapping[str, Any]) -> str:
@@ -528,19 +594,41 @@ def distinct_works(records: list[Any]) -> list[dict[str, Any]]:
                 by_key[key] = index
             else:
                 union(index, previous)
-    grouped: dict[str, list[int]] = {}
+    by_title_year: dict[tuple[str, str], list[int]] = {}
     for index, record in enumerate(countable):
-        for key in _identity_keys(record):
-            if key.startswith("tya:"):
-                grouped.setdefault(key, []).append(index)
-    for indexes in grouped.values():
-        with_doi = [index for index in indexes if doi_key(countable[index].get("doi"))]
-        without_doi = [index for index in indexes if index not in with_doi]
-        for index in without_doi[1:]:
-            union(without_doi[0], index)
-        distinct_dois = {doi_key(countable[index].get("doi")) for index in with_doi}
-        if len(distinct_dois) == 1 and without_doi:
-            union(with_doi[0], without_doi[0])
+        norm_title = _norm_title_for_match(title_text(record)) or fold_piece(title_text(record))
+        year = year_text(record)
+        if norm_title and year:
+            by_title_year.setdefault((norm_title, year), []).append(index)
+    for indexes in by_title_year.values():
+        if len(indexes) < 2:
+            continue
+        clusters: list[list[int]] = []
+        for idx in indexes:
+            rec = countable[idx]
+            rec_author_fold = fold_piece(author_text(rec))
+            matched_cluster: list[int] | None = None
+            for cluster in clusters:
+                rep = countable[cluster[0]]
+                if (
+                    rec_author_fold and rec_author_fold == fold_piece(author_text(rep))
+                ) or _authors_match(rec, rep):
+                    matched_cluster = cluster
+                    break
+            if matched_cluster is None:
+                clusters.append([idx])
+            else:
+                matched_cluster.append(idx)
+        for cluster in clusters:
+            if len(cluster) < 2:
+                continue
+            with_doi = [index for index in cluster if doi_key(countable[index].get("doi"))]
+            without_doi = [index for index in cluster if index not in with_doi]
+            for index in without_doi[1:]:
+                union(without_doi[0], index)
+            distinct_dois = {doi_key(countable[index].get("doi")) for index in with_doi}
+            if len(distinct_dois) == 1 and without_doi:
+                union(with_doi[0], without_doi[0])
     kept: list[dict[str, Any]] = []
     seen: set[int] = set()
     for index, record in enumerate(countable):
@@ -561,24 +649,19 @@ def _id_set(record: Mapping[str, Any]) -> set[str]:
     return found
 
 
-_HTML_BLOCK_TAG = re.compile(r"</?(?:br|div|h[1-6]|li|p|td|th|tr)\b[^>]*>", re.IGNORECASE)
-_HTML_TAG = re.compile(r"<[A-Za-z/][^>]*>")
 _LEADING_ARTICLE = re.compile(r"^(?:the|a|an)\s+(?=\S+\s+\S+)")
 
 
 def _norm_title_for_match(value: str) -> str:
-    unescaped = html.unescape(value)
-    no_tags = _HTML_TAG.sub("", _HTML_BLOCK_TAG.sub(" ", unescaped))
-    ascii_folded = _strip_accents(no_tags)
-    amp_folded = re.sub(r"\s*&\s*", " and ", ascii_folded)
-    cleaned = re.sub(r"[^a-z0-9]+", " ", amp_folded.casefold()).strip()
+    no_tags = strip_jats_html(value)
+    folded = transliterate_unicode(no_tags).replace("&", " and ")
+    cleaned = re.sub(r"[^\w]+|_", " ", folded).strip()
     return _LEADING_ARTICLE.sub("", cleaned)
 
 
 def _norm_author_piece(value: str) -> str:
-    unescaped = html.unescape(value)
-    ascii_folded = _strip_accents(unescaped)
-    return re.sub(r"[^a-z0-9]+", " ", ascii_folded.casefold()).strip()
+    folded = transliterate_unicode(html.unescape(value))
+    return re.sub(r"[^\w]+|_", " ", folded).strip()
 
 
 def _given_tokens(given: str) -> list[str]:
@@ -735,16 +818,20 @@ def token_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
     This is the opened-file check. It is not ``same_source``. A short token
     does not match.
     """
+    left_doi = canonical_doi(left.get("doi"))
+    right_doi = canonical_doi(right.get("doi"))
+    dois_disagree = bool(left_doi and right_doi and left_doi != right_doi)
+    if left_doi and right_doi and left_doi == right_doi:
+        return True
     for key in ("doi", "url", "title", "id"):
+        if key == "doi" and dois_disagree:
+            continue
         if _equal_token(left.get(key), right.get(key)):
             return True
+    if dois_disagree:
+        return False
     for record, other in ((left, right), (right, left)):
-        doi = record.get("doi")
-        url = other.get("url")
-        if not isinstance(doi, str) or not isinstance(url, str):
-            continue
-        token = slug(doi)
-        if len(token) >= TOKEN_MIN and token in slug(url):
+        if doi_matches_text_bounded(record.get("doi"), other.get("url")):
             return True
     return False
 
@@ -766,11 +853,12 @@ def display_surname(words: list[str]) -> str:
 
 def author_groups(author: str) -> list[list[str]]:
     """Co-authors as words. The author's own hyphen character is kept."""
-    raw = re.sub(r"\s+et\.?\s+al\.?$", "", author.strip(), flags=re.IGNORECASE)
-    raw = re.sub(r"\s+and\s+others$", "", raw, flags=re.IGNORECASE)
+    raw = " ".join(author.split())
+    raw = re.sub(r" et\.? al\.?$", "", raw, flags=re.IGNORECASE)
+    raw = re.sub(r" and others$", "", raw, flags=re.IGNORECASE)
     chunks = [
         chunk.strip()
-        for chunk in re.split(r"\s*(?:&|\band\b)\s*", raw, flags=re.IGNORECASE)
+        for chunk in re.split(r"(?:&|\band\b)", raw, flags=re.IGNORECASE)
         if chunk.strip()
     ]
     people: list[list[str]] = []

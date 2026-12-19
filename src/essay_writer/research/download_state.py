@@ -10,7 +10,13 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Required, TypedDict, cast
 
-from essay_writer.research.sources import TOKEN_MIN, canonical_doi, slug, token_overlap
+from essay_writer.research.sources import (
+    TOKEN_MIN,
+    canonical_doi,
+    doi_matches_text_bounded,
+    slug,
+    token_overlap,
+)
 from essay_writer.student_voice import say
 from essay_writer.workspace.durable import file_lock, replace_text
 from essay_writer.workspace.paths import uploads_dir, work_dir
@@ -161,17 +167,29 @@ def load_download_state(
         state["seen_urls"] = [item for item in seen if isinstance(item, str)]
     failures = data.get("failures")
     if isinstance(failures, list):
-        state["failures"] = [
-            cast(DownloadFailureRow, item)
-            for item in failures
-            if isinstance(item, dict) and item.get("url")
-        ]
+        clean_failures: list[DownloadFailureRow] = []
+        for item in failures:
+            if not isinstance(item, dict):
+                continue
+            raw_url = item.get("url")
+            if not isinstance(raw_url, str) or not raw_url.strip():
+                continue
+            cleaned = dict(item)
+            raw_attempts = cleaned.get("attempts", 0)
+            if isinstance(raw_attempts, bool) or not isinstance(raw_attempts, int):
+                cleaned["attempts"] = 0
+            elif raw_attempts < 0:
+                cleaned["attempts"] = 0
+            clean_failures.append(cast(DownloadFailureRow, cleaned))
+        state["failures"] = clean_failures
     papers = data.get("papers")
     if isinstance(papers, list):
         state["papers"] = [
             cast(SavedPaperRow, item)
             for item in papers
-            if isinstance(item, dict) and item.get("url")
+            if isinstance(item, dict)
+            and isinstance(item.get("url"), str)
+            and bool(item["url"].strip())
         ]
     started_at = data.get("started_at")
     if isinstance(started_at, str):
@@ -253,9 +271,10 @@ def row_url(item: Mapping[str, object]) -> str:
 
 def pdf_stem(doi: str | None, url: str) -> str:
     """Canonical filename stem (without ``.pdf``) for a downloaded open-copy PDF."""
-    stem = doi or url
+    canon_doi = canonical_doi(doi) if isinstance(doi, str) else ""
+    stem = canon_doi or (doi.strip() if isinstance(doi, str) and doi.strip() else "") or url
     stem = re.sub(r"^https?://", "", stem, flags=re.IGNORECASE)
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._")[:80] or "download"
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")[:80] or "download"
 
 
 def _base_pdf_stem(filename: str) -> str:
@@ -299,10 +318,38 @@ def pdf_matches_row(pdf: Path, row: Mapping[str, object]) -> bool:
     stem = slug(pdf.stem)
     if len(stem) < TOKEN_MIN:
         return False
-    for key in ("doi", "id"):
-        token = slug(row.get(key))
-        if len(token) >= TOKEN_MIN and (token in stem or stem in token):
-            return True
+    base_stem_raw = _base_pdf_stem(pdf.name)
+    base_slug = slug(base_stem_raw)
+    raw_doi = row.get("doi")
+    if isinstance(raw_doi, str) and raw_doi.strip():
+        canon = canonical_doi(raw_doi)
+        if canon:
+            canon_slug = slug(canon)
+            if len(canon_slug) >= TOKEN_MIN and (
+                stem == canon_slug
+                or base_slug == canon_slug
+                or doi_matches_text_bounded(canon, pdf.stem)
+            ):
+                return True
+        else:
+            token = slug(raw_doi)
+            if len(token) >= TOKEN_MIN and (stem == token or base_slug == token):
+                return True
+    raw_id = row.get("id")
+    if isinstance(raw_id, str) and raw_id.strip():
+        id_doi = canonical_doi(raw_id) if raw_id.strip().casefold().startswith("doi:") else ""
+        if id_doi:
+            id_slug = slug(id_doi)
+            if len(id_slug) >= TOKEN_MIN and (
+                stem == id_slug
+                or base_slug == id_slug
+                or doi_matches_text_bounded(id_doi, pdf.stem)
+            ):
+                return True
+        else:
+            token = slug(raw_id)
+            if len(token) >= TOKEN_MIN and (stem == token or base_slug == token):
+                return True
     for key in ("title", "url"):
         token = slug(row.get(key))
         if len(token) < TOKEN_MIN:

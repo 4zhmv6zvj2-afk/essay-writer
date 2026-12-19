@@ -338,8 +338,7 @@ def test_pdf_read_chop_keeps_bytes_on_machine(workspace, monkeypatch):
     assert saved["papers"] == []
     assert saved["failures"][0]["bucket"] == "read-gap"
     uploads = list((workspace / "uploads" / ESSAY).glob("*.pdf"))
-    assert uploads
-    assert uploads[0].read_bytes().startswith(b"%PDF-")
+    assert uploads == []
     payload = b"%PDF-1.4\n%%EOF"
     read_sizes: list[int | None] = []
     opened_kwargs: dict[str, object] = {}

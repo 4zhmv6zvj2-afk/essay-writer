@@ -1026,3 +1026,124 @@ def test_filter_candidates_merges_duplicate_doi_metadata_and_preserves_pdf_acros
     assert saved["ok"] is True and saved["stored"] is True
     assert fetched_urls == ["https://repo.example.org/e2e-split.pdf"]
     assert any(row.get("doi") == "10.1000/e2e-split" for row in saved.get("pdf_files", []))
+
+
+def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import unicodedata
+
+    from essay_writer.research import resolvers, saved_sources, sources
+
+    # 1. Dirty JSON types never crash resolvers or search markdown
+    assert resolvers._exact_crossref_title({"title": 123}, "Study") is False
+    assert resolvers._exact_crossref_title({"title": {"bad": 1}}, "Study") is False
+    assert resolvers._exact_crossref_title({"title": [None, "Clean Study"]}, "Clean Study") is True
+    assert resolvers.crossref_lookup("Study", fetch=lambda _q: {"message": {"items": 42}}) is None
+    monkeypatch.setattr(
+        resolvers, "_lookup_json", lambda _url: {"results": {"bad": 1}, "values": 42}
+    )
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    assert resolvers.openalex_lookup("Study") is None
+    assert resolvers.doi_org_lookup("10.1000/valid") is None
+
+    md = search._card_markdown(
+        "q",
+        "MOD1004AA-1",
+        {
+            "openalex": {"hits": []},
+            "consensus": {"called": False, "hits": [], "remind": None},
+            "unpaywall": [],
+        },
+    )
+    assert "# Dig card" in md
+
+    # 2. Dirty year / authors / negative abstract spots / double-prefixed Crossref DOI
+    hit_dirty = search._hit(
+        "Effect of <jats:italic>in vivo</jats:italic> CO<sub>2</sub>",
+        "2023-05-01",
+        "10.1000/dirty",
+        [{"given": None, "family": "Müller"}],
+        "openalex",
+    )
+    assert hit_dirty is not None
+    assert hit_dirty["title"] == "Effect of in vivo CO2"
+    assert hit_dirty["year"] == "2023"
+    assert hit_dirty["authors"] == ["Müller"]
+    bad_yr = search._hit("Bad Year", "²⁰²³", None, "Alice Smith", "consensus")
+    assert bad_yr is not None and "year" not in bad_yr and bad_yr["authors"] == ["Alice Smith"]
+    assert "year" not in (search._hit("Zero Year", 0, None, "Alice Smith", "consensus") or {})
+    assert search._abstract_from_index({"bad": [-1], "Alpha": [0], "beta": [1]}) == "Alpha beta"
+
+    cr_prefixed = resolvers._record_from_crossref_message(
+        {"DOI": "https://doi.org/10.1038/ABC.", "title": [None, "JATS <scp>RNA</scp> &amp; Study"]}
+    )
+    assert cr_prefixed["doi"] == "10.1038/abc"
+    assert cr_prefixed["url"] == "https://doi.org/10.1038/abc"
+    assert cr_prefixed["title"] == "JATS RNA & Study"
+
+    # 3. Unicode NFC/NFD, Nordic Østergaard, CJK work_key preservation, and cross-registry dedup
+    r_nfc = {
+        "title": unicodedata.normalize("NFC", "Análisis de Energía"),
+        "year": 2023,
+        "authors": [unicodedata.normalize("NFC", "García-López, María")],
+    }
+    r_nfd = {
+        "title": unicodedata.normalize("NFD", "Análisis de Energía"),
+        "year": 2023,
+        "authors": [unicodedata.normalize("NFD", "García-López, María")],
+    }
+    assert len(sources.distinct_works([r_nfc, r_nfd])) == 1
+    assert sources.stable_source_id(r_nfc) == sources.stable_source_id(r_nfd)
+    assert "ostergaard" in sources.fold_piece("Søren Østergaard")
+
+    cjk_work = {"title": "人工智能政策研究", "year": 2024, "authors": ["张伟"]}
+    assert sources.work_key(cjk_work) is not None
+    assert sources.stable_source_id(cjk_work).startswith("work:")
+
+    # 4. Consecutive no-DOI abstract saves never overwrite, and source-record paths stay collision-free
+    app_root = tmp_path / "app"
+    seq_id = "MOD1004AA-1"
+    (app_root / "Essay-writer" / "MOD1004AA" / "versions" / "1").mkdir(parents=True)
+    (app_root / "uploads" / "MOD1004AA").mkdir(parents=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(app_root))
+    from essay_writer.workspace.paths import bind_workspace_root
+
+    bind_workspace_root(app_root)
+    try:
+        c1 = {
+            "openalex": {
+                "called": True,
+                "hits": [{"title": "Alpha Paper", "abstract": "Alpha study."}],
+            },
+            "consensus": {"called": False, "hits": []},
+            "unpaywall": [],
+        }
+        c2 = {
+            "openalex": {
+                "called": True,
+                "hits": [{"title": "Beta Paper", "abstract": "Beta study."}],
+            },
+            "consensus": {"called": False, "hits": []},
+            "unpaywall": [],
+        }
+        s1 = search._save_lookup_abstracts(seq_id, c1, set())
+        s2 = search._save_lookup_abstracts(seq_id, c2, set())
+        assert s1[0]["locator"] != s2[0]["locator"]
+
+        p_underscore = saved_sources._source_record_path(seq_id, "doi:10.1234/a_b")
+        p_slash = saved_sources._source_record_path(seq_id, "doi:10.1234/a/b")
+        assert p_underscore is not None and p_slash is not None and p_underscore != p_slash
+        assert saved_sources._source_record_path(seq_id, "doi:10.1234/bad\x00id") is None
+
+        cjk_a = "研" * 70
+        cjk_b = "研" * 71
+        stem_a = sources.safe_source_record_stem(cjk_a)
+        stem_b = sources.safe_source_record_stem(cjk_b)
+        assert stem_a is not None and stem_b is not None
+        assert stem_a != stem_b
+        assert len(stem_a.encode("utf-8")) <= 180
+        assert len(stem_b.encode("utf-8")) <= 180
+    finally:
+        bind_workspace_root(None)

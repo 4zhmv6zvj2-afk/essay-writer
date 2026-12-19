@@ -9,11 +9,16 @@ buckets they inspect.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, NamedTuple
 
-from essay_writer.domain.source_relevance import tokenize_academic_terms
+from essay_writer.domain.source_relevance import (
+    is_placeholder_abstract,
+    is_preprint_doi,
+    normalized_title_key,
+    tokenize_academic_terms,
+)
 from essay_writer.research.download_state import web_address
 from essay_writer.research.sources import LOOKUP, canonical_doi, is_retracted_source
 from essay_writer.workspace.durable import read_json, write_json
@@ -119,15 +124,86 @@ def iter_search_card_hits(card_or_essay_id: Mapping[str, Any] | str) -> Iterator
         yield hit
 
 
+def _iter_card_hits_including_questions(
+    card_or_essay_id: Mapping[str, Any] | str,
+) -> Iterator[Mapping[str, Any]]:
+    card = _resolve_search_card(card_or_essay_id)
+    yield from iter_search_card_hits(card)
+    raw_questions = card.get("questions")
+    if isinstance(raw_questions, list):
+        for slot in raw_questions:
+            if not isinstance(slot, Mapping):
+                continue
+            for key in ("openalex", "consensus"):
+                block = slot.get(key)
+                if not isinstance(block, Mapping):
+                    continue
+                hits = block.get("hits")
+                if isinstance(hits, list):
+                    for hit in hits:
+                        if isinstance(hit, Mapping):
+                            yield hit
+
+
+def retracted_sets_from_hits(
+    hits: Iterable[Mapping[str, Any]],
+) -> tuple[set[str], dict[str, set[str]]]:
+    """Collect canonical retracted DOIs and retracted normalized titles from ``hits``."""
+    retracted_dois: set[str] = set()
+    retracted_titles: dict[str, set[str]] = {}
+    for hit in hits:
+        if not isinstance(hit, Mapping) or not is_retracted_source(hit):
+            continue
+        r_doi = canonical_doi(hit.get("doi"))
+        if r_doi:
+            retracted_dois.add(r_doi)
+        r_title = normalized_title_key(hit.get("title"))
+        if r_title:
+            retracted_titles.setdefault(r_title, set()).add(r_doi)
+    return retracted_dois, retracted_titles
+
+
+def is_retracted_in_index(
+    hit: Mapping[str, Any],
+    retracted_dois: set[str],
+    retracted_titles: Mapping[str, set[str]],
+) -> bool:
+    """True when ``hit`` is retracted directly, by cross-registry DOI, or as a preprint/no-DOI twin."""
+    if is_retracted_source(hit):
+        return True
+    hit_doi = canonical_doi(hit.get("doi"))
+    if hit_doi and hit_doi in retracted_dois:
+        return True
+    hit_title = normalized_title_key(hit.get("title"))
+    if hit_title and hit_title in retracted_titles:
+        ret_dois = retracted_titles[hit_title]
+        if (
+            not hit_doi
+            or "" in ret_dois
+            or hit_doi in ret_dois
+            or is_preprint_doi(hit_doi)
+            or any(r_doi and is_preprint_doi(r_doi) for r_doi in ret_dois)
+        ):
+            return True
+    return False
+
+
 def retracted_dois_in_search_card(card_or_essay_id: Mapping[str, Any] | str) -> set[str]:
-    """Return canonical DOIs marked retracted in any of the 9 ``SEARCH_CARD_BUCKETS``."""
-    retracted: set[str] = set()
-    for hit in iter_search_card_hits(card_or_essay_id):
-        if is_retracted_source(hit):
-            r_doi = canonical_doi(hit.get("doi"))
-            if r_doi:
-                retracted.add(r_doi)
-    return retracted
+    """Return canonical DOIs marked retracted in any search-card bucket or question slot."""
+    retracted_dois, _retracted_titles = retracted_sets_from_hits(
+        _iter_card_hits_including_questions(card_or_essay_id)
+    )
+    return retracted_dois
+
+
+def retracted_titles_in_search_card(
+    card_or_essay_id: Mapping[str, Any] | str,
+) -> dict[str, set[str]]:
+    """Return normalized titles marked retracted in any search-card bucket or question slot."""
+    _retracted_dois, retracted_titles = retracted_sets_from_hits(
+        _iter_card_hits_including_questions(card_or_essay_id)
+    )
+    return retracted_titles
 
 
 def _merge_metadata_entry(
@@ -147,7 +223,12 @@ def _merge_metadata_entry(
     ):
         slot["cited_by_count"] = raw_cited
     raw_abs = hit.get("abstract") or hit.get("abstract_snippet")
-    if isinstance(raw_abs, str) and raw_abs.strip() and not slot.get("abstract"):
+    if (
+        isinstance(raw_abs, str)
+        and raw_abs.strip()
+        and not is_placeholder_abstract(raw_abs)
+        and not slot.get("abstract")
+    ):
         slot["abstract"] = raw_abs.strip()
     topic = extract_primary_topic_text(hit.get("primary_topic"))
     if topic and not slot.get("primary_topic"):
@@ -172,7 +253,12 @@ def index_search_card_metadata(
 
 def _merge_candidate_slot(slot: dict[str, Any], hit: Mapping[str, Any]) -> None:
     raw_abs = hit.get("abstract") or hit.get("abstract_snippet")
-    if isinstance(raw_abs, str) and raw_abs.strip() and "abstract" not in slot:
+    if (
+        isinstance(raw_abs, str)
+        and raw_abs.strip()
+        and not is_placeholder_abstract(raw_abs)
+        and "abstract" not in slot
+    ):
         slot["abstract"] = raw_abs.strip()
     if "primary_topic" not in slot and extract_primary_topic_text(hit.get("primary_topic")):
         slot["primary_topic"] = hit["primary_topic"]
@@ -202,7 +288,9 @@ def enrich_candidate_rows(
     """Enrich candidate download rows using non-retracted hits across all 9 search-card buckets."""
     card = _resolve_search_card(card_or_essay_id)
     hits = list(iter_search_card_hits(card))
-    retracted_dois = retracted_dois_in_search_card(card)
+    retracted_dois, retracted_titles = retracted_sets_from_hits(
+        _iter_card_hits_including_questions(card)
+    )
 
     by_doi: dict[str, dict[str, Any]] = {}
     by_url: dict[str, dict[str, Any]] = {}
@@ -211,11 +299,9 @@ def enrich_candidate_rows(
     oa_urls: set[str] = set()
 
     for hit in hits:
-        if is_retracted_source(hit):
+        if is_retracted_in_index(hit, retracted_dois, retracted_titles):
             continue
         doi_key = canonical_doi(hit.get("doi"))
-        if doi_key and doi_key in retracted_dois:
-            continue
         if doi_key:
             _merge_candidate_slot(by_doi.setdefault(doi_key, {}), hit)
         title_key = normalized_title_lookup_key(hit.get("title"))
