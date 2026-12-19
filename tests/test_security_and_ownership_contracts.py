@@ -48,12 +48,29 @@ _ADVERSARIAL_REGEX_PAYLOADS = (
     "weighting" + " " * 600 + "!",
 )
 
-_ALL_WS = frozenset(" \t\r\n\f\v\u00a0")
+_ALL_WS: frozenset[str] = frozenset(chr(i) for i in range(0x110000) if chr(i).isspace())
 
 
 def _pure_ws_chars(node: tuple[object, object]) -> frozenset[str]:
     """Return matched whitespace chars only when node is a pure-whitespace atom."""
     op, av = node
+    if op is re_parser.SUBPATTERN:
+        body = list(av[3])  # type: ignore[index]
+        return _pure_ws_chars(body[0]) if len(body) == 1 else frozenset()
+    if op is re_parser.ATOMIC_GROUP:
+        body = list(av)  # type: ignore[call-overload]
+        return _pure_ws_chars(body[0]) if len(body) == 1 else frozenset()
+    if op is re_parser.BRANCH:
+        union: set[str] = set()
+        for br in av[1]:  # type: ignore[index]
+            branch_items = list(br)
+            if len(branch_items) != 1:
+                return frozenset()
+            chars = _pure_ws_chars(branch_items[0])
+            if not chars:
+                return frozenset()
+            union |= chars
+        return frozenset(union)
     if op is re_parser.CATEGORY:
         return _ALL_WS if av == re_parser.CATEGORY_SPACE else frozenset()
     if op is re_parser.LITERAL and isinstance(av, int):
@@ -68,11 +85,13 @@ def _pure_ws_chars(node: tuple[object, object]) -> frozenset[str]:
                 for sop, sav in items
             ):
                 return frozenset()
-            excluded = {
-                chr(sav)
-                for sop, sav in items
-                if sop is re_parser.LITERAL and isinstance(sav, int) and chr(sav) in _ALL_WS
-            }
+            excluded: set[str] = set()
+            for sop, sav in items:
+                if sop is re_parser.LITERAL and isinstance(sav, int) and chr(sav) in _ALL_WS:
+                    excluded.add(chr(sav))
+                elif sop is re_parser.RANGE and isinstance(sav, tuple):
+                    lo, hi = sav
+                    excluded |= {ch for ch in _ALL_WS if lo <= ord(ch) <= hi}
             return _ALL_WS - excluded
         matched: set[str] = set()
         for sop, sav in items:
@@ -80,6 +99,15 @@ def _pure_ws_chars(node: tuple[object, object]) -> frozenset[str]:
                 matched |= _ALL_WS
             elif sop is re_parser.LITERAL and isinstance(sav, int) and chr(sav) in _ALL_WS:
                 matched.add(chr(sav))
+            elif sop is re_parser.RANGE and isinstance(sav, tuple):
+                lo, hi = sav
+                if hi - lo > 0x110000:
+                    return frozenset()
+                for cp in range(lo, hi + 1):
+                    ch = chr(cp)
+                    if ch not in _ALL_WS:
+                        return frozenset()
+                    matched.add(ch)
             else:
                 return frozenset()
         return frozenset(matched)
@@ -321,6 +349,14 @@ def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
 def test_compiled_src_regexes_avoid_overlapping_whitespace_backtracking() -> None:
     """Reject adjacent non-possessive whitespace quantifiers across optional delimiters."""
     for bad in (
+        r"(\s)+\s*",
+        r"(?P<x>\s)+\s*",
+        r"\s*(\s)+",
+        r"\s*(\s)++",
+        r"([ \t])+\s*",
+        r"(?: |\t)+\s*",
+        r"[\t-\r]+\s*",
+        r"\u2003*\s*",
         r"\s*%?\s*",
         r"\s*–?\s*",
         r"\s*\s*",
@@ -341,6 +377,8 @@ def test_compiled_src_regexes_avoid_overlapping_whitespace_backtracking() -> Non
         r"\n[ \t]*\n+",
         r"[^\S\r\n]*+:?[^\S\r\n]*+",
         r"(?:[A-Z]\.\s++)+",
+        r"[a-z ]+\s*",
+        r"[^\s\r\n]+\s*",
     ):
         assert not _has_overlapping_ws_quantifier(good), good
 
