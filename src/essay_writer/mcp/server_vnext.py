@@ -404,16 +404,21 @@ def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
     if caps is None:
         client_params = getattr(session, "client_params", None)
         caps = getattr(client_params, "capabilities", None)
-    merged_caps = _caps_to_dict(caps)
+    merged_caps: dict[str, Any] = {}
+    has_caps = False
+    if caps is not None and (isinstance(caps, Mapping) or hasattr(caps, "model_dump")):
+        merged_caps.update(_caps_to_dict(caps))
+        has_caps = True
 
     meta = getattr(ctx, "meta", None)
     if isinstance(meta, Mapping):
         meta_caps = meta.get(types.CLIENT_CAPABILITIES_META_KEY)
-        if meta_caps is not None:
-            meta_dict = _caps_to_dict(meta_caps)
-            if meta_dict:
-                merged_caps.update(meta_dict)
-    return merged_caps or None
+        if meta_caps is not None and (
+            isinstance(meta_caps, Mapping) or hasattr(meta_caps, "model_dump")
+        ):
+            merged_caps.update(_caps_to_dict(meta_caps))
+            has_caps = True
+    return merged_caps if has_caps else None
 
 
 def build_vnext_writer_server() -> Server[Any]:

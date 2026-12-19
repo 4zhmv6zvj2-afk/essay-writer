@@ -1711,3 +1711,129 @@ def test_health_privacy_filters_capabilities_and_protocol_version(
         h_bad = r_bad.structured_content["data"]["health"]  # type: ignore[index]
         assert h_bad["mcp_protocol_version"] is None
         assert h_bad["mcp_client_capabilities"] == {}
+
+
+def test_health_scrubs_stored_secret_subkeys_and_bounds_capability_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.diagnostics import redaction
+
+    setup_workspace(tmp_path, monkeypatch)
+    health_spec = _tool_spec_by_name("essay_system")
+
+    # 1. Stored secret matching [A-Za-z0-9._-]{1,64} (not matching regex/token deny-lists)
+    #    used as a standard capability subkey must be scrubbed out.
+    opaque_secret = "OpaqueTestCred9876543210"
+    monkeypatch.setenv("OPENALEX_API_KEY", opaque_secret)
+    res_secret = dispatch_writer_tool(
+        "essay_system",
+        {"action": "health"},
+        client_capabilities={"elicitation": {opaque_secret: {}, "form": {}}},
+    )
+    sc_secret = _assert_conforms_to_output_schema(health_spec, res_secret)
+    h_secret = sc_secret["data"]["health"]
+    assert h_secret["mcp_client_capabilities"] == {"elicitation": {"form": {}}}
+    assert opaque_secret not in json.dumps(sc_secret)
+
+    # 2. Oversized capability trees (>64 subkeys/nodes and >64 extension keys) are bounded,
+    #    and redaction.scrub call count stays strictly bounded.
+    scrub_calls = 0
+    real_scrub = redaction.scrub
+
+    def _counting_scrub(text: str) -> str:
+        nonlocal scrub_calls
+        scrub_calls += 1
+        return real_scrub(text)
+
+    monkeypatch.setattr(redaction, "scrub", _counting_scrub)
+
+    oversized_caps: dict[str, Any] = {
+        "elicitation": {f"k{i}": {"child": True} for i in range(150)},
+        "experimental": {f"com.example/exp-{i:03d}": {} for i in range(150)},
+        "extensions": {f"com.example/ext-{i:03d}": {} for i in range(150)},
+    }
+
+    def _count_nodes(obj: Any) -> int:
+        if isinstance(obj, dict):
+            return sum(1 + _count_nodes(v) for v in obj.values())
+        return 0
+
+    from essay_writer.mcp import tool_system
+
+    direct_sanitized = tool_system._sanitize_mcp_client_capabilities(oversized_caps)
+    assert direct_sanitized is not None
+    assert _count_nodes(direct_sanitized["elicitation"]) <= 64
+    assert len(direct_sanitized["experimental"]) <= 64
+    assert len(direct_sanitized["extensions"]) <= 64
+    assert scrub_calls <= 64 * 3
+
+    res_big = dispatch_writer_tool(
+        "essay_system",
+        {"action": "health"},
+        client_capabilities=oversized_caps,
+    )
+    sc_big = _assert_conforms_to_output_schema(health_spec, res_big)
+    sanitized = sc_big["data"]["health"]["mcp_client_capabilities"]
+    assert _count_nodes(sanitized["elicitation"]) <= 64
+    assert len(sanitized["experimental"]) <= 64
+    assert len(sanitized["extensions"]) <= 64
+
+
+def test_health_distinguishes_explicit_empty_capabilities_from_missing_over_tools_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    writer_srv = build_vnext_writer_server()
+    health_spec = _tool_spec_by_name("essay_system")
+
+    async def _call(ctx: Any) -> dict[str, Any]:
+        w_call = writer_srv.get_request_handler("tools/call")
+        assert w_call is not None
+        res = await w_call.handler(
+            ctx,
+            types.CallToolRequestParams(name="essay_system", arguments={"action": "health"}),
+        )
+        assert res.is_error is False
+        sc = _assert_conforms_to_output_schema(health_spec, res)
+        return dict(sc["data"]["health"])
+
+    # Explicit empty dict / model cases must preserve `{}` (not collapse to None).
+    explicit_empty_contexts = (
+        _FakeRequestContext(
+            session=_FakeSession(client_capabilities={}, client_params=None),
+            protocol_version="2026-07-28",
+        ),
+        _FakeRequestContext(
+            session=_FakeSession(
+                client_capabilities=None,
+                client_params=_FakeClientParams(capabilities=types.ClientCapabilities()),
+            ),
+            protocol_version="2025-11-25",
+        ),
+        _FakeRequestContext(
+            session=_FakeSession(client_capabilities=None, client_params=None),
+            protocol_version="2026-07-28",
+            meta={types.CLIENT_CAPABILITIES_META_KEY: {}},
+        ),
+    )
+    for ctx in explicit_empty_contexts:
+        h = anyio.run(_call, ctx)
+        assert h["mcp_client_capabilities"] == {}
+        assert h["mcp_form_elicitation"] is False
+
+    # Missing / no-session / bogus non-mapping capabilities must remain None.
+    missing_contexts = (
+        None,
+        _FakeRequestContext(
+            session=_FakeSession(client_capabilities=None, client_params=None),
+            protocol_version="2026-07-28",
+        ),
+        _FakeRequestContext(
+            session=_FakeSession(client_capabilities=123, client_params=None),
+            protocol_version="2026-07-28",
+        ),
+    )
+    for ctx in missing_contexts:
+        h = anyio.run(_call, ctx)
+        assert h["mcp_client_capabilities"] is None
+        assert h["mcp_form_elicitation"] is False

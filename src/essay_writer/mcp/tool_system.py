@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from collections.abc import Callable, Mapping
@@ -94,6 +95,8 @@ _SECRET_LIKE_KEY_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _MAX_CAPABILITY_DEPTH: Final[int] = 4
+_MAX_CAPABILITY_NODES: Final[int] = 64
+_MAX_EXTENSION_KEYS: Final[int] = 64
 
 
 def _sanitize_mcp_protocol_version(value: str | None) -> str | None:
@@ -112,7 +115,9 @@ def _is_safe_capability_subkey(key: Any) -> bool:
         return False
     if _SECRET_LIKE_KEY_RE.search(key):
         return False
-    return not any(tok in key.casefold() for tok in _SENSITIVE_KEY_TOKENS)
+    if any(tok in key.casefold() for tok in _SENSITIVE_KEY_TOKENS):
+        return False
+    return redaction.scrub(key) == key
 
 
 def _is_safe_extension_key(key: Any) -> bool:
@@ -129,15 +134,24 @@ def _is_safe_extension_key(key: Any) -> bool:
     return redaction.scrub(key) == key
 
 
-def _scrub_capability_shape(value: Mapping[str, Any], *, depth: int = 0) -> dict[str, Any]:
+def _scrub_capability_shape(
+    value: Mapping[str, Any],
+    *,
+    depth: int = 0,
+    budget: list[int] | None = None,
+) -> dict[str, Any]:
     if depth >= _MAX_CAPABILITY_DEPTH:
         return {}
+    remaining = budget if budget is not None else [_MAX_CAPABILITY_NODES]
     cleaned: dict[str, Any] = {}
     for k, v in value.items():
+        if remaining[0] <= 0:
+            break
+        remaining[0] -= 1
         if not _is_safe_capability_subkey(k):
             continue
         if isinstance(v, Mapping):
-            cleaned[k] = _scrub_capability_shape(v, depth=depth + 1)
+            cleaned[k] = _scrub_capability_shape(v, depth=depth + 1, budget=remaining)
         elif isinstance(v, bool) or v is None:
             cleaned[k] = v
     return cleaned
@@ -166,18 +180,23 @@ def _sanitize_mcp_client_capabilities(
     if caps is None:
         return None
     sanitized: dict[str, Any] = {}
+    node_budget = [_MAX_CAPABILITY_NODES]
     for key in _STANDARD_CAPABILITY_KEYS:
         if key not in caps:
             continue
         val = caps[key]
         if isinstance(val, Mapping):
-            sanitized[key] = _scrub_capability_shape(val)
+            sanitized[key] = _scrub_capability_shape(val, budget=node_budget)
         elif isinstance(val, bool):
             sanitized[key] = val
     for key in _EXTENSION_CAPABILITY_KEYS:
         val = caps.get(key)
         if isinstance(val, Mapping):
-            names = sorted(k for k in val if _is_safe_extension_key(k))
+            names = sorted(
+                k
+                for k in itertools.islice(val.keys(), _MAX_EXTENSION_KEYS)
+                if _is_safe_extension_key(k)
+            )
             if names:
                 sanitized[key] = names
     return sanitized
