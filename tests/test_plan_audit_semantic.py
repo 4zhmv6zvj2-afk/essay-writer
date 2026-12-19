@@ -1084,13 +1084,13 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     )
 
     assert (
-        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(
             DecisionAnswer(question_id="p01", kind="choice", choice="contradicts_claim")
         )
         == "partial_or_weak"
     )
     assert (
-        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(
             DecisionAnswer(
                 question_id="p01",
                 kind="choice",
@@ -1101,7 +1101,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         == "partial_or_weak"
     )
     assert (
-        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(
             DecisionAnswer(
                 question_id="p01",
                 kind="choice",
@@ -1112,7 +1112,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         == "partial_or_weak"
     )
     assert (
-        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(
             DecisionAnswer(
                 question_id="p01",
                 kind="choice",

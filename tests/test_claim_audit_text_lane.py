@@ -919,8 +919,8 @@ def test_safe_year_rejects_non_ascii_unicode_digits_and_preserves_academic_brack
         year="2023-24",
         locator="sources/s2.pdf",
     )
-    assert audit_cache._source_year_safe(arabic_rec) == ""  # noqa: SLF001 - direct guard test
-    assert audit_cache._source_year_safe(ascii_range_rec) == "2023-24"  # noqa: SLF001
+    assert audit_cache._source_year_safe(arabic_rec) == ""
+    assert audit_cache._source_year_safe(ascii_range_rec) == "2023-24"
 
     text_with_tags = "See [R01] [C14] [P1] [S2] alongside research [1], [Review], and R1 findings."
     cleaned = sanitize_decision_text(text_with_tags, max_chars=240)
@@ -2542,13 +2542,13 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
     from essay_writer.decisions import adapter as _dc
 
     _ptc: dict[tuple[str, str], str] = {}
-    _cand_s = claim_audit._GroundingCandidate(  # noqa: SLF001
+    _cand_s = claim_audit._GroundingCandidate(
         order_idx=0,
         section_id="sec-1",
         unit=sec_shrink.paragraphs[0][0],
         preceding_text=None,
         text_anchors=(
-            claim_audit._GroundingTextAnchor(  # noqa: SLF001
+            claim_audit._GroundingTextAnchor(
                 source_id="S1",
                 raw_page="1",
                 selected_tokens=("1",),
@@ -2557,7 +2557,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
         visual_refs=(),
         priority_tier=3,
     )
-    _prep_s = claim_audit._prepare_text_claim(  # noqa: SLF001
+    _prep_s = claim_audit._prepare_text_claim(
         _cand_s,
         evidence=catalog,
         source_texts_by_id=shrink_txt,
@@ -2568,10 +2568,10 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
         page_text_cache=_ptc,
     )
     assert _prep_s is not None
-    _full_t, _full_q, _ = claim_audit._build_text_batch_envelope(  # noqa: SLF001
+    _full_t, _full_q, _ = claim_audit._build_text_batch_envelope(
         [_prep_s], catalog, sentence_limit=600, page_limit=4500
     )
-    _small_t, _small_q, _ = claim_audit._build_text_batch_envelope(  # noqa: SLF001
+    _small_t, _small_q, _ = claim_audit._build_text_batch_envelope(
         [_prep_s], catalog, sentence_limit=240, page_limit=400
     )
     _full_b = _dc.build_decision_request_body(

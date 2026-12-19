@@ -25,3 +25,7 @@ If a piece of code feels like it needs a comment, fix the code first: rename sym
 ## 6. Feature-aligned tests and shared builders
 
 Add new tests to the feature's existing test module rather than creating chronological PR, wave, polish, or fix bucket files (`test_pr*`, `test_wave*`, `*_polish.py`, `*_fixes.py`). Reuse shared builders in `tests/helpers.py` (`setup_workspace`, `write_standard_pdf`, `json_url_response`) instead of copy-pasting local workspace, PDF, or URL stub helpers across test files.
+
+## 7. Keep large modules from growing (Boy Scout Rule)
+
+Avoid growing files already over ~1,500 lines or functions over ~150 lines. When modifying one, extract the piece you touch into a focused helper or sibling module rather than rewriting untouched working code purely to shrink line counts.

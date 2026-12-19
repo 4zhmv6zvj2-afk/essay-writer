@@ -86,7 +86,7 @@ def _resolve_search_card(card_or_essay_id: Mapping[str, Any] | str) -> Mapping[s
     if isinstance(card_or_essay_id, str):
         try:
             loaded = load_search_card(card_or_essay_id)
-        except Exception:  # noqa: BLE001 - search card enrichment is strictly best-effort
+        except Exception:
             return {}
         return loaded if isinstance(loaded, Mapping) else {}
     return card_or_essay_id if isinstance(card_or_essay_id, Mapping) else {}

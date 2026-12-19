@@ -296,7 +296,7 @@ def inspect_for_review(
             decision_fallback = (
                 dict(grounding.decision_fallback) if grounding.decision_fallback else None
             )
-        except Exception:  # noqa: BLE001 - optional semantic audit must never block review inspect
+        except Exception:
             semantic_verdicts = None
             semantic_advisory_flags = None
             untrusted_source_warnings = ()

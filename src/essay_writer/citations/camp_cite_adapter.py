@@ -99,7 +99,7 @@ def normalize_essay_style(style_id: str | None = None) -> ReferencingStyle:
     raw = str(style_id).strip()
     resolved = resolve_style_alias(raw)
     if resolved in SUPPORTED_ESSAY_STYLE_NAMES:
-        return resolved  # type: ignore[return-value]
+        return resolved
     return normalize_referencing_style(raw)
 
 

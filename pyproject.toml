@@ -92,7 +92,7 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "S"]
+select = ["E", "F", "I", "UP", "B", "S", "RUF100"]
 # S603/S606/S607: subprocess calls use fixed argv with shell=False.
 ignore = ["E501", "S603", "S606", "S607"]
 
@@ -122,6 +122,9 @@ exclude = ["src/essay_writer/_vendor/**"]
 python_version = "3.12"
 packages = ["essay_writer", "camp_cite", "decision_model"]
 ignore_missing_imports = true
+check_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
 
 [tool.coverage.run]
 source = ["essay_writer", "camp_cite", "decision_model"]

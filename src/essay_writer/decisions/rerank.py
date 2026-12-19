@@ -274,7 +274,7 @@ def _answers_to_verdicts(
             best_p = max(valid_probs.values())
             tied = [lbl for lbl in _STUDY_TYPE_TIE_ORDER if valid_probs.get(lbl) == best_p]
             if isinstance(ans_type.choice, str) and ans_type.choice in tied:
-                study_type: StudyType = ans_type.choice  # type: ignore[assignment]
+                study_type: StudyType = ans_type.choice
             else:
                 study_type = tied[0]
         elif ans_type.choice is None:

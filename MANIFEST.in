@@ -52,6 +52,7 @@ include .github/workflows/reproduce.yml
 # dropped.
 include .github/dependabot.yml
 include .github/ISSUE_TEMPLATE/bug_report.md
+include .github/PULL_REQUEST_TEMPLATE.md
 include .github/workflows/scorecard.yml
 include .github/workflows/zizmor.yml
 include .github/workflows/osv-scanner.yml

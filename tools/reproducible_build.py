@@ -26,7 +26,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from normalize_sdist import epoch_from_env_or_git, normalize_path  # noqa: E402
+from normalize_sdist import epoch_from_env_or_git, normalize_path
 
 REPO = Path(__file__).resolve().parents[1]
 ARTIFACT_GLOBS = ("*.tar.gz", "*.whl")

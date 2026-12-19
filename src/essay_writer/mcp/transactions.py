@@ -97,7 +97,7 @@ def execute_confirmed_payload(
             str(payload["section_id"]),
             str(payload["heading"]),
             str(payload["body_markdown"]),
-            actor=payload.get("actor", "assistant"),  # type: ignore[arg-type]
+            actor=payload.get("actor", "assistant"),
             visuals=parse_visuals(payload.get("visuals")),
             heading_locked=bool(payload.get("heading_locked", False)),
             title=payload.get("title") if isinstance(payload.get("title"), str) else None,
