@@ -283,7 +283,8 @@ def test_one_host_words_describe_grok_build_only() -> None:
     assert mid_status == _read("src/essay_writer/runtime/mid-status.md")
     assert "Cursor CLI or Grok Build" not in mid_status
 
-    assert not (ROOT / ".cursor").exists()
+    assert not (ROOT / ".cursor" / "mcp.json").exists()
+    assert not (ROOT / ".cursor" / "skills").exists()
     assert not (ROOT / "features" / "README.md").exists()
     assert not (ROOT / "features" / "stage-10-word.md").exists()
 
@@ -417,6 +418,8 @@ _RETIRED_DOC_PATHS = (
     "essay_writer/first_run.py",
     "docs/pilot.md",
     "tools/pilot_simulation.py",
+    "tools/pilot_schema.py",
+    "tools/incident_triage.py",
     "tools/inspect_run.py",
     "docs/memo-how-it-works-note.md",
     "docs/writing-type-checklist.md",
