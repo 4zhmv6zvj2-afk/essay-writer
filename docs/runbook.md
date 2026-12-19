@@ -34,7 +34,7 @@ When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loade
 From the repository root, on the commit you are about to call the release:
 
 ```bash
-uv run python tools/check_release_version.py --tag v0.16.1
+uv run python tools/check_release_version.py --tag v0.16.2
 uv run essay-writer --health
 ```
 
