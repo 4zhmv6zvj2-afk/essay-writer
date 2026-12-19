@@ -18,11 +18,13 @@ ROMAN_PAGE_PATTERN = rf"(?:{_ROMAN_LOWER}|{_ROMAN_UPPER})"
 
 _ROMAN_FULL = re.compile(rf"^{ROMAN_PAGE_PATTERN}$")
 _PAGE_RANGE = re.compile(
-    rf"^(?:[A-Za-z]?\d+\s*[-–—]\s*[A-Za-z]?\d+|{ROMAN_PAGE_PATTERN}\s*[-–—]\s*{ROMAN_PAGE_PATTERN})$"
+    rf"^(?:[A-Za-z]?\d+\s*[-–—]{{1,2}}\s*[A-Za-z]?\d+|{ROMAN_PAGE_PATTERN}\s*[-–—]{{1,2}}\s*{ROMAN_PAGE_PATTERN})$"
 )
 _ARTICLE_ID = re.compile(r"^(?:[A-Za-z]\d{2,8}|\d{5,8})$")
 _PAGE_LABEL = re.compile(r"^pp?\.\s*", re.IGNORECASE)
-_RANGE_SEP = re.compile(r"\s*+[-–—]\s*+")
+_RANGE_SEP = re.compile(r"\s*+[-–—]{1,2}\s*+")
+_DOUBLE_HYPHEN_SEP = re.compile(r"--+")
+_ISSUE_PREFIX_RE = re.compile(r"^(?:issues?|nos?|numbers?)(?:\.\s*+|\s++)", re.IGNORECASE)
 _TIMESTAMP = re.compile(r"^(\d{1,2}:\d{2}(?::\d{2})?)(?:\s*[-–—]\s*(\d{1,2}:\d{2}(?::\d{2})?))?$")
 _NON_PAGE_LOCATOR = re.compile(
     r"^(?:chs?\.|chapters?|paras?\.|paragraphs?|¶{1,2}|figs?\.|figures?|secs?\.|sections?|§{1,2}|"
@@ -120,12 +122,28 @@ def page_value_kind(value: str) -> Literal["range", "article", "page"]:
     return "page"
 
 
+def clean_issue_value(raw: str) -> str:
+    """Strip optional ``no.``/``issue`` labels and wrapping parentheses from an issue value."""
+    stripped = _ISSUE_PREFIX_RE.sub("", raw.strip()).strip()
+    while stripped.startswith("(") and stripped.endswith(")") and len(stripped) >= 2:
+        inner = stripped[1:-1].strip()
+        if not inner:
+            return ""
+        stripped = inner
+    return stripped
+
+
 def page_label(value: object) -> str | None:
     """A stored page value without a p. or pp. label of its own."""
     text = _clean_text(value)
     if text is None:
         return None
-    return _PAGE_LABEL.sub("", text) or None
+    stripped = _PAGE_LABEL.sub("", text)
+    if not stripped:
+        return None
+    if "--" in stripped and _PAGE_RANGE.fullmatch(stripped):
+        return _DOUBLE_HYPHEN_SEP.sub("-", stripped)
+    return stripped
 
 
 def page_prefix(value: str, *, single: str = "p.", plural: str = "pp.") -> str:

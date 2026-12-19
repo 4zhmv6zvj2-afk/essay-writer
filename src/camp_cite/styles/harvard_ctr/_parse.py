@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 
+from camp_cite._legal_detect import parse_neutral_case_ref, parse_statute_chapter_ref
 from camp_cite.model import (
     Contributor,
     ParseCandidate,
@@ -555,6 +556,28 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
     line = " ".join(raw_line.strip().split())
     if not line or len(line) < 10 or has_placeholder_brackets(line):
         return make_unparsed_reference(raw_line)
+
+    legal_core, legal_acc, legal_doi, legal_url, legal_ax, _is_pre = _strip_harvard_tails(line)
+    legal_cand = parse_statute_chapter_ref(
+        legal_core,
+        index,
+        raw_text=raw_line.strip(),
+        accessed_date=legal_acc,
+        doi=legal_doi,
+        url=legal_url,
+        arxiv_id=legal_ax,
+    ) or parse_neutral_case_ref(
+        legal_core,
+        index,
+        require_quoted=True,
+        raw_text=raw_line.strip(),
+        accessed_date=legal_acc,
+        doi=legal_doi,
+        url=legal_url,
+        arxiv_id=legal_ax,
+    )
+    if legal_cand is not None and legal_cand.card is not None:
+        return replace(legal_cand, card=tag_parsed_provenance(legal_cand.card))
 
     date_m = _REF_DATE_PAREN_RE.search(line)
     if date_m is None:

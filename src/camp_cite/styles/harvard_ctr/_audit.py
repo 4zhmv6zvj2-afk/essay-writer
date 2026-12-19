@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any, Final
 
+from camp_cite._audit_helpers import is_colon_branded_publisher_imprint
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import CheckIssue, SourceCard, SourceType
 from camp_cite.names import fold_sort_text, is_organisation_name, is_surname_particle
@@ -258,6 +259,31 @@ def check_ctr_in_text_citation(
                     suggestion="Harvard (Cite Them Right, UK) shortens 4 or more authors to 'FirstAuthor et al.'.",
                 )
             )
+        elif (
+            not is_org
+            and re.search(r"\bet\s++al\.?", cit.author_text, re.IGNORECASE) is not None
+            and (ref_count := context.ref_author_counts.get((cit.lead_key, cit.year_norm), 0))
+            and 1 < ref_count < 4
+        ):
+            issues.append(
+                CheckIssue(
+                    code="intext-et-al-cutoff-harvard",
+                    severity="error",
+                    message=f"Citation {safe_raw} uses 'et al.' for a {ref_count}-author work.",
+                    location=cit.location,
+                    suggestion="Harvard (Cite Them Right, UK) lists all authors for works with up to 3 authors; use 'et al.' only for 4 or more.",
+                )
+            )
+        if cit.etal_italic is False:
+            issues.append(
+                CheckIssue(
+                    code="intext-etal-not-italic-harvard",
+                    severity="warning",
+                    message=f"Citation {safe_raw} does not italicise 'et al.'.",
+                    location=cit.location,
+                    suggestion="Italicise 'et al.' in Cite Them Right (13th ed.).",
+                )
+            )
         if cit.is_secondary and cit.secondary_connector == "as cited in":
             issues.append(
                 CheckIssue(
@@ -382,14 +408,19 @@ def check_ctr_reference_entry(ref: ParsedReferenceInfo) -> tuple[CheckIssue, ...
                 r"(?:\(\d|\bvol\.|\bet\s++al\.|\bdoi\b)", pub_seg, re.IGNORECASE
             ):
                 city_m = _PUBLISHER_CITY_SEGMENT_RE.match(pub_seg)
-                if city_m is not None and city_m.group(1).strip().casefold() not in {
-                    "available at",
-                    "accessed",
-                    "doi",
-                    "in",
-                    "note",
-                    "series",
-                }:
+                if (
+                    city_m is not None
+                    and city_m.group(1).strip().casefold()
+                    not in {
+                        "available at",
+                        "accessed",
+                        "doi",
+                        "in",
+                        "note",
+                        "series",
+                    }
+                    and not is_colon_branded_publisher_imprint(city_m.group(1), city_m.group(2))
+                ):
                     issues.append(
                         CheckIssue(
                             code="ref-publisher-city-in-harvard",

@@ -12,12 +12,28 @@ from camp_cite.coerce import (
     sanitize_text_field,
 )
 from camp_cite.model import Contributor, SourceCard, SourceType
-from camp_cite.names import fold_sort_text
+from camp_cite.names import fold_sort_text, normalize_surname_case
 
 _LEADING_ARTICLE = re.compile(r"^(?:a|an|the)\s++", re.IGNORECASE)
 _HYPHEN_CHARS = re.compile(r"[-\u2010\u2011\u2012\u2013]")
 _DOT_SPACE_SPLIT = re.compile(r"[.\s]++")
 _STACKED_ALL_CAPS_INITIALS = re.compile(r"^[A-Z]{2,5}$")
+_ASCII_VOWELS: Final[frozenset[str]] = frozenset("AEIOU")
+
+
+def _is_stacked_initials_token(token: str) -> bool:
+    if _STACKED_ALL_CAPS_INITIALS.fullmatch(token) is None:
+        return False
+    if len(token) == 2:
+        return True
+    if not any(ch in _ASCII_VOWELS or ch == "Y" for ch in token):
+        return True
+    return (
+        len(token) == 3
+        and token[1] not in (_ASCII_VOWELS | {"Y"})
+        and token[2] not in (_ASCII_VOWELS | {"Y"})
+        and token[1] != token[2]
+    )
 
 
 def clean_str(value: object) -> str:
@@ -81,7 +97,7 @@ def _extract_initial_tokens(given: str) -> list[str]:
         if "." in word:
             pieces = [p for p in _DOT_SPACE_SPLIT.split(word) if p]
             for piece in pieces:
-                if _STACKED_ALL_CAPS_INITIALS.fullmatch(piece):
+                if _is_stacked_initials_token(piece):
                     out.extend(list(piece))
                 else:
                     letters = [ch for ch in piece if ch.isalpha()]
@@ -89,7 +105,7 @@ def _extract_initial_tokens(given: str) -> list[str]:
                         out.append(letters[0].upper())
             continue
 
-        if _STACKED_ALL_CAPS_INITIALS.fullmatch(word):
+        if _is_stacked_initials_token(word):
             out.extend(list(word))
             continue
 
@@ -122,7 +138,7 @@ def surname_block(contributor: Contributor) -> str:
             clean_str(contributor.literal)
             or f"{clean_str(contributor.family)} {clean_str(contributor.given)}".strip()
         )
-    family = clean_str(contributor.family)
+    family = normalize_surname_case(clean_str(contributor.family))
     ndp = clean_str(contributor.non_dropping_particle)
     if ndp:
         if family and not fold_sort_text(family).startswith(fold_sort_text(ndp) + " "):

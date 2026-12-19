@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 
+from camp_cite._legal_detect import parse_statute_chapter_ref
 from camp_cite.coerce import MAX_CONTRIBUTOR_COUNT, strip_control_and_bidi
 from camp_cite.model import (
     Contributor,
@@ -455,6 +456,18 @@ def _parse_unsw_legal_reference(
             warnings=(),
             extra={"year_suffix": "", "year_norm": yr_str},
         )
+    statute_cand = parse_statute_chapter_ref(
+        line,
+        index,
+        raw_text=display_raw,
+        accessed_date=accessed_date,
+        doi=doi,
+        url=url,
+        arxiv_id=arxiv_id,
+        archive=archive,
+    )
+    if statute_cand is not None and statute_cand.card is not None:
+        return replace(statute_cand, card=tag_parsed_provenance(statute_cand.card))
     return None
 
 

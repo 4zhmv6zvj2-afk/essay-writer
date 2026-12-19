@@ -1138,3 +1138,60 @@ def test_convert_apa7_to_harvard_normalizes_locators_and_warns_on_original_date(
     assert "Section 2.1" not in report.converted_text
     assert any("1908" in note for note in report.before_you_submit)
     assert any(issue.code == "original-date-omitted" for issue in report.issues)
+
+
+def test_convert_legal_cases_and_statutes_all_six_directed_pairs() -> None:
+    from camp_cite._legal_detect import is_statute_chapter_ref
+    from camp_cite.model import CitationCluster, CitationItem, PartialDate, SourceCard, SourceType
+    from camp_cite.pages import parse_locator
+
+    # Negative guard: ordinary book with "Act" and year before publisher is NOT a statute chapter ref
+    assert is_statute_chapter_ref("Equality Act 2010, c. 15.") is True
+    assert is_statute_chapter_ref("The Climate Act 2020, Routledge.") is False
+
+    uk_case = SourceCard(
+        source_id="leg_case",
+        source_type=SourceType.CASE_LAW,
+        title="R (Miller) v Prime Minister",
+        legal_citation="[2020] UKSC 12",
+        court="Supreme Court",
+        jurisdiction="UK",
+        published_date=PartialDate(year=2020),
+    )
+    uk_statute = SourceCard(
+        source_id="leg_stat",
+        source_type=SourceType.LEGISLATION,
+        title="Equality Act 2010",
+        legal_citation="c. 15",
+        jurisdiction="UK",
+        published_date=PartialDate(year=2010),
+    )
+    styles = ("harvard_ctr", "harvard_au", "apa7")
+    for src in styles:
+        plugin = get_style(src)
+        plan = plugin.plan_document((uk_case, uk_statute))
+        c_case = plugin.render_cluster(
+            CitationCluster(
+                "lc1", "parenthetical", (CitationItem("leg_case", parse_locator("para. 15")),), 0
+            ),
+            plan,
+        )
+        c_stat = plugin.render_cluster(
+            CitationCluster(
+                "ls1", "parenthetical", (CitationItem("leg_stat", parse_locator("s. 4(2)")),), 1
+            ),
+            plan,
+        )
+        bib = plugin.render_bibliography(plan)
+        draft = TextDraftInput(
+            body=f"Ruling {c_case.inline_text} and rule {c_stat.inline_text}.",
+            references="\n".join(e.text for e in bib),
+        )
+        for tgt in styles:
+            if tgt == src:
+                continue
+            rep = convert(draft, target_style=tgt, source_style=src)
+            assert rep.verdict != "refused", f"{src}->{tgt}: {rep.issues}"
+            assert rep.citations_converted == 2, f"{src}->{tgt}: {rep.issues}"
+            assert "s. 4(2)" in rep.converted_text
+            assert "para. 15" in rep.converted_text

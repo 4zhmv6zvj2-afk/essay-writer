@@ -19,6 +19,18 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from camp_cite._docx_security import (
+    UNSAFE_XML_TOKENS as _UNSAFE_XML_TOKENS,
+)
+from camp_cite._docx_security import (
+    is_xml_part_name as _is_xml_part_name,
+)
+from camp_cite._docx_security import (
+    reject_symlink_chain as _reject_symlink_chain_impl,
+)
+from camp_cite._docx_security import (
+    validate_and_normalize_zip_member_name as _validate_zip_member_name,
+)
 from camp_cite.model import BibliographyLayout, CheckCoverage, ReferenceEntry, TextRun
 
 MAX_DOCX_FILE_BYTES: Final[int] = 50 * 1024 * 1024
@@ -37,15 +49,6 @@ _ENCRYPTED_MARKERS: Final[tuple[bytes, ...]] = (
     "EncryptionInfo".encode("utf-16le"),
     "EncryptedPackage".encode("utf-16le"),
 )
-_UNSAFE_XML_TOKENS: Final[tuple[bytes, ...]] = (
-    b"<!ENTITY",
-    b"<!DOCTYPE",
-    "<!ENTITY".encode("utf-16le"),
-    "<!DOCTYPE".encode("utf-16le"),
-    "<!ENTITY".encode("utf-16be"),
-    "<!DOCTYPE".encode("utf-16be"),
-)
-_MAC_SYSTEM_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 
 _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _MC_NS: Final[str] = "http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -312,20 +315,7 @@ def _strip_control_and_bidi(text: str) -> str:
 
 def reject_symlink_chain(path: Path) -> None:
     """Reject symlinks on ``path`` or any ancestor directory (exempting macOS root links)."""
-    cur = path
-    while True:
-        is_os_root_link = (
-            cur.parent == cur.parent.parent and cur.name in _MAC_SYSTEM_ROOT_SYMLINK_NAMES
-        )
-        if cur.is_symlink() and not is_os_root_link:
-            raise DocxRefusalError(
-                "symlink-refused",
-                "Linked files or shortcuts cannot be opened or written for safety.",
-                "Move or copy the Word file into a regular folder and try again.",
-            )
-        if cur.parent == cur:
-            break
-        cur = cur.parent
+    _reject_symlink_chain_impl(path, DocxRefusalError)
 
 
 def _read_file_bytes_bounded(path: Path) -> bytes:
@@ -424,7 +414,13 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                 "Re-save a clean copy of the document in Word and try again.",
             )
 
-        names_folded = {info.filename.casefold() for info in infos}
+        names_folded: set[str] = set()
+        for info in infos:
+            _validate_zip_member_name(
+                info.filename,
+                seen_folded=names_folded,
+                refusal_cls=DocxRefusalError,
+            )
         if "encryptioninfo" in names_folded or "encryptedpackage" in names_folded:
             raise DocxRefusalError(
                 "encrypted-docx",
@@ -485,7 +481,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                             "word/footnotes.xml",
                             "word/endnotes.xml",
                             "word/comments.xml",
-                        } or info.filename.casefold().endswith((".xml", ".rels")):
+                        } or _is_xml_part_name(info.filename):
                             member_chunks.append(chunk)
             except (zipfile.BadZipFile, RuntimeError) as exc:
                 msg = str(exc).casefold()
@@ -960,10 +956,8 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     raw = _read_file_bytes_bounded(source)
     members = _validate_and_read_zip_members(raw)
 
-    # Validate package relationship XML parts upfront so XXE/DOCTYPE in .rels is always refused
-    for member_name, member_bytes in members.items():
-        if member_name.casefold().endswith(".rels"):
-            _parse_xml_safe(member_bytes)
+    for member_bytes in members.values():
+        _parse_xml_safe(member_bytes)
 
     style_names = _style_name_map(members.get("word/styles.xml"))
     doc_root = _parse_xml_safe(members["word/document.xml"])

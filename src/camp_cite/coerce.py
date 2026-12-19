@@ -8,6 +8,7 @@ alias map, one jurisdiction/handle/text sanitizer, and lossless bidirectional
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -296,11 +297,21 @@ def strip_control_and_bidi(value: str) -> str:
     return _CONTROL_AND_BIDI_RE.sub("", value)
 
 
+_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    r"</?(?:a|abbr|b|big|br|cite|code|del|div|em|font|i|ins|kbd|mark|p|q|s|samp|small|span|strong|sub|sup|u|var)(?:\s++[^<>]{0,200})?/?>",
+    re.IGNORECASE,
+)
+
+
 def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
-    """Strip control/bidi characters, collapse line breaks/tabs, and bound length."""
+    """Strip control/bidi characters and HTML markup, decode entities, collapse spaces, and bound length."""
     if not value:
         return ""
     cleaned = _CONTROL_AND_BIDI_RE.sub("", value)
+    if "<" in cleaned:
+        cleaned = _HTML_TAG_RE.sub("", cleaned)
+    if "&" in cleaned:
+        cleaned = html.unescape(cleaned)
     cleaned = _WHITESPACE_RUN_RE.sub(" ", cleaned).strip()
     if max_len > 0 and len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip()
@@ -1094,6 +1105,30 @@ def _apply_org_abbreviation(
     return (updated,)
 
 
+def _dedupe_contributors(contributors: tuple[Contributor, ...]) -> tuple[Contributor, ...]:
+    if len(contributors) <= 1:
+        return contributors
+    seen: set[tuple[object, ...]] = set()
+    out: list[Contributor] = []
+    for c in contributors:
+        key = (
+            c.is_organisation,
+            c.is_mononym,
+            c.static_ordering,
+            c.family.strip().casefold(),
+            c.given.strip().casefold(),
+            c.non_dropping_particle.strip().casefold(),
+            c.dropping_particle.strip().casefold(),
+            c.suffix.strip().casefold(),
+            c.literal.strip().casefold(),
+            c.role.strip().casefold(),
+        )
+        if key not in seen:
+            seen.add(key)
+            out.append(c)
+    return tuple(out)
+
+
 def mapping_to_source_card(
     source: Mapping[str, Any],
     *,
@@ -1117,6 +1152,7 @@ def mapping_to_source_card(
         is_org=is_org,
         role="author",
     )
+    authors = _dedupe_contributors(authors)
     org_abbr = clean_scalar(source.get("organisation_abbreviation")) or clean_scalar(
         source.get("organization_abbreviation")
     )
@@ -1129,18 +1165,21 @@ def mapping_to_source_card(
         is_org=False,
         role="editor",
     )
+    editors = _dedupe_contributors(editors)
     translators, _ = contributors_from_raw(
         source.get("translators"),
         source.get("translator"),
         is_org=False,
         role="translator",
     )
+    translators = _dedupe_contributors(translators)
     other_contributors, _ = contributors_from_raw(
         source.get("other_contributors"),
         None,
         is_org=False,
         role="contributor",
     )
+    other_contributors = _dedupe_contributors(other_contributors)
 
     raw_source_type_explicit = clean_scalar(source.get("raw_source_type"))
     raw_type_field = clean_scalar(source.get("type"))

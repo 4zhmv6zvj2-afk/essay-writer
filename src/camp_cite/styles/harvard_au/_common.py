@@ -28,7 +28,7 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
-from camp_cite.pages import page_prefix
+from camp_cite.pages import clean_issue_value, page_prefix
 from camp_cite.styles.harvard_au._authors import (
     clean_str,
     group_display_name,
@@ -56,7 +56,7 @@ _RAW_SHORT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{1,3})(?!\d)
 _EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
 _PAGE_LABEL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
 _PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
+    r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]{1,2}\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
     re.ASCII,
 )
 _HAS_RANGE_DASH: Final[re.Pattern[str]] = re.compile(r"[-\u2010\u2011\u2012\u2013\u2014]")
@@ -70,9 +70,6 @@ _NUMERIC_EDITION: Final[re.Pattern[str]] = re.compile(
 )
 _VOLUME_PREFIX: Final[re.Pattern[str]] = re.compile(
     r"^(?:volumes?|vols?)(?:\.\s*+|\s++)", re.IGNORECASE
-)
-_ISSUE_PREFIX: Final[re.Pattern[str]] = re.compile(
-    r"^(?:issues?|nos?|numbers?)(?:\.\s*+|\s++)", re.IGNORECASE
 )
 _ARTICLE_PREFIX: Final[re.Pattern[str]] = re.compile(
     r"^article\s*+(?:no\.?|number)?\s*+[:.]?\s*+", re.IGNORECASE
@@ -722,7 +719,7 @@ def clean_volume_num(raw: str) -> str:
 
 
 def clean_issue_num(raw: str) -> str:
-    return _ISSUE_PREFIX.sub("", clean_str(raw)).strip()
+    return clean_issue_value(clean_str(raw))
 
 
 def clean_article_num(raw: str) -> str:

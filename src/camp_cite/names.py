@@ -144,6 +144,7 @@ KNOWN_ORGANISATIONS = frozenset(
 _ORG_WORDS = frozenset(
     {
         "academy",
+        "academies",
         "administration",
         "agency",
         "alliance",
@@ -492,6 +493,7 @@ _OF_HEADWORDS = frozenset(
     }
 )
 _CORP_SUFFIXES = frozenset({"corp", "gmbh", "inc", "llc", "llp", "ltd", "plc", "pty"})
+_FIRM_CONJUNCTION_SUFFIXES = frozenset({"associates", "co", "company", "partners", "sons"})
 
 
 def fold_name(text: str) -> str:
@@ -592,6 +594,9 @@ def surname_start_index(words: Sequence[str], *, has_leading_given: bool = False
             or is_surname_particle(words[start])
             or is_capitalized_surname_particle(words[start])
         ):
+            start -= 1
+            continue
+        if prev == "St." and (start > 1 or has_leading_given):
             start -= 1
             continue
         break
@@ -851,6 +856,10 @@ def _has_multiword_org_cue(raw_tokens: list[str], words: list[str]) -> bool:
     if any(word in _ORG_WORDS for word in words):
         return True
     if any(word in _CORP_SUFFIXES for word in words[1:]):
+        return True
+    if len(words) >= 3 and words[-1] in _FIRM_CONJUNCTION_SUFFIXES and words[-2] in {"&", "and"}:
+        return True
+    if len(raw_tokens) >= 3 and raw_tokens[-2] == "&" and words[-1] in _FIRM_CONJUNCTION_SUFFIXES:
         return True
     if len(words) >= 3 and "for" in words[1:-1]:
         return True

@@ -1197,3 +1197,69 @@ def test_blank_spacer_rejects_tracked_paragraph_mark_revisions_in_ppr_and_rpr(
     assert 'w:id="11"' in raw_xml and "<w:del " in raw_xml
     assert 'w:id="12"' in raw_xml and "<w:ins " in raw_xml
     assert 'w:id="13"' in raw_xml and "<w:moveFrom " in raw_xml
+
+
+def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pages() -> None:
+    from camp_cite.coerce import mapping_to_source_card, sanitize_text_field
+    from camp_cite.names import split_natural_person
+
+    # 1. Compound surname prefix St. (positive + negative)
+    assert split_natural_person("Clare St. John") == ("St. John", "Clare")
+    assert split_natural_person("John St.") is None
+    assert split_natural_person("First St.") is None
+
+    # 2. HTML tags & entities stripped; math, placeholders, and angle URLs preserved
+    assert (
+        sanitize_text_field("Dynamics of <i>Escherichia coli</i> &amp; CO<sub>2</sub>")
+        == "Dynamics of Escherichia coli & CO2"
+    )
+    assert sanitize_text_field("Significant at p < 0.05") == "Significant at p < 0.05"
+    assert sanitize_text_field("R&D <cost> & metrics") == "R&D <cost> & metrics"
+    assert sanitize_text_field("See <https://example.org>") == "See <https://example.org>"
+
+    # 3. Exact duplicate contributors removed preserving first-seen order
+    card = mapping_to_source_card(
+        {
+            "source_id": "S1",
+            "source_type": "journal_article",
+            "authors": ["SMITH, JANE", "SMITH, JANE", "Mononym"],
+            "year": "2023",
+            "title": "Urban transit trends",
+            "container_title": "Journal of Transport",
+            "volume": "14",
+            "issue": "(3)",
+            "pages": "pp. 12--28",
+        }
+    )
+    assert len(card.authors) == 2
+    assert card.authors[0].family == "SMITH"
+    assert card.authors[1].family == "Mononym"
+
+    # 4. ALL-CAPS normalization, wrapped issue parentheses, and double-hyphen ranges across all 3 styles
+    for style_id, expected_snippet in (
+        ("harvard_ctr", "pp. 12\u201328"),
+        ("harvard_au", "pp. 12-28"),
+        ("apa7", "12\u201328"),
+    ):
+        gen = generate([card], style_id=style_id)
+        txt = gen.entries[0].text
+        assert "SMITH" not in txt and "JANE" not in txt, (style_id, txt)
+        assert "Smith, J" in txt, (style_id, txt)
+        assert "((" not in txt and "no. (" not in txt, (style_id, txt)
+        assert "--" not in txt and expected_snippet in txt, (style_id, txt)
+
+    # Single-page negative check stays singular p. 42
+    single = mapping_to_source_card(
+        {
+            "source_id": "S2",
+            "source_type": "journal_article",
+            "authors": ["Rowan, Ada"],
+            "year": "2023",
+            "title": "Single page note",
+            "container_title": "Journal of Notes",
+            "volume": "2",
+            "pages": "42",
+        }
+    )
+    assert "p. 42" in generate([single], style_id="harvard_ctr").entries[0].text
+    assert "p. 42" in generate([single], style_id="harvard_au").entries[0].text

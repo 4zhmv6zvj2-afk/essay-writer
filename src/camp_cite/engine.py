@@ -9,6 +9,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from camp_cite._audit_helpers import etal_italic_state_in_runs, runs_have_title_italics
+from camp_cite._legal_detect import is_statute_chapter_ref
 from camp_cite.coerce import (
     mapping_to_source_card,
     normalize_source_type,
@@ -69,6 +71,7 @@ from camp_cite.styles._parse_common import (
     normalize_year_token,
     org_acronym,
     parse_author_date_citations,
+    parse_reference_author_slot,
 )
 from camp_cite.styles.base import (
     DetectionReferenceLine,
@@ -876,6 +879,7 @@ def _extract_citations_from_paragraph(
     location: str,
     *,
     known_yearless_keys: frozenset[str] = frozenset(),
+    runs: Sequence[TextRun] = (),
 ) -> list[ExtractedCitationInfo]:
     found: list[ExtractedCitationInfo] = []
     quote_spans = find_double_quoted_spans(text)
@@ -922,6 +926,9 @@ def _extract_citations_from_paragraph(
                             else "",
                             location=location,
                             is_collapsed_continuation=(y_idx > 0),
+                            etal_italic=etal_italic_state_in_runs(runs, a_start, p_start)
+                            if runs
+                            else None,
                         )
                     )
                 continue
@@ -978,6 +985,12 @@ def _extract_citations_from_paragraph(
             lead = _lead_author_key(before_yr)
             for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
                 year_norm, _st, _yi = _normalize_year_token(yr_raw)
+                seg_start = text.find(item_raw, p_start, p_end)
+                etal_it = (
+                    etal_italic_state_in_runs(runs, seg_start, seg_start + len(item_raw))
+                    if (runs and seg_start >= 0)
+                    else None
+                )
                 found.append(
                     ExtractedCitationInfo(
                         raw=f"({item_raw})",
@@ -992,6 +1005,7 @@ def _extract_citations_from_paragraph(
                         secondary_connector=sec_conn,
                         is_collapsed_continuation=(y_idx > 0),
                         has_author_year_comma=has_ay_comma,
+                        etal_italic=etal_it,
                     )
                 )
     return found
@@ -1127,7 +1141,7 @@ def _parse_reference_line(
         is_organisation_name(author_slot)
         or ("," not in author_slot and len(author_slot.split()) >= 2)
     )
-    has_italics = any(r.italic and r.text.strip() for r in para.runs)
+    has_italics = runs_have_title_italics(para.runs)
     return ParsedReferenceInfo(
         index=index,
         raw=raw,
@@ -1445,11 +1459,16 @@ def _build_in_text_check_context(
     parsed_refs: Sequence[ParsedReferenceInfo],
 ) -> tuple[InTextCheckContext, frozenset[str]]:
     lead_year_counts: dict[tuple[str, str], int] = {}
+    ref_author_counts: dict[tuple[str, str], int] = {}
     org_ref_keys_set: set[str] = set()
     for ref in parsed_refs:
         if ref.lead_key and ref.year_norm:
             ly_key = (ref.lead_key, _base_year_key(ref.year_norm))
             lead_year_counts[ly_key] = lead_year_counts.get(ly_key, 0) + 1
+            if not ref.is_corporate_author and ref.author_slot:
+                contribs, _is_ed, has_et_al, _w = parse_reference_author_slot(ref.author_slot)
+                if contribs and not has_et_al:
+                    ref_author_counts[(ref.lead_key, ref.year_norm)] = len(contribs)
         if ref.is_corporate_author:
             if ref.lead_key:
                 org_ref_keys_set.add(ref.lead_key)
@@ -1462,6 +1481,7 @@ def _build_in_text_check_context(
         title_led_film_keys=frozenset(
             ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_title_led_film
         ),
+        ref_author_counts=ref_author_counts,
     )
     known_yearless_keys = frozenset(
         ref.lead_key
@@ -1476,6 +1496,7 @@ def _extract_document_citations(
     table_paras: Sequence[DocxParagraph],
     *,
     known_yearless_keys: frozenset[str],
+    from_docx: bool = False,
 ) -> list[ExtractedCitationInfo]:
     citations: list[ExtractedCitationInfo] = []
     for p in body_paras:
@@ -1486,6 +1507,7 @@ def _extract_document_citations(
                 p.text,
                 f"Body paragraph {p.index + 1}",
                 known_yearless_keys=known_yearless_keys,
+                runs=p.runs if from_docx else (),
             )
         )
     for p in table_paras:
@@ -1494,6 +1516,7 @@ def _extract_document_citations(
                 p.text,
                 f"Table cell {p.index + 1}",
                 known_yearless_keys=known_yearless_keys,
+                runs=p.runs if from_docx else (),
             )
         )
     return citations
@@ -1760,6 +1783,7 @@ def check(
         loaded.body_paras,
         loaded.table_paras,
         known_yearless_keys=known_yearless_keys,
+        from_docx=loaded.from_docx,
     )
 
     for cit in citations:
@@ -1973,9 +1997,11 @@ def _detect_source_style_and_check_mixing(
         if not raw_rp:
             continue
         normalized_ref_lines.append(raw_rp)
-        is_legal_reporter_ref = _LEGAL_CASE_REPORTER_REF_RE.search(
-            raw_rp
-        ) is not None or _is_quoted_roman_case_line(raw_rp)
+        is_legal_reporter_ref = (
+            _LEGAL_CASE_REPORTER_REF_RE.search(raw_rp) is not None
+            or _is_quoted_roman_case_line(raw_rp)
+            or is_statute_chapter_ref(raw_rp)
+        )
         date_m = None if is_legal_reporter_ref else _REF_DATE_PAREN_RE.search(raw_rp)
         unparen_sp = None if is_legal_reporter_ref else _earliest_unparen_split(raw_rp, convertible)
         has_unparen_date = unparen_sp is not None and (
