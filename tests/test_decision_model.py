@@ -1103,6 +1103,9 @@ def test_sentinel_v2_default_prompt_and_contrastive_criteria() -> None:
     assert DEFAULT_SENTINEL_PROMPT_VERSION == "sentinel_v2"
     cfg = SentinelConfig()
     assert cfg.prompt_version == "sentinel_v2"
+    assert CheckSpec(spec_id="s1", mode="noul", instructions="Check.").sentinel_version == (
+        "sentinel_v2"
+    )
     q = make_sentinel_question(cfg)
     assert isinstance(q.criteria, Mapping)
     assert "true" in q.criteria and "false" in q.criteria

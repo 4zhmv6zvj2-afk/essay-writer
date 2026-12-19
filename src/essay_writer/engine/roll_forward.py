@@ -154,7 +154,7 @@ _STAGE_5_NEXT_STEP: Final[str] = (
     "or Stage 3 (drafting)."
 )
 _UNRECOGNIZED_STAGE_MSG: Final[str] = (
-    "I didn't recognize that stage. Choose Stage 4 (Verify and revise), or type Stage 1 (brief), "
+    "I didn't recognise that stage. Choose Stage 4 (Verify and revise), or type Stage 1 (brief), "
     "Stage 2 (sources and plan), or Stage 3 (drafting)."
 )
 

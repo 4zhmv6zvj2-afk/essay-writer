@@ -36,7 +36,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from essay_writer.decisions import adapter as decision_client  # noqa: E402
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit  # noqa: E402
+from essay_writer.decisions import audit_cache, claim_audit, plan_audit, rerank  # noqa: E402
 from essay_writer.domain.claim_audit import (  # noqa: E402
     CLAIM_VERDICT_LABELS,
     normalize_claim_verdict_label,
@@ -654,8 +654,9 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
             kind="noul",
             instructions=(
                 "Does paper p01 belong to the same academic discipline and subject domain "
-                "as the research question?"
+                "as the research question (not a cross-discipline false friend)?"
             ),
+            criteria=rerank._FIT_CRITERIA,  # noqa: SLF001
         ),
         decision_client.DecisionQuestion(
             question_id="p01_support",
@@ -664,6 +665,7 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
                 "Does paper p01 provide substantive evidence, analysis, or conceptual "
                 "support relevant to answering the research question?"
             ),
+            criteria=rerank._SUPPORT_CRITERIA,  # noqa: SLF001
         ),
         decision_client.DecisionQuestion(
             question_id="p01_type",
