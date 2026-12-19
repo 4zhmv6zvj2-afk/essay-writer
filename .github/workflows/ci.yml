@@ -458,8 +458,17 @@ jobs:
               async with stdio_client(reviewer_params) as (r_read, r_write):
                   async with ClientSession(r_read, r_write) as reviewer:
                       await reviewer.initialize()
-                      r_tools = [t.name for t in (await reviewer.list_tools()).tools]
+                      r_listed = (await reviewer.list_tools()).tools
+                      r_tools = [t.name for t in r_listed]
                       assert r_tools == ["essay_review"], r_tools
+                      r_schema = (
+                          getattr(r_listed[0], "input_schema", None)
+                          or getattr(r_listed[0], "inputSchema", None)
+                          or {}
+                      )
+                      r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
+                      assert "ir_sha256" in r_props, r_props
+                      assert "ir_sha256" not in r_schema.get("required", []), r_schema
               return w_tools, r_tools
 
           writer_tools, reviewer_tools = anyio.run(_check_default_stdio)

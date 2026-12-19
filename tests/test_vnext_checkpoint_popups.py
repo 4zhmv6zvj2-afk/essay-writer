@@ -195,9 +195,17 @@ def _draft_and_pass_review(seq_id: str) -> None:
     )
     assert res2.is_error is False, res2
 
+    rev_inspect = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert rev_inspect.is_error is False, rev_inspect
+    assert rev_inspect.structured_content is not None
     rev = dispatch_reviewer_tool(
         "essay_review",
-        {"action": "record_verdict", "essay_id": seq_id, "passed": True},
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": rev_inspect.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
     )
     assert rev.is_error is False, rev
     assert rev.structured_content is not None

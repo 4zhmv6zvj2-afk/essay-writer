@@ -301,8 +301,15 @@ def _compile_v1_via_mcp(
             ),
         },
     )
-    _reviewer_ok({"action": "inspect", "essay_id": v1_id})
-    _reviewer_ok({"action": "record_verdict", "essay_id": v1_id, "passed": True})
+    inspected_v1 = _reviewer_ok({"action": "inspect", "essay_id": v1_id})
+    _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": v1_id,
+            "ir_sha256": inspected_v1["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": v1_id})
     compiled = _writer_ok("essay_compile", {"action": "compile", "essay_id": v1_id})
     docx_path = Path(compiled["data"]["deliverables"]["docx_path"])
@@ -455,7 +462,14 @@ def test_full_e2e_v1_archive_edited_docx_upload_gate1_review_compile_v2(
 
     inspected = _reviewer_ok({"action": "inspect", "essay_id": v2_id})
     assert inspected["data"]["can_pass"] is True
-    verdict = _reviewer_ok({"action": "record_verdict", "essay_id": v2_id, "passed": True})
+    verdict = _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": v2_id,
+            "ir_sha256": inspected["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     assert verdict["data"]["verdict"]["passed"] is True
 
     approved = _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": v2_id})

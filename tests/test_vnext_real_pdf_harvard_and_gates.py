@@ -787,7 +787,12 @@ def test_full_harvard_metadata_and_cover_fields_render_in_compiled_docx(
     assert res_inspect.is_error is False
     res_verdict = dispatch_reviewer_tool(
         "essay_review",
-        {"action": "record_verdict", "essay_id": seq_id, "passed": True},
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": res_inspect.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
     )
     assert res_verdict.is_error is False
     store.approve_draft_for_compile(actor="student")

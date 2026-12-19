@@ -857,9 +857,17 @@ def test_roll_forward_stage_4_from_edited_docx_to_compiled_v2_without_touching_v
     assert res_fix.structured_content is not None
     assert res_fix.structured_content["data"]["gate_report"]["passed"] is True
 
+    res_insp_v2 = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": v2_id})
+    assert res_insp_v2.is_error is False
+    assert res_insp_v2.structured_content is not None
     res_pass = dispatch_reviewer_tool(
         "essay_review",
-        {"action": "record_verdict", "essay_id": v2_id, "passed": True},
+        {
+            "action": "record_verdict",
+            "essay_id": v2_id,
+            "ir_sha256": res_insp_v2.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
     )
     assert res_pass.is_error is False
     assert res_pass.structured_content is not None

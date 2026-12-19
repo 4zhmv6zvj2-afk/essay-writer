@@ -412,12 +412,15 @@ def test_record_verdict_preserves_plain_text_craft_findings_and_rubric_assessmen
         tmp_path, monkeypatch, module="URB9021"
     )
 
+    ms_craft = store.load_latest_manuscript()
+    assert ms_craft is not None
     # Reviewer passes plain-English string craft_findings + full GateFinding dict + rubric assessment fields
     res = dispatch_reviewer_tool(
         "essay_review",
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ms_craft.ir_sha256,
             "passed": True,
             "craft_findings": [
                 "Paragraph 2 could tighten its transition.",
@@ -485,6 +488,7 @@ def test_record_verdict_preserves_plain_text_craft_findings_and_rubric_assessmen
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ms_craft.ir_sha256,
             "passed": True,
             "craft_findings": [12345],
         },

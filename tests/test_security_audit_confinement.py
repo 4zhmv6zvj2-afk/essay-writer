@@ -1066,12 +1066,15 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
         "SEC3060", 1, min_words=500, max_words=2000, target_words=1000
     )
 
+    ms_rev = store.load_latest_manuscript()
+    assert ms_rev is not None
     # Untrusted reviewer caller passing word_count_acknowledged=True cannot seal PASS
     res_rev = dispatch_reviewer_tool(
         "essay_review",
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ms_rev.ir_sha256,
             "passed": True,
             "word_count_acknowledged": True,
         },
@@ -1087,7 +1090,12 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
     assert res_ack.is_error is False
     res_rev2 = dispatch_reviewer_tool(
         "essay_review",
-        {"action": "record_verdict", "essay_id": seq_id, "passed": True},
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": ms_rev.ir_sha256,
+            "passed": True,
+        },
     )
     assert res_rev2.structured_content is not None
     assert res_rev2.structured_content["data"]["verdict"]["passed"] is True
@@ -1283,8 +1291,17 @@ def test_antigravity_1click_stops_preserved_on_chat_only_host(
         ).is_error
         is False
     )
+    res_insp_s4 = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert res_insp_s4.is_error is False
+    assert res_insp_s4.structured_content is not None
     res_rev = dispatch_reviewer_tool(
-        "essay_review", {"action": "record_verdict", "essay_id": seq_id, "passed": True}
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": res_insp_s4.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
     )
     assert res_rev.is_error is False
     res_s4 = dispatch_writer_tool("essay_compile", {"action": "approve_draft", "essay_id": seq_id})
