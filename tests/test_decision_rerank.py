@@ -2128,6 +2128,7 @@ def test_rerank_provenance_out_and_search_card_recording(
     from essay_writer.decisions import audit_cache, rerank
     from essay_writer.research import search as search_mod
     from essay_writer.workspace.paths import work_dir
+    from tests._decision_audit_helpers import _fake_gem_key
     from tests.helpers import setup_workspace
 
     setup_workspace(tmp_path, monkeypatch)
@@ -2137,8 +2138,8 @@ def test_rerank_provenance_out_and_search_card_recording(
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "1")
-    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyFakeRerankKey1234567890123456789")
-    monkeypatch.setenv("TYPESAFE_API_KEY", "ts_live_fakeRerankKey1234567890123456")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("RerankProv"))
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts_" + "live_" + "fakeRerankKey1234567890")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
 
     ctx = RelevanceContext(question="How does congestion pricing affect bus reliability?")

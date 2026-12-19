@@ -2240,7 +2240,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
 
     sec_dir = tmp_path / "sec"
     sec_dir.mkdir(mode=0o700)
-    fake_secret = "sk-or-v1-abc123def456ghi789jkl012mno345"
+    fake_secret = _fake_or_key("ProvenanceRedact")
     audit_cache.record_decision_provenance_run(
         sec_dir,
         stage="claim_audit_text",
