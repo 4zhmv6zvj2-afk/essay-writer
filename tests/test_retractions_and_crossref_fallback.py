@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -244,3 +245,163 @@ def test_strict_hard_refusal_across_citations_gates_validate_render_and_saved_so
     assert presented["usable"] is False
     assert presented["retracted"] is True
     assert "retracted" in presented["gap"].casefold()
+
+
+def test_cross_registry_retraction_and_fail_safe_or_invariants(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
+    from essay_writer.engine import research_ops
+    from essay_writer.research import resolvers, saved_sources, search, search_state
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.paths import bind_workspace_root, uploads_dir, work_dir
+    from essay_writer.workspace.state import load_state, save_state
+
+    # 1. Crossref withdrawal / label='Retracted' / relation.is-retracted-by (positive + negative)
+    assert resolvers.crossref_retraction_info(
+        {"updated-by": [{"type": "withdrawal", "DOI": "10.1000/w1"}]}
+    ) == (True, "10.1000/w1")
+    assert resolvers.crossref_retraction_info(
+        {"updated-by": [{"type": "other", "label": "Retracted", "DOI": "10.1000/r1"}]}
+    ) == (True, "10.1000/r1")
+    assert resolvers.crossref_retraction_info(
+        {"relation": {"is-retracted-by": [{"id": "10.1000/rel1", "id-type": "doi"}]}}
+    ) == (True, "10.1000/rel1")
+    assert resolvers.crossref_retraction_info(
+        {"relation": {"is-referenced-by": [{"id": "10.1000/ref1", "id-type": "doi"}]}}
+    ) == (False, "")
+
+    # 2. Cross-registry retraction exclusion in search card (OA retracted, Consensus same DOI clean)
+    app_root = tmp_path / "app"
+    seq_id = "MOD1004AA-1"
+    (app_root / "Essay-writer" / "MOD1004AA" / "versions" / "1").mkdir(parents=True)
+    (app_root / "uploads" / "MOD1004AA").mkdir(parents=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(app_root))
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
+    bind_workspace_root(app_root)
+    try:
+        card = {
+            "openalex": {
+                "called": True,
+                "hits": [
+                    {
+                        "title": "Retracted Trial",
+                        "year": "2022",
+                        "doi": "10.1000/ret-cross",
+                        "authors": ["Alice Smith"],
+                        "retracted": True,
+                    },
+                    {
+                        "title": "Valid Trial",
+                        "year": "2023",
+                        "doi": "10.1000/valid-cross",
+                        "authors": ["Bob Jones"],
+                        "abstract": "Valid empirical findings on transit reliability.",
+                    },
+                ],
+            },
+            "consensus": {
+                "called": True,
+                "hits": [
+                    {
+                        "title": "Retracted Trial",
+                        "year": "2022",
+                        "doi": "10.1000/ret-cross",
+                        "authors": ["Alice Smith"],
+                        "abstract": "Consensus copy without retraction flag.",
+                    }
+                ],
+            },
+            "unpaywall": [],
+        }
+        assert [h["doi"] for h in search._abstract_hits(card)] == ["10.1000/valid-cross"]
+        assert [h["doi"] for h in search._card_hits_for_summary(card)] == ["10.1000/valid-cross"]
+        saved_abs = search._save_lookup_abstracts(seq_id, card, set())
+        assert [row.get("doi") for row in saved_abs] == ["10.1000/valid-cross"]
+        slot = {
+            "openalex": card["openalex"],
+            "consensus": card["consensus"],
+            "unpaywall": [],
+        }
+        assert search._count_slots([slot]) == 1
+        assert search._collect_unpaywall_dois(slot, set()) == ["10.1000/valid-cross"]
+
+        # 3. Fail-safe OR across merge, conflict, refresh, all_gathered, and slot compaction
+        merged_pdf = search._merge_pdf_record(
+            {"locator": "uploads/MOD1004AA/a.pdf", "doi": "10.1000/ret-cross", "retracted": True},
+            {"locator": "uploads/MOD1004AA/a.pdf", "doi": "10.1000/ret-cross", "retracted": False},
+        )
+        assert merged_pdf.get("retracted") is True
+
+        compacted = search._compact_slot_hit(card["openalex"]["hits"][0])
+        assert compacted.get("retracted") is True
+
+        kept_conflict, _, _ = saved_sources._enrich_frozen(
+            {"source_id": "doi:10.1000/c1", "author": "Smith, A.", "year": "2022", "title": "T"},
+            "",
+            {"id": "doi:10.1000/c1", "conflict": "mismatch", "retracted": True},
+        )
+        assert kept_conflict.get("retracted") is True
+
+        state = load_state(seq_id)
+        state["research"] = {
+            "full": {
+                "sources": [
+                    {
+                        "id": "doi:10.1000/g1",
+                        "doi": "10.1000/g1",
+                        "title": "Gathered",
+                        "year": "2022",
+                        "author": "Smith, A.",
+                        "retracted": False,
+                    }
+                ]
+            },
+            "summary": {
+                "sources": [
+                    {
+                        "id": "doi:10.1000/g1",
+                        "doi": "10.1000/g1",
+                        "title": "Gathered",
+                        "year": "2022",
+                        "author": "Smith, A.",
+                        "retracted": True,
+                    }
+                ]
+            },
+        }
+        save_state(seq_id, state)
+        gathered = saved_sources.all_gathered(seq_id)
+        assert len(gathered) == 1 and gathered[0].get("retracted") is True
+
+        # 4. Offline save_verified_evidence honors search-card retractions & snowball skips retracted seeds
+        ev_seq_id = "MOD1005AA-1"
+        (app_root / "Essay-writer" / "MOD1005AA" / "versions" / "1").mkdir(parents=True)
+        (app_root / "uploads" / "MOD1005AA").mkdir(parents=True)
+        store = SequenceStore(ev_seq_id, db_path=work_dir(ev_seq_id) / "sequence.db")
+        store.initialize()
+        search_state.save_search_card(ev_seq_id, card)
+        note_path = uploads_dir(ev_seq_id) / "ret-note.md"
+        note_path.write_text("Retracted Trial empirical notes.", encoding="utf-8")
+        catalog = EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Retracted Trial",
+                    authors=("Alice Smith",),
+                    year="2022",
+                    doi="10.1000/ret-cross",
+                    locator="uploads/MOD1005AA/ret-note.md",
+                    retracted=False,
+                ),
+            )
+        )
+        saved_ev = research_ops.save_verified_evidence(store, catalog)
+        assert saved_ev.catalog.records[0].retracted is True
+        seed_dois, seed_titles = research_ops._resolve_snowball_seeds(
+            evidence=saved_ev.catalog, seed_dois=None, source_ids=None
+        )
+        assert seed_dois == [] and seed_titles == []
+    finally:
+        bind_workspace_root(None)

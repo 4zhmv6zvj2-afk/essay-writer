@@ -44,8 +44,10 @@ def test_sniff_rejects_html_and_accepts_pdf_magic():
     assert classify_download(200, "application/pdf", HTML) == "html-abstract"
     assert classify_download(200, "text/html", b"\n%PDF-1.4\n" + HTML) == "html-abstract"
     assert classify_download(200, "Application/PDF", PDF) == "paper"
-    assert classify_download(200, "application/pdf; charset=binary", b"\n%PDF-1.7\n") == "paper"
-    assert classify_download(200, None, b"\xef\xbb\xbf%PDF-1.4\n") == "paper"
+    assert classify_download(200, "application/pdf; charset=binary", b"\n" + PDF) == "paper"
+    assert classify_download(200, None, b"\xef\xbb\xbf" + PDF) == "paper"
+    assert classify_download(200, "application/pdf", b"%PDF-1.7\n\n") != "paper"
+    assert classify_download(500, "application/pdf", b"%PDF-1.7\nserver error") != "paper"
     assert classify_download(404, "text/html", b"<html>subscribe to read</html>") == "404"
     assert classify_download(402, "text/html", b"") == "paywall"
     assert (
@@ -610,7 +612,7 @@ def test_downloads_early_stop_appends_remaining_to_skipped_and_budget_does_not_p
     # 2. Budget early stop persists stop_reason="budget", sets clear next text,
     #    does not poison the budget-crossing URL in seen_urls, and puts it in skipped.
     seq2 = open_sequence("MOD1005AA")
-    big_pdf = b"%PDF-1.4\n" + (b"x" * 200) + b"\n%%EOF\n"
+    big_pdf = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n% " + (b"x" * 200) + b"\ntrailer\n<<>>\n%%EOF\n"
     monkeypatch.setattr(downloads, "MAX_RUN_BYTES", len(PDF) + 50)
     url_one = "https://host-1.example/small.pdf"
     url_two = "https://host-2.example/big.pdf"
@@ -768,3 +770,104 @@ def test_research_download_entrypoints_default_directly_to_open_vnext_behavior(
     assert leftover_saved["wrote"] is True
     assert set(retry_calls) == {oa_url, extra_url}
     assert workspace is not None
+
+
+def test_download_hardening_html_preamble_corrupt_state_symlinks_doi_bounds_and_intake(
+    workspace: Path,
+) -> None:
+    from essay_writer.mcp import tool_intake
+    from essay_writer.research import download_state, sources
+
+    # 1. >1 KiB HTML comment preamble on 200 application/pdf -> html-abstract; institutional paywall -> paywall
+    preamble = b"<!-- " + (b"banner " * 180) + b" -->\n"
+    html_body = preamble + b"<!DOCTYPE html><html><body><p>Abstract only</p></body></html>"
+    assert classify_download(200, "application/pdf", html_body) == "html-abstract"
+    assert (
+        classify_download(
+            200,
+            "text/html",
+            b"<html><body>Access through your institution to view PDF</body></html>",
+        )
+        == "paywall"
+    )
+    assert classify_download(429, "application/json", b'{"detail":"hard_cap_reached"}') == "paywall"
+
+    # 2. Substring DOI prefix collision (10.1000/123 vs 10.1000/1234) does not falsely match
+    idx = download_state.SavedPdfIndex([Path("10.1000_123.pdf")])
+    assert idx.matches({"doi": "10.1000/123", "url": "https://example.org/a.pdf"}) is True
+    assert idx.matches({"doi": "10.1000/1234", "url": "https://example.org/b.pdf"}) is False
+    assert (
+        sources.token_overlap(
+            {"doi": "10.1000/123"},
+            {"url": "https://example.org/10.1000/1234.pdf"},
+        )
+        is False
+    )
+    assert (
+        sources.token_overlap(
+            {"doi": "10.1000/123"},
+            {"url": "https://example.org/10.1000/123.pdf"},
+        )
+        is True
+    )
+    assert not download_state.pdf_stem(None, "https://-rf.example/file").startswith("-")
+
+    # 3. Corrupt download-run.json, dangling symlink, and exhausted URL alongside fresh PDF
+    seq = open_sequence()
+    state_path = download_state.download_state_path(seq)
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(
+        json.dumps(
+            {
+                "attempts": {"https://example.org/old503.pdf": 3},
+                "seen_urls": ["https://example.org/old503.pdf"],
+                "papers": [{"url": ["unhashable"], "path": "uploads/MOD1004AA/bad.pdf"}],
+                "failures": [
+                    {
+                        "url": "https://example.org/old503.pdf",
+                        "bucket": "empty",
+                        "attempts": "bad",
+                    }
+                ],
+                "stopped": True,
+                "stop_reason": "retries",
+            }
+        ),
+        encoding="utf-8",
+    )
+    dangling = workspace / "uploads" / ESSAY / "10.1000_fresh.pdf"
+    dangling.parent.mkdir(parents=True, exist_ok=True)
+    dangling.symlink_to(workspace / "uploads" / ESSAY / "does-not-exist.pdf")
+
+    def fake_fetch(url: str) -> tuple[int, str | None, bytes]:
+        if "fresh" in url:
+            return 200, "application/pdf", PDF
+        return 503, "text/html", b"Unavailable"
+
+    res = run_downloads(
+        seq,
+        [
+            {"url": "https://example.org/old503.pdf", "doi": "10.1000/old503"},
+            {"url": "https://example.org/fresh.pdf", "doi": "10.1000/fresh"},
+        ],
+        fetch=fake_fetch,
+        now=T0,
+    )
+    assert res["ok"] is True
+    assert res["stopped"] is False
+    assert len(res["papers"]) == 1
+    assert res["papers"][0]["path"].endswith("10.1000_fresh-2.pdf")
+
+    # 4. Upload filename safety: reject Windows reserved device names & >200-char names cleanly
+    loose = workspace / "loose" / "ok.pdf"
+    loose.parent.mkdir(parents=True, exist_ok=True)
+    loose.write_bytes(PDF)
+    for bad_name in ("CON.pdf", "NUL", "COM1.txt", ("a" * 205) + ".pdf"):
+        with pytest.raises(ValueError):
+            tool_intake._upload_file_to_vnext_folder(
+                seq, {"source_path": "loose/ok.pdf", "name": bad_name}
+            )
+    good = tool_intake._upload_file_to_vnext_folder(
+        seq, {"source_path": "loose/ok.pdf", "name": "consultation-2024.pdf"}
+    )
+    assert good["filename"] == "consultation-2024.pdf"

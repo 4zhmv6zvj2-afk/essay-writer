@@ -1509,3 +1509,139 @@ def test_multimodal_post_body_cap_requires_google_host_pin_and_no_redirects(monk
             max_post_bytes=4,
             transport=fake_transport,
         )
+
+
+def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import socket
+    import ssl
+
+    from essay_writer.research import resolvers, search
+
+    # 1. Ambiguous octal/hex/integer IPv4 literals blocked before DNS
+    orig_open_url = safe_url.open_url
+    orig_resolve_addresses = safe_url._resolve_addresses
+    dns_called = False
+
+    def forbid_dns(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal dns_called
+        dns_called = True
+        raise AssertionError("getaddrinfo must not run for non-canonical numeric IP literals")
+
+    monkeypatch.setattr(safe_url.socket, "getaddrinfo", forbid_dns)
+    for bad_ip_url in (
+        "http://0177.0.0.1/",
+        "http://012.0.0.1/",
+        "http://0x7f000001/",
+        "http://2130706433/",
+        "http://127.1/",
+    ):
+        with pytest.raises(safe_url.BlockedURL):
+            safe_url.validate_url(bad_ip_url)
+    assert dns_called is False
+
+    # 2. HTTP method CRLF injection and raw Location control chars blocked
+    monkeypatch.setattr(safe_url, "_resolve_addresses", lambda host, port, clock=None: [PUBLIC_V4])
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.open_url(
+            "https://api.example.org/",
+            max_bytes=1024,
+            method="GET /evil HTTP/1.1\r\nX-Injected: 1\r\n\r\n",
+            transport=lambda _r, _t: FakeRaw(b"{}"),
+        )
+
+    handler = safe_url._GuardedRedirectHandler()
+    req = urllib.request.Request("https://api.example.org/start")
+    with pytest.raises(safe_url.BlockedURL):
+        handler.http_error_302(
+            req,
+            io.BytesIO(b""),
+            302,
+            "Found",
+            {"location": "https://api.example.org/a\r\nX-Injected: 1"},
+        )
+
+    # 3. allowed_hosts trims whitespace
+    with safe_url.open_url(
+        "https://api.openalex.org/works",
+        max_bytes=1024,
+        allowed_hosts=frozenset({" api.openalex.org "}),
+        transport=lambda _r, _t: FakeRaw(b'{"ok":true}'),
+    ) as resp:
+        assert resp.status == 200
+
+    # 4. SSLCertVerificationError is NOT misclassified as invalid request header, and _lookup_json catches OSError
+    def raise_ssl(_req: Any, _timeout: float) -> Any:
+        raise ssl.SSLCertVerificationError(1, "certificate verify failed")
+
+    with pytest.raises(ssl.SSLCertVerificationError):
+        safe_url.open_url("https://api.example.org/", max_bytes=1024, transport=raise_ssl)
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(OSError("connection reset")),
+    )
+    assert resolvers._lookup_json("https://api.crossref.org/works/10.1000/x") is None
+
+    # 5. Registry calls pin allowed_hosts
+    seen_hosts: list[frozenset[str] | None] = []
+
+    def spy_open(url: str, **kwargs: Any) -> Any:
+        seen_hosts.append(kwargs.get("allowed_hosts"))
+        return safe_url.Response(200, {}, b"{}")
+
+    monkeypatch.setattr(safe_url, "open_url", spy_open)
+    search._get_json("https://api.openalex.org/works?search=test")
+    search._get_json("https://api.consensus.app/v1/search?query=test")
+    resolvers._lookup_json("https://api.crossref.org/works/10.1000/abc")
+    resolvers._lookup_json("https://doi.org/api/handles/10.1000/abc")
+    assert seen_hosts == [
+        frozenset({"api.openalex.org"}),
+        frozenset({"api.consensus.app"}),
+        frozenset({"api.crossref.org"}),
+        frozenset({"doi.org"}),
+    ]
+
+    # 6. _resolve_addresses respects max_attempts=1 and deadline_seconds
+    dns_attempts = 0
+    monkeypatch.setattr(safe_url, "open_url", orig_open_url)
+    monkeypatch.setattr(safe_url, "_resolve_addresses", orig_resolve_addresses)
+
+    def fail_dns(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal dns_attempts
+        dns_attempts += 1
+        raise socket.gaierror("fail")
+
+    class _RecordingClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+            self.slept: list[float] = []
+
+        def now(self) -> float:
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            self.slept.append(seconds)
+            self.t += seconds
+
+    monkeypatch.setattr(safe_url.socket, "getaddrinfo", fail_dns)
+    clock = _RecordingClock()
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.open_url(
+            "https://api.example.org/works",
+            max_bytes=1024,
+            max_attempts=1,
+            deadline_seconds=0.01,
+            clock=clock,
+        )
+    assert dns_attempts == 1
+    assert clock.slept == []
+
+    # 7. Resolver error scrubbing removes resolved non-public IP addresses
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(safe_url, "_resolve_addresses", lambda host, port, clock=None: ["10.0.0.5"])
+    reg_res = resolvers.check_two_registry_existence(doi="10.1000/ssrf-test")
+    sb_res = resolvers.openalex_snowball(["10.1000/ssrf-test"])
+    assert all("10.0.0.5" not in err for err in reg_res["errors"] + sb_res["errors"])
