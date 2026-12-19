@@ -7,6 +7,7 @@ import functools
 import importlib
 import pkgutil
 import re
+import re._parser as re_parser
 import subprocess
 import sys
 import time
@@ -43,12 +44,65 @@ _ADVERSARIAL_REGEX_PAYLOADS = (
     "no abstract available" + " " * 600 + "x",
     "Harvard" + " " * 600 + "x",
     "mark scheme" + " " * 600 + "x",
+    "1" + " " * 600 + "!",
 )
-_OVERLAPPING_WS_QUANTIFIER_RE = re.compile(
-    r"(?:\\s|\[[^\]]*(?:\\s| \\t|\\t )[^\]]*\])(?:\*(?!\+)|\+(?!\+))"
-    r"(?:(?:\\?[:|,;/\-=\.\s]|\[[^\]]+\])\?(?!\+)|#\{0,\d+\}|(?:\(\?:[^()]*\)\?(?!\+)))"
-    r"(?:\\s|\[[^\]]*(?:\\s| \\t|\\t )[^\]]*\])(?:\*(?!\+)|\+(?!\+))"
-)
+
+
+def _is_ws_node(node: tuple[object, object]) -> bool:
+    op, av = node
+    if op is re_parser.CATEGORY and av == re_parser.CATEGORY_SPACE:
+        return True
+    if op is re_parser.LITERAL and isinstance(av, int) and chr(av) in " \t\r\n\f\v":
+        return True
+    if op is re_parser.IN and isinstance(av, list):
+        return any(_is_ws_node(sub) for sub in av)
+    return False
+
+
+def _is_unbounded_non_possessive_ws(node: tuple[object, object]) -> bool:
+    op, av = node
+    if op not in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT):
+        return False
+    _lo, hi, sub = av  # type: ignore[misc]
+    return hi is re_parser.MAXREPEAT and len(sub) == 1 and _is_ws_node(sub[0])
+
+
+def _is_nullable_node(node: tuple[object, object]) -> bool:
+    op, av = node
+    if op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT, re_parser.POSSESSIVE_REPEAT):
+        lo, _hi, sub = av  # type: ignore[misc]
+        return lo == 0 or all(_is_nullable_node(s) for s in sub)
+    if op is re_parser.SUBPATTERN:
+        return all(_is_nullable_node(s) for s in av[3])  # type: ignore[index]
+    if op is re_parser.BRANCH:
+        return any(all(_is_nullable_node(s) for s in br) for br in av[1])  # type: ignore[index]
+    if op in (re_parser.ASSERT, re_parser.ASSERT_NOT, re_parser.AT):
+        return True
+    return False
+
+
+def _seq_has_overlapping_ws(seq: object) -> bool:
+    items = list(seq)  # type: ignore[call-overload]
+    for i, node in enumerate(items):
+        op, av = node
+        if op is re_parser.SUBPATTERN and _seq_has_overlapping_ws(av[3]):
+            return True
+        if op is re_parser.BRANCH and any(_seq_has_overlapping_ws(br) for br in av[1]):
+            return True
+        if op in (re_parser.MAX_REPEAT, re_parser.MIN_REPEAT, re_parser.POSSESSIVE_REPEAT):
+            if _seq_has_overlapping_ws(av[2]):
+                return True
+        if _is_unbounded_non_possessive_ws(node):
+            j = i + 1
+            while j < len(items) and _is_nullable_node(items[j]):
+                if _is_unbounded_non_possessive_ws(items[j]):
+                    return True
+                j += 1
+    return False
+
+
+def _has_overlapping_ws_quantifier(pattern: str, flags: int = 0) -> bool:
+    return _seq_has_overlapping_ws(re_parser.parse(pattern, flags))
 
 
 @functools.cache
@@ -123,6 +177,10 @@ def test_compiled_src_regexes_resist_backtracking_payloads() -> None:
 
 def test_compiled_src_regexes_avoid_overlapping_whitespace_backtracking() -> None:
     """Reject adjacent non-possessive whitespace quantifiers across optional delimiters."""
+    for bad in (r"\s*%?\s*", r"\s*–?\s*", r"\s*\s*", r"\s*(foo)?\s*", r"\s*(?:x(?:y)?)?\s*"):
+        assert _has_overlapping_ws_quantifier(bad), bad
+    assert not _has_overlapping_ws_quantifier(r"\s*+%?\s*+")
+
     violations: list[str] = []
     checked = 0
     for pkg in (essay_writer, camp_cite):
@@ -134,9 +192,8 @@ def test_compiled_src_regexes_avoid_overlapping_whitespace_backtracking() -> Non
                 if not isinstance(val, re.Pattern) or not isinstance(val.pattern, str):
                     continue
                 checked += 1
-                match = _OVERLAPPING_WS_QUANTIFIER_RE.search(val.pattern)
-                if match is not None:
-                    violations.append(f"{modinfo.name}.{attr}: {match.group(0)!r}")
+                if _has_overlapping_ws_quantifier(val.pattern, val.flags):
+                    violations.append(f"{modinfo.name}.{attr}")
     assert checked > 100
     assert violations == []
 

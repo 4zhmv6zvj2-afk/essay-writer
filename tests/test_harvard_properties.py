@@ -573,7 +573,7 @@ def test_normalize_and_format_author_are_idempotent(text: str) -> None:
 def _initials_key(person: tuple[str, str]) -> tuple[str, str]:
     family, given = person
     return (
-        _upper_surname(family).casefold().replace("i\u0307", "i"),
+        _upper_surname(family).casefold(),
         given_initials(given).casefold(),
     )
 

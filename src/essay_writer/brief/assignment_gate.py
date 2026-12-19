@@ -102,11 +102,13 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
-_SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*+:?\s*+(.*)$")
+_SCHEME_HEAD = re.compile(
+    r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)[ \t]*+:?[ \t]*+(.*)$"
+)
 _WEIGHTS_HEAD = re.compile(
     r"(?im)^#{0,3}\s*(section\s+weights?|marking\s+breakdown|assessment\s+breakdown|"
     r"mark\s+breakdown|grade\s+breakdown|mark\s+allocation|points?\s+breakdown|weightings?)"
-    r"(?:\s*\([^)\n]{0,40}\))?\s*+:?\s*+(.*)$"
+    r"(?:\s*\([^)\n]{0,40}\))?[ \t]*+:?[ \t]*+(.*)$"
 )
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
@@ -222,9 +224,9 @@ _STOP = COMMON_STOPWORDS | frozenset(
         "before",
     }
 )
-BAND_RANGE = re.compile(r"(\d{1,3})\s*%?\s*[-–]\s*(\d{1,3})\s*%?")
+BAND_RANGE = re.compile(r"(\d{1,3})\s*+%?\s*+[-–]\s*(\d{1,3})\s*%?")
 _NUMERIC_BAND = re.compile(
-    r"(?<!\d)(?P<label>\d{1,3}\s*%?\s*\+|\d{1,3}\s*%?\s*[-–]\s*\d{1,3}\s*%?)(?!\d)"
+    r"(?<!\d)(?P<label>\d{1,3}\s*+%?\s*+\+|\d{1,3}\s*+%?\s*+[-–]\s*\d{1,3}\s*%?)(?!\d)"
 )
 _NOTCHED_BAND = re.compile(r"(?i)\b(?P<label>(?:upper|middle|lower)\s++(?P<score>100|[1-9]?\d))\b")
 _TABLE_UK_BAND = re.compile(
