@@ -1,6 +1,6 @@
-"""The student-path skill stays on the public tree.
+"""The student-path skill stays on the public tree and drives the live vNext MCP surface.
 
-AC-ver-1, AC-ver-2, AC-ver-3, AC-ver-4, AC-ver-5, AC-ver-6, AC-ver-7, and AC-public-1.
+AC-ver-1, AC-ver-2, AC-ver-3, AC-ver-5, AC-ver-6, AC-ver-7, and AC-public-1.
 Opaque ids name a deny-list hit. The phrases stay in the hashed lists.
 """
 
@@ -17,10 +17,12 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import essay_writer
+from essay_writer.mcp.schemas import WRITER_TOOL_NAMES
 
 REPO = Path(__file__).resolve().parents[1]
 SKILL = REPO / ".cursor" / "skills" / "verify-essay-writer"
@@ -87,7 +89,7 @@ def test_skill_tree_stays_public():
 
 
 def test_skill_names_the_student_path():
-    """AC-ver-1 and AC-ver-2. Frontmatter, the six sections, and the helper command are in the skill."""
+    """AC-ver-1 and AC-ver-2. Frontmatter, the six sections, and the four helper commands are in the skill."""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
     assert text.startswith("---\n")
     assert "name: verify-essay-writer" in text
@@ -107,8 +109,9 @@ def test_skill_names_the_student_path():
     assert essay_writer.__version__ not in text
     assert "scripts/verify-essay-writer launch" in text
     assert "scripts/verify-essay-writer check-setup" in text
-    assert "scripts/verify-essay-writer drive-research-gather" in text
     assert "scripts/verify-essay-writer cleanup" in text
+    assert "scripts/verify-essay-writer scan-public" in text
+    assert "drive-research-gather" not in text
     assert HELPER.is_file()
     assert HELPER.stat().st_mode & 0o111
 
@@ -136,148 +139,94 @@ def _load_harness(env: dict[str, str] | None = None):
     return module
 
 
-def _function(tree: ast.AST, name: str) -> ast.FunctionDef | ast.AsyncFunctionDef:
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-            return node
-    raise AssertionError(name)
-
-
-def _call_name(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Call):
-        if isinstance(node.func, ast.Name):
-            return node.func.id
-        if isinstance(node.func, ast.Attribute):
-            return node.func.attr
-    return None
-
-
-def _get_arg(node: ast.AST, key: str) -> bool:
-    return (
-        isinstance(node, ast.Call)
-        and _call_name(node) == "get"
-        and len(node.args) == 1
-        and isinstance(node.args[0], ast.Constant)
-        and node.args[0].value == key
-    )
-
-
-def _compare_is_not_true(node: ast.AST, key: str) -> bool:
-    return (
-        isinstance(node, ast.Compare)
-        and _get_arg(node.left, key)
-        and len(node.ops) == 1
-        and isinstance(node.ops[0], ast.IsNot)
-        and len(node.comparators) == 1
-        and isinstance(node.comparators[0], ast.Constant)
-        and node.comparators[0].value is True
-    )
-
-
-def _body_fails(body: list[ast.stmt], code: int | None = None) -> bool:
-    for statement in body:
-        for node in ast.walk(statement):
-            if _call_name(node) != "fail":
-                continue
-            if code is None:
-                return True
-            assert isinstance(node, ast.Call)
-            for keyword in node.keywords:
-                if (
-                    keyword.arg == "code"
-                    and isinstance(keyword.value, ast.Constant)
-                    and keyword.value.value == code
-                ):
-                    return True
-    return False
-
-
-def test_silent_brief_floor_blocks_a_short_list():
-    """AC-ver-4. A silent 2000-word brief keeps a floor of 16 distinct title-author-year works.
-
-    OpenAlex is required. Consensus and Unpaywall follow the switches already set.
-    A written citation list or essay draft below that floor, while further_page is still true, exits 2.
-    """
+def test_cli_exposes_strictly_four_subcommands(monkeypatch: pytest.MonkeyPatch):
+    """Only launch, check-setup, cleanup, and scan-public remain on the CLI."""
     harness = _load_harness()
-    assert harness.FLOOR_WORDS == 2000
-    assert harness.FLOOR_COUNT == 16
-    assert "2000 words" in harness.BRIEF
-    assert "source" not in harness.BRIEF.casefold()
-    tree = ast.parse(HELPER.read_text(encoding="utf-8"))
-    distinct = _function(tree, "distinct_records")
-    skipped = False
-    for node in ast.walk(distinct):
-        if not isinstance(node, ast.If) or not isinstance(node.test, ast.BoolOp):
-            continue
-        if not isinstance(node.test.op, ast.Or):
-            continue
-        missing = {
-            value.operand.id
-            for value in node.test.values
-            if isinstance(value, ast.UnaryOp)
-            and isinstance(value.op, ast.Not)
-            and isinstance(value.operand, ast.Name)
+    called: list[str] = []
+    monkeypatch.setattr(harness, "cmd_launch", lambda: called.append("launch"))
+    monkeypatch.setattr(harness, "cmd_doctor", lambda: called.append("check-setup"))
+    monkeypatch.setattr(harness, "cmd_cleanup", lambda: called.append("cleanup"))
+    monkeypatch.setattr(harness, "cmd_scan", lambda paths: called.append(f"scan:{','.join(paths)}"))
+    for command in ("launch", "check-setup", "cleanup"):
+        harness.main([command])
+    harness.main(["scan-public", "README.md"])
+    assert called == ["launch", "check-setup", "cleanup", "scan:README.md"]
+    for removed in ("drive-research-gather", "conversations"):
+        with pytest.raises(SystemExit) as excinfo:
+            harness.main([removed])
+        assert excinfo.value.code == 2
+
+
+def test_secret_forwarding_and_redaction(monkeypatch: pytest.MonkeyPatch):
+    """Catalog/provider env vars are forwarded safely and values are redacted from output."""
+    harness = _load_harness()
+    for name in (
+        "ESSAY_WRITER_CONSENSUS",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL",
+        "CONSENSUS_API_KEY",
+        "OPENALEX_API_KEY",
+        "GEMINI_API_KEY",
+        "OPENROUTER_API_KEY",
+    ):
+        assert name in harness.FORWARDED
+    monkeypatch.setenv("CONSENSUS_API_KEY", "test-secret-value-123")
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-secret-456")
+    redacted = harness.redact_obj(
+        {
+            "key": "test-secret-value-123",
+            "mail": "student@example.org",
+            "url": "https://example.com/search?api_key=oa-secret-456&q=ports",
         }
-        if missing == {"title", "author", "year"} and any(
-            isinstance(item, ast.Continue) for item in node.body
-        ):
-            skipped = True
-    assert skipped
-    drive = _function(tree, "do_drive")
-    short_uses_floor = False
-    openalex_required = False
-    consensus_follows_key = False
-    short_list_exits_2 = False
-    for node in ast.walk(drive):
-        if (
-            isinstance(node, ast.Assign)
-            and len(node.targets) == 1
-            and isinstance(node.targets[0], ast.Name)
-        ):
-            if node.targets[0].id == "short" and isinstance(node.value, ast.BoolOp):
-                dumped = ast.dump(node.value)
-                short_uses_floor = (
-                    "FLOOR_COUNT" in dumped and "further_page" in dumped and "works" in dumped
-                )
-        if isinstance(node, ast.If) and _compare_is_not_true(node.test, "openalex_called"):
-            openalex_required = _body_fails(node.body)
-        if (
-            isinstance(node, ast.If)
-            and isinstance(node.test, ast.BoolOp)
-            and isinstance(node.test.op, ast.And)
-        ):
-            dumped = ast.dump(node.test)
-            if (
-                "consensus_key" in dumped
-                and "consensus_called" in dumped
-                and "consensus_refused" in dumped
-            ):
-                consensus_follows_key = _body_fails(node.body)
-            names: set[str] = set()
-            for value in node.test.values:
-                if isinstance(value, ast.Name):
-                    names.add(value.id)
-                elif isinstance(value, ast.BoolOp):
-                    names.update(item.id for item in value.values if isinstance(item, ast.Name))
-            if names == {"short", "wrote_list", "wrote_draft"}:
-                short_list_exits_2 = _body_fails(node.body, code=2)
-    assert short_uses_floor
-    assert openalex_required
-    assert consensus_follows_key
-    assert short_list_exits_2
-    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    assert "OpenAlex is called." in skill
-    assert "Consensus is called when a key is already in the environment" in skill
-    assert "`ESSAY_WRITER_CONSENSUS` is not `0`" in skill
-    assert "Unpaywall runs only when an email is already in the environment." in skill
-    assert "ESSAY_WRITER_CONSENSUS" in harness.FORWARDED
-    assert "ESSAY_WRITER_UNPAYWALL_EMAIL" in harness.FORWARDED
-    assert "CONSENSUS_API_KEY" in harness.FORWARDED
-    assert "OPENALEX_API_KEY" in harness.FORWARDED
+    )
+    assert "test-secret-value-123" not in json.dumps(redacted)
+    assert "oa-secret-456" not in json.dumps(redacted)
+    assert "student@example.org" not in json.dumps(redacted)
+    assert redacted["key"] == "[redacted]"
+    assert redacted["mail"] == "[redacted]"
+    assert "api_key=[redacted]" in redacted["url"]
+
+
+def test_tool_payload_reads_sdk2_structured_content_and_json_fallback():
+    """tool_payload handles MCP SDK 2.x structured_content, camelCase, errors, and JSON text blocks."""
+    harness = _load_harness()
+    sdk2 = SimpleNamespace(
+        is_error=False,
+        structured_content={"ok": True, "data": {"health": {"alive": True}}},
+        content=[],
+    )
+    assert harness.tool_payload(sdk2) == {"ok": True, "data": {"health": {"alive": True}}}
+
+    camel = SimpleNamespace(
+        isError=False,
+        structuredContent={"ok": True, "data": {"setup": {"stored": True}}},
+        content=[],
+    )
+    assert harness.tool_payload(camel) == {"ok": True, "data": {"setup": {"stored": True}}}
+
+    dual_text = SimpleNamespace(
+        is_error=False,
+        structured_content=None,
+        content=[
+            SimpleNamespace(text="Essay Writer is healthy and ready to use."),
+            SimpleNamespace(text='{"ok": true, "tool": "essay_system", "action": "health"}'),
+        ],
+    )
+    assert harness.tool_payload(dual_text) == {
+        "ok": True,
+        "tool": "essay_system",
+        "action": "health",
+    }
+
+    for err in (
+        SimpleNamespace(is_error=True, content=[SimpleNamespace(text="boom")]),
+        SimpleNamespace(isError=True, content=[SimpleNamespace(text="boom")]),
+    ):
+        with pytest.raises(SystemExit):
+            harness.tool_payload(err)
 
 
 def test_cleanup_leaves_the_named_evidence():
-    """AC-ver-5. The skill names launch, doctor, drive-research-gather, and cleanup.
+    """AC-ver-5. The skill names launch, check-setup, scan-public, and cleanup.
 
     Cleanup removes the run folder and leaves the evidence files in place.
     """
@@ -285,8 +234,8 @@ def test_cleanup_leaves_the_named_evidence():
     for command in (
         "scripts/verify-essay-writer launch",
         "scripts/verify-essay-writer check-setup",
-        "scripts/verify-essay-writer drive-research-gather",
         "scripts/verify-essay-writer cleanup",
+        "scripts/verify-essay-writer scan-public",
     ):
         assert command in skill
     assert "does not delete `/tmp/essay-verify-evidence/`." in skill
@@ -303,7 +252,7 @@ def test_cleanup_leaves_the_named_evidence():
         (run / ".essay-verify-created").write_text(token + "\n", encoding="utf-8")
         (run / "student" / "marker.txt").write_text("run", encoding="utf-8")
         (evidence / "keep.txt").write_text("keep", encoding="utf-8")
-        for name in ("launch.json", "doctor.json", "research-gather.json"):
+        for name in ("launch.json", "doctor.json"):
             (evidence / name).write_text("{}\n", encoding="utf-8")
         (evidence / "run-state.json").write_text(
             json.dumps(
@@ -329,7 +278,7 @@ def test_cleanup_leaves_the_named_evidence():
         harness.cmd_cleanup()
         assert not run.exists()
         assert (evidence / "keep.txt").read_text(encoding="utf-8") == "keep"
-        for name in ("launch.json", "doctor.json", "research-gather.json"):
+        for name in ("launch.json", "doctor.json"):
             assert (evidence / name).is_file()
         note = (evidence / "cleanup.txt").read_text(encoding="utf-8")
         assert "Evidence files still present:" in note
@@ -383,7 +332,7 @@ def _outside(tmp_path: Path) -> dict[str, str]:
 
 def _proof(evidence: Path, run: Path, token: str, pid: int | None = None) -> None:
     evidence.mkdir(parents=True, exist_ok=True)
-    for name in ("launch.json", "doctor.json", "research-gather.json", "keep.txt"):
+    for name in ("launch.json", "doctor.json", "keep.txt"):
         (evidence / name).write_text("keep\n", encoding="utf-8")
     body: dict[str, object] = {
         "student_root": str(run / "student"),
@@ -712,8 +661,8 @@ def test_deps_install_uses_the_hashed_runtime_file():
     assert "DEPS.exists() or True" not in helper
 
 
-def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
-    """A mounted essay_search is not enough. Alive and the other three tools are required."""
+def test_doctor_requires_alive_and_the_seven_tools(tmp_path: Path, monkeypatch):
+    """Alive, all 7 live writer tools, and absence of essay_review are required."""
     student = tmp_path / "student"
     (student / "Essay-writer").mkdir(parents=True)
     evidence = tmp_path / "evidence"
@@ -735,11 +684,15 @@ def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
             "alive": True,
             "version": harness.package_version(),
             "app_path": str(harness.STUDENT),
-            "has_dig": True,
-            "has_health": True,
-            "has_research_full": True,
-            "has_render_word": True,
-            "door_count": 4,
+            "has_project": True,
+            "has_intake": True,
+            "has_research": True,
+            "has_draft": True,
+            "has_compile": True,
+            "has_system": True,
+            "has_camp_cite": True,
+            "has_reviewer": False,
+            "door_count": 7,
             "consensus_enabled": False,
             "openalex_key_present": False,
             "unpaywall_email_present": False,
@@ -754,11 +707,14 @@ def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
 
         return run
 
-    monkeypatch.setattr(harness.asyncio, "run", answer(report(has_render_word=False)))
+    monkeypatch.setattr(harness.asyncio, "run", answer(report(has_camp_cite=False)))
     with pytest.raises(SystemExit):
         harness.cmd_doctor()
     assert not (evidence / "doctor.json").exists()
-    monkeypatch.setattr(harness.asyncio, "run", answer(report(alive=False, has_render_word=True)))
+    monkeypatch.setattr(harness.asyncio, "run", answer(report(has_reviewer=True)))
+    with pytest.raises(SystemExit):
+        harness.cmd_doctor()
+    monkeypatch.setattr(harness.asyncio, "run", answer(report(alive=False)))
     with pytest.raises(SystemExit):
         harness.cmd_doctor()
     monkeypatch.setattr(harness.asyncio, "run", answer(report()))
@@ -766,87 +722,22 @@ def test_doctor_requires_alive_and_the_four_doors(tmp_path: Path, monkeypatch):
     assert (evidence / "doctor.json").is_file()
 
 
-def test_saved_sources_keep_the_product_id(tmp_path: Path):
-    """A minted DOI id stays, and a stored id is not replaced by a later DOI or by src-n."""
-    student = tmp_path / "student"
-    uploads = student / "uploads"
-    uploads.mkdir(parents=True)
-    (uploads / "one.txt").write_text("ports move coastal trade\n", encoding="utf-8")
-    (uploads / "two.txt").write_text("ports stay in coastal trade\n", encoding="utf-8")
-    previous = os.environ.get("ESSAY_WRITER_ROOT")
-    os.environ["ESSAY_WRITER_ROOT"] = str(student)
-    try:
-        from essay_writer.workspace.paths import work_dir
-
-        root = work_dir("MOD1004AA-1")
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "sources.json").write_text(
-            json.dumps(
-                {"entries": [{"locator": "uploads/two.txt", "source_id": "doi:10.1000/kept"}]}
-            ),
-            encoding="utf-8",
-        )
-    finally:
-        if previous is None:
-            os.environ.pop("ESSAY_WRITER_ROOT", None)
-        else:
-            os.environ["ESSAY_WRITER_ROOT"] = previous
-    harness = _load_harness(
-        {
-            "ESSAY_WRITER_ROOT": str(student),
-            "ESSAY_WRITER_EVIDENCE": str(tmp_path / "evidence"),
-            "ESSAY_WRITER_VERIFY_KB1": str(tmp_path / "KB1"),
-            "ESSAY_WRITER_VERIFY_DEPS": str(tmp_path / "deps"),
-            "ESSAY_WRITER_VERIFY_RUN": str(tmp_path / "essay-verify-run"),
-        }
-    )
-    fresh = harness.saved_sources(
-        {
-            "abstract_files": [
-                {
-                    "locator": "uploads/one.txt",
-                    "author": "Ada Lane",
-                    "year": "2020",
-                    "title": "Ports and trade",
-                    "doi": "10.1000/one",
-                }
-            ]
-        },
-        "MOD1004AA-1",
-    )
-    kept = harness.saved_sources(
-        {
-            "pdf_files": [
-                {
-                    "locator": "uploads/two.txt",
-                    "author": "Bea Quay",
-                    "year": "2021",
-                    "title": "A later title",
-                    "doi": "10.9999/other",
-                }
-            ]
-        },
-        "MOD1004AA-1",
-    )
-    assert fresh[0]["id"] == "doi:10.1000/one"
-    assert kept[0]["id"] == "doi:10.1000/kept"
-    tied = harness.tied_sources(fresh + kept)
-    assert [item["id"] for item in tied] == ["doi:10.1000/one", "doi:10.1000/kept"]
-
-
 def test_skill_docs_match_the_script():
-    """The skill names the same doors, install, and evidence path as the script."""
+    """The skill names the same 7 live writer tools, install, and evidence path as the script."""
     text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    for door in ("essay_search", "essay_health", "essay_research_full", "essay_draft_render_word"):
-        assert door in text
+    for tool in WRITER_TOOL_NAMES:
+        assert tool in text, tool
+    assert "essay_review" in text
     assert "/tmp/essay-verify-evidence" in text
     assert "requirements-runtime.txt" in text
     assert "--require-hashes" in text
     assert "--run-dir" in text
     for path in SKILL.rglob("*.md"):
         body = path.read_text(encoding="utf-8")
-        assert "/opt/cursor/artifacts" not in body
-        assert essay_writer.__version__ not in body
+        assert "/opt/cursor/artifacts" not in body, path
+        assert essay_writer.__version__ not in body, path
+        assert "drive-research-gather" not in body, path
+        assert "verify-essay-writer conversations" not in body, path
     helper = HELPER.read_text(encoding="utf-8")
     assert "mcp==" not in helper
     assert "/proc" not in helper
@@ -860,57 +751,48 @@ def test_skill_docs_match_the_script():
         "unassigned",
         "dig-card.json",
         '"sequences"',
-    ):
-        assert stale not in helper, stale
-    for current in (
         "essay_search",
         "essay_health",
         "essay_research_full",
         "essay_draft_render_word",
         "essay_version_new",
-        '"step"',
-        "previewFingerprint",
-        '"loose"',
-        '"versions"',
-        "search-results.json",
-        '"sequence_id"',
+        "essay_setup",
+        "drive-research-gather",
+        "cmd_conversations",
+        "do_drive",
     ):
+        assert stale not in helper, stale
+    for current in (*WRITER_TOOL_NAMES, "structured_content", "list_tools"):
         assert current in helper, current
     harness = _load_harness()
-    assert [door for door, _flag in harness.DOOR_FLAGS] == [
-        "essay_search",
-        "essay_health",
-        "essay_research_full",
-        "essay_draft_render_word",
-    ]
+    assert [door for door, _flag in harness.DOOR_FLAGS] == list(WRITER_TOOL_NAMES)
 
     readme = (SKILL / "features" / "README.md").read_text(encoding="utf-8")
     assert "The Build shell mounts" in readme
     assert "Cursor" not in readme
-    for needle in (
-        "essay_search",
-        "step",
-        "previewFingerprint",
-        "loose/",
-        "search-results.json",
-    ):
+    for needle in (*WRITER_TOOL_NAMES, "essay_review", "loose/", "sequence.db"):
         assert needle in readme, needle
-    for stale in ("essay.dig", "confirmPhase", "cardDigest", "unassigned", "dig-card.json"):
+    for stale in (
+        "essay.dig",
+        "confirmPhase",
+        "cardDigest",
+        "unassigned",
+        "dig-card.json",
+        "essay_search",
+        "essay_research_full",
+        "essay_version_new",
+        "drive-research-gather",
+    ):
         assert stale not in readme, stale
 
     gather = (SKILL / "features" / "research-gather.md").read_text(encoding="utf-8")
-    for needle in (
-        "essay_version_new",
-        "essay_search",
-        "step",
-        "previewFingerprint",
-        "loose/",
-        "versions/",
-        "search-results.json",
-        "sequence_id",
-    ):
+    for needle in ("essay_intake", "essay_project", "essay_research", "loose/", "sequence.db"):
         assert needle in gather, needle
     for stale in (
+        "essay_version_new",
+        "essay_search",
+        "essay_research_full",
+        "drive-research-gather",
         "essay.dig",
         "essay.sequence.new",
         "confirmPhase",
@@ -922,13 +804,7 @@ def test_skill_docs_match_the_script():
         assert stale not in gather, stale
 
     first_word = (SKILL / "features" / "first-draft-word.md").read_text(encoding="utf-8")
-    for needle in (
-        "essay_draft",
-        "essay_review",
-        "essay_compile",
-        "sequence.db",
-        "versions/",
-    ):
+    for needle in ("essay_draft", "essay_review", "essay_compile", "sequence.db", "versions/"):
         assert needle in first_word, needle
     for stale in (
         "essay.dig",
@@ -936,6 +812,7 @@ def test_skill_docs_match_the_script():
         "essay.pack.render_word",
         "confirmPhase",
         "/sequences/",
+        "drive-research-gather",
     ):
         assert stale not in first_word, stale
 
@@ -949,13 +826,13 @@ def test_skill_docs_match_the_script():
         "student-approval-required",
     ):
         assert needle in stage10, needle
-    for stale in ("cardDigest", "/sequences/", "--stage-launch"):
+    for stale in ("cardDigest", "/sequences/", "--stage-launch", "drive-research-gather"):
         assert stale not in stage10, stale
     assert "grok" not in stage10.casefold()
 
 
-def test_ci_compiles_the_verify_script():
-    """The extensionless helper is compiled, and the gates lint that path."""
+def test_ci_compiles_the_verify_script(monkeypatch: pytest.MonkeyPatch):
+    """The extensionless helper compiles, and run_gates compiles and lints that exact path."""
     script = ".cursor/skills/verify-essay-writer/scripts/verify-essay-writer"
     completed = subprocess.run(
         [sys.executable, "-m", "py_compile", str(HELPER)],
@@ -965,8 +842,80 @@ def test_ci_compiles_the_verify_script():
         text=True,
     )
     assert completed.returncode == 0, completed.stderr
+
+    spec = importlib.util.spec_from_file_location(
+        "run_gates_under_test", REPO / "tools" / "run_gates.py"
+    )
+    assert spec is not None and spec.loader is not None
+    run_gates = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(run_gates)
+    assert run_gates.VERIFY_SCRIPT == script
+
+    recorded: list[list[str]] = []
+
+    def fake_command(args: list[str], **_kwargs: object) -> tuple[int, str]:
+        recorded.append(list(args))
+        return 0, ""
+
+    monkeypatch.setattr(run_gates, "command", fake_command)
+    assert run_gates._run_step("ruff", REPO) == (0, "")
+    assert run_gates._run_step("format", REPO) == (0, "")
+    assert any(cmd[1:3] == ["-m", "py_compile"] and script in cmd for cmd in recorded)
+    assert any(cmd[1:4] == ["-m", "ruff", "check"] and script in cmd for cmd in recorded)
+    assert any(
+        cmd[1:5] == ["-m", "ruff", "format", "--check"] and script in cmd for cmd in recorded
+    )
+
     ci = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    gates = (REPO / "tools" / "run_gates.py").read_text(encoding="utf-8")
     assert f"py_compile {script}" in ci
-    assert script in gates
-    assert "py_compile" in gates
+
+
+def test_live_launch_doctor_cleanup_roundtrip(tmp_path: Path):
+    """launch -> check-setup -> cleanup passes end-to-end against the live stdio MCP server."""
+    evidence = tmp_path / "evidence"
+    run = Path("/tmp") / f"essay-verify-pytest-{os.getpid()}"
+    if run.exists():
+        shutil.rmtree(run)
+    env = dict(os.environ)
+    for var in (
+        "PYTHONPATH",
+        "CONSENSUS_API_KEY",
+        "OPENALEX_API_KEY",
+        "XAI_API_KEY",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL",
+    ):
+        env.pop(var, None)
+    env.update(
+        {
+            "ESSAY_WRITER_EVIDENCE": str(evidence),
+            "ESSAY_WRITER_VERIFY_RUN": str(run),
+            "ESSAY_WRITER_ROOT": str(run / "student"),
+            "ESSAY_WRITER_VERIFY_KB1": str(run / "KB1"),
+            "ESSAY_WRITER_VERIFY_DEPS": str(run / "deps"),
+        }
+    )
+    try:
+        for command in ("launch", "check-setup", "cleanup"):
+            result = subprocess.run(
+                [sys.executable, str(HELPER), command],
+                cwd=REPO,
+                env=env,
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            assert result.returncode == 0, (command, result.stdout, result.stderr)
+        assert not run.exists()
+        launch = json.loads((evidence / "launch.json").read_text(encoding="utf-8"))
+        doctor = json.loads((evidence / "doctor.json").read_text(encoding="utf-8"))
+        assert launch["alive"] is True
+        assert launch["setup_stored"] is True
+        assert set(WRITER_TOOL_NAMES).issubset(set(launch["doors"]))
+        assert "essay_review" not in launch["doors"]
+        assert doctor["alive"] is True
+        assert doctor["door_count"] == len(WRITER_TOOL_NAMES)
+        assert doctor["has_reviewer"] is False
+    finally:
+        if run.exists():
+            shutil.rmtree(run)

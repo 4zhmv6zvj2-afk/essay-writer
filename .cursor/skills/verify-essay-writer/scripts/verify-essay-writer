@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Drive Essay Writer the way a student does, then keep the proof.
+"""Drive Essay Writer launch, setup health, cleanup, and public-wording scans.
 
-Each command starts the stdio server from this checkout, talks to the writer
-doors, and stops that process. Evidence is written outside the student folder.
+Each MCP command starts the stdio server from this checkout, talks to the live
+writer tools, and stops that process. Evidence is written outside the student
+folder.
 """
 
 from __future__ import annotations
@@ -43,16 +44,14 @@ STATE_NAME = "run-state.json"
 MARKER_NAME = ".essay-verify-created"
 EXPLICIT_RUN_DIR: Path | None = None
 DOOR_FLAGS = (
-    ("essay_search", "has_dig"),
-    ("essay_health", "has_health"),
-    ("essay_research_full", "has_research_full"),
-    ("essay_draft_render_word", "has_render_word"),
+    ("essay_project", "has_project"),
+    ("essay_intake", "has_intake"),
+    ("essay_research", "has_research"),
+    ("essay_draft", "has_draft"),
+    ("essay_compile", "has_compile"),
+    ("essay_system", "has_system"),
+    ("camp_cite", "has_camp_cite"),
 )
-MODULE = "MOD1004AA"
-QUESTION = "How do ports shape coastal trade?"
-BRIEF = f"Question: {QUESTION}\nThe assignment is 2000 words.\n"
-FLOOR_WORDS = 2000
-FLOOR_COUNT = 16
 SECRET_NAMES = (
     "CONSENSUS_API_KEY",
     "ESSAY_WRITER_UNPAYWALL_EMAIL",
@@ -233,27 +232,18 @@ def doctor_gaps(report: dict[str, Any]) -> list[str]:
     for door, flag in DOOR_FLAGS:
         if report.get(flag) is not True:
             gaps.append(door)
+    if report.get("has_reviewer") is True:
+        gaps.append("unexpected essay_review")
     return gaps
 
 
-def product_source_id(row: dict[str, Any], essay_id: str) -> str:
-    """The id already stored for this file, else a safe supplied id, else the minted id."""
-    src = str(SRC)
-    if src not in sys.path:
-        sys.path.insert(0, src)
-    if essay_id:
-        os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.research.saved_sources import saved_source_id
-    from essay_writer.research.sources import stable_source_id, valid_source_id
-
-    locator = row.get("locator") if isinstance(row.get("locator"), str) else ""
-    stored = saved_source_id(essay_id, locator) if essay_id and locator else ""
-    if stored:
-        return stored
-    supplied = valid_source_id(row.get("id")) or valid_source_id(row.get("source_id"))
-    if supplied:
-        return supplied
-    return stable_source_id(row)
+def _unwrap_data(payload: dict[str, Any], key: str) -> dict[str, Any]:
+    data = payload.get("data")
+    if isinstance(data, dict):
+        inner = data.get(key)
+        if isinstance(inner, dict):
+            return inner
+    return payload
 
 
 def _ps(args: list[str]) -> str:
@@ -362,24 +352,33 @@ def server_env() -> dict[str, str]:
 
 
 def tool_payload(result: Any) -> dict[str, Any]:
-    if getattr(result, "isError", False):
+    if getattr(result, "is_error", False) or getattr(result, "isError", False):
         chunks: list[str] = []
         for block in getattr(result, "content", None) or []:
             text = getattr(block, "text", None)
             if isinstance(text, str):
                 chunks.append(text)
         fail("A door returned an error. " + redact(" ".join(chunks)[:500]))
-    structured = getattr(result, "structuredContent", None)
+    structured = getattr(result, "structured_content", None)
+    if not isinstance(structured, dict):
+        structured = getattr(result, "structuredContent", None)
     if isinstance(structured, dict):
         return structured
     texts: list[str] = []
     for block in getattr(result, "content", None) or []:
         text = getattr(block, "text", None)
         if isinstance(text, str) and text.strip():
-            texts.append(text)
-    raw = "\n".join(texts).strip()
-    if not raw:
+            texts.append(text.strip())
+    if not texts:
         fail("A door returned no text.")
+    for candidate in reversed(texts):
+        try:
+            parsed = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            return parsed
+    raw = "\n".join(texts)
     try:
         parsed = json.loads(raw)
     except json.JSONDecodeError:
@@ -401,7 +400,15 @@ async def call(
 ) -> dict[str, Any]:
     body = await raw_call(session, name, arguments, timeout)
     if body.get("ok") is False:
-        reason = body.get("reason") or body.get("next") or body.get("code") or "refused"
+        reason = (
+            body.get("summary")
+            or body.get("reason")
+            or body.get("next_step")
+            or body.get("next")
+            or body.get("error_code")
+            or body.get("code")
+            or "refused"
+        )
         fail(f"{name} refused. {redact(str(reason)[:400])}")
     return body
 
@@ -437,10 +444,13 @@ def confirm_pair(
     name: str,
     draft_args: dict[str, Any],
     timeout: float,
+    *,
+    unwrap_key: str | None = None,
 ) -> Any:
     async def run() -> dict[str, Any]:
         draft = await call(session, name, {**draft_args, "step": "preview"}, timeout)
-        digest = draft.get("previewFingerprint")
+        draft_inner = _unwrap_data(draft, unwrap_key) if unwrap_key else draft
+        digest = draft_inner.get("previewFingerprint")
         confirm_args = dict(draft_args)
         confirm_args["step"] = "save"
         if isinstance(digest, str) and digest:
@@ -471,18 +481,26 @@ async def do_launch(session: Any) -> dict[str, Any]:
     STUDENT.mkdir(parents=True, exist_ok=True)
     KB1.mkdir(parents=True, exist_ok=True)
     draft_args = {
+        "action": "setup",
         "app_path": str(STUDENT),
         "kb1_path": str(KB1),
         "acknowledge_skipped_searches": True,
     }
-    saved = await confirm_pair(session, "essay_setup", draft_args, 60)
-    confirm = saved["confirm"]
+    saved = await confirm_pair(session, "essay_system", draft_args, 60, unwrap_key="setup")
+    confirm = _unwrap_data(saved["confirm"], "setup")
     if confirm.get("stored") is not True and confirm.get("wrote") is not True:
-        fail("essay_setup did not create the student folders.")
+        fail("essay_system setup did not create the student folders.")
     for name in ("Essay-writer", "uploads", "loose"):
         if not (STUDENT / name).is_dir():
-            fail(f"essay_setup did not create {name}.")
-    health = await call(session, "essay_health", {}, 60)
+            fail(f"essay_system setup did not create {name}.")
+    health_reply = await call(session, "essay_system", {"action": "health"}, 60)
+    health = _unwrap_data(health_reply, "health")
+    listed = await session.list_tools()
+    tools = [
+        tool.name
+        for tool in getattr(listed, "tools", None) or []
+        if isinstance(getattr(tool, "name", None), str)
+    ]
     return {
         "student_root": str(STUDENT),
         "kb1": str(KB1),
@@ -490,7 +508,7 @@ async def do_launch(session: Any) -> dict[str, Any]:
         "version": health.get("version"),
         "alive": health.get("alive"),
         "app_path": health.get("app_path"),
-        "doors": [door.get("tool") for door in health.get("doors") or [] if isinstance(door, dict)],
+        "doors": tools,
         "setup_stored": True,
     }
 
@@ -504,7 +522,7 @@ def cmd_launch() -> None:
     if body.get("version") != expected:
         fail(f"Launch health version is {body.get('version')}. Expected {expected}.")
     if body.get("app_path") != str(STUDENT):
-        fail("essay_health is not using the empty student folder.")
+        fail("essay_system health is not using the empty student folder.")
     write_json("launch.json", body)
     save_state(
         {
@@ -534,31 +552,33 @@ def apply_saved_paths() -> None:
 
 
 async def do_doctor(session: Any) -> dict[str, Any]:
-    health = await call(session, "essay_health", {}, 60)
-    doors = [
-        door.get("tool")
-        for door in health.get("doors") or []
-        if isinstance(door, dict) and isinstance(door.get("tool"), str)
+    health_reply = await call(session, "essay_system", {"action": "health"}, 60)
+    health = _unwrap_data(health_reply, "health")
+    listed = await session.list_tools()
+    tools = [
+        tool.name
+        for tool in getattr(listed, "tools", None) or []
+        if isinstance(getattr(tool, "name", None), str)
     ]
     consensus = health.get("consensus") if isinstance(health.get("consensus"), dict) else {}
     openalex = health.get("openalex") if isinstance(health.get("openalex"), dict) else {}
     unpaywall = health.get("unpaywall") if isinstance(health.get("unpaywall"), dict) else {}
-    report = {
+    report: dict[str, Any] = {
         "ok": health.get("ok"),
         "alive": health.get("alive"),
         "version": health.get("version"),
         "app_path": health.get("app_path"),
         "python_ok": health.get("python_ok"),
-        "door_count": len(doors),
-        "has_dig": "essay_search" in doors,
-        "has_health": "essay_health" in doors,
-        "has_research_full": "essay_research_full" in doors,
-        "has_render_word": "essay_draft_render_word" in doors,
+        "door_count": len(tools),
+        "doors": tools,
+        "has_reviewer": "essay_review" in tools,
         "consensus_enabled": consensus.get("enabled"),
         "consensus_key_present": consensus.get("key_present"),
         "openalex_key_present": openalex.get("key_present"),
         "unpaywall_email_present": unpaywall.get("email_present"),
     }
+    for door, flag in DOOR_FLAGS:
+        report[flag] = door in tools
     return report
 
 
@@ -568,7 +588,7 @@ def cmd_doctor() -> None:
         fail("The student folder has no Essay-writer directory. Run launch first.")
     report = asyncio.run(with_server(do_doctor))
     if report.get("ok") is not True:
-        fail("essay_health is not ok.")
+        fail("essay_system health is not ok.")
     gaps = doctor_gaps(report)
     if gaps:
         fail("Doctor is missing " + ", ".join(gaps) + ".")
@@ -584,313 +604,6 @@ def cmd_doctor() -> None:
         f"consensus {report['consensus_enabled']}, "
         f"openalex key {report['openalex_key_present']}, "
         f"unpaywall email {report['unpaywall_email_present']}."
-    )
-
-
-def distinct_records(card: dict[str, Any]) -> list[dict[str, str]]:
-    sys.path.insert(0, str(SRC))
-    os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.research.min_sources import distinct_works, title_text, year_text
-    from essay_writer.research.sources import author_text
-
-    rows: list[dict[str, Any]] = []
-    for catalog in ("openalex", "consensus"):
-        block = card.get(catalog)
-        hits = block.get("hits") if isinstance(block, dict) else None
-        if isinstance(hits, list):
-            rows.extend(item for item in hits if isinstance(item, dict))
-    kept: list[dict[str, str]] = []
-    for item in distinct_works(rows):
-        title = title_text(item)
-        author = author_text(item)
-        year = year_text(item)
-        if not title or not author or not year:
-            continue
-        row = {"title": title, "author": author, "year": year}
-        doi = item.get("doi")
-        if isinstance(doi, str) and doi.strip():
-            row["doi"] = doi.strip()
-        kept.append(row)
-    return kept
-
-
-def gather_view(card: dict[str, Any]) -> dict[str, Any]:
-    gather = card.get("gather") if isinstance(card.get("gather"), dict) else {}
-    openalex = card.get("openalex") if isinstance(card.get("openalex"), dict) else {}
-    consensus = card.get("consensus") if isinstance(card.get("consensus"), dict) else {}
-    unpaywall = card.get("unpaywall") if isinstance(card.get("unpaywall"), list) else []
-    called = any(isinstance(row, dict) and row.get("called") is True for row in unpaywall)
-    return {
-        "floor": gather.get("floor"),
-        "floor_from": gather.get("floor_from"),
-        "words": gather.get("words"),
-        "count": gather.get("count"),
-        "met": gather.get("met"),
-        "blocked": gather.get("blocked"),
-        "further_page": gather.get("further_page"),
-        "exhausted": gather.get("exhausted"),
-        "empty": gather.get("empty"),
-        "unfinished": gather.get("unfinished"),
-        "kind": gather.get("kind"),
-        "note": gather.get("note"),
-        "openalex_called": openalex.get("called"),
-        "consensus_called": consensus.get("called"),
-        "consensus_enabled": consensus.get("enabled"),
-        "consensus_refused": bool(consensus.get("refused")),
-        "unpaywall_called": called,
-    }
-
-
-def tied_sources(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Keep gathered files that use a word from the assignment question."""
-    sys.path.insert(0, str(SRC))
-    os.environ["ESSAY_WRITER_ROOT"] = str(STUDENT)
-    from essay_writer.brief.assignment_gate import ask_word_in_text
-
-    kept: list[dict[str, Any]] = []
-    for source in sources:
-        locator = source.get("locator")
-        if not isinstance(locator, str):
-            continue
-        path = STUDENT / locator
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        if ask_word_in_text(text, QUESTION):
-            kept.append(source)
-    return kept
-
-
-def saved_sources(confirm: dict[str, Any], essay_id: str = "") -> list[dict[str, Any]]:
-    sources: list[dict[str, Any]] = []
-    for key in ("abstract_files", "pdf_files"):
-        rows = confirm.get(key)
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            locator = row.get("locator")
-            if not isinstance(locator, str) or not locator.strip():
-                continue
-            source: dict[str, Any] = {
-                "origin": "upload",
-                "locator": locator.strip(),
-            }
-            for field in ("author", "year", "title", "doi", "id", "source_id"):
-                value = row.get(field)
-                if isinstance(value, str) and value.strip():
-                    source[field] = value.strip()
-            ident = product_source_id(source, essay_id)
-            if ident:
-                source["id"] = ident
-            source.pop("source_id", None)
-            sources.append(source)
-    return sources
-
-
-def citation_on_disk(sequence_id: str) -> dict[str, Any]:
-    path = (
-        STUDENT / "Essay-writer" / MODULE / "versions" / sequence_id.split("-")[-1] / "sources.json"
-    )
-    if not path.is_file():
-        return {"written": False, "entries": 0, "path": str(path)}
-    data = json.loads(path.read_text(encoding="utf-8"))
-    entries = data.get("entries") if isinstance(data, dict) else None
-    count = len(entries) if isinstance(entries, list) else 0
-    return {
-        "written": bool(isinstance(data, dict) and data.get("written") is True),
-        "entries": count,
-        "path": str(path),
-    }
-
-
-def draft_docx(sequence_id: str) -> list[str]:
-    """Essay drafts only. The gather's download list is not an essay draft."""
-    number = sequence_id.split("-")[-1]
-    folder = STUDENT / "Essay-writer" / MODULE / "versions" / number
-    if not folder.is_dir():
-        return []
-    names = {f"{sequence_id}.docx", f"{MODULE}-final.docx"}
-    return [str(path.relative_to(STUDENT)) for path in folder.rglob("*.docx") if path.name in names]
-
-
-async def do_drive(session: Any) -> dict[str, Any]:
-    brief_dir = STUDENT / "loose"
-    if not brief_dir.is_dir():
-        fail("loose/ is missing. Run launch first.")
-    brief_path = brief_dir / "brief.md"
-    brief_path.write_text(BRIEF, encoding="utf-8")
-    intake = await confirm_pair(
-        session,
-        "essay_intake",
-        {"name": "brief.md", "module": MODULE},
-        60,
-    )
-    if not str(intake["confirm"].get("path", "")).endswith("brief.md"):
-        fail("essay_intake did not file the brief.")
-    opened = await confirm_pair(session, "essay_version_new", {"module": MODULE}, 60)
-    sequence_id = opened["confirm"].get("version_id") or opened["confirm"].get("essay_id")
-    if not isinstance(sequence_id, str) or not sequence_id.startswith(MODULE + "-"):
-        fail("essay_version_new did not open a sequence.")
-    draft = await call(
-        session,
-        "essay_search",
-        {"essay_id": sequence_id, "query": QUESTION, "step": "preview"},
-        900,
-    )
-    digest = draft.get("previewFingerprint")
-    if not isinstance(digest, str) or not digest:
-        fail("essay_search preview did not return previewFingerprint.")
-    saved = await call(
-        session,
-        "essay_search",
-        {
-            "essay_id": sequence_id,
-            "query": QUESTION,
-            "step": "save",
-            "previewFingerprint": digest,
-        },
-        900,
-    )
-    number = sequence_id.split("-")[-1]
-    card_path = STUDENT / "Essay-writer" / MODULE / "versions" / number / "search-results.json"
-    if not card_path.is_file():
-        fail("Save did not write search-results.json.")
-    card = json.loads(card_path.read_text(encoding="utf-8"))
-    if not isinstance(card, dict):
-        fail("search-results.json is not an object.")
-    works = distinct_records(card)
-    view = gather_view(card)
-    sources = tied_sources(saved_sources(saved, sequence_id))
-    research: dict[str, Any] | None = None
-    if view.get("blocked") is not True and sources:
-        clarify = {
-            key: {"leave_open": True} for key in ("objective", "background", "issues", "guidance")
-        }
-        research_args = {
-            "essay_id": sequence_id,
-            "topic": QUESTION,
-            "sources": sources,
-            "clarify_context": clarify,
-        }
-        research_draft = await raw_call(
-            session,
-            "essay_research_full",
-            {**research_args, "step": "preview"},
-            900,
-        )
-        research_digest = research_draft.get("previewFingerprint")
-        if research_draft.get("ok") is False or not isinstance(research_digest, str):
-            research = {
-                "stored": False,
-                "refused": True,
-                "reason": research_draft.get("reason") or research_draft.get("code"),
-            }
-        else:
-            research_saved = await raw_call(
-                session,
-                "essay_research_full",
-                {
-                    **research_args,
-                    "step": "save",
-                    "previewFingerprint": research_digest,
-                },
-                900,
-            )
-            delivery = (
-                research_saved.get("delivery")
-                if isinstance(research_saved.get("delivery"), dict)
-                else {}
-            )
-            listed = (
-                delivery.get("citation_list")
-                if isinstance(delivery.get("citation_list"), dict)
-                else {}
-            )
-            research = {
-                "stored": research_saved.get("stored"),
-                "refused": research_saved.get("ok") is False,
-                "reason": research_saved.get("reason"),
-                "blocked": delivery.get("blocked"),
-                "student_note": delivery.get("student_note"),
-                "citation_list_written": listed.get("written"),
-                "citation_list_entries": len(listed.get("entries") or [])
-                if isinstance(listed.get("entries"), list)
-                else 0,
-            }
-    citation = citation_on_disk(sequence_id)
-    drafts = draft_docx(sequence_id)
-    report = {
-        "sequence_id": sequence_id,
-        "question": QUESTION,
-        "brief_words": FLOOR_WORDS,
-        "expected_floor": FLOOR_COUNT,
-        "distinct_works": len(works),
-        "works": works,
-        "gather": view,
-        "saved_files": len(sources),
-        "research_full": research,
-        "citation_list": citation,
-        "draft_docx": drafts,
-        "dig_card": str(card_path.relative_to(STUDENT)),
-    }
-    short = len(works) < FLOOR_COUNT and view.get("further_page") is True
-    wrote_list = citation.get("written") is True
-    wrote_draft = bool(drafts)
-    wrong_floor = (
-        view.get("words") != FLOOR_WORDS
-        or view.get("floor") != FLOOR_COUNT
-        or view.get("floor_from") != "word_rate"
-    )
-    if view.get("openalex_called") is not True:
-        report["floor_check"] = "fail"
-        write_json("research-gather.json", report)
-        fail("OpenAlex was not called.")
-    consensus_key = bool(os.environ.get("CONSENSUS_API_KEY", "").strip())
-    if (
-        consensus_key
-        and view.get("consensus_called") is not True
-        and not view.get("consensus_refused")
-    ):
-        report["floor_check"] = "fail"
-        write_json("research-gather.json", report)
-        fail("A Consensus key is present and essay_search did not call Consensus.")
-    if wrong_floor:
-        report["floor_check"] = "fail"
-        write_json("research-gather.json", report)
-        fail(
-            "The silent 2000-word brief did not keep a floor of 16. "
-            f"words {view.get('words')} floor {view.get('floor')} from {view.get('floor_from')}.",
-            code=2,
-        )
-    if short and (wrote_list or wrote_draft):
-        report["floor_check"] = "fail"
-        write_json("research-gather.json", report)
-        fail(
-            "A sourced list or draft was written below the floor while more official pages were available. "
-            f"Distinct works {len(works)}. Floor {FLOOR_COUNT}.",
-            code=2,
-        )
-    report["floor_check"] = "pass"
-    write_json("research-gather.json", report)
-    return report
-
-
-def cmd_drive() -> None:
-    apply_saved_paths()
-    report = asyncio.run(with_server(do_drive))
-    gather = report["gather"]
-    say(
-        "Research gather finished. "
-        f"Distinct works {report['distinct_works']}. "
-        f"Floor {gather.get('floor')} from {gather.get('floor_from')} "
-        f"at {gather.get('words')} words. "
-        f"OpenAlex called {gather.get('openalex_called')}. "
-        f"Consensus called {gather.get('consensus_called')}. "
-        f"Unpaywall called {gather.get('unpaywall_called')}. "
-        f"Citation list written {report['citation_list'].get('written')}."
     )
 
 
@@ -916,9 +629,7 @@ def cmd_cleanup() -> None:
         "Evidence files still present:\n" + "\n".join(names) + "\n",
         encoding="utf-8",
     )
-    missing = [
-        name for name in ("launch.json", "doctor.json", "research-gather.json") if name not in names
-    ]
+    missing = [name for name in ("launch.json", "doctor.json") if name not in names]
     if missing:
         fail("Cleanup kept the folder, but expected evidence is missing: " + ", ".join(missing))
     say("Cleanup finished. Evidence remains in " + str(evidence_dir()) + ".")
@@ -991,31 +702,6 @@ def cmd_scan(paths: list[str]) -> None:
     say("Deny-list scan: NO HITS")
 
 
-def cmd_conversations() -> None:
-    """Run the synthetic golden paths. No catalog call and no package install."""
-    ensure_deps()
-    os.environ["CLOUDSDK_CONFIG"] = str(RUN_DIR / ".config" / "gcloud")
-    for var in (
-        "GOOGLE_CLOUD_PROJECT",
-        "GEMINI_API_KEY",
-        "OPENROUTER_API_KEY",
-        "ESSAY_WRITER_DECISION_MODEL",
-        "ESSAY_WRITER_DECISION_RERANK",
-        "ESSAY_WRITER_DECISION_AUDIT",
-        "ESSAY_WRITER_DECISION_PROVIDER",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-    ):
-        os.environ.pop(var, None)
-    tests = str(REPO / "tests")
-    if tests not in sys.path:
-        sys.path.insert(0, tests)
-    from conversations.drive import run_all
-
-    for line in run_all():
-        say(line)
-    say("Golden conversations finished.")
-
-
 def main(argv: list[str] | None = None) -> None:
     global EXPLICIT_RUN_DIR, RUN_DIR
     parser = argparse.ArgumentParser(description="Verify Essay Writer on the student path.")
@@ -1024,10 +710,8 @@ def main(argv: list[str] | None = None) -> None:
         choices=(
             "launch",
             "check-setup",
-            "drive-research-gather",
             "cleanup",
             "scan-public",
-            "conversations",
         ),
     )
     parser.add_argument("paths", nargs="*")
@@ -1040,12 +724,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_launch()
     elif args.command == "check-setup":
         cmd_doctor()
-    elif args.command == "drive-research-gather":
-        cmd_drive()
     elif args.command == "cleanup":
         cmd_cleanup()
-    elif args.command == "conversations":
-        cmd_conversations()
     else:
         cmd_scan(args.paths)
 
