@@ -41,6 +41,7 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import (
     build_confirmation_prompt,
+    extract_capabilities_mapping,
     stage_pending_action,
     supports_elicitation,
 )
@@ -157,26 +158,11 @@ def _scrub_capability_shape(
     return cleaned
 
 
-def _extract_capabilities_mapping(
-    client_capabilities: Mapping[str, Any] | None,
-) -> Mapping[str, Any] | None:
-    """Unwrap declared capabilities matching ``confirm_mw.supports_elicitation``."""
-    if not isinstance(client_capabilities, Mapping):
-        return None
-    meta = client_capabilities.get("_meta")
-    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
-        return meta["capabilities"]
-    nested = client_capabilities.get("capabilities")
-    if isinstance(nested, Mapping):
-        return nested
-    return client_capabilities
-
-
 def _sanitize_mcp_client_capabilities(
     client_capabilities: Mapping[str, Any] | None,
 ) -> dict[str, Any] | None:
     """Project declared MCP ClientCapabilities to a privacy-safe structural summary."""
-    caps = _extract_capabilities_mapping(client_capabilities)
+    caps = extract_capabilities_mapping(client_capabilities)
     if caps is None:
         return None
     sanitized: dict[str, Any] = {}

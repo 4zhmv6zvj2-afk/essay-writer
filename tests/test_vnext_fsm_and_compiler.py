@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from helpers import make_standard_pdf, setup_workspace
+from mcp import types
 
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -802,17 +803,21 @@ def test_dual_era_elicitation_capabilities_and_form_schema(
     assert supports_elicitation({}) is False
     assert supports_elicitation({"elicitation": None}) is False
     assert supports_elicitation({"elicitation": False}) is False
+    assert supports_elicitation({"elicitation": True}) is False
     assert supports_elicitation({"elicitation": {"form": False}}) is False
+    assert supports_elicitation({"elicitation": {"form": True}}) is False
     assert supports_elicitation({"elicitation": {"form": None, "url": {}}}) is False
     assert supports_elicitation({"elicitation": {"url": {}}}) is False
+    assert supports_elicitation({"elicitation": {"unknownMode": {}}}) is False
+    assert supports_elicitation({"_meta": {"capabilities": {"elicitation": {"form": {}}}}}) is False
 
     # 2025-11-25 top-level capabilities (shorthand and explicit form).
     assert supports_elicitation({"elicitation": {}}) is True
     assert supports_elicitation({"elicitation": {"form": {}}}) is True
     assert supports_elicitation({"elicitation": {"form": {}, "url": {}}}) is True
 
-    # 2026-07-28 per-request `_meta.capabilities` envelope.
-    caps_2026 = {"_meta": {"capabilities": {"elicitation": {"form": {}}}}}
+    # 2026-07-28 per-request `_meta[CLIENT_CAPABILITIES_META_KEY]` envelope.
+    caps_2026 = {"_meta": {types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}}}}
     assert supports_elicitation(caps_2026) is True
 
     pending = stage_pending_action(
@@ -829,7 +834,13 @@ def test_dual_era_elicitation_capabilities_and_form_schema(
     schema = req["params"]["requestedSchema"]
     assert schema["type"] == "object"
     assert schema["required"] == ["decision"]
-    assert schema["properties"]["decision"]["enum"] == ["confirm", "discard"]
+    decision_schema = schema["properties"]["decision"]
+    assert "enum" not in decision_schema
+    assert "enumNames" not in decision_schema
+    assert decision_schema["oneOf"] == [
+        {"const": "confirm", "title": "Confirm and save"},
+        {"const": "discard", "title": "Discard preview"},
+    ]
     assert schema["properties"]["note"]["type"] == "string"
     assert req["fallback"]["tx_id"] == pending.tx_id
 

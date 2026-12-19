@@ -113,6 +113,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "Manage essay projects: list, create, resume (including surviving unconfirmed previews), "
             "clone, archive, unarchive, delete, export, or import."
         ),
+        annotations=types.ToolAnnotations(
+            title="Essay Project",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
         input_schema={
             "type": "object",
             "properties": {
@@ -173,6 +180,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "Read briefs and mark schemes (including referencing style detection for "
             "Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), and APA 7th Edition), "
             "save the assignment contract, manage student voice profiles, and upload assignment files."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Essay Intake",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
         ),
         input_schema={
             "type": "object",
@@ -258,6 +272,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "Search academic catalogues, download remaining papers, check and open downloaded "
             "sources, summarise and critically review sources, save or prune verified evidence, "
             "and save/lint the non-templated claim graph."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Essay Research",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
         input_schema={
             "type": "object",
@@ -372,6 +393,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "slices, stage/commit sections with unified gates, resolve previews, acknowledge "
             "word count, run gate audits, and check citation-safe word-limit trims."
         ),
+        annotations=types.ToolAnnotations(
+            title="Essay Draft",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
         input_schema={
             "type": "object",
             "properties": {
@@ -482,6 +510,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "final Word deliverables (plus automatic Track Changes on Version 2+), or generate "
             "an on-demand read-only Word Track Changes comparison between any two saved versions."
         ),
+        annotations=types.ToolAnnotations(
+            title="Essay Compile",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
         input_schema={
             "type": "object",
             "properties": {
@@ -511,6 +546,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "Zero-terminal maintenance in plain chat: check health, run setup, check or apply "
             "updates, create/list/restore backups, pack a privacy-scrubbed support zip, and copy "
             "finished Word deliverables to Documents."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Essay System",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
         input_schema={
             "type": "object",
@@ -557,6 +599,13 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "optional .docx export), check a Word (.docx) document or text draft for "
             "citation-reference matching, ordering, and style lints, or convert citations and "
             "references between supported styles."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Camp Cite",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=True,
         ),
         input_schema={
             "type": "object",
@@ -663,6 +712,13 @@ REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         description=(
             "Isolated independent review tool. Inspect a saved draft read-only and "
             "record a cryptographically sealed review verdict."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Essay Review (Isolated Reviewer)",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
         ),
         input_schema={
             "type": "object",
