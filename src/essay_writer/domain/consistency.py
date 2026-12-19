@@ -15,6 +15,7 @@ All regexes are linear-time and ReDoS-safe.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Sequence
 from typing import Any, Final
@@ -50,15 +51,15 @@ _ACRONYM_DEF_GATE_RE: Final[re.Pattern[str]] = re.compile(
 _ACRONYM_USE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9@])([A-Z]{2,6})(?:'s|’s|s)?(?![A-Za-z0-9])"
 )
-# Pattern A: "Full Name (ACRONYM)" or "Full Name (hereafter/abbreviated as ACRONYM, ...)".
-# Disjoint character classes and bounded repetition keep matching strictly linear.
-_ACRONYM_DEF_AFTER_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z'’]{0,29}(?:[\s\-/&]+[A-Za-z0-9][A-Za-z0-9'’]{0,29}){1,11}"
-    r"\s+\(\s*(?:(?:hereafter(?:\s+referred\s+to\s+as)?|or|also(?:\s+known\s+as)?|known\s+as|abbreviated(?:\s+as)?|shortened\s+to|referred\s+to\s+as)\s+)?(?:the\s+)?['‘]?([A-Z]{2,6})['’]?s?(?:\s*[,;][^)\n]{0,80})?\s*\)"
+_ACRONYM_PAREN_AFTER_RE: Final[re.Pattern[str]] = re.compile(
+    r"\(\s*(?:(?:hereafter(?:\s+referred\s+to\s+as)?|or|also(?:\s+known\s+as)?|known\s+as|abbreviated(?:\s+as)?|shortened\s+to|referred\s+to\s+as)\s+)?(?:the\s+)?['‘\"]?([A-Z]{2,6})['’\"]?s?(?:\s*[,;][^)\n]{0,80})?\s*\)"
 )
-# Pattern B: "ACRONYM (Full Name)".
-_ACRONYM_DEF_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?\s*\(\s*(?:(?:short\s+for|standing\s+for|meaning)\s+)?([A-Za-z][A-Za-z'’]{0,29}(?:[\s\-/&]+[A-Za-z0-9][A-Za-z0-9'’]{0,29}){1,11})(?:\s*[,;][^)\n]{0,80})?\s*\)"
+_ACRONYM_EXPLICIT_PAREN_CUE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^\(\s*(?:hereafter|abbreviated|shortened\s+to|known\s+as|referred\s+to\s+as|also\s+known\s+as)\b",
+    re.IGNORECASE,
+)
+_ACRONYM_PAREN_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9@])([A-Z]{2,6})s?\s*\(\s*(?:(?:short\s+for|standing\s+for|meaning)\s+)?([^()\n]{3,140})\s*\)"
 )
 # Pattern C: "ACRONYM: Full Name" or "Full Name: ACRONYM" (verified against expansion letters).
 _ACRONYM_COLON_BEFORE_RE: Final[re.Pattern[str]] = re.compile(
@@ -99,33 +100,7 @@ _NUMBER_AFTER_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(?:\d|[£$€¥₹])
 _NUMERIC_AMOUNT_BEFORE_RE: Final[re.Pattern[str]] = re.compile(r"\d(?:[.,]\d+)?[kKmMbBtT]?\s*$")
 _YEAR_BEFORE_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|[\s(,;:])(?:1[6-9]\d{2}|20\d{2})\s+$")
 _EXPANSION_CONNECTORS: Final[frozenset[str]] = frozenset(
-    {
-        "a",
-        "an",
-        "and",
-        "as",
-        "at",
-        "by",
-        "de",
-        "del",
-        "der",
-        "des",
-        "du",
-        "for",
-        "from",
-        "in",
-        "la",
-        "le",
-        "les",
-        "of",
-        "on",
-        "or",
-        "the",
-        "to",
-        "van",
-        "von",
-        "with",
-    }
+    "a an and as at by de del der des du for from in la le les of on or the to van von with".split()
 )
 # Codes valid as currency or measurement/data units when adjacent to a numeric quantity.
 _NUMERIC_UNIT_OR_CURRENCY_CODES: Final[frozenset[str]] = frozenset(
@@ -632,87 +607,48 @@ _CURATED_HYPHEN_COMPOUNDS: Final[frozenset[tuple[str, str]]] = frozenset(
     }
 )
 
-# Ultra-common universal acronyms/abbreviations that never require first-use expansion.
 UNIVERSAL_ACRONYM_WHITELIST: Final[frozenset[str]] = frozenset(
-    {
-        "UK",
-        "US",
-        "USA",
-        "EU",
-        "UN",
-        "AI",
-        "IT",
-        "TV",
-        "CEO",
-        "PhD",
-        "PHD",
-        "BA",
-        "MA",
-        "MSc",
-        "MSC",
-        "BSc",
-        "BSC",
-        "MBA",
-        "MD",
-        "JD",
-        "PDF",
-        "URL",
-        "DOI",
-        "HTML",
-        "CSS",
-        "API",
-        "DNA",
-        "RNA",
-        "GDP",
-        "ISBN",
-        "ISSN",
-        "COVID",
-        "HIV",
-        "AIDS",
-        "AM",
-        "PM",
-        "AD",
-        "BC",
-        "BCE",
-        "CE",
-        "UTC",
-        "GMT",
-        "IQ",
-        "EQ",
-        "ID",
-        "HR",
-        "PR",
-        "R&D",
-        "Q1",
-        "Q2",
-        "Q3",
-        "Q4",
-        "FAQ",
-        "CV",
-        "AKA",
-        "VS",
-        "CPU",
-        "GPU",
-        "RAM",
-        "SSD",
-        "HDD",
-        "USB",
-        "GPS",
-        "SQL",
-        "XML",
-        "JSON",
-        "CSV",
-        "HTTP",
-        "HTTPS",
-        "VPN",
-        # Unconditional major ISO 4217 currency codes (ambiguous codes move to numeric-context set).
-        "USD",
-        "GBP",
-        "EUR",
-        "JPY",
-        "CNY",
-        "RMB",
-    }
+    "UK US USA EU UN AI IT TV CEO CFO PhD PHD BA MA MSc MSC BSc BSC MBA MD JD PDF URL DOI HTML "
+    "CSS API DNA RNA GDP ISBN ISSN COVID HIV AIDS AM PM AD BC BCE CE UTC GMT IQ EQ ID HR PR R&D "
+    "Q1 Q2 Q3 Q4 FAQ CV AKA VS CPU GPU RAM SSD HDD USB GPS SQL XML JSON CSV HTTP HTTPS VPN USD "
+    "GBP EUR JPY CNY RMB WHO NATO NASA BBC NHS UNESCO UNICEF OECD IMF WTO NGO STEM MP DC".split()
+)
+
+_PROPER_NOUN_SPAN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b[A-Z][a-z]{1,25}(?:(?:\s+(?:of|for|the|and|in|on|to|de|la))?\s+[A-Z][a-z]{1,25})+\b"
+)
+_INSTITUTIONAL_HEADS: Final[frozenset[str]] = frozenset(
+    "organization organisation center centers centre centres department party reserve control "
+    "assessment ministry bureau council commission agency institute federation foundation "
+    "association authority".split()
+)
+_COMPUTING_PROGRAM_CONTEXT: Final[frozenset[str]] = frozenset(
+    "computer computers software python java javascript typescript rust code coding script "
+    "scripts algorithm algorithms binary executable compiler compiled runtime command terminal "
+    "application linux windows macos unix database malware computing digital execute compile "
+    "debug".split()
+)
+_NON_ATTRIBUTIVE_FOLLOWERS: Final[frozenset[str]] = frozenset(
+    "a an and are as at be because been before being between but by can could did do does during "
+    "for from had has have here if in into is it its may might must nor not of often on onto or "
+    "our over shall should since so still than that the their them then there these this those "
+    "though through to under unless until us was were when where whether which while who whom "
+    "whose will with without within beyond around about against toward towards near beside "
+    "behind beneath below above along despite except outside inside throughout via per upon "
+    "would yet your also although across after among shape shapes reduce reduces improve improves "
+    "weaken weakens protect protects remain remains become becomes show shows work works help "
+    "helps make makes take takes give gives need needs use uses cause causes lead leads affect "
+    "affects depend depends vary varies differ differs create creates allow allows require "
+    "requires support supports suggest suggests indicate indicates reveal reveals explain "
+    "explains increase increases decrease decreases rise rises fall falls grow grows drop drops "
+    "stay stays seem seems appear appears continue continues begin begins end ends occur occurs "
+    "exist exists matter matters fail fails".split()
+)
+_PHRASAL_PARTICLES: Final[frozenset[str]] = frozenset(
+    "up out in on off down back over away".split()
+)
+_DETERMINERS: Final[frozenset[str]] = frozenset(
+    "a an the this that these those my our your their its his her".split()
 )
 
 
@@ -725,6 +661,8 @@ def _paired_double_quote_spans(text: str) -> list[tuple[int, int]]:
     n = len(text)
     while pos < n:
         q1 = text.find('"', pos)
+        while q1 >= 0 and q1 > 0 and text[q1 - 1].isalnum():
+            q1 = text.find('"', q1 + 1)
         q2 = text.find("\u201c", pos)
         if q1 < 0:
             if q2 < 0:
@@ -745,6 +683,68 @@ def _paired_double_quote_spans(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+def _find_closing_quote(text: str, start: int, close_ch: str) -> int:
+    pos = start
+    n = len(text)
+    while pos < n:
+        idx = text.find(close_ch, pos)
+        if idx < 0:
+            return -1
+        if close_ch in {"'", "\u2019"} and idx + 1 < n and text[idx + 1].isalpha():
+            pos = idx + 1
+            continue
+        return idx
+    return -1
+
+
+def _strip_quotes_stateful(text: str, open_quote: str | None) -> tuple[str, str | None]:
+    """Strip single- and double-quoted spans, carrying unclosed double-quote state across sentences."""
+    if open_quote is None and not any(ch in text for ch in ('"', "\u201c", "'", "\u2018")):
+        return text, None
+    parts: list[str] = []
+    pos = 0
+    n = len(text)
+    if open_quote is not None:
+        close_pos = _find_closing_quote(text, 0, open_quote)
+        if close_pos < 0:
+            return "", open_quote
+        parts.append(" ")
+        pos = close_pos + 1
+        open_quote = None
+
+    while pos < n:
+        best_open = -1
+        best_close = ""
+        for open_ch, close_ch in (
+            ('"', '"'),
+            ("\u201c", "\u201d"),
+            ("'", "'"),
+            ("\u2018", "\u2019"),
+        ):
+            idx = text.find(open_ch, pos)
+            while idx >= 0 and open_ch in {'"', "'"} and idx > 0 and text[idx - 1].isalnum():
+                idx = text.find(open_ch, idx + 1)
+            if idx >= 0 and (best_open < 0 or idx < best_open):
+                best_open = idx
+                best_close = close_ch
+        if best_open < 0:
+            parts.append(text[pos:])
+            break
+        close_pos = _find_closing_quote(text, best_open + 1, best_close)
+        if close_pos < 0:
+            if best_close in {'"', "\u201d"}:
+                parts.append(text[pos:best_open])
+                parts.append(" ")
+                return "".join(parts), best_close
+            parts.append(text[pos : best_open + 1])
+            pos = best_open + 1
+            continue
+        parts.append(text[pos:best_open])
+        parts.append(" ")
+        pos = close_pos + 1
+    return "".join(parts), open_quote
+
+
 def _extract_paired_quotes(text: str) -> list[str]:
     """Return inner text of each paired straight or curly double-quoted span."""
     quotes: list[str] = []
@@ -756,20 +756,9 @@ def _extract_paired_quotes(text: str) -> list[str]:
 
 
 def _strip_direct_quotes(text: str) -> str:
-    """Replace paired double-quoted spans with a single space in linear time."""
-    spans = _paired_double_quote_spans(text)
-    if not spans:
-        return text
-    parts: list[str] = []
-    cursor = 0
-    for start, end in spans:
-        if start > cursor:
-            parts.append(text[cursor:start])
-        parts.append(" ")
-        cursor = end
-    if cursor < len(text):
-        parts.append(text[cursor:])
-    return "".join(parts)
+    """Replace paired double- and single-quoted spans with a single space in linear time."""
+    stripped, _ = _strip_quotes_stateful(text, None)
+    return stripped
 
 
 def _clean_non_quoted_prose(text: str) -> str:
@@ -777,17 +766,38 @@ def _clean_non_quoted_prose(text: str) -> str:
     return strip_citation_markers(_strip_direct_quotes(text))
 
 
+def _strip_proper_nouns_for_spelling(text: str, *, title_case_surface: bool = False) -> str:
+    if not title_case_surface:
+        return _PROPER_NOUN_SPAN_RE.sub(" ", text)
+
+    def _keep_or_drop(match: re.Match[str]) -> str:
+        words = {w.lower() for w in _ALPHA_WORD_RE.findall(match.group(0))}
+        if words & _INSTITUTIONAL_HEADS:
+            return " "
+        return match.group(0)
+
+    return _PROPER_NOUN_SPAN_RE.sub(_keep_or_drop, text)
+
+
 def _audit_mixed_spelling(
     units: Sequence[tuple[str, str, str]],
     *,
     all_text: str | None = None,
+    heading_units: Sequence[tuple[str, str, str]] = (),
 ) -> list[GateFinding]:
-    if all_text is None:
-        all_text = "\n".join(cleaned for _, _, cleaned in units)
+    spelling_units: list[tuple[str, str, str]] = [
+        (sec_id, sent_id, _strip_proper_nouns_for_spelling(cleaned, title_case_surface=True))
+        for sec_id, sent_id, cleaned in heading_units
+    ]
+    spelling_units.extend(
+        (sec_id, sent_id, _strip_proper_nouns_for_spelling(cleaned))
+        for sec_id, sent_id, cleaned in units
+    )
+    combined_text = "\n".join(cleaned for _, _, cleaned in spelling_units)
     all_tokens = set(
-        _ALPHA_WORD_RE.findall(all_text.lower())
-        if all_text.isascii()
-        else (m.lower() for m in _ALPHA_WORD_RE.findall(all_text))
+        _ALPHA_WORD_RE.findall(combined_text.lower())
+        if combined_text.isascii()
+        else (m.lower() for m in _ALPHA_WORD_RE.findall(combined_text))
     )
     uk_in_doc = all_tokens & _UK_WORDS
     us_in_doc = all_tokens & _US_WORDS
@@ -803,7 +813,7 @@ def _audit_mixed_spelling(
     first_us_loc: tuple[int, str, str] | None = None
     spelling_kind = _SPELLING_KIND
 
-    for idx, (section_id, sentence_id, cleaned) in enumerate(units):
+    for idx, (section_id, sentence_id, cleaned) in enumerate(spelling_units):
         lowered = cleaned.lower()
         if not any(w in lowered for w in target_words):
             continue
@@ -812,10 +822,15 @@ def _audit_mixed_spelling(
             if cleaned.isascii()
             else [m.lower() for m in _ALPHA_WORD_RE.findall(cleaned)]
         )
-        for word in tokens:
+        n_toks = len(tokens)
+        for tok_i, word in enumerate(tokens):
             kind = spelling_kind.get(word)
             if kind is None:
                 continue
+            if word in {"program", "programs"}:
+                window = tokens[max(0, tok_i - 2) : min(n_toks, tok_i + 3)]
+                if any(w in _COMPUTING_PROGRAM_CONTEXT for w in window):
+                    continue
             if kind:
                 if word not in uk_seen:
                     uk_seen.add(word)
@@ -832,7 +847,6 @@ def _audit_mixed_spelling(
     if not uk_hits or not us_hits or first_uk_loc is None or first_us_loc is None:
         return []
 
-    # Anchor location to whichever convention appears second (the point where mixing starts).
     conflict_loc = first_us_loc if first_us_loc[0] >= first_uk_loc[0] else first_uk_loc
     sec_id = conflict_loc[1]
     sent_id = conflict_loc[2]
@@ -859,6 +873,27 @@ def _audit_mixed_spelling(
     ]
 
 
+def _is_attributive_role(text: str, start: int, end: int, w2: str, *, is_open: bool) -> bool:
+    """True when a compound modifies a following noun (attributive) rather than standing alone."""
+    tail = text[end:]
+    if not tail or tail[0] not in {" ", "\t"}:
+        return False
+    m = _SPACE_TOKEN_RE.match(tail.lstrip(" \t"))
+    if m is None:
+        return False
+    next_word = m.group(1).lower()
+    if next_word in _NON_ATTRIBUTIVE_FOLLOWERS:
+        return False
+    if len(next_word) >= 5 and next_word.endswith("ed"):
+        return False
+    if is_open and w2 in _PHRASAL_PARTICLES:
+        head_tokens = _ALPHA_WORD_RE.findall(text[:start])
+        prev_word = head_tokens[-1].lower() if head_tokens else ""
+        if prev_word not in _DETERMINERS:
+            return False
+    return True
+
+
 def _audit_mixed_hyphenation(
     units: Sequence[tuple[str, str, str]],
     *,
@@ -867,9 +902,9 @@ def _audit_mixed_hyphenation(
     if all_stripped is not None and "-" not in all_stripped:
         return []
 
+    hyphen_roles: dict[tuple[str, str], set[bool]] = {}
     hyphen_locs: dict[tuple[str, str], tuple[str, str]] = {}
 
-    # 1. Collect hyphenated two-word compounds (lowercase, or sentence-initial titlecase).
     for section_id, sentence_id, cleaned in units:
         if "-" not in cleaned:
             continue
@@ -881,13 +916,14 @@ def _audit_mixed_hyphenation(
             if not raw_w1.islower() and match.start() != 0:
                 continue
             pair = (raw_w1.lower(), raw_w2)
+            role = _is_attributive_role(stripped, match.start(), match.end(), raw_w2, is_open=False)
+            hyphen_roles.setdefault(pair, set()).add(role)
             if pair not in hyphen_locs:
                 hyphen_locs[pair] = (section_id, sentence_id)
 
     if not hyphen_locs:
         return []
 
-    # 2. Find first matching adjacent open two-word compound for any hyphenated pair.
     open_locs: dict[tuple[str, str], tuple[str, str]] = {}
     remaining_pairs = set(hyphen_locs)
     remaining_w2 = {w2 for _, w2 in remaining_pairs}
@@ -938,6 +974,9 @@ def _audit_mixed_hyphenation(
             gap = stripped[t1.end() : t2.start()]
             if gap != " " and not _HORIZONTAL_SPACES_RE.match(gap):
                 continue
+            role = _is_attributive_role(stripped, t1.start(), t2.end(), raw_w2, is_open=True)
+            if role not in hyphen_roles[pair]:
+                continue
             open_locs[pair] = (section_id, sentence_id)
             remaining_pairs.remove(pair)
             if not remaining_pairs:
@@ -950,7 +989,6 @@ def _audit_mixed_hyphenation(
     if not mixed_pairs:
         return []
 
-    # Present curated academic compounds first, keeping original appearance order within each tier.
     mixed_pairs.sort(key=lambda pair: 0 if pair in _CURATED_HYPHEN_COMPOUNDS else 1)
     first_pair = mixed_pairs[0]
     sec_id, sent_id = open_locs[first_pair]
@@ -973,14 +1011,31 @@ def _audit_mixed_hyphenation(
     ]
 
 
+def _fold_ascii_word(word: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", word)
+    return "".join(ch for ch in decomposed if ch.isascii() and ch.isalpha()).lower()
+
+
 def _expansion_tokens(phrase: str) -> list[tuple[str, int, int]]:
-    """Return ``(alpha_lower, start, end)`` word tokens from an expansion phrase."""
+    """Return ``(alpha_lower, start, end)`` word tokens from an expansion phrase (ASCII-folded)."""
     tokens: list[tuple[str, int, int]] = []
-    for match in re.finditer(r"[A-Za-z][A-Za-z'’]*", phrase):
-        cleaned = match.group(0).replace("'", "").replace("’", "").lower()
+    for match in re.finditer(r"[^\W\d_][^\W\d_'’]*", phrase):
+        cleaned = _fold_ascii_word(match.group(0))
         if cleaned:
             tokens.append((cleaned, match.start(), match.end()))
     return tokens
+
+
+def _single_word_expands_acronym(word: str, target: str) -> bool:
+    if len(word) < 5 or len(target) not in {2, 3} or word[0] != target[0]:
+        return False
+    pos = 1
+    for ch in target[1:]:
+        found = word.find(ch, pos)
+        if found < 0:
+            return False
+        pos = found + 1
+    return True
 
 
 def _expansion_matches_acronym(words: Sequence[str], acronym: str) -> bool:
@@ -988,8 +1043,10 @@ def _expansion_matches_acronym(words: Sequence[str], acronym: str) -> bool:
     n_words = len(words)
     target = acronym.lower()
     n_target = len(target)
-    if n_words < 2 or n_words > 14 or n_target < 2:
+    if n_target < 2 or n_words < 1 or n_words > 14:
         return False
+    if n_words == 1:
+        return _single_word_expands_acronym(words[0], target)
 
     memo: dict[tuple[int, int, int, int], bool] = {}
 
@@ -1006,7 +1063,6 @@ def _expansion_matches_acronym(words: Sequence[str], acronym: str) -> bool:
         word = words[wi]
         ok = False
         if word[0] == target[ai]:
-            # Consume 1 char (word initial) or up to 3 chars if later letters appear inside word.
             if _dp(ai + 1, wi + 1, matched_words + 1, skipped_content):
                 ok = True
             elif ai + 1 < n_target:
@@ -1034,11 +1090,11 @@ def _expansion_matches_acronym(words: Sequence[str], acronym: str) -> bool:
 def _match_prefix_expansion(tail: str, acronym: str) -> int | None:
     """Return character end offset of the shortest prefix of ``tail`` expanding ``acronym``."""
     tokens = _expansion_tokens(tail[:140])
-    if len(tokens) < 2:
+    if not tokens:
         return None
     words = [tok[0] for tok in tokens]
     limit = min(len(words), len(acronym) + 6, 14)
-    for end_idx in range(2, limit + 1):
+    for end_idx in range(1, limit + 1):
         if _expansion_matches_acronym(words[:end_idx], acronym):
             return tokens[end_idx - 1][2]
     return None
@@ -1046,7 +1102,6 @@ def _match_prefix_expansion(tail: str, acronym: str) -> int | None:
 
 def _match_suffix_expansion(head: str, acronym: str) -> int | None:
     """Return character start offset in ``head`` of a suffix expanding ``acronym``."""
-    # Restrict search to the current clause after sentence/clause delimiters.
     clause_start = 0
     for sep in (".", ";", "!", "?", "(", ")", "\n", ":"):
         pos = head.rfind(sep)
@@ -1054,11 +1109,11 @@ def _match_suffix_expansion(head: str, acronym: str) -> int | None:
             clause_start = pos + 1
     segment = head[clause_start:]
     tokens = _expansion_tokens(segment)
-    if len(tokens) < 2:
+    if not tokens:
         return None
     start_floor = max(0, len(tokens) - 14)
     words = [tok[0] for tok in tokens]
-    for start_idx in range(len(tokens) - 2, start_floor - 1, -1):
+    for start_idx in range(len(tokens) - 1, start_floor - 1, -1):
         if _expansion_matches_acronym(words[start_idx:], acronym):
             return clause_start + tokens[start_idx][1]
     return None
@@ -1095,13 +1150,24 @@ def _extract_acronym_definitions(text: str) -> list[tuple[int, int, str]]:
     defs: list[tuple[int, int, str]] = []
 
     if "(" in text:
-        for match in _ACRONYM_DEF_AFTER_RE.finditer(text):
-            defs.append((match.start(), match.end(), match.group(1)))
-        for match in _ACRONYM_DEF_BEFORE_RE.finditer(text):
-            expansion = match.group(2).strip()
+        for match in _ACRONYM_PAREN_AFTER_RE.finditer(text):
+            acro = match.group(1)
+            head = text[: match.start()]
+            if _ACRONYM_EXPLICIT_PAREN_CUE_RE.match(match.group(0)) and _has_preceding_noun_phrase(
+                head
+            ):
+                defs.append((match.start(), match.end(), acro))
+            else:
+                abs_start = _match_suffix_expansion(head, acro)
+                if abs_start is not None:
+                    defs.append((abs_start, match.end(), acro))
+        for match in _ACRONYM_PAREN_BEFORE_RE.finditer(text):
+            acro = match.group(1)
+            expansion = match.group(2).strip().lstrip("\"'“‘").strip()
             if _NON_DEF_PARENS_PREFIX_RE.match(expansion):
                 continue
-            defs.append((match.start(), match.end(), match.group(1)))
+            if _match_prefix_expansion(expansion, acro) is not None:
+                defs.append((match.start(), match.end(), acro))
 
     if ":" in text:
         for match in _ACRONYM_COLON_BEFORE_RE.finditer(text):
@@ -1149,13 +1215,12 @@ def _extract_acronym_definitions(text: str) -> list[tuple[int, int, str]]:
 
 def _audit_undefined_acronyms(
     manuscript: ManuscriptIR,
-    cleaned_by_section: Sequence[Sequence[tuple[str, str]]] | None = None,
+    cleaned_by_section: Sequence[Sequence[tuple[str, str, str]]] | None = None,
 ) -> list[GateFinding]:
     defined: set[str] = set()
 
-    # Definitions in title or section headings count as defined before body prose.
     if manuscript.title.strip():
-        title_clean = _clean_non_quoted_prose(manuscript.title)
+        title_clean = strip_citation_markers(manuscript.title)
         for _, _, acro in _extract_acronym_definitions(title_clean):
             defined.add(acro)
 
@@ -1164,7 +1229,7 @@ def _audit_undefined_acronyms(
 
     for sec_idx, section in enumerate(manuscript.sections):
         if section.heading.strip():
-            heading_clean = _clean_non_quoted_prose(section.heading)
+            heading_clean = strip_citation_markers(section.heading)
             for _, _, acro in _extract_acronym_definitions(heading_clean):
                 defined.add(acro)
 
@@ -1172,7 +1237,7 @@ def _audit_undefined_acronyms(
             cleaned_by_section[sec_idx]
             if cleaned_by_section is not None
             else [
-                (unit.sentence_id, cleaned)
+                (unit.sentence_id, cleaned, strip_citation_markers(unit.text))
                 for para in section.paragraphs
                 for unit in para
                 if unit.origin != "quote"
@@ -1181,14 +1246,18 @@ def _audit_undefined_acronyms(
             ]
         )
 
-        sec_blob = "\n".join(c for _, c in sec_units)
+        sec_blob = "\n".join(c for _, c, _ in sec_units)
         if _HAS_TWO_UPPER_RE.search(sec_blob) is None:
             continue
 
-        for sentence_id, cleaned in sec_units:
+        for sentence_id, cleaned, raw_no_cites in sec_units:
             if _HAS_TWO_UPPER_RE.search(cleaned) is None:
                 continue
             defs = _extract_acronym_definitions(cleaned)
+            if raw_no_cites != cleaned and "(" in cleaned:
+                for _, _, acro in _extract_acronym_definitions(raw_no_cites):
+                    if f"({acro})" in cleaned or f"({acro}s)" in cleaned:
+                        defined.add(acro)
             uses = [
                 (match.start(), match.end(), match.group(1))
                 for match in _ACRONYM_USE_RE.finditer(cleaned)
@@ -1196,8 +1265,6 @@ def _audit_undefined_acronyms(
             if not defs and not uses:
                 continue
 
-            # Merge definitions and uses left-to-right so definitions at/covering a use
-            # register before the use is checked.
             events: list[tuple[int, int, int, str]] = []
             for start, end, acro in defs:
                 events.append((start, 0, end, acro))
@@ -1209,7 +1276,6 @@ def _audit_undefined_acronyms(
                 if kind == 0:
                     defined.add(acro)
                     continue
-                # Skip uses that sit inside their own definition span (e.g. "(CBT)" or "CBT (...)").
                 if defs and any(
                     d_start <= start and end <= d_end and d_acro == acro
                     for d_start, d_end, d_acro in defs
@@ -1259,23 +1325,37 @@ def audit_mechanical_consistency(manuscript: ManuscriptIR) -> list[GateFinding]:
         return []
 
     cleaned_units: list[tuple[str, str, str]] = []
-    cleaned_by_section: list[list[tuple[str, str]]] = []
+    cleaned_by_section: list[list[tuple[str, str, str]]] = []
+    heading_units: list[tuple[str, str, str]] = []
+    if manuscript.title.strip():
+        heading_units.append(
+            (manuscript.sections[0].section_id, "title", _clean_non_quoted_prose(manuscript.title))
+        )
     for section in manuscript.sections:
-        sec_cleaned: list[tuple[str, str]] = []
+        if section.heading.strip():
+            heading_units.append(
+                (
+                    section.section_id,
+                    f"{section.section_id}.heading",
+                    _clean_non_quoted_prose(section.heading),
+                )
+            )
+        sec_cleaned: list[tuple[str, str, str]] = []
         for para in section.paragraphs:
+            open_quote: str | None = None
             for unit in para:
                 if unit.origin == "quote":
+                    open_quote = None
                     continue
                 raw = unit.text
                 if not raw.strip():
                     continue
-                if '"' not in raw and "\u201c" not in raw and "@S" not in raw:
-                    cleaned = " ".join(raw.split())
-                else:
-                    cleaned = _clean_non_quoted_prose(raw)
+                no_quotes, open_quote = _strip_quotes_stateful(raw, open_quote)
+                cleaned = strip_citation_markers(no_quotes)
+                raw_no_cites = strip_citation_markers(raw) if ("@S" in raw or "(" in raw) else raw
                 if cleaned:
                     cleaned_units.append((section.section_id, unit.sentence_id, cleaned))
-                    sec_cleaned.append((unit.sentence_id, cleaned))
+                    sec_cleaned.append((unit.sentence_id, cleaned, raw_no_cites))
         cleaned_by_section.append(sec_cleaned)
 
     if not cleaned_units:
@@ -1283,7 +1363,9 @@ def audit_mechanical_consistency(manuscript: ManuscriptIR) -> list[GateFinding]:
 
     all_text = "\n".join(cleaned for _, _, cleaned in cleaned_units)
     findings: list[GateFinding] = []
-    findings.extend(_audit_mixed_spelling(cleaned_units, all_text=all_text))
+    findings.extend(
+        _audit_mixed_spelling(cleaned_units, all_text=all_text, heading_units=heading_units)
+    )
     findings.extend(_audit_mixed_hyphenation(cleaned_units, all_stripped=all_text))
     findings.extend(_audit_undefined_acronyms(manuscript, cleaned_by_section))
     return findings
@@ -1307,25 +1389,36 @@ def check_citation_safe_trim(
     words_saved = original_words - candidate_words
 
     orig_anchor_keys = [
-        (anchor.source_id, (anchor.page or "").strip())
+        (
+            anchor.source_id,
+            (anchor.page or "").strip(),
+            (anchor.primary_author or "").strip(),
+            (anchor.primary_year or "").strip(),
+        )
         for anchor in extract_citation_anchors(orig_text)
     ]
     cand_anchor_keys = [
-        (anchor.source_id, (anchor.page or "").strip())
+        (
+            anchor.source_id,
+            (anchor.page or "").strip(),
+            (anchor.primary_author or "").strip(),
+            (anchor.primary_year or "").strip(),
+        )
         for anchor in extract_citation_anchors(cand_text)
     ]
     orig_counts = Counter(orig_anchor_keys)
     cand_counts = Counter(cand_anchor_keys)
     dropped_citations: list[str] = []
-    seen_missing_keys: set[tuple[str, str]] = set()
+    seen_missing_keys: set[tuple[str, str, str, str]] = set()
     for key in orig_anchor_keys:
         if key in seen_missing_keys:
             continue
         seen_missing_keys.add(key)
         missing = orig_counts[key] - cand_counts[key]
         if missing > 0:
-            sid, page = key
-            label = f"@{sid}, p. {page}" if page else f"@{sid}"
+            sid, page, p_author, p_year = key
+            base = f"@{sid}, p. {page}" if page else f"@{sid}"
+            label = f"{p_author}, {p_year}, cited in {base}" if p_author and p_year else base
             dropped_citations.extend([label] * missing)
 
     orig_quotes = _extract_paired_quotes(orig_text)

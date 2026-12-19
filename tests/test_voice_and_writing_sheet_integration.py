@@ -383,3 +383,162 @@ def test_prompts_carry_voice_ceiling_and_no_banned_tools() -> None:
     ).casefold()
     for banned in BANNED_TOOLS:
         assert banned not in all_text, banned
+
+
+def test_multi_sentence_seed_attribution_and_student_expanded_gate4_guards() -> None:
+    """Multi-sentence seeds preserve verbatim prose, catch inflation, and audit student_expanded AI slop."""
+    from essay_writer.domain.ir import ManuscriptIR, SectionIR, SentenceUnit, StudentSeedNote
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.domain.stylometry import (
+        audit_student_voice_preservation,
+        audit_stylometry,
+        esl_plain_profile,
+    )
+
+    profile = esl_plain_profile()
+    seed_para = (
+        "Dedicated bus lanes help rural workers reach morning shifts on time. "
+        "Simple flat fares encourage families to leave private cars at home. "
+        "Clear timetables build steady daily trust across smaller outer towns."
+    )
+    seed = StudentSeedNote(
+        note_id="sec-1.note-1",
+        section_id="sec-1",
+        kind="complete_sentence",
+        raw_text=seed_para,
+        citation_ids=(),
+    )
+
+    # Positive: 100% verbatim 3-sentence paragraph stays student_complete with 0 Gate 3 findings.
+    verbatim_sec = parse_section_markdown("sec-1", "Bus Access", seed_para, seed_notes=(seed,))
+    verbatim_units = [u for p in verbatim_sec.paragraphs for u in p]
+    assert [u.origin for u in verbatim_units] == [
+        "student_complete",
+        "student_complete",
+        "student_complete",
+    ]
+    verbatim_ms = ManuscriptIR(
+        sequence_id="MOD3001-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Rural Transit",
+        sections=(verbatim_sec,),
+        seed_notes=(seed,),
+    )
+    assert audit_student_voice_preservation(verbatim_ms, profile) == []
+
+    # Negative: heavily inflated rewrite of the same 3-sentence paragraph links and flags inflation.
+    inflated_para = (
+        "The institutionalization of dedicated bus lanes facilitates operationalization for rural workers on morning shifts. "
+        "Administrative rationalization of flat fares drives behavioural modernization among families with private cars. "
+        "Regulatory standardization of clear timetables accelerates organizational optimization across outer towns."
+    )
+    inflated_sec = parse_section_markdown("sec-1", "Bus Access", inflated_para, seed_notes=(seed,))
+    inflated_units = [u for p in inflated_sec.paragraphs for u in p]
+    assert any(u.source_note_text is not None for u in inflated_units)
+    inflated_ms = ManuscriptIR(
+        sequence_id="MOD3001-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Rural Transit",
+        sections=(inflated_sec,),
+        seed_notes=(seed,),
+    )
+    inflated_codes = {f.code for f in audit_student_voice_preservation(inflated_ms, profile)}
+    assert "voice-register-inflation" in inflated_codes
+
+    # Plain bullet expansion with ordinary 11-13 char words must NOT falsely trigger inflation;
+    # genuine nominalised expansion MUST trigger.
+    bullet_seed = StudentSeedNote(
+        note_id="sec-2.note-1",
+        section_id="sec-2",
+        kind="bullet",
+        raw_text="- college fees too high",
+        citation_ids=(),
+    )
+    plain_exp_ms = ManuscriptIR(
+        sequence_id="MOD3001-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Tuition Costs",
+        sections=(
+            SectionIR(
+                section_id="sec-2",
+                heading="Tuition",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec-2.p1.s1",
+                            text="Undergraduate tuition fees create financial difficulties for international students [@S1].",
+                            origin="student_expanded",
+                            source_note_id=bullet_seed.note_id,
+                            source_note_text=bullet_seed.raw_text,
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        seed_notes=(bullet_seed,),
+    )
+    assert not any(
+        f.code == "voice-register-inflation"
+        for f in audit_student_voice_preservation(plain_exp_ms, profile)
+    )
+
+    # Negative: student_expanded AI slop MUST still trigger all 4 assistant Gate 4 checks.
+    ai_slop_seed = StudentSeedNote(
+        note_id="sec-3.note-1",
+        section_id="sec-3",
+        kind="bullet",
+        raw_text="- carbon tax rural commuters",
+        citation_ids=(),
+    )
+    ai_slop_body = (
+        "This section will discuss how carbon tax rules affect rural commuters due to the fact that "
+        "councils acted in order to cut emissions in terms of road use with regard to daily trips "
+        "while ignoring how distant towns lack viable public rail or evening bus services across "
+        "every single surrounding county during winter months. "
+        "Rural commuters were penalized by fuel taxes across remote counties. "
+        "Higher fares were paid by shift workers every morning. "
+        "Local bus routes were reduced by municipal budgets last autumn. "
+        "Longer journeys were endured by rural families throughout winter."
+    )
+    slop_sec = parse_section_markdown("sec-3", "Analysis", ai_slop_body, seed_notes=(ai_slop_seed,))
+    slop_units = tuple(
+        SentenceUnit(
+            sentence_id=u.sentence_id,
+            text=u.text,
+            origin="student_expanded",
+            source_note_id=ai_slop_seed.note_id,
+            source_note_text=ai_slop_seed.raw_text,
+        )
+        for p in slop_sec.paragraphs
+        for u in p
+    )
+    slop_ms = ManuscriptIR(
+        sequence_id="MOD3001-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Carbon Tax",
+        sections=(
+            SectionIR(
+                section_id="sec-3",
+                heading="Analysis",
+                heading_locked_by_outline=False,
+                paragraphs=(slop_units,),
+            ),
+        ),
+        seed_notes=(ai_slop_seed,),
+    )
+    slop_codes = {f.code for f in audit_stylometry(slop_ms, profile)}
+    assert {
+        "stylometry-meta-signposting",
+        "stylometry-wordy-constructions",
+        "stylometry-long-wall-paragraph",
+        "stylometry-passive-cluster",
+    } <= slop_codes

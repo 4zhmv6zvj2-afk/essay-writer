@@ -34,9 +34,12 @@ _W_P: Final[str] = f"{{{_W_NS}}}p"
 _W_TBL: Final[str] = f"{{{_W_NS}}}tbl"
 _W_TR: Final[str] = f"{{{_W_NS}}}tr"
 _W_TC: Final[str] = f"{{{_W_NS}}}tc"
+_W_SDT: Final[str] = f"{{{_W_NS}}}sdt"
+_W_SDT_CONTENT: Final[str] = f"{{{_W_NS}}}sdtContent"
 _W_FOOTNOTE: Final[str] = f"{{{_W_NS}}}footnote"
 _W_ENDNOTE: Final[str] = f"{{{_W_NS}}}endnote"
 _W_TYPE: Final[str] = f"{{{_W_NS}}}type"
+_MAX_SDT_DEPTH: Final[int] = 16
 _NOTE_SEPARATOR_TYPES: Final[frozenset[str]] = frozenset({"separator", "continuationSeparator"})
 NOTE_PART_SPECS: Final[tuple[tuple[str, str], ...]] = (
     ("word/footnotes.xml", _W_FOOTNOTE),
@@ -60,6 +63,82 @@ _UNSAFE_XML_WIDE_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = tuple(
 _UNSAFE_XML_TAIL_BYTES: Final[int] = 64
 _WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
 _XML_EXTS: Final[tuple[str, ...]] = (".xml", ".rels", ".vml")
+_XML_SNIFF_PREFIXES: Final[tuple[bytes, ...]] = (
+    b"<",
+    b"<\x00",
+    b"\x00<",
+    b"<\x00\x00\x00",
+    b"\x00\x00\x00<",
+)
+_XML_BOMS: Final[tuple[bytes, ...]] = (
+    b"\xef\xbb\xbf",
+    b"\xff\xfe\x00\x00",
+    b"\x00\x00\xfe\xff",
+    b"\xff\xfe",
+    b"\xfe\xff",
+)
+
+
+def _is_xml_content_type(content_type: str) -> bool:
+    folded = content_type.strip().casefold()
+    if not folded or folded.startswith("image/"):
+        return False
+    return folded.endswith("+xml") or folded in {"application/xml", "text/xml"}
+
+
+def _xml_parts_from_content_types(
+    archive: zipfile.ZipFile,
+    infos: list[zipfile.ZipInfo],
+    archive_len: int,
+) -> tuple[set[str], tuple[str, ...]]:
+    """Collect normalized XML part paths and extensions declared in ``[Content_Types].xml``."""
+    ct_info = next(
+        (info for info in infos if info.filename.lstrip("/").casefold() == "[content_types].xml"),
+        None,
+    )
+    if ct_info is None or stat.S_ISLNK(ct_info.external_attr >> 16):
+        return set(), ()
+    if ct_info.file_size > MAX_DOCX_RELS_BYTES:
+        return set(), ()
+    try:
+        _check_compression_ratio(ct_info.file_size, ct_info.compress_size, archive_len)
+        raw = read_zip_member_bounded(archive, ct_info.filename, MAX_DOCX_RELS_BYTES)
+    except (ValueError, KeyError, OSError, zipfile.BadZipFile):
+        return set(), ()
+    root = parse_xml_safe(raw)
+    if root is None:
+        return set(), ()
+    part_names: set[str] = set()
+    exts: set[str] = set()
+    for elem in root.iter():
+        tag = elem.tag
+        if not isinstance(tag, str):
+            continue
+        ct = elem.get("ContentType") or ""
+        if not _is_xml_content_type(ct):
+            continue
+        if tag == "Override" or tag.endswith("}Override"):
+            part = (elem.get("PartName") or "").lstrip("/")
+            if part and not is_unsafe_zip_member_name(part):
+                part_names.add(posixpath.normpath(part.rstrip("/")).casefold())
+        elif tag == "Default" or tag.endswith("}Default"):
+            ext = (elem.get("Extension") or "").strip().lstrip(".").casefold()
+            if ext:
+                exts.add(f".{ext}")
+    return part_names, tuple(sorted(exts))
+
+
+def _chunk_starts_like_xml(chunk: bytes) -> bool:
+    """True when leading bytes (after optional BOM/whitespace) begin with an XML ``<``."""
+    sample = chunk[:256]
+    for bom in _XML_BOMS:
+        if sample.startswith(bom):
+            sample = sample[len(bom) :]
+            break
+    stripped = sample.lstrip(b" \t\r\n\x00")
+    if stripped.startswith(b"<"):
+        return True
+    return any(sample.startswith(prefix) for prefix in _XML_SNIFF_PREFIXES)
 
 
 def strip_control_and_bidi(text: str) -> str:
@@ -261,6 +340,7 @@ def validate_docx_archive(
         infos = archive.infolist()
         if len(infos) > MAX_DOCX_ENTRIES:
             raise ValueError("Word document has too many ZIP members.")
+        ct_xml_parts, ct_xml_exts = _xml_parts_from_content_types(archive, infos, archive_len)
         total = 0
         rels_total_bytes = 0
         rels_total_entries = 0
@@ -284,17 +364,28 @@ def validate_docx_archive(
             _check_compression_ratio(info.file_size, info.compress_size, archive_len)
             folded_trimmed = info.filename.rstrip().rstrip("/").casefold()
             is_rels = folded_trimmed.endswith(".rels")
-            is_xml = is_rels or folded_trimmed.endswith(_XML_EXTS)
+            is_media = folded_trimmed.startswith(("word/media/", "media/"))
+            is_xml = (
+                is_rels
+                or folded_trimmed.endswith(_XML_EXTS)
+                or norm_name in ct_xml_parts
+                or (bool(ct_xml_exts) and folded_trimmed.endswith(ct_xml_exts))
+            )
             if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
                 raise ValueError("Word document relationships exceed size limit.")
             member_total = 0
             rels_chunks: list[bytes] = []
             xml_tail = b""
+            first_chunk = True
             with archive.open(info, "r") as handle:
                 while True:
                     chunk = handle.read(65536)
                     if not chunk:
                         break
+                    if first_chunk:
+                        first_chunk = False
+                        if not is_xml and not is_media and _chunk_starts_like_xml(chunk):
+                            is_xml = True
                     member_total += len(chunk)
                     total += len(chunk)
                     if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
@@ -324,18 +415,39 @@ def validate_docx_archive(
                 )
 
 
+def _walk_block_container(container: Any, depth: int = 0) -> Iterator[tuple[str, Any]]:
+    if depth > _MAX_SDT_DEPTH:
+        return
+    for child in container:
+        tag = getattr(child, "tag", None)
+        if tag == _W_P:
+            yield ("p", child)
+        elif tag == _W_TBL:
+            yield ("tbl", child)
+        elif tag == _W_SDT:
+            sdt_content = child.find(_W_SDT_CONTENT)
+            if sdt_content is not None:
+                yield from _walk_block_container(sdt_content, depth + 1)
+
+
 def iter_body_blocks(document: Any) -> Iterator[tuple[str, Any]]:
     """Yield ``("p", <w:p>)`` and ``("tbl", <w:tbl>)`` children of a document body in order."""
     doc_el = getattr(document, "element", None)
     body_el = getattr(doc_el, "body", None) if doc_el is not None else None
     if body_el is None:
         return
-    for child in body_el:
-        tag = getattr(child, "tag", None)
-        if tag == _W_P:
-            yield ("p", child)
-        elif tag == _W_TBL:
-            yield ("tbl", child)
+    yield from _walk_block_container(body_el, 0)
+
+
+def _collect_tc_blocks(tc: Any) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+    direct_ps: list[Any] = []
+    nested_tbls: list[Any] = []
+    for kind, node in _walk_block_container(tc, 0):
+        if kind == "p":
+            direct_ps.append(node)
+        elif kind == "tbl":
+            nested_tbls.append(node)
+    return tuple(direct_ps), tuple(nested_tbls)
 
 
 def iter_table_row_paragraphs(
@@ -344,7 +456,8 @@ def iter_table_row_paragraphs(
     max_cells: int = MAX_DOCX_TABLE_CELLS,
 ) -> Iterator[tuple[tuple[Any, ...], ...]]:
     """Yield rows of unique cells as tuples of ``<w:p>`` elements, bounded by ``max_cells``."""
-    seen: set[int] = set()
+    # Strong <w:tc> refs prevent CPython from recycling lxml proxy addresses across rows.
+    seen: set[Any] = set()
     emitted = 0
 
     def _walk_tbl(node: Any) -> Iterator[tuple[tuple[Any, ...], ...]]:
@@ -352,17 +465,16 @@ def iter_table_row_paragraphs(
         for tr in node.findall(_W_TR):
             row_cells: list[tuple[Any, ...]] = []
             for tc in tr.findall(_W_TC):
-                ident = id(tc)
-                if ident in seen:
+                if tc in seen:
                     continue
-                seen.add(ident)
+                seen.add(tc)
                 emitted += 1
                 if emitted > max_cells:
                     return
-                direct_ps = tuple(tc.findall(_W_P))
+                direct_ps, nested_tbls = _collect_tc_blocks(tc)
                 if direct_ps:
                     row_cells.append(direct_ps)
-                for nested in tc.findall(_W_TBL):
+                for nested in nested_tbls:
                     if row_cells:
                         yield tuple(row_cells)
                         row_cells = []

@@ -1049,3 +1049,166 @@ def test_public_repo_files_contain_no_private_detector_score_targets() -> None:
         if hits:
             offenders.append((path.relative_to(repo_root).as_posix(), hits))
     assert offenders == [], f"Private detector-score KPI found in public files: {offenders}"
+
+
+def test_stylometry_calibration_strips_bib_tables_citations_and_preserves_plain_prose() -> None:
+    """Calibration strips trailing references (raw or scrubbed), tables, diary headings, and inline citations."""
+    from essay_writer.workspace.voice_profile import scrub_voice_sample
+
+    body = (
+        "Public buses keep small towns connected when trains stop running. "
+        "Drivers know local passengers and wait an extra minute at rural stops. "
+        "Because tickets stay simple, older residents ride without stress. "
+        "Clear timetables matter far more than flashy mobile apps."
+    )
+    bib = (
+        "\n\nReferences\n\n"
+        "Anderson, K. L., & Kowalski, M. P. (2021). Institutionalization of metropolitan "
+        "electrification infrastructure and intergovernmental fiscal equalization. "
+        "Transportation Research Part A, 148, 212-239.\n"
+        "Bhattacharya, R., Lindqvist, S., & Okafor, C. (2022). Multi-jurisdictional "
+        "decarbonization governance and operationalization constraints. Energy Policy, 164, 112890.\n"
+    )
+    table = (
+        "\n\n| Corridor | Implementation Cost | Punctuality Improvement |\n"
+        "| --- | --- | --- |\n"
+        "| North Line | 1.2M | 14.2% |\n"
+        "| South Line | 1.8M | 16.5% |\n"
+    )
+    clean_p = compute_stylometric_profile([body])
+    bib_p = compute_stylometric_profile([body + bib])
+    scrubbed_bib_p = compute_stylometric_profile([scrub_voice_sample(body + bib)])
+    table_p = compute_stylometric_profile([body + table])
+    cited_body = body.replace(
+        "at rural stops.",
+        "at rural stops (Smith et al., 2021; Jones & Patel, 2022).",
+    )
+    cited_p = compute_stylometric_profile([cited_body])
+
+    for prof in (bib_p, scrubbed_bib_p, table_p, cited_p):
+        assert abs(prof.nominalization_rate - clean_p.nominalization_rate) <= 1.0
+        assert abs(prof.long_word_rate - clean_p.long_word_rate) <= 1.5
+        assert abs(prof.sentence_len_mean - clean_p.sentence_len_mean) <= 1.5
+    assert abs(cited_p.clause_depth_mean - clean_p.clause_depth_mean) <= 0.25
+
+    # Prose merely mentioning "references" must NOT be truncated.
+    prose_with_word = (
+        "The author checked three references before submitting the report. "
+        "Every chapter stayed clear and concise."
+    )
+    ref_word_p = compute_stylometric_profile([prose_with_word])
+    assert ref_word_p.sentence_len_mean > 0
+
+
+def test_seed_classifier_plain_english_and_gate4_guards_with_negative_controls() -> None:
+    """Seed classifier, em-dash chain detection, domain allowlist, student_complete, and concluding headings."""
+    # Positive: clean natural English (plural 'many people', 'that have/are/were', 'data show', UK single quote).
+    for good in (
+        "Many people use public buses every morning.",
+        "Buses save rural commuters money each month.",
+        "City clinics provide free health checks.",
+        "The policies that have cut emissions remain popular.",
+        "The data show higher costs in rural areas.",
+        "Carbon taxes penalise rural commuters who rely on cars.",
+        "Central banks control inflation through interest rates.",
+        "Smith notes that ‘the policy fails.’",
+    ):
+        assert classify_student_seed(good) == "complete_sentence", good
+
+    # Negative: genuine ESL grammar errors and verbless bullets still classify accurately.
+    assert (
+        classify_student_seed("The policy make people pay more for bus tickets.")
+        == "rough_sentence"
+    )
+    assert classify_student_seed("Many family has no car in rural towns.") == "rough_sentence"
+    assert classify_student_seed("High rural fuel costs and poor bus links") == "bullet"
+
+    # Negative: 4 sentences each with 1 em-dash MUST trigger stylometry-rlhf-crutches (no None bypass).
+    em_dash_units = tuple(
+        SentenceUnit(
+            sentence_id=f"sec-1.p1.s{i}",
+            text=f"Municipal planners adjusted corridor {i} — cutting morning delays across busy junctions.",
+            origin="assistant",
+        )
+        for i in range(1, 5)
+    )
+    em_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Em-dash Test",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=False,
+                paragraphs=(em_dash_units,),
+            ),
+        ),
+    )
+    assert any(
+        f.code == "stylometry-rlhf-crutches"
+        for f in audit_stylometry(em_ms, standard_profile(), window_words=150)
+    )
+
+    # Positive: concrete economics nouns under esl_plain_profile do NOT falsely trigger nominalization cluster;
+    # Negative: heavy abstract nominalizations STILL trigger.
+    plain_econ = (
+        "Higher inflation raises food bills for households while weak employment cuts wage growth. "
+        "Public investment and fair regulation help local institutions sustain competition and governance. "
+        "Lower unemployment supports steady consumption and stable tax revenue across smaller regions."
+    )
+    plain_econ_sec = parse_section_markdown("sec-1", "Economics", plain_econ)
+    plain_econ_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Plain Economics",
+        sections=(plain_econ_sec,),
+    )
+    assert not any(
+        f.code == "stylometry-nominalization-cluster"
+        for f in audit_stylometry(plain_econ_ms, esl_plain_profile(), window_words=150)
+    )
+
+    # Positive: Concluding Remarks allows "In conclusion" and "as noted earlier"; body section flags meta-signpost.
+    conc_sec = parse_section_markdown(
+        "sec-2",
+        "Concluding Remarks",
+        (
+            "In conclusion, cool roofs reduce heat peaks rapidly across housing blocks. "
+            "As noted earlier, shaded bus shelters protect waiting commuters during afternoon heatwaves. "
+            "Furthermore, municipal teams gain steady resilience by pairing both steps."
+        ),
+    )
+    conc_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Heat Policy",
+        sections=(conc_sec,),
+    )
+    conc_codes = {f.code for f in audit_stylometry(conc_ms, standard_profile())}
+    assert "stylometry-meta-signposting" not in conc_codes
+    assert "stylometry-rlhf-crutches" not in conc_codes
+
+    body_signpost_sec = parse_section_markdown(
+        "sec-3",
+        "Empirical Findings",
+        "As noted earlier, shaded bus shelters protect waiting commuters during afternoon heatwaves.",
+    )
+    body_signpost_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Heat Policy",
+        sections=(body_signpost_sec,),
+    )
+    assert any(
+        f.code == "stylometry-meta-signposting"
+        for f in audit_stylometry(body_signpost_ms, standard_profile())
+    )

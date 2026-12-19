@@ -23,11 +23,7 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 
 from essay_writer.domain.ir import StudentSeedNote
-from essay_writer.domain.manuscript_codec import extract_citation_anchors
-from essay_writer.domain.stylometry import (
-    classify_student_seed,
-    recommended_writing_sheet_points,
-)
+from essay_writer.domain.stylometry import recommended_writing_sheet_points
 from essay_writer.install.mac_handoff import (
     copy_deliverable_to_mac,
     sequence_mac_deliverables_dir,
@@ -35,24 +31,34 @@ from essay_writer.install.mac_handoff import (
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.student_voice import prose_for_surface, speak
 from essay_writer.word.docx_primitives import (
-    DOCX_OPEN_ERRORS,
-    MAX_DOCX_TEXT_CHARS,
-    WORD_TITLE_LIMIT,
     add_heading,
     document_title,
-    docx_style_names,
     drop_stale_styles_with_effects,
     font,
-    open_docx_safe,
     paragraph,
-    paragraph_style_name,
-    paragraph_text,
     read_docx_bytes_bounded,
     save_docx,
     strip_control_and_bidi,
     style_document,
 )
 from essay_writer.word.essay_draft import attach_word_chat
+from essay_writer.word.writing_sheet_extract import (
+    DRAFT_LABEL,
+    DRAFT_PLACEHOLDER,
+    GUIDE_BORDER,
+    GUIDE_END_MARKER,
+    GUIDE_FILL,
+    GUIDE_START_MARKER,
+    INSTRUCTIONS_BORDER,
+    INSTRUCTIONS_END_MARKER,
+    INSTRUCTIONS_FILL,
+    INSTRUCTIONS_START_MARKER,
+    LEADING_HASHES_RE,
+    MAX_WRITING_SHEET_HEADING_CHARS,
+    extract_student_seed_notes,
+    extract_writing_sheet,
+    writing_sheet_to_outline_markdown,
+)
 from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
@@ -89,21 +95,23 @@ WRITING_SHEET_TOOL = "essay_writing_sheet"
 WRITING_SHEET_NAME = "writing-sheet.docx"
 WRITING_SHEET_OUTLINE_NAME = "writing-sheet-draft.md"
 
-INSTRUCTIONS_START_MARKER = "[Instructions]"
-INSTRUCTIONS_END_MARKER = "[End instructions]"
-GUIDE_START_MARKER = "[Section guide]"
-GUIDE_END_MARKER = "[End section guide]"
-DRAFT_LABEL = "Your draft:"
-DRAFT_PLACEHOLDER = "[Type or click Dictate here to write this section.]"
-
-_INSTRUCTIONS_FILL = "EEF3F8"
-_INSTRUCTIONS_BORDER = "4A6FA5"
-_GUIDE_FILL = "F2F4F7"
-_GUIDE_BORDER = "9AA5B1"
-_BOX_FILLS = frozenset({_GUIDE_FILL.casefold(), _INSTRUCTIONS_FILL.casefold()})
+_INSTRUCTIONS_FILL = INSTRUCTIONS_FILL
+_INSTRUCTIONS_BORDER = INSTRUCTIONS_BORDER
+_GUIDE_FILL = GUIDE_FILL
+_GUIDE_BORDER = GUIDE_BORDER
+_LEADING_HASHES = LEADING_HASHES_RE
 _MUTED_RGB = RGBColor(0x4A, 0x55, 0x68)
 _PLACEHOLDER_RGB = RGBColor(0x6B, 0x72, 0x80)
-MAX_WRITING_SHEET_HEADING_CHARS = 160
+
+_REEXPORTED_EXTRACT = (
+    DRAFT_LABEL,
+    DRAFT_PLACEHOLDER,
+    GUIDE_END_MARKER,
+    GUIDE_START_MARKER,
+    INSTRUCTIONS_END_MARKER,
+    INSTRUCTIONS_START_MARKER,
+    MAX_WRITING_SHEET_HEADING_CHARS,
+)
 
 _BANNED_TERMS = re.compile(
     r"\b(?:gptzero|zerogpt|turnitin|grammarly|humanizer|quillbot|copyleaks|originality\.ai|pangram|ai-score)\b"
@@ -112,7 +120,6 @@ _BANNED_TERMS = re.compile(
 )
 _MULTI_SPACE = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCT = re.compile(r" +([.,;:])")
-_LEADING_HASHES = re.compile(r"^#{1,6}\s+")
 _WORD_TARGET_INT_RE = re.compile(r"\b(\d{1,2}(?:,\d{3})+|\d{3,6})\b")
 
 
@@ -133,89 +140,6 @@ def recommended_point_count(target_words: int | str | None) -> int | None:
             return None
         return recommended_writing_sheet_points(parsed)
     return None
-
-
-def extract_student_seed_notes(
-    source: Mapping[str, Any] | Sequence[Mapping[str, Any]] | str,
-) -> tuple[StudentSeedNote, ...]:
-    """Convert extracted writing-sheet sections or outline markdown into typed StudentSeedNotes."""
-    section_items: list[tuple[str, list[str]]] = []
-
-    if isinstance(source, str):
-        current_id = "sec-1"
-        current_blocks: list[str] = []
-        sec_idx = 0
-        raw_blocks = re.split(r"\r?\n[ \t]*\r?\n+", source.strip()) if source.strip() else []
-        for block in raw_blocks:
-            stripped = block.strip()
-            if not stripped:
-                continue
-            if _LEADING_HASHES.match(stripped):
-                if current_blocks:
-                    section_items.append((current_id, current_blocks))
-                    current_blocks = []
-                sec_idx += 1
-                current_id = f"sec-{sec_idx}"
-                lines = [ln.strip() for ln in stripped.splitlines() if ln.strip()]
-                if len(lines) > 1:
-                    body = "\n".join(lines[1:]).strip()
-                    if body:
-                        current_blocks.append(body)
-            else:
-                if sec_idx == 0:
-                    sec_idx = 1
-                    current_id = "sec-1"
-                current_blocks.append(stripped)
-        if current_blocks:
-            section_items.append((current_id, current_blocks))
-    else:
-        raw_sections: Sequence[Any]
-        if isinstance(source, Mapping):
-            candidate = source.get("sections")
-            raw_sections = (
-                candidate
-                if isinstance(candidate, Sequence) and not isinstance(candidate, (str, bytes))
-                else ()
-            )
-        else:
-            raw_sections = source
-
-        for idx, sec in enumerate(raw_sections, start=1):
-            if not isinstance(sec, Mapping):
-                continue
-            sec_id = str(sec.get("section_id") or f"sec-{idx}")
-            paras: list[str] = []
-            raw_paras = sec.get("paragraphs")
-            if isinstance(raw_paras, Sequence) and not isinstance(raw_paras, (str, bytes)):
-                for item in raw_paras:
-                    if isinstance(item, str) and item.strip():
-                        paras.append(item.strip())
-            elif isinstance(sec.get("body"), str) and sec["body"].strip():
-                for block in re.split(r"\r?\n[ \t]*\r?\n+", sec["body"].strip()):
-                    if block.strip():
-                        paras.append(block.strip())
-            if paras:
-                section_items.append((sec_id, paras))
-
-    notes: list[StudentSeedNote] = []
-    for sec_id, paras in section_items:
-        for note_idx, raw_text in enumerate(paras, start=1):
-            cleaned = raw_text.strip()
-            if not cleaned:
-                continue
-            kind = classify_student_seed(cleaned)
-            anchors = extract_citation_anchors(cleaned)
-            cids = tuple(dict.fromkeys(anchor.source_id for anchor in anchors))
-            notes.append(
-                StudentSeedNote(
-                    note_id=f"{sec_id}.note-{note_idx}",
-                    section_id=sec_id,
-                    kind=kind,
-                    raw_text=cleaned,
-                    citation_ids=cids,
-                )
-            )
-    return tuple(notes)
 
 
 def _clean_text(value: object) -> str:
@@ -653,259 +577,6 @@ def write_writing_sheet(
     )
     save_docx(destination, document)
     return destination
-
-
-def writing_sheet_to_outline_markdown(extracted: Mapping[str, Any]) -> str:
-    """Render extracted writing-sheet sections as ``outline_primary``-compatible markdown."""
-    raw_sections = extracted.get("sections")
-    if not isinstance(raw_sections, Sequence) or isinstance(raw_sections, (str, bytes, bytearray)):
-        return ""
-    blocks: list[str] = []
-    for section in raw_sections:
-        if not isinstance(section, Mapping):
-            continue
-        heading = str(section.get("heading") or "").strip()
-        if not heading:
-            continue
-        raw_paragraphs = section.get("paragraphs")
-        paragraphs = (
-            [p.strip() for p in raw_paragraphs if isinstance(p, str) and p.strip()]
-            if isinstance(raw_paragraphs, Sequence)
-            and not isinstance(raw_paragraphs, (str, bytes, bytearray))
-            else []
-        )
-        if paragraphs:
-            blocks.append(f"## {heading}\n\n" + "\n\n".join(paragraphs))
-        else:
-            blocks.append(f"## {heading}")
-    if not blocks:
-        return ""
-    return "\n\n".join(blocks) + "\n"
-
-
-_WRITING_SHEET_MARKERS = frozenset(
-    {
-        INSTRUCTIONS_START_MARKER,
-        INSTRUCTIONS_END_MARKER,
-        GUIDE_START_MARKER,
-        GUIDE_END_MARKER,
-        DRAFT_LABEL,
-        DRAFT_PLACEHOLDER,
-    }
-)
-
-
-def _is_heading_one(style_name: str) -> bool:
-    return style_name.casefold().replace(" ", "") == "heading1"
-
-
-def _has_box_shading(para: Any) -> bool:
-    """True when a paragraph carries generated guide (F2F4F7) or instructions (EEF3F8) fill."""
-    p_pr = para._p.find(qn("w:pPr"))
-    if p_pr is None:
-        return False
-    shd = p_pr.find(qn("w:shd"))
-    if shd is None:
-        return False
-    fill = shd.get(qn("w:fill"))
-    return isinstance(fill, str) and fill.strip().casefold() in _BOX_FILLS
-
-
-def _has_guide_box_shading(para: Any) -> bool:
-    """True when a paragraph carries the generated section-guide or instructions box fill."""
-    return _has_box_shading(para)
-
-
-def _is_sheet_marker(text: str) -> bool:
-    return text in _WRITING_SHEET_MARKERS or text.startswith(DRAFT_LABEL)
-
-
-def _collapse_soft_breaks(text: str) -> str:
-    """Collapse soft breaks, tabs, and repeated whitespace inside a single paragraph."""
-    return " ".join(strip_control_and_bidi(text).split())
-
-
-def _fallback_heading_indices(
-    entries: Sequence[tuple[str, str]],
-    paragraphs: Sequence[Any],
-) -> set[int]:
-    """Identify non-empty, non-marker, unshaded paragraphs immediately preceding ``[Section guide]``."""
-    indices: set[int] = set()
-    prev_non_empty: int | None = None
-    for idx, (text, _style_name) in enumerate(entries):
-        if not text:
-            continue
-        if text == GUIDE_START_MARKER and prev_non_empty is not None:
-            prev_text, prev_style = entries[prev_non_empty]
-            if (
-                not _is_heading_one(prev_style)
-                and not _is_sheet_marker(prev_text)
-                and not _has_box_shading(paragraphs[prev_non_empty])
-            ):
-                indices.add(prev_non_empty)
-        prev_non_empty = idx
-    return indices
-
-
-def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
-    """Safely extract student-written prose from a returned ``writing-sheet.docx``."""
-    try:
-        document = open_docx_safe(source)
-    except OSError:
-        raise
-    except DOCX_OPEN_ERRORS as exc:
-        raise ValueError(f"Word document could not be opened: {exc}") from exc
-
-    style_names = docx_style_names(document)
-    entries: list[tuple[str, str]] = []
-    doc_paragraphs: list[Any] = []
-    total_chars = 0
-    for doc_para in document.paragraphs:
-        raw_text = paragraph_text(doc_para)
-        total_chars += len(raw_text)
-        if total_chars > MAX_DOCX_TEXT_CHARS:
-            raise ValueError("Word document text exceeds size limit.")
-        collapsed = _collapse_soft_breaks(raw_text)
-        entries.append((collapsed, paragraph_style_name(doc_para, style_names)))
-        doc_paragraphs.append(doc_para)
-
-    fallback_headings = _fallback_heading_indices(entries, doc_paragraphs)
-    visible_title = ""
-    in_instructions = False
-    instructions_is_shaded = False
-    in_guide = False
-    guide_is_shaded = False
-    after_guide_end = False
-    awaiting_draft_start = False
-    sections: list[dict[str, Any]] = []
-    current: dict[str, Any] | None = None
-
-    for idx, ((text, style_name), para) in enumerate(zip(entries, doc_paragraphs, strict=True)):
-        shaded = _has_box_shading(para)
-        if _is_heading_one(style_name) or idx in fallback_headings:
-            in_instructions = False
-            instructions_is_shaded = False
-            in_guide = False
-            guide_is_shaded = False
-            after_guide_end = False
-            heading_text = text[:MAX_WRITING_SHEET_HEADING_CHARS].strip()
-            if heading_text:
-                current = {"heading": heading_text, "paragraphs": []}
-                sections.append(current)
-                awaiting_draft_start = True
-            continue
-
-        if not text:
-            continue
-
-        if text == INSTRUCTIONS_START_MARKER:
-            in_instructions = True
-            instructions_is_shaded = shaded
-            continue
-        if text == INSTRUCTIONS_END_MARKER:
-            in_instructions = False
-            instructions_is_shaded = False
-            continue
-        if in_instructions:
-            if instructions_is_shaded and not shaded:
-                in_instructions = False
-                instructions_is_shaded = False
-            else:
-                continue
-
-        if text == GUIDE_START_MARKER:
-            if current is not None:
-                in_guide = True
-                guide_is_shaded = shaded
-                after_guide_end = False
-            continue
-        if text == GUIDE_END_MARKER:
-            if current is not None:
-                in_guide = False
-                guide_is_shaded = False
-                awaiting_draft_start = True
-                after_guide_end = True
-            continue
-
-        if shaded and not after_guide_end:
-            continue
-
-        if current is None:
-            if not visible_title:
-                visible_title = text[:WORD_TITLE_LIMIT].strip()
-            continue
-
-        if in_guide:
-            if text == DRAFT_LABEL:
-                in_guide = False
-                guide_is_shaded = False
-                awaiting_draft_start = False
-                continue
-            if text.startswith(DRAFT_LABEL):
-                remainder = text[len(DRAFT_LABEL) :].strip()
-                in_guide = False
-                guide_is_shaded = False
-                awaiting_draft_start = False
-                if remainder and remainder != DRAFT_PLACEHOLDER:
-                    current["paragraphs"].append(remainder)
-                continue
-            if guide_is_shaded and not shaded:
-                in_guide = False
-                guide_is_shaded = False
-                awaiting_draft_start = True
-            else:
-                continue
-
-        if text == DRAFT_PLACEHOLDER:
-            continue
-        if DRAFT_PLACEHOLDER in text:
-            text = " ".join(text.replace(DRAFT_PLACEHOLDER, " ").split()).strip()
-            if not text:
-                continue
-
-        if awaiting_draft_start:
-            if text == DRAFT_LABEL:
-                awaiting_draft_start = False
-                continue
-            if text.startswith(DRAFT_LABEL):
-                remainder = text[len(DRAFT_LABEL) :].strip()
-                awaiting_draft_start = False
-                if remainder and remainder != DRAFT_PLACEHOLDER:
-                    current["paragraphs"].append(remainder)
-                continue
-            awaiting_draft_start = False
-
-        current["paragraphs"].append(text)
-
-    core_title = _collapse_soft_breaks(document.core_properties.title or "")
-    title = (visible_title or core_title)[:WORD_TITLE_LIMIT].strip()
-    output_sections: list[dict[str, Any]] = []
-    empty_sections: list[str] = []
-    total_words = 0
-
-    for sec in sections:
-        paras: list[str] = sec["paragraphs"]
-        words = sum(len(item.split()) for item in paras)
-        total_words += words
-        if not paras:
-            empty_sections.append(sec["heading"])
-        output_sections.append(
-            {
-                "heading": sec["heading"],
-                "paragraphs": paras,
-                "words": words,
-            }
-        )
-
-    result: dict[str, Any] = {
-        "title": title,
-        "sections": output_sections,
-        "total_words": total_words,
-        "empty_sections": empty_sections,
-        "markdown": "",
-    }
-    result["markdown"] = writing_sheet_to_outline_markdown(result)
-    return result
 
 
 def _default_voice_hint() -> str | None:

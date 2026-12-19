@@ -200,13 +200,23 @@ _SKIP_LABELS = frozenset(
 _GENERAL = re.compile(
     r"(?i)\b(?:"
     r"it is (?:widely |generally |often )?(?:known|accepted|argued|important|clear)"
-    r"|(?:many|several) (?:scholars|authors|studies|writers)"
+    r"|(?:many|several) (?:scholars|authors|studies|writers|researchers)"
     r"|this (?:topic|issue|subject) (?:is|has been)"
     r"|in the modern world"
     r"|in today'?s world"
-    r"|as (?:noted|discussed|mentioned) above"
     r"|research (?:shows|suggests|indicates)"
     r")\b"
+)
+_ECHO_GENERAL = re.compile(r"(?i)\bas (?:noted|discussed|mentioned) above\b")
+_DIRECT_QUOTE_SPAN = re.compile(
+    r'"[^"\n]{1,600}"|\u201c[^\u201d\n]{1,600}\u201d|\u2018[^\u2019\n]{1,600}\u2019'
+    r"|(?<![A-Za-z0-9])'[^'\n]{1,600}'(?![A-Za-z])"
+)
+_QUANTITATIVE_DATA = re.compile(
+    r"(?i)(?:\b\d+(?:\.\d+)?\s*(?:%|°[cf]?)"
+    r"|\b\d+(?:\.\d+)?\s*(?:percent|per\s+cent|degrees?|km|kg|mg|"
+    r"hours?|minutes?|days?|months?|years?|million|billion|thousand|fold)\b"
+    r"|[£$€¥]\s*\d+|\bn\s*=\s*\d+\b)"
 )
 _SIMULATION = re.compile(r"(?i)\bsimulation events?\b|\bsimulation\b")
 _GROUP = re.compile(r"(?i)\bgroup (?:assessment|coursework|project|report|assignment)\b")
@@ -669,7 +679,7 @@ def invented_simulation(
     return issues
 
 
-def decorative_citations(text: str) -> list[str]:
+def decorative_citations(text: str, *, in_conclusion: bool = False) -> list[str]:
     """Marker-style parked citations: a citation on a general sentence, or a citation alone."""
     if not isinstance(text, str) or not text.strip():
         return []
@@ -680,8 +690,17 @@ def decorative_citations(text: str) -> list[str]:
             continue
         stripped = mask_markers(sentence)
         words = WORD.findall(stripped)
-        general = _GENERAL.search(sentence) is not None
-        if general or len(words) < 3:
+        if len(words) < 3:
+            parked.append(sentence)
+            continue
+        non_quoted = _DIRECT_QUOTE_SPAN.sub(" ", stripped)
+        if len(words) >= 6 and _QUANTITATIVE_DATA.search(non_quoted) is not None:
+            continue
+        has_core_general = _GENERAL.search(non_quoted) is not None
+        has_echo_general = (
+            not (in_conclusion and len(words) >= 8) and _ECHO_GENERAL.search(non_quoted) is not None
+        )
+        if has_core_general or has_echo_general:
             parked.append(sentence)
     return parked
 
