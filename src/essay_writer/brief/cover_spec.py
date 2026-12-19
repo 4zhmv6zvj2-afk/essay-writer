@@ -51,7 +51,7 @@ _LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
 _TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
 _COVER_CLAUSE_BODY = r"([^\n.]++(?:\.(?!\s+[A-Z]|\s*$)[^\n.]*+)*+)"
 _TITLE_PAGE = re.compile(
-    rf"(?im)^[ \t]*\|?[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*(?::\s*\|?|\|)\s*(.+)$"
+    rf"(?im)^[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*:\s*\|?\s*([^|\n]+)$"
 )
 _TITLE_PAGE_SAYS = re.compile(
     rf"(?im){_TITLE_LEAD}"
@@ -270,12 +270,15 @@ _CRUMB_LABEL = re.compile(
     r"(?i)(?:"
     r"\b(?:length|lengths|structure|structures|presentation|formatting|layout|"
     r"margins?|tutorials|guidance|fluent|marking|criteria|criterion|rubric|"
-    r"fonts?|spacing|abstract|executive\s+summary|table\s+of\s+contents|"
-    r"introduction|conclusion|methodology|literature\s+review|discussion|"
-    r"recommendations?|bibliography)\b|"
+    r"fonts?|spacing)\b|"
     r"\bacademic\s+style\b|"
     r"\b(?:it\s+)?should\s+specify\b"
     r")"
+)
+_DOC_SECTION_LABEL = re.compile(
+    r"(?i)\b(?:abstract|executive\s+summary|table\s+of\s+contents|"
+    r"introduction|conclusion|methodology|literature\s+review|discussion|"
+    r"recommendations?|bibliography)\b"
 )
 _STATUS_LINE = re.compile(r"(?i)^(?:drafts?|final|final draft|first draft|the draft)$")
 _NOT_A_FIELD = frozenset(
@@ -714,7 +717,7 @@ def _not_a_cover_field(phrase: str, values: list[str]) -> bool:
         return True
     if _INSTRUCTION_WORD.search(phrase) or _LAYOUT_WORD.search(phrase):
         return True
-    if _CRUMB_LABEL.search(phrase):
+    if _CRUMB_LABEL.search(phrase) or _DOC_SECTION_LABEL.search(phrase):
         return True
     words = [word.strip(" .:-") for word in folded.split()]
     words = [word for word in words if word]
