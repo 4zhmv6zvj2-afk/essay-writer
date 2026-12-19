@@ -55,6 +55,7 @@ from essay_writer.word.writing_sheet_extract import (
     INSTRUCTIONS_START_MARKER,
     LEADING_HASHES_RE,
     MAX_WRITING_SHEET_HEADING_CHARS,
+    MUTED_RGB_TUPLE,
     extract_student_seed_notes,
     extract_writing_sheet,
     writing_sheet_to_outline_markdown,
@@ -100,7 +101,7 @@ _INSTRUCTIONS_BORDER = INSTRUCTIONS_BORDER
 _GUIDE_FILL = GUIDE_FILL
 _GUIDE_BORDER = GUIDE_BORDER
 _LEADING_HASHES = LEADING_HASHES_RE
-_MUTED_RGB = RGBColor(0x4A, 0x55, 0x68)
+_MUTED_RGB = RGBColor(*MUTED_RGB_TUPLE)
 _PLACEHOLDER_RGB = RGBColor(0x6B, 0x72, 0x80)
 
 _REEXPORTED_EXTRACT = (

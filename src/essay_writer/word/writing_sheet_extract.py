@@ -13,6 +13,7 @@ from docx.oxml.ns import qn
 from essay_writer.domain.ir import StudentSeedNote
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed
+from essay_writer.domain.stylometry_cleaning import BULLET_PREFIX_RE
 from essay_writer.word.docx_ooxml import iter_body_blocks, iter_table_row_paragraphs
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
@@ -42,26 +43,23 @@ _GUIDE_FILL_RGB: Final[tuple[int, int, int]] = (0xF2, 0xF4, 0xF7)
 _INSTRUCTIONS_FILL_RGB: Final[tuple[int, int, int]] = (0xEE, 0xF3, 0xF8)
 _GUIDE_BORDER_RGB: Final[tuple[int, int, int]] = (0x9A, 0xA5, 0xB1)
 _INSTRUCTIONS_BORDER_RGB: Final[tuple[int, int, int]] = (0x4A, 0x6F, 0xA5)
-_MUTED_RUN_RGB: Final[tuple[int, int, int]] = (0x4A, 0x55, 0x68)
+MUTED_RGB_TUPLE: Final[tuple[int, int, int]] = (0x4A, 0x55, 0x68)
 _COLORSYNC_TOLERANCE: Final[int] = 4
 
 _ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 LEADING_HASHES_RE: Final[re.Pattern[str]] = re.compile(r"^#{1,6}\s+")
 _ESCAPED_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^\\(#{1,6}\s+)")
 _RAW_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^(#{1,6})(\s+)")
-_BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[-*•–—]\s+|\d{1,2}[.)]\s+)")
 
 _INSTRUCTIONS_START_RE: Final[re.Pattern[str]] = re.compile(r"^\[instructions\]$", re.IGNORECASE)
 _INSTRUCTIONS_END_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\[end\s*instructions\](?:\s*(.*))?$", re.IGNORECASE
+    r"^\[end\s*instructions\]\s*(.*)$", re.IGNORECASE
 )
 _GUIDE_START_RE: Final[re.Pattern[str]] = re.compile(r"^\[section\s*guide\]$", re.IGNORECASE)
 _GUIDE_END_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\[end\s*section\s*guide\](?:\s*(.*))?$", re.IGNORECASE
+    r"^\[end\s*section\s*guide\]\s*(.*)$", re.IGNORECASE
 )
-_DRAFT_LABEL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^your\s*draft\s*:(?:\s*(.*))?$", re.IGNORECASE
-)
+_DRAFT_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^your\s*draft\s*:\s*(.*)$", re.IGNORECASE)
 _DRAFT_PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(
     r"\[type\s+or\s+click\s+dictate\s+here\s+to\s+write\s+this\s+section\.?\]",
     re.IGNORECASE,
@@ -161,11 +159,6 @@ def _has_box_shading(para: Any) -> bool:
     return False
 
 
-def _has_guide_box_shading(para: Any) -> bool:
-    """True when a paragraph carries the generated section-guide or instructions box fill."""
-    return _has_box_shading(para)
-
-
 def _has_box_border(p_el: Any) -> bool:
     p_pr = p_el.find(_W_PPR)
     if p_pr is None:
@@ -193,7 +186,7 @@ def _has_muted_guide_runs(p_el: Any) -> bool:
             return False
         color_el = r_pr.find(_W_COLOR)
         is_muted = color_el is not None and _near_rgb(
-            _parse_hex_rgb(color_el.get(_W_VAL)), (_MUTED_RUN_RGB,)
+            _parse_hex_rgb(color_el.get(_W_VAL)), (MUTED_RGB_TUPLE,)
         )
         sz_el = r_pr.find(_W_SZ)
         i_el = r_pr.find(_W_I)
@@ -292,7 +285,7 @@ def _split_paragraph_entries(
         raw_lines = [_collapse_soft_breaks(ln) for ln in raw_text.splitlines()]
         lines = [ln for ln in raw_lines if ln]
         has_marker_line = any(_is_sheet_marker(ln) for ln in lines)
-        bullet_line_count = sum(1 for ln in lines if _BULLET_PREFIX_RE.match(ln))
+        bullet_line_count = sum(1 for ln in lines if BULLET_PREFIX_RE.match(ln))
         if len(lines) >= 2 and (has_marker_line or bullet_line_count >= 2):
             return [
                 _ExtractedEntry(
@@ -408,7 +401,7 @@ def _append_student_text(
     cleaned = _strip_draft_placeholder(text)
     if not cleaned:
         return
-    if is_bullet and not _BULLET_PREFIX_RE.match(cleaned):
+    if is_bullet and not BULLET_PREFIX_RE.match(cleaned):
         cleaned = f"- {cleaned}"
     current["paragraphs"].append(cleaned)
 
@@ -534,6 +527,34 @@ def extract_student_seed_notes(
     return tuple(notes)
 
 
+def _build_extraction_result(
+    sections: Sequence[Mapping[str, Any]],
+    *,
+    visible_title: str,
+    core_title: str,
+) -> dict[str, Any]:
+    title = (visible_title or core_title)[:WORD_TITLE_LIMIT].strip()
+    output_sections: list[dict[str, Any]] = []
+    empty_sections: list[str] = []
+    total_words = 0
+    for sec in sections:
+        paras: list[str] = list(sec["paragraphs"])
+        words = sum(len(item.split()) for item in paras)
+        total_words += words
+        if not paras:
+            empty_sections.append(sec["heading"])
+        output_sections.append({"heading": sec["heading"], "paragraphs": paras, "words": words})
+    result: dict[str, Any] = {
+        "title": title,
+        "sections": output_sections,
+        "total_words": total_words,
+        "empty_sections": empty_sections,
+        "markdown": "",
+    }
+    result["markdown"] = writing_sheet_to_outline_markdown(result)
+    return result
+
+
 def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
     """Safely extract student-written prose from a returned ``writing-sheet.docx``."""
     try:
@@ -566,134 +587,75 @@ def extract_writing_sheet(source: Path | bytes | bytearray) -> dict[str, Any]:
             or idx in fallback_headings
         )
         if is_section_heading:
-            in_instructions = False
-            instructions_is_box = False
-            in_guide = False
-            guide_is_box = False
-            after_guide_end = False
+            in_instructions = instructions_is_box = False
+            in_guide = guide_is_box = after_guide_end = False
             heading_text = text[:MAX_WRITING_SHEET_HEADING_CHARS].strip()
             if heading_text:
                 current = {"heading": heading_text, "paragraphs": []}
                 sections.append(current)
                 awaiting_draft_start = True
             continue
-
         if not text:
             continue
 
         if _INSTRUCTIONS_START_RE.match(text):
-            in_instructions = True
-            instructions_is_box = box_styled
+            in_instructions, instructions_is_box = True, box_styled
             continue
-        instr_end = _INSTRUCTIONS_END_RE.match(text)
-        if instr_end is not None:
-            in_instructions = False
-            instructions_is_box = False
-            remainder = (instr_end.group(1) or "").strip()
-            if not remainder:
+        if (instr_end := _INSTRUCTIONS_END_RE.match(text)) is not None:
+            in_instructions = instructions_is_box = False
+            text = instr_end.group(1).strip()
+            if not text:
                 continue
-            text = remainder
             box_styled = False
         if in_instructions:
             if instructions_is_box and not box_styled:
-                in_instructions = False
-                instructions_is_box = False
+                in_instructions = instructions_is_box = False
             else:
                 continue
 
         if _GUIDE_START_RE.match(text):
             if current is not None:
-                in_guide = True
-                guide_is_box = box_styled
-                after_guide_end = False
+                in_guide, guide_is_box, after_guide_end = True, box_styled, False
             continue
-        guide_end = _GUIDE_END_RE.match(text)
-        if guide_end is not None:
+        if (guide_end := _GUIDE_END_RE.match(text)) is not None:
             if current is not None:
-                in_guide = False
-                guide_is_box = False
-                awaiting_draft_start = True
-                after_guide_end = True
-            remainder = (guide_end.group(1) or "").strip()
-            if not remainder or current is None:
+                in_guide = guide_is_box = False
+                awaiting_draft_start = after_guide_end = True
+            text = guide_end.group(1).strip()
+            if not text or current is None:
                 continue
-            text = remainder
             box_styled = False
 
-        if current is not None:
+        if current is not None and (in_guide or awaiting_draft_start or not after_guide_end):
             draft_match = _DRAFT_LABEL_RE.match(text)
-            if draft_match is not None and (
-                in_guide or awaiting_draft_start or not after_guide_end
-            ):
-                in_guide = False
-                guide_is_box = False
+            if draft_match is not None:
+                in_guide = guide_is_box = awaiting_draft_start = False
                 after_guide_end = True
-                awaiting_draft_start = False
-                remainder = (draft_match.group(1) or "").strip()
-                if remainder:
+                if remainder := draft_match.group(1).strip():
                     _append_student_text(current, remainder, is_bullet=entry.is_bullet)
                 continue
 
         if box_styled and not after_guide_end:
             continue
-
         if current is None:
             if not visible_title:
                 visible_title = text[:WORD_TITLE_LIMIT].strip()
             continue
-
         if in_guide:
             if guide_is_box and not box_styled:
-                in_guide = False
-                guide_is_box = False
-                after_guide_end = True
-                awaiting_draft_start = True
+                in_guide = guide_is_box = False
+                after_guide_end = awaiting_draft_start = True
             else:
                 continue
 
         cleaned = _strip_draft_placeholder(text)
         if not cleaned:
             continue
-
-        if awaiting_draft_start:
-            draft_match = _DRAFT_LABEL_RE.match(cleaned)
-            if draft_match is not None:
-                after_guide_end = True
-                awaiting_draft_start = False
-                remainder = (draft_match.group(1) or "").strip()
-                if remainder:
-                    _append_student_text(current, remainder, is_bullet=entry.is_bullet)
-                continue
-            awaiting_draft_start = False
-
+        awaiting_draft_start = False
         _append_student_text(current, cleaned, is_bullet=entry.is_bullet)
 
-    core_title = _collapse_soft_breaks(document.core_properties.title or "")
-    title = (visible_title or core_title)[:WORD_TITLE_LIMIT].strip()
-    output_sections: list[dict[str, Any]] = []
-    empty_sections: list[str] = []
-    total_words = 0
-
-    for sec in sections:
-        paras: list[str] = sec["paragraphs"]
-        words = sum(len(item.split()) for item in paras)
-        total_words += words
-        if not paras:
-            empty_sections.append(sec["heading"])
-        output_sections.append(
-            {
-                "heading": sec["heading"],
-                "paragraphs": paras,
-                "words": words,
-            }
-        )
-
-    result: dict[str, Any] = {
-        "title": title,
-        "sections": output_sections,
-        "total_words": total_words,
-        "empty_sections": empty_sections,
-        "markdown": "",
-    }
-    result["markdown"] = writing_sheet_to_outline_markdown(result)
-    return result
+    return _build_extraction_result(
+        sections,
+        visible_title=visible_title,
+        core_title=_collapse_soft_breaks(document.core_properties.title or ""),
+    )

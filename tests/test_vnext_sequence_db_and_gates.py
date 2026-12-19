@@ -953,7 +953,9 @@ def test_gates_decorative_citation_and_reflective_diary_guards_with_negatives() 
     assert not any(b.code == "contract-genre-structure" for b in diary_rep.blockers)
     assert not any(a.code == "stylometry-unsourced-filler" for a in diary_rep.advisories)
 
-    # 2b. Negative: third-person reflective diary with non-diary heading STILL triggers contract-genre-structure.
+    # 2b. Negative: third-person reflective diary (even with lowercase '(i)' numeral) STILL triggers
+    #     contract-genre-structure, and body echoes / vague conclusion echoes / single-quoted platitudes
+    #     STILL trigger citation-decorative.
     bad_diary_ms = ManuscriptIR(
         sequence_id="URB7021-1",
         revision=1,
@@ -964,7 +966,7 @@ def test_gates_decorative_citation_and_reflective_diary_guards_with_negatives() 
             parse_section_markdown(
                 "sec-1",
                 "Clinical Placement",
-                "Nurses complete morning handovers across acute wards. Checklists improve patient safety.",
+                "Nurses complete (i) morning handovers across acute wards. Checklists improve patient safety.",
             ),
         ),
     )
@@ -976,3 +978,29 @@ def test_gates_decorative_citation_and_reflective_diary_guards_with_negatives() 
     )
     assert bad_diary_rep.passed is False
     assert any(b.code == "contract-genre-structure" for b in bad_diary_rep.blockers)
+
+    for bad_sec_heading, bad_text in (
+        (
+            "Analysis",
+            "As discussed above, reflective coatings cut peak indoor heat rapidly across trial blocks [@S1, p. 12].",
+        ),
+        (
+            "Concluding Remarks",
+            "As discussed above, this is important [@S1, p. 12].",
+        ),
+        (
+            "Analysis",
+            "Smith wrote 'Research shows that leadership is important' [@S1, p. 12].",
+        ),
+    ):
+        dec_ms = ManuscriptIR(
+            sequence_id="URB7022-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="c" * 64,
+            title="Urban Policy",
+            sections=(parse_section_markdown("sec-1", bad_sec_heading, bad_text),),
+        )
+        dec_rep = run_unified_gates(dec_ms, evidence=_sample_evidence(), profile=standard_profile())
+        assert dec_rep.passed is False, bad_text
+        assert any(b.code == "citation-decorative" for b in dec_rep.blockers), bad_text

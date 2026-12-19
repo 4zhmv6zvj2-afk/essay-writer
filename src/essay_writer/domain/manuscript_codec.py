@@ -1216,20 +1216,6 @@ def _prepare_seed_candidates(
     return prepared
 
 
-def _match_seed_note(
-    sentence_text: str,
-    seed_notes: Sequence[StudentSeedNote],
-) -> tuple[SentenceOrigin, StudentSeedNote | None]:
-    if _is_direct_quote_sentence(sentence_text):
-        return "quote", None
-    if not seed_notes:
-        return "assistant", None
-    origin, seed, _matched_text = _match_seed_note_prepared(
-        sentence_text, _prepare_seed_candidates(seed_notes)
-    )
-    return origin, seed
-
-
 def _match_seed_note_prepared(
     sentence_text: str,
     prepared_seeds: Sequence[tuple[StudentSeedNote, str, set[str]]],

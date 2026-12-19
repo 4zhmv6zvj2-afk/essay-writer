@@ -102,89 +102,11 @@ _YEAR_BEFORE_RE: Final[re.Pattern[str]] = re.compile(r"(?:^|[\s(,;:])(?:1[6-9]\d
 _EXPANSION_CONNECTORS: Final[frozenset[str]] = frozenset(
     "a an and as at by de del der des du for from in la le les of on or the to van von with".split()
 )
-# Codes valid as currency or measurement/data units when adjacent to a numeric quantity.
 _NUMERIC_UNIT_OR_CURRENCY_CODES: Final[frozenset[str]] = frozenset(
-    {
-        "AED",
-        "ALL",
-        "ARS",
-        "AUD",
-        "BDT",
-        "BGN",
-        "BHD",
-        "BPM",
-        "BRL",
-        "CAD",
-        "CHF",
-        "CLP",
-        "CM",
-        "COP",
-        "CUP",
-        "CZK",
-        "DB",
-        "DKK",
-        "EGP",
-        "GB",
-        "GHZ",
-        "GW",
-        "GWH",
-        "HKD",
-        "HUF",
-        "HZ",
-        "IDR",
-        "ILS",
-        "INR",
-        "ISK",
-        "JOD",
-        "KB",
-        "KES",
-        "KG",
-        "KHZ",
-        "KM",
-        "KPH",
-        "KRW",
-        "KW",
-        "KWD",
-        "KWH",
-        "LKR",
-        "MB",
-        "MG",
-        "MHZ",
-        "ML",
-        "MM",
-        "MPH",
-        "MW",
-        "MWH",
-        "MXN",
-        "MYR",
-        "NGN",
-        "NOK",
-        "NZD",
-        "OMR",
-        "PB",
-        "PEN",
-        "PHP",
-        "PKR",
-        "PLN",
-        "PPB",
-        "PPM",
-        "PSI",
-        "QAR",
-        "RON",
-        "RPM",
-        "RUB",
-        "SAR",
-        "SEK",
-        "SGD",
-        "TB",
-        "THB",
-        "TOP",
-        "TRY",
-        "TWD",
-        "UAH",
-        "VND",
-        "ZAR",
-    }
+    "AED ALL ARS AUD BDT BGN BHD BPM BRL CAD CHF CLP CM COP CUP CZK DB DKK EGP GB GHZ GW GWH "
+    "HKD HUF HZ IDR ILS INR ISK JOD KB KES KG KHZ KM KPH KRW KW KWD KWH LKR MB MG MHZ ML MM "
+    "MPH MW MWH MXN MYR NGN NOK NZD OMR PB PEN PHP PKR PLN PPB PPM PSI QAR RON RPM RUB SAR SEK "
+    "SGD TB THB TOP TRY TWD UAH VND ZAR".split()
 )
 
 
@@ -642,7 +564,19 @@ _NON_ATTRIBUTIVE_FOLLOWERS: Final[frozenset[str]] = frozenset(
     "requires support supports suggest suggests indicate indicates reveal reveals explain "
     "explains increase increases decrease decreases rise rises fall falls grow grows drop drops "
     "stay stays seem seems appear appears continue continues begin begins end ends occur occurs "
-    "exist exists matter matters fail fails".split()
+    "exist exists matter matters fail fails receive receives emerge emerges face faces pay pays "
+    "spend spends earn earns live lives save saves lose loses gain gains build builds hold holds "
+    "keep keeps reach reaches leave leaves bring brings carry carries provide provides rely relies "
+    "struggle struggles suffer suffers benefit benefits qualify qualifies apply applies choose "
+    "chooses prefer prefers seek seeks expect expects experience experiences report reports find "
+    "finds see sees know knows feel feels thrive thrives persist persists prevail prevails decline "
+    "declines expand expands shrink shrinks tend tends serve serves produce produces deliver "
+    "delivers offer offers lack lacks avoid avoids bear bears absorb absorbs offset offsets "
+    "outperform outperforms undermine undermines".split()
+)
+_PREPOSITIONS: Final[frozenset[str]] = frozenset(
+    "with for of on in to from by without under through across at over into between among "
+    "during before after".split()
 )
 _PHRASAL_PARTICLES: Final[frozenset[str]] = frozenset(
     "up out in on off down back over away".split()
@@ -698,7 +632,7 @@ def _find_closing_quote(text: str, start: int, close_ch: str) -> int:
 
 
 def _strip_quotes_stateful(text: str, open_quote: str | None) -> tuple[str, str | None]:
-    """Strip single- and double-quoted spans, carrying unclosed double-quote state across sentences."""
+    """Strip single- and double-quoted spans in O(n), carrying unclosed double-quote state."""
     if open_quote is None and not any(ch in text for ch in ('"', "\u201c", "'", "\u2018")):
         return text, None
     parts: list[str] = []
@@ -712,18 +646,27 @@ def _strip_quotes_stateful(text: str, open_quote: str | None) -> tuple[str, str 
         pos = close_pos + 1
         open_quote = None
 
+    quote_pairs = (('"', '"'), ("\u201c", "\u201d"), ("'", "'"), ("\u2018", "\u2019"))
+    no_close: set[str] = set()
+    next_open: dict[str, int] = {open_ch: -1 for open_ch, _ in quote_pairs}
+    for open_ch, _ in quote_pairs:
+        idx = text.find(open_ch, pos)
+        while idx >= 0 and open_ch in {'"', "'"} and idx > 0 and text[idx - 1].isalnum():
+            idx = text.find(open_ch, idx + 1)
+        next_open[open_ch] = idx
+
     while pos < n:
         best_open = -1
         best_close = ""
-        for open_ch, close_ch in (
-            ('"', '"'),
-            ("\u201c", "\u201d"),
-            ("'", "'"),
-            ("\u2018", "\u2019"),
-        ):
-            idx = text.find(open_ch, pos)
-            while idx >= 0 and open_ch in {'"', "'"} and idx > 0 and text[idx - 1].isalnum():
-                idx = text.find(open_ch, idx + 1)
+        for open_ch, close_ch in quote_pairs:
+            if close_ch in no_close:
+                continue
+            idx = next_open[open_ch]
+            if 0 <= idx < pos:
+                idx = text.find(open_ch, pos)
+                while idx >= 0 and open_ch in {'"', "'"} and idx > 0 and text[idx - 1].isalnum():
+                    idx = text.find(open_ch, idx + 1)
+                next_open[open_ch] = idx
             if idx >= 0 and (best_open < 0 or idx < best_open):
                 best_open = idx
                 best_close = close_ch
@@ -736,6 +679,7 @@ def _strip_quotes_stateful(text: str, open_quote: str | None) -> tuple[str, str 
                 parts.append(text[pos:best_open])
                 parts.append(" ")
                 return "".join(parts), best_close
+            no_close.add(best_close)
             parts.append(text[pos : best_open + 1])
             pos = best_open + 1
             continue
@@ -782,7 +726,6 @@ def _strip_proper_nouns_for_spelling(text: str, *, title_case_surface: bool = Fa
 def _audit_mixed_spelling(
     units: Sequence[tuple[str, str, str]],
     *,
-    all_text: str | None = None,
     heading_units: Sequence[tuple[str, str, str]] = (),
 ) -> list[GateFinding]:
     spelling_units: list[tuple[str, str, str]] = [
@@ -886,10 +829,19 @@ def _is_attributive_role(text: str, start: int, end: int, w2: str, *, is_open: b
         return False
     if len(next_word) >= 5 and next_word.endswith("ed"):
         return False
-    if is_open and w2 in _PHRASAL_PARTICLES:
+    if is_open:
         head_tokens = _ALPHA_WORD_RE.findall(text[:start])
         prev_word = head_tokens[-1].lower() if head_tokens else ""
-        if prev_word not in _DETERMINERS:
+        if w2 in _PHRASAL_PARTICLES and prev_word not in _DETERMINERS:
+            return False
+        prev_prev = head_tokens[-2].lower() if len(head_tokens) >= 2 else ""
+        in_prep_np = prev_word in _PREPOSITIONS or (
+            prev_word in _DETERMINERS and prev_prev in _PREPOSITIONS
+        )
+        if in_prep_np and (
+            next_word.endswith(("ise", "ises", "ize", "izes", "ify", "ifies"))
+            or next_word.endswith("ate")
+        ):
             return False
     return True
 
@@ -1363,9 +1315,7 @@ def audit_mechanical_consistency(manuscript: ManuscriptIR) -> list[GateFinding]:
 
     all_text = "\n".join(cleaned for _, _, cleaned in cleaned_units)
     findings: list[GateFinding] = []
-    findings.extend(
-        _audit_mixed_spelling(cleaned_units, all_text=all_text, heading_units=heading_units)
-    )
+    findings.extend(_audit_mixed_spelling(cleaned_units, heading_units=heading_units))
     findings.extend(_audit_mixed_hyphenation(cleaned_units, all_stripped=all_text))
     findings.extend(_audit_undefined_acronyms(manuscript, cleaned_by_section))
     return findings

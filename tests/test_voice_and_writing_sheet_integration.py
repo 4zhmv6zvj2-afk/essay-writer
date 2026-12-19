@@ -489,6 +489,40 @@ def test_multi_sentence_seed_attribution_and_student_expanded_gate4_guards() -> 
         for f in audit_student_voice_preservation(plain_exp_ms, profile)
     )
 
+    inflated_exp_ms = ManuscriptIR(
+        sequence_id="MOD3001-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Tuition Costs",
+        sections=(
+            SectionIR(
+                section_id="sec-2",
+                heading="Tuition",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec-2.p1.s1",
+                            text=(
+                                "The institutionalization of tuition commercialization exacerbates "
+                                "socioeconomic marginalization and financial vulnerability [@S1]."
+                            ),
+                            origin="student_expanded",
+                            source_note_id=bullet_seed.note_id,
+                            source_note_text=bullet_seed.raw_text,
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        seed_notes=(bullet_seed,),
+    )
+    assert any(
+        f.code == "voice-register-inflation"
+        for f in audit_student_voice_preservation(inflated_exp_ms, profile)
+    )
+
     # Negative: student_expanded AI slop MUST still trigger all 4 assistant Gate 4 checks.
     ai_slop_seed = StudentSeedNote(
         note_id="sec-3.note-1",

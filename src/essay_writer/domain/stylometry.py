@@ -332,8 +332,10 @@ _NON_ANALYTICAL_HEADINGS: Final[tuple[str, ...]] = (
     "reflection",
     "reflective",
     "overview",
-    "closing remarks",
+    "closing",
     "final remarks",
+    "final thoughts",
+    "final assessment",
     "diary",
     "journal",
     "placement log",
@@ -343,7 +345,8 @@ _DIARY_ENTRY_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _CONCLUSION_HEADING_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:conclusion|conclusions|concluding|summary|closing\s+remarks|final\s+remarks)\b",
+    r"\b(?:conclusion|conclusions|concluding|summary|closing|"
+    r"final\s+(?:remarks|thoughts|summary|assessment|synthesis|judgement|judgment))\b",
     re.IGNORECASE,
 )
 _AI_DRAFTED_ORIGINS: Final[frozenset[str]] = frozenset({"assistant", "student_expanded"})
@@ -1042,12 +1045,10 @@ def _audit_rlhf_crutches(
             if first_hit_sentence is None:
                 first_hit_sentence = first_dash_sentence
 
-        # Require either: >=2 lexical/cluster points, or >=2 mild transitions,
-        # or >=1 lexical cliché paired with structural crutches (>=2 total),
-        # or >=2 structural crutches (not-X-but-Y / heavy em-dash chains).
+        mild_threshold = 3 if is_conclusion else 2
         has_enough_evidence = (
             lexical_score >= 2
-            or mild_count >= 2
+            or mild_count >= mild_threshold
             or (lexical_score >= 1 and total_score >= 2)
             or not_x_hits >= 2
             or em_dash_hits >= 4
@@ -1214,9 +1215,13 @@ def _is_non_analytical_section(section: SectionIR) -> bool:
     )
 
 
+def is_conclusion_heading(heading: str) -> bool:
+    cleaned = heading.strip()
+    return bool(cleaned and _CONCLUSION_HEADING_RE.search(cleaned))
+
+
 def _is_conclusion_section(section: SectionIR) -> bool:
-    heading = section.heading.strip()
-    return bool(heading and _CONCLUSION_HEADING_RE.search(heading))
+    return is_conclusion_heading(section.heading)
 
 
 def _is_methods_section(section: SectionIR) -> bool:
@@ -1563,6 +1568,102 @@ def _count_rlhf_hits(text: str) -> int:
     return hits
 
 
+def _best_complete_seed_similarity(
+    seed_raw_text: str,
+    candidates: Sequence[SentenceUnit],
+    linked: Sequence[SentenceUnit],
+) -> tuple[float, SentenceUnit]:
+    seed_words = _normalized_words(seed_raw_text)
+    best_sim = 0.0
+    best_unit = candidates[0]
+    for unit in candidates:
+        u_words = _normalized_words(unit.text)
+        union = seed_words | u_words
+        sim = (len(seed_words & u_words) / len(union)) if union else 0.0
+        if sim > best_sim:
+            best_sim = sim
+            best_unit = unit
+    seed_sents = split_sentences(seed_raw_text)
+    if len(seed_sents) >= 2 and best_sim < 0.6:
+        if len(linked) >= 2:
+            combined_words: set[str] = set()
+            for unit in linked:
+                combined_words.update(_normalized_words(unit.text))
+            union = seed_words | combined_words
+            combined_sim = (len(seed_words & combined_words) / len(union)) if union else 0.0
+            if combined_sim > best_sim:
+                return combined_sim, linked[0]
+        else:
+            part_sims: list[float] = []
+            for part in seed_sents:
+                p_words = _normalized_words(part)
+                if not p_words:
+                    continue
+                p_best = max(
+                    (
+                        len(p_words & u_words) / len(p_words | u_words)
+                        for unit in candidates
+                        if (u_words := _normalized_words(unit.text))
+                    ),
+                    default=0.0,
+                )
+                part_sims.append(p_best)
+            if part_sims:
+                mean_part_sim = sum(part_sims) / len(part_sims)
+                if mean_part_sim > best_sim:
+                    best_sim = mean_part_sim
+    return best_sim, best_unit
+
+
+def _register_inflation_metrics(
+    unit: SentenceUnit,
+    raw_words: Sequence[str],
+    draft_words: Sequence[str],
+    raw_clean: str,
+    draft_clean: str,
+    profile: StylometricProfile,
+) -> tuple[bool, float, float, float, float]:
+    raw_nom_count = sum(1 for w in raw_words if _is_nominalization(w))
+    draft_nom_count = sum(1 for w in draft_words if _is_nominalization(w))
+    raw_nom_rate = 100.0 * raw_nom_count / len(raw_words)
+    draft_nom_rate = 100.0 * draft_nom_count / len(draft_words)
+
+    raw_long_count = sum(1 for w in raw_words if len(w) >= 10)
+    draft_long_count = sum(1 for w in draft_words if len(w) >= 10)
+    raw_long_rate = 100.0 * raw_long_count / len(raw_words)
+    draft_long_rate = 100.0 * draft_long_count / len(draft_words)
+
+    raw_rlhf = _count_rlhf_hits(raw_clean)
+    draft_rlhf = _count_rlhf_hits(draft_clean)
+
+    nom_spike = draft_nom_count >= 2 and draft_nom_rate >= max(
+        raw_nom_rate + 8.0, profile.nominalization_rate + 6.0, 10.0
+    )
+    long_threshold = max(raw_long_rate + 12.0, profile.long_word_rate + 10.0, 18.0)
+    if unit.origin == "student_expanded" and draft_nom_count == 0 and draft_rlhf == 0:
+        has_heavy_long = any(len(w) >= 14 for w in draft_words)
+        long_spike = (
+            draft_long_count >= 4 or (draft_long_count >= 3 and has_heavy_long)
+        ) and draft_long_rate >= long_threshold
+    else:
+        long_spike = draft_long_count >= 3 and draft_long_rate >= long_threshold
+    combined_spike = (
+        draft_long_count >= 2
+        and draft_nom_count >= 1
+        and draft_nom_rate > raw_nom_rate + 5.0
+        and draft_long_rate > raw_long_rate + 8.0
+        and draft_long_rate > profile.long_word_rate + 5.0
+    )
+    crutch_injection = draft_rlhf > raw_rlhf and (
+        draft_nom_rate > raw_nom_rate + 3.0 or draft_long_rate > raw_long_rate + 5.0
+    )
+    repaired_balloon = unit.origin == "student_repaired" and len(draft_words) > max(
+        int(len(raw_words) * 1.8), int(profile.sentence_len_mean * 1.6), 28
+    )
+    inflated = nom_spike or long_spike or combined_spike or crutch_injection or repaired_balloon
+    return inflated, raw_nom_rate, draft_nom_rate, raw_long_rate, draft_long_rate
+
+
 def audit_student_voice_preservation(
     manuscript: ManuscriptIR,
     profile: StylometricProfile,
@@ -1698,46 +1799,7 @@ def audit_student_voice_preservation(
 
         if seed.kind == "complete_sentence" and not content_dropped and sec_units:
             candidates = linked if linked else sec_units
-            seed_words = _normalized_words(seed.raw_text)
-            best_sim = 0.0
-            best_unit = candidates[0]
-            for unit in candidates:
-                u_words = _normalized_words(unit.text)
-                union = seed_words | u_words
-                sim = (len(seed_words & u_words) / len(union)) if union else 0.0
-                if sim > best_sim:
-                    best_sim = sim
-                    best_unit = unit
-            seed_sents = split_sentences(seed.raw_text)
-            if len(seed_sents) >= 2 and best_sim < 0.6:
-                if len(linked) >= 2:
-                    combined_words: set[str] = set()
-                    for unit in linked:
-                        combined_words.update(_normalized_words(unit.text))
-                    union = seed_words | combined_words
-                    combined_sim = (len(seed_words & combined_words) / len(union)) if union else 0.0
-                    if combined_sim > best_sim:
-                        best_sim = combined_sim
-                        best_unit = linked[0]
-                else:
-                    part_sims: list[float] = []
-                    for part in seed_sents:
-                        p_words = _normalized_words(part)
-                        if not p_words:
-                            continue
-                        p_best = max(
-                            (
-                                len(p_words & u_words) / len(p_words | u_words)
-                                for unit in candidates
-                                if (u_words := _normalized_words(unit.text))
-                            ),
-                            default=0.0,
-                        )
-                        part_sims.append(p_best)
-                    if part_sims:
-                        mean_part_sim = sum(part_sims) / len(part_sims)
-                        if mean_part_sim > best_sim:
-                            best_sim = mean_part_sim
+            best_sim, best_unit = _best_complete_seed_similarity(seed.raw_text, candidates, linked)
             if best_sim < 0.6:
                 findings.append(
                     GateFinding(
@@ -1755,7 +1817,6 @@ def audit_student_voice_preservation(
                     )
                 )
 
-    # 2. Sentence-level register inflation & complete-sentence overwrite checks.
     for section in manuscript.sections:
         for para in section.paragraphs:
             for unit in para:
@@ -1773,51 +1834,16 @@ def audit_student_voice_preservation(
                 if not raw_words or not draft_words:
                     continue
 
-                raw_nom_count = sum(1 for w in raw_words if _is_nominalization(w))
-                draft_nom_count = sum(1 for w in draft_words if _is_nominalization(w))
-                raw_nom_rate = 100.0 * raw_nom_count / len(raw_words)
-                draft_nom_rate = 100.0 * draft_nom_count / len(draft_words)
-
-                raw_long_count = sum(1 for w in raw_words if len(w) >= 10)
-                draft_long_count = sum(1 for w in draft_words if len(w) >= 10)
-                raw_long_rate = 100.0 * raw_long_count / len(raw_words)
-                draft_long_rate = 100.0 * draft_long_count / len(draft_words)
-
-                raw_rlhf = _count_rlhf_hits(raw_clean)
-                draft_rlhf = _count_rlhf_hits(draft_clean)
-
-                nom_spike = draft_nom_count >= 2 and draft_nom_rate >= max(
-                    raw_nom_rate + 8.0, profile.nominalization_rate + 6.0, 10.0
+                (
+                    inflated,
+                    raw_nom_rate,
+                    draft_nom_rate,
+                    raw_long_rate,
+                    draft_long_rate,
+                ) = _register_inflation_metrics(
+                    unit, raw_words, draft_words, raw_clean, draft_clean, profile
                 )
-                long_threshold = max(raw_long_rate + 12.0, profile.long_word_rate + 10.0, 18.0)
-                if unit.origin == "student_expanded" and draft_nom_count == 0 and draft_rlhf == 0:
-                    has_heavy_long = any(len(w) >= 14 for w in draft_words)
-                    long_spike = (
-                        draft_long_count >= 4 or (draft_long_count >= 3 and has_heavy_long)
-                    ) and draft_long_rate >= long_threshold
-                else:
-                    long_spike = draft_long_count >= 3 and draft_long_rate >= long_threshold
-                combined_spike = (
-                    draft_long_count >= 2
-                    and draft_nom_count >= 1
-                    and draft_nom_rate > raw_nom_rate + 5.0
-                    and draft_long_rate > raw_long_rate + 8.0
-                    and draft_long_rate > profile.long_word_rate + 5.0
-                )
-                crutch_injection = draft_rlhf > raw_rlhf and (
-                    draft_nom_rate > raw_nom_rate + 3.0 or draft_long_rate > raw_long_rate + 5.0
-                )
-                repaired_balloon = unit.origin == "student_repaired" and len(draft_words) > max(
-                    int(len(raw_words) * 1.8), int(profile.sentence_len_mean * 1.6), 28
-                )
-
-                if (
-                    nom_spike
-                    or long_spike
-                    or combined_spike
-                    or crutch_injection
-                    or repaired_balloon
-                ):
+                if inflated:
                     findings.append(
                         GateFinding(
                             code="voice-register-inflation",

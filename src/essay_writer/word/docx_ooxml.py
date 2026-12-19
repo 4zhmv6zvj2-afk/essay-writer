@@ -63,13 +63,6 @@ _UNSAFE_XML_WIDE_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = tuple(
 _UNSAFE_XML_TAIL_BYTES: Final[int] = 64
 _WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
 _XML_EXTS: Final[tuple[str, ...]] = (".xml", ".rels", ".vml")
-_XML_SNIFF_PREFIXES: Final[tuple[bytes, ...]] = (
-    b"<",
-    b"<\x00",
-    b"\x00<",
-    b"<\x00\x00\x00",
-    b"\x00\x00\x00<",
-)
 _XML_BOMS: Final[tuple[bytes, ...]] = (
     b"\xef\xbb\xbf",
     b"\xff\xfe\x00\x00",
@@ -99,12 +92,11 @@ def _xml_parts_from_content_types(
     if ct_info is None or stat.S_ISLNK(ct_info.external_attr >> 16):
         return set(), ()
     if ct_info.file_size > MAX_DOCX_RELS_BYTES:
-        return set(), ()
-    try:
-        _check_compression_ratio(ct_info.file_size, ct_info.compress_size, archive_len)
-        raw = read_zip_member_bounded(archive, ct_info.filename, MAX_DOCX_RELS_BYTES)
-    except (ValueError, KeyError, OSError, zipfile.BadZipFile):
-        return set(), ()
+        raise ValueError("Word document content types exceed size limit.")
+    _check_compression_ratio(ct_info.file_size, ct_info.compress_size, archive_len)
+    raw = read_zip_member_bounded(archive, ct_info.filename, MAX_DOCX_RELS_BYTES)
+    if has_unsafe_xml_decl(raw):
+        raise ValueError("Word document contains disallowed XML declarations.")
     root = parse_xml_safe(raw)
     if root is None:
         return set(), ()
@@ -128,17 +120,18 @@ def _xml_parts_from_content_types(
     return part_names, tuple(sorted(exts))
 
 
-def _chunk_starts_like_xml(chunk: bytes) -> bool:
-    """True when leading bytes (after optional BOM/whitespace) begin with an XML ``<``."""
-    sample = chunk[:256]
-    for bom in _XML_BOMS:
-        if sample.startswith(bom):
-            sample = sample[len(bom) :]
-            break
+def _sniff_xml_lead(chunk: bytes, *, strip_bom: bool) -> bool | None:
+    """Return True if first non-whitespace byte is ``<``, False if other, None if all whitespace."""
+    sample = chunk
+    if strip_bom:
+        for bom in _XML_BOMS:
+            if sample.startswith(bom):
+                sample = sample[len(bom) :]
+                break
     stripped = sample.lstrip(b" \t\r\n\x00")
-    if stripped.startswith(b"<"):
-        return True
-    return any(sample.startswith(prefix) for prefix in _XML_SNIFF_PREFIXES)
+    if not stripped:
+        return None
+    return stripped.startswith(b"<")
 
 
 def strip_control_and_bidi(text: str) -> str:
@@ -364,7 +357,6 @@ def validate_docx_archive(
             _check_compression_ratio(info.file_size, info.compress_size, archive_len)
             folded_trimmed = info.filename.rstrip().rstrip("/").casefold()
             is_rels = folded_trimmed.endswith(".rels")
-            is_media = folded_trimmed.startswith(("word/media/", "media/"))
             is_xml = (
                 is_rels
                 or folded_trimmed.endswith(_XML_EXTS)
@@ -376,16 +368,19 @@ def validate_docx_archive(
             member_total = 0
             rels_chunks: list[bytes] = []
             xml_tail = b""
+            sniff_decided = is_xml
             first_chunk = True
             with archive.open(info, "r") as handle:
                 while True:
                     chunk = handle.read(65536)
                     if not chunk:
                         break
-                    if first_chunk:
-                        first_chunk = False
-                        if not is_xml and not is_media and _chunk_starts_like_xml(chunk):
-                            is_xml = True
+                    if not sniff_decided:
+                        sniff = _sniff_xml_lead(chunk, strip_bom=first_chunk)
+                        if sniff is not None:
+                            sniff_decided = True
+                            is_xml = sniff
+                    first_chunk = False
                     member_total += len(chunk)
                     total += len(chunk)
                     if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
@@ -460,8 +455,10 @@ def iter_table_row_paragraphs(
     seen: set[Any] = set()
     emitted = 0
 
-    def _walk_tbl(node: Any) -> Iterator[tuple[tuple[Any, ...], ...]]:
+    def _walk_tbl(node: Any, depth: int = 0) -> Iterator[tuple[tuple[Any, ...], ...]]:
         nonlocal emitted
+        if depth > _MAX_SDT_DEPTH:
+            return
         for tr in node.findall(_W_TR):
             row_cells: list[tuple[Any, ...]] = []
             for tc in tr.findall(_W_TC):
@@ -478,13 +475,13 @@ def iter_table_row_paragraphs(
                     if row_cells:
                         yield tuple(row_cells)
                         row_cells = []
-                    yield from _walk_tbl(nested)
+                    yield from _walk_tbl(nested, depth + 1)
                     if emitted > max_cells:
                         return
             if row_cells:
                 yield tuple(row_cells)
 
-    yield from _walk_tbl(tbl_el)
+    yield from _walk_tbl(tbl_el, 0)
 
 
 def iter_note_part_roots(archive: zipfile.ZipFile) -> Iterator[tuple[str, Any]]:

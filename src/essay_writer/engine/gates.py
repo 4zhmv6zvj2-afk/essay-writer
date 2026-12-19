@@ -58,6 +58,7 @@ from essay_writer.domain.source_relevance import (
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
     audit_stylometry,
+    is_conclusion_heading,
     standard_profile,
     top_polish_highlights,
 )
@@ -86,10 +87,7 @@ _ESSAY_ONLY_HEADINGS: Final[frozenset[str]] = frozenset({"introduction", "conclu
 _DIARY_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(?:entry|week|day|session|log|journal|diary|reflection|reflective|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b"
 )
-_FIRST_PERSON_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\b(?:I|my|me|myself)\b")
-_CONCLUSION_HEADING_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?i)\b(?:conclusion|conclusions|concluding|summary|closing\s+remarks|final\s+remarks)\b"
-)
+_FIRST_PERSON_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:I|[Mm]y|[Mm]e|[Mm]yself)\b")
 _IDENTITY_NAME_KEYS: Final[frozenset[str]] = frozenset(
     {
         "student name",
@@ -1009,7 +1007,7 @@ def _run_gate1_citations(
                     )
                 )
                 if unit_has_markers and unit.origin != "quote":
-                    in_conclusion = _CONCLUSION_HEADING_RE.search(section.heading) is not None
+                    in_conclusion = is_conclusion_heading(section.heading)
                     for parked in decorative_citations(u_text, in_conclusion=in_conclusion):
                         findings.append(
                             GateFinding(

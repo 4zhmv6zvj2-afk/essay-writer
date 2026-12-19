@@ -1173,7 +1173,87 @@ def test_seed_classifier_plain_english_and_gate4_guards_with_negative_controls()
         for f in audit_stylometry(plain_econ_ms, esl_plain_profile(), window_words=150)
     )
 
-    # Positive: Concluding Remarks allows "In conclusion" and "as noted earlier"; body section flags meta-signpost.
+    heavy_nom = (
+        "The institutionalization of decarbonization mechanisms accelerates infrastructural "
+        "fragmentation and intensifies distributional vulnerability across peripheral municipalities. "
+        "Administrative rationalization and fiscal centralization constrain regional diversification "
+        "while exacerbating socioeconomic polarization and accountability deterioration. "
+        "Subsequent operationalization of regulatory standardization reveals organizational "
+        "discontinuation and implementation fragility across local agencies."
+    )
+    heavy_nom_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Heavy Nominalizations",
+        sections=(parse_section_markdown("sec-1", "Economics", heavy_nom),),
+    )
+    assert any(
+        f.code == "stylometry-nominalization-cluster"
+        for f in audit_stylometry(heavy_nom_ms, esl_plain_profile(), window_words=150)
+    )
+
+    # Positive vs negative: student_complete prose is protected from cadence & RLHF crutches,
+    # whereas identical assistant prose triggers both.
+    cadence_sents = (
+        "Furthermore, rural buses help older people reach town clinics on time each week.",
+        "Many families in small villages share one old car for daily work trips.",
+        "When bus fares drop, young workers can accept jobs in nearby market towns.",
+        "Local drivers also know which stops have poor lighting after dark in winter.",
+        "Small councils often struggle to fund evening routes when passenger counts fall low.",
+        "In conclusion, steady public funding keeps basic rural transit alive for everyone.",
+    )
+    student_cadence_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Rural Transit",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Rural Bus Access",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    tuple(
+                        SentenceUnit(
+                            sentence_id=f"sec-1.p1.s{i}", text=s, origin="student_complete"
+                        )
+                        for i, s in enumerate(cadence_sents, start=1)
+                    ),
+                ),
+            ),
+        ),
+    )
+    assert audit_stylometry(student_cadence_ms, esl_plain_profile()) == []
+
+    ai_cadence_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Rural Transit",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Rural Bus Access",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    tuple(
+                        SentenceUnit(sentence_id=f"sec-1.p1.s{i}", text=s, origin="assistant")
+                        for i, s in enumerate(cadence_sents, start=1)
+                    ),
+                ),
+            ),
+        ),
+    )
+    ai_cadence_codes = {f.code for f in audit_stylometry(ai_cadence_ms, esl_plain_profile())}
+    assert {"stylometry-uniform-cadence", "stylometry-rlhf-crutches"} <= ai_cadence_codes
+
+    # Positive: Concluding Remarks allows "In conclusion" + mild transition and "as noted earlier";
+    # Negative: body section flags meta-signpost and "In conclusion" + "Furthermore";
+    # Negative: real AI clichés inside Concluding Remarks STILL trigger stylometry-rlhf-crutches.
     conc_sec = parse_section_markdown(
         "sec-2",
         "Concluding Remarks",
@@ -1195,10 +1275,32 @@ def test_seed_classifier_plain_english_and_gate4_guards_with_negative_controls()
     assert "stylometry-meta-signposting" not in conc_codes
     assert "stylometry-rlhf-crutches" not in conc_codes
 
+    slop_conc_ms = ManuscriptIR(
+        sequence_id="MOD3002-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Heat Policy",
+        sections=(
+            parse_section_markdown(
+                "sec-2",
+                "Concluding Remarks",
+                "In conclusion, this pivotal reform underscores a multifaceted rich tapestry of cooling.",
+            ),
+        ),
+    )
+    assert any(
+        f.code == "stylometry-rlhf-crutches"
+        for f in audit_stylometry(slop_conc_ms, standard_profile())
+    )
+
     body_signpost_sec = parse_section_markdown(
         "sec-3",
         "Empirical Findings",
-        "As noted earlier, shaded bus shelters protect waiting commuters during afternoon heatwaves.",
+        (
+            "As noted earlier, shaded bus shelters protect waiting commuters during afternoon heatwaves. "
+            "Furthermore, cool roofs lower top-floor heat. In conclusion, costs remain modest."
+        ),
     )
     body_signpost_ms = ManuscriptIR(
         sequence_id="MOD3002-1",
@@ -1208,7 +1310,38 @@ def test_seed_classifier_plain_english_and_gate4_guards_with_negative_controls()
         title="Heat Policy",
         sections=(body_signpost_sec,),
     )
-    assert any(
-        f.code == "stylometry-meta-signposting"
-        for f in audit_stylometry(body_signpost_ms, standard_profile())
+    body_codes = {f.code for f in audit_stylometry(body_signpost_ms, standard_profile())}
+    assert {"stylometry-meta-signposting", "stylometry-rlhf-crutches"} <= body_codes
+
+    # Base/plural present SVO verbs classify as complete_sentence, and diary headings/bullets calibrate cleanly.
+    for svo in (
+        "Municipal depots supply rural clinics with vaccines.",
+        "Local teams deliver fresh meals each week.",
+        "Public grants cover evening route deficits.",
+    ):
+        assert classify_student_seed(svo) == "complete_sentence", svo
+
+    diary_prose = (
+        "I shadowed the triage nurse during morning intake. "
+        "The ward moved fast, and I worried about slowing the team down. "
+        "Later my mentor showed me how short handovers prevent missed allergies."
     )
+    diary_raw = (
+        "Week 1: 14 October - Ward Placement\n\n"
+        "- Observed morning handover\n"
+        "- Checked triage forms\n\n"
+        f"{diary_prose}"
+    )
+    p_clean = compute_stylometric_profile([diary_prose])
+    p_diary = compute_stylometric_profile([diary_raw])
+    assert abs(p_diary.sentence_len_mean - p_clean.sentence_len_mean) <= 1.0
+    assert abs(p_diary.sentence_len_std - p_clean.sentence_len_std) <= 1.0
+
+    # Linear-time ReDoS regression guard on heading & table separator regexes.
+    import time
+
+    t0 = time.monotonic()
+    _ = compute_stylometric_profile(
+        ["references" + (" " * 50_000) + "x\n" + "---|---" + (" " * 50_000) + "x"]
+    )
+    assert time.monotonic() - t0 < 0.5

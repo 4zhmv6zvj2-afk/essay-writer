@@ -1019,11 +1019,32 @@ def test_consistency_hardened_proper_nouns_quotes_acronyms_hyphenation_and_trim(
         f.code == "consistency-spelling-mixed" for f in audit_mechanical_consistency(mixed_title_ir)
     )
 
-    # 4. Negative: same-role inconsistent hyphenation MUST trigger consistency-hyphenation-mixed.
+    # 4. Prepositional noun-phrase hyphenation pairs pass, while same-role mixed hyphenation triggers.
+    prep_np_hyph = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Policy",
+                (
+                    "Low-income households benefit when households with low income receive rebates. "
+                    "Large-scale trials show that savings at a large scale emerge quickly."
+                ),
+            )
+        ]
+    )
+    assert not any(
+        f.code == "consistency-hyphenation-mixed"
+        for f in audit_mechanical_consistency(prep_np_hyph)
+    )
+
     same_role_hyph = _make_manuscript(
         [
-            ("sec-1", "Methods", "Our decision-making process improved the long-term plan."),
-            ("sec-2", "Results", "Their decision making process weakened the long term plan."),
+            (
+                "sec-1",
+                "Methods",
+                "Our decision-making process improved the low-income households plan.",
+            ),
+            ("sec-2", "Results", "Their decision making process weakened low income households."),
         ]
     )
     assert any(
@@ -1039,3 +1060,11 @@ def test_consistency_hardened_proper_nouns_quotes_acronyms_hyphenation_and_trim(
     kept_sec = "Welfare economics shaped pricing [Pigou, 1920, cited in @S1, p. 12]."
     assert check_citation_safe_trim(orig_sec, stripped_sec)["safe"] is False
     assert check_citation_safe_trim(orig_sec, kept_sec)["safe"] is True
+
+    # 6. Linear-time O(n) guard on unpaired single quotes (no O(n^2) scan).
+    t0 = time.monotonic()
+    unpaired_ir = _make_manuscript(
+        [("sec-1", "Stress", (" 'a" * 20_000) + " " + ("\u2018" * 20_000))]
+    )
+    _ = audit_mechanical_consistency(unpaired_ir)
+    assert time.monotonic() - t0 < 0.5

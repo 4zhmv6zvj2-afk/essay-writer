@@ -1101,3 +1101,75 @@ def test_writing_sheet_handles_messy_word_docs_pages_edits_and_roundtrip_escapin
         "- second point",
     ]
     assert "Hidden shaded guide" not in sdt_out["markdown"]
+
+    # 3. Stripped <w:shd> + deleted [End section guide] + deleted Your draft: still recovers student prose
+    #    via preserved guide border / muted run styling.
+    stripped_doc = Document(io.BytesIO(edited))
+    for para in list(stripped_doc.paragraphs):
+        p_pr = para._p.find(qn("w:pPr"))
+        if p_pr is not None:
+            for shd in list(p_pr.findall(qn("w:shd"))):
+                p_pr.remove(shd)
+        if para.text.strip() in {GUIDE_END_MARKER, DRAFT_LABEL}:
+            para._element.getparent().remove(para._element)
+    stripped_buf = io.BytesIO()
+    stripped_doc.save(stripped_buf)
+    stripped_out = extract_writing_sheet(stripped_buf.getvalue())
+    assert "# 1 priority is reliable morning buses." in stripped_out["sections"][0]["paragraphs"]
+    assert "Define urban heat islands" not in stripped_out["markdown"]
+
+
+def test_validate_docx_archive_fails_closed_on_content_types_media_and_padded_doctype() -> None:
+    """Oversized [Content_Types].xml, media-prefixed XML DOCTYPE, and whitespace-padded DOCTYPE all fail closed."""
+    from essay_writer.word.docx_ooxml import MAX_DOCX_RELS_BYTES, validate_docx_archive
+
+    base = Document()
+    base.add_paragraph("Safe baseline content.")
+    raw_buf = io.BytesIO()
+    base.save(raw_buf)
+    raw_bytes = raw_buf.getvalue()
+
+    def _rebuild(mutator: Any) -> bytes:
+        out_buf = io.BytesIO()
+        with (
+            zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as src_zip,
+            zipfile.ZipFile(out_buf, "w") as dst_zip,
+        ):
+            mutator(src_zip, dst_zip)
+        return out_buf.getvalue()
+
+    # 1. Oversized [Content_Types].xml must raise ValueError rather than failing open.
+    def _oversize_ct(src_zip: zipfile.ZipFile, dst_zip: zipfile.ZipFile) -> None:
+        for info in src_zip.infolist():
+            payload = src_zip.read(info.filename)
+            if info.filename == "[Content_Types].xml":
+                pad = b" " * (MAX_DOCX_RELS_BYTES + 64)
+                payload = payload.replace(b"</Types>", pad + b"</Types>")
+            dst_zip.writestr(info.filename, payload)
+
+    with pytest.raises(ValueError, match="content types exceed size limit"):
+        validate_docx_archive(_rebuild(_oversize_ct))
+
+    # 2. word/media/document.ooxml containing <!DOCTYPE must NOT bypass XML sniffing via media prefix.
+    def _media_doctype(src_zip: zipfile.ZipFile, dst_zip: zipfile.ZipFile) -> None:
+        for info in src_zip.infolist():
+            dst_zip.writestr(info, src_zip.read(info.filename))
+        dst_zip.writestr(
+            "word/media/document.ooxml",
+            b'<!DOCTYPE document [<!ENTITY xxe "EXPANDED">]><w:document/>',
+        )
+
+    with pytest.raises(ValueError, match="disallowed XML declarations"):
+        validate_docx_archive(_rebuild(_media_doctype))
+
+    # 3. >= 300 leading spaces before <!DOCTYPE in a non-.xml OPC member must STILL be caught.
+    def _padded_doctype(src_zip: zipfile.ZipFile, dst_zip: zipfile.ZipFile) -> None:
+        for info in src_zip.infolist():
+            dst_zip.writestr(info, src_zip.read(info.filename))
+        dst_zip.writestr(
+            "word/document.ooxml",
+            (b" " * 400) + b'<!DOCTYPE document [<!ENTITY xxe "EXPANDED">]><w:document/>',
+        )
+
+    with pytest.raises(ValueError, match="disallowed XML declarations"):
+        validate_docx_archive(_rebuild(_padded_doctype))
