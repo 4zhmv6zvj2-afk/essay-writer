@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
 
@@ -1604,6 +1604,248 @@ def _parse_single_parenthetical_segment(
     return (results, warnings)
 
 
+@dataclass(frozen=True, slots=True)
+class _NarrativeCitationMatch:
+    author_start: int
+    author_text: str
+    possessive_suffix: str
+    org_abbreviation: str
+    year_raw: str
+    rest: str
+
+
+def _parse_narrative_secondary_lead(before_sec: str) -> tuple[str, Locator | None] | None:
+    if not before_sec:
+        return ("", None)
+    if _YEAR_CORE_RE.fullmatch(before_sec):
+        return (before_sec, None)
+    bm = _YEAR_CORE_RE.match(before_sec)
+    if bm is None:
+        return None
+    b_tail = before_sec[bm.end() :].strip(" ,")
+    if b_tail and _LOCATOR_TAIL_RE.fullmatch(b_tail):
+        return ((bm.group(1) or bm.group(2) or "").strip(), parse_locator(b_tail))
+    return None
+
+
+def _try_parse_narrative_secondary_citation(
+    text: str,
+    p_start: int,
+    p_end: int,
+    inner: str,
+    sec_m: re.Match[str],
+    *,
+    quote_spans: Sequence[tuple[int, int]],
+    style_id: str,
+    occ_idx: int,
+) -> ParseCandidate | None:
+    before_sec = inner[: sec_m.start()].strip(" ,")
+    lead = _parse_narrative_secondary_lead(before_sec)
+    if lead is None:
+        return None
+    narr_sec_year, narr_sec_loc = lead
+    narr_author = extract_narrative_author_span(text, p_start)
+    if narr_author is None:
+        return None
+    a_start, a_text, poss_suffix = narr_author
+    if is_strictly_inside_quotes(a_start, p_end, quote_spans):
+        return None
+    after_sec = inner[sec_m.end() :].strip(" ,")
+    sec_conn = " ".join(sec_m.group(0).split()).casefold()
+    parsed_sec, seg_warns = _parse_single_parenthetical_segment(after_sec, style_id=style_id)
+    if len(parsed_sec) != 1:
+        return None
+    sec_item, sec_meta = parsed_sec[0]
+    sec_item = replace(
+        sec_item,
+        secondary_of=SecondaryRef(author=a_text, year=narr_sec_year, locator=narr_sec_loc),
+    )
+    sec_meta["secondary_connector"] = sec_conn
+    sec_meta["possessive_suffix"] = poss_suffix
+    cluster = CitationCluster(
+        occurrence_id=f"cit-{occ_idx}",
+        form="narrative",
+        items=(sec_item,),
+        position_index=occ_idx,
+    )
+    conf: Literal["high", "medium", "low"] = "medium" if seg_warns else "high"
+    return ParseCandidate(
+        raw_text=text[a_start:p_end],
+        kind="citation",
+        confidence=conf,
+        start=a_start,
+        end=p_end,
+        cluster=cluster,
+        warnings=tuple(seg_warns),
+        extra={
+            "parsed_items": (sec_meta,),
+            "partial_cluster": False,
+            "total_segments": 1,
+            "possessive_suffix": poss_suffix,
+        },
+    )
+
+
+def _find_narrative_citation_match(
+    text: str,
+    p_start: int,
+    inner: str,
+) -> _NarrativeCitationMatch | None:
+    if ";" in inner:
+        return None
+    narr_m = _NARRATIVE_TAIL_RE.match(inner)
+    if narr_m is None:
+        return None
+    abbr = (narr_m.group("abbr") or "").strip()
+    narr_author = extract_narrative_author_span(text, p_start, expected_abbr=abbr)
+    if narr_author is None:
+        return None
+    a_start, a_text, poss_suffix = narr_author
+    if abbr and not (is_organisation_name(a_text) or org_acronym(a_text) == abbr.casefold()):
+        return None
+    return _NarrativeCitationMatch(
+        author_start=a_start,
+        author_text=a_text,
+        possessive_suffix=poss_suffix,
+        org_abbreviation=abbr,
+        year_raw=narr_m.group("year").strip(),
+        rest=inner[narr_m.end() :].strip(),
+    )
+
+
+def _parse_narrative_paren_tail(rest: str) -> tuple[Locator | None, str, str] | None:
+    if not rest:
+        return (None, "", "")
+    if not rest.startswith(","):
+        return None
+    tail = rest[1:].strip()
+    if _LOCATOR_TAIL_RE.fullmatch(tail):
+        return (parse_locator(tail), tail, "")
+    if _YEAR_CORE_RE.fullmatch(tail):
+        return None
+    return (None, "", tail)
+
+
+def _build_narrative_citation_candidate(
+    text: str,
+    p_end: int,
+    match: _NarrativeCitationMatch,
+    occ_idx: int,
+) -> ParseCandidate | None:
+    parsed_tail = _parse_narrative_paren_tail(match.rest)
+    if parsed_tail is None:
+        return None
+    locator, locator_raw, suffix = parsed_tail
+    y_norm, _st, _yi, y_suf = normalize_year_token(match.year_raw)
+    has_et_al = _ET_AL_RE.search(match.author_text) is not None
+    has_amp = "&" in match.author_text
+    has_and = re.search(r"\band\b", match.author_text) is not None
+    warns: list[str] = []
+    if has_amp and not is_organisation_name(match.author_text):
+        warns.append("ampersand-in-narrative")
+    item = CitationItem(source_id="item-0", locator=locator, suffix=suffix)
+    raw_item = text[match.author_start : p_end]
+    meta = {
+        "raw_item": raw_item,
+        "author_text": match.author_text,
+        "lead_key": lead_author_key(match.author_text),
+        "year_raw": match.year_raw,
+        "year_norm": y_norm,
+        "year_suffix": y_suf,
+        "has_et_al": has_et_al,
+        "listed_authors": count_listed_authors(match.author_text),
+        "has_amp": has_amp,
+        "has_and": has_and,
+        "secondary_connector": "",
+        "locator_raw": locator_raw,
+        "org_abbreviation": match.org_abbreviation,
+        "possessive_suffix": match.possessive_suffix,
+    }
+    cluster = CitationCluster(
+        occurrence_id=f"cit-{occ_idx}",
+        form="narrative",
+        items=(item,),
+        position_index=occ_idx,
+    )
+    conf: Literal["high", "medium", "low"] = "medium" if warns else "high"
+    return ParseCandidate(
+        raw_text=raw_item,
+        kind="citation",
+        confidence=conf,
+        start=match.author_start,
+        end=p_end,
+        cluster=cluster,
+        warnings=tuple(warns),
+        extra={
+            "parsed_items": (meta,),
+            "partial_cluster": False,
+            "total_segments": 1,
+            "possessive_suffix": match.possessive_suffix,
+        },
+    )
+
+
+def _try_parse_parenthetical_cluster(
+    text: str,
+    p_start: int,
+    p_end: int,
+    inner: str,
+    *,
+    style_id: str,
+    occ_idx: int,
+) -> ParseCandidate | None:
+    raw_segments = [s.strip() for s in inner.split(";") if s.strip()]
+    if not raw_segments:
+        return None
+    parsed_items_all: list[CitationItem] = []
+    parsed_metas_all: list[dict[str, Any]] = []
+    all_warns: list[str] = []
+    unparsed_segments = 0
+
+    for seg in raw_segments:
+        seg_items, seg_warns = _parse_single_parenthetical_segment(seg, style_id=style_id)
+        if not seg_items:
+            unparsed_segments += 1
+            continue
+        for item, meta in seg_items:
+            parsed_items_all.append(replace(item, source_id=f"item-{len(parsed_items_all)}"))
+            parsed_metas_all.append(meta)
+        all_warns.extend(seg_warns)
+
+    if not parsed_items_all:
+        return None
+
+    partial = unparsed_segments > 0
+    if partial:
+        all_warns.append("partial-cluster-unresolved")
+        conf: Literal["high", "medium", "low"] = "low"
+    elif all_warns:
+        conf = "medium"
+    else:
+        conf = "high"
+
+    cluster = CitationCluster(
+        occurrence_id=f"cit-{occ_idx}",
+        form="parenthetical",
+        items=tuple(parsed_items_all),
+        position_index=occ_idx,
+    )
+    return ParseCandidate(
+        raw_text=text[p_start:p_end],
+        kind="citation",
+        confidence=conf,
+        start=p_start,
+        end=p_end,
+        cluster=cluster,
+        warnings=tuple(dict.fromkeys(all_warns)),
+        extra={
+            "parsed_items": tuple(parsed_metas_all),
+            "partial_cluster": partial,
+            "total_segments": len(raw_segments),
+        },
+    )
+
+
 def parse_author_date_citations(
     text: str,
     *,
@@ -1624,233 +1866,49 @@ def parse_author_date_citations(
     for p_start, p_end, raw_inner in iter_balanced_paren_spans(text, min_inner=3, max_inner=240):
         if is_strictly_inside_quotes(p_start, p_end, quote_spans):
             continue
-
         inner = raw_inner.strip()
         if not inner:
             continue
 
-        # 1. Narrative secondary citation: Freud (1900, as cited in Smith, 2020) or Gibbs (1981, p. 39, cited in Bowden & Marton 1998, p. 35)
         sec_m = _SECONDARY_CONNECTOR_RE.search(inner)
         if sec_m is not None:
-            before_sec = inner[: sec_m.start()].strip(" ,")
-            narr_sec_year = ""
-            narr_sec_loc: Locator | None = None
-            is_narr_sec = False
-            if not before_sec:
-                is_narr_sec = True
-            elif _YEAR_CORE_RE.fullmatch(before_sec):
-                is_narr_sec = True
-                narr_sec_year = before_sec
-            else:
-                bm = _YEAR_CORE_RE.match(before_sec)
-                if bm is not None:
-                    b_tail = before_sec[bm.end() :].strip(" ,")
-                    if b_tail and _LOCATOR_TAIL_RE.fullmatch(b_tail):
-                        is_narr_sec = True
-                        narr_sec_year = (bm.group(1) or bm.group(2) or "").strip()
-                        narr_sec_loc = parse_locator(b_tail)
-            if is_narr_sec:
-                narr_author = extract_narrative_author_span(text, p_start)
-                if narr_author is not None:
-                    a_start, a_text, poss_suffix = narr_author
-                    if not is_strictly_inside_quotes(a_start, p_end, quote_spans):
-                        after_sec = inner[sec_m.end() :].strip(" ,")
-                        sec_conn = " ".join(sec_m.group(0).split()).casefold()
-                        parsed_sec, seg_warns = _parse_single_parenthetical_segment(
-                            after_sec,
-                            style_id=style_id,
-                        )
-                        if len(parsed_sec) == 1:
-                            sec_item, sec_meta = parsed_sec[0]
-                            sec_item = replace(
-                                sec_item,
-                                secondary_of=SecondaryRef(
-                                    author=a_text, year=narr_sec_year, locator=narr_sec_loc
-                                ),
-                            )
-                            sec_meta["secondary_connector"] = sec_conn
-                            sec_meta["possessive_suffix"] = poss_suffix
-                            cluster = CitationCluster(
-                                occurrence_id=f"cit-{occ_idx}",
-                                form="narrative",
-                                items=(sec_item,),
-                                position_index=occ_idx,
-                            )
-                            occ_idx += 1
-                            conf: Literal["high", "medium", "low"] = (
-                                "medium" if seg_warns else "high"
-                            )
-                            candidates.append(
-                                ParseCandidate(
-                                    raw_text=text[a_start:p_end],
-                                    kind="citation",
-                                    confidence=conf,
-                                    start=a_start,
-                                    end=p_end,
-                                    cluster=cluster,
-                                    warnings=tuple(seg_warns),
-                                    extra={
-                                        "parsed_items": (sec_meta,),
-                                        "partial_cluster": False,
-                                        "total_segments": 1,
-                                        "possessive_suffix": poss_suffix,
-                                    },
-                                )
-                            )
-                            continue
-
-        # 2. Narrative citation: Author (2020) / Author (2020, p. 12) / WHO (WHO, 2020)
-        narr_m = _NARRATIVE_TAIL_RE.match(inner)
-        if narr_m is not None and sec_m is None and ";" not in inner:
-            abbr = (narr_m.group("abbr") or "").strip()
-            narr_author = extract_narrative_author_span(text, p_start, expected_abbr=abbr)
-            if narr_author is not None:
-                a_start, a_text, poss_suffix = narr_author
-                # An org abbreviation inside parens (e.g. "World Health Organization (WHO, 2020)")
-                # is only a narrative first-mention if the preceding phrase is an organisation;
-                # otherwise "(WHO, 2020)" is an ordinary parenthetical citation.
-                if abbr and not (
-                    is_organisation_name(a_text) or org_acronym(a_text) == abbr.casefold()
-                ):
-                    narr_author = None
-            if narr_author is not None:
-                a_start, a_text, poss_suffix = narr_author
-                if is_strictly_inside_quotes(a_start, p_end, quote_spans):
-                    continue
-                year_raw = narr_m.group("year").strip()
-                rest = inner[narr_m.end() :].strip()
-                locator: Locator | None = None
-                locator_raw = ""
-                suffix = ""
-                if rest.startswith(","):
-                    tail = rest[1:].strip()
-                    if _LOCATOR_TAIL_RE.fullmatch(tail):
-                        locator_raw = tail
-                        locator = parse_locator(tail)
-                    else:
-                        # Could be narrative collapsed years like "Smith (2020, 2021)" — skip multi-year narrative rewrite
-                        if _YEAR_CORE_RE.fullmatch(tail):
-                            suffix = ""
-                        else:
-                            suffix = tail
-                elif rest:
-                    # Extra non-locator prose in parens like "Smith (2020 report)" -> not a clean citation
-                    continue
-
-                if rest.startswith(",") and _YEAR_CORE_RE.fullmatch(rest[1:].strip()):
-                    # Leave rare multi-year narrative intact rather than mis-rewriting
-                    continue
-
-                y_norm, _st, _yi, y_suf = normalize_year_token(year_raw)
-                has_et_al = _ET_AL_RE.search(a_text) is not None
-                has_amp = "&" in a_text
-                has_and = re.search(r"\band\b", a_text) is not None
-                warns: list[str] = []
-                if has_amp and not is_organisation_name(a_text):
-                    warns.append("ampersand-in-narrative")
-                item = CitationItem(
-                    source_id="item-0",
-                    locator=locator,
-                    suffix=suffix,
-                )
-                meta = {
-                    "raw_item": text[a_start:p_end],
-                    "author_text": a_text,
-                    "lead_key": lead_author_key(a_text),
-                    "year_raw": year_raw,
-                    "year_norm": y_norm,
-                    "year_suffix": y_suf,
-                    "has_et_al": has_et_al,
-                    "listed_authors": count_listed_authors(a_text),
-                    "has_amp": has_amp,
-                    "has_and": has_and,
-                    "secondary_connector": "",
-                    "locator_raw": locator_raw,
-                    "org_abbreviation": abbr,
-                    "possessive_suffix": poss_suffix,
-                }
-                cluster = CitationCluster(
-                    occurrence_id=f"cit-{occ_idx}",
-                    form="narrative",
-                    items=(item,),
-                    position_index=occ_idx,
-                )
-                occ_idx += 1
-                conf = "medium" if warns else "high"
-                candidates.append(
-                    ParseCandidate(
-                        raw_text=text[a_start:p_end],
-                        kind="citation",
-                        confidence=conf,
-                        start=a_start,
-                        end=p_end,
-                        cluster=cluster,
-                        warnings=tuple(warns),
-                        extra={
-                            "parsed_items": (meta,),
-                            "partial_cluster": False,
-                            "total_segments": 1,
-                            "possessive_suffix": poss_suffix,
-                        },
-                    )
-                )
-                continue
-
-        # 3. Parenthetical citation cluster: (Author, 2020) or (Author, 2020; Other, 2021)
-        raw_segments = [s.strip() for s in inner.split(";") if s.strip()]
-        if not raw_segments:
-            continue
-        parsed_items_all: list[CitationItem] = []
-        parsed_metas_all: list[dict[str, Any]] = []
-        all_warns: list[str] = []
-        unparsed_segments = 0
-
-        for seg in raw_segments:
-            seg_items, seg_warns = _parse_single_parenthetical_segment(seg, style_id=style_id)
-            if not seg_items:
-                unparsed_segments += 1
-                continue
-            for item, meta in seg_items:
-                item = replace(item, source_id=f"item-{len(parsed_items_all)}")
-                parsed_items_all.append(item)
-                parsed_metas_all.append(meta)
-            all_warns.extend(seg_warns)
-
-        if not parsed_items_all:
-            continue
-
-        partial = unparsed_segments > 0
-        if partial:
-            all_warns.append("partial-cluster-unresolved")
-            conf = "low"
-        elif all_warns:
-            conf = "medium"
-        else:
-            conf = "high"
-
-        cluster = CitationCluster(
-            occurrence_id=f"cit-{occ_idx}",
-            form="parenthetical",
-            items=tuple(parsed_items_all),
-            position_index=occ_idx,
-        )
-        occ_idx += 1
-        candidates.append(
-            ParseCandidate(
-                raw_text=text[p_start:p_end],
-                kind="citation",
-                confidence=conf,
-                start=p_start,
-                end=p_end,
-                cluster=cluster,
-                warnings=tuple(dict.fromkeys(all_warns)),
-                extra={
-                    "parsed_items": tuple(parsed_metas_all),
-                    "partial_cluster": partial,
-                    "total_segments": len(raw_segments),
-                },
+            sec_cand = _try_parse_narrative_secondary_citation(
+                text,
+                p_start,
+                p_end,
+                inner,
+                sec_m,
+                quote_spans=quote_spans,
+                style_id=style_id,
+                occ_idx=occ_idx,
             )
+            if sec_cand is not None:
+                candidates.append(sec_cand)
+                occ_idx += 1
+                continue
+        else:
+            narr_match = _find_narrative_citation_match(text, p_start, inner)
+            if narr_match is not None:
+                if not is_strictly_inside_quotes(narr_match.author_start, p_end, quote_spans):
+                    narr_cand = _build_narrative_citation_candidate(
+                        text, p_end, narr_match, occ_idx
+                    )
+                    if narr_cand is not None:
+                        candidates.append(narr_cand)
+                        occ_idx += 1
+                continue
+
+        cluster_cand = _try_parse_parenthetical_cluster(
+            text,
+            p_start,
+            p_end,
+            inner,
+            style_id=style_id,
+            occ_idx=occ_idx,
         )
+        if cluster_cand is not None:
+            candidates.append(cluster_cand)
+            occ_idx += 1
 
     return tuple(candidates)
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
 from camp_cite.model import (
@@ -35,10 +35,6 @@ from camp_cite.styles._parse_common import (
     strip_doi_and_urls_common,
     tag_parsed_provenance,
 )
-
-# ---------------------------------------------------------------------------
-# Linear-time APA 7th Reference Patterns
-# ---------------------------------------------------------------------------
 
 _ORIGINAL_WORK_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+Original\s++work\s++published\s++(?:(ca\.)\s++)?(\d{4})\s*+\)\.?$",
@@ -142,12 +138,10 @@ def _parse_apa_journal_segment(seg: str) -> tuple[str, str, str, str, str] | Non
     if len(left) < 2 or not tail:
         return None
 
-    # Pattern 1: "<Journal>, <vol>(<issue>)"
     vi_exp = _VOL_ISSUE_EXPLICIT_RE.fullmatch(tail)
     if vi_exp is not None:
         return (left, vi_exp.group(1), vi_exp.group(2).strip(), "", "")
 
-    # Pattern 2: "<Journal>, <vol>[(<issue>)], <Article X | pages>"
     art_m = _ARTICLE_TOKEN_RE.fullmatch(tail)
     is_page_span = art_m is None and _PAGE_SPAN_ONLY_RE.fullmatch(tail) is not None
     if (art_m is not None or is_page_span) and "," in left:
@@ -163,7 +157,6 @@ def _parse_apa_journal_segment(seg: str) -> tuple[str, str, str, str, str] | Non
                     return (prev_left, vol, iss, art_m.group(1).strip(), "")
                 return (prev_left, vol, iss, "", tail.replace("\u2013", "-").strip())
 
-    # Pattern 3: "<Journal>, <vol>" (no issue, no pages)
     if tail.isdigit() and 1 <= len(tail) <= 5:
         return (left, tail, "", "", "")
 
@@ -188,6 +181,296 @@ def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
     return parse_author_date_citations(text, style_id="apa7")
 
 
+@dataclass(frozen=True, slots=True)
+class _ApaBody:
+    title: str
+    editors: tuple[Contributor, ...] = ()
+    source_type: SourceType = SourceType.OTHER
+    container_title: str = ""
+    volume: str = ""
+    issue: str = ""
+    pages: str = ""
+    article_number: str = ""
+    edition: str = ""
+    publisher: str = ""
+    institution: str = ""
+    genre: str = ""
+    report_number: str = ""
+    archive: str = ""
+    translators: tuple[Contributor, ...] = ()
+
+
+def _strip_apa_tails(
+    after_date: str,
+    pub_date: PartialDate,
+) -> tuple[str, PartialDate, PartialDate | None, PartialDate | None, bool, str, str, str]:
+    original_date: PartialDate | None = None
+    orig_m = _ORIGINAL_WORK_RE.search(after_date)
+    if orig_m is not None:
+        original_date = PartialDate(
+            year=int(orig_m.group(2)),
+            circa=bool(orig_m.group(1)),
+            status="published",
+        )
+        after_date = after_date[: orig_m.start()].strip()
+
+    accessed_date: PartialDate | None = None
+    is_dynamic_web = False
+    ret_m = _RETRIEVED_FROM_RE.search(after_date)
+    if ret_m is not None:
+        accessed_date = parse_accessed_date(ret_m.group(1))
+        is_dynamic_web = True
+        doi, url, arxiv_id = extract_doi_or_url(ret_m.group(2))
+        after_date = after_date[: ret_m.start()].strip(" .")
+    else:
+        after_date, doi, url, arxiv_id, _notes = strip_doi_and_urls_common(after_date)
+
+    if _ADVANCE_ONLINE_RE.search(after_date):
+        pub_date = replace(pub_date, status="advance_online")
+        after_date = _ADVANCE_ONLINE_RE.sub("", after_date).strip(" .")
+
+    return (after_date, pub_date, original_date, accessed_date, is_dynamic_web, doi, url, arxiv_id)
+
+
+def _parse_apa_author_slot(
+    author_slot: str,
+) -> tuple[tuple[Contributor, ...], tuple[Contributor, ...], bool, list[str]]:
+    if not author_slot:
+        return ((), (), False, [])
+    contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
+    if is_ed:
+        return ((), contribs, has_et_al, list(a_warns))
+    return (contribs, (), has_et_al, list(a_warns))
+
+
+def _split_apa_title_and_rest(sents: list[str]) -> tuple[str, list[str]]:
+    first = sents[0].strip()
+    if (
+        len(sents) >= 3
+        and first.endswith(("?", "!"))
+        and _CHAPTER_IN_APA_RE.match(sents[1].strip()) is None
+        and _parse_apa_journal_segment(sents[1].strip()) is None
+    ):
+        return (f"{first} {sents[1].strip()}", [s.strip() for s in sents[2:] if s.strip()])
+    return (first, [s.strip() for s in sents[1:] if s.strip()])
+
+
+def _extract_apa_title_bracket(body: _ApaBody, rest_sents: list[str]) -> _ApaBody:
+    br_m = _THESIS_BRACKET_RE.search(body.title)
+    if br_m is None:
+        return body
+    br_inner = br_m.group(1).strip()
+    low_br = br_inner.casefold()
+    if "dissertation" in low_br or "thesis" in low_br:
+        title = body.title[: br_m.start()].strip()
+        if "," in br_inner:
+            g_part, inst_part = br_inner.split(",", 1)
+            genre = g_part.strip()
+            institution = inst_part.strip()
+        else:
+            genre = br_inner
+            institution = ""
+        report_number = body.report_number
+        pub_no_m = _PUB_NO_PAREN_RE.search(title)
+        if pub_no_m is not None:
+            report_number = pub_no_m.group(1).strip()
+            title = title[: pub_no_m.start()].strip()
+        archive = body.archive
+        if rest_sents:
+            if institution:
+                archive = rest_sents[0]
+            else:
+                institution = rest_sents[0]
+        return replace(
+            body,
+            source_type=SourceType.THESIS,
+            title=title,
+            genre=genre,
+            institution=institution,
+            report_number=report_number,
+            archive=archive,
+        )
+    if low_br == "preprint":
+        return replace(
+            body, source_type=SourceType.PREPRINT, title=body.title[: br_m.start()].strip()
+        )
+    return body
+
+
+def _extract_apa_title_paren(body: _ApaBody) -> _ApaBody:
+    tp_m = _TRAILING_PAREN_RE.search(body.title)
+    if tp_m is None:
+        return body
+    inner_p = tp_m.group(1).strip()
+    rep_m = _REPORT_ID_RE.fullmatch(inner_p)
+    if rep_m is not None:
+        return replace(
+            body,
+            source_type=SourceType.REPORT,
+            title=body.title[: tp_m.start()].strip(),
+            genre=rep_m.group(1).strip(),
+            report_number=rep_m.group(2).strip(),
+        )
+    matched_meta = False
+    edition = body.edition
+    volume = body.volume
+    translators = body.translators
+    for grp in inner_p.split(";"):
+        g = grp.strip()
+        if g.endswith(", Trans."):
+            tr_raw = g[: -len(", Trans.")].strip()
+            translators = tuple(
+                replace(c, role="translator") for c in parse_natural_editors(tr_raw)
+            )
+            matched_meta = True
+            continue
+        for piece in (p.strip() for p in g.split(",") if p.strip()):
+            ed_m = _EDITION_APA_RE.fullmatch(piece)
+            vol_m = _VOL_APA_RE.fullmatch(piece)
+            if ed_m is not None:
+                edition = ed_m.group(1)
+                matched_meta = True
+            elif vol_m is not None:
+                volume = vol_m.group(1)
+                matched_meta = True
+    if not matched_meta:
+        return body
+    return replace(
+        body,
+        title=body.title[: tp_m.start()].strip(),
+        edition=edition,
+        volume=volume,
+        translators=translators,
+    )
+
+
+def _parse_apa_chapter_book_chunk(
+    book_chunk: str,
+    *,
+    edition: str,
+    volume: str,
+    pages: str,
+) -> tuple[str, str, str, str]:
+    bp_m = _TRAILING_PAREN_RE.search(book_chunk)
+    if bp_m is None:
+        return (book_chunk, edition, volume, pages)
+    book_chunk = book_chunk[: bp_m.start()].strip()
+    for part in (p.strip() for p in bp_m.group(1).split(",") if p.strip()):
+        ed_m = _EDITION_APA_RE.fullmatch(part)
+        vol_m = _VOL_APA_RE.fullmatch(part)
+        pg_m = _PAGES_APA_TOKEN_RE.fullmatch(part)
+        if ed_m is not None:
+            edition = ed_m.group(1)
+        elif vol_m is not None:
+            volume = vol_m.group(1)
+        elif pg_m is not None:
+            pages = pg_m.group(1).replace("\u2013", "-").strip()
+    return (book_chunk, edition, volume, pages)
+
+
+def _resolve_apa_container_and_type(
+    body: _ApaBody,
+    rest_sents: list[str],
+    *,
+    pub_date: PartialDate,
+    doi: str,
+    url: str,
+    arxiv_id: str,
+) -> _ApaBody:
+    first_rest = rest_sents[0] if rest_sents else ""
+    tail_after_first = rest_sents[1:] if len(rest_sents) > 1 else []
+
+    chap_m = _CHAPTER_IN_APA_RE.match(first_rest) if first_rest else None
+    if chap_m is not None and (chap_m.group(1) or "(" in chap_m.group(2)):
+        editors = parse_natural_editors(chap_m.group(1)) if chap_m.group(1) else body.editors
+        container_title, edition, volume, pages = _parse_apa_chapter_book_chunk(
+            chap_m.group(2).strip(),
+            edition=body.edition,
+            volume=body.volume,
+            pages=body.pages,
+        )
+        publisher = tail_after_first[0] if tail_after_first else body.publisher
+        return replace(
+            body,
+            source_type=SourceType.BOOK_CHAPTER,
+            editors=editors,
+            container_title=container_title,
+            edition=edition,
+            volume=volume,
+            pages=pages,
+            publisher=publisher,
+        )
+
+    j_parsed = _parse_apa_journal_segment(first_rest) if first_rest else None
+    is_dated_bare_number = j_parsed is not None and (
+        pub_date.month is not None and not (j_parsed[2] or j_parsed[3] or j_parsed[4])
+    )
+    if j_parsed is not None and not is_dated_bare_number:
+        container_title, volume, issue, article_number, pages = j_parsed
+        return replace(
+            body,
+            source_type=SourceType.JOURNAL_ARTICLE,
+            container_title=container_title,
+            volume=volume,
+            issue=issue,
+            article_number=article_number,
+            pages=pages,
+        )
+
+    if (
+        pub_date.status in {"advance_online", "in_press", "forthcoming"}
+        and first_rest
+        and body.source_type not in {SourceType.REPORT, SourceType.PREPRINT}
+        and not body.edition
+        and not body.translators
+        and not any(cue in first_rest.casefold() for cue in _BOOK_PUBLISHER_CUES)
+    ):
+        return replace(body, source_type=SourceType.JOURNAL_ARTICLE, container_title=first_rest)
+
+    if body.source_type == SourceType.REPORT:
+        return replace(body, publisher=first_rest) if first_rest else body
+
+    if (
+        body.source_type == SourceType.PREPRINT
+        or is_preprint_url_or_repo(url, first_rest)
+        or arxiv_id
+    ):
+        return replace(
+            body,
+            source_type=SourceType.PREPRINT,
+            archive=first_rest or ("arXiv" if arxiv_id else ""),
+        )
+
+    if pub_date.month is not None and first_rest:
+        np_parsed = _parse_apa_news_pages(first_rest)
+        if np_parsed is not None:
+            return replace(
+                body,
+                source_type=SourceType.NEWS_ARTICLE,
+                container_title=np_parsed[0],
+                pages=np_parsed[1],
+            )
+        if any(cue in first_rest.casefold() for cue in _NEWS_CUES):
+            return replace(body, source_type=SourceType.NEWS_ARTICLE, container_title=first_rest)
+        if url and not doi:
+            return replace(body, source_type=SourceType.WEBPAGE, container_title=first_rest)
+        return replace(body, source_type=SourceType.NEWS_ARTICLE, container_title=first_rest)
+
+    if url and not doi and not body.edition and not body.report_number:
+        return replace(
+            body,
+            source_type=SourceType.WEBPAGE,
+            container_title=first_rest if first_rest else body.container_title,
+        )
+    if first_rest:
+        return replace(body, source_type=SourceType.BOOK, publisher=first_rest)
+    if doi:
+        return replace(
+            body, source_type=SourceType.BOOK if body.edition else SourceType.JOURNAL_ARTICLE
+        )
+    return replace(body, source_type=SourceType.BOOK)
+
+
 def _parse_single_apa_reference(raw_line: str, index: int) -> ParseCandidate:
     line = " ".join(raw_line.strip().split())
     if not line or len(line) < 10 or has_placeholder_brackets(line):
@@ -206,279 +489,69 @@ def _parse_single_apa_reference(raw_line: str, index: int) -> ParseCandidate:
         date_m.group(1),
         date_m.group(2) or "",
     )
-
-    warnings: list[str] = []
-    original_date: PartialDate | None = None
-    orig_m = _ORIGINAL_WORK_RE.search(after_date)
-    if orig_m is not None:
-        original_date = PartialDate(
-            year=int(orig_m.group(2)),
-            circa=bool(orig_m.group(1)),
-            status="published",
-        )
-        after_date = after_date[: orig_m.start()].strip()
-
-    accessed_date: PartialDate | None = None
-    is_dynamic_web = False
-    doi = ""
-    url = ""
-    arxiv_id = ""
-
-    ret_m = _RETRIEVED_FROM_RE.search(after_date)
-    if ret_m is not None:
-        accessed_date = parse_accessed_date(ret_m.group(1))
-        is_dynamic_web = True
-        d_r, u_r, ax_r = extract_doi_or_url(ret_m.group(2))
-        doi = d_r
-        url = u_r
-        arxiv_id = ax_r
-        after_date = after_date[: ret_m.start()].strip(" .")
-    else:
-        after_date, doi, url, arxiv_id, _notes = strip_doi_and_urls_common(after_date)
-
-    if _ADVANCE_ONLINE_RE.search(after_date):
-        pub_date = replace(pub_date, status="advance_online")
-        after_date = _ADVANCE_ONLINE_RE.sub("", after_date).strip(" .")
-
-    authors: tuple[Contributor, ...] = ()
-    editors: tuple[Contributor, ...] = ()
-    has_et_al = False
-    if author_slot:
-        contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
-        warnings.extend(a_warns)
-        if is_ed:
-            editors = contribs
-        else:
-            authors = contribs
+    after_date, pub_date, original_date, accessed_date, is_dynamic_web, doi, url, arxiv_id = (
+        _strip_apa_tails(after_date, pub_date)
+    )
+    authors, editors, has_et_al, warnings = _parse_apa_author_slot(author_slot)
 
     sents = split_reference_sentences(after_date)
     if not sents:
         return make_unparsed_reference(raw_line)
 
-    # Rejoin titles containing '?' or '!' followed by a subtitle sentence, e.g.
-    # "What is AI? A survey. Nature, 10(1), 1–10."
-    if (
-        len(sents) >= 3
-        and sents[0].strip().endswith(("?", "!"))
-        and _CHAPTER_IN_APA_RE.match(sents[1].strip()) is None
-        and _parse_apa_journal_segment(sents[1].strip()) is None
-    ):
-        title_seg = f"{sents[0].strip()} {sents[1].strip()}"
-        rest_sents = [s.strip() for s in sents[2:] if s.strip()]
-    else:
-        title_seg = sents[0].strip()
-        rest_sents = [s.strip() for s in sents[1:] if s.strip()]
-
-    source_type: SourceType = SourceType.OTHER
-    title = title_seg
-    container_title = ""
-    volume = ""
-    issue = ""
-    pages = ""
-    article_number = ""
-    edition = ""
-    publisher = ""
-    institution = ""
-    genre = ""
-    report_number = ""
-    archive = ""
-    translators: tuple[Contributor, ...] = ()
-
-    # 1. Check thesis bracket on title: [Unpublished doctoral dissertation] or [Doctoral dissertation, Univ]
-    br_m = _THESIS_BRACKET_RE.search(title)
-    if br_m is not None:
-        br_inner = br_m.group(1).strip()
-        low_br = br_inner.casefold()
-        if "dissertation" in low_br or "thesis" in low_br:
-            source_type = SourceType.THESIS
-            title = title[: br_m.start()].strip()
-            if "," in br_inner:
-                g_part, inst_part = br_inner.split(",", 1)
-                genre = g_part.strip()
-                institution = inst_part.strip()
-            else:
-                genre = br_inner
-            pub_no_m = _PUB_NO_PAREN_RE.search(title)
-            if pub_no_m is not None:
-                report_number = pub_no_m.group(1).strip()
-                title = title[: pub_no_m.start()].strip()
-            if rest_sents:
-                if institution:
-                    archive = rest_sents[0]
-                else:
-                    institution = rest_sents[0]
-        elif low_br == "preprint":
-            source_type = SourceType.PREPRINT
-            title = title[: br_m.start()].strip()
-
-    # 2. Check trailing parenthetical on title (report number, edition, volume, translators)
-    if source_type != SourceType.THESIS:
-        tp_m = _TRAILING_PAREN_RE.search(title)
-        if tp_m is not None:
-            inner_p = tp_m.group(1).strip()
-            rep_m = _REPORT_ID_RE.fullmatch(inner_p)
-            if rep_m is not None:
-                genre = rep_m.group(1).strip()
-                report_number = rep_m.group(2).strip()
-                source_type = SourceType.REPORT
-                title = title[: tp_m.start()].strip()
-            else:
-                # Could be "(2nd ed.)", "(T. Trans, Trans.; 2nd ed., Vol. 2)", etc.
-                matched_meta = False
-                for grp in inner_p.split(";"):
-                    g = grp.strip()
-                    if g.endswith(", Trans."):
-                        tr_raw = g[: -len(", Trans.")].strip()
-                        translators = tuple(
-                            replace(c, role="translator") for c in parse_natural_editors(tr_raw)
-                        )
-                        matched_meta = True
-                        continue
-                    for piece in [p.strip() for p in g.split(",") if p.strip()]:
-                        ed_m = _EDITION_APA_RE.fullmatch(piece)
-                        vol_m = _VOL_APA_RE.fullmatch(piece)
-                        if ed_m is not None:
-                            edition = ed_m.group(1)
-                            matched_meta = True
-                        elif vol_m is not None:
-                            volume = vol_m.group(1)
-                            matched_meta = True
-                if matched_meta:
-                    title = title[: tp_m.start()].strip()
-
-    # 3. Inspect remaining sentences for container / publisher / archive
-    if source_type != SourceType.THESIS:
-        first_rest = rest_sents[0] if rest_sents else ""
-        tail_after_first = rest_sents[1:] if len(rest_sents) > 1 else []
-
-        j_parsed = _parse_apa_journal_segment(first_rest) if first_rest else None
-        # A dated newspaper entry like "The Guardian, 12" (full date + bare number, no issue/pages)
-        # must route to the dated news branch rather than being treated as journal volume="12".
-        is_journal_match = j_parsed is not None and (
-            pub_date.month is None or bool(j_parsed[2] or j_parsed[3] or j_parsed[4])
+    title_seg, rest_sents = _split_apa_title_and_rest(sents)
+    body = _extract_apa_title_bracket(_ApaBody(title=title_seg, editors=editors), rest_sents)
+    if body.source_type != SourceType.THESIS:
+        body = _extract_apa_title_paren(body)
+        body = _resolve_apa_container_and_type(
+            body,
+            rest_sents,
+            pub_date=pub_date,
+            doi=doi,
+            url=url,
+            arxiv_id=arxiv_id,
         )
 
-        chap_m = _CHAPTER_IN_APA_RE.match(first_rest) if first_rest else None
-        if chap_m is not None and (chap_m.group(1) or "(" in chap_m.group(2)):
-            source_type = SourceType.BOOK_CHAPTER
-            if chap_m.group(1):
-                editors = parse_natural_editors(chap_m.group(1))
-            book_chunk = chap_m.group(2).strip()
-            bp_m = _TRAILING_PAREN_RE.search(book_chunk)
-            if bp_m is not None:
-                book_chunk = book_chunk[: bp_m.start()].strip()
-                for part in [p.strip() for p in bp_m.group(1).split(",") if p.strip()]:
-                    ed_m = _EDITION_APA_RE.fullmatch(part)
-                    vol_m = _VOL_APA_RE.fullmatch(part)
-                    pg_m = _PAGES_APA_TOKEN_RE.fullmatch(part)
-                    if ed_m is not None:
-                        edition = ed_m.group(1)
-                    elif vol_m is not None:
-                        volume = vol_m.group(1)
-                    elif pg_m is not None:
-                        pages = pg_m.group(1).replace("\u2013", "-").strip()
-            container_title = book_chunk
-            if tail_after_first:
-                publisher = tail_after_first[0]
-
-        elif is_journal_match and j_parsed is not None:
-            source_type = SourceType.JOURNAL_ARTICLE
-            container_title, volume, issue, article_number, pages = j_parsed
-
-        elif (
-            pub_date.status in {"advance_online", "in_press", "forthcoming"}
-            and first_rest
-            and source_type != SourceType.REPORT
-            and source_type != SourceType.PREPRINT
-            and not edition
-            and not translators
-            and not any(cue in first_rest.casefold() for cue in _BOOK_PUBLISHER_CUES)
-        ):
-            source_type = SourceType.JOURNAL_ARTICLE
-            container_title = first_rest
-
-        elif source_type == SourceType.REPORT:
-            if first_rest:
-                publisher = first_rest
-
-        elif (
-            source_type == SourceType.PREPRINT
-            or is_preprint_url_or_repo(url, first_rest)
-            or arxiv_id
-        ):
-            source_type = SourceType.PREPRINT
-            archive = first_rest or ("arXiv" if arxiv_id else "")
-
-        elif pub_date.month is not None and first_rest:
-            np_parsed = _parse_apa_news_pages(first_rest)
-            if np_parsed is not None:
-                source_type = SourceType.NEWS_ARTICLE
-                container_title, pages = np_parsed
-            elif any(cue in first_rest.casefold() for cue in _NEWS_CUES):
-                source_type = SourceType.NEWS_ARTICLE
-                container_title = first_rest
-            elif url and not doi:
-                source_type = SourceType.WEBPAGE
-                container_title = first_rest
-            else:
-                source_type = SourceType.NEWS_ARTICLE
-                container_title = first_rest
-
-        elif url and not doi and not edition and not report_number:
-            source_type = SourceType.WEBPAGE
-            if first_rest:
-                container_title = first_rest
-
-        elif first_rest:
-            source_type = SourceType.BOOK
-            publisher = first_rest
-
-        elif doi:
-            source_type = SourceType.BOOK if edition else SourceType.JOURNAL_ARTICLE
-
-        else:
-            source_type = SourceType.BOOK
-
-    if not title or (not authors and not editors):
+    if not body.title or (not authors and not body.editors):
         return make_unparsed_reference(raw_line)
 
     card = SourceCard(
         source_id=f"R{index + 1}",
-        source_type=source_type,
+        source_type=body.source_type,
         authors=authors,
-        editors=editors,
-        translators=translators,
+        editors=body.editors,
+        translators=body.translators,
         has_et_al=has_et_al,
         published_date=pub_date,
         accessed_date=accessed_date,
         original_date=original_date,
         is_dynamic_web=is_dynamic_web,
-        title=title,
-        container_title=container_title,
-        volume=volume,
-        issue=issue,
-        pages=pages,
-        article_number=article_number,
-        edition=edition,
-        publisher=publisher,
-        institution=institution,
-        genre=genre,
-        report_number=report_number,
-        archive=archive,
+        title=body.title,
+        container_title=body.container_title,
+        volume=body.volume,
+        issue=body.issue,
+        pages=body.pages,
+        article_number=body.article_number,
+        edition=body.edition,
+        publisher=body.publisher,
+        institution=body.institution,
+        genre=body.genre,
+        report_number=body.report_number,
+        archive=body.archive,
         doi=doi,
         url=url,
         arxiv_id=arxiv_id,
     )
     card = tag_parsed_provenance(card)
     conf: Literal["high", "medium", "low"] = (
-        "medium" if (warnings or source_type == SourceType.OTHER) else "high"
+        "medium" if (warnings or body.source_type == SourceType.OTHER) else "high"
     )
+    raw_stripped = raw_line.strip()
     return ParseCandidate(
-        raw_text=raw_line.strip(),
+        raw_text=raw_stripped,
         kind="reference",
         confidence=conf,
         start=0,
-        end=len(raw_line.strip()),
+        end=len(raw_stripped),
         card=card,
         warnings=tuple(warnings),
         extra={"year_suffix": year_suffix, "year_norm": year_norm},
