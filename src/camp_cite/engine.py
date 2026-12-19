@@ -17,6 +17,7 @@ from camp_cite.coerce import (
 from camp_cite.docx_io import (
     DocxConvertedReference,
     DocxDocumentSnapshot,
+    DocxFieldMismatch,
     DocxParagraph,
     DocxRefusalError,
     DocxSpanReplacement,
@@ -1268,41 +1269,27 @@ def _split_plain_text_draft(text: str) -> tuple[list[DocxParagraph], list[DocxPa
     return body, refs, ref_heading, appendix_skipped
 
 
-# ---------------------------------------------------------------------------
-# Standalone check()
-# ---------------------------------------------------------------------------
+@dataclass(frozen=True)
+class _LoadedCheckInput:
+    snapshot: DocxDocumentSnapshot | None
+    from_docx: bool
+    body_paras: list[DocxParagraph]
+    table_paras: list[DocxParagraph]
+    ref_paras: list[DocxParagraph]
+    coverage_notes: list[str]
 
 
-def check(
+def _load_check_input(
     target: Path | str | TextDraftInput,
     *,
-    style_id: str = "harvard_ctr",
-    sources: Sequence[SourceCard | Mapping[str, Any]] = (),
-    source_verifier: SourceVerifier | None = None,
-) -> CheckReport:
-    """Audit a ``.docx`` file (``Path``) or plain-text draft (``str`` / ``TextDraftInput``).
-
-    Only ``pathlib.Path`` targets are read from disk; plain ``str`` targets are
-    always treated as inline text and never opened as filesystem paths.
-    """
-    plugin = get_style(style_id)
-    meta = plugin.metadata
-    canon_style = meta.style_id
-
-    from_docx = False
-    snapshot: DocxDocumentSnapshot | None = None
-    body_paras: list[DocxParagraph] = []
-    table_paras: list[DocxParagraph] = []
-    ref_paras: list[DocxParagraph] = []
-    coverage_notes: list[str] = []
-
+    style_id: str,
+) -> _LoadedCheckInput | CheckReport:
     if isinstance(target, Path):
-        from_docx = True
         try:
             snapshot = read_docx(target)
         except DocxRefusalError as exc:
             return CheckReport(
-                style_id=canon_style,
+                style_id=style_id,
                 verdict="refused",
                 issues=(
                     CheckIssue(
@@ -1318,11 +1305,17 @@ def check(
                 ),
                 summary=f"Refused: {exc.reason} {exc.next_step}",
             )
-        body_paras = list(snapshot.body_paragraphs)
-        table_paras = list(snapshot.table_paragraphs)
-        ref_paras = list(snapshot.reference_paragraphs)
-        coverage_notes = [n for n in snapshot.coverage.notes if "PDF page/quote" not in n]
-    elif isinstance(target, TextDraftInput):
+        return _LoadedCheckInput(
+            snapshot=snapshot,
+            from_docx=True,
+            body_paras=list(snapshot.body_paragraphs),
+            table_paras=list(snapshot.table_paragraphs),
+            ref_paras=list(snapshot.reference_paragraphs),
+            coverage_notes=[n for n in snapshot.coverage.notes if "PDF page/quote" not in n],
+        )
+
+    coverage_notes: list[str] = []
+    if isinstance(target, TextDraftInput):
         if target.references.strip():
             body_paras = [
                 DocxParagraph(
@@ -1338,6 +1331,7 @@ def check(
                 for line in target.references.splitlines()
                 if strip_control_and_bidi(line).strip()
             ]
+            ref_paras: list[DocxParagraph] = []
             for i, line in enumerate(ref_lines):
                 if is_reference_heading_line(line) and i == 0:
                     continue
@@ -1345,95 +1339,111 @@ def check(
                     coverage_notes.append(f"Stopped References scan at '{line}'.")
                     break
                 ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
-        else:
-            body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(
-                strip_control_and_bidi(target.body)
+            return _LoadedCheckInput(
+                snapshot=None,
+                from_docx=False,
+                body_paras=body_paras,
+                table_paras=[],
+                ref_paras=ref_paras,
+                coverage_notes=coverage_notes,
             )
-            if app_skipped:
-                coverage_notes.append(
-                    f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
-                )
+        body_text = target.body
     elif isinstance(target, str):
-        body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(
-            strip_control_and_bidi(target)
-        )
-        if app_skipped:
-            coverage_notes.append(
-                f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
-            )
+        body_text = target
     else:
         raise TypeError(f"Unsupported check() target type: {type(target).__name__}")
 
-    issues: list[CheckIssue] = []
-
-    # 1. Package-level Word container & field diagnostics
-    has_unread_containers = False
-    if snapshot is not None:
-        if snapshot.has_tracked_changes:
-            issues.append(
-                CheckIssue(
-                    code="tracked-changes-present",
-                    severity="warning",
-                    message="Document contains unresolved Track Changes (checked accepted text only).",
-                    suggestion="Accept or reject all Track Changes in Word before submitting.",
-                )
-            )
-        if snapshot.has_comments:
-            issues.append(
-                CheckIssue(
-                    code="comments-present",
-                    severity="warning",
-                    message=f"Document contains {snapshot.comment_count} unresolved Word comment(s).",
-                    suggestion="Resolve and delete margin comments before submitting.",
-                )
-            )
-        if snapshot.third_party_citation_fields:
-            managers = ", ".join(snapshot.third_party_citation_fields)
-            issues.append(
-                CheckIssue(
-                    code="third-party-citation-fields",
-                    severity="info",
-                    message=f"Citation manager fields detected ({managers}); checked visible text only.",
-                    suggestion=f"Update or verify citations inside {managers} if you change styles.",
-                )
-            )
-        for mismatch in snapshot.field_visible_mismatches:
-            issues.append(
-                CheckIssue(
-                    code="citation-field-mismatch",
-                    severity="error",
-                    message=(
-                        f"Broken or mismatched citation field at {mismatch.location}: "
-                        f"visible text '{mismatch.visible_text or '(empty)'}'."
-                    ),
-                    location=mismatch.location,
-                    suggestion="Refresh or re-insert this citation field in Word.",
-                )
-            )
-        has_unread_containers = (
-            snapshot.has_footnotes or snapshot.has_endnotes or snapshot.has_text_boxes
+    body_paras, ref_paras, _heading, app_skipped = _split_plain_text_draft(
+        strip_control_and_bidi(body_text)
+    )
+    if app_skipped:
+        coverage_notes.append(
+            f"Stopped References scan at appendix boundary ({app_skipped} paragraph(s) skipped)."
         )
-        if has_unread_containers:
-            parts: list[str] = []
-            if snapshot.has_footnotes:
-                parts.append(f"{snapshot.footnote_count} footnote(s)")
-            if snapshot.has_endnotes:
-                parts.append(f"{snapshot.endnote_count} endnote(s)")
-            if snapshot.has_text_boxes:
-                parts.append(f"{snapshot.text_box_count} text box(es)")
-            issues.append(
-                CheckIssue(
-                    code="unread-containers",
-                    severity="info",
-                    message=f"Unread containers detected ({', '.join(parts)}) — not scanned for in-text citations.",
-                    suggestion="Check citations inside footnotes, endnotes, or text boxes manually.",
-                )
-            )
+    return _LoadedCheckInput(
+        snapshot=None,
+        from_docx=False,
+        body_paras=body_paras,
+        table_paras=[],
+        ref_paras=ref_paras,
+        coverage_notes=coverage_notes,
+    )
 
-    # 2. Parse References upfront for collision / corporate-author awareness
-    parsed_refs = [
-        _parse_reference_line(p, index=idx, plugin=plugin) for idx, p in enumerate(ref_paras)
-    ]
+
+def _collect_docx_container_issues(
+    snapshot: DocxDocumentSnapshot | None,
+) -> tuple[list[CheckIssue], bool]:
+    issues: list[CheckIssue] = []
+    if snapshot is None:
+        return issues, False
+
+    if snapshot.has_tracked_changes:
+        issues.append(
+            CheckIssue(
+                code="tracked-changes-present",
+                severity="warning",
+                message="Document contains unresolved Track Changes (checked accepted text only).",
+                suggestion="Accept or reject all Track Changes in Word before submitting.",
+            )
+        )
+    if snapshot.has_comments:
+        issues.append(
+            CheckIssue(
+                code="comments-present",
+                severity="warning",
+                message=f"Document contains {snapshot.comment_count} unresolved Word comment(s).",
+                suggestion="Resolve and delete margin comments before submitting.",
+            )
+        )
+    if snapshot.third_party_citation_fields:
+        managers = ", ".join(snapshot.third_party_citation_fields)
+        issues.append(
+            CheckIssue(
+                code="third-party-citation-fields",
+                severity="info",
+                message=f"Citation manager fields detected ({managers}); checked visible text only.",
+                suggestion=f"Update or verify citations inside {managers} if you change styles.",
+            )
+        )
+    for mismatch in snapshot.field_visible_mismatches:
+        issues.append(
+            CheckIssue(
+                code="citation-field-mismatch",
+                severity="error",
+                message=(
+                    f"Broken or mismatched citation field at {mismatch.location}: "
+                    f"visible text '{mismatch.visible_text or '(empty)'}'."
+                ),
+                location=mismatch.location,
+                suggestion="Refresh or re-insert this citation field in Word.",
+            )
+        )
+
+    has_unread_containers = (
+        snapshot.has_footnotes or snapshot.has_endnotes or snapshot.has_text_boxes
+    )
+    if has_unread_containers:
+        parts: list[str] = []
+        if snapshot.has_footnotes:
+            parts.append(f"{snapshot.footnote_count} footnote(s)")
+        if snapshot.has_endnotes:
+            parts.append(f"{snapshot.endnote_count} endnote(s)")
+        if snapshot.has_text_boxes:
+            parts.append(f"{snapshot.text_box_count} text box(es)")
+        issues.append(
+            CheckIssue(
+                code="unread-containers",
+                severity="info",
+                message=f"Unread containers detected ({', '.join(parts)}) — not scanned for in-text citations.",
+                suggestion="Check citations inside footnotes, endnotes, or text boxes manually.",
+            )
+        )
+    return issues, has_unread_containers
+
+
+def _build_in_text_check_context(
+    parsed_refs: Sequence[ParsedReferenceInfo],
+) -> tuple[InTextCheckContext, frozenset[str]]:
     lead_year_counts: dict[tuple[str, str], int] = {}
     org_ref_keys_set: set[str] = set()
     for ref in parsed_refs:
@@ -1445,54 +1455,56 @@ def check(
                 org_ref_keys_set.add(ref.lead_key)
             if ref.org_acronym:
                 org_ref_keys_set.add(ref.org_acronym)
-    colliding_lead_years = frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2)
-    org_ref_keys = frozenset(org_ref_keys_set)
-    title_led_film_keys = frozenset(
-        ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_title_led_film
-    )
-    in_text_ctx = InTextCheckContext(
-        colliding_lead_years=colliding_lead_years,
-        org_ref_keys=org_ref_keys,
-        title_led_film_keys=title_led_film_keys,
-    )
 
-    # 3. Extract and check in-text citations across body + tables
+    in_text_ctx = InTextCheckContext(
+        colliding_lead_years=frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2),
+        org_ref_keys=frozenset(org_ref_keys_set),
+        title_led_film_keys=frozenset(
+            ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_title_led_film
+        ),
+    )
     known_yearless_keys = frozenset(
         ref.lead_key
         for ref in parsed_refs
         if ref.lead_key and not ref.year_norm and _is_legal_reference(ref.raw)
     )
+    return in_text_ctx, known_yearless_keys
+
+
+def _extract_document_citations(
+    body_paras: Sequence[DocxParagraph],
+    table_paras: Sequence[DocxParagraph],
+    *,
+    known_yearless_keys: frozenset[str],
+) -> list[ExtractedCitationInfo]:
     citations: list[ExtractedCitationInfo] = []
     for p in body_paras:
         if p.is_heading:
             continue
-        loc = f"Body paragraph {p.index + 1}"
         citations.extend(
-            _extract_citations_from_paragraph(p.text, loc, known_yearless_keys=known_yearless_keys)
+            _extract_citations_from_paragraph(
+                p.text,
+                f"Body paragraph {p.index + 1}",
+                known_yearless_keys=known_yearless_keys,
+            )
         )
     for p in table_paras:
-        loc = f"Table cell {p.index + 1}"
         citations.extend(
-            _extract_citations_from_paragraph(p.text, loc, known_yearless_keys=known_yearless_keys)
+            _extract_citations_from_paragraph(
+                p.text,
+                f"Table cell {p.index + 1}",
+                known_yearless_keys=known_yearless_keys,
+            )
         )
+    return citations
 
-    for cit in citations:
-        _check_in_text_citation(
-            cit,
-            plugin=plugin,
-            context=in_text_ctx,
-            issues=issues,
-        )
 
-    for ref in parsed_refs:
-        _check_reference_formatting(
-            ref,
-            plugin=plugin,
-            from_docx=from_docx,
-            issues=issues,
-        )
-
-    # Alphabetical order check
+def _check_reference_list_order_and_duplicates(
+    parsed_refs: Sequence[ParsedReferenceInfo],
+    *,
+    plugin: StylePlugin,
+) -> list[CheckIssue]:
+    issues: list[CheckIssue] = []
     prev_ref: ParsedReferenceInfo | None = None
     prev_key: tuple[Any, ...] | None = None
     for ref in parsed_refs:
@@ -1507,13 +1519,12 @@ def check(
                         f"after '{prev_ref.author_slot[:40]}'."
                     ),
                     location=ref.location,
-                    suggestion=f"Sort the References list alphabetically per {meta.display_name} rules.",
+                    suggestion=f"Sort the References list alphabetically per {plugin.metadata.display_name} rules.",
                 )
             )
         prev_ref = ref
         prev_key = cur_key
 
-    # Duplicate and ambiguous-year reference checks
     seen_exact: dict[str, int] = {}
     seen_author_year: dict[tuple[str, str], int] = {}
     for ref in parsed_refs:
@@ -1547,8 +1558,16 @@ def check(
                     )
                 else:
                     seen_author_year[ay_key] = ref.index + 1
+    return issues
 
-    # 4. Completeness cross-checks (body/tables <-> References)
+
+def _check_citation_reference_completeness(
+    citations: Sequence[ExtractedCitationInfo],
+    parsed_refs: Sequence[ParsedReferenceInfo],
+    *,
+    has_unread_containers: bool,
+) -> list[CheckIssue]:
+    issues: list[CheckIssue] = []
     matched_ref_indices: set[int] = set()
     reported_orphans: set[tuple[str, str]] = set()
     for cit in citations:
@@ -1597,8 +1616,16 @@ def check(
                         suggestion="Either cite this work in the body or remove it from the References list.",
                     )
                 )
+    return issues
 
-    # 5. Source-metadata warnings (e.g. ephemeral social posts with no URL) + optional SourceVerifier
+
+def _check_sources_and_verify(
+    sources: Sequence[SourceCard | Mapping[str, Any]],
+    citations: Sequence[ExtractedCitationInfo],
+    *,
+    source_verifier: SourceVerifier | None,
+) -> tuple[list[CheckIssue], bool, str]:
+    issues: list[CheckIssue] = []
     normalized_cards = (
         [_card_from_input(src, i)[0] for i, src in enumerate(sources)] if sources else []
     )
@@ -1619,46 +1646,52 @@ def check(
                 )
             )
 
-    pdf_checks_run = False
-    if source_verifier is not None:
-        pdf_checks_run = True
-        for card in normalized_cards:
-            card_lead = (
-                _lead_author_key(card.authors[0].family or card.authors[0].literal)
-                if card.authors
-                else ""
-            )
-            card_year = (
-                str(card.published_date.year)
-                if card.published_date and card.published_date.year is not None
-                else ""
-            )
-            matched_cits = [
-                c
-                for c in citations
-                if card_lead
-                and c.lead_key == card_lead
-                and (not card_year or c.year_norm.startswith(card_year))
-            ]
-            if matched_cits:
-                for mc in matched_cits:
-                    loc_obj: Locator | None = (
-                        parse_locator(mc.locator_raw) if mc.locator_raw else None
-                    )
-                    issues.extend(source_verifier.verify_citation(card, locator=loc_obj, quote=""))
-            else:
-                issues.extend(source_verifier.verify_citation(card, locator=None, quote=""))
-        coverage_notes.append("PDF page/quote checks run via supplied verifier.")
-    else:
-        coverage_notes.append("PDF page/quote checks not verified (no PDFs attached).")
+    if source_verifier is None:
+        return issues, False, "PDF page/quote checks not verified (no PDFs attached)."
 
-    if not from_docx:
-        coverage_notes.append("Plain-text input: italics formatting not verified.")
+    for card in normalized_cards:
+        card_lead = (
+            _lead_author_key(card.authors[0].family or card.authors[0].literal)
+            if card.authors
+            else ""
+        )
+        card_year = (
+            str(card.published_date.year)
+            if card.published_date and card.published_date.year is not None
+            else ""
+        )
+        matched_cits = [
+            c
+            for c in citations
+            if card_lead
+            and c.lead_key == card_lead
+            and (not card_year or c.year_norm.startswith(card_year))
+        ]
+        if matched_cits:
+            for mc in matched_cits:
+                loc_obj: Locator | None = parse_locator(mc.locator_raw) if mc.locator_raw else None
+                issues.extend(source_verifier.verify_citation(card, locator=loc_obj, quote=""))
+        else:
+            issues.extend(source_verifier.verify_citation(card, locator=None, quote=""))
+    return issues, True, "PDF page/quote checks run via supplied verifier."
 
+
+def _build_check_report(
+    *,
+    plugin: StylePlugin,
+    loaded: _LoadedCheckInput,
+    citations_count: int,
+    references_count: int,
+    issues: Sequence[CheckIssue],
+    coverage_notes: Sequence[str],
+    pdf_checks_run: bool,
+) -> CheckReport:
+    snapshot = loaded.snapshot
+    meta = plugin.metadata
     coverage = CheckCoverage(
-        body_paragraphs_scanned=len(body_paras),
+        body_paragraphs_scanned=len(loaded.body_paras),
         tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
-        references_scanned=len(ref_paras),
+        references_scanned=len(loaded.ref_paras),
         footnotes_scanned=0,
         text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
         citation_manager_fields_detected=(
@@ -1675,7 +1708,7 @@ def check(
         scope_note = (
             "checked citation-reference matching, ordering, and style lints; "
             "verify full handbook formatting manually"
-            if from_docx
+            if loaded.from_docx
             else "checked citation-reference matching, ordering, and style lints; "
             "plain-text italics and full handbook formatting not verified"
         )
@@ -1685,19 +1718,87 @@ def check(
             else "PDF page checks not verified (no PDFs attached)."
         )
         summary = (
-            f"No issues found in automated checks ({meta.display_name} — {len(citations)} citation(s) and "
-            f"{len(parsed_refs)} reference(s) scanned; {scope_note}; {pdf_tail})"
+            f"No issues found in automated checks ({meta.display_name} — {citations_count} citation(s) and "
+            f"{references_count} reference(s) scanned; {scope_note}; {pdf_tail})"
         )
     else:
         verdict = "needs_input"
         summary = f"Needs your input on {len(actionable)} item(s) ({meta.display_name})."
 
     return CheckReport(
-        style_id=canon_style,
+        style_id=meta.style_id,
         verdict=verdict,
         issues=tuple(issues),
         coverage=coverage,
         summary=summary,
+    )
+
+
+def check(
+    target: Path | str | TextDraftInput,
+    *,
+    style_id: str = "harvard_ctr",
+    sources: Sequence[SourceCard | Mapping[str, Any]] = (),
+    source_verifier: SourceVerifier | None = None,
+) -> CheckReport:
+    """Audit a ``.docx`` file (``Path``) or plain-text draft (``str`` / ``TextDraftInput``).
+
+    Only ``pathlib.Path`` targets are read from disk; plain ``str`` targets are
+    always treated as inline text and never opened as filesystem paths.
+    """
+    plugin = get_style(style_id)
+    loaded = _load_check_input(target, style_id=plugin.metadata.style_id)
+    if isinstance(loaded, CheckReport):
+        return loaded
+
+    issues, has_unread_containers = _collect_docx_container_issues(loaded.snapshot)
+    parsed_refs = [
+        _parse_reference_line(p, index=idx, plugin=plugin) for idx, p in enumerate(loaded.ref_paras)
+    ]
+    in_text_ctx, known_yearless_keys = _build_in_text_check_context(parsed_refs)
+    citations = _extract_document_citations(
+        loaded.body_paras,
+        loaded.table_paras,
+        known_yearless_keys=known_yearless_keys,
+    )
+
+    for cit in citations:
+        _check_in_text_citation(cit, plugin=plugin, context=in_text_ctx, issues=issues)
+    for ref in parsed_refs:
+        _check_reference_formatting(
+            ref,
+            plugin=plugin,
+            from_docx=loaded.from_docx,
+            issues=issues,
+        )
+
+    issues.extend(_check_reference_list_order_and_duplicates(parsed_refs, plugin=plugin))
+    issues.extend(
+        _check_citation_reference_completeness(
+            citations,
+            parsed_refs,
+            has_unread_containers=has_unread_containers,
+        )
+    )
+
+    source_issues, pdf_checks_run, pdf_note = _check_sources_and_verify(
+        sources,
+        citations,
+        source_verifier=source_verifier,
+    )
+    issues.extend(source_issues)
+    coverage_notes = [*loaded.coverage_notes, pdf_note]
+    if not loaded.from_docx:
+        coverage_notes.append("Plain-text input: italics formatting not verified.")
+
+    return _build_check_report(
+        plugin=plugin,
+        loaded=loaded,
+        citations_count=len(citations),
+        references_count=len(parsed_refs),
+        issues=issues,
+        coverage_notes=coverage_notes,
+        pdf_checks_run=pdf_checks_run,
     )
 
 
@@ -2451,26 +2552,86 @@ def _strip_placeholder_entry(entry: ReferenceEntry) -> ReferenceEntry:
     return replace(entry, text=cleaned_text, runs=cleaned_runs)
 
 
-def convert(
-    target: Path | TextDraftInput | str,
-    *,
-    target_style: str,
-    source_style: str = "auto",
-    output_docx: Path | None = None,
-    resolver: MetadataResolver | None = None,
-    overwrite: bool = False,
-    allow_flatten_fields: bool = False,
-) -> ConvertReport:
-    """Convert citations and references between supported author-date styles with zero hallucination.
+_EXTENDED_PARSED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
+    {
+        SourceType.LEGISLATION,
+        SourceType.CASE_LAW,
+        SourceType.SOCIAL_MEDIA,
+        SourceType.AUDIOVISUAL,
+        SourceType.SOFTWARE,
+        SourceType.DATASET,
+        SourceType.CONFERENCE_PAPER,
+        SourceType.STANDARD,
+    }
+)
 
-    Only ``pathlib.Path`` targets open a ``.docx`` file from disk; ``str`` and
-    ``TextDraftInput`` are always parsed as inline text.
-    """
+
+@dataclass(frozen=True)
+class _ValidatedConvertStyles:
+    target_plugin: StylePlugin
+    target_style_id: str
+    requested_source: str
+    style_choices: str
+
+
+@dataclass(frozen=True)
+class _LoadedConvertInput:
+    snapshot: DocxDocumentSnapshot | None
+    body_paras: list[DocxParagraph]
+    table_paras: list[DocxParagraph]
+    ref_paras: list[DocxParagraph]
+    ref_heading: str
+    post_ref_lines: list[str]
+    coverage_notes: list[str]
+
+
+@dataclass(frozen=True)
+class _ParsedConvertReferences:
+    ref_candidates: list[tuple[DocxParagraph, ParseCandidate]]
+    parsed_cards: list[SourceCard]
+    parsed_ref_records: list[tuple[SourceCard, str, str]]
+    unparsed_refs: list[tuple[int, DocxParagraph, ParseCandidate]]
+    elided_ref_ids: set[str]
+    fields_enriched_online: int
+    used_online_lookup: bool
+
+
+@dataclass(frozen=True)
+class _LinkedConvertCitations:
+    linked_targets: list[tuple[bool, int, ParseCandidate, CitationCluster]]
+    issues: list[CheckIssue]
+    before_you_submit: list[str]
+    citations_unchanged: int
+
+
+@dataclass(frozen=True)
+class _RenderedConvertOutput:
+    body_replacements: dict[int, list[DocxSpanReplacement]]
+    table_replacements: dict[int, list[DocxSpanReplacement]]
+    converted_references: list[DocxConvertedReference]
+    preview_examples: list[tuple[str, str]]
+    citations_converted: int
+    references_converted: int
+    references_unchanged: int
+
+
+@dataclass(frozen=True)
+class _AppliedConvertOutput:
+    converted_text: str
+    written_docx: str
+    prose_words_changed: int
+    citations_converted: int
+    citations_unchanged: int
+
+
+def _validate_convert_styles(
+    target_style: str,
+    source_style: str,
+) -> _ValidatedConvertStyles | ConvertReport:
     convertible = _convertible_plugins()
     style_choices = _format_style_id_choices(convertible)
     source_choices = _format_style_id_choices(convertible, include_auto=True)
 
-    # 1. Validate target and explicit source styles
     try:
         target_plugin = get_style(target_style)
     except KeyError:
@@ -2525,45 +2686,119 @@ def convert(
                 next_step="Choose a different target style to convert into.",
             )
 
-    # 2. Output overwrite & symlink safety BEFORE reading or writing
-    out_path: Path | None = Path(output_docx) if output_docx is not None else None
-    if out_path is not None:
-        try:
-            reject_symlink_chain(out_path)
-        except DocxRefusalError as exc:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code=exc.code,
-                reason=exc.reason,
-                next_step=exc.next_step,
-            )
-        if isinstance(target, Path) and out_path.resolve() == target.resolve():
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="same-file-overwrite",
-                reason="Refused to overwrite the original Word file in place.",
-                next_step="Choose a different output filename so the original document stays untouched.",
-            )
-        if out_path.exists() and not overwrite:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="file-exists",
-                reason=f"Refused to overwrite existing file '{out_path.name}'.",
-                next_step="Choose a new output filename or pass overwrite=True to replace it.",
-            )
+    return _ValidatedConvertStyles(
+        target_plugin=target_plugin,
+        target_style_id=target_style_id,
+        requested_source=requested_source,
+        style_choices=style_choices,
+    )
 
-    # 3. Strict Path-only file reading vs inline text parsing
-    snapshot: DocxDocumentSnapshot | None = None
-    body_paras: list[DocxParagraph] = []
-    table_paras: list[DocxParagraph] = []
-    ref_paras: list[DocxParagraph] = []
-    ref_heading = ""
-    post_ref_lines: list[str] = []
-    coverage_notes: list[str] = []
 
+def _validate_convert_output_path(
+    out_path: Path | None,
+    *,
+    target: Path | TextDraftInput | str,
+    overwrite: bool,
+    source_style_id: str,
+    target_style_id: str,
+) -> ConvertReport | None:
+    if out_path is None:
+        return None
+    try:
+        reject_symlink_chain(out_path)
+    except DocxRefusalError as exc:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code=exc.code,
+            reason=exc.reason,
+            next_step=exc.next_step,
+        )
+    if isinstance(target, Path) and out_path.resolve() == target.resolve():
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="same-file-overwrite",
+            reason="Refused to overwrite the original Word file in place.",
+            next_step="Choose a different output filename so the original document stays untouched.",
+        )
+    if out_path.exists() and not overwrite:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="file-exists",
+            reason=f"Refused to overwrite existing file '{out_path.name}'.",
+            next_step="Choose a new output filename or pass overwrite=True to replace it.",
+        )
+    return None
+
+
+def _refuse_unsupported_docx_snapshot(
+    snapshot: DocxDocumentSnapshot,
+    *,
+    source_style_id: str,
+    target_style_id: str,
+    allow_flatten_fields: bool,
+) -> ConvertReport | None:
+    if snapshot.has_tracked_changes:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="tracked-changes-refused",
+            reason="This Word document contains active Track Changes, which cannot be preserved safely during style conversion.",
+            next_step="Accept or reject all Track Changes in Word, save a clean copy, and run convert again.",
+            coverage=snapshot.coverage,
+        )
+    if snapshot.has_comments:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="comments-refused",
+            reason=f"This Word document contains {snapshot.comment_count} unresolved Word comment(s), which cannot be preserved safely during conversion.",
+            next_step="Resolve or remove margin comments in Word and run convert again.",
+            coverage=snapshot.coverage,
+        )
+    if snapshot.has_footnotes or snapshot.has_endnotes:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="footnotes-endnotes-refused",
+            reason="This Word document contains footnotes or endnotes, which are outside scoped author-date conversion.",
+            next_step="Convert footnote/endnote citations manually or remove footnotes/endnotes before converting.",
+            coverage=snapshot.coverage,
+        )
+    if snapshot.has_text_boxes:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="text-boxes-refused",
+            reason=f"This Word document contains {snapshot.text_box_count} text box(es), which cannot be safely converted automatically.",
+            next_step="Move text out of text boxes into regular paragraphs before converting.",
+            coverage=snapshot.coverage,
+        )
+    if snapshot.third_party_citation_fields and not allow_flatten_fields:
+        managers = ", ".join(snapshot.third_party_citation_fields)
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="citation-manager-fields-refused",
+            reason=f"This Word document contains live citation-manager fields ({managers}).",
+            next_step=(
+                f"Switch the referencing style directly inside {managers}, or pass "
+                "allow_flatten_fields=True to convert a flattened copy."
+            ),
+            coverage=snapshot.coverage,
+        )
+    return None
+
+
+def _load_convert_input(
+    target: Path | TextDraftInput | str,
+    *,
+    requested_source: str,
+    target_style_id: str,
+    allow_flatten_fields: bool,
+) -> _LoadedConvertInput | ConvertReport:
     if isinstance(target, Path):
         try:
             snapshot = read_docx(target)
@@ -2575,69 +2810,32 @@ def convert(
                 reason=exc.reason,
                 next_step=exc.next_step,
             )
-
-        # Strict refusal matrix for destructive Word structures
-        if snapshot.has_tracked_changes:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="tracked-changes-refused",
-                reason="This Word document contains active Track Changes, which cannot be preserved safely during style conversion.",
-                next_step="Accept or reject all Track Changes in Word, save a clean copy, and run convert again.",
-                coverage=snapshot.coverage,
-            )
-        if snapshot.has_comments:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="comments-refused",
-                reason=f"This Word document contains {snapshot.comment_count} unresolved Word comment(s), which cannot be preserved safely during conversion.",
-                next_step="Resolve or remove margin comments in Word and run convert again.",
-                coverage=snapshot.coverage,
-            )
-        if snapshot.has_footnotes or snapshot.has_endnotes:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="footnotes-endnotes-refused",
-                reason="This Word document contains footnotes or endnotes, which are outside scoped author-date conversion.",
-                next_step="Convert footnote/endnote citations manually or remove footnotes/endnotes before converting.",
-                coverage=snapshot.coverage,
-            )
-        if snapshot.has_text_boxes:
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="text-boxes-refused",
-                reason=f"This Word document contains {snapshot.text_box_count} text box(es), which cannot be safely converted automatically.",
-                next_step="Move text out of text boxes into regular paragraphs before converting.",
-                coverage=snapshot.coverage,
-            )
-        if snapshot.third_party_citation_fields and not allow_flatten_fields:
-            managers = ", ".join(snapshot.third_party_citation_fields)
-            return _refuse_convert(
-                source_style_id=requested_source,
-                target_style_id=target_style_id,
-                code="citation-manager-fields-refused",
-                reason=f"This Word document contains live citation-manager fields ({managers}).",
-                next_step=(
-                    f"Switch the referencing style directly inside {managers}, or pass "
-                    "allow_flatten_fields=True to convert a flattened copy."
-                ),
-                coverage=snapshot.coverage,
-            )
-
-        body_paras = list(snapshot.body_paragraphs)
-        table_paras = [p for p in snapshot.table_paragraphs if not p.in_post_references]
-        ref_paras = list(snapshot.reference_paragraphs)
-        ref_heading = snapshot.references_heading
+        refusal = _refuse_unsupported_docx_snapshot(
+            snapshot,
+            source_style_id=requested_source,
+            target_style_id=target_style_id,
+            allow_flatten_fields=allow_flatten_fields,
+        )
+        if refusal is not None:
+            return refusal
         coverage_notes = [n for n in snapshot.coverage.notes if "PDF page/quote" not in n]
         if snapshot.third_party_citation_fields and allow_flatten_fields:
             managers = ", ".join(snapshot.third_party_citation_fields)
             coverage_notes.append(
                 f"Flattened third-party citation fields ({managers}) on the converted copy only."
             )
-    elif isinstance(target, TextDraftInput):
+        return _LoadedConvertInput(
+            snapshot=snapshot,
+            body_paras=list(snapshot.body_paragraphs),
+            table_paras=[p for p in snapshot.table_paragraphs if not p.in_post_references],
+            ref_paras=list(snapshot.reference_paragraphs),
+            ref_heading=snapshot.references_heading,
+            post_ref_lines=[],
+            coverage_notes=coverage_notes,
+        )
+
+    coverage_notes = []
+    if isinstance(target, TextDraftInput):
         if target.references.strip():
             body_paras = [
                 DocxParagraph(index=i, text=line.strip(), runs=(TextRun(line.strip()),))
@@ -2647,6 +2845,9 @@ def convert(
             ref_lines_raw = [
                 line.strip() for line in target.references.splitlines() if line.strip()
             ]
+            ref_paras: list[DocxParagraph] = []
+            post_ref_lines: list[str] = []
+            ref_heading = ""
             in_post = False
             for i, line in enumerate(ref_lines_raw):
                 if in_post:
@@ -2663,64 +2864,87 @@ def convert(
                     )
                     continue
                 ref_paras.append(DocxParagraph(index=i, text=line, runs=(TextRun(line),)))
-        else:
-            body_paras, ref_paras, ref_heading, post_ref_lines = (
-                _split_plain_text_preserving_appendix(target.body)
+            return _LoadedConvertInput(
+                snapshot=None,
+                body_paras=body_paras,
+                table_paras=[],
+                ref_paras=ref_paras,
+                ref_heading=ref_heading,
+                post_ref_lines=post_ref_lines,
+                coverage_notes=coverage_notes,
             )
-            if post_ref_lines:
-                coverage_notes.append(
-                    f"Preserved {len(post_ref_lines)} post-references paragraph(s) verbatim."
-                )
+        body_text = target.body
     elif isinstance(target, str):
-        body_paras, ref_paras, ref_heading, post_ref_lines = _split_plain_text_preserving_appendix(
-            target
-        )
-        if post_ref_lines:
-            coverage_notes.append(
-                f"Preserved {len(post_ref_lines)} post-references paragraph(s) verbatim."
-            )
+        body_text = target
     else:
         raise TypeError(f"Unsupported convert() target type: {type(target).__name__}")
 
-    # 4. Detect source style & refuse mixed styles
+    body_paras, ref_paras, ref_heading, post_ref_lines = _split_plain_text_preserving_appendix(
+        body_text
+    )
+    if post_ref_lines:
+        coverage_notes.append(
+            f"Preserved {len(post_ref_lines)} post-references paragraph(s) verbatim."
+        )
+    return _LoadedConvertInput(
+        snapshot=None,
+        body_paras=body_paras,
+        table_paras=[],
+        ref_paras=ref_paras,
+        ref_heading=ref_heading,
+        post_ref_lines=post_ref_lines,
+        coverage_notes=coverage_notes,
+    )
+
+
+def _resolve_convert_source_plugin(
+    loaded: _LoadedConvertInput,
+    *,
+    styles: _ValidatedConvertStyles,
+) -> StylePlugin | ConvertReport:
+    coverage = loaded.snapshot.coverage if loaded.snapshot is not None else None
     detected_source, refusal = _detect_source_style_and_check_mixing(
-        body_paras,
-        table_paras,
-        ref_paras,
-        requested_source=requested_source,
-        target_style_id=target_style_id,
+        loaded.body_paras,
+        loaded.table_paras,
+        loaded.ref_paras,
+        requested_source=styles.requested_source,
+        target_style_id=styles.target_style_id,
     )
     if refusal is not None or detected_source is None:
         code, reason, next_step = refusal or (
             "unsupported-style",
             "Could not determine a supported source style.",
-            f"Specify source_style as {style_choices}.",
+            f"Specify source_style as {styles.style_choices}.",
         )
         return _refuse_convert(
-            source_style_id=requested_source,
-            target_style_id=target_style_id,
+            source_style_id=styles.requested_source,
+            target_style_id=styles.target_style_id,
             code=code,
             reason=reason,
             next_step=next_step,
-            coverage=snapshot.coverage if snapshot is not None else None,
+            coverage=coverage,
         )
 
-    source_style_id = detected_source
-    source_plugin = get_style(source_style_id)
+    source_plugin = get_style(detected_source)
     if not source_plugin.metadata.capabilities.supports_parse:
         return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
+            source_style_id=detected_source,
+            target_style_id=styles.target_style_id,
             code="unsupported-style",
-            reason=f"Source style '{source_style_id}' does not support parsing.",
-            next_step=f"Choose {style_choices} as the source style.",
-            coverage=snapshot.coverage if snapshot is not None else None,
+            reason=f"Source style '{detected_source}' does not support parsing.",
+            next_step=f"Choose {styles.style_choices} as the source style.",
+            coverage=coverage,
         )
-    source_meta = source_plugin.metadata
-    source_et_al_from = source_meta.capabilities.in_text_et_al_from
-    target_et_al_from = target_meta.capabilities.in_text_et_al_from
+    return source_plugin
 
-    # 5. Parse References list
+
+def _parse_convert_references(
+    ref_paras: Sequence[DocxParagraph],
+    *,
+    source_plugin: StylePlugin,
+    target_plugin: StylePlugin,
+    resolver: MetadataResolver | None,
+) -> _ParsedConvertReferences:
     ref_candidates: list[tuple[DocxParagraph, ParseCandidate]] = []
     if ref_paras:
         parsed_ref_cands = source_plugin.parse_references([p.text for p in ref_paras])
@@ -2737,16 +2961,9 @@ def convert(
         if cand.card is None or cand.confidence == "low":
             unparsed_refs.append((idx, orig_para, cand))
             continue
-        if normalize_source_type(cand.card.source_type) not in {
-            SourceType.LEGISLATION,
-            SourceType.CASE_LAW,
-            SourceType.SOCIAL_MEDIA,
-            SourceType.AUDIOVISUAL,
-            SourceType.SOFTWARE,
-            SourceType.DATASET,
-            SourceType.CONFERENCE_PAPER,
-            SourceType.STANDARD,
-        } and _is_unparsed_extended_reference(orig_para.text):
+        if normalize_source_type(
+            cand.card.source_type
+        ) not in _EXTENDED_PARSED_SOURCE_TYPES and _is_unparsed_extended_reference(orig_para.text):
             unparsed_refs.append((idx, orig_para, cand))
             continue
         card = cand.card
@@ -2761,7 +2978,9 @@ def convert(
             if missing_before:
                 used_online_lookup = True
                 card, filled_now = _enrich_missing_target_fields(
-                    card, target_plugin=target_plugin, resolver=resolver
+                    card,
+                    target_plugin=target_plugin,
+                    resolver=resolver,
                 )
                 fields_enriched_online += filled_now
         parsed_cards.append(card)
@@ -2773,7 +2992,27 @@ def convert(
             )
         )
 
-    # 6. Parse in-text citations in body + tables
+    return _ParsedConvertReferences(
+        ref_candidates=ref_candidates,
+        parsed_cards=parsed_cards,
+        parsed_ref_records=parsed_ref_records,
+        unparsed_refs=unparsed_refs,
+        elided_ref_ids=elided_ref_ids,
+        fields_enriched_online=fields_enriched_online,
+        used_online_lookup=used_online_lookup,
+    )
+
+
+def _parse_convert_citations(
+    body_paras: Sequence[DocxParagraph],
+    table_paras: Sequence[DocxParagraph],
+    *,
+    source_plugin: StylePlugin,
+) -> tuple[
+    list[tuple[DocxParagraph, tuple[ParseCandidate, ...]]],
+    list[tuple[DocxParagraph, tuple[ParseCandidate, ...]]],
+    int,
+]:
     body_parsed_cits: list[tuple[DocxParagraph, tuple[ParseCandidate, ...]]] = []
     table_parsed_cits: list[tuple[DocxParagraph, tuple[ParseCandidate, ...]]] = []
     total_detected_citations = 0
@@ -2792,178 +3031,164 @@ def convert(
             total_detected_citations += len(cands)
             table_parsed_cits.append((p, cands))
 
-    # Refuse if body contains citations that depend on a missing or completely unparseable References list
-    if total_detected_citations > 0 and (not ref_paras or not parsed_cards):
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="missing-or-unparseable-references",
-            reason=(
-                "Body text contains in-text citations, but the References list is missing "
-                "or could not be parsed reliably."
-            ),
-            next_step="Include a clean References section in the document and run convert again.",
-            coverage=snapshot.coverage if snapshot is not None else None,
-        )
+    return body_parsed_cits, table_parsed_cits, total_detected_citations
 
-    if total_detected_citations == 0 and not ref_paras:
-        return _refuse_convert(
-            source_style_id=source_style_id,
-            target_style_id=target_style_id,
-            code="empty-input",
-            reason="No citations or references were found to convert.",
-            next_step="Provide a draft containing citations and/or a References list.",
-            coverage=snapshot.coverage if snapshot is not None else None,
-        )
 
-    # 7. Link citations to parsed references with strict flag-and-leave-untouched rules
+def _find_matching_field_mismatch(
+    field_mismatches: Sequence[DocxFieldMismatch],
+    location_num: int,
+    is_table: bool,
+    raw_cit: str,
+) -> int | None:
+    for mm_idx, mm in enumerate(field_mismatches):
+        loc_low = mm.location.casefold()
+        if is_table and "table" not in loc_low:
+            continue
+        if not is_table and f"paragraph {location_num}" not in loc_low:
+            continue
+        if mm.visible_text and (mm.visible_text in raw_cit or raw_cit in mm.visible_text):
+            return mm_idx
+    return None
+
+
+def _link_convert_citations(
+    body_parsed_cits: Sequence[tuple[DocxParagraph, tuple[ParseCandidate, ...]]],
+    table_parsed_cits: Sequence[tuple[DocxParagraph, tuple[ParseCandidate, ...]]],
+    *,
+    parsed_ref_records: Sequence[tuple[SourceCard, str, str]],
+    field_mismatches: Sequence[DocxFieldMismatch],
+    source_plugin: StylePlugin,
+    target_plugin: StylePlugin,
+) -> _LinkedConvertCitations:
+    source_et_al_from = source_plugin.metadata.capabilities.in_text_et_al_from
+    target_meta = target_plugin.metadata
+    target_et_al_from = target_meta.capabilities.in_text_et_al_from
+
     issues: list[CheckIssue] = []
     before_you_submit: list[str] = []
     citations_unchanged = 0
     matched_mismatches: set[int] = set()
-    field_mismatches = snapshot.field_visible_mismatches if snapshot is not None else ()
-
-    def _find_matching_field_mismatch(
-        location_num: int, is_table: bool, raw_cit: str
-    ) -> int | None:
-        for mm_idx, mm in enumerate(field_mismatches):
-            loc_low = mm.location.casefold()
-            if is_table and "table" not in loc_low:
-                continue
-            if not is_table and f"paragraph {location_num}" not in loc_low:
-                continue
-            if mm.visible_text and (mm.visible_text in raw_cit or raw_cit in mm.visible_text):
-                return mm_idx
-        return None
-
-    # Track linked clusters waiting for Pass 2 rendering
     linked_targets: list[tuple[bool, int, ParseCandidate, CitationCluster]] = []
     occ_counter = 0
 
-    def _process_paragraph_cits(
-        para: DocxParagraph,
-        cands: Sequence[ParseCandidate],
-        *,
-        is_table: bool,
-    ) -> None:
-        nonlocal citations_unchanged, occ_counter
-        loc_label = (
-            f"Table cell {para.index + 1}" if is_table else f"Body paragraph {para.index + 1}"
-        )
-        for cand in cands:
-            mm_idx = _find_matching_field_mismatch(para.index + 1, is_table, cand.raw_text)
-            if mm_idx is not None:
-                matched_mismatches.add(mm_idx)
-                citations_unchanged += 1
-                msg = (
-                    f"Left citation {cand.raw_text} untouched at {loc_label} because its "
-                    "visible text conflicts with the underlying Word citation field."
-                )
-                issues.append(
-                    CheckIssue(
-                        code="citation-field-mismatch",
-                        severity="error",
-                        message=msg,
-                        location=loc_label,
-                        suggestion="Refresh or re-insert this citation field in Word.",
-                    )
-                )
-                before_you_submit.append(f"{loc_label}: {msg}")
-                continue
-
-            if cand.extra.get("partial_cluster") or cand.cluster is None:
-                citations_unchanged += 1
-                msg = (
-                    f"Left multi-citation parenthesis {cand.raw_text} untouched at {loc_label} "
-                    "because part of the cluster could not be parsed cleanly."
-                )
-                issues.append(
-                    CheckIssue(
-                        code="partial-cluster-unresolved",
-                        severity="warning",
-                        message=msg,
-                        location=loc_label,
-                        suggestion=f"Update {cand.raw_text} manually to {target_meta.display_name}.",
-                    )
-                )
-                before_you_submit.append(
-                    f"{loc_label}: Review and convert {cand.raw_text} manually."
-                )
-                continue
-
-            parsed_metas = cand.extra.get("parsed_items", ())
-            resolved_items: list[CitationItem] = []
-            failures: list[str] = []
-            linked_count = 0
-
-            for item, meta in zip(cand.cluster.items, parsed_metas, strict=True):
-                status, detail = _match_item_to_references(
-                    meta,
-                    parsed_ref_records,
-                    source_et_al_from=source_et_al_from,
-                    target_et_al_from=target_et_al_from,
-                )
-                if status == "linked":
-                    linked_count += 1
-                    resolved_items.append(replace(item, source_id=detail))
-                else:
-                    failures.append(status)
-
-            if failures:
-                citations_unchanged += 1
-                if len(cand.cluster.items) > 1 and linked_count > 0:
-                    code = "partial-cluster-unresolved"
-                    msg = (
-                        f"Left entire parenthesis {cand.raw_text} untouched at {loc_label} "
-                        "because one or more cited works could not be resolved unambiguously."
-                    )
-                elif "ambiguous-et-al" in failures:
-                    code = "ambiguous-et-al-expansion"
-                    msg = source_plugin.format_ambiguous_et_al_message(
-                        cand.raw_text,
-                        location=loc_label,
-                        target_style=target_meta,
-                    )
-                elif "ambiguous" in failures:
-                    code = "ambiguous-reference-link"
-                    msg = (
-                        f"Left {cand.raw_text} untouched at {loc_label}: matches multiple "
-                        "references with the same author and year without 'a'/'b' disambiguation."
-                    )
-                else:
-                    code = "unresolved-citation"
-                    msg = (
-                        f"Left {cand.raw_text} untouched at {loc_label}: no matching entry "
-                        "was found in the parsed References list."
-                    )
-                issues.append(
-                    CheckIssue(
-                        code=code,
-                        severity="warning",
-                        message=msg,
-                        location=loc_label,
-                        suggestion=f"Verify and convert {cand.raw_text} manually.",
-                    )
-                )
-                before_you_submit.append(f"{loc_label}: {msg}")
-                continue
-
-            new_cluster = CitationCluster(
-                occurrence_id=f"conv-{occ_counter}",
-                form=cand.cluster.form,
-                items=tuple(resolved_items),
-                position_index=occ_counter,
-                suppress_author=cand.cluster.suppress_author,
+    for is_table, group in ((False, body_parsed_cits), (True, table_parsed_cits)):
+        for para, cands in group:
+            loc_label = (
+                f"Table cell {para.index + 1}" if is_table else f"Body paragraph {para.index + 1}"
             )
-            occ_counter += 1
-            linked_targets.append((is_table, para.index, cand, new_cluster))
+            for cand in cands:
+                mm_idx = _find_matching_field_mismatch(
+                    field_mismatches,
+                    para.index + 1,
+                    is_table,
+                    cand.raw_text,
+                )
+                if mm_idx is not None:
+                    matched_mismatches.add(mm_idx)
+                    citations_unchanged += 1
+                    msg = (
+                        f"Left citation {cand.raw_text} untouched at {loc_label} because its "
+                        "visible text conflicts with the underlying Word citation field."
+                    )
+                    issues.append(
+                        CheckIssue(
+                            code="citation-field-mismatch",
+                            severity="error",
+                            message=msg,
+                            location=loc_label,
+                            suggestion="Refresh or re-insert this citation field in Word.",
+                        )
+                    )
+                    before_you_submit.append(f"{loc_label}: {msg}")
+                    continue
 
-    for para, cands in body_parsed_cits:
-        _process_paragraph_cits(para, cands, is_table=False)
-    for para, cands in table_parsed_cits:
-        _process_paragraph_cits(para, cands, is_table=True)
+                if cand.extra.get("partial_cluster") or cand.cluster is None:
+                    citations_unchanged += 1
+                    msg = (
+                        f"Left multi-citation parenthesis {cand.raw_text} untouched at {loc_label} "
+                        "because part of the cluster could not be parsed cleanly."
+                    )
+                    issues.append(
+                        CheckIssue(
+                            code="partial-cluster-unresolved",
+                            severity="warning",
+                            message=msg,
+                            location=loc_label,
+                            suggestion=f"Update {cand.raw_text} manually to {target_meta.display_name}.",
+                        )
+                    )
+                    before_you_submit.append(
+                        f"{loc_label}: Review and convert {cand.raw_text} manually."
+                    )
+                    continue
 
-    # Report any remaining field mismatches not matched to a parsed citation span
+                parsed_metas = cand.extra.get("parsed_items", ())
+                resolved_items: list[CitationItem] = []
+                failures: list[str] = []
+                linked_count = 0
+
+                for item, meta in zip(cand.cluster.items, parsed_metas, strict=True):
+                    status, detail = _match_item_to_references(
+                        meta,
+                        parsed_ref_records,
+                        source_et_al_from=source_et_al_from,
+                        target_et_al_from=target_et_al_from,
+                    )
+                    if status == "linked":
+                        linked_count += 1
+                        resolved_items.append(replace(item, source_id=detail))
+                    else:
+                        failures.append(status)
+
+                if failures:
+                    citations_unchanged += 1
+                    if len(cand.cluster.items) > 1 and linked_count > 0:
+                        code = "partial-cluster-unresolved"
+                        msg = (
+                            f"Left entire parenthesis {cand.raw_text} untouched at {loc_label} "
+                            "because one or more cited works could not be resolved unambiguously."
+                        )
+                    elif "ambiguous-et-al" in failures:
+                        code = "ambiguous-et-al-expansion"
+                        msg = source_plugin.format_ambiguous_et_al_message(
+                            cand.raw_text,
+                            location=loc_label,
+                            target_style=target_meta,
+                        )
+                    elif "ambiguous" in failures:
+                        code = "ambiguous-reference-link"
+                        msg = (
+                            f"Left {cand.raw_text} untouched at {loc_label}: matches multiple "
+                            "references with the same author and year without 'a'/'b' disambiguation."
+                        )
+                    else:
+                        code = "unresolved-citation"
+                        msg = (
+                            f"Left {cand.raw_text} untouched at {loc_label}: no matching entry "
+                            "was found in the parsed References list."
+                        )
+                    issues.append(
+                        CheckIssue(
+                            code=code,
+                            severity="warning",
+                            message=msg,
+                            location=loc_label,
+                            suggestion=f"Verify and convert {cand.raw_text} manually.",
+                        )
+                    )
+                    before_you_submit.append(f"{loc_label}: {msg}")
+                    continue
+
+                new_cluster = CitationCluster(
+                    occurrence_id=f"conv-{occ_counter}",
+                    form=cand.cluster.form,
+                    items=tuple(resolved_items),
+                    position_index=occ_counter,
+                    suppress_author=cand.cluster.suppress_author,
+                )
+                occ_counter += 1
+                linked_targets.append((is_table, para.index, cand, new_cluster))
+
     for mm_idx, mm in enumerate(field_mismatches):
         if mm_idx in matched_mismatches:
             continue
@@ -2982,23 +3207,38 @@ def convert(
         )
         before_you_submit.append(f"{mm.location}: {msg}")
 
-    # 8. Two-pass rendering in target_style
+    return _LinkedConvertCitations(
+        linked_targets=linked_targets,
+        issues=issues,
+        before_you_submit=before_you_submit,
+        citations_unchanged=citations_unchanged,
+    )
+
+
+def _render_convert_outputs(
+    parsed_refs: _ParsedConvertReferences,
+    linked: _LinkedConvertCitations,
+    *,
+    source_plugin: StylePlugin,
+    target_plugin: StylePlugin,
+    issues: list[CheckIssue],
+    before_you_submit: list[str],
+) -> _RenderedConvertOutput:
+    source_meta = source_plugin.metadata
+    target_meta = target_plugin.metadata
+
     bib_cards = [
         target_plugin.prepare_converted_card(
             c,
-            has_elided_authors=(c.source_id in elided_ref_ids),
+            has_elided_authors=(c.source_id in parsed_refs.elided_ref_ids),
         )
-        for c in parsed_cards
+        for c in parsed_refs.parsed_cards
     ]
     bib_plan: DocumentCitationPlan = target_plugin.plan_document(bib_cards)
-    # Build citation render plan keeping all bibliography cards & suffixes + first-mention tracking
-    all_clusters = tuple(item[3] for item in linked_targets)
+    all_clusters = tuple(item[3] for item in linked.linked_targets)
     if all_clusters and target_meta.capabilities.supports_group_abbreviations:
         cite_plan = target_plugin.plan_document(bib_cards, all_clusters)
-        render_plan = replace(
-            bib_plan,
-            group_first_mention=cite_plan.group_first_mention,
-        )
+        render_plan = replace(bib_plan, group_first_mention=cite_plan.group_first_mention)
     else:
         render_plan = bib_plan
 
@@ -3007,7 +3247,7 @@ def convert(
     preview_examples: list[tuple[str, str]] = []
     citations_converted = 0
 
-    for is_table, p_idx, cand, cluster in linked_targets:
+    for is_table, p_idx, cand, cluster in linked.linked_targets:
         rendered = target_plugin.render_cluster(cluster, render_plan)
         inline_runs = rendered.inline_runs
         poss_suffix = str(cand.extra.get("possessive_suffix", ""))
@@ -3026,16 +3266,14 @@ def convert(
         if len(preview_examples) < 3 and rendered_text != cand.raw_text:
             preview_examples.append((cand.raw_text, rendered_text))
 
-    # Render converted References list (zero [missing ...] brackets!)
     raw_bib_entries = target_plugin.render_bibliography(bib_plan)
     converted_ref_outputs: list[DocxConvertedReference] = []
     references_converted = 0
-
-    # Map parsed_cards by id to original raw text for preview examples
-    raw_ref_by_id: dict[str, str] = {}
-    for orig_para, cand in ref_candidates:
-        if cand.card is not None and cand.confidence != "low":
-            raw_ref_by_id[cand.card.source_id] = orig_para.text
+    raw_ref_by_id = {
+        cand.card.source_id: orig_para.text
+        for orig_para, cand in parsed_refs.ref_candidates
+        if cand.card is not None and cand.confidence != "low"
+    }
 
     for entry in raw_bib_entries:
         cleaned_entry = _strip_placeholder_entry(entry)
@@ -3051,7 +3289,7 @@ def convert(
         conv_issues, conv_notes = target_plugin.check_conversion_warnings(
             card,
             source_style=source_meta,
-            has_elided_authors=(cleaned_entry.source_id in elided_ref_ids),
+            has_elided_authors=(cleaned_entry.source_id in parsed_refs.elided_ref_ids),
             elided_source_label=source_plugin.elided_author_source_label(),
         )
         before_you_submit.extend(conv_notes)
@@ -3075,9 +3313,8 @@ def convert(
                     )
                 )
 
-    # Preserve unparsed reference lines verbatim and flag them
     references_unchanged = 0
-    for idx, orig_para, _cand in unparsed_refs:
+    for idx, orig_para, _cand in parsed_refs.unparsed_refs:
         references_unchanged += 1
         converted_ref_outputs.append(
             DocxConvertedReference(text=orig_para.text, runs=orig_para.runs)
@@ -3098,42 +3335,60 @@ def convert(
         )
         before_you_submit.append(f"{loc}: {msg}")
 
-    if snapshot is not None and snapshot.third_party_citation_fields and allow_flatten_fields:
-        managers = ", ".join(snapshot.third_party_citation_fields)
-        before_you_submit.append(
-            f"Citation fields from {managers} were flattened to plain text on this copy; "
-            "your original file remains untouched."
-        )
+    return _RenderedConvertOutput(
+        body_replacements=body_replacements,
+        table_replacements=table_replacements,
+        converted_references=converted_ref_outputs,
+        preview_examples=preview_examples,
+        citations_converted=citations_converted,
+        references_converted=references_converted,
+        references_unchanged=references_unchanged,
+    )
 
-    # 9. Build converted_text (for inline text) OR write surgical copy (for .docx)
+
+def _apply_convert_output(
+    target: Path | TextDraftInput | str,
+    *,
+    out_path: Path | None,
+    loaded: _LoadedConvertInput,
+    rendered: _RenderedConvertOutput,
+    target_plugin: StylePlugin,
+    source_style_id: str,
+    target_style_id: str,
+    overwrite: bool,
+    allow_flatten_fields: bool,
+    citations_unchanged: int,
+    issues: list[CheckIssue],
+    before_you_submit: list[str],
+) -> _AppliedConvertOutput | ConvertReport:
+    target_meta = target_plugin.metadata
+    citations_converted = rendered.citations_converted
     prose_words_changed = 0
-    converted_text = ""
-    written_docx = ""
 
     if isinstance(target, Path):
-        # Verify prose safety across every body/table paragraph with replacements
-        for p in body_paras:
-            reps = body_replacements.get(p.index)
+        for p in loaded.body_paras:
+            reps = rendered.body_replacements.get(p.index)
             if reps:
                 _new_txt, diff = _apply_text_replacements(p.text, reps)
                 prose_words_changed += diff
-        for p in table_paras:
-            reps = table_replacements.get(p.index)
+        for p in loaded.table_paras:
+            reps = rendered.table_replacements.get(p.index)
             if reps:
                 _new_txt, diff = _apply_text_replacements(p.text, reps)
                 prose_words_changed += diff
 
+        written_docx = ""
         if out_path is not None:
             docx_skipped_spans: list[tuple[str, DocxSpanReplacement]] = []
             try:
                 saved = convert_docx_copy(
                     target,
                     out_path,
-                    body_replacements=body_replacements,
-                    table_replacements=table_replacements,
-                    converted_references=converted_ref_outputs,
+                    body_replacements=rendered.body_replacements,
+                    table_replacements=rendered.table_replacements,
+                    converted_references=rendered.converted_references,
                     target_layout=target_meta.bibliography_layout,
-                    target_heading=ref_heading or target_meta.default_heading,
+                    target_heading=loaded.ref_heading or target_meta.default_heading,
                     flatten_fields=allow_flatten_fields,
                     overwrite=overwrite,
                     skipped_out=docx_skipped_spans,
@@ -3146,7 +3401,7 @@ def convert(
                     code=exc.code,
                     reason=exc.reason,
                     next_step=exc.next_step,
-                    coverage=snapshot.coverage if snapshot is not None else None,
+                    coverage=loaded.snapshot.coverage if loaded.snapshot is not None else None,
                 )
             for loc_label, skipped_rep in docx_skipped_spans:
                 citations_converted = max(0, citations_converted - 1)
@@ -3165,43 +3420,70 @@ def convert(
                     )
                 )
                 before_you_submit.append(f"{loc_label}: {skip_msg}")
-    else:
-        out_body_lines: list[str] = []
-        for p in body_paras:
-            reps = body_replacements.get(p.index)
-            if reps:
-                new_line, diff = _apply_text_replacements(p.text, reps)
-                prose_words_changed += diff
-                out_body_lines.append(new_line)
-            else:
-                out_body_lines.append(p.text)
+        return _AppliedConvertOutput(
+            converted_text="",
+            written_docx=written_docx,
+            prose_words_changed=prose_words_changed,
+            citations_converted=citations_converted,
+            citations_unchanged=citations_unchanged,
+        )
 
-        parts_out: list[str] = []
-        if out_body_lines:
-            parts_out.append("\n\n".join(out_body_lines))
-        if converted_ref_outputs:
-            heading_label = ref_heading or target_meta.default_heading
-            refs_block = "\n".join(r.text for r in converted_ref_outputs)
-            parts_out.append(f"{heading_label}\n{refs_block}")
-        if post_ref_lines:
-            parts_out.append("\n".join(post_ref_lines))
-        converted_text = "\n\n".join(parts_out)
+    out_body_lines: list[str] = []
+    for p in loaded.body_paras:
+        reps = rendered.body_replacements.get(p.index)
+        if reps:
+            new_line, diff = _apply_text_replacements(p.text, reps)
+            prose_words_changed += diff
+            out_body_lines.append(new_line)
+        else:
+            out_body_lines.append(p.text)
 
-    # 10. Honest 3-tier verdict & summary
+    parts_out: list[str] = []
+    if out_body_lines:
+        parts_out.append("\n\n".join(out_body_lines))
+    if rendered.converted_references:
+        heading_label = loaded.ref_heading or target_meta.default_heading
+        refs_block = "\n".join(r.text for r in rendered.converted_references)
+        parts_out.append(f"{heading_label}\n{refs_block}")
+    if loaded.post_ref_lines:
+        parts_out.append("\n".join(loaded.post_ref_lines))
+    return _AppliedConvertOutput(
+        converted_text="\n\n".join(parts_out),
+        written_docx="",
+        prose_words_changed=prose_words_changed,
+        citations_converted=citations_converted,
+        citations_unchanged=citations_unchanged,
+    )
+
+
+def _build_convert_report(
+    *,
+    source_plugin: StylePlugin,
+    target_plugin: StylePlugin,
+    loaded: _LoadedConvertInput,
+    parsed_refs: _ParsedConvertReferences,
+    rendered: _RenderedConvertOutput,
+    applied: _AppliedConvertOutput,
+    issues: Sequence[CheckIssue],
+    before_you_submit: Sequence[str],
+) -> ConvertReport:
+    source_meta = source_plugin.metadata
+    target_meta = target_plugin.metadata
+    snapshot = loaded.snapshot
     coverage = CheckCoverage(
-        body_paragraphs_scanned=len(body_paras),
+        body_paragraphs_scanned=len(loaded.body_paras),
         tables_scanned=snapshot.coverage.tables_scanned if snapshot is not None else 0,
-        references_scanned=len(ref_paras),
+        references_scanned=len(loaded.ref_paras),
         footnotes_scanned=0,
         text_boxes_skipped=snapshot.text_box_count if snapshot is not None else 0,
         citation_manager_fields_detected=(
             snapshot.coverage.citation_manager_fields_detected if snapshot is not None else 0
         ),
         pdf_page_checks_run=False,
-        notes=tuple(coverage_notes),
+        notes=tuple(loaded.coverage_notes),
     )
 
-    items_left_unchanged = citations_unchanged + references_unchanged
+    items_left_unchanged = applied.citations_unchanged + rendered.references_unchanged
     actionable = [i for i in issues if i.severity in {"error", "warning"}]
     needs_review_count = max(len(before_you_submit), len(actionable), items_left_unchanged)
 
@@ -3209,39 +3491,179 @@ def convert(
     if needs_review_count == 0:
         verdict = "ready"
         summary = (
-            f"Ready to submit: converted {citations_converted} citation(s) and "
-            f"{references_converted} reference(s) from {source_meta.display_name} to "
-            f"{target_meta.display_name} ({prose_words_changed} prose words changed)."
+            f"Ready to submit: converted {applied.citations_converted} citation(s) and "
+            f"{rendered.references_converted} reference(s) from {source_meta.display_name} to "
+            f"{target_meta.display_name} ({applied.prose_words_changed} prose words changed)."
         )
     else:
         verdict = "needs_input"
         summary = (
-            f"Needs your input on {needs_review_count} item(s): converted {citations_converted} "
-            f"citation(s) and {references_converted} reference(s) from {source_meta.display_name} "
+            f"Needs your input on {needs_review_count} item(s): converted {applied.citations_converted} "
+            f"citation(s) and {rendered.references_converted} reference(s) from {source_meta.display_name} "
             f"to {target_meta.display_name} ({items_left_unchanged} left unchanged for review; "
-            f"{prose_words_changed} prose words changed)."
+            f"{applied.prose_words_changed} prose words changed)."
         )
 
     return ConvertReport(
-        source_style_id=source_style_id,
-        target_style_id=target_style_id,
+        source_style_id=source_meta.style_id,
+        target_style_id=target_meta.style_id,
         verdict=verdict,
-        prose_words_changed=prose_words_changed,
-        citations_converted=citations_converted,
-        citations_unchanged_for_review=citations_unchanged,
-        references_converted=references_converted,
-        references_unchanged_for_review=references_unchanged,
-        fields_enriched_online=fields_enriched_online,
-        citations_updated=citations_converted,
+        prose_words_changed=applied.prose_words_changed,
+        citations_converted=applied.citations_converted,
+        citations_unchanged_for_review=applied.citations_unchanged,
+        references_converted=rendered.references_converted,
+        references_unchanged_for_review=rendered.references_unchanged,
+        fields_enriched_online=parsed_refs.fields_enriched_online,
+        citations_updated=applied.citations_converted,
         items_left_unchanged=items_left_unchanged,
         issues=tuple(issues),
         coverage=coverage,
         before_you_submit=tuple(before_you_submit),
         checklist=tuple(before_you_submit),
-        preview_examples=tuple(preview_examples),
-        converted_text=converted_text,
-        output_docx=written_docx,
-        output_path=written_docx,
-        used_online_lookup=used_online_lookup,
+        preview_examples=tuple(rendered.preview_examples),
+        converted_text=applied.converted_text,
+        output_docx=applied.written_docx,
+        output_path=applied.written_docx,
+        used_online_lookup=parsed_refs.used_online_lookup,
         summary=summary,
+    )
+
+
+def convert(
+    target: Path | TextDraftInput | str,
+    *,
+    target_style: str,
+    source_style: str = "auto",
+    output_docx: Path | None = None,
+    resolver: MetadataResolver | None = None,
+    overwrite: bool = False,
+    allow_flatten_fields: bool = False,
+) -> ConvertReport:
+    """Convert citations and references between supported author-date styles with zero hallucination.
+
+    Only ``pathlib.Path`` targets open a ``.docx`` file from disk; ``str`` and
+    ``TextDraftInput`` are always parsed as inline text.
+    """
+    styles = _validate_convert_styles(target_style, source_style)
+    if isinstance(styles, ConvertReport):
+        return styles
+
+    out_path = Path(output_docx) if output_docx is not None else None
+    path_refusal = _validate_convert_output_path(
+        out_path,
+        target=target,
+        overwrite=overwrite,
+        source_style_id=styles.requested_source,
+        target_style_id=styles.target_style_id,
+    )
+    if path_refusal is not None:
+        return path_refusal
+
+    loaded = _load_convert_input(
+        target,
+        requested_source=styles.requested_source,
+        target_style_id=styles.target_style_id,
+        allow_flatten_fields=allow_flatten_fields,
+    )
+    if isinstance(loaded, ConvertReport):
+        return loaded
+
+    source_plugin = _resolve_convert_source_plugin(loaded, styles=styles)
+    if isinstance(source_plugin, ConvertReport):
+        return source_plugin
+    source_style_id = source_plugin.metadata.style_id
+    target_plugin = styles.target_plugin
+    target_style_id = styles.target_style_id
+
+    parsed_refs = _parse_convert_references(
+        loaded.ref_paras,
+        source_plugin=source_plugin,
+        target_plugin=target_plugin,
+        resolver=resolver,
+    )
+    body_parsed_cits, table_parsed_cits, total_detected_citations = _parse_convert_citations(
+        loaded.body_paras,
+        loaded.table_paras,
+        source_plugin=source_plugin,
+    )
+    snapshot_coverage = loaded.snapshot.coverage if loaded.snapshot is not None else None
+    if total_detected_citations > 0 and (not loaded.ref_paras or not parsed_refs.parsed_cards):
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="missing-or-unparseable-references",
+            reason=(
+                "Body text contains in-text citations, but the References list is missing "
+                "or could not be parsed reliably."
+            ),
+            next_step="Include a clean References section in the document and run convert again.",
+            coverage=snapshot_coverage,
+        )
+    if total_detected_citations == 0 and not loaded.ref_paras:
+        return _refuse_convert(
+            source_style_id=source_style_id,
+            target_style_id=target_style_id,
+            code="empty-input",
+            reason="No citations or references were found to convert.",
+            next_step="Provide a draft containing citations and/or a References list.",
+            coverage=snapshot_coverage,
+        )
+
+    linked = _link_convert_citations(
+        body_parsed_cits,
+        table_parsed_cits,
+        parsed_ref_records=parsed_refs.parsed_ref_records,
+        field_mismatches=loaded.snapshot.field_visible_mismatches
+        if loaded.snapshot is not None
+        else (),
+        source_plugin=source_plugin,
+        target_plugin=target_plugin,
+    )
+    issues = linked.issues
+    before_you_submit = linked.before_you_submit
+    rendered = _render_convert_outputs(
+        parsed_refs,
+        linked,
+        source_plugin=source_plugin,
+        target_plugin=target_plugin,
+        issues=issues,
+        before_you_submit=before_you_submit,
+    )
+    if (
+        loaded.snapshot is not None
+        and loaded.snapshot.third_party_citation_fields
+        and allow_flatten_fields
+    ):
+        managers = ", ".join(loaded.snapshot.third_party_citation_fields)
+        before_you_submit.append(
+            f"Citation fields from {managers} were flattened to plain text on this copy; "
+            "your original file remains untouched."
+        )
+
+    applied = _apply_convert_output(
+        target,
+        out_path=out_path,
+        loaded=loaded,
+        rendered=rendered,
+        target_plugin=target_plugin,
+        source_style_id=source_style_id,
+        target_style_id=target_style_id,
+        overwrite=overwrite,
+        allow_flatten_fields=allow_flatten_fields,
+        citations_unchanged=linked.citations_unchanged,
+        issues=issues,
+        before_you_submit=before_you_submit,
+    )
+    if isinstance(applied, ConvertReport):
+        return applied
+
+    return _build_convert_report(
+        source_plugin=source_plugin,
+        target_plugin=target_plugin,
+        loaded=loaded,
+        parsed_refs=parsed_refs,
+        rendered=rendered,
+        applied=applied,
+        issues=issues,
+        before_you_submit=before_you_submit,
     )
