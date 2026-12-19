@@ -1,6 +1,6 @@
 # Essay Writer
 
-A confirm-gated academic writing workflow that guides a student through research, drafting, independent review, and Word export while enforcing source grounding and Harvard Referencing.
+A confirm-gated academic writing workflow that guides a student through research, drafting, independent review, and Word export while enforcing source grounding and UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), or APA 7th Edition referencing.
 
 ## Language
 
@@ -9,8 +9,8 @@ A numbered essay, report, or reflective diary workspace tied to a module code (f
 _Avoid_: Session, job, project
 
 **Phase**:
-One of the five deterministic states in a sequence (`INGEST_CONTRACT`, `EVIDENCE_GRAPH`, `MICRO_SHEET_AND_DRAFTING`, `VERIFY_AND_REVISE`, and `COMPILE`).
-_Avoid_: Stage, round, pass
+One of the five active deterministic states in a sequence (`INGEST_CONTRACT`, `EVIDENCE_GRAPH`, `MICRO_SHEET_AND_DRAFTING`, `VERIFY_AND_REVISE`, and `COMPILE`), followed by the terminal `COMPLETE` state once compiled and auto-archived. Roll-forward UI wording uses **Stages 1–4** (Stage 1 brief, Stage 2 sources and plan, Stage 3 drafting, Stage 4 verify and revise; Stage 5/compile/complete/archive refused) to describe where a new version re-enters the five-phase workflow.
+_Avoid_: Round, pass
 
 **Brief**:
 The student's assignment instructions and optional mark scheme for a module, governing format, word band, and section shape.
@@ -56,16 +56,32 @@ _Avoid_: Fetch cache, link manifest, download ledger
 The persisted sequence record of academic search queries, returned source metadata, gather-floor status, and lookup fields available for source verification.
 _Avoid_: Search cache, query dump, results JSON
 
-**Harvard Referencing**:
-The Cite Them Right author-date citation and reference-list system enforced across in-text formatting, italicised reference runs, A–Z ordering, year-letter disambiguation, and final Word compliance verification.
+**Referencing Styles (UK Harvard, Australian Harvard, APA 7th)**:
+The three author-date citation and reference-list systems supported across in-text formatting, italicised reference runs, A–Z ordering, year-letter disambiguation, and final Word compliance verification: UK Harvard (`harvard_ctr`, Cite Them Right 13th ed.), Australian Harvard (`harvard_au`, UNSW), and APA 7th Edition (`apa7`).
 _Avoid_: Bibliography style, citation formatting, ref style
+
+**Camp Cite**:
+The isolated, stdlib-only multi-style referencing engine (`src/camp_cite/`) exposed as the standalone `camp_cite` MCP tool for generating, checking, and converting reference lists in UK Harvard (13th ed.), Australian Harvard (UNSW), and APA 7th Edition without opening an essay sequence.
+_Avoid_: Reference plugin, bibliography script
+
+**Decision AI / Reranker**:
+Optional probability-scoring decision and reranker models (`src/decision_model/` + `src/essay_writer/decisions/`) that augment free local deterministic checks with discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual claim auditing, and prompt-injection sentinels.
+_Avoid_: Chat reviewer, auto-grader
+
+**Track Changes**:
+A native Microsoft Word revision-markup comparison document (`w:ins` / `w:del`) generated automatically on V2+ compilation as `<module>-track-changes-v<N-1>-to-v<N>.docx` or on demand via `essay_compile(action="track_changes")`.
+_Avoid_: Plain diff, text changelog
+
+**Tutor Comments**:
+Reviewer or tutor Word comments extracted from an uploaded `.docx` during roll-forward (`word/docx_primitives.py`) and surfaced as a structured checklist while preparing the next version.
+_Avoid_: Raw annotations, untracked feedback
 
 **Citation Marker**:
 A source-id placeholder (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or narrative `@S3`) written in drafts so deterministic Word compilation resolves exact in-text citations and reference entries from verified sources.
 _Avoid_: Inline tag, citation token, short-id placeholder
 
 **Roll-Forward**:
-Creating a new numbered sequence version (`<module>-<n+1>`) at Stages 1–4 (default Stage 4 — Verify and revise; Stage 5 refused) from an existing or completed archived version—either from a student-edited Word `.docx` (re-linking recognized Harvard citations back to `@S#`) or as a clean clone—while clearing old verdicts, approvals, and archive state and leaving the parent version byte-for-byte untouched.
+Creating a new numbered sequence version (`<module>-<n+1>`) at Stages 1–4 (default Stage 4 — Verify and revise; Stage 5 refused) from an existing or completed archived version—either from a student-edited or tutor-commented Word `.docx` (re-linking recognised Harvard or APA 7th citations back to `@S#` and extracting any tutor comments) or as a clean clone—while clearing old verdicts, approvals, and archive state and leaving the parent version byte-for-byte untouched.
 _Avoid_: Version clone, sequence copy, carry-over
 
 **Completed Version Archive**:

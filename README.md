@@ -8,6 +8,16 @@
 
 Essay Writer helps university students research real journal articles, books, and reports, write in their own voice, check quotes and citations against the actual files opened on their computer, and produce a Microsoft Word document — all locally on their Mac or Linux machine. It also includes **Camp Cite**, a standalone referencing helper for generating, checking, and converting references in UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), and APA 7th Edition.
 
+## At a Glance
+
+| Area | Summary |
+| --- | --- |
+| **Platforms** | macOS and Linux (no native Windows support — cross-process locking requires POSIX `fcntl`). |
+| **Defaults vs. add-ons** | Zero API keys required out of the box (free OpenAlex search and deterministic local checks); optional keys and an Unpaywall email unlock Consensus, Unpaywall PDF lookup, higher OpenAlex budgets, and Decision AI / reranker models. |
+| **Referencing styles** | 3 styles — UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), and APA 7th Edition — plus standalone **Camp Cite**. |
+| **Workflow** | 5-phase flow (`INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, reaching `COMPLETE`) with 3–4 short student stops. |
+| **Output** | Microsoft Word (`.docx`) essays only (not PDF or LaTeX), alongside companion findings, comments, provenance, and (on V2+) Track Changes files. |
+
 ## Quick Start on Mac
 
 ### Antigravity App (Mac, zero-terminal)
@@ -19,6 +29,10 @@ Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/es
 ```
 
 For manual or offline install notes, see [docs/antigravity-setup.md](docs/antigravity-setup.md).
+
+### Linux (or other MCP hosts)
+
+Download a verified release archive and run `./bootstrap.sh` (or, from a git checkout, `uv sync --extra dev`), then attach the `essay-writer` and `essay-writer --reviewer` stdio servers to your MCP host. Native Windows is not supported. To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
 
 ## What you get
 
@@ -42,15 +56,15 @@ Unlike a chat AI that writes long replies, decision and reranker models score a 
 
 Once Essay Writer is installed, just start a new chat and share your assignment brief. Full details live in [docs/workflow.md](docs/workflow.md) and [docs/academic-writing-helpers.md](docs/academic-writing-helpers.md).
 
-Every essay moves through five simple steps with 3–4 short check-ins:
+Every essay moves through five simple steps with 3–4 short stops (Stops 1, 3, and 4 open native popups on popup-capable hosts; Stop 2 appears only when key PDFs are missing or paywalled):
 
 1. **Share your brief & mark scheme:** Drop in your assignment brief, mark scheme, and (optionally) 1–2 past essays. Essay Writer confirms your question, format (essay, report, or reflective diary), word limit, headings, and referencing style.
-2. **Gather real sources & approve the plan:** Essay Writer searches academic databases, downloads open-access journal articles and reports, and highlights where sources disagree. **Check-in 1:** Review and approve your outline before writing begins. *(If key readings are behind a university paywall, you'll get a short list to drop into chat.)*
-3. **Add your rough points & draft:** **Check-in 2:** Jot 2–6 quick rough points on a 1-page Word writing sheet (or skip it), then draft section by section with page-accurate citations and word-count checks.
+2. **Gather real sources & approve the plan:** Essay Writer searches academic databases, downloads open-access journal articles and reports, and highlights where sources disagree. *(**Stop 2 — Missing PDFs, only if needed:** If key readings are behind a university paywall or missing full text, you'll get a short list to drop into chat or continue with the opened sources already found.)* **Stop 1 — Brief & plan:** Review and approve your outline before writing begins.
+3. **Add your rough points & draft:** **Stop 3 — Micro Writing Sheet:** Jot 2–6 quick rough points on a 1-page Word writing sheet (or skip it), then draft section by section with page-accurate citations and word-count checks.
 4. **Verify & review:** Essay Writer checks every quote, page number, spelling/acronym consistency, and paraphrased claim against your opened sources, then runs an independent read-only review against your mark scheme. If you revise a finished draft later, your tutor's Word comments turn into a checklist.
-5. **Approve & get your Word file:** **Check-in 3:** Read the reviewed draft and approve it to generate your final Word document (`.docx`) plus companion findings and notes files — and never submits work.
+5. **Approve & get your Word file:** **Stop 4 — Final draft approval:** Read the reviewed draft and approve it to generate your final Word document (`.docx`) plus companion findings, notes, and provenance files — and never submits work.
 
-The finished essay is a Word file (`.docx`) using **Harvard (Cite Them Right, UK, 13th ed.)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)). Output is Word only.
+Essays export as Microsoft Word (`.docx`) files (not PDF or LaTeX), alongside companion findings, comments, provenance, and (on V2+) Track Changes files, using **Harvard (Cite Them Right, UK, 13th ed.)** ([docs/referencing-harvard.md](docs/referencing-harvard.md)), **Harvard (Australian / UNSW)** ([docs/referencing-harvard-au.md](docs/referencing-harvard-au.md)), or **APA 7th Edition** ([docs/referencing-apa.md](docs/referencing-apa.md)).
 
 The chat tells you the exact folder where your file was saved and does not invent a Documents path:
 
@@ -124,6 +138,8 @@ Add Essay Bot to this Grok Bot from docs/templates/essay-bot.share.json.
 Set up essay-writer.
 ```
 
+First-run setup writes `.grok/essay-bot.share.json` with both `essay-writer` and `essay-reviewer` (unless `--no-reviewer` is passed), whereas `docs/templates/essay-bot.share.json` defines `essay-writer` alone.
+
 Essay Bot will prompt in chat for three choices:
 
 1. Where Word files should be saved on your Mac (or skip for chat-only delivery).
@@ -136,7 +152,7 @@ Paste keys only when the chat asks for a secret, never into ordinary chat messag
 
 On the Grok Bot computer, setup performs the following steps:
 
-- **Installs hash-pinned runtime dependencies first, then Essay Writer.** A hash mismatch halts the install before the package step runs. If dependencies succeed and the package install fails, setup reports that dependencies remain installed without rollback. The offline `essay-writer --install-upload` path requires `requirements-runtime.txt` inside the zip before unpacking and never falls back to unpinned installs.
+- **Installs hash-pinned build and runtime dependencies first, then Essay Writer.** Both `requirements-build.txt` and `requirements-runtime.txt` are required and installed with `--require-hashes` before installing the package with `--no-deps --no-build-isolation`. A hash mismatch halts the install before the package step runs. If dependencies succeed and the package install fails, setup reports that dependencies remain installed without rollback. The offline `essay-writer --install-upload` path requires both `requirements-build.txt` and `requirements-runtime.txt` inside the zip before unpacking and never falls back to unpinned installs.
 - **Verifies upload checksums when present.** Pass `--upload-sha256` or place a sibling `essay-writer.zip.sha256` or `SHA256SUMS` file beside the zip. With no checksum, installation proceeds and reports `upload_verified: false`. If a `SHA256SUMS` file is present but lists no entry for the zip, setup treats the install as unverified rather than treating the file as absent and reports that the file omits the entry. Because the zip's build backend runs during installation, only pass archives you built or trust.
 - **Downloads a private Python 3.15 if needed.** This runs only after you agree and only when no suitable Python is already available; existing system Python installs are left untouched.
 - **Configures Word deliverable storage.** Saves Word files to `Documents/Essay Bot` or another folder you choose, or keeps essays in chat only.
@@ -158,12 +174,12 @@ Requires Python 3.12 or newer on macOS or Linux (the lock uses `fcntl`, so Windo
 uv sync --extra dev
 uv run python tools/run_gates.py # full local fast gate (docs, snapshot, lint, mypy, hygiene, pytest)
 uv run pytest # the full suite
-uv run ruff check src tests tools
-uv run ruff format --check --force-exclude src tests tools
+uv run ruff check src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
+uv run ruff format --check --force-exclude src tests tools .cursor/skills/verify-essay-writer/scripts/verify-essay-writer
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
-uv run pytest --cov=essay_writer --cov-report=term # CI floor 85%
+uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term # CI floor 85%
 ```
 
 Reference docs for contributors:
