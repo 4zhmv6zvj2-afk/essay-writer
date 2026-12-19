@@ -18,6 +18,15 @@ from essay_writer.domain.ir import (
     VisualKind,
     normalize_referencing_style,
 )
+from essay_writer.domain.quote_grounding import (
+    SPACED_PERCENT_RE,
+    ends_with_question_polarity_flip,
+    gap_excises_negation,
+    has_preceding_negation_cue,
+    is_non_footnote_dot_word,
+)
+
+_MAX_PRINTED_PAGE_RANGE_SPAN: Final[int] = 512
 
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _ROMAN_PAIRS: Final[tuple[tuple[int, str], ...]] = (
@@ -74,7 +83,7 @@ def missing_printed_pages(page_spec: str, printed_pages: frozenset[str]) -> list
     ):
         if len(parts[0]) <= 9 and len(parts[1]) <= 9:
             start_num, end_num = int(parts[0]), int(parts[1])
-            if start_num <= end_num and (end_num - start_num) <= 50:
+            if start_num <= end_num and (end_num - start_num) <= _MAX_PRINTED_PAGE_RANGE_SPAN:
                 return [
                     str(n) for n in range(start_num, end_num + 1) if str(n) not in printed_pages
                 ]
@@ -226,7 +235,7 @@ _PUNCT_FOOTNOTE_SUP_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:"
     r"(?P<prev>[^\W\d_]|[\u201d\u2019)\]]|(?<=[^\W\d_])['\"])(?P<punct>[.,;:?!'\"\u201d\u2019])"
     r"|(?P<qprev>(?<=\S)[.,?!])(?P<qpunct>['\"\u201d\u2019])"
-    r")[1-9]\d{0,2}(?=\s|\Z)"
+    r")[1-9]\d{0,2}(?=\s|\Z|[)\]\u2014\u2013])"
 )
 _EDITORIAL_CAP_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\W\d_])\]")
 _SIC_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\[sic\]")
@@ -261,6 +270,8 @@ def normalize_quote_text(text: str) -> str:
     if "[" in cleaned:
         cleaned = _EDITORIAL_CAP_BRACKET_RE.sub(r"\1", cleaned)
         cleaned = _SIC_BRACKET_RE.sub("", cleaned)
+    if "%" in cleaned:
+        cleaned = SPACED_PERCENT_RE.sub("%", cleaned)
     return " ".join(cleaned.split()).strip().casefold()
 
 
@@ -287,8 +298,15 @@ def strip_punctuation_footnote_superscripts(text: str) -> str:
                 while scan >= min_scan and text[scan].isalpha():
                     scan -= 1
                 word = text[scan + 1 : punct_pos]
+                word_lower = word.casefold()
                 if len(word) <= 1 or (
-                    punct == "." and word.casefold() in _FOOTNOTE_ABBREV_BEFORE_DOT
+                    punct == "."
+                    and (
+                        word_lower in _FOOTNOTE_ABBREV_BEFORE_DOT
+                        or is_non_footnote_dot_word(
+                            word_lower, roman_value=parse_roman_page(word_lower)
+                        )
+                    )
                 ):
                     return match.group(0)
             return prev + punct
@@ -339,10 +357,30 @@ def _find_boundary(haystack: str, needle: str, start: int, end: int | None = Non
     return -1
 
 
+def _find_unnegated_boundary(
+    haystack: str, needle: str, norm_quote: str, *, reject_question_flip: bool = False
+) -> int:
+    cursor = 0
+    while cursor < len(haystack):
+        pos = _find_boundary(haystack, needle, cursor)
+        if pos < 0:
+            return -1
+        if reject_question_flip and ends_with_question_polarity_flip(
+            haystack, pos + len(needle), norm_quote
+        ):
+            cursor = pos + 1
+            continue
+        if has_preceding_negation_cue(haystack, pos, norm_quote):
+            cursor = pos + 1
+            continue
+        return pos
+    return -1
+
+
 def _match_normalized_segments(norm_quote: str, norm_source: str) -> bool:
     if not norm_source or not norm_quote:
         return False
-    if norm_quote in norm_source:
+    if _find_unnegated_boundary(norm_source, norm_quote, norm_quote) >= 0:
         return True
     if _ELLIPSIS_SPLIT_RE.search(norm_quote) is None:
         return False
@@ -356,19 +394,24 @@ def _match_normalized_segments(norm_quote: str, norm_source: str) -> bool:
         ):
             return False
     if len(segments) == 1:
-        return _find_boundary(norm_source, segments[0], 0) >= 0
+        return _find_unnegated_boundary(norm_source, segments[0], norm_quote) >= 0
     first = segments[0]
     search_start = 0
     for _ in range(_MAX_ELLIPSIS_STARTS):
         first_pos = _find_boundary(norm_source, first, search_start)
         if first_pos < 0:
             return False
+        if has_preceding_negation_cue(norm_source, first_pos, norm_quote):
+            search_start = first_pos + 1
+            continue
         cursor = first_pos + len(first)
         span_limit = min(len(norm_source), first_pos + _MAX_ELLIPSIS_SPAN_CHARS)
         matched_all = True
         for seg in segments[1:]:
             seg_end_limit = min(span_limit, cursor + _MAX_ELLIPSIS_GAP_CHARS + len(seg))
             pos = _find_boundary(norm_source, seg, cursor, seg_end_limit)
+            while pos >= 0 and gap_excises_negation(norm_source[cursor:pos], norm_quote):
+                pos = _find_boundary(norm_source, seg, pos + 1, seg_end_limit)
             if pos < 0:
                 matched_all = False
                 break
@@ -382,11 +425,16 @@ def _match_normalized_segments(norm_quote: str, norm_source: str) -> bool:
 def _match_quote_or_trimmed(norm_quote: str, norm_source: str) -> bool:
     if _match_normalized_segments(norm_quote, norm_source):
         return True
-    trimmed_quote = norm_quote.rstrip(" .,:;?!").strip()
+    trimmed_quote = norm_quote.rstrip(" .,:;!").strip()
     if trimmed_quote and trimmed_quote != norm_quote and len(trimmed_quote) >= 4:
         if _ELLIPSIS_SPLIT_RE.search(trimmed_quote) is not None:
             return _match_normalized_segments(trimmed_quote, norm_source)
-        return _find_boundary(norm_source, trimmed_quote, 0) >= 0
+        return (
+            _find_unnegated_boundary(
+                norm_source, trimmed_quote, norm_quote, reject_question_flip=True
+            )
+            >= 0
+        )
     return False
 
 

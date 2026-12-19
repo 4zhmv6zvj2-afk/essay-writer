@@ -434,3 +434,177 @@ def test_page_and_char_caps_and_corrupted_bytes_are_bounded(tmp_path: Path, monk
     corrupt = cite_open.open_for_citation(corrupt_path)
     assert corrupt.text == ""
     assert corrupt.unquoted is True
+
+
+def _build_positioned_test_pdf(pages: list[list[tuple[int, int, str]]]) -> bytes:
+    objects: dict[int, bytes] = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+    }
+    page_ids: list[int] = []
+    next_id = 4
+    for items in pages:
+        content_id = next_id
+        page_id = next_id + 1
+        next_id += 2
+        page_ids.append(page_id)
+        ops = []
+        for x, y, text in items:
+            escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            ops.append(f"BT /F1 11 Tf 1 0 0 1 {x} {y} Tm ({escaped}) Tj ET")
+        stream = "\n".join(ops).encode("latin-1")
+        objects[content_id] = (
+            f"<< /Length {len(stream)} >>\nstream\n".encode("ascii") + stream + b"\nendstream"
+        )
+        objects[page_id] = (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>"
+        ).encode("ascii")
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objects[2] = f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>".encode("ascii")
+    out = bytearray(b"%PDF-1.6\n%\xe2\xe3\xcf\xd3\n")
+    offsets: dict[int, int] = {}
+    for obj_id in range(1, max(objects) + 1):
+        offsets[obj_id] = len(out)
+        out.extend(f"{obj_id} 0 obj\n".encode("ascii"))
+        out.extend(objects[obj_id])
+        out.extend(b"\nendobj\n")
+    xref_pos = len(out)
+    out.extend(f"xref\n0 {max(objects) + 1}\n".encode("ascii"))
+    out.extend(b"0000000000 65535 f \n")
+    for obj_id in range(1, max(objects) + 1):
+        out.extend(f"{offsets[obj_id]:010d} 00000 n \n".encode("ascii"))
+    out.extend(
+        f"trailer\n<< /Size {max(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    return bytes(out)
+
+
+def test_non_pdf_corrupt_encrypt_and_symlink_ancestor_security(tmp_path: Path) -> None:
+    html_fake_pdf = b"<html><body>(fabricated academic quote here) BT Tj</body></html>"
+    assert cite_open.extract_pdf_pages(html_fake_pdf) == [""]
+
+    corrupt_encrypted = b"%PDF-1.6\n1 0 obj << /Encrypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
+    assert cite_open.extract_pdf_pages(corrupt_encrypted) == [""]
+
+    real_dir = tmp_path / "real_docs"
+    real_dir.mkdir()
+    real_pdf = real_dir / "paper.pdf"
+    real_pdf.write_bytes(_build_positioned_test_pdf([[(72, 720, "Valid academic source text.")]]))
+    direct = cite_open.open_for_citation(real_pdf, essay_id=None, write_cache=False)
+    assert direct.unquoted is False
+    assert "Valid academic source text." in direct.text
+
+    linked_dir = tmp_path / "linked_docs"
+    linked_dir.symlink_to(real_dir, target_is_directory=True)
+    via_link = cite_open.open_for_citation(
+        linked_dir / "paper.pdf", essay_id=None, write_cache=False
+    )
+    assert via_link.text == ""
+    assert via_link.unquoted is True
+
+
+def test_pdf_typography_normalization_and_two_column_order_with_negatives(tmp_path: Path) -> None:
+    assert (
+        cite_open._normalize_page_text("\u017fample\u202ftext\u2009\ufb05ow") == "sample text stow"
+    )
+
+    two_col_pdf = tmp_path / "two_col.pdf"
+    two_col_pdf.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (60, 740, "Coastal port terminals face acute"),
+                    (320, 740, "Rail freight corridors absorb excess"),
+                    (60, 724, "seasonal capacity bottlenecks during"),
+                    (320, 724, "container volume when inland yards"),
+                    (60, 708, "monsoon shipping surges."),
+                    (320, 708, "operate extended night shifts."),
+                    (300, 60, "1"),
+                ]
+            ]
+        )
+    )
+    opened_two = cite_open.open_for_citation(two_col_pdf, write_cache=False)
+    assert "acute\nseasonal" in opened_two.text
+    assert "excess\ncontainer" in opened_two.text
+
+    # Negative control: short numeric/label 2-column table keeps row order (not column-scrambled).
+    table_pdf = tmp_path / "two_col_table.pdf"
+    table_pdf.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (60, 740, "North"),
+                    (320, 740, "42%"),
+                    (60, 724, "South"),
+                    (320, 724, "19%"),
+                ]
+            ]
+        )
+    )
+    opened_table = cite_open.open_for_citation(table_pdf, write_cache=False)
+    assert "North 42%" in opened_table.text
+    assert "South 19%" in opened_table.text
+
+    # Negative control: single-column prose stays untouched.
+    single_pdf = tmp_path / "single.pdf"
+    single_pdf.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (72, 740, "First sentence in a single wide prose column."),
+                    (72, 724, "Second sentence immediately below the first."),
+                ]
+            ]
+        )
+    )
+    opened_single = cite_open.open_for_citation(single_pdf, write_cache=False)
+    assert opened_single.text.index("First sentence") < opened_single.text.index("Second sentence")
+
+
+def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
+    two_pages = [
+        "Journal of Transport 18(2)\nKerr (2023) Freight\nBody one.\ndoi:10.1000/jrt.1\n14",
+        "Journal of Transport 18(2)\nKerr (2023) Freight\nBody two.\ndoi:10.1000/jrt.1\n15",
+    ]
+    stripped_two = cite_open.strip_repeated_edge_headers(two_pages, printed_pages=("14", "15"))
+    assert "Journal of Transport 18(2)" not in stripped_two
+    assert "doi:10.1000/jrt.1" not in stripped_two
+    assert "Body one." in stripped_two and "Body two." in stripped_two
+
+    alt_pages = [
+        "Kerr (2023) Maritime Logistics\nIntro.\n101",
+        "102   M. Kerr\nPage two prose.\nCopyright 2023 Press",
+        "Maritime Logistics   103\nPage three prose.\nCopyright 2023 Press",
+        "104   M. Kerr\nPage four prose.\nCopyright 2023 Press",
+    ]
+    stripped_alt = cite_open.strip_repeated_edge_headers(
+        alt_pages, printed_pages=("101", "102", "103", "104")
+    )
+    assert "102   M. Kerr" not in stripped_alt
+    assert "Maritime Logistics   103" not in stripped_alt
+    assert "Page two prose." in stripped_alt and "Page three prose." in stripped_alt
+
+    doi_pages = [
+        "Journal A\nAuthors A\nDOI: 10.1000/xyz.1\nUnique body one.\n21",
+        "Journal A\nAuthors A\nDOI: 10.1000/xyz.1\nUnique body two.\n22",
+        "Journal A\nAuthors A\nDOI: 10.1000/xyz.1\nUnique body three.\n23",
+    ]
+    stripped_doi = cite_open.strip_repeated_edge_headers(
+        doi_pages, printed_pages=("21", "22", "23")
+    )
+    assert "DOI: 10.1000/xyz.1" not in stripped_doi
+
+    # Negative control: repeated genuine body prose sentences at interior/3rd lines are kept.
+    prose_pages = [
+        "Journal B\nAuthors B\nThe cohort responded consistently.\nBody one.\n31",
+        "Journal B\nAuthors B\nThe cohort responded consistently.\nBody two.\n32",
+        "Journal B\nAuthors B\nThe cohort responded consistently.\nBody three.\n33",
+    ]
+    stripped_prose = cite_open.strip_repeated_edge_headers(
+        prose_pages, printed_pages=("31", "32", "33")
+    )
+    assert stripped_prose.count("The cohort responded consistently.") == 3

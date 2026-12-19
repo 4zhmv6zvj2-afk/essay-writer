@@ -1,0 +1,217 @@
+"""Public PDF extraction, running-header, Roman-folio, and two-column helpers.
+
+Extracted from ``cite_open.py`` so PDF layout and anti-fabrication heuristics stay
+small, typed, and independently testable without growing ``cite_open.py``.
+"""
+
+from __future__ import annotations
+
+import itertools
+import re
+from collections.abc import Callable, Sequence
+from typing import Any, Final
+
+from essay_writer.domain.manuscript_codec import parse_roman_page
+
+MAX_BARE_ROMAN_FRONT_MATTER: Final[int] = 30
+PDF_TYPOGRAPHIC_NORMALIZE_MAP: Final[dict[str, str | None]] = {
+    "\u017f": "s",
+    "\u202f": " ",
+    "\u2009": " ",
+}
+HEADER_METADATA_LINE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\bdoi\s*:|\b10\.\d{4,9}/|\bissn\b|\bisbn\b|\bcopyright\b|\u00a9|"
+    r"\ball\s++rights\s++reserved\b|\bdownloaded\s++from\b|\bavailable\s++online\b|"
+    r"\bpublished\s++by\b|\barxiv\s*:|\bpreprint\b|https?://)",
+    re.IGNORECASE,
+)
+_HEADER_STRUCTURAL_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[|\u00b7\u2022\t]|\s{2,}")
+_SENTENCE_END_RE: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
+
+
+def is_bare_roman_front_matter(token: str) -> bool:
+    """Return True for canonical lowercase Roman front-matter folios ``i`` through ``xxx``."""
+    if not token or token != token.lower():
+        return False
+    value = parse_roman_page(token)
+    return value is not None and 1 <= value <= MAX_BARE_ROMAN_FRONT_MATTER
+
+
+def has_header_footer_structure(line: str, skeleton: str) -> bool:
+    """Return True when an edge line structurally resembles a running header or footer."""
+    if HEADER_METADATA_LINE_RE.search(line) is not None:
+        return True
+    if _SENTENCE_END_RE.search(line) is not None:
+        return False
+    if "#" in skeleton:
+        return True
+    if _HEADER_STRUCTURAL_SEP_RE.search(line) is not None:
+        return True
+    return len(line) <= 64
+
+
+def select_edge_line_indices(
+    lines: Sequence[str],
+    *,
+    min_lines_for_third: int = 5,
+) -> set[int]:
+    """Return top/bottom 2 edge indices plus 3rd edge lines carrying header/DOI metadata."""
+    non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
+    edges = set(non_empty[:2]) | set(non_empty[-2:])
+    if len(non_empty) >= min_lines_for_third:
+        for candidate_idx in (non_empty[2], non_empty[-3]):
+            if HEADER_METADATA_LINE_RE.search(lines[candidate_idx].strip()) is not None:
+                edges.add(candidate_idx)
+    return edges
+
+
+def repeated_edge_skeletons_for_pages(
+    page_lines: Sequence[Sequence[str]],
+    edge_sets: Sequence[set[int]],
+    *,
+    skeleton_fn: Callable[[str], str],
+    folio_pages: set[int],
+    printed_set: frozenset[str],
+    max_edge_chars: int,
+) -> tuple[set[str], bool]:
+    """Compute repeated edge skeletons and whether standalone edge folios should strip."""
+    total_pages = len(page_lines)
+    if total_pages < 2:
+        return set(), False
+
+    skeleton_pages: dict[str, set[int]] = {}
+    skeleton_raws: dict[str, list[str]] = {}
+    for page_idx, (lines, edges) in enumerate(zip(page_lines, edge_sets, strict=True)):
+        for idx in edges:
+            raw = lines[idx].strip()
+            if not raw or len(raw) > max_edge_chars:
+                continue
+            skel = skeleton_fn(raw)
+            if skel and (skel != "#" or not printed_set):
+                skeleton_pages.setdefault(skel, set()).add(page_idx)
+                skeleton_raws.setdefault(skel, []).append(raw)
+
+    if total_pages == 2:
+        if len(folio_pages) < 2:
+            return set(), False
+        if any(sum(1 for ln in lines if ln.strip()) < 5 for lines in page_lines):
+            return set(), False
+        repeated_two: set[str] = set()
+        for skel, pages in skeleton_pages.items():
+            if len(pages) < 2:
+                continue
+            raws = skeleton_raws[skel]
+            all_meta = all(HEADER_METADATA_LINE_RE.search(r) is not None for r in raws)
+            exact_same = len({r.casefold() for r in raws}) == 1
+            no_sentence_dot = all(_SENTENCE_END_RE.search(r) is None for r in raws)
+            if all_meta or (exact_same and no_sentence_dot):
+                repeated_two.add(skel)
+        return repeated_two, bool(repeated_two)
+
+    repeated: set[str] = set()
+    has_alternating = False
+    for skel, pages in skeleton_pages.items():
+        if len(pages) >= 3:
+            repeated.add(skel)
+            continue
+        even_hits = sum(1 for p in pages if p % 2 == 0)
+        odd_hits = sum(1 for p in pages if p % 2 == 1)
+        if even_hits >= 2 or odd_hits >= 2:
+            raws = skeleton_raws[skel]
+            if any(has_header_footer_structure(r, skel) for r in raws) and all(
+                HEADER_METADATA_LINE_RE.search(r) is not None or _SENTENCE_END_RE.search(r) is None
+                for r in raws
+            ):
+                repeated.add(skel)
+                has_alternating = True
+    if has_alternating and printed_set:
+        for skel, pages in skeleton_pages.items():
+            if skel in repeated or "#" not in skel:
+                continue
+            raws = skeleton_raws[skel]
+            if any(_SENTENCE_END_RE.search(r) is not None for r in raws):
+                continue
+            tokens = [tok for tok in re.findall(r"[a-z]{3,}", skel)]
+            if not (1 <= len(tokens) <= 6):
+                continue
+            if any(
+                other_p not in pages and all(tok in other_skel for tok in tokens)
+                for other_skel, other_pages in skeleton_pages.items()
+                if other_skel != skel
+                for other_p in other_pages
+            ):
+                repeated.add(skel)
+    return repeated, len(folio_pages) >= 3
+
+
+def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> str | None:
+    """Reorder clean two-column prose pages into left-then-right reading order.
+
+    Returns ``None`` for single-column prose, tabular grids, or pages where a
+    wide block overlaps the vertical band of the two columns.
+    """
+    objs = list(
+        itertools.islice(
+            page.get_objects(filter=[pdfium_mod.raw.FPDF_PAGEOBJ_TEXT], textpage=textpage),
+            257,
+        )
+    )
+    if len(objs) < 4 or len(objs) > 256:
+        return None
+    items: list[tuple[float, float, float, float, str]] = []
+    for obj in objs:
+        try:
+            text = obj.extract().strip()
+            left, bottom, right, top = obj.get_bounds()
+        except (pdfium_mod.PdfiumError, ValueError):
+            continue
+        if text:
+            items.append((float(left), float(bottom), float(right), float(top), text))
+    if len(items) < 4:
+        return None
+
+    mid_candidates = sorted(
+        (items[i][2] + items[j][0]) / 2.0
+        for i in range(len(items))
+        for j in range(len(items))
+        if items[j][0] - items[i][2] >= 12.0
+    )
+    if not mid_candidates:
+        return None
+    gutter_x = mid_candidates[len(mid_candidates) // 2]
+
+    left_col = [it for it in items if it[2] <= gutter_x]
+    right_col = [it for it in items if it[0] >= gutter_x]
+    spanning = [it for it in items if it[0] < gutter_x < it[2]]
+    if len(left_col) < 2 or len(right_col) < 2:
+        return None
+    col_y_min = max(min(it[1] for it in left_col), min(it[1] for it in right_col))
+    col_y_max = min(max(it[3] for it in left_col), max(it[3] for it in right_col))
+    if col_y_min >= col_y_max:
+        return None
+    if any(not (it[3] <= col_y_min + 2.0 or it[1] >= col_y_max - 2.0) for it in spanning):
+        return None
+    if min(it[0] for it in right_col) - max(it[2] for it in left_col) < 12.0:
+        return None
+    y_overlap_rows = sum(1 for lt in left_col if any(abs(lt[1] - rt[1]) < 6.0 for rt in right_col))
+    if y_overlap_rows < 2:
+        return None
+    if (
+        sum(len(it[4].split()) for it in left_col) / len(left_col) < 3.0
+        or sum(len(it[4].split()) for it in right_col) / len(right_col) < 3.0
+    ):
+        return None
+
+    headers = sorted(
+        (it for it in spanning if it[1] >= col_y_max - 2.0), key=lambda it: (-it[3], it[0])
+    )
+    footers = sorted(
+        (it for it in spanning if it[3] <= col_y_min + 2.0), key=lambda it: (-it[3], it[0])
+    )
+    ordered = [
+        *headers,
+        *sorted(left_col, key=lambda it: (-it[3], it[0])),
+        *sorted(right_col, key=lambda it: (-it[3], it[0])),
+        *footers,
+    ]
+    return "\n".join(it[4] for it in ordered)

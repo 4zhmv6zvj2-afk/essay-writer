@@ -724,8 +724,8 @@ def _audit_unit_quotes(
     spans = find_quote_spans(text)
     if not spans:
         return []
-    cited_sids = [a.source_id for a in anchors if grounding_index.has_source(a.source_id)]
-    if not cited_sids:
+    cited_anchors = [a for a in anchors if grounding_index.has_source(a.source_id)]
+    if not cited_anchors:
         return []
     findings: list[GateFinding] = []
     for start, end in spans:
@@ -735,10 +735,29 @@ def _audit_unit_quotes(
         norm_quote = normalize_quote_text(quoted)
         if not norm_quote:
             continue
-        if not any(
-            grounding_index.contains_quote(sid, norm_quote, normalized=True) for sid in cited_sids
-        ):
+        matched = False
+        saw_page_mismatch = False
+        for anchor in cited_anchors:
+            if anchor.page and not is_non_page_locator(anchor.page):
+                page_check = grounding_index.contains_quote_on_page(
+                    anchor.source_id, anchor.page, norm_quote, normalized=True
+                )
+                if page_check is True:
+                    matched = True
+                    break
+                if page_check is False:
+                    saw_page_mismatch = True
+                    continue
+            if grounding_index.contains_quote(anchor.source_id, norm_quote, normalized=True):
+                matched = True
+                break
+        if not matched:
             cited_labels = ", ".join(dict.fromkeys(f"@{a.source_id}" for a in anchors))
+            message = (
+                f"Direct quotation does not appear on the cited page(s) of {cited_labels}."
+                if saw_page_mismatch
+                else f"Direct quotation does not appear in the opened file(s) for {cited_labels}."
+            )
             findings.append(
                 GateFinding(
                     code="citation-quote-not-in-source",
@@ -746,9 +765,7 @@ def _audit_unit_quotes(
                     gate_group="citation",
                     section_id=section_id,
                     sentence_id=sentence_id,
-                    message=(
-                        f"Direct quotation does not appear in the opened file(s) for {cited_labels}."
-                    ),
+                    message=message,
                     excerpt=quoted[:180],
                     remediation=(
                         "Copy the quotation verbatim from the opened source file with its printed "
