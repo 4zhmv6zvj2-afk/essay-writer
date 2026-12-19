@@ -45,13 +45,13 @@ A synthetic draft appends a citation to a general sentence. The source may be re
 
 One synthetic brief counts 3,000 words ±10% and excludes in-text citations. Another counts 2,000 words ±10% and includes them. Section budgets differ too, and a reflective diary may specify both a total body band and per-entry lengths.
 
-**Product rule:** the total `word_band`, the citation-exclusion flag, and any section budgets come from the brief saved onto `AssignmentContract` for that essay id. A total body count outside `word_band` blocks Word compilation until a person acknowledges it (`essay_draft(action="acknowledge_word_count")`). A per-section budget is an advisory note, not a block.
+**Product rule:** `AssignmentContract` (`src/essay_writer/domain/ir.py`) stores `word_band`, `cover_spec`, `required_headings`, and `rubric_criteria` (it has no section-budget field). A total body count outside `word_band` blocks Word compilation until a person acknowledges it (`essay_draft(action="acknowledge_word_count")`). Per-section budgets are parsed on demand from brief or mark-scheme text by `brief_checks.section_budget_issues` (`src/essay_writer/brief/brief_checks.py`), and unacknowledged `section-budget` mismatches are added to `before_word` `blockers` (converted to `notes` only once the student confirms via `section_words_acknowledged`) rather than being advisory-only.
 
 ## Pattern 5 — referencing comes from the style guide, not memory
 
 Both synthetic briefs in this note require Harvard. Across live runs, the product uses the checked guide for the essay's confirmed style: **Harvard (Cite Them Right, UK, 13th ed.)** (`docs/referencing-harvard.md`, default when silent), **Harvard (Australian / UNSW)** (`docs/referencing-harvard-au.md`), or **APA 7th Edition** (`docs/referencing-apa.md`). Missing pages, DOIs, volumes, access dates, and journal titles stay blank.
 
-**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. A local referencing guide supplied in the brief overrides generic shape notes where supported.
+**Product rule:** do not fill a blank from memory. A free look-up may fill a blank bibliographic field on a source already gathered when the match rules pass; it may not invent a paper. Live detection selects among the three built-in styles (UK Harvard, Australian Harvard, and APA 7th); any extra course-specific referencing notes stay as written brief guidance rather than overriding built-in formatting rules automatically.
 
 ## Pattern 6 — Word shape is shared, with brief overrides
 

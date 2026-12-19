@@ -86,7 +86,7 @@ Most work titles in the reference list use **sentence case** (with acronyms, mix
    Statistical/coding software & mobile apps: `IBM Corp. (2023). *IBM SPSS Statistics* (Version 29) [Computer software]. https://www.ibm.com/spss`
 10. **Social media (`social_media`, §10.15):**
     `World Health Organization [@WHO]. (2024, May 14). *Global immunization update #VaccinesWork* [Image attached] [Post]. X. https://x.com/WHO/status/...`
-    (Period follows `[@handle].`; Reddit `u/` is preserved without `@`; handle-only accounts emit `@handle.` without brackets; exact post capitalization, hashtags, and upright emojis are preserved; ephemeral posts without a URL emit a `check()` warning.)
+    (Full stop follows `[@handle].`; Reddit `u/` is preserved without `@`; handle-only accounts emit `@handle.` without brackets; exact post capitalisation, hashtags, and upright emojis are preserved; ephemeral posts without a URL emit a `check()` warning.)
 11. **Audiovisual (`audiovisual`, §10.12–10.14):**
     Film: `Bong, J.-H. (Director). (2019). *Gisaengchung* [Parasite] [Film]. Barunson E&A.`
     TV episode: `Favreau, J. (Writer), & Filoni, D. (Director). (2019, November 12). Chapter 1: The Mandalorian (Season 1, Episode 1) [TV series episode]. In J. Favreau (Executive Producer), *The Mandalorian*. Lucasfilm.`

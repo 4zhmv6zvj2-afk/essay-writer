@@ -220,7 +220,6 @@ The tool drafts. The student directs and confirms. The read-through step in `VER
 - Local Word edit: a changed Word upload leaves the parent sequence in place and rolls forward onto the next sequence.
 - When the student supplied an outline or base prose, the structure stays theirs, and this save keeps those sentences and does not shorten a cited stretch.
 - At the start of the first read, show the short read list once, then stop. The student edits. Do not rewrite the draft for them. Do not add a gate, a score, or a blocker. The next step asks questions and edits from the answers.
-- Do not tighten prose below what the opened Word file already says. Word-band cuts must not turn a true sentence into a false one.
 
 Follow [Shared drafting and editing rules](#shared-drafting-and-editing-rules) below.
 
@@ -256,7 +255,6 @@ Read the helper the brief picked. An essay conclusion adds nothing new, and each
 - Structure still matches the genre. Approve Stop 4 before the tool compiles final `.docx` files.
 - Keep saved source markers only (`[@S3]`, `[@S3, p. 12]`, `[@S3; @S7]`, or `@S3`). Do not type author-year citations and do not supply a reference list or reference lines.
 - This step updates the draft sections in `sequence.db`. Independent review (`essay_review`) and final Word compilation (`essay_compile`) follow as separate verified steps.
-- Do not tighten prose below what the opened Word file already says. Word-band cuts must not turn a true sentence into a false one.
 - On the clarity and tone pass, apply the check that keeps the specific finding and drops empty importance, then read each changed sentence against the opened Word file and the opened source. A true sentence must not become a false one. A name, number, date, quote, or citation must not change. A real contrast stays. A hedge the writer meant stays.
 
 Follow [Shared drafting and editing rules](#shared-drafting-and-editing-rules) below.
@@ -314,6 +312,7 @@ Submission to the university (the LMS, portal, or other channel named in the bri
 
 ### Shared drafting and editing rules
 
+- Do not tighten prose below what the opened Word file already says. Word-band cuts must not turn a true sentence into a false one.
 - Keep the person the brief names. A diary keeps that brief voice and is not forced into third person. An essay or a report is not forced into first person to sound human. Ban AI-glue: do not pad with stock transitions, empty emphasis, or lines that could sit on any assignment. When no lecture, reading, or workplace detail is on the opened files, ask the student once for one real detail and use only that detail. Never invent a lecture, a reading, or a workplace detail. Do not open with a general sentence built only from the topic nouns. Do not close with an automatic In conclusion that only restates the topic. A paragraph closer must not only restate the topic sentence. Make it assignment-specific: a cited finding, a limit, or a figure. Use a connective only when the relation is true. However has to mark a real contrast. More connectives are not more coherence.
 - Vary the sentence rhythm. Cut AI connectors such as Furthermore, Moreover, In conclusion, and It is important to note. Do not open a diary with a polished line such as In this reflective diary I will. A diary may be slightly fragmented. An essay or a report body stays academic and uses the confirmed referencing style. Prefer a concrete detail over an abstract line. Do not plant grammar errors. Use words the writer can define out loud. Do not nominalise a verb into -ion, -ment, or -ance to sound scientific, and do not swap in a rarer synonym the writer does not use.
 - Respect the student's saved voice ceiling and English level: use everyday academic vocabulary, 1 to 2 clause linear sentences when plain English is set, and grammatically clean phrasing with zero planted errors. Preserve student base prose wording instead of rewriting readable sentences into heavier style.

@@ -1,6 +1,6 @@
 # Australian Harvard Referencing (`harvard_au` — UNSW / Classic Australian)
 
-Essay Writer and Camp Cite implement **Harvard (Australian / UNSW)** (`style_id: "harvard_au"`) as a dedicated style alongside **Harvard (Cite Them Right, UK)** (`harvard_ctr`) and **APA 7th Edition** (`apa7`).
+Essay Writer and Camp Cite implement **Harvard (Australian / UNSW)** (`style_id: "harvard_au"`) as a dedicated style alongside **Harvard (Cite Them Right, UK)** (`harvard_ctr`; [referencing-harvard.md](referencing-harvard.md)) and **APA 7th Edition** (`apa7`; [referencing-apa.md](referencing-apa.md)).
 
 ## Identity, Aliases & Source Basis
 
