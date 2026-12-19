@@ -115,3 +115,29 @@ def validate_and_normalize_zip_member_name(
         )
     seen_folded.add(folded)
     return normalized
+
+
+def check_compression_ratio(
+    uncompressed_size: int,
+    compress_size: int,
+    archive_len: int,
+    *,
+    min_bytes: int,
+    max_ratio: float,
+    refusal_cls: type[Exception],
+) -> None:
+    """Reject spoofed ZIP compression headers and excessive expansion ratios."""
+    if compress_size > archive_len:
+        raise refusal_cls(
+            "zip-bounds-exceeded",
+            "This Word archive contains an invalid compression header.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    if uncompressed_size > min_bytes and (
+        compress_size <= 0 or uncompressed_size > compress_size * max_ratio
+    ):
+        raise refusal_cls(
+            "zip-bounds-exceeded",
+            "This Word archive has an unsafe compression ratio.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )

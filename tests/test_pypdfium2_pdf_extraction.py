@@ -638,3 +638,94 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
     )
     assert stripped_alt_prose.count("The cohort improved overall.") == 2
     assert stripped_alt_prose.count("Controls stayed flat.") == 2
+
+
+def test_two_column_skips_already_ordered_stream_and_clusters_same_baseline_runs(
+    tmp_path: Path,
+) -> None:
+    import pypdfium2 as pdfium
+
+    from essay_writer.citations.pdf_grounding_helpers import extract_two_column_page_text
+
+    ordered_pdf = tmp_path / "already_ordered_two_col.pdf"
+    ordered_pdf.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (60, 740, "Coastal port terminals face acute"),
+                    (60, 724, "seasonal capacity bottlenecks during"),
+                    (60, 708, "monsoon shipping surges."),
+                    (320, 740, "Rail freight corridors absorb excess"),
+                    (320, 724, "container volume when inland yards"),
+                    (320, 708, "operate extended night shifts."),
+                ]
+            ]
+        )
+    )
+    doc = pdfium.PdfDocument(ordered_pdf.read_bytes())
+    try:
+        page = doc[0]
+        textpage = page.get_textpage()
+        assert extract_two_column_page_text(page, textpage, pdfium) is None
+    finally:
+        doc.close()
+
+    opened_ordered = cite_open.open_for_citation(ordered_pdf, write_cache=False)
+    assert "Coastal port terminals face acute" in opened_ordered.text
+    assert "monsoon shipping surges." in opened_ordered.text
+    assert "Rail freight corridors absorb excess" in opened_ordered.text
+    assert "operate extended night shifts." in opened_ordered.text
+    assert opened_ordered.text.index("monsoon shipping surges.") < opened_ordered.text.index(
+        "Rail freight corridors absorb excess"
+    )
+
+    interleaved_stream = "\n".join(
+        [
+            "BT /F1 10 Tf 1 0 0 1 40 740 Tm (resources management.) Tj ET",
+            "BT /F2 10.5 Tf 1 0 0 1 148 740 Tm (Journal of Policy Modeling) Tj ET",
+            "BT /F1 10 Tf 1 0 0 1 320 740 Tm (Rail freight corridors absorb excess) Tj ET",
+            "BT /F1 10 Tf 1 0 0 1 40 724 Tm (seasonal capacity bottlenecks during major surges) Tj ET",
+            "BT /F1 10 Tf 1 0 0 1 320 724 Tm (container volume when inland yards) Tj ET",
+            "BT /F1 10 Tf 1 0 0 1 40 708 Tm (monsoon shipping surges continue across ports.) Tj ET",
+            "BT /F1 10 Tf 1 0 0 1 320 708 Tm (operate extended night shifts daily.) Tj ET",
+        ]
+    ).encode("latin-1")
+    interleaved_bytes = _assemble_pdf(
+        {
+            1: b"<< /Type /Catalog /Pages 2 0 R >>",
+            2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            3: (
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                b"/Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>"
+            ),
+            4: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            5: (
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique "
+                b"/Encoding /WinAnsiEncoding >>"
+            ),
+            6: (
+                f"<< /Length {len(interleaved_stream)} >>\nstream\n".encode("ascii")
+                + interleaved_stream
+                + b"\nendstream"
+            ),
+        }
+    )
+    interleaved_pdf = tmp_path / "interleaved_inline_runs.pdf"
+    interleaved_pdf.write_bytes(interleaved_bytes)
+
+    doc2 = pdfium.PdfDocument(interleaved_bytes)
+    try:
+        page2 = doc2[0]
+        textpage2 = page2.get_textpage()
+        reordered = extract_two_column_page_text(page2, textpage2, pdfium)
+    finally:
+        doc2.close()
+
+    assert reordered is not None
+    assert "resources management. Journal of Policy Modeling" in reordered
+    assert reordered.index("Journal of Policy Modeling") < reordered.index(
+        "seasonal capacity bottlenecks during"
+    )
+    assert reordered.index("monsoon shipping surges continue across ports.") < reordered.index(
+        "Rail freight corridors absorb excess"
+    )

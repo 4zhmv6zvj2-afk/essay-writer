@@ -121,20 +121,21 @@ def parse_xml_safe(raw: bytes) -> Any | None:
 
 def is_unsafe_zip_member_name(name: str) -> bool:
     """True when a ZIP member name contains traversal, empty/dot segments, or non-POSIX paths."""
-    if not name or "\x00" in name:
+    if not name or name != name.strip() or "\x00" in name:
         return True
     if name.startswith(("/", "\\")) or "\\" in name:
         return True
     if _WINDOWS_DRIVE_RE.match(name) is not None:
         return True
-    trimmed = name.rstrip()
-    if trimmed.endswith("/"):
-        trimmed = trimmed[:-1]
-        if trimmed.rstrip().casefold().endswith(_XML_EXTS):
-            return True
-    if not trimmed:
+    stripped = name[:-1] if name.endswith("/") else name
+    if not stripped:
         return True
-    return any(part in ("", ".", "..") for part in trimmed.split("/"))
+    if name.endswith("/") and stripped.rstrip(" \t\r\n/.").casefold().endswith(_XML_EXTS):
+        return True
+    return any(
+        part in ("", ".", "..") or part != part.strip() or part.endswith(".")
+        for part in stripped.split("/")
+    )
 
 
 def find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
