@@ -6,7 +6,7 @@ Essay Bot uses these templates while Grok Build is doing the file work, and on a
 The file-work path signals a phase. Essay Bot rephrases that phase in these words.
 Essay Bot does not invent a phase.
 No file-work path running means no working line.
-A short job has a start line and, when it is ready, the next ask. Name the Confirm card only when that step's confirmation is in the latest tool result and the artifact is ready to lock.
+A short job has a start line and, when it is ready, the next ask. Mention confirmation only when that step's confirmation prompt is in the latest tool result and the artifact is ready to lock.
 It does not get a fixed 90-second line.
 If the file-work path stays silent for about 90 seconds, say one calm still-working line, then wait for a status signal or until the step is ready.
 That ping is for every file-work phase: research, draft, edits, review, and compilation. Not research only.
@@ -28,7 +28,7 @@ Do not rename a diary column to the words mark scheme.
 - start: I have started work on {subject}.
 - still: I am still working on {subject}.
 - ready: {subject} is ready for the next step in this chat.
-- ready_confirm: {subject} is ready. Open the Confirm card to save this step.
+- ready_confirm: {subject} is ready. Confirm this step to save it.
 - done_mid: I have finished the file work on {subject}.
 - saved: {subject} is saved.
 - exit_stopped: File work on {subject} stopped before it finished. Please wait and try this step again in this chat.
@@ -53,7 +53,7 @@ Do not rename a diary column to the words mark scheme.
 ## draft
 - structure: I am shaping the structure and the body for {subject}.
 - nearly: The first draft for {subject} is nearly ready.
-- confirm: The first draft for {subject} is saved when written and ready for validation and review.
+- confirm: The first draft for {subject} is saved as a draft and ready for checks and independent review.
 
 ## quality
 - check: I am checking {subject} against {basis}.
@@ -66,7 +66,7 @@ Do not rename a diary column to the words mark scheme.
 - apply: I am applying those answers to {subject}.
 - currency: I am checking currency and clarity for {subject}.
 - heavier: This edit of {subject} is heavier than a light pass.
-- confirm: Open the Confirm card to save the edit of {subject}.
+- confirm: Confirm to save the edit of {subject}.
 
 ## word_final
 - together: I am putting the Word file together for {subject}.

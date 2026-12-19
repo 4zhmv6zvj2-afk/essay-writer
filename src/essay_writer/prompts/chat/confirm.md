@@ -1,6 +1,3 @@
-## room_confirm_path
-When a host cannot show a native MCP Form Elicitation popup, the staged preview stays safely in sequence.db and returns its preview id (`tx_id`). Confirm or discard that waiting preview in chat via `essay_draft(action="confirm_action", tx_id=...)` or `essay_draft(action="discard_action", tx_id=...)` only after the student explicitly chooses.
-
 ## stage7_after_answers
 When a student answers revision questions (including a clear no changes, all fine, or skip), update only the sections they asked to change and keep the rest of the saved draft untouched. Never invent sentences or mark the draft as student-approved until Stop 4 (`essay_compile(action="approve_draft")`).
 

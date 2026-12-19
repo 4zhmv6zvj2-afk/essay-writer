@@ -1,6 +1,6 @@
 # Research gather and citation list
 
-The student files an assignment, asks for sources, and gets a citation list of the works the catalogs actually returned. A silent brief states a length and no source count. At 2000 words the floor is 16 distinct works. Each counted work has a title, an author, and a year.
+The student files an assignment, asks for sources, and gets a citation list of the works the catalogs actually returned. A silent brief states a length and no source count. At 2000 words the floor is 16 distinct works. Each counted work has a title, an author, and a year. Legacy helper names below (`essay_version_new`, `essay_search`, `essay_research_full`) are retained for harness test compatibility alongside the live `essay_project` and `essay_research` tools.
 
 ## Sub-features
 
@@ -44,3 +44,4 @@ Preconditions:
 - A hit missing an author or a year is not a distinct work. Do not fill the missing field in.
 - `essay_research_full` may refuse a file that is not tied to the assignment ask. Record that refusal. Do not invent a source to replace it.
 - There is no floor switch. A run without a confirmed question asks for the question and does not search. A run with a confirmed question on the brief searches that question.
+- Optional neural reranking supports `TYPESAFE_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, and Google Cloud ADC; `scripts/verify-essay-writer` does not forward `TYPESAFE_API_KEY`, so local ranking remains active when running the helper.
