@@ -406,9 +406,17 @@ def test_stop4_honest_draft_status_and_explicit_student_approval_before_compile(
     assert res_sec2.is_error is False
 
     # Independent reviewer inspects & seals PASS.
+    rev_insp = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert rev_insp.is_error is False
+    assert rev_insp.structured_content is not None
     rev_res = dispatch_reviewer_tool(
         "essay_review",
-        {"action": "record_verdict", "essay_id": seq_id, "passed": True},
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": rev_insp.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
     )
     assert rev_res.is_error is False
     assert rev_res.structured_content is not None
@@ -475,9 +483,18 @@ def test_stop4_honest_draft_status_and_explicit_student_approval_before_compile(
     assert compute_phase(store) is Phase.VERIFY_AND_REVISE
 
     # Re-review PASS + re-approve -> deterministic compile succeeds!
+    rev_insp2 = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert rev_insp2.is_error is False
+    assert rev_insp2.structured_content is not None
     assert (
         dispatch_reviewer_tool(
-            "essay_review", {"action": "record_verdict", "essay_id": seq_id, "passed": True}
+            "essay_review",
+            {
+                "action": "record_verdict",
+                "essay_id": seq_id,
+                "ir_sha256": rev_insp2.structured_content["data"]["ir_sha256"],
+                "passed": True,
+            },
         ).is_error
         is False
     )

@@ -922,6 +922,7 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
     inspected = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
     assert inspected.is_error is False
     assert inspected.structured_content is not None
+    ir_sha_v1 = inspected.structured_content["data"]["ir_sha256"]
     ctx = inspected.structured_content["data"]["review_context"]
     assert len(ctx["claim_audit_items"]) == 4
     assert ctx["claim_audit_items"][0]["citations"][0]["source_id"] == "S1"
@@ -938,6 +939,7 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ir_sha_v1,
             "passed": True,
             "claim_support_notes": [
                 {
@@ -1013,11 +1015,17 @@ def test_phase4_blocker_claim_mismatch_blocks_compile_then_clears_after_revision
     )
     assert r1_fixed.is_error is False
 
+    inspected_v2 = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert inspected_v2.is_error is False
+    assert inspected_v2.structured_content is not None
+    ir_sha_v2 = inspected_v2.structured_content["data"]["ir_sha256"]
+
     verdict_pass = dispatch_reviewer_tool(
         "essay_review",
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ir_sha_v2,
             "passed": True,
             "claim_support_findings": [
                 {
@@ -1127,12 +1135,17 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
         },
     )
 
+    ms_num = store.load_latest_manuscript()
+    assert ms_num is not None
+    ir_sha_num = ms_num.ir_sha256
+
     # 1. Numeric mark in examiner_summary -> refused with rubric-numeric-score-forbidden
     res_num = dispatch_reviewer_tool(
         "essay_review",
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ir_sha_num,
             "passed": True,
             "examiner_summary": "Solid analysis overall, roughly 74/100 on this rubric.",
         },
@@ -1148,6 +1161,7 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ir_sha_num,
             "passed": True,
             "rubric_rows": [
                 {
@@ -1168,6 +1182,7 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ir_sha_num,
             "passed": True,
             "rubric_rows": [
                 {
@@ -1188,6 +1203,7 @@ def test_record_verdict_refuses_numeric_marks_and_grade_predictions_without_pers
         {
             "action": "record_verdict",
             "essay_id": seq_id,
+            "ir_sha256": ir_sha_num,
             "passed": True,
             "claim_support_notes": [
                 {
@@ -1285,3 +1301,147 @@ def test_legacy_review_verdict_json_backward_compatibility_and_invariants(
     assert len(WRITER_TOOL_NAMES) == 7
     assert len(REVIEWER_TOOL_NAMES) == 1
     assert len(vnext_instructions().encode("utf-8")) < 6000
+
+
+def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import re
+
+    from essay_writer.diagnostics.incident import incident_path
+
+    root = _setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder, store, _contract, _graph = _seed_project(root, module="URB7206", number=1)
+    store.approve_plan(actor="student")
+    skip_micro_writing_sheet(store)
+
+    dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq_id,
+            "section_id": "sec-1",
+            "heading": "Introduction",
+            "body_markdown": "Peak traffic dropped 18 percent in the inner charging zone [@S1, p. 12].",
+        },
+    )
+    inspected_a = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert inspected_a.is_error is False
+    assert inspected_a.structured_content is not None
+    sha_a = inspected_a.structured_content["data"]["ir_sha256"]
+    assert isinstance(sha_a, str) and len(sha_a) == 64
+
+    sha_hex_re = re.compile(r"\b[0-9a-fA-F]{64}\b")
+    jargon_re = re.compile(
+        r"\b(?:ir_sha256|base_ir_sha256|essay_review|doors?|packs?|shelf|seats?|EQR)\b",
+        re.IGNORECASE,
+    )
+
+    def _assert_clean_refusal(res: types.CallToolResult, *, expected_sha: str) -> None:
+        assert res.is_error is True
+        sc = res.structured_content
+        assert sc is not None
+        assert sc["ok"] is False
+        assert sc["error_code"] == "review-stale-draft"
+        assert sc["data"]["stale_draft"] is True
+        assert sc["data"]["current_ir_sha256"] == expected_sha
+        for field in (sc["summary"], sc["next_step"] or ""):
+            assert not sha_hex_re.search(field), field
+            assert not jargon_re.search(field), field
+        assert store.load_latest_review_verdict() is None
+
+    # 1. Missing, blank, whitespace-only, and non-string ir_sha256 are refused without persisting.
+    inc_file = incident_path()
+    for bad_value in (None, "", "   ", 12345, ["abc"]):
+        payload: dict[str, Any] = {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "passed": True,
+        }
+        if bad_value is not None:
+            payload["ir_sha256"] = bad_value
+        res_bad = dispatch_reviewer_tool("essay_review", payload)
+        _assert_clean_refusal(res_bad, expected_sha=sha_a)
+    assert inc_file.is_file()
+    step1_codes = [
+        json.loads(line).get("code")
+        for line in inc_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert "review-stale-draft" in step1_codes, step1_codes
+
+    # 2. Commit Draft B, then try sealing with Draft A's stale ir_sha256 -> refused & logged.
+    dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "commit_section",
+            "essay_id": seq_id,
+            "section_id": "sec-2",
+            "heading": "Equity Analysis",
+            "body_markdown": "Targeted bus rebates offset regressive costs for outer commuters [@S2, p. 6].",
+        },
+    )
+    ms_b = store.load_latest_manuscript()
+    assert ms_b is not None
+    sha_b = ms_b.ir_sha256
+    assert sha_b != sha_a
+
+    # Clear incident log (since dispatch_reviewer_tool runs outside call_frame and file-dedupes)
+    # so we directly verify the stale-mismatch path records review-stale-draft.
+    inc_file.unlink(missing_ok=True)
+
+    res_stale = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": sha_a,
+            "passed": True,
+        },
+    )
+    _assert_clean_refusal(res_stale, expected_sha=sha_b)
+    assert inc_file.is_file()
+    codes = [
+        json.loads(line).get("code")
+        for line in inc_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert "review-stale-draft" in codes, codes
+
+    # 3. Also test case-variant / padded wrong value (bypass probe) is refused.
+    res_upper = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": sha_b.upper(),
+            "passed": True,
+        },
+    )
+    _assert_clean_refusal(res_upper, expected_sha=sha_b)
+
+    # 4. Matching ir_sha256 (after inspecting Draft B) succeeds and seals Draft B.
+    inspected_b = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": seq_id})
+    assert inspected_b.is_error is False
+    assert inspected_b.structured_content is not None
+    assert inspected_b.structured_content["data"]["ir_sha256"] == sha_b
+
+    res_ok = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": sha_b,
+            "passed": True,
+            "examiner_summary": "The revised draft matches both opened sources clearly.",
+        },
+    )
+    assert res_ok.is_error is False
+    assert res_ok.structured_content is not None
+    assert res_ok.structured_content["ok"] is True
+    assert res_ok.structured_content["data"]["verdict"]["ir_sha256"] == sha_b
+    assert res_ok.structured_content["data"]["verdict"]["passed"] is True
+    sealed = store.load_latest_review_verdict()
+    assert sealed is not None
+    assert sealed.ir_sha256 == sha_b
+    assert sealed.passed is True

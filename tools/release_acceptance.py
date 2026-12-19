@@ -402,7 +402,15 @@ def _check_vnext_compile_roundtrip(seq: str, expected_paragraph: str) -> Path:
             ),
         },
     )
-    verdict = _call_r({"action": "record_verdict", "essay_id": seq, "passed": True})
+    inspected = _call_r({"action": "inspect", "essay_id": seq})
+    verdict = _call_r(
+        {
+            "action": "record_verdict",
+            "essay_id": seq,
+            "ir_sha256": inspected["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     if verdict["data"]["verdict"]["passed"] is not True:
         fail(f"reviewer verdict did not pass: {verdict}")
     _call_w("essay_compile", {"action": "approve_draft", "essay_id": seq})

@@ -623,8 +623,14 @@ def test_vnext_angry_messy_writing_sheet_bare_citation_and_mac_copy(
         )
 
     # Reviewer cannot seal PASS while bare citation blocker stands, and compile refuses.
+    blocked_inspect = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
     blocked_verdict = _reviewer_ok(
-        {"action": "record_verdict", "essay_id": essay_id, "passed": True}
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": blocked_inspect["data"]["ir_sha256"],
+            "passed": True,
+        }
     )
     assert blocked_verdict["data"]["verdict"]["passed"] is False
     assert blocked_verdict["data"]["blocked_by_required_checks"] is True
@@ -649,7 +655,12 @@ def test_vnext_angry_messy_writing_sheet_bare_citation_and_mac_copy(
     inspected = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
     assert inspected["data"]["review_context"]["gate_report"]["passed"] is True
     passed_verdict = _reviewer_ok(
-        {"action": "record_verdict", "essay_id": essay_id, "passed": True}
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": inspected["data"]["ir_sha256"],
+            "passed": True,
+        }
     )
     assert passed_verdict["data"]["verdict"]["passed"] is True
 
@@ -737,6 +748,7 @@ def test_vnext_angry_reviewer_fail_revise_rereview_pass_and_compile(
         {
             "action": "record_verdict",
             "essay_id": essay_id,
+            "ir_sha256": ir_sha_v1,
             "passed": False,
             "craft_findings": [
                 {
@@ -795,7 +807,14 @@ def test_vnext_angry_reviewer_fail_revise_rereview_pass_and_compile(
     # Independent reviewer re-inspects and seals PASS on the new ir_sha256.
     inspected_v2 = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
     assert inspected_v2["data"]["review_context"]["manuscript"]["ir_sha256"] == ir_sha_v2
-    pass_verdict = _reviewer_ok({"action": "record_verdict", "essay_id": essay_id, "passed": True})
+    pass_verdict = _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": ir_sha_v2,
+            "passed": True,
+        }
+    )
     assert pass_verdict["data"]["verdict"]["passed"] is True
     assert pass_verdict["data"]["verdict"]["ir_sha256"] == ir_sha_v2
 
@@ -856,7 +875,15 @@ def test_vnext_angry_version2_clone_and_stale_confirmation_approval_recovery(
         if idx == 0:
             args["title"] = title
         _writer_ok("essay_draft", args)
-    _reviewer_ok({"action": "record_verdict", "essay_id": seq1, "passed": True})
+    insp_seq1 = _reviewer_ok({"action": "inspect", "essay_id": seq1})
+    _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": seq1,
+            "ir_sha256": insp_seq1["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": seq1})
     _writer_ok("essay_compile", {"action": "compile", "essay_id": seq1})
 
@@ -950,7 +977,15 @@ def test_vnext_angry_version2_clone_and_stale_confirmation_approval_recovery(
                 "body_markdown": body,
             },
         )
-    _reviewer_ok({"action": "record_verdict", "essay_id": seq2, "passed": True})
+    insp_seq2_a = _reviewer_ok({"action": "inspect", "essay_id": seq2})
+    _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": seq2,
+            "ir_sha256": insp_seq2_a["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": seq2})
 
     # Mutate draft AFTER student approval -> invalidates both review hash and approval hash!
@@ -971,7 +1006,15 @@ def test_vnext_angry_version2_clone_and_stale_confirmation_approval_recovery(
     assert unreviewed_err["error_code"] == "unreviewed-manuscript", unreviewed_err
 
     # Re-review PASS on the mutated draft -> without fresh student approval, compile MUST refuse!
-    _reviewer_ok({"action": "record_verdict", "essay_id": seq2, "passed": True})
+    insp_seq2_b = _reviewer_ok({"action": "inspect", "essay_id": seq2})
+    _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": seq2,
+            "ir_sha256": insp_seq2_b["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     approval_err = _writer_err("essay_compile", {"action": "compile", "essay_id": seq2})
     assert approval_err["error_code"] == "student-approval-required", approval_err
 
@@ -1097,8 +1140,14 @@ def test_vnext_angry_corrupt_pdf_and_retracted_source_recovery(
     retracted_codes = {b["code"] for b in gates_retracted["data"]["gate_report"]["blockers"]}
     assert "citation-retracted-source" in retracted_codes, gates_retracted
 
+    insp_retracted = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
     verdict_blocked = _reviewer_ok(
-        {"action": "record_verdict", "essay_id": essay_id, "passed": True}
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": insp_retracted["data"]["ir_sha256"],
+            "passed": True,
+        }
     )
     assert verdict_blocked["data"]["verdict"]["passed"] is False
     assert verdict_blocked["data"]["blocked_by_required_checks"] is True
@@ -1143,7 +1192,15 @@ def test_vnext_angry_corrupt_pdf_and_retracted_source_recovery(
     gates_ok = _writer_ok("essay_draft", {"action": "gates", "essay_id": essay_id})
     assert gates_ok["data"]["gate_report"]["passed"] is True, gates_ok
 
-    verdict_ok = _reviewer_ok({"action": "record_verdict", "essay_id": essay_id, "passed": True})
+    insp_ok = _reviewer_ok({"action": "inspect", "essay_id": essay_id})
+    verdict_ok = _reviewer_ok(
+        {
+            "action": "record_verdict",
+            "essay_id": essay_id,
+            "ir_sha256": insp_ok["data"]["ir_sha256"],
+            "passed": True,
+        }
+    )
     assert verdict_ok["data"]["verdict"]["passed"] is True
 
     _writer_ok("essay_compile", {"action": "approve_draft", "essay_id": essay_id})

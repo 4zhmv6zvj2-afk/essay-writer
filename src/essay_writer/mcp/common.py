@@ -152,6 +152,9 @@ def default_next_step_for_code(error_code: str | None) -> str:
             "Remove or replace citations to that source in your argument plan or saved draft "
             "first, then try removing the source again."
         ),
+        "review-stale-draft": (
+            "Inspect the latest saved draft again, then record the review outcome."
+        ),
     }
     if error_code and error_code in mapping:
         return mapping[error_code]

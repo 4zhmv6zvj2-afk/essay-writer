@@ -434,7 +434,12 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
 
     res_verdict = dispatch_reviewer_tool(
         "essay_review",
-        {"action": "record_verdict", "essay_id": seq_id, "passed": True},
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": res_inspect.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
     )
     assert res_verdict.is_error is False, res_verdict
     assert res_verdict.structured_content is not None
