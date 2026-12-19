@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,11 +25,12 @@ from typing import Any
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_sqlite_database_bytes,
+    is_legacy_readonly_folder,
+    is_version_archived_readonly,
     sequence_db_path,
+    validate_sequence_db_bytes,
 )
 from essay_writer.student_voice import speak
-from essay_writer.word.draft_from_review import stored_critical_reviews
 from essay_writer.workspace.confirm import (
     PREVIEW,
     SAVE,
@@ -46,7 +48,13 @@ from essay_writer.workspace.durable import (
     refuse_repo_write,
     replace_bytes,
 )
-from essay_writer.workspace.paths import essay_dir, sequence_write_error, work_dir
+from essay_writer.workspace.paths import (
+    essay_dir,
+    has_symlink_ancestor,
+    refuse_absolute_symlink_chain,
+    sequence_write_error,
+    work_dir,
+)
 from essay_writer.workspace.state import guard_damaged_records, load_state, update_state
 
 TOOL = "essay_draft_restore"
@@ -55,6 +63,7 @@ REASON_VALIDATE = "pack-validate"
 _REASONS = frozenset({REASON_STAGE, REASON_VALIDATE})
 _PAPER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 _ANNOTATION_NAMES = frozenset({"annotation-report.json", "annotation-report.md"})
 
 
@@ -76,6 +85,52 @@ def snapshot_after_pack_validate(essay_id: str, pack: dict[str, Any]) -> dict[st
     return _write_snapshot(essay_id, reason=REASON_VALIDATE, stage=None, pack=body)
 
 
+def _read_regular_file_nofollow(path: Path) -> bytes | None:
+    if path.is_symlink():
+        return None
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            os.close(fd)
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def _is_version_archived_sequence(essay_id: str, *, db_path: Path | None = None) -> bool:
+    return is_version_archived_readonly(essay_id, db_path=db_path)
+
+
+def _refuse_readonly_restore_target(essay_id: str) -> dict[str, Any] | None:
+    folder = work_dir(essay_id)
+    if is_legacy_readonly_folder(folder):
+        return refuse(
+            "essay-id",
+            f"{essay_id} was created in a previous version of Essay Writer and is read-only. Nothing was written.",
+            next="Start a new essay sequence if you want to continue working.",
+            wrote=False,
+            stored=False,
+        )
+    if _is_version_archived_sequence(essay_id):
+        return refuse(
+            "essay-id",
+            f"{essay_id} is archived and read-only. Nothing was written.",
+            next="Create a new version from this essay if you want to make further changes.",
+            wrote=False,
+            stored=False,
+        )
+    return None
+
+
 @guard_damaged_records
 def essay_pack_restore(
     essay_id: str,
@@ -94,9 +149,17 @@ def essay_pack_restore(
     if phase:
         return phase
 
-    blocked = guard_write_door(work_dir(essay_id), backups_dir(essay_id))
+    folder = work_dir(essay_id)
+    bkp_root = backups_dir(essay_id)
+    blocked = guard_write_door(folder, bkp_root)
     if blocked:
         return blocked
+    readonly_err = _refuse_readonly_restore_target(essay_id)
+    if readonly_err is not None:
+        return readonly_err
+    for candidate in (folder, folder / "output", folder / "output" / "reviews", bkp_root):
+        if has_symlink_ancestor(candidate):
+            return _corrupt("Cannot restore using a symbolic link folder. Nothing was written.")
     if snapshot is None or (isinstance(snapshot, str) and not snapshot.strip()):
         if step == SAVE:
             return refuse(
@@ -152,7 +215,10 @@ def essay_pack_restore(
     again = _read_snapshot(essay_id, snapshot.strip())
     if again.get("ok") is False:
         return again
-    _apply_snapshot(essay_id, again)
+    try:
+        _apply_snapshot(essay_id, again)
+    except (PermissionError, OSError, ValueError):
+        return _corrupt("That snapshot could not be restored safely. Nothing was written.")
     consume_draft(essay_id, TOOL, payload)
     reviews = [item["paper_id"] for item in again["reviews"]]
     if reviews:
@@ -231,12 +297,44 @@ def durable_pack(essay_id: str) -> dict[str, Any] | None:
     return None
 
 
+def _safe_stored_critical_reviews(essay_id: str) -> list[dict[str, str]]:
+    """Read regular non-symlink critical review markdown files already on this sequence."""
+    folder = work_dir(essay_id) / "output" / "reviews"
+    if has_symlink_ancestor(folder) or not folder.is_dir():
+        return []
+    rows: list[dict[str, str]] = []
+    for path in sorted(folder.glob("*.md")):
+        raw = _read_regular_file_nofollow(path)
+        if raw is None:
+            continue
+        try:
+            markdown = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if not markdown.strip():
+            continue
+        paper_id = path.stem
+        record_path = path.with_name(f"{path.stem}.record.json")
+        record_raw = _read_regular_file_nofollow(record_path)
+        if record_raw is not None:
+            try:
+                meta = json.loads(record_raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                meta = None
+            if isinstance(meta, dict):
+                raw_id = meta.get("source_id") or meta.get("id")
+                if isinstance(raw_id, str) and raw_id.strip():
+                    paper_id = raw_id.strip()
+        rows.append({"paper_id": paper_id, "markdown": markdown})
+    return rows
+
+
 def _embed_reviews(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
     """Copy review markdown already on disk into the pack when the pack has none."""
     if "critical_reviews" in pack:
         return pack
 
-    rows = stored_critical_reviews(essay_id)
+    rows = _safe_stored_critical_reviews(essay_id)
     if not rows:
         return pack
     body = copy.deepcopy(pack)
@@ -246,16 +344,18 @@ def _embed_reviews(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
 
 def _review_files(essay_id: str) -> list[tuple[str, bytes]]:
     folder = work_dir(essay_id) / "output" / "reviews"
-    if not folder.is_dir():
+    if has_symlink_ancestor(folder) or not folder.is_dir():
         return []
     found: list[tuple[str, bytes]] = []
     for path in sorted(folder.glob("*.md")):
-        if not path.is_file() or not _PAPER_ID.fullmatch(path.stem):
+        if not _PAPER_ID.fullmatch(path.stem):
+            continue
+        data = _read_regular_file_nofollow(path)
+        if data is None:
             continue
         try:
-            data = path.read_bytes()
             data.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
+        except UnicodeDecodeError:
             continue
         if not data.strip():
             continue
@@ -265,16 +365,11 @@ def _review_files(essay_id: str) -> list[tuple[str, bytes]]:
 
 def _annotation_bytes(essay_id: str) -> tuple[str, bytes] | None:
     output = work_dir(essay_id) / "output"
-    for name in ("annotation-report.json", "annotation-report.md"):
-        path = output / name
-        if not path.is_file():
-            continue
-        try:
-            data = path.read_bytes()
-        except OSError:
-            continue
-        if data:
-            return name, data
+    if not has_symlink_ancestor(output):
+        for name in ("annotation-report.json", "annotation-report.md"):
+            data = _read_regular_file_nofollow(output / name)
+            if data:
+                return name, data
 
     research = load_state(essay_id).get("research")
     if not isinstance(research, dict):
@@ -369,6 +464,7 @@ def _write_snapshot(
     pack: dict[str, Any],
 ) -> dict[str, Any]:
     root = backups_dir(essay_id)
+    refuse_absolute_symlink_chain(root)
     refuse_repo_write(root / "snapshot")
     with file_lock(root / ".backups.lock"):
         snapshot_id = _unique_id(root, reason, stage)
@@ -407,7 +503,7 @@ def _write_snapshot(
 
 def _snapshot_ids(essay_id: str) -> list[str]:
     root = backups_dir(essay_id)
-    if not root.is_dir():
+    if has_symlink_ancestor(root) or not root.is_dir():
         return []
     names: list[str] = []
     for path in sorted(root.iterdir()):
@@ -509,6 +605,8 @@ def _reviews_from_pack(pack: dict[str, Any]) -> list[dict[str, str]] | None:
 
 def _read_snapshot(essay_id: str, snapshot_id: str) -> dict[str, Any]:
     root = backups_dir(essay_id)
+    if has_symlink_ancestor(root):
+        return _corrupt("The backups folder cannot be a symbolic link. Nothing was written.")
     path = _snapshot_child(root, snapshot_id)
     if path is None or not path.is_dir():
         return _missing("That snapshot is not on disk. Nothing was written.")
@@ -597,7 +695,11 @@ def _read_snapshot(essay_id: str, snapshot_id: str) -> dict[str, Any]:
             raw_db = seq_db_path.read_bytes()
         except (OSError, ValueError):
             return _corrupt("That snapshot is damaged. Nothing was written.")
-        if not is_sqlite_database_bytes(raw_db) or seq_db_path.parent.resolve() != path.resolve():
+        if seq_db_path.parent.resolve() != path.resolve():
+            return _corrupt("That snapshot is damaged. Nothing was written.")
+        try:
+            validate_sequence_db_bytes(raw_db)
+        except ValueError:
             return _corrupt("That snapshot is damaged. Nothing was written.")
         seq_db_bytes = raw_db
     fingerprint = {
@@ -630,22 +732,29 @@ def _has_real_sections(pack: object) -> bool:
 
 
 def _apply_snapshot(essay_id: str, loaded: dict[str, Any]) -> None:
-
-    output = work_dir(essay_id) / "output"
+    folder = work_dir(essay_id)
+    output = folder / "output"
+    refuse_absolute_symlink_chain(folder)
+    refuse_absolute_symlink_chain(output)
+    refuse_absolute_symlink_chain(output / "reviews")
     refuse_repo_write(output)
+    seq_db = loaded.get("sequence_db")
+    if isinstance(seq_db, bytes):
+        SequenceStore(essay_id).restore_db_bytes(seq_db)
     annotation = loaded.get("annotation")
     if isinstance(annotation, tuple):
         name, data = annotation
         dest = output / name
+        if dest.is_symlink():
+            raise OSError(f"{dest.name} cannot be a symlink.")
         dest.parent.mkdir(parents=True, exist_ok=True)
         _replace_bytes(dest, data)
     for item in loaded["reviews"]:
         dest = output / "reviews" / f"{item['paper_id']}.md"
+        if dest.is_symlink():
+            raise OSError(f"{dest.name} cannot be a symlink.")
         dest.parent.mkdir(parents=True, exist_ok=True)
         _replace_bytes(dest, item["bytes"])
-    seq_db = loaded.get("sequence_db")
-    if isinstance(seq_db, bytes):
-        SequenceStore(essay_id).restore_db_bytes(seq_db)
     pack = loaded.get("pack")
 
     def _set_pack(state: dict[str, Any]) -> bool:
@@ -666,6 +775,9 @@ _SEQUENCE_BACKUP_FORMAT = "sequence_db_v1"
 
 
 def _validate_sequence_backup_db_path(essay_id: str, db_path: Path | None) -> Path | None:
+    expected_raw = sequence_db_path(essay_id)
+    if has_symlink_ancestor(expected_raw):
+        raise OSError("The essay database path cannot use symbolic links.")
     if db_path is None:
         return None
     raw = str(db_path)
@@ -674,7 +786,9 @@ def _validate_sequence_backup_db_path(essay_id: str, db_path: Path | None) -> Pa
     cand = Path(db_path)
     if ".." in cand.parts or cand.name.casefold() != SEQUENCE_DB_NAME:
         raise ValueError("Custom database paths are not allowed.")
-    expected = sequence_db_path(essay_id).resolve()
+    if has_symlink_ancestor(cand):
+        raise ValueError("Custom database paths cannot use symbolic links.")
+    expected = expected_raw.resolve()
     try:
         resolved = cand.resolve()
     except OSError as exc:
@@ -685,9 +799,7 @@ def _validate_sequence_backup_db_path(essay_id: str, db_path: Path | None) -> Pa
 
 
 def _sequence_backups_root(essay_id: str, db_path: Path | None = None) -> Path:
-    validated = _validate_sequence_backup_db_path(essay_id, db_path)
-    if validated is not None:
-        return validated.parent / "backups"
+    _validate_sequence_backup_db_path(essay_id, db_path)
     return backups_dir(essay_id)
 
 
@@ -699,13 +811,19 @@ def create_sequence_backup(
 ) -> dict[str, Any]:
     """Create a native single-database backup snapshot of ``sequence.db`` with SHA-256 manifest."""
     validated_db = _validate_sequence_backup_db_path(essay_id, db_path)
+    folder = validated_db.parent if validated_db is not None else work_dir(essay_id)
+    if is_legacy_readonly_folder(folder):
+        raise PermissionError(
+            "This folder was created in a previous version of Essay Writer and is read-only."
+        )
+    if _is_version_archived_sequence(essay_id, db_path=validated_db):
+        raise PermissionError("This completed essay version is archived and read-only.")
     store = SequenceStore(essay_id, db_path=validated_db)
     raw_db = store.read_db_bytes()
     if raw_db is None:
         raise FileNotFoundError(f"No saved essay database exists yet for {essay_id}.")
     root = _sequence_backups_root(essay_id, db_path=validated_db)
-    if root.is_symlink():
-        raise OSError("The backups folder cannot be a symlink.")
+    refuse_absolute_symlink_chain(root)
     refuse_repo_write(root / "snapshot")
     digest = hashlib.sha256(raw_db).hexdigest()
     created = _now()
@@ -746,7 +864,7 @@ def list_sequence_backups(
 ) -> list[str]:
     """List backup snapshot IDs containing a valid ``sequence.db`` snapshot for ``essay_id``."""
     root = _sequence_backups_root(essay_id, db_path=db_path)
-    if root.is_symlink() or not root.is_dir():
+    if has_symlink_ancestor(root) or not root.is_dir():
         return []
     names: list[str] = []
     for path in sorted(root.iterdir()):
@@ -770,8 +888,7 @@ def verify_sequence_backup(
 ) -> dict[str, Any]:
     """Read and integrity-verify a ``sequence.db`` snapshot without mutating the live database."""
     root = _sequence_backups_root(essay_id, db_path=db_path)
-    if root.is_symlink():
-        raise OSError("The backups folder cannot be a symlink.")
+    refuse_absolute_symlink_chain(root)
     path = _snapshot_child(root, snapshot_id.strip())
     if path is None or not path.is_dir():
         raise FileNotFoundError(f"Backup snapshot {snapshot_id!r} was not found on disk.")
@@ -790,14 +907,30 @@ def verify_sequence_backup(
         raw_db = seq_db_path.read_bytes()
     except (OSError, ValueError) as exc:
         raise ValueError("That backup snapshot could not be read safely.") from exc
-    if not is_sqlite_database_bytes(raw_db) or seq_db_path.parent.resolve() != path.resolve():
+    if seq_db_path.parent.resolve() != path.resolve():
         raise ValueError("That backup snapshot is corrupted. Nothing was changed.")
+    try:
+        validate_sequence_db_bytes(raw_db)
+    except ValueError as exc:
+        raise ValueError("That backup snapshot is corrupted. Nothing was changed.") from exc
     actual_sha = hashlib.sha256(raw_db).hexdigest()
     recorded_sha = manifest.get("sequence_db_sha256")
-    if (
+    if manifest.get("format") == _SEQUENCE_BACKUP_FORMAT:
+        if (
+            not isinstance(recorded_sha, str)
+            or _SHA256_HEX.fullmatch(recorded_sha.strip().casefold()) is None
+        ):
+            raise ValueError(
+                "That backup snapshot is missing a valid SHA-256 checksum. Nothing was changed."
+            )
+        if actual_sha != recorded_sha.strip().casefold():
+            raise ValueError(
+                "That backup snapshot failed SHA-256 integrity verification. Nothing was changed."
+            )
+    elif (
         isinstance(recorded_sha, str)
         and recorded_sha.strip()
-        and actual_sha != recorded_sha.strip()
+        and actual_sha != recorded_sha.strip().casefold()
     ):
         raise ValueError(
             "That backup snapshot failed SHA-256 integrity verification. Nothing was changed."
@@ -824,6 +957,13 @@ def restore_sequence_backup(
 ) -> dict[str, Any]:
     """Verify and atomically restore ``sequence.db`` from a snapshot with zero legacy file writes."""
     validated_db = _validate_sequence_backup_db_path(essay_id, db_path)
+    folder = validated_db.parent if validated_db is not None else work_dir(essay_id)
+    if is_legacy_readonly_folder(folder):
+        raise PermissionError(
+            "This folder was created in a previous version of Essay Writer and is read-only."
+        )
+    if _is_version_archived_sequence(essay_id, db_path=validated_db):
+        raise PermissionError("This completed essay version is archived and read-only.")
     verified = verify_sequence_backup(
         essay_id,
         snapshot_id,

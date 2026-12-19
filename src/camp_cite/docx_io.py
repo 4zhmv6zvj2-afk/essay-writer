@@ -11,7 +11,6 @@ import io
 import os
 import re
 import stat
-import tempfile
 import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -20,19 +19,37 @@ from types import MappingProxyType
 from typing import Any, Final
 
 from camp_cite._docx_security import (
+    MAX_DOCX_RELS_BYTES as _MAX_DOCX_RELS_BYTES,
+)
+from camp_cite._docx_security import (
+    MAX_DOCX_RELS_ENTRIES as _MAX_DOCX_RELS_ENTRIES,
+)
+from camp_cite._docx_security import (
     UNSAFE_XML_TOKENS as _UNSAFE_XML_TOKENS,
 )
 from camp_cite._docx_security import (
     check_compression_ratio as _check_compression_ratio,
 )
 from camp_cite._docx_security import (
+    is_rels_part_name as _is_rels_part_name,
+)
+from camp_cite._docx_security import (
     is_xml_part_name as _is_xml_part_name,
+)
+from camp_cite._docx_security import (
+    is_zip_symlink as _is_zip_symlink,
 )
 from camp_cite._docx_security import (
     reject_symlink_chain as _reject_symlink_chain_impl,
 )
 from camp_cite._docx_security import (
     validate_and_normalize_zip_member_name as _validate_zip_member_name,
+)
+from camp_cite._docx_security import (
+    validate_rels_root as _validate_rels_root,
+)
+from camp_cite._docx_security import (
+    write_bytes_atomic as _write_bytes_atomic_impl,
 )
 from camp_cite.model import BibliographyLayout, CheckCoverage, ReferenceEntry, TextRun
 
@@ -138,7 +155,8 @@ _SKIP_VISIBLE_TAGS: Final[frozenset[str]] = frozenset(
 )
 
 _CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff]"
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
 )
 _REF_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?:\d{1,2}(?:\.\d{1,2}){0,2}|[ivxlcdm]{1,5})[.)]?\s++)?"
@@ -419,6 +437,12 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
 
         names_folded: set[str] = set()
         for info in infos:
+            if _is_zip_symlink(info.external_attr):
+                raise DocxRefusalError(
+                    "corrupt-docx",
+                    "This Word archive contains a symbolic link entry.",
+                    "Re-save a clean copy of the document in Word and try again.",
+                )
             _validate_zip_member_name(
                 info.filename,
                 seen_folded=names_folded,
@@ -434,6 +458,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
         archive_len = len(raw)
         total_uncompressed = 0
         total_compressed = 0
+        rels_total_bytes = 0
         for info in infos:
             if (
                 len(info.filename.encode("utf-8", errors="surrogatepass"))
@@ -450,6 +475,13 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                     "This Word archive contains an oversized internal file.",
                     "Re-save a clean copy of the document in Word and try again.",
                 )
+            is_rels = not info.is_dir() and _is_rels_part_name(info.filename)
+            if is_rels and info.file_size > _MAX_DOCX_RELS_BYTES:
+                raise DocxRefusalError(
+                    "zip-bounds-exceeded",
+                    "This Word document relationships exceed size limit.",
+                    "Re-save a clean copy of the document in Word and try again.",
+                )
             _check_compression_ratio(
                 info.file_size,
                 info.compress_size,
@@ -459,6 +491,17 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                 refusal_cls=DocxRefusalError,
             )
             total_compressed += info.compress_size
+            keep_xml = not info.is_dir() and (
+                info.filename
+                in {
+                    "word/document.xml",
+                    "word/styles.xml",
+                    "word/footnotes.xml",
+                    "word/endnotes.xml",
+                    "word/comments.xml",
+                }
+                or _is_xml_part_name(info.filename)
+            )
 
             member_chunks: list[bytes] = []
             member_total = 0
@@ -479,6 +522,14 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                                 "This Word archive expands beyond safe memory limits.",
                                 "Re-save a clean copy of the document in Word and try again.",
                             )
+                        if is_rels:
+                            rels_total_bytes += len(chunk)
+                            if rels_total_bytes > _MAX_DOCX_RELS_BYTES:
+                                raise DocxRefusalError(
+                                    "zip-bounds-exceeded",
+                                    "This Word document relationships exceed size limit.",
+                                    "Re-save a clean copy of the document in Word and try again.",
+                                )
                         _check_compression_ratio(
                             member_total,
                             info.compress_size,
@@ -495,13 +546,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                             max_ratio=MAX_COMPRESSION_RATIO,
                             refusal_cls=DocxRefusalError,
                         )
-                        if info.filename in {
-                            "word/document.xml",
-                            "word/styles.xml",
-                            "word/footnotes.xml",
-                            "word/endnotes.xml",
-                            "word/comments.xml",
-                        } or _is_xml_part_name(info.filename):
+                        if keep_xml:
                             member_chunks.append(chunk)
             except (zipfile.BadZipFile, RuntimeError) as exc:
                 msg = str(exc).casefold()
@@ -517,7 +562,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                     "Open the file in Word and re-save it as .docx, then try checking again.",
                 ) from exc
 
-            if member_chunks:
+            if keep_xml:
                 members[info.filename] = b"".join(member_chunks)
 
     if "word/document.xml" not in members:
@@ -545,6 +590,7 @@ def _parse_xml_safe(xml_bytes: bytes) -> Any:
         no_network=True,
         huge_tree=False,
         load_dtd=False,
+        collect_ids=False,
     )
     try:
         root = etree.fromstring(xml_bytes, parser=parser)
@@ -975,13 +1021,28 @@ def _expand_multiline_reference_paragraph(
     return (expanded, appendix_label, appendix_skipped)
 
 
+def _parse_and_validate_xml_members(members: dict[str, bytes]) -> dict[str, Any]:
+    parsed_roots: dict[str, Any] = {}
+    rels_entries = 0
+    for name, data in members.items():
+        root = _parse_xml_safe(data)
+        if _is_rels_part_name(name):
+            rels_entries += _validate_rels_root(
+                root,
+                remaining_entries=_MAX_DOCX_RELS_ENTRIES - rels_entries,
+                refusal_cls=DocxRefusalError,
+            )
+        parsed_roots[name] = root
+    return parsed_roots
+
+
 def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     """Safely inspect and extract paragraphs, tables, references, and features from a ``.docx`` file."""
     source = Path(path)
     raw = _read_file_bytes_bounded(source)
     members = _validate_and_read_zip_members(raw)
 
-    parsed_roots = {name: _parse_xml_safe(data) for name, data in members.items()}
+    parsed_roots = _parse_and_validate_xml_members(members)
 
     style_names = _style_name_map_from_root(parsed_roots.get("word/styles.xml"))
     doc_root = parsed_roots["word/document.xml"]
@@ -1233,44 +1294,7 @@ def write_references_docx(
     _drop_stale_styles_with_effects(doc)
     buf = io.BytesIO()
     doc.save(buf)
-    payload = buf.getvalue()
-
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    reject_symlink_chain(dest)
-    if overwrite:
-        fd, tmp_name = tempfile.mkstemp(prefix=".camp_cite_", suffix=".tmp", dir=str(dest.parent))
-        try:
-            os.write(fd, payload)
-            os.close(fd)
-            os.replace(tmp_name, dest)
-        except Exception:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
-    else:
-        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-        if hasattr(os, "O_CLOEXEC"):
-            flags |= os.O_CLOEXEC
-        if hasattr(os, "O_NOFOLLOW"):
-            flags |= os.O_NOFOLLOW
-        try:
-            fd = os.open(dest, flags, 0o644)
-        except FileExistsError as exc:
-            raise DocxRefusalError(
-                "file-exists",
-                f"Refused to overwrite existing file '{dest.name}'.",
-                "Choose a new output filename or pass overwrite=True to replace it.",
-            ) from exc
-        try:
-            os.write(fd, payload)
-        finally:
-            os.close(fd)
+    _write_bytes_atomic(dest, buf.getvalue(), overwrite=overwrite)
     return dest
 
 
@@ -1696,42 +1720,7 @@ def _extract_template_rpr(para_els: Sequence[Any]) -> Any | None:
 
 
 def _write_bytes_atomic(dest: Path, payload: bytes, *, overwrite: bool) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    reject_symlink_chain(dest)
-    fd, tmp_name = tempfile.mkstemp(prefix=".camp_cite_", suffix=".tmp", dir=str(dest.parent))
-    closed = False
-    try:
-        os.write(fd, payload)
-        os.close(fd)
-        closed = True
-        if overwrite:
-            os.replace(tmp_name, dest)
-        else:
-            try:
-                os.link(tmp_name, dest)
-            except FileExistsError as exc:
-                raise DocxRefusalError(
-                    "file-exists",
-                    f"Refused to overwrite existing file '{dest.name}'.",
-                    "Choose a new output filename or pass overwrite=True to replace it.",
-                ) from exc
-            finally:
-                try:
-                    os.unlink(tmp_name)
-                except OSError:
-                    pass
-    except Exception:
-        if not closed:
-            try:
-                os.close(fd)
-            except OSError:
-                pass
-        try:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    _write_bytes_atomic_impl(dest, payload, overwrite=overwrite, refusal_cls=DocxRefusalError)
 
 
 def _is_removable_blank_spacer(p_el: Any) -> bool:
@@ -1835,8 +1824,7 @@ def convert_docx_copy(
 
     raw_bytes = _read_file_bytes_bounded(src)
     members = _validate_and_read_zip_members(raw_bytes)
-    for xml_bytes in members.values():
-        _parse_xml_safe(xml_bytes)
+    _parse_and_validate_xml_members(members)
 
     style_names = _style_name_map(members.get("word/styles.xml"))
     try:

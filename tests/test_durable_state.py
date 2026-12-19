@@ -293,3 +293,211 @@ def test_update_state_holds_state_lock_and_preserves_sibling_keys(workspace, mon
     persisted = real_load(seq)
     assert persisted["approved_look"] == "keep-me"
     assert persisted["shelf"]["copy-1"]["title"] == "Saved"
+
+
+def test_file_lock_walks_full_ancestor_chain_for_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace.durable import file_lock
+
+    real_root = tmp_path / "real_root"
+    existing_sub = real_root / "existing_sub"
+    existing_sub.mkdir(parents=True)
+    sym_root = tmp_path / "sym_root"
+    sym_root.symlink_to(real_root, target_is_directory=True)
+
+    with pytest.raises(OSError, match="symlink"):
+        with file_lock(sym_root / "existing_sub" / ".backups.lock"):
+            pass
+
+    (tmp_path / "tmp").symlink_to(real_root, target_is_directory=True)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(OSError, match="symlink"):
+        with file_lock(Path("tmp/existing_sub/.lock")):
+            pass
+
+
+def test_sequence_db_hot_journal_recovery_sidecar_cleanup_and_validation(
+    workspace: Path,
+) -> None:
+    import sqlite3
+
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    store.set_meta("marker", "committed_v1")
+
+    # Capture a real hot rollback journal mid-transaction with spilled dirty pages
+    journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
+    raw_conn = sqlite3.connect(str(store.db_path), isolation_level=None)
+    raw_conn.execute("PRAGMA journal_mode = DELETE")
+    raw_conn.execute("PRAGMA cache_size = 1")
+    raw_conn.execute("BEGIN IMMEDIATE")
+    raw_conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('marker', 'v2_uncommitted')")
+    for i in range(40):
+        raw_conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            (f"pad_{i}", "x" * 2048),
+        )
+    saved_journal = journal_path.read_bytes()
+    saved_dirty_db = store.db_path.read_bytes()
+    raw_conn.execute("ROLLBACK")
+    raw_conn.close()
+
+    # Restore the crashed dirty DB + hot journal pair on disk; reads recover committed_v1 cleanly
+    store.db_path.write_bytes(saved_dirty_db)
+    journal_path.write_bytes(saved_journal)
+    ro_store = SequenceStore.open_readonly(seq)
+    assert ro_store.get_meta("marker") == "committed_v1"
+    # Read-only store must not mutate disk
+    assert journal_path.exists()
+
+    # Writable read recovers hot journal cleanly and leaves zero sidecars
+    assert store.get_meta("marker") == "committed_v1"
+    assert not journal_path.exists()
+
+    # restore_db_bytes unlinks stale sidecars and refuses WAL blobs / corrupt pages
+    store.set_meta("marker", "v3_clean")
+    clean_bytes = store.read_db_bytes()
+    assert clean_bytes is not None
+    journal_path.write_bytes(saved_journal)
+    store.restore_db_bytes(clean_bytes)
+    sidecars = [
+        p.name for p in store.db_path.parent.iterdir() if p.name.startswith(f"{SEQUENCE_DB_NAME}-")
+    ]
+    assert sidecars == []
+    assert store.get_meta("marker") == "v3_clean"
+
+    wal_blob = bytearray(clean_bytes)
+    wal_blob[18] = 2
+    wal_blob[19] = 2
+    with pytest.raises(ValueError, match="WAL"):
+        store.restore_db_bytes(bytes(wal_blob))
+
+    corrupt_tail = bytearray(clean_bytes)
+    corrupt_tail[-4096:] = b"\xff" * 4096
+    with pytest.raises((ValueError, sqlite3.DatabaseError)):
+        store.restore_db_bytes(bytes(corrupt_tail))
+
+    # Truncated DB past 100-byte header returns None from read_db_bytes
+    store.db_path.write_bytes(clean_bytes[:512])
+    assert store.read_db_bytes() is None
+
+
+def test_save_claim_graph_clears_compiled_markers_and_preserves_siblings(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        ClaimGraph,
+        ClaimNode,
+        CoverSpec,
+        EvidenceSpanRef,
+        ManuscriptIR,
+        RubricRow,
+        SectionIR,
+        SentenceUnit,
+        StylometricProfile,
+        WordBand,
+    )
+    from essay_writer.store.sequence_db import SequenceStore
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    c_sha = store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Discuss transit.",
+            word_band=WordBand(min_words=1000, max_words=2000, target_words=1500),
+            cover_spec=CoverSpec(required_fields=("title",)),
+            required_headings=("Introduction",),
+            rubric_criteria=(
+                RubricRow(criterion="Arg", weight_percent=100.0, top_band_description="Ok"),
+            ),
+            gather_floor=1,
+        )
+    )
+    graph = ClaimGraph(
+        thesis_or_purpose="Transit matters.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Transit matters.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="1", quote_or_fact="Fact."),),
+            ),
+        ),
+    )
+    store.save_claim_graph(graph)
+    store.approve_plan()
+    store.save_profile(
+        StylometricProfile(
+            mode="student_samples",
+            sample_hashes=("a" * 64,),
+            sentence_len_mean=18.5,
+            sentence_len_std=4.2,
+            clause_depth_mean=1.4,
+            nominalization_rate=0.12,
+            discourse_marker_rate=0.05,
+            passive_voice_ratio=0.15,
+            integral_citation_ratio=0.4,
+            long_word_rate=0.22,
+        )
+    )
+    store.set_writing_sheet_status("skipped")
+    store.save_tutor_comments([{"comment_text": "Tighten intro."}])
+    ms = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=seq,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256="b" * 64,
+            title="Transit",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Introduction",
+                    heading_locked_by_outline=True,
+                    paragraphs=(
+                        (SentenceUnit(sentence_id="s1", text="Text.", origin="assistant"),),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_draft_for_compile(ms.ir_sha256)
+    store.record_compiled(ms.ir_sha256, deliverables={"docx_path": "output/essay.docx"})
+    assert store.is_compiled_for(ms.ir_sha256) is True
+    assert store.load_compiled_deliverables(ms.ir_sha256)
+
+    # Updating ClaimGraph invalidates approvals AND compiled markers while preserving sibling records
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Updated transit thesis.",
+            nodes=graph.nodes,
+        )
+    )
+    assert store.is_plan_approved() is False
+    assert store.is_draft_approved_for_compile(ms.ir_sha256) is False
+    assert store.is_compiled_for(ms.ir_sha256) is False
+    assert store.load_compiled_deliverables(ms.ir_sha256) == {}
+    # Sibling active records survive intact
+    prof = store.load_profile()
+    assert prof is not None and prof.sentence_len_mean == 18.5
+    assert store.get_writing_sheet_status() == "skipped"
+    assert len(store.load_tutor_comments()) == 1
+
+    # reset_for_roll_forward keeps store.essay_id unchanged when commit fails
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("tx abort")
+
+    monkeypatch.setattr(store, "_insert_provenance", boom)
+    with pytest.raises(RuntimeError, match="tx abort"):
+        store.reset_for_roll_forward("MOD1004AA-2", target_stage=2, parent_id=seq)
+    assert store.essay_id == seq

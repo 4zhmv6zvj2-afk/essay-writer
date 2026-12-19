@@ -7,6 +7,7 @@ keys, the remembered Mac folder, and the essays are not touched.
 
 from __future__ import annotations
 
+import gzip
 import hashlib
 import json
 import os
@@ -17,13 +18,15 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ElementTree
+import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import IO, Any, BinaryIO, cast
 
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
@@ -32,6 +35,7 @@ from essay_writer.install import host_env
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.research import safe_url
 from essay_writer.workspace.durable import try_flock_nonblocking, unlock_fd
+from essay_writer.workspace.paths import has_symlink_ancestor
 
 REPO = "4zhmv6zvj2-afk/essay-writer"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -291,7 +295,7 @@ def _sum_for(text: str, name: str) -> str | None:
     found: str | None = None
     for line in text.splitlines():
         parts = line.split()
-        if len(parts) < 2 or parts[1].lstrip("*").strip() != name:
+        if len(parts) != 2 or parts[1].lstrip("*").strip() != name:
             continue
         digest = parts[0].casefold()
         if len(digest) != 64 or any(character not in "0123456789abcdef" for character in digest):
@@ -306,11 +310,26 @@ def _checked_asset_url(url: str) -> str:
     """An https asset URL on a GitHub release host, or an UpdateError naming the host."""
     try:
         parts = urllib.parse.urlsplit(url)
+        port = parts.port
     except ValueError:
         raise UpdateError("the release asset host is not allowed: missing host") from None
     host = (parts.hostname or "").casefold().rstrip(".")
+    if "@" in parts.netloc:
+        raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
+    if port not in (None, 443):
+        raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
     if parts.scheme != "https" or host not in _ASSET_HOSTS:
         raise UpdateError(f"the release asset host is not allowed: {host or 'missing host'}")
+    if host == "github.com":
+        path = parts.path
+        expected_prefix = f"/{REPO}/releases/download/"
+        if (
+            not path.startswith(expected_prefix)
+            or "\\" in path
+            or "\x00" in path
+            or ".." in path.split("/")
+        ):
+            raise UpdateError(f"the release asset host is not allowed: {host}")
     return url
 
 
@@ -333,10 +352,39 @@ def _download(url: str, path: Path) -> None:
     path.write_bytes(body)
 
 
+class _BoundedTarStream:
+    """Decompressing stream wrapper capping uncompressed tar stream bytes (including PAX headers)."""
+
+    def __init__(self, inner: gzip.GzipFile, max_bytes: int) -> None:
+        self._inner = inner
+        self._max_bytes = max_bytes
+        self._high_water = 0
+
+    def read(self, size: int = -1) -> bytes:
+        chunk = self._inner.read(size)
+        pos = self._inner.tell()
+        if pos > self._high_water:
+            self._high_water = pos
+            if self._high_water > self._max_bytes:
+                raise UpdateError("the release archive exceeds the unpacked size limit")
+        return chunk
+
+    def seek(self, offset: int, whence: int = os.SEEK_SET) -> int:
+        pos = self._inner.seek(offset, whence)
+        if pos > self._max_bytes:
+            raise UpdateError("the release archive exceeds the unpacked size limit")
+        return pos
+
+    def tell(self) -> int:
+        return self._inner.tell()
+
+
 def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
     dest_resolved = dest.resolve()
     planned: list[tuple[tarfile.TarInfo, Path]] = []
+    seen_folded: set[str] = set()
     declared_bytes = 0
+    pax_total_bytes = 0
     for member in archive:
         if len(planned) >= MAX_ARCHIVE_MEMBERS:
             raise UpdateError("the release archive has too many entries")
@@ -346,17 +394,28 @@ def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
             raise UpdateError("the release archive carries an unsupported entry")
         if not member.name or "\x00" in member.name:
             raise UpdateError("the release archive has a path outside its folder")
+        if member.pax_headers:
+            for k, v in member.pax_headers.items():
+                pax_total_bytes += len(str(k).encode("utf-8", errors="replace")) + len(
+                    str(v).encode("utf-8", errors="replace")
+                )
+            if pax_total_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
+                raise UpdateError("the release archive exceeds the unpacked size limit")
         pure = Path(member.name.replace("\\", "/"))
         if pure.is_absolute() or ".." in pure.parts:
             raise UpdateError("the release archive has a path outside its folder")
         target = (dest_resolved / pure).resolve()
         if target != dest_resolved and dest_resolved not in target.parents:
             raise UpdateError("the release archive has a path outside its folder")
+        rel_key = target.relative_to(dest_resolved).as_posix().casefold()
+        if rel_key in seen_folded:
+            raise UpdateError("the release archive contains duplicate entries")
+        seen_folded.add(rel_key)
         if member.isfile():
             if member.size < 0:
                 raise UpdateError("the release archive has an invalid entry size")
             declared_bytes += member.size
-            if declared_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
+            if declared_bytes + pax_total_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
                 raise UpdateError("the release archive exceeds the unpacked size limit")
         planned.append((member, target))
     extracted_bytes = 0
@@ -374,20 +433,23 @@ def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
                 if not chunk:
                     break
                 extracted_bytes += len(chunk)
-                if extracted_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
+                if extracted_bytes + pax_total_bytes > MAX_ARCHIVE_UNPACKED_BYTES:
                     raise UpdateError("the release archive exceeds the unpacked size limit")
                 dst.write(chunk)
 
 
 def _project_root(dest: Path) -> Path | None:
-    for candidate in [dest, *dest.iterdir()]:
-        if not candidate.is_dir() or not (candidate / "pyproject.toml").is_file():
+    children = sorted(dest.iterdir(), key=lambda item: item.name)
+    for candidate in [dest, *children]:
+        pyproject = candidate / "pyproject.toml"
+        if not candidate.is_dir() or pyproject.is_symlink() or not pyproject.is_file():
             continue
         try:
-            text = (candidate / "pyproject.toml").read_text(encoding="utf-8")
-        except OSError:
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
             continue
-        if 'name = "essay-writer"' in text or "name = 'essay-writer'" in text:
+        project = data.get("project")
+        if isinstance(project, dict) and project.get("name") == "essay-writer":
             return candidate
     return None
 
@@ -442,12 +504,14 @@ def _update_lock() -> Iterator[None]:
     path = _lock_path()
     parent = path.parent
     override = os.environ.get("ESSAY_WRITER_UPDATE_LOCK", "").strip()
-    if parent.is_symlink():
+    if has_symlink_ancestor(path) or (not path.is_absolute() and has_symlink_ancestor(Path.cwd())):
         raise UpdateError("update lock directory is a symbolic link")
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError as exc:
         raise UpdateError(f"update lock directory unavailable: {exc}") from None
+    if has_symlink_ancestor(path):
+        raise UpdateError("update lock directory is a symbolic link")
     try:
         st = parent.lstat()
     except OSError as exc:
@@ -524,7 +588,7 @@ def _health_report() -> dict[str, Any]:
             timeout=120,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "reason": str(exc)}
+        return {"ok": False, "reason": redaction.scrub(str(exc))}
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError:
@@ -576,7 +640,10 @@ def _refresh_antigravity_plugin() -> dict[str, Any] | None:
             env=env,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "reason": f"Antigravity plugin refresh did not finish: {exc}"}
+        return {
+            "ok": False,
+            "reason": f"Antigravity plugin refresh did not finish: {redaction.scrub(str(exc))}",
+        }
     try:
         payload = json.loads(completed.stdout)
     except json.JSONDecodeError:
@@ -610,9 +677,11 @@ def _verify_cosign_bundle(artifact: Path, bundle: Path) -> None:
             timeout=COSIGN_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise UpdateError(f"cosign signature verification did not finish: {exc}") from None
+        raise UpdateError(
+            f"cosign signature verification did not finish: {redaction.scrub(str(exc))}"
+        ) from None
     if completed.returncode != 0:
-        detail = (completed.stderr or completed.stdout or "").strip()[-400:]
+        detail = redaction.scrub((completed.stderr or completed.stdout or "").strip())[-400:]
         if detail:
             raise UpdateError(f"cosign did not verify {artifact.name}: {detail}")
         raise UpdateError(f"cosign did not verify {artifact.name}")
@@ -723,9 +792,11 @@ def apply_update(
         unpacked = folder / "unpacked"
         try:
             unpacked.mkdir()
-            with tarfile.open(archive, "r:gz") as bundle:
-                _safe_extract(bundle, unpacked)
-        except (OSError, tarfile.TarError, UpdateError) as exc:
+            with gzip.open(archive, "rb") as gz_stream:
+                bounded = _BoundedTarStream(gz_stream, MAX_ARCHIVE_UNPACKED_BYTES)
+                with tarfile.open(fileobj=cast(IO[bytes], bounded), mode="r:") as bundle:
+                    _safe_extract(bundle, unpacked)
+        except (OSError, EOFError, zlib.error, tarfile.TarError, UpdateError) as exc:
             return {
                 "ok": False,
                 "updated": False,
