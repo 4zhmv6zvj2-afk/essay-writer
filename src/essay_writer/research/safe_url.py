@@ -544,10 +544,11 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         ):
             raise BlockedURL("a cross-scheme redirect is not allowed")
         clock = getattr(req, "_safe_url_clock", None)
+        dns_clock = getattr(req, "_safe_url_dns_clock", None)
         allowed_hosts = getattr(req, "_safe_url_allowed_hosts", None)
         target_url = urllib.parse.urlunsplit(target)
         _check_allowed_host(target_url, allowed_hosts)
-        clean, addresses = _checked_url(target_url, clock)
+        clean, addresses = _checked_url(target_url, dns_clock or clock)
         new = super().redirect_request(req, fp, code, msg, headers, clean)
         if new is not None:
             new._safe_url_addresses = addresses  # type: ignore[attr-defined]
@@ -560,6 +561,8 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
                 new._read_timeout = req._read_timeout  # type: ignore[attr-defined]
             if clock is not None:
                 new._safe_url_clock = clock  # type: ignore[attr-defined]
+            if dns_clock is not None:
+                new._safe_url_dns_clock = dns_clock  # type: ignore[attr-defined]
             if (target.hostname or "").casefold() != (base.hostname or "").casefold():
                 for key in list(new.headers):
                     if key.casefold() in _SENSITIVE_HEADERS:
@@ -1159,7 +1162,11 @@ def open_url(
         read_budget = min(read_budget, deadline_cap)
         error_budget = min(error_budget, deadline_cap)
     _check_allowed_host(url, normalized_hosts)
-    dns_clock = _BoundedClock(timer, max_attempts=attempts, deadline_at=deadline_at)
+    dns_clock: Clock = (
+        timer
+        if attempts == READ_ATTEMPTS and deadline_at is None
+        else _BoundedClock(timer, max_attempts=attempts, deadline_at=deadline_at)
+    )
     clean, addresses = _checked_url(url, dns_clock)
     safe_headers = _validate_headers(headers)
     last_status = 0
@@ -1193,7 +1200,8 @@ def open_url(
             request._safe_url_allow_redirects = bool(allow_redirects)  # type: ignore[attr-defined]
             request._connect_timeout = attempt_connect  # type: ignore[attr-defined]
             request._read_timeout = attempt_read  # type: ignore[attr-defined]
-            request._safe_url_clock = dns_clock  # type: ignore[attr-defined]
+            request._safe_url_clock = timer  # type: ignore[attr-defined]
+            request._safe_url_dns_clock = dns_clock  # type: ignore[attr-defined]
             try:
                 raw = opener(request, attempt_connect)
             except urllib.error.HTTPError as exc:

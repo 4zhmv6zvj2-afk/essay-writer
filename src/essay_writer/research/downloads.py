@@ -194,11 +194,7 @@ def classify_download(status: int, content_type: str | None, body: bytes) -> str
         and pdf_type
         and not _looks_like_html(raw)
     ):
-        if _has_valid_pdf_structure(raw):
-            return "paper"
-        if _paywall_text(raw):
-            return "paywall"
-        return "read-gap"
+        return "paper" if b"%%EOF" in raw else "read-gap"
     if _paywall_text(raw):
         return "paywall"
     if kind in _HTML_TYPES or _looks_like_html(raw):
@@ -628,12 +624,12 @@ def _commit_candidate(
 ) -> tuple[int, datetime | None, bool]:
     """Apply one fetched candidate to state in deterministic input order."""
     url = candidate["url"]
-    if run_bytes + len(body) > MAX_RUN_BYTES:
+    fetched.append(url)
+    run_bytes += len(body)
+    if run_bytes > MAX_RUN_BYTES:
         state["stopped"] = True
         state["stop_reason"] = "budget"
         return run_bytes, live_mark, True
-    fetched.append(url)
-    run_bytes += len(body)
     if bucket == "paper":
         saved = _save_pdf(essay_id, candidate, body, state["papers"])
         if saved is None:
