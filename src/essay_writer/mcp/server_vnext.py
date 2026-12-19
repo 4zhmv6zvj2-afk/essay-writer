@@ -101,6 +101,7 @@ def dispatch_writer_tool(
     arguments: Mapping[str, Any] | None = None,
     *,
     client_capabilities: Mapping[str, Any] | None = None,
+    protocol_version: str | None = None,
 ) -> types.CallToolResult:
     """Stateless dispatcher for the 7 writer tools (never exposes ``essay_review``)."""
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
@@ -165,6 +166,7 @@ def dispatch_writer_tool(
             return handle_system(
                 args,
                 client_capabilities=client_capabilities,
+                protocol_version=protocol_version,
                 essay_setup_fn=essay_setup,
                 check_update_fn=check_update,
                 apply_update_fn=apply_update,
@@ -297,6 +299,7 @@ async def dispatch_writer_tool_async(
     arguments: Mapping[str, Any] | None = None,
     *,
     client_capabilities: Mapping[str, Any] | None = None,
+    protocol_version: str | None = None,
     session: Any | None = None,
     related_request_id: Any | None = None,
 ) -> types.CallToolResult:
@@ -305,6 +308,7 @@ async def dispatch_writer_tool_async(
         name,
         arguments,
         client_capabilities=client_capabilities,
+        protocol_version=protocol_version,
     )
     return await _maybe_resolve_with_elicitation(
         result,
@@ -371,27 +375,50 @@ def _reject_wire_db_path(
     )
 
 
+def _caps_to_dict(raw: Any) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if hasattr(raw, "model_dump"):
+        dumped = raw.model_dump(by_alias=True, exclude_none=True)
+        return dict(dumped) if isinstance(dumped, Mapping) else {}
+    if isinstance(raw, Mapping):
+        return dict(raw)
+    return {}
+
+
+def _extract_protocol_version(ctx: Any) -> str | None:
+    raw = getattr(ctx, "protocol_version", None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    session = getattr(ctx, "session", None)
+    session_raw = getattr(session, "protocol_version", None)
+    if isinstance(session_raw, str) and session_raw.strip():
+        return session_raw.strip()
+    return None
+
+
 def _extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
     session = getattr(ctx, "session", None)
-    client_params = getattr(session, "client_params", None)
-    caps = getattr(client_params, "capabilities", None)
-    session_caps: dict[str, Any] = {}
-    if caps is not None:
-        if hasattr(caps, "model_dump"):
-            dumped = caps.model_dump(by_alias=True, exclude_none=True)
-            if isinstance(dumped, Mapping):
-                session_caps = dict(dumped)
-        elif isinstance(caps, Mapping):
-            session_caps = dict(caps)
+    # Prefer ServerSession.client_capabilities (2026-07-28+) over legacy client_params.capabilities.
+    caps = getattr(session, "client_capabilities", None)
+    if caps is None:
+        client_params = getattr(session, "client_params", None)
+        caps = getattr(client_params, "capabilities", None)
+    merged_caps: dict[str, Any] = {}
+    has_caps = False
+    if caps is not None and (isinstance(caps, Mapping) or hasattr(caps, "model_dump")):
+        merged_caps.update(_caps_to_dict(caps))
+        has_caps = True
 
     meta = getattr(ctx, "meta", None)
-    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
-        merged_meta_caps = dict(session_caps)
-        merged_meta_caps.update(meta["capabilities"])
-        merged_meta = dict(meta)
-        merged_meta["capabilities"] = merged_meta_caps
-        return {"_meta": merged_meta}
-    return session_caps or None
+    if isinstance(meta, Mapping):
+        meta_caps = meta.get(types.CLIENT_CAPABILITIES_META_KEY)
+        if meta_caps is not None and (
+            isinstance(meta_caps, Mapping) or hasattr(meta_caps, "model_dump")
+        ):
+            merged_caps.update(_caps_to_dict(meta_caps))
+            has_caps = True
+    return merged_caps if has_caps else None
 
 
 def build_vnext_writer_server() -> Server[Any]:
@@ -407,12 +434,14 @@ def build_vnext_writer_server() -> Server[Any]:
         if refused is not None:
             return refused
         caps = _extract_request_capabilities(ctx)
+        protocol_version = _extract_protocol_version(ctx)
         session = getattr(ctx, "session", None)
         request_id = getattr(ctx, "request_id", None)
         return await dispatch_writer_tool_async(
             params.name,
             params.arguments,
             client_capabilities=caps,
+            protocol_version=protocol_version,
             session=session,
             related_request_id=request_id,
         )

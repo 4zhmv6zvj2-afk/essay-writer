@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +39,11 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
-from essay_writer.mcp.confirm_mw import build_confirmation_prompt, stage_pending_action
+from essay_writer.mcp.confirm_mw import (
+    build_confirmation_prompt,
+    stage_pending_action,
+    supports_elicitation,
+)
 from essay_writer.mcp.schemas import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
@@ -77,6 +83,123 @@ _PRE_UPDATE_FORMAT_NOTICE: Final[str] = (
     "Word drafts) first, because new essays use the new single-database format and older essay "
     "folders remain safely untouched as read-only."
 )
+
+_MCP_PROTOCOL_VERSION_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9A-Za-z._-]{1,32}$")
+_STANDARD_CAPABILITY_KEYS: Final[tuple[str, ...]] = ("elicitation", "sampling", "roots", "tasks")
+_EXTENSION_CAPABILITY_KEYS: Final[tuple[str, ...]] = ("experimental", "extensions")
+_CAPABILITY_SUBKEY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_EXTENSION_KEY_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+_WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:(?:[/\\]|$)")
+_SECRET_LIKE_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:bearer|(?:sk|pk)[_-]|xai-|aiza|ya29\.|gocspx-|gh[pousr]_|github_pat_|(?:akia|asia)[0-9a-z]{12,}|xox[abposr]-)",
+    re.IGNORECASE,
+)
+_MAX_CAPABILITY_DEPTH: Final[int] = 4
+_MAX_CAPABILITY_NODES: Final[int] = 64
+_MAX_EXTENSION_KEYS: Final[int] = 64
+
+
+def _sanitize_mcp_protocol_version(value: str | None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not _MCP_PROTOCOL_VERSION_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def _is_safe_capability_subkey(key: Any) -> bool:
+    if not isinstance(key, str):
+        return False
+    if not _CAPABILITY_SUBKEY_RE.fullmatch(key) or ".." in key:
+        return False
+    if _SECRET_LIKE_KEY_RE.search(key):
+        return False
+    if any(tok in key.casefold() for tok in _SENSITIVE_KEY_TOKENS):
+        return False
+    return redaction.scrub(key) == key
+
+
+def _is_safe_extension_key(key: Any) -> bool:
+    if not isinstance(key, str):
+        return False
+    if not _EXTENSION_KEY_RE.fullmatch(key):
+        return False
+    if key.startswith("/") or ".." in key or "://" in key or _WINDOWS_DRIVE_RE.match(key):
+        return False
+    if _SECRET_LIKE_KEY_RE.search(key):
+        return False
+    if any(tok in key.casefold() for tok in _SENSITIVE_KEY_TOKENS):
+        return False
+    return redaction.scrub(key) == key
+
+
+def _scrub_capability_shape(
+    value: Mapping[str, Any],
+    *,
+    depth: int = 0,
+    budget: list[int] | None = None,
+) -> dict[str, Any]:
+    if depth >= _MAX_CAPABILITY_DEPTH:
+        return {}
+    remaining = budget if budget is not None else [_MAX_CAPABILITY_NODES]
+    cleaned: dict[str, Any] = {}
+    for k, v in value.items():
+        if remaining[0] <= 0:
+            break
+        remaining[0] -= 1
+        if not _is_safe_capability_subkey(k):
+            continue
+        if isinstance(v, Mapping):
+            cleaned[k] = _scrub_capability_shape(v, depth=depth + 1, budget=remaining)
+        elif isinstance(v, bool) or v is None:
+            cleaned[k] = v
+    return cleaned
+
+
+def _extract_capabilities_mapping(
+    client_capabilities: Mapping[str, Any] | None,
+) -> Mapping[str, Any] | None:
+    """Unwrap declared capabilities matching ``confirm_mw.supports_elicitation``."""
+    if not isinstance(client_capabilities, Mapping):
+        return None
+    meta = client_capabilities.get("_meta")
+    if isinstance(meta, Mapping) and isinstance(meta.get("capabilities"), Mapping):
+        return meta["capabilities"]
+    nested = client_capabilities.get("capabilities")
+    if isinstance(nested, Mapping):
+        return nested
+    return client_capabilities
+
+
+def _sanitize_mcp_client_capabilities(
+    client_capabilities: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Project declared MCP ClientCapabilities to a privacy-safe structural summary."""
+    caps = _extract_capabilities_mapping(client_capabilities)
+    if caps is None:
+        return None
+    sanitized: dict[str, Any] = {}
+    node_budget = [_MAX_CAPABILITY_NODES]
+    for key in _STANDARD_CAPABILITY_KEYS:
+        if key not in caps:
+            continue
+        val = caps[key]
+        if isinstance(val, Mapping):
+            sanitized[key] = _scrub_capability_shape(val, budget=node_budget)
+        elif isinstance(val, bool):
+            sanitized[key] = val
+    for key in _EXTENSION_CAPABILITY_KEYS:
+        val = caps.get(key)
+        if isinstance(val, Mapping):
+            names = sorted(
+                k
+                for k in itertools.islice(val.keys(), _MAX_EXTENSION_KEYS)
+                if _is_safe_extension_key(k)
+            )
+            if names:
+                sanitized[key] = names
+    return sanitized
 
 
 def _scrub_json_value(value: Any) -> Any:
@@ -168,13 +291,19 @@ class _SystemContext:
     args: Mapping[str, Any]
     essay_id: str | None
     client_capabilities: Mapping[str, Any] | None
+    protocol_version: str | None
     essay_setup_fn: Callable[..., Mapping[str, Any]]
     check_update_fn: Callable[[], Mapping[str, Any]]
     apply_update_fn: Callable[..., Mapping[str, Any]]
 
 
 def _action_health(ctx: _SystemContext) -> types.CallToolResult:
-    health_res = essay_health()
+    health_res = dict(essay_health())
+    health_res["mcp_protocol_version"] = _sanitize_mcp_protocol_version(ctx.protocol_version)
+    health_res["mcp_client_capabilities"] = _sanitize_mcp_client_capabilities(
+        ctx.client_capabilities
+    )
+    health_res["mcp_form_elicitation"] = supports_elicitation(ctx.client_capabilities)
     alive = health_res.get("alive") is True
     summary = (
         "Essay Writer is healthy and ready to use."
@@ -574,6 +703,7 @@ def handle_system(
     args: Mapping[str, Any],
     *,
     client_capabilities: Mapping[str, Any] | None = None,
+    protocol_version: str | None = None,
     essay_setup_fn: Callable[..., Mapping[str, Any]] = essay_setup,
     check_update_fn: Callable[[], Mapping[str, Any]] = check_update,
     apply_update_fn: Callable[..., Mapping[str, Any]] = apply_update,
@@ -599,6 +729,7 @@ def handle_system(
         args=args,
         essay_id=essay_id,
         client_capabilities=client_capabilities,
+        protocol_version=protocol_version,
         essay_setup_fn=essay_setup_fn,
         check_update_fn=check_update_fn,
         apply_update_fn=apply_update_fn,
