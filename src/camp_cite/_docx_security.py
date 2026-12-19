@@ -28,7 +28,7 @@ _WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
 
 def is_xml_part_name(name: str) -> bool:
     """True when a zip member path carries an XML, relationship, or VML suffix."""
-    return name.casefold().endswith(XML_PART_SUFFIXES)
+    return name.rstrip(" \t\r\n/.").casefold().endswith(XML_PART_SUFFIXES)
 
 
 def _walk_and_reject_symlinks(start: Path, refusal_cls: type[Exception]) -> None:
@@ -70,6 +70,7 @@ def validate_and_normalize_zip_member_name(
     """Validate zip member path safety and uniqueness; return the normalized path."""
     if (
         not raw_name
+        or raw_name != raw_name.rstrip()
         or "\x00" in raw_name
         or "\\" in raw_name
         or raw_name.startswith("/")
@@ -97,7 +98,7 @@ def validate_and_normalize_zip_member_name(
         )
 
     segments = stripped.split("/")
-    if any(seg in ("", ".", "..") for seg in segments):
+    if any(seg in ("", ".", "..") or seg != seg.strip() or seg.endswith(".") for seg in segments):
         raise refusal_cls(
             "corrupt-docx",
             "This Word archive contains an unsafe internal file path.",

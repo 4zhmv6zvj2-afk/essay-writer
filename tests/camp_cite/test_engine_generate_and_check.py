@@ -1127,6 +1127,10 @@ def test_docx_security_relative_tmp_symlink_duplicates_and_xml_parts(
         "./word/document.xml",
         "word//document.xml",
         "word/document.xml/",
+        "word/document.xml ",
+        "word/extra.xml/ ",
+        "word/extra.xml ",
+        "word/extra.xml.",
         "word\\document.xml",
         "/word/document.xml",
         "C:evil.xml",
@@ -1134,6 +1138,11 @@ def test_docx_security_relative_tmp_symlink_duplicates_and_xml_parts(
         bad_zip = _rewrite_zip(outside / f"bad_{abs(hash(bad_name))}.docx", (bad_name, b"<x/>"))
         with pytest.raises(DocxRefusalError):
             read_docx(bad_zip)
+
+    from camp_cite._docx_security import is_xml_part_name
+
+    assert is_xml_part_name("word/extra.xml/ ") is True
+    assert is_xml_part_name("word/extra.xml.") is True
 
     # Genuine directory entry like word/ stays allowed
     dir_zip = _rewrite_zip(outside / "with_dir.docx", ("word/", b""))
@@ -1243,6 +1252,8 @@ def test_strict_lint_precision_and_recall_paired_cases(tmp_path: Path) -> None:
     for city_ref in (
         "Rowan, T. (2023) Coastal design. London: Routledge.",
         "Rowan, T. (2023) Coastal design. Oxford: OUP.",
+        "Rowan, T. (2023) Coastal design. London: Thames & Hudson.",
+        "Rowan, T. (2023) Coastal design. New York: John Wiley & Sons.",
     ):
         bad_ctr_city = check(
             TextDraftInput(body="Theory holds (Rowan, 2023).", references=city_ref),
@@ -1268,6 +1279,19 @@ def test_strict_lint_precision_and_recall_paired_cases(tmp_path: Path) -> None:
     )
     assert "intext-et-al-cutoff-harvard-au" in {i.code for i in bad_au_3.issues}
 
+    # Collision regression: 4-author and 2-author refs sharing (lead_key, year) must NOT falsely flag et al.
+    colliding_ctr = check(
+        TextDraftInput(
+            body="Claims hold (Alden et al., 2021).",
+            references=(
+                "Alden, P., Brooks, R., Clark, S. and Drew, T. (2021) First study. Harbour Press.\n"
+                "Alden, P. and Brooks, R. (2021) Second study. Harbour Press."
+            ),
+        ),
+        style_id="harvard_ctr",
+    )
+    assert "intext-et-al-cutoff-harvard" not in {i.code for i in colliding_ctr.issues}
+
     # APA7 missing terminal period on book without DOI/URL; exempt when ending in URL or original-work note
     bad_period = check(
         TextDraftInput(
@@ -1285,6 +1309,14 @@ def test_strict_lint_precision_and_recall_paired_cases(tmp_path: Path) -> None:
         style_id="apa7",
     )
     assert "ref-missing-terminal-period-apa" not in {i.code for i in ok_url.issues}
+    ok_orig_work = check(
+        TextDraftInput(
+            body="Classic work holds (Freud, 1908/2010).",
+            references="Freud, S. (2010). Collected essays. Basic Books. (Original work published 1908)",
+        ),
+        style_id="apa7",
+    )
+    assert "ref-missing-terminal-period-apa" not in {i.code for i in ok_orig_work.issues}
 
     # Harvard AU flags CTR-style 8(3) volume/issue format; allows vol. 8, no. 3
     bad_au_vol = check(

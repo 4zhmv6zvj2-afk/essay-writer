@@ -26,14 +26,7 @@ def _is_stacked_initials_token(token: str) -> bool:
         return False
     if len(token) == 2:
         return True
-    if not any(ch in _ASCII_VOWELS or ch == "Y" for ch in token):
-        return True
-    return (
-        len(token) == 3
-        and token[1] not in (_ASCII_VOWELS | {"Y"})
-        and token[2] not in (_ASCII_VOWELS | {"Y"})
-        and token[1] != token[2]
-    )
+    return not any(ch in _ASCII_VOWELS or ch == "Y" for ch in token)
 
 
 def clean_str(value: object) -> str:

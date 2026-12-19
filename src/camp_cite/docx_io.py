@@ -544,10 +544,9 @@ def _parse_xml_safe(xml_bytes: bytes) -> Any:
     return root
 
 
-def _style_name_map(styles_xml: bytes | None) -> dict[str, str]:
-    if not styles_xml:
+def _style_name_map_from_root(root: Any) -> dict[str, str]:
+    if root is None:
         return {}
-    root = _parse_xml_safe(styles_xml)
     mapping: dict[str, str] = {}
     for child in root:
         if child.tag != _W_STYLE:
@@ -559,6 +558,12 @@ def _style_name_map(styles_xml: bytes | None) -> dict[str, str]:
         val = name_el.get(_W_VAL) if name_el is not None else None
         mapping[sid] = str(val or sid)
     return mapping
+
+
+def _style_name_map(styles_xml: bytes | None) -> dict[str, str]:
+    if not styles_xml:
+        return {}
+    return _style_name_map_from_root(_parse_xml_safe(styles_xml))
 
 
 def _bool_prop(rpr: Any, tag: str) -> bool:
@@ -956,11 +961,10 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     raw = _read_file_bytes_bounded(source)
     members = _validate_and_read_zip_members(raw)
 
-    for member_bytes in members.values():
-        _parse_xml_safe(member_bytes)
+    parsed_roots = {name: _parse_xml_safe(data) for name, data in members.items()}
 
-    style_names = _style_name_map(members.get("word/styles.xml"))
-    doc_root = _parse_xml_safe(members["word/document.xml"])
+    style_names = _style_name_map_from_root(parsed_roots.get("word/styles.xml"))
+    doc_root = parsed_roots["word/document.xml"]
     body_el = doc_root.find(_W_BODY)
     if body_el is None:
         raise DocxRefusalError(
@@ -983,11 +987,9 @@ def read_docx(path: Path | str) -> DocxDocumentSnapshot:
     mismatches: list[DocxFieldMismatch] = []
 
     # Also scan word/header*.xml and word/footer*.xml for Track Changes
-    for member_name, member_bytes in members.items():
-        if _is_header_or_footer_member(member_name):
-            hf_root = _parse_xml_safe(member_bytes)
-            if _has_tracked_changes_in_xml(hf_root):
-                has_tracked_changes = True
+    for member_name, hf_root in parsed_roots.items():
+        if _is_header_or_footer_member(member_name) and _has_tracked_changes_in_xml(hf_root):
+            has_tracked_changes = True
 
     p_idx = 0
     body_table_para_idx = 0

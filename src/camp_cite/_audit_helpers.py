@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
-from typing import Final
+from collections.abc import Callable, Sequence
+from typing import Any, Final
 
 from camp_cite.model import TextRun
 
@@ -40,31 +40,21 @@ _DOTTED_ABBREV_END_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:^|[\s(\[\"'“‘])(?:(?:[A-Za-z]\.){2,}|et\s++al\.)$",
     re.IGNORECASE,
 )
-_PUBLISHER_BRAND_HEADS: Final[frozenset[str]] = frozenset(
-    {
-        "bantam",
-        "bloomsbury",
-        "cengage",
-        "cup",
-        "elsevier",
-        "hachette",
-        "harpercollins",
-        "knopf",
-        "macmillan",
-        "mcgraw-hill",
-        "mit press",
-        "oup",
-        "palgrave",
-        "pearson",
-        "penguin",
-        "random house",
-        "routledge",
-        "sage",
-        "simon & schuster",
-        "springer",
-        "taylor & francis",
-        "wiley",
-    }
+BOOK_PUBLISHER_CUES: Final[tuple[str, ...]] = (
+    "university press",
+    "publishers",
+    "publishing",
+    "routledge",
+    "penguin",
+    "springer",
+    "wiley",
+    "elsevier",
+    "pearson",
+    "macmillan",
+    "bloomsbury",
+    "palgrave",
+    "mcgraw-hill",
+    "sage",
 )
 _PUBLISHER_HEAD_CUE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:&|\b(?:academic|books|group|imprint|media|press|publishers?|publishing|university)\b)",
@@ -72,6 +62,7 @@ _PUBLISHER_HEAD_CUE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _ET_AL_SPAN_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
 _AL_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\b", re.IGNORECASE)
+_LOCAL_ABBREV_WINDOW: Final[int] = 24
 
 
 def split_after_title_sentence(after_date: str) -> str:
@@ -86,8 +77,8 @@ def split_after_title_sentence(after_date: str) -> str:
         if nxt and not nxt.isspace():
             idx = pos + 1
             continue
-        prefix = after_date[: pos + 1]
-        if _DOTTED_ABBREV_END_RE.search(prefix) is not None:
+        win_start = max(0, pos + 1 - _LOCAL_ABBREV_WINDOW)
+        if _DOTTED_ABBREV_END_RE.search(after_date[win_start : pos + 1]) is not None:
             idx = pos + 1
             continue
         word_start = pos - 1
@@ -105,13 +96,58 @@ def split_after_title_sentence(after_date: str) -> str:
 
 def is_colon_branded_publisher_imprint(prefix: str, suffix: str) -> bool:
     """True when ``prefix: suffix`` names a publisher imprint/parent rather than ``City: Publisher``."""
+    del suffix
     head = prefix.strip()
-    tail = suffix.strip()
-    if head.casefold() in _PUBLISHER_BRAND_HEADS:
-        return True
     if _PUBLISHER_HEAD_CUE_RE.search(head) is not None:
         return True
-    return "&" in tail
+    head_cf = head.casefold()
+    return head_cf in BOOK_PUBLISHER_CUES
+
+
+def build_in_text_check_context(
+    parsed_refs: Sequence[Any],
+    parse_author_slot: Callable[[str], tuple[tuple[Any, ...], bool, bool, tuple[str, ...]]],
+    base_year_fn: Callable[[str], str],
+    is_legal_ref_fn: Callable[[str], bool],
+) -> tuple[
+    frozenset[tuple[str, str]],
+    frozenset[str],
+    frozenset[str],
+    dict[tuple[str, str], int],
+    frozenset[str],
+]:
+    """Aggregate collision keys, org keys, film keys, max author counts, and yearless legal keys."""
+    lead_year_counts: dict[tuple[str, str], int] = {}
+    ref_author_counts: dict[tuple[str, str], int] = {}
+    org_ref_keys: set[str] = set()
+    film_keys: set[str] = set()
+    yearless_legal_keys: set[str] = set()
+    for ref in parsed_refs:
+        if ref.lead_key and ref.year_norm:
+            ly_key = (ref.lead_key, base_year_fn(ref.year_norm))
+            lead_year_counts[ly_key] = lead_year_counts.get(ly_key, 0) + 1
+            if not ref.is_corporate_author and ref.author_slot:
+                contribs, _is_ed, has_et_al, _w = parse_author_slot(ref.author_slot)
+                if contribs and not has_et_al:
+                    key = (ref.lead_key, ref.year_norm)
+                    if len(contribs) > ref_author_counts.get(key, 0):
+                        ref_author_counts[key] = len(contribs)
+        if ref.is_corporate_author:
+            if ref.lead_key:
+                org_ref_keys.add(ref.lead_key)
+            if ref.org_acronym:
+                org_ref_keys.add(ref.org_acronym)
+        if ref.lead_key and ref.is_title_led_film:
+            film_keys.add(ref.lead_key)
+        if ref.lead_key and not ref.year_norm and is_legal_ref_fn(ref.raw):
+            yearless_legal_keys.add(ref.lead_key)
+    return (
+        frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2),
+        frozenset(org_ref_keys),
+        frozenset(film_keys),
+        ref_author_counts,
+        frozenset(yearless_legal_keys),
+    )
 
 
 def runs_have_title_italics(runs: Sequence[TextRun]) -> bool:

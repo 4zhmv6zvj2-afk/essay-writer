@@ -11,6 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final, Literal
 
+from camp_cite._audit_helpers import BOOK_PUBLISHER_CUES as _BOOK_PUBLISHER_CUES
 from camp_cite._legal_detect import parse_neutral_case_ref, parse_statute_chapter_ref
 from camp_cite.model import (
     Contributor,
@@ -90,22 +91,6 @@ _ARTICLE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
 )
 _CHAPTER_IN_APA_RE: Final[re.Pattern[str]] = re.compile(
     r"^In\s++(?:([^()]{2,140})\(\s*+Eds?\.?\s*+\),\s*+)?(.+)$",
-)
-_BOOK_PUBLISHER_CUES: Final[tuple[str, ...]] = (
-    "university press",
-    "publishers",
-    "publishing",
-    "routledge",
-    "penguin",
-    "springer",
-    "wiley",
-    "elsevier",
-    "pearson",
-    "macmillan",
-    "bloomsbury",
-    "palgrave",
-    "mcgraw-hill",
-    "sage",
 )
 _NEWS_CUES: Final[tuple[str, ...]] = (
     "guardian",

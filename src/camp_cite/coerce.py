@@ -298,9 +298,55 @@ def strip_control_and_bidi(value: str) -> str:
 
 
 _HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
-    r"</?(?:a|abbr|b|big|br|cite|code|del|div|em|font|i|ins|kbd|mark|p|q|s|samp|small|span|strong|sub|sup|u|var)(?:\s++[^<>]{0,200})?/?>",
+    r"<(/?)(a|abbr|b|big|br|cite|code|del|div|em|font|i|ins|kbd|mark|p|q|s|samp|small|span|strong|sub|sup|u|var)"
+    r"(?:\s++[A-Za-z_:][\w:.-]*+\s*+=\s*+[^<>]{0,200})?\s*+/?>",
     re.IGNORECASE,
 )
+_CLOSING_HTML_TAG_RE: Final[re.Pattern[str]] = re.compile(
+    r"</(a|b|i|p|q|s|u)\s*+>",
+    re.IGNORECASE,
+)
+_HTML_ENTITY_RE: Final[re.Pattern[str]] = re.compile(
+    r"&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});"
+)
+
+
+def _strip_html_tags(value: str) -> str:
+    closed_single = {m.group(1).casefold() for m in _CLOSING_HTML_TAG_RE.finditer(value)}
+    cleaned = value
+    for _ in range(3):
+
+        def _repl(match: re.Match[str], *, cur: str = cleaned) -> str:
+            is_close = bool(match.group(1))
+            tag = match.group(2).casefold()
+            raw_tok = match.group(0)
+            if not is_close and len(tag) == 1 and "=" not in raw_tok and tag not in closed_single:
+                pos = match.start()
+                if pos > 0 and cur[pos - 1].isalnum() and not (pos >= 2 and cur[pos - 2] == "<"):
+                    return raw_tok
+            return ""
+
+        updated = _HTML_TAG_RE.sub(_repl, cleaned)
+        if updated == cleaned:
+            break
+        cleaned = updated
+    return cleaned
+
+
+def _decode_safe_html_entities(value: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        ent = match.group(0)
+        if ent.startswith("&#"):
+            body = ent[3:-1] if ent[2] in "xX" else ent[2:-1]
+            base = 16 if ent[2] in "xX" else 10
+            if int(body, base) == 0:
+                return ""
+        decoded = html.unescape(ent)
+        if decoded in {"<", ">"}:
+            return ent
+        return decoded
+
+    return _HTML_ENTITY_RE.sub(_repl, value)
 
 
 def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
@@ -309,9 +355,10 @@ def sanitize_text_field(value: str, *, max_len: int = MAX_FREE_TEXT_LEN) -> str:
         return ""
     cleaned = _CONTROL_AND_BIDI_RE.sub("", value)
     if "<" in cleaned:
-        cleaned = _HTML_TAG_RE.sub("", cleaned)
+        cleaned = _strip_html_tags(cleaned)
     if "&" in cleaned:
-        cleaned = html.unescape(cleaned)
+        cleaned = _decode_safe_html_entities(cleaned)
+        cleaned = _CONTROL_AND_BIDI_RE.sub("", cleaned)
     cleaned = _WHITESPACE_RUN_RE.sub(" ", cleaned).strip()
     if max_len > 0 and len(cleaned) > max_len:
         cleaned = cleaned[:max_len].rstrip()

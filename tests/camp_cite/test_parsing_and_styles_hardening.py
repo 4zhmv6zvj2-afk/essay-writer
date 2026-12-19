@@ -1201,21 +1201,36 @@ def test_blank_spacer_rejects_tracked_paragraph_mark_revisions_in_ppr_and_rpr(
 
 def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pages() -> None:
     from camp_cite.coerce import mapping_to_source_card, sanitize_text_field
-    from camp_cite.names import split_natural_person
+    from camp_cite.names import is_organisation_name, split_natural_person
 
-    # 1. Compound surname prefix St. (positive + negative)
+    # 1. Compound surname prefix St. and Spanish particles los/las (positive + negative)
     assert split_natural_person("Clare St. John") == ("St. John", "Clare")
     assert split_natural_person("John St.") is None
     assert split_natural_person("First St.") is None
+    assert split_natural_person("Ana de los Reyes") == ("de los Reyes", "Ana")
+    assert split_natural_person("Elena de las Heras") == ("de las Heras", "Elena")
+    assert split_natural_person("Carlos Reyes") == ("Reyes", "Carlos")
+    assert is_organisation_name("Academies, John") is False
+    assert is_organisation_name("Blake, Ada and Colette") is False
+    assert is_organisation_name("Blake, Ada & Turner") is False
+    assert is_organisation_name("Blake, Turner & Co.") is True
+    assert is_organisation_name("Blake, Turner and Partners") is True
 
-    # 2. HTML tags & entities stripped; math, placeholders, and angle URLs preserved
+    # 2. HTML tags & entities stripped; math, placeholders, nested tags, and angle URLs handled safely
     assert (
         sanitize_text_field("Dynamics of <i>Escherichia coli</i> &amp; CO<sub>2</sub>")
         == "Dynamics of Escherichia coli & CO2"
     )
     assert sanitize_text_field("Significant at p < 0.05") == "Significant at p < 0.05"
+    assert sanitize_text_field("For any n <s and m> 0") == "For any n <s and m> 0"
+    assert sanitize_text_field("P(a<b>)") == "P(a<b>)"
+    assert sanitize_text_field("<b<b>>text") == "text"
     assert sanitize_text_field("R&D <cost> & metrics") == "R&D <cost> & metrics"
     assert sanitize_text_field("See <https://example.org>") == "See <https://example.org>"
+    assert sanitize_text_field("q?a=1&copy=2&not=0") == "q?a=1&copy=2&not=0"
+    assert sanitize_text_field("&lt;script&gt;") == "&lt;script&gt;"
+    assert sanitize_text_field("&#x202e;safe&#x00;") == "safe"
+    assert sanitize_text_field("A &amp; B &#38; C &#x26; D") == "A & B & C & D"
 
     # 3. Exact duplicate contributors removed preserving first-seen order
     card = mapping_to_source_card(
@@ -1263,3 +1278,9 @@ def test_st_prefix_html_sanitization_dedupe_allcaps_issues_and_double_hyphen_pag
     )
     assert "p. 42" in generate([single], style_id="harvard_ctr").entries[0].text
     assert "p. 42" in generate([single], style_id="harvard_au").entries[0].text
+
+    # 3-letter VCC ALL-CAPS given names (ASH, ART) reduce to single initial in harvard_au
+    from camp_cite.styles.harvard_au._authors import format_initials_stacked
+
+    for given_caps, expected in (("ASH", "A"), ("ART", "A"), ("JA", "JA"), ("SRK", "SRK")):
+        assert format_initials_stacked(given_caps) == expected

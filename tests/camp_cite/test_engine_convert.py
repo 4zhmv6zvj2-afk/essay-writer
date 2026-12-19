@@ -1141,13 +1141,35 @@ def test_convert_apa7_to_harvard_normalizes_locators_and_warns_on_original_date(
 
 
 def test_convert_legal_cases_and_statutes_all_six_directed_pairs() -> None:
-    from camp_cite._legal_detect import is_statute_chapter_ref
+    # Negative guard: ordinary book with "Act" and year before publisher is NOT a statute chapter ref
+    from camp_cite._legal_detect import is_statute_chapter_ref, parse_neutral_case_ref
     from camp_cite.model import CitationCluster, CitationItem, PartialDate, SourceCard, SourceType
     from camp_cite.pages import parse_locator
 
-    # Negative guard: ordinary book with "Act" and year before publisher is NOT a statute chapter ref
     assert is_statute_chapter_ref("Equality Act 2010, c. 15.") is True
     assert is_statute_chapter_ref("The Climate Act 2020, Routledge.") is False
+    assert (
+        parse_neutral_case_ref(
+            "R (Miller) v Prime Minister, [2020] UKSC 12.", 0, require_quoted=True
+        )
+        is None
+    )
+    assert (
+        parse_neutral_case_ref(
+            "'R (Miller) v Prime Minister' Supreme Court, [2020] UKSC 12.",
+            0,
+            require_quoted=False,
+        )
+        is None
+    )
+    assert (
+        parse_neutral_case_ref(
+            "R (Miller) v Prime Minister, [2020] UKSC 12, vol. 1.",
+            0,
+            require_quoted=False,
+        )
+        is None
+    )
 
     uk_case = SourceCard(
         source_id="leg_case",

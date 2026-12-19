@@ -9,7 +9,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
-from camp_cite._audit_helpers import etal_italic_state_in_runs, runs_have_title_italics
+from camp_cite._audit_helpers import (
+    build_in_text_check_context,
+    etal_italic_state_in_runs,
+    runs_have_title_italics,
+)
 from camp_cite._legal_detect import is_statute_chapter_ref
 from camp_cite.coerce import (
     mapping_to_source_card,
@@ -1455,42 +1459,6 @@ def _collect_docx_container_issues(
     return issues, has_unread_containers
 
 
-def _build_in_text_check_context(
-    parsed_refs: Sequence[ParsedReferenceInfo],
-) -> tuple[InTextCheckContext, frozenset[str]]:
-    lead_year_counts: dict[tuple[str, str], int] = {}
-    ref_author_counts: dict[tuple[str, str], int] = {}
-    org_ref_keys_set: set[str] = set()
-    for ref in parsed_refs:
-        if ref.lead_key and ref.year_norm:
-            ly_key = (ref.lead_key, _base_year_key(ref.year_norm))
-            lead_year_counts[ly_key] = lead_year_counts.get(ly_key, 0) + 1
-            if not ref.is_corporate_author and ref.author_slot:
-                contribs, _is_ed, has_et_al, _w = parse_reference_author_slot(ref.author_slot)
-                if contribs and not has_et_al:
-                    ref_author_counts[(ref.lead_key, ref.year_norm)] = len(contribs)
-        if ref.is_corporate_author:
-            if ref.lead_key:
-                org_ref_keys_set.add(ref.lead_key)
-            if ref.org_acronym:
-                org_ref_keys_set.add(ref.org_acronym)
-
-    in_text_ctx = InTextCheckContext(
-        colliding_lead_years=frozenset(k for k, cnt in lead_year_counts.items() if cnt >= 2),
-        org_ref_keys=frozenset(org_ref_keys_set),
-        title_led_film_keys=frozenset(
-            ref.lead_key for ref in parsed_refs if ref.lead_key and ref.is_title_led_film
-        ),
-        ref_author_counts=ref_author_counts,
-    )
-    known_yearless_keys = frozenset(
-        ref.lead_key
-        for ref in parsed_refs
-        if ref.lead_key and not ref.year_norm and _is_legal_reference(ref.raw)
-    )
-    return in_text_ctx, known_yearless_keys
-
-
 def _extract_document_citations(
     body_paras: Sequence[DocxParagraph],
     table_paras: Sequence[DocxParagraph],
@@ -1778,7 +1746,12 @@ def check(
     parsed_refs = [
         _parse_reference_line(p, index=idx, plugin=plugin) for idx, p in enumerate(loaded.ref_paras)
     ]
-    in_text_ctx, known_yearless_keys = _build_in_text_check_context(parsed_refs)
+    colliding, org_keys, film_keys, author_counts, known_yearless_keys = (
+        build_in_text_check_context(
+            parsed_refs, parse_reference_author_slot, _base_year_key, _is_legal_reference
+        )
+    )
+    in_text_ctx = InTextCheckContext(colliding, org_keys, film_keys, author_counts)
     citations = _extract_document_citations(
         loaded.body_paras,
         loaded.table_paras,

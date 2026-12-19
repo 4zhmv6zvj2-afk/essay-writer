@@ -58,7 +58,7 @@ _APA_REF_DATE_DOT_RE: Final[re.Pattern[str]] = re.compile(
 )
 _URL_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"https?://[^\s<>()\"']{4,260}")
 _ENDS_WITH_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"https?://[^\s<>()\"']+$",
+    r"(?<![^\s<>()\"'])https?://[^\s<>()\"']++$",
     re.IGNORECASE,
 )
 _ENDS_WITH_ORIG_WORK_RE: Final[re.Pattern[str]] = re.compile(
