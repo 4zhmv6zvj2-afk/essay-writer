@@ -11,9 +11,14 @@ reviewed and re-pinned here.
 
 from __future__ import annotations
 
+import importlib.util
 import re
+import sys
 import tomllib
+import types
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -196,7 +201,45 @@ def test_pyproject_pins_exact_setuptools_and_docs_use_no_project() -> None:
     )
 
 
-def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -> None:
+def _capture_coverage_gate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[int, list[str | None], list[list[str]]]:
+    spec = importlib.util.spec_from_file_location(
+        "_release_proof_run_gates", ROOT / "tools" / "run_gates.py"
+    )
+    assert spec is not None and spec.loader is not None
+    run_gates = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = run_gates
+    spec.loader.exec_module(run_gates)
+
+    prefixes: list[str | None] = []
+    commands: list[list[str]] = []
+
+    class _FakeTempDir:
+        def __init__(self, prefix: str | None = None, **_kwargs: object) -> None:
+            prefixes.append(prefix)
+            self._path = tmp_path / "gate-venv"
+            self._path.mkdir(parents=True, exist_ok=True)
+
+        def __enter__(self) -> str:
+            return str(self._path)
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+    def _fake_run(args: list[str], **_kwargs: object) -> types.SimpleNamespace:
+        commands.append(list(args))
+        return types.SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(run_gates.tempfile, "TemporaryDirectory", _FakeTempDir)
+    monkeypatch.setattr(run_gates.subprocess, "run", _fake_run)
+    code, _output = run_gates._run_coverage(tmp_path)
+    return code, prefixes, commands
+
+
+def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     workflow = RELEASE.read_text(encoding="utf-8")
     assert "git merge-base --is-ancestor" in workflow
     assert workflow.index("Verify the tag exists and was checked out") < workflow.index(
@@ -209,11 +252,14 @@ def test_release_workflow_and_readme_enforce_ancestor_and_signer_constraints() -
     assert "--signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml" in readme
     assert "--source-ref refs/heads/main" in readme
 
-    gates_src = (ROOT / "tools" / "run_gates.py").read_text(encoding="utf-8")
-    assert 'tempfile.TemporaryDirectory(prefix="essay-writer-gate-py312-")' in gates_src
+    code, prefixes, _commands = _capture_coverage_gate(tmp_path, monkeypatch)
+    assert code == 0
+    assert prefixes == ["essay-writer-gate-py312-"]
 
 
-def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks() -> None:
+def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     ci = CI.read_text(encoding="utf-8")
     assert "git ls-files -z" in ci
     assert "xargs -0 -r grep -noE --" in ci
@@ -228,6 +274,8 @@ def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks() -> None:
     assert "'--jq' '.draft'" not in reproduce  # uses --jq '.draft'
     assert "--jq '.draft'" in reproduce
 
-    gates = (ROOT / "tools" / "run_gates.py").read_text(encoding="utf-8")
-    assert '"--no-build-isolation"' in gates
-    assert '"uv", "sync"' not in gates
+    code, _prefixes, commands = _capture_coverage_gate(tmp_path, monkeypatch)
+    assert code == 0
+    install_commands = [cmd for cmd in commands if cmd[:3] == ["uv", "pip", "install"]]
+    assert any("--no-build-isolation" in cmd for cmd in install_commands)
+    assert not any(cmd[:2] == ["uv", "sync"] for cmd in commands)
