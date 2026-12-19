@@ -18,12 +18,12 @@ from essay_writer.brief.programme import (
     STYLE_ID,
     referencing_record,
 )
-from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
-from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.research.decision_client import (
+from essay_writer.decisions.adapter import (
     decision_audit_health,
     decision_reranker_health,
 )
+from essay_writer.diagnostics.redaction import FERRY_ZIP_TIP, ferry_tip_sha, known_land
+from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.research.resolvers import unpaywall_email
 from essay_writer.research.search import openalex_status
 from essay_writer.store.sequence_db import SequenceStore

@@ -11,7 +11,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
-from essay_writer.research import decision_client, safe_url
+from essay_writer.decisions import adapter as decision_client
+from essay_writer.research import safe_url
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.durable import RepoSaveRefused
 

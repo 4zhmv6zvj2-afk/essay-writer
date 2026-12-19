@@ -1,0 +1,58 @@
+# `decision_model` — Portable Stdlib Decisions API Runtime
+
+`decision_model` is a self-contained, Python 3.12+ **standard-library-only** package for calling structured Decisions APIs (`noul`, `choice`, `score`) with strict security defaults and zero host-framework imports.
+
+Copy `src/decision_model/` directly into another Python project — it exposes zero MCP tools and never reads ambient `os.environ` or personal `~/.config/gcloud` credentials unless your host `CredentialBroker` explicitly supplies them.
+
+## Quickstart
+
+```python
+from pathlib import Path
+from decision_model import (
+    CheckSpec,
+    DecisionRuntime,
+    HardenedFileCacheStore,
+    StaticCredentialBroker,
+)
+
+broker = StaticCredentialBroker(
+    api_keys={"openrouter": "YOUR_KEY"},
+    provider_preference="openrouter",
+    tenant="acme-app",
+)
+cache = HardenedFileCacheStore(root_dir=Path("/var/lib/acme-app/decision-cache"))
+runtime = DecisionRuntime(credentials=broker, cache=cache)
+
+spec = CheckSpec(
+    spec_id="relevance_check",
+    mode="choice",
+    instructions="Classify whether the passage answers the question.",
+    criteria={
+        "supported": "Directly answers and supports the question.",
+        "not_addressed": "Does not address the question.",
+    },
+    prompt_version="v1",
+)
+result = runtime.evaluate_check(spec, "Passage text...", include_sentinel=True)
+if result is not None:
+    print(result.label, result.sentinel_flagged, result.from_cache)
+```
+
+## Five Host Seams
+
+| Port | Default Standalone Implementation | Security / Behaviour Responsibility |
+| --- | --- | --- |
+| `Transport` | `SafeStdlibTransport` | Handles **all** outbound HTTP including OAuth token refresh. Enforces HTTPS-only, allowlisted hosts, no userinfo, no redirects, private/link-local/metadata/ULA/mapped-IPv6 denial, TLS 1.2+ with SNI & certificate checks, and request/response byte caps. |
+| `CredentialBroker` | `StaticCredentialBroker` | Supplies provider preference, model override, API keys, optional Google Cloud project/ADC state, tenant ID, and HMAC-salted credential fingerprints (never ambient env/ADC pickup). Accepts `"gemini"` alias for `google_ai_studio`. |
+| `Clock` / `Sleeper` | `SystemClock` | Supplies monotonic/wall timestamps and bounded backoff sleep. |
+| `CacheStore` | `None` (opt-in `InMemoryCacheStore` or `HardenedFileCacheStore`) | Requires an explicit absolute `root_dir`, rejects symlinks (`dirfd`/`O_NOFOLLOW` on POSIX), enforces float-free qualitative-only JSON, tenant scoping, composite keys `(spec, criteria, prompt, reducer, provider, credential_fp, tenant)`, LRU + byte caps. |
+| `TextScrubber` + `DiagnosticSink` | `DefaultTextScrubber` (mandatory) / `None` (optional sink) | `DefaultTextScrubber` always runs before any event, cache write, or error snippet — passing a custom scrubber chains it via `ChainedTextScrubber` so redaction can never become a no-op. `DiagnosticSink` receives optional versioned, pre-scrubbed events. |
+
+## Security Model & Cross-Platform Cache Notes
+
+- **Auth circuit-breaker:** Session exclusions are keyed by `(tenant, provider)` against the current salted `credential_fingerprint`, clearing automatically when credentials change. Use `strict_403_auth=True` on new integrations so generic HTTP `403` (WAF/geo blocks) map to `forbidden_policy` instead of tripping credential exclusions; only `401` and auth-typed `403` (`detail.error_type == "authentication_error"`) trip exclusions.
+- **Typed HTTP outcomes:** `classify_http_status_detailed` classifies `401`, `403`, `413`, `429` (`Retry-After`), `529` overload (`Retry-After`), and `5xx`.
+- **Float-free caching:** Both `InMemoryCacheStore` and `HardenedFileCacheStore` reject any payload containing Python `float` values to prevent raw AI probabilities from persisting on disk.
+- **POSIX vs. Windows cache permissions:**
+  - On **POSIX** (macOS/Linux), `HardenedFileCacheStore` uses `fcntl.flock`, `O_DIRECTORY`/`O_NOFOLLOW` directory-FD opens when available, atomic `os.replace`, and `0600` file permissions.
+  - On **Windows**, cross-process locking uses `msvcrt.locking`. POSIX `0600` mode bits do **not** isolate users on NTFS; operators deploying on Windows must configure restrictive NTFS ACLs on `root_dir` before instantiating the store.

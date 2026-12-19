@@ -1,0 +1,546 @@
+"""Bounded, float-free, tenant-scoped qualitative cache implementations."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+import os
+import stat
+import sys
+import tempfile
+import threading
+from collections import OrderedDict
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Final
+
+from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
+from decision_model.types import TextScrubber
+
+DEFAULT_CACHE_SCHEMA_VERSION: Final[int] = 2
+DEFAULT_CACHE_FILENAME: Final[str] = ".decision-model-cache.json"
+DEFAULT_CACHE_LOCK_FILENAME: Final[str] = ".decision-model-cache.lock"
+DEFAULT_MAX_CACHE_BYTES: Final[int] = 256 * 1024
+DEFAULT_NAMESPACE_CAP: Final[int] = 256
+
+try:
+    import fcntl as _fcntl
+except ImportError:  # pragma: no cover - Windows fallback
+    _fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt as _msvcrt
+except ImportError:  # pragma: no cover - POSIX
+    _msvcrt = None  # type: ignore[assignment]
+
+
+def has_any_float(obj: Any) -> bool:
+    """True when ``obj`` contains any Python ``float`` recursively."""
+    if isinstance(obj, float):
+        return True
+    if isinstance(obj, Mapping):
+        return any(has_any_float(k) or has_any_float(v) for k, v in obj.items())
+    if isinstance(obj, (list, tuple)):
+        return any(has_any_float(item) for item in obj)
+    return False
+
+
+def sha256_canonical(obj: object) -> str:
+    """Return a SHA-256 hex digest of a canonical sorted-key JSON serialization."""
+    encoded = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def build_composite_cache_key(
+    *,
+    spec_id: str,
+    spec_version: str = "v1",
+    criteria_digest: str = "",
+    prompt_version: str = "",
+    reducer_version: str = "v1",
+    provider: str = "",
+    model: str = "",
+    credential_fp: str = "",
+    tenant: str = "default",
+    payload_digest: str = "",
+) -> str:
+    """Build a versioned composite cache key binding spec, criteria, prompt, reducer, provider, credential, and tenant."""
+    return sha256_canonical(
+        {
+            "spec_id": spec_id,
+            "spec_version": spec_version,
+            "criteria_digest": criteria_digest,
+            "prompt_version": prompt_version,
+            "reducer_version": reducer_version,
+            "provider": provider,
+            "model": model,
+            "credential_fp": credential_fp,
+            "tenant": tenant or "default",
+            "payload_digest": payload_digest,
+        }
+    )
+
+
+def _scrub_entry(value: Any, scrubber: TextScrubber) -> Any:
+    if isinstance(value, str):
+        return scrubber.scrub(value)
+    if isinstance(value, dict):
+        return {str(k): _scrub_entry(v, scrubber) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_scrub_entry(item, scrubber) for item in value]
+    return value
+
+
+def _sanitize_for_cache(raw: Mapping[str, Any], scrubber: TextScrubber) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping) or has_any_float(raw):
+        return None
+    scrubbed = _scrub_entry(dict(raw), scrubber)
+    if has_any_float(scrubbed):
+        return None
+    try:
+        json.dumps(scrubbed, sort_keys=True, ensure_ascii=True)
+    except (TypeError, ValueError):
+        return None
+    return scrubbed if isinstance(scrubbed, dict) else None
+
+
+class InMemoryCacheStore:
+    """Thread-safe bounded LRU ``CacheStore`` enforcing float-free scrubbed values."""
+
+    def __init__(
+        self,
+        *,
+        max_entries_per_namespace: int = DEFAULT_NAMESPACE_CAP,
+        scrubber: TextScrubber | None = None,
+    ) -> None:
+        self._cap = max(1, int(max_entries_per_namespace))
+        self._scrubber: TextScrubber = (
+            ChainedTextScrubber(scrubber) if scrubber is not None else DefaultTextScrubber()
+        )
+        self._lock = threading.Lock()
+        self._buckets: dict[tuple[str, str], OrderedDict[str, dict[str, Any]]] = {}
+
+    def get(
+        self,
+        namespace: str,
+        key: str,
+        *,
+        tenant: str = "default",
+    ) -> dict[str, Any] | None:
+        bucket_key = (tenant or "default", namespace)
+        with self._lock:
+            bucket = self._buckets.get(bucket_key)
+            if bucket is None:
+                return None
+            entry = bucket.get(key)
+            if entry is None:
+                return None
+            bucket.move_to_end(key)
+            return dict(entry)
+
+    def put_many(
+        self,
+        items: Sequence[tuple[str, str, Mapping[str, Any]]],
+        *,
+        tenant: str = "default",
+    ) -> None:
+        eff_tenant = tenant or "default"
+        sanitized: list[tuple[str, str, dict[str, Any]]] = []
+        for ns, key, raw in items:
+            if not isinstance(ns, str) or not ns or not isinstance(key, str) or not key:
+                continue
+            cleaned = _sanitize_for_cache(raw, self._scrubber)
+            if cleaned is not None:
+                sanitized.append((ns, key, cleaned))
+        if not sanitized:
+            return
+        with self._lock:
+            for ns, key, entry in sanitized:
+                bucket = self._buckets.setdefault((eff_tenant, ns), OrderedDict())
+                bucket[key] = entry
+                bucket.move_to_end(key)
+                while len(bucket) > self._cap:
+                    bucket.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._buckets.clear()
+
+
+def _is_safe_regular_dir(directory: Path) -> bool:
+    try:
+        st = directory.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
+
+
+def _has_symlink_ancestor(path: Path) -> bool:
+    current = path
+    while True:
+        try:
+            if current.is_symlink():
+                return True
+        except OSError:
+            return True
+        if current.parent == current:
+            return False
+        current = current.parent
+
+
+def _open_dir_fd_nofollow(directory: Path) -> int | None:
+    if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+        return None
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    try:
+        return os.open(directory, flags)
+    except OSError:
+        return None
+
+
+@contextmanager
+def _cross_process_lock(lock_path: Path) -> Iterator[None]:
+    if _has_symlink_ancestor(lock_path):
+        raise OSError("Cache lock path cannot traverse symlinks")
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    if hasattr(os, "O_CLOEXEC"):
+        flags |= os.O_CLOEXEC
+    fd = os.open(lock_path, flags, 0o600)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("Cache lock path is not a regular file")
+        if _fcntl is not None:
+            _fcntl.flock(fd, _fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    _fcntl.flock(fd, _fcntl.LOCK_UN)
+        elif _msvcrt is not None and sys.platform == "win32":
+            os.lseek(fd, 0, os.SEEK_SET)
+            _msvcrt.locking(fd, _msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                with contextlib.suppress(OSError):
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)
+        else:
+            raise RuntimeError("No cross-process file locking mechanism available on this platform")
+    finally:
+        os.close(fd)
+
+
+class HardenedFileCacheStore:
+    """Explicit-root, symlink-safe, float-free, tenant-scoped bounded LRU file cache.
+
+    Never silently writes under ``cwd``, ``~``, or ``/tmp``: callers must pass
+    an explicit absolute ``root_dir``.
+    """
+
+    def __init__(
+        self,
+        root_dir: Path,
+        *,
+        filename: str = DEFAULT_CACHE_FILENAME,
+        lock_filename: str = DEFAULT_CACHE_LOCK_FILENAME,
+        schema_version: int = DEFAULT_CACHE_SCHEMA_VERSION,
+        max_bytes: int = DEFAULT_MAX_CACHE_BYTES,
+        default_namespace_cap: int = DEFAULT_NAMESPACE_CAP,
+        namespace_caps: Mapping[str, int] | None = None,
+        scrubber: TextScrubber | None = None,
+    ) -> None:
+        if not isinstance(root_dir, Path):
+            root_dir = Path(root_dir)
+        if not str(root_dir).strip() or not root_dir.is_absolute():
+            raise ValueError("HardenedFileCacheStore requires an explicit absolute root_dir")
+        if not filename or "/" in filename or "\\" in filename or filename in {".", ".."}:
+            raise ValueError("Invalid cache filename")
+        if (
+            not lock_filename
+            or "/" in lock_filename
+            or "\\" in lock_filename
+            or lock_filename in {".", ".."}
+        ):
+            raise ValueError("Invalid cache lock filename")
+        self._root_dir = root_dir
+        self._filename = filename
+        self._lock_filename = lock_filename
+        self._schema_version = int(schema_version)
+        self._max_bytes = max(1024, int(max_bytes))
+        self._default_cap = max(1, int(default_namespace_cap))
+        self._namespace_caps = {str(k): max(1, int(v)) for k, v in (namespace_caps or {}).items()}
+        self._scrubber: TextScrubber = (
+            ChainedTextScrubber(scrubber) if scrubber is not None else DefaultTextScrubber()
+        )
+        self._thread_lock = threading.Lock()
+        self._fallback_mem = InMemoryCacheStore(
+            max_entries_per_namespace=self._default_cap,
+            scrubber=self._scrubber,
+        )
+
+    @property
+    def root_dir(self) -> Path:
+        return self._root_dir
+
+    @property
+    def cache_path(self) -> Path:
+        return self._root_dir / self._filename
+
+    def _cap_for(self, namespace: str) -> int:
+        return self._namespace_caps.get(namespace, self._default_cap)
+
+    def _empty_doc(self) -> dict[str, Any]:
+        return {"schema_version": self._schema_version, "tenants": {}}
+
+    def _read_doc_unlocked(self) -> dict[str, Any] | None:
+        if not _is_safe_regular_dir(self._root_dir) or _has_symlink_ancestor(self._root_dir):
+            return None
+        dir_fd = _open_dir_fd_nofollow(self._root_dir)
+        fd: int | None = None
+        try:
+            if dir_fd is not None:
+                try:
+                    fd = os.open(
+                        self._filename,
+                        os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                        dir_fd=dir_fd,
+                    )
+                except OSError:
+                    return None
+            else:
+                path = self.cache_path
+                try:
+                    st = path.lstat()
+                except OSError:
+                    return None
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                    return None
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                try:
+                    fd = os.open(path, flags)
+                except OSError:
+                    return None
+            fst = os.fstat(fd)
+            if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > self._max_bytes:
+                return None
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = os.read(fd, 8192)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > self._max_bytes:
+                    return None
+                chunks.append(chunk)
+            raw_bytes = b"".join(chunks)
+        except OSError:
+            return None
+        finally:
+            if fd is not None:
+                os.close(fd)
+            if dir_fd is not None:
+                os.close(dir_fd)
+        try:
+            payload = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if (
+            not isinstance(payload, dict)
+            or has_any_float(payload)
+            or payload.get("schema_version") != self._schema_version
+            or not isinstance(payload.get("tenants"), dict)
+        ):
+            return None
+        return payload
+
+    def _fit_and_encode(self, doc: dict[str, Any]) -> str | None:
+        tenants: dict[str, Any] = doc.setdefault("tenants", {})
+        for tenant_name, ns_map in list(tenants.items()):
+            if not isinstance(ns_map, dict):
+                tenants.pop(tenant_name, None)
+                continue
+            for ns_name, ns_obj in list(ns_map.items()):
+                if not isinstance(ns_obj, dict):
+                    ns_map.pop(ns_name, None)
+                    continue
+                entries = ns_obj.get("entries")
+                order = ns_obj.get("order")
+                if not isinstance(entries, dict) or not isinstance(order, list):
+                    ns_map.pop(ns_name, None)
+                    continue
+                seen: set[str] = set()
+                clean_order: list[str] = []
+                for key in order:
+                    if isinstance(key, str) and key in entries and key not in seen:
+                        seen.add(key)
+                        clean_order.append(key)
+                clean_entries = {k: entries[k] for k in clean_order}
+                cap = self._cap_for(ns_name)
+                while len(clean_order) > cap:
+                    evicted = clean_order.pop(0)
+                    clean_entries.pop(evicted, None)
+                ns_map[ns_name] = {"entries": clean_entries, "order": clean_order}
+
+        def _encode() -> str:
+            return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
+
+        encoded = _encode()
+        while len(encoded.encode("utf-8")) > self._max_bytes:
+            victim: tuple[int, str, str] | None = None
+            for tenant_name, ns_map in tenants.items():
+                for ns_name, ns_obj in ns_map.items():
+                    order = ns_obj.get("order", [])
+                    if order:
+                        cand = (len(order), tenant_name, ns_name)
+                        if victim is None or cand > victim:
+                            victim = cand
+            if victim is None:
+                return None
+            _count, v_tenant, v_ns = victim
+            ns_obj = tenants[v_tenant][v_ns]
+            evicted_key = ns_obj["order"].pop(0)
+            ns_obj["entries"].pop(evicted_key, None)
+            encoded = _encode()
+        return encoded
+
+    def _atomic_write_unlocked(self, payload_text: str) -> None:
+        encoded = payload_text.encode("utf-8")
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(self._root_dir),
+            prefix=f".{self._filename}.",
+            suffix=".tmp",
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with contextlib.suppress(OSError):
+                os.fchmod(fd, 0o600)
+            view = memoryview(encoded)
+            written = 0
+            while written < len(view):
+                n = os.write(fd, view[written:])
+                if n <= 0:
+                    raise OSError("Short write to cache temp file")
+                written += n
+            os.fsync(fd)
+            os.close(fd)
+            fd = -1
+            if not _is_safe_regular_dir(self._root_dir):
+                raise OSError("Cache directory became unsafe")
+            try:
+                st = self.cache_path.lstat()
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                    raise OSError("Cache path is not a regular file")
+            except FileNotFoundError:
+                pass
+            os.replace(tmp_path, self.cache_path)
+            with contextlib.suppress(OSError):
+                os.chmod(self.cache_path, 0o600)
+        except Exception:
+            if fd >= 0:
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            raise
+
+    def get(
+        self,
+        namespace: str,
+        key: str,
+        *,
+        tenant: str = "default",
+    ) -> dict[str, Any] | None:
+        eff_tenant = tenant or "default"
+        mem_hit = self._fallback_mem.get(namespace, key, tenant=eff_tenant)
+        if mem_hit is not None:
+            return mem_hit
+        with self._thread_lock:
+            doc = self._read_doc_unlocked()
+        if doc is None:
+            return None
+        tenants = doc.get("tenants")
+        if not isinstance(tenants, dict):
+            return None
+        ns_map = tenants.get(eff_tenant)
+        if not isinstance(ns_map, dict):
+            return None
+        ns_obj = ns_map.get(namespace)
+        if not isinstance(ns_obj, dict):
+            return None
+        entries = ns_obj.get("entries")
+        if not isinstance(entries, dict):
+            return None
+        entry = entries.get(key)
+        return dict(entry) if isinstance(entry, dict) else None
+
+    def put_many(
+        self,
+        items: Sequence[tuple[str, str, Mapping[str, Any]]],
+        *,
+        tenant: str = "default",
+    ) -> None:
+        eff_tenant = tenant or "default"
+        sanitized: list[tuple[str, str, dict[str, Any]]] = []
+        for ns, key, raw in items:
+            if not isinstance(ns, str) or not ns or not isinstance(key, str) or not key:
+                continue
+            cleaned = _sanitize_for_cache(raw, self._scrubber)
+            if cleaned is not None:
+                sanitized.append((ns, key, cleaned))
+        if not sanitized:
+            return
+
+        if not _is_safe_regular_dir(self._root_dir) or _has_symlink_ancestor(self._root_dir):
+            self._fallback_mem.put_many(sanitized, tenant=eff_tenant)
+            return
+
+        lock_path = self._root_dir / self._lock_filename
+        for candidate in (self.cache_path, lock_path):
+            try:
+                st = candidate.lstat()
+            except FileNotFoundError:
+                continue
+            except OSError:
+                self._fallback_mem.put_many(sanitized, tenant=eff_tenant)
+                return
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                self._fallback_mem.put_many(sanitized, tenant=eff_tenant)
+                return
+
+        try:
+            with self._thread_lock, _cross_process_lock(lock_path):
+                doc = self._read_doc_unlocked() or self._empty_doc()
+                tenants = doc.setdefault("tenants", {})
+                ns_map = tenants.setdefault(eff_tenant, {})
+                for ns, key, entry in sanitized:
+                    ns_obj = ns_map.setdefault(ns, {"entries": {}, "order": []})
+                    entries = ns_obj.setdefault("entries", {})
+                    order = ns_obj.setdefault("order", [])
+                    entries[key] = entry
+                    order = [k for k in order if k != key and k in entries]
+                    order.append(key)
+                    ns_obj["order"] = order
+                payload_text = self._fit_and_encode(doc)
+                if payload_text is None:
+                    self._fallback_mem.put_many(sanitized, tenant=eff_tenant)
+                    return
+                self._atomic_write_unlocked(payload_text)
+        except (OSError, RuntimeError):
+            self._fallback_mem.put_many(sanitized, tenant=eff_tenant)
+
+    def clear(self) -> None:
+        self._fallback_mem.clear()
+        with self._thread_lock:
+            if _is_safe_regular_dir(self._root_dir) and not _has_symlink_ancestor(self._root_dir):
+                with contextlib.suppress(OSError):
+                    st = self.cache_path.lstat()
+                    if stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode):
+                        self.cache_path.unlink()

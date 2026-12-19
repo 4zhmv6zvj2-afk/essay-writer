@@ -1,0 +1,109 @@
+"""Mandatory secret, PII, local-path, and control/BiDi text scrubbing."""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+from decision_model.types import TextScrubber
+
+REDACTED: Final[str] = "[redacted]"
+
+_CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]"
+)
+_EMAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
+)
+_CREDENTIAL_URL_RE: Final[re.Pattern[str]] = re.compile(
+    r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@"""
+)
+_BEARER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""Bearer[ \t]+(?!{re.escape(REDACTED)})"""
+    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"',;}\]]+)""",
+    re.IGNORECASE,
+)
+_OPENROUTER_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bsk" + r"-or-v1-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])"
+)
+_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:sk|pk)[_-][A-Za-z0-9_\-]{8,}\b")
+_XAI_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bx" + r"ai-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])"
+)
+_GOOGLE_API_KEY_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bAI" + r"za[0-9A-Za-z_\-]{16,}(?![0-9A-Za-z_\-])"
+)
+_GOOGLE_OAUTH_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bya29\.[0-9A-Za-z._\-]{8,}(?![0-9A-Za-z._\-])"
+)
+_GOOGLE_REFRESH_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b1//0[A-Za-z0-9_\-]{20,}(?![A-Za-z0-9_\-])"
+)
+_GOOGLE_CLIENT_SECRET_RE: Final[re.Pattern[str]] = re.compile(
+    r"\bGOCSPX-[A-Za-z0-9_\-]{16,}(?![A-Za-z0-9_\-])"
+)
+_GITHUB_PAT_RE: Final[re.Pattern[str]] = re.compile(r"\bgithub" + r"_pat_[A-Za-z0-9_]{16,}\b")
+_GITHUB_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:gh" + r"p|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b"
+)
+_AWS_KEY_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:AK" + r"IA|ASIA)[0-9A-Z]{16}\b")
+_SLACK_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"\bx" + r"ox[abposr]-[A-Za-z0-9\-]{10,}\b")
+_HOME_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"""(?:file://(?:localhost)?|[A-Za-z]:)?(?:<home>|<volume>)(?:[\\/][^\s"'`,;}\])<>]+)*""",
+    re.IGNORECASE,
+)
+_LOCAL_ABS_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"""(?<![A-Za-z0-9._-])(?:file://(?:localhost)?/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+|~[\\/][^\s"'`,;}\])<>]+|(?<!/)/(?:private|var|tmp|etc|opt|workspace|Users|home|Volumes)[\\/][^\s"'`,;}\])<>]+)""",
+    re.IGNORECASE,
+)
+_WINDOWS_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"""(?<![A-Za-z0-9._-])[A-Za-z]:[\\/][^\s"'`,;}\])<>]+"""
+)
+
+_SECRET_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    _OPENROUTER_KEY_RE,
+    _XAI_KEY_RE,
+    _GOOGLE_API_KEY_RE,
+    _GOOGLE_OAUTH_RE,
+    _GOOGLE_REFRESH_RE,
+    _GOOGLE_CLIENT_SECRET_RE,
+    _GITHUB_PAT_RE,
+    _GITHUB_TOKEN_RE,
+    _AWS_KEY_RE,
+    _SLACK_TOKEN_RE,
+    _TOKEN_RE,
+)
+
+
+class DefaultTextScrubber:
+    """Built-in scrubber redacting credentials, tokens, emails, paths, and BiDi/control chars."""
+
+    def scrub(self, text: str) -> str:
+        if not isinstance(text, str) or not text:
+            return ""
+        cleaned = _CONTROL_AND_BIDI_RE.sub("", text)
+        cleaned = _CREDENTIAL_URL_RE.sub(rf"\1{REDACTED}@", cleaned)
+        cleaned = _BEARER_RE.sub(f"Bearer {REDACTED}", cleaned)
+        for pattern in _SECRET_PATTERNS:
+            cleaned = pattern.sub(REDACTED, cleaned)
+        cleaned = _EMAIL_RE.sub(REDACTED, cleaned)
+        cleaned = _HOME_TAIL_RE.sub("[path]", cleaned)
+        cleaned = _LOCAL_ABS_PATH_RE.sub("[path]", cleaned)
+        cleaned = _WINDOWS_PATH_RE.sub("[path]", cleaned)
+        return cleaned
+
+
+class ChainedTextScrubber:
+    """Runs the mandatory built-in scrubber before an optional host scrubber."""
+
+    def __init__(self, extra: TextScrubber | None = None) -> None:
+        self._default = DefaultTextScrubber()
+        self._extra = extra
+
+    def scrub(self, text: str) -> str:
+        cleaned = self._default.scrub(text)
+        if self._extra is not None:
+            host_cleaned = self._extra.scrub(cleaned)
+            if isinstance(host_cleaned, str):
+                cleaned = self._default.scrub(host_cleaned)
+        return cleaned

@@ -324,8 +324,8 @@ def _fresh_root(root: Path) -> None:
     os.environ["CLOUDSDK_CONFIG"] = str(root / ".config" / "gcloud")
     for name in API_KEYS:
         os.environ.pop(name, None)
+    from essay_writer.decisions.adapter import clear_decision_token_cache
     from essay_writer.diagnostics.build_status import reset_status
-    from essay_writer.research.decision_client import clear_decision_token_cache
 
     clear_decision_token_cache()
     reset_status()

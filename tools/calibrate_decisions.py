@@ -35,6 +35,8 @@ _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+from essay_writer.decisions import adapter as decision_client  # noqa: E402
+from essay_writer.decisions import audit_cache, claim_audit, plan_audit  # noqa: E402
 from essay_writer.domain.claim_audit import (  # noqa: E402
     CLAIM_VERDICT_LABELS,
     reduce_claim_grounding_answer,
@@ -45,7 +47,6 @@ from essay_writer.domain.source_relevance import (  # noqa: E402
     RelevanceContext,
     apply_decision_verdicts,
 )
-from essay_writer.research import decision_audit, decision_client  # noqa: E402
 
 VALID_AUDIT_KINDS: Final[frozenset[str]] = frozenset(
     {"rerank", "plan", "claim", "claim_multimodal", "sentinel"}
@@ -61,10 +62,10 @@ SENTINEL_LABELS: Final[tuple[str, ...]] = ("flagged", "clean")
 
 DEFAULT_PROMPT_VERSIONS: Final[dict[str, str]] = {
     "rerank": "rerank_v1",
-    "plan": decision_audit.PLAN_AUDIT_PROMPT_VERSION,
-    "claim": decision_audit.CLAIM_AUDIT_PROMPT_VERSION,
-    "claim_multimodal": decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
-    "sentinel": decision_audit.SENTINEL_PROMPT_VERSION,
+    "plan": plan_audit.PLAN_AUDIT_PROMPT_VERSION,
+    "claim": claim_audit.CLAIM_AUDIT_PROMPT_VERSION,
+    "claim_multimodal": claim_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
+    "sentinel": audit_cache.SENTINEL_PROMPT_VERSION,
 }
 
 MAX_INPUT_BYTES: Final[int] = 50 * 1024 * 1024
@@ -384,7 +385,7 @@ def _normalize_ground_truth(raw_label: object, audit_kind: str) -> str:
     valid_map: dict[str, frozenset[str]] = {
         "claim": CLAIM_VERDICT_LABELS,
         "claim_multimodal": CLAIM_VERDICT_LABELS,
-        "plan": decision_audit.PLAN_VERDICT_LABELS,
+        "plan": plan_audit.PLAN_VERDICT_LABELS,
         "rerank": frozenset(RERANK_BAND_LABELS),
     }
     if label not in valid_map[audit_kind]:
@@ -769,14 +770,14 @@ def _evaluate_one_record(raw_record: Mapping[str, Any], *, live: bool) -> _Evalu
         if raw_choice is None and probs is not None:
             raw_choice = max(PLAN_LABELS, key=lambda lbl: (probs[lbl], lbl))
         reduced_plan: str | None = None
-        if isinstance(raw_choice, str) and raw_choice in decision_audit.PLAN_VERDICT_LABELS:
+        if isinstance(raw_choice, str) and raw_choice in plan_audit.PLAN_VERDICT_LABELS:
             ans = decision_client.DecisionAnswer(
                 question_id="q1",
                 kind="choice",
                 choice=raw_choice,
                 probabilities=probs,
             )
-            reduced_plan = decision_audit._resolve_plan_verdict_label(ans)
+            reduced_plan = plan_audit.resolve_plan_verdict_label(ans)
         pred_label = reduced_plan if reduced_plan is not None else "uncertain"
         abstained = pred_label == "uncertain"
         contra_score = probs["contradicts_claim"] if probs is not None else None
@@ -1362,7 +1363,7 @@ def _evaluate_bucket(
         contradiction_sweep = _binary_threshold_sweep(
             scored,
             positive_label="contradicted",
-            current_threshold=decision_audit.REVERSAL_PROMOTION_THRESHOLD,
+            current_threshold=claim_audit.REVERSAL_PROMOTION_THRESHOLD,
             cost_fp=cost_fp,
             cost_fn=cost_fn,
         )
@@ -1375,7 +1376,7 @@ def _evaluate_bucket(
         contradiction_sweep = _binary_threshold_sweep(
             scored,
             positive_label="contradicts_claim",
-            current_threshold=decision_audit.PLAN_CONTRADICTION_MIN_PROB,
+            current_threshold=plan_audit.PLAN_CONTRADICTION_MIN_PROB,
             cost_fp=cost_fp,
             cost_fn=cost_fn,
         )

@@ -2450,7 +2450,7 @@ def test_server_main_set_provider_cli_routing_and_exit_codes(
 def test_clear_saved_key_removes_stale_provider_pin_and_preserves_explicit_local(
     isolated_home: Path,
 ) -> None:
-    from essay_writer.research import decision_client
+    from essay_writer.decisions import adapter as decision_client
 
     dot_dir = isolated_home / ".essay-writer"
     dot_dir.mkdir(mode=0o700)

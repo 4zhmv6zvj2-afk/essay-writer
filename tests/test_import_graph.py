@@ -339,6 +339,7 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "_vendor.python_mcp_bootstrap" in graph.modules
     assert "brief" in graph.modules
     assert "citations" in graph.modules
+    assert "decisions" in graph.modules
     assert "diagnostics" in graph.modules
     assert "domain" in graph.modules
     assert "engine" in graph.modules
@@ -1435,5 +1436,142 @@ def test_camp_cite_is_isolated_stdlib_dag() -> None:
                 elif root != CAMP_CITE_NAME and root not in sys.stdlib_module_names:
                     if not (kind == "function" and root in allowed_lazy):
                         non_stdlib_leaks.append((rel, kind, root))
+    assert essay_writer_leaks == []
+    assert non_stdlib_leaks == []
+
+
+DECISION_MODEL_PACKAGE = REPO / "src" / "decision_model"
+DECISION_MODEL_NAME = "decision_model"
+
+
+def _decision_model_module_id(path: Path) -> str:
+    parts = list(path.relative_to(DECISION_MODEL_PACKAGE).parts)
+    if parts[-1] == "__init__.py":
+        parts = parts[:-1]
+        if not parts:
+            return "__init__"
+    else:
+        parts[-1] = parts[-1][: -len(".py")]
+    return ".".join(parts)
+
+
+def _decision_model_import_graph() -> ImportGraph:
+    files: dict[str, Path] = {}
+    for path in DECISION_MODEL_PACKAGE.rglob("*.py"):
+        mod_id = _decision_model_module_id(path)
+        if mod_id in files:
+            raise AssertionError(f"two decision_model files share module id {mod_id}")
+        files[mod_id] = path
+    modules = set(files)
+    packages = {name for name, path in files.items() if path.name == "__init__.py"}
+    load: set[tuple[str, str]] = set()
+    deferred: set[tuple[str, str]] = set()
+
+    def _resolve_dm_from(current: str, node: ast.ImportFrom) -> str | None:
+        if node.level == 0:
+            mod = node.module or ""
+            if mod == DECISION_MODEL_NAME:
+                return "__init__"
+            prefix = DECISION_MODEL_NAME + "."
+            if mod.startswith(prefix):
+                return mod[len(prefix) :]
+            return None
+        parts = _package_parts(current, packages)
+        drop = node.level - 1
+        if drop > len(parts):
+            return None
+        base = parts[: len(parts) - drop]
+        if node.module:
+            base.extend(node.module.split("."))
+        return "__init__" if not base else ".".join(base)
+
+    for mod_id, path in files.items():
+        walker = _Walker()
+        walker.visit(_parse_module(path))
+        for kind, node in walker.records:
+            targets: list[str] = []
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == DECISION_MODEL_NAME and "__init__" in modules:
+                        targets.append("__init__")
+                    elif alias.name.startswith(DECISION_MODEL_NAME + "."):
+                        sub = alias.name[len(DECISION_MODEL_NAME) + 1 :]
+                        if sub in modules:
+                            targets.append(sub)
+            else:
+                base = _resolve_dm_from(mod_id, node)
+                if base is not None:
+                    if base in modules:
+                        targets.append(base)
+                    for alias in node.names:
+                        if alias.name == "*":
+                            continue
+                        sub = alias.name if base == "__init__" else f"{base}.{alias.name}"
+                        if sub in modules and sub not in targets:
+                            targets.append(sub)
+            for target in targets:
+                if kind == "module":
+                    load.add((mod_id, target))
+                elif kind == "function":
+                    deferred.add((mod_id, target))
+    return ImportGraph(
+        modules=frozenset(modules),
+        load_edges=frozenset(load),
+        deferred_edges=frozenset(deferred),
+    )
+
+
+@pytest.mark.contract
+def test_decision_model_is_isolated_stdlib_dag() -> None:
+    """src/decision_model/ is a portable cycle-free stdlib DAG with zero essay_writer imports."""
+    import sys
+
+    assert DECISION_MODEL_PACKAGE.is_dir()
+    assert (DECISION_MODEL_PACKAGE / "py.typed").is_file()
+    assert (DECISION_MODEL_PACKAGE / "README.md").is_file()
+    assert not (PACKAGE / "research" / "decision_client.py").exists()
+    assert not (PACKAGE / "research" / "decision_audit.py").exists()
+
+    graph = _decision_model_import_graph()
+    for required in (
+        "__init__",
+        "types",
+        "scrubber",
+        "transport",
+        "sentinel",
+        "cache",
+        "providers",
+        "runtime",
+    ):
+        assert required in graph.modules
+
+    self_imports = sorted(edge for edge in graph.load_edges if edge[0] == edge[1])
+    assert self_imports == []
+    multi = [
+        tuple(sorted(component))
+        for component in _components(graph.modules, graph.load_edges)
+        if len(component) > 1
+    ]
+    assert multi == []
+    assert _cycle_breakers(graph) == set()
+    assert _mutual_pairs(graph.load_edges | graph.deferred_edges) == set()
+
+    essay_writer_leaks: list[tuple[str, str, str]] = []
+    non_stdlib_leaks: list[tuple[str, str, str]] = []
+    for path in sorted(DECISION_MODEL_PACKAGE.rglob("*.py")):
+        rel = path.relative_to(DECISION_MODEL_PACKAGE).as_posix()
+        walker = _Walker()
+        walker.visit(_parse_module(path))
+        for kind, node in walker.records:
+            roots: list[str] = []
+            if isinstance(node, ast.Import):
+                roots = [alias.name.split(".")[0] for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                roots = [node.module.split(".")[0]]
+            for root in roots:
+                if root == PACKAGE_NAME:
+                    essay_writer_leaks.append((rel, kind, root))
+                elif root != DECISION_MODEL_NAME and root not in sys.stdlib_module_names:
+                    non_stdlib_leaks.append((rel, kind, root))
     assert essay_writer_leaks == []
     assert non_stdlib_leaks == []

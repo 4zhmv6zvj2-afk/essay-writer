@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.assignment_gate import confirmed_question
+from essay_writer.decisions.rerank import rerank_search_candidates
 from essay_writer.diagnostics import redaction as debug_log
 from essay_writer.diagnostics.incident import note
 from essay_writer.domain.source_relevance import (
@@ -42,7 +43,6 @@ from essay_writer.model_contract import (
 )
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import safe_url
-from essay_writer.research.decision_client import rerank_search_candidates
 from essay_writer.research.download_state import BUCKET_LABELS
 from essay_writer.research.downloads import run_downloads
 from essay_writer.research.min_sources import (
