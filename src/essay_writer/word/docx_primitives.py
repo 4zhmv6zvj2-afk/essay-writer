@@ -230,14 +230,14 @@ def iter_table_tc_elements(
     tbl = getattr(table, "_tbl", None)
     if tbl is None:
         return
-    seen: set[int] = set()
+    # Keep strong references to <w:tc> elements so CPython cannot recycle lxml proxy ids.
+    seen: set[Any] = set()
     emitted = 0
     for tr in tbl.tr_lst:
         for tc in tr.tc_lst:
-            ident = id(tc)
-            if ident in seen:
+            if tc in seen:
                 continue
-            seen.add(ident)
+            seen.add(tc)
             yield tc
             emitted += 1
             if emitted >= max_cells:

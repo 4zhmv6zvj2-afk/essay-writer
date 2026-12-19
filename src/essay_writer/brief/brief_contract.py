@@ -57,8 +57,12 @@ CONTRACT_STAGES = frozenset({"2", "3", "5"})
 GENERIC_ENTRY_RE = re.compile(r"(?i)\bentry\s+\d+\b")
 GENERIC_HEADING_RE = re.compile(r"(?i)^entry\s+\d+$")
 REPORT_HEADING_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
-_BRIEF_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*([a-z][a-z0-9_-]{0,40})\b")
-_PROGRAMME_LINE = re.compile(r"(?im)^\s*(?:(?:degree|course)\s+)?program(?:me)?\s*:\s*(.+?)\s*$")
+_BRIEF_GENRE_LINE = re.compile(
+    r"(?im)^[ \t]*\|?[ \t]*genre[ \t]*(?::[ \t]*\|?|\|)[ \t]*([^\n|]+?)[ \t]*$"
+)
+_PROGRAMME_LINE = re.compile(
+    r"(?im)^[ \t]*(?:[-*•][ \t]+)?(?:(?:degree|course)[ \t]+)?(?:program(?:me)?|degree(?:[ \t]+(?:title|name))?)[ \t]*(?::[ \t]*\|?|\|)[ \t]*(.+?)[ \t]*$"
+)
 _REPORT_LIST_HEAD = re.compile(
     r"(?i)^\s*#{0,3}\s*(?:(?:required|report|main)\s+){0,2}"
     r"sections?(?:\s+headings?)?(?:\s+[A-Za-z][A-Za-z'\-]*){0,2}\s*:?\s*$"
@@ -73,12 +77,25 @@ def genre_from_brief_text(text: str) -> str | None:
     """Genre the brief names. Nothing is guessed from the module code."""
     if not isinstance(text, str) or not text.strip():
         return None
+    plain = unmarked_labels(text.replace("\u00a0", " ").replace("\u202f", " "))
+    match = _BRIEF_GENRE_LINE.search(plain)
+    if match is not None:
+        raw = re.sub(r"\s+", " ", match.group(1)).strip(" .").casefold()
+        if re.search(
+            r"\b(?:reflective\s+(?:diary|journal|log|portfolio)|learning\s+(?:diary|journal|log)|diary)\b",
+            raw,
+        ):
+            return "diary"
+        if re.search(r"\breport\b", raw) and not re.search(r"\bessay\b", raw):
+            return "report"
+        if re.search(r"\bessay\b", raw) and not re.search(r"\breport\b", raw):
+            return "essay"
+        token = re.match(r"([a-z][a-z0-9_-]{0,40})\b", raw)
+        if token is not None:
+            return token.group(1)
     if diary_signals(text):
         return "diary"
-    match = _BRIEF_GENRE_LINE.search(unmarked_labels(text))
-    if match is None:
-        return None
-    return match.group(1).casefold()
+    return None
 
 
 def contract_question(writing_type: str | None, text: str) -> str | None:
@@ -96,6 +113,7 @@ def finalize_contract_title_page(
     brief_body: str,
     brief: str,
     table_span: str,
+    scheme: str = "",
 ) -> None:
     """Re-parse cover asks with any marking table, scrub crumbs, and extract module/programme."""
     title_page = record.get("title_page")
@@ -105,6 +123,21 @@ def finalize_contract_title_page(
         title_page = title_page_spec(f"{brief_body}\n{table_span}")
     source_text = brief_body or brief
     cleaned_tp = scrub_title_page_labels(title_page, source_text)
+    if scheme:
+        scheme_tp = title_page_spec(scheme)
+        if scheme_tp.get("name") == "forbidden":
+            cleaned_tp = dict(cleaned_tp)
+            cleaned_tp["name"] = "forbidden"
+            cleaned_tp["fields"] = [
+                key for key in (cleaned_tp.get("fields") or ()) if key != "name"
+            ]
+        if scheme_tp.get("registration") is True and cleaned_tp.get("registration") is not True:
+            cleaned_tp = dict(cleaned_tp)
+            cleaned_tp["registration"] = True
+            fields = list(cleaned_tp.get("fields") or ())
+            if "registration" not in fields:
+                fields.append("registration")
+            cleaned_tp["fields"] = fields
     record["title_page"] = cleaned_tp
     tp_fields = set(cleaned_tp.get("fields") or ())
     tp_labels = {str(lbl).casefold() for lbl in (cleaned_tp.get("labels") or ())}
@@ -117,7 +150,8 @@ def finalize_contract_title_page(
         if found_title:
             record["module_title"] = found_title
     if cleaned_tp.get("programme") is True or "programme" in tp_labels:
-        prog_match = _PROGRAMME_LINE.search(source_text)
+        plain_source = unmarked_labels(source_text.replace("\u00a0", " ").replace("\u202f", " "))
+        prog_match = _PROGRAMME_LINE.search(plain_source)
         if prog_match and prog_match.group(1).strip():
             record["programme"] = prog_match.group(1).strip()
 

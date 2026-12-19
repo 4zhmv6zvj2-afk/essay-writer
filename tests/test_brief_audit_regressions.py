@@ -518,3 +518,313 @@ class TestBriefRegexRedosSafety:
             fn()
             elapsed = time.process_time() - start
             assert elapsed < 0.5, f"{label} took {elapsed:.3f}s (expected < 0.5s)"
+
+
+class TestPhase1BriefIntakeHardening:
+    def test_docx_table_extraction_preserves_all_cells_and_body_order(self, tmp_path: Path) -> None:
+        from docx import Document
+
+        from essay_writer.citations.cite_open import read_gathered_text
+        from essay_writer.word.docx_primitives import iter_table_tc_elements
+
+        doc = Document()
+        tbl = doc.add_table(rows=10, cols=4)
+        for r in range(10):
+            for c in range(4):
+                tbl.cell(r, c).text = f"R{r}C{c}"
+        assert len(list(iter_table_tc_elements(tbl))) == 40
+
+        brief_doc = Document()
+        meta_tbl = brief_doc.add_table(rows=3, cols=2)
+        for idx, (label, value) in enumerate(
+            [
+                ("Format:", "Report"),
+                ("Word count:", "2,500 words"),
+                ("Referencing:", "APA 7th"),
+            ]
+        ):
+            meta_tbl.cell(idx, 0).text = label
+            meta_tbl.cell(idx, 1).text = value
+        brief_doc.add_paragraph("Marking Criteria")
+        rubric_tbl = brief_doc.add_table(rows=2, cols=4)
+        for col, text in enumerate(["Criterion", "Weight", "70-100 (First)", "60-69 (2:1)"]):
+            rubric_tbl.cell(0, col).text = text
+        for col, text in enumerate(["Analysis", "100%", "Original", "Strong"]):
+            rubric_tbl.cell(1, col).text = text
+        docx_path = tmp_path / "brief.docx"
+        brief_doc.save(str(docx_path))
+
+        extracted = read_gathered_text(docx_path)
+        assert "Format: | Report" in extracted
+        assert extracted.index("Marking Criteria") < extracted.index("Criterion | Weight")
+        assert word_band_from_brief_text(extracted)["limit"] == 2500
+
+    def test_word_band_guards_years_grade_bands_tolerances_and_components(
+        self, workspace: Path
+    ) -> None:
+        assert (
+            word_band_from_brief_text(
+                "Academic Year 2025-2026 | Semester 2\nWord limit: 2,500 words (+/- 10%).\n"
+            )["limit"]
+            == 2500
+        )
+        assert (
+            word_band_from_brief_text(
+                "Word count: 2,500 words (±10%). Grade bands: 70-100 First, 60-69 2:1."
+            )["limit"]
+            == 2500
+        )
+        assert (
+            word_band_from_brief_text(
+                "Keywords: COVID-19 policy (2020-2025). Write a 2,500 words essay."
+            )["limit"]
+            == 2500
+        )
+        strict_max = word_band_from_brief_text("Length: not exceeding 2,500 words.")
+        assert strict_max["max"] == 2500 and strict_max["limit"] == 2500
+
+        min_only = word_band_from_brief_text("Word count requirement: minimum 2,000 words.")
+        assert min_only["min"] >= 2000
+
+        tol_five = word_band_from_brief_text("Word count: 2,500 words ±5%, excluding references.")
+        assert tol_five["min"] == 2375
+        assert tol_five["max"] == 2625
+        assert tol_five["tolerance"] == 0.05
+
+        part_and_total = word_band_from_brief_text(
+            "Abstract: 200 words.\nPart A: 1,000 words.\nTotal word count: 2,500 words.\n"
+        )
+        assert part_and_total["limit"] == 2500
+
+        abs_strict = word_band_from_brief_text(
+            "Essay length: 2,500 words (±10%).\n"
+            "The abstract has a strict maximum word limit of 150 words.\n"
+        )
+        assert abs_strict["min"] == 2250 and abs_strict["max"] == 2750
+
+        # Negative: component-only or penalty-only text produces no whole-piece word band.
+        assert word_band_from_brief_text("Abstract: 200 words.") == {}
+        assert word_band_from_brief_text("Under 1,200 words or -5% per 100 words over.") == {}
+
+        # Rubric wording / fail threshold must not override brief word band.
+        folder = essay_dir("MKT3010")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "brief.md").write_text(
+            "Module code: MKT3010\nGenre: report\n"
+            "Length: 2,000-2,500 words (excluding references).\n"
+            "Question: Evaluate customer retention.\n",
+            encoding="utf-8",
+        )
+        (folder / "rubric.md").write_text(
+            "| Criterion | 70-100 | 0-39 |\n| --- | --- | --- |\n"
+            "| Scope | Clear wording | Under 1,200 words or -5% per 100 words over |\n",
+            encoding="utf-8",
+        )
+        seq = open_sequence("MKT3010")
+        rec = read_assignment(seq)
+        assert rec["word_band"]["min"] == 2000 and rec["word_band"]["max"] == 2500
+
+    def test_referencing_detection_styles_negations_choices_and_conflicts(
+        self, workspace: Path
+    ) -> None:
+        from essay_writer.brief.assignment_gate import detect_referencing_styles
+        from essay_writer.mcp.tool_intake import handle_intake
+
+        assert detect_referencing_styles("Format your assignment in APA style.")[
+            "supported_styles"
+        ] == ["apa7"]
+
+        ctr_au = detect_referencing_styles(
+            "Referencing: You may use either Cite Them Right Harvard or Australian (UNSW) Harvard."
+        )
+        assert set(ctr_au["supported_styles"]) == {"harvard_ctr", "harvard_au"}
+        assert ctr_au["choice_required"] is True
+        assert ctr_au["style_conflict"] is False
+
+        oscola = detect_referencing_styles("Do not use Harvard or APA referencing; use OSCOLA.")
+        assert oscola["supported_styles"] == []
+        assert oscola["unsupported_styles"] == ["OSCOLA"]
+
+        assert detect_referencing_styles("Use Harvard referencing; do not follow APA 7th.")[
+            "supported_styles"
+        ] == ["harvard_ctr"]
+        assert detect_referencing_styles("Referencing: Harvard. Do not use e.g. APA 7th.")[
+            "supported_styles"
+        ] == ["harvard_ctr"]
+        assert detect_referencing_styles("APA referencing is prohibited. Use Harvard referencing.")[
+            "supported_styles"
+        ] == ["harvard_ctr"]
+
+        # Negative guards: prose topic, reading list, publisher, quoted title.
+        assert detect_referencing_styles("Reference the UNSW case study using Harvard.")[
+            "supported_styles"
+        ] == ["harvard_ctr"]
+        assert (
+            detect_referencing_styles(
+                "Read the article in Harvard Educational Review before seminar 2."
+            )["supported_styles"]
+            == []
+        )
+        assert (
+            detect_referencing_styles(
+                "Read 'Mastering APA 7th Edition' (Smith, 2022) before writing your report."
+            )["supported_styles"]
+            == []
+        )
+        core_texts_brief = (
+            "Referencing: Follow Cite Them Right Harvard.\n\n"
+            "Core Texts:\n"
+            "- American Psychological Association (2020) Publication manual (APA 7th ed.).\n"
+            "- Sample APA style link: https://example.org/apastyle\n"
+        )
+        assert detect_referencing_styles(core_texts_brief)["supported_styles"] == ["harvard_ctr"]
+
+        # Conflicting header vs body directives surface conflict wording (not "allows choosing").
+        folder = essay_dir("PSYC2020")
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "brief.md").write_text(
+            "Module code: PSYC2020\nReferencing Style: APA 7th Edition\n"
+            "Genre: essay\nQuestion: Evaluate dual-task driving.\n"
+            "All citations must follow Harvard referencing.\n",
+            encoding="utf-8",
+        )
+        seq = open_sequence("PSYC2020")
+        res = handle_intake({"action": "read_brief", "essay_id": seq})
+        assert not res.is_error
+        summary = str((res.structured_content or {}).get("summary") or "")
+        assert "allows choosing between" not in summary.casefold()
+        assert "conflicting" in summary.casefold()
+
+    def test_upload_confinement_versioned_brief_and_robustness(
+        self, workspace: Path, tmp_path: Path
+    ) -> None:
+        from essay_writer.brief.brief_io import brief_path
+        from essay_writer.brief.vision import photo_problem, prepare_photo, saved_photo_words
+        from essay_writer.citations.textutil import decode_stored_text
+        from essay_writer.mcp.tool_intake import _build_contract_from_args, handle_intake
+        from essay_writer.workspace.paths import work_dir
+
+        payload = tmp_path / "payload.txt"
+        payload.write_text(
+            "Module code: SEC1005\nGenre: essay\nQuestion: Assess resilience.\n", encoding="utf-8"
+        )
+
+        seq = open_sequence("SEC1005")
+        for forbidden_name in (
+            "state.json",
+            "STATE.JSON",
+            "brief-meta.json",
+            "archived.json",
+            "pdf-read-gaps.json",
+            "last-saved.json",
+            "marking-table.md",
+            "versions/1/output/final.docx",
+            "sub/output/report.docx",
+        ):
+            with pytest.raises(ValueError):
+                handle_intake(
+                    {
+                        "action": "upload_file",
+                        "essay_id": seq,
+                        "source_path": str(payload),
+                        "name": forbidden_name,
+                    }
+                )
+
+        # Bare module upload into archived versions/1/output/final.docx is blocked.
+        with pytest.raises(ValueError):
+            handle_intake(
+                {
+                    "action": "upload_file",
+                    "essay_id": "SEC1005",
+                    "source_path": str(payload),
+                    "name": "versions/1/output/final.docx",
+                }
+            )
+
+        # OS system directory source path is refused.
+        etc_hosts = Path("/etc/hosts")
+        if etc_hosts.is_file():
+            with pytest.raises(ValueError):
+                handle_intake(
+                    {
+                        "action": "upload_file",
+                        "essay_id": seq,
+                        "source_path": str(etc_hosts),
+                        "name": "notes.txt",
+                    }
+                )
+
+        # Valid upload into versioned work_dir is visible to read_assignment / brief_path.
+        ok_res = handle_intake(
+            {
+                "action": "upload_file",
+                "essay_id": seq,
+                "source_path": str(payload),
+                "name": "brief.md",
+            }
+        )
+        assert not ok_res.is_error
+        assert brief_path(seq) == work_dir(seq) / "brief.md"
+        rec = read_assignment(seq)
+        assert rec["active"] is True and rec["format"] == "essay"
+
+        # Symlinked brief.txt is ignored by brief_path.
+        sym_folder = essay_dir("SYM1001")
+        sym_folder.mkdir(parents=True, exist_ok=True)
+        outside = tmp_path / "outside-brief.txt"
+        outside.write_text("Genre: essay\n", encoding="utf-8")
+        (sym_folder / "brief.txt").symlink_to(outside)
+        assert brief_path("SYM1001") is None
+
+        # Windows-1252 brief.txt still loads instead of silently going inactive.
+        win_folder = essay_dir("WIN1001")
+        win_folder.mkdir(parents=True, exist_ok=True)
+        (win_folder / "brief.txt").write_bytes(
+            "Genre: essay\nWord count: 2,500 words \xb110%.\n"
+            "Question: Evaluate \x93smart\x94 grid pricing in \xa3.\n".encode("latin-1")
+        )
+        win_rec = read_assignment("WIN1001")
+        assert win_rec["active"] is True and win_rec["word_band"]["limit"] == 2500
+
+        # UTF-32 BOM decoding.
+        assert decode_stored_text(b"\xff\xfe\x00\x00" + "Brief".encode("utf-32-le")) == "Brief"
+        assert decode_stored_text(b"\x00\x00\xfe\xff" + "Brief".encode("utf-32-be")) == "Brief"
+
+        # Vision ancestor symlink refusal + non-UTF-8 sidecar ValueError + padded JPEG.
+        real_dir = tmp_path / "real_photos"
+        real_dir.mkdir()
+        img = real_dir / "note.jpg"
+        padded_jpeg = (
+            b"\xff\xd8\xff\xc0\x00\x0b\x08\x00\x10\x00\x10\x03\x01\x11\x00\xff\xd9\x00\x00"
+        )
+        img.write_bytes(padded_jpeg)
+        assert photo_problem(img) is None
+        bad_sidecar = Path(str(img) + ".txt")
+        bad_sidecar.write_bytes(b"\xff\xfe\xfa\xfb")
+        with pytest.raises(ValueError):
+            saved_photo_words(img)
+
+        link_dir = tmp_path / "link_photos"
+        link_dir.symlink_to(real_dir)
+        linked_img = link_dir / "note.jpg"
+        assert prepare_photo(linked_img)["ok"] is False
+        assert photo_problem(linked_img) is not None
+        with pytest.raises(ValueError):
+            saved_photo_words(linked_img)
+
+        # _build_contract_from_args normalises reflective diary, null word bounds, and tolerance.
+        contract = _build_contract_from_args(
+            {
+                "question": "Reflect on weekly clinical decisions.",
+                "genre": "reflective diary",
+                "min_words": None,
+                "max_words": None,
+                "target_words": 2000,
+                "tolerance": 0.05,
+            }
+        )
+        assert contract.genre == "reflective_diary"
+        assert contract.word_band.min_words == 1900
+        assert contract.word_band.max_words == 2100
+        assert contract.word_band.tolerance == 0.05

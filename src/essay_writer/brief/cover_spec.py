@@ -14,18 +14,18 @@ from essay_writer.workspace.paths import module_code, sequence_number
 NAME_KEYS = frozenset({"student_name", "student"})
 NUMBER_KEYS = frozenset({"student_number", "student_id", "student_no", "registration_number"})
 
-_CODE_CORE = r"[A-Z]{2,6}(?:\d{3,4}(?:[A-Z]{2,8})?|[ -]\d{3,4}[A-Z]{0,8})"
+_CODE_CORE = r"[A-Z]{2,6}(?:[ _-]?\d{3,4}[A-Z]{0,8})"
 _CODE_BOUNDARY = r"(?!\d|-\d|\.\d)\b"
 _MODULE_CODE = re.compile(
-    rf"(?m)^[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
-    rf"(?i:(?:module|course|unit|subject|paper)(?:[ \t]+code\b[ \t]*[:\-]?|[ \t]*[:\-]))"
+    rf"(?m)^[ \t]*\|?[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
+    rf"(?i:(?:module|course|unit|subject|paper)(?:[ \t]+code\b[ \t]*(?:[:\-][ \t]*\|?|\|)?|[ \t]*(?:[:\-][ \t]*\|?|\|)))"
     rf"[ \t]*({_CODE_CORE}){_CODE_BOUNDARY}"
 )
 _INLINE_MODULE_CODE = re.compile(
     rf"(?i:\bmodule(?:\s+code\b\s*[:\-]?|\s*[:\-]))\s*({_CODE_CORE}){_CODE_BOUNDARY}"
 )
 _MODULE_TITLE = re.compile(
-    r"(?im)^[ \t]*(?:module|course|unit|subject|paper)[ \t]+title[ \t]*:[ \t]*(\S.*)$"
+    r"(?im)^[ \t]*\|?[ \t]*(?:module|course|unit|subject|paper)[ \t]+(?:title|name)[ \t]*(?::[ \t]*\|?|\|)[ \t]*(\S.*)$"
 )
 _LABELLED_CODE_TITLE = re.compile(
     rf"(?m)^[ \t]*(?:#{{1,3}}[ \t]+)?(?:[-*•][ \t]+)?"
@@ -38,58 +38,26 @@ _HEADER_CODE_TITLE = re.compile(
     rf"[ \t]*(?::|[—–]|-[ \t])[ \t]*(?P<title>[A-Z][^\n]*)$"
 )
 _NON_MODULE_PREFIXES = frozenset(
-    {
-        "ANNEX",
-        "AY",
-        "BLDG",
-        "CHAP",
-        "COVID",
-        "DOI",
-        "EU",
-        "FIG",
-        "FY",
-        "GRANT",
-        "HALL",
-        "HTML",
-        "HTTP",
-        "IEEE",
-        "ISBN",
-        "ISO",
-        "ISSN",
-        "JSON",
-        "NO",
-        "PAGE",
-        "PART",
-        "PP",
-        "REF",
-        "RFC",
-        "ROOM",
-        "SARS",
-        "SEC",
-        "SECT",
-        "STEP",
-        "TAB",
-        "TASK",
-        "TERM",
-        "UK",
-        "UN",
-        "US",
-        "VOL",
-        "WEEK",
-        "YAML",
-    }
+    "ANNEX ANSI APA APR ASSESS ASTM AUG AUTUMN AY BLDG BS CASE CHAP CLASS CODE COP "
+    "COURSE COVID CVE CWE DATE DEC DOI DRAFT EN ESSAY EU EXAM FALL FEB FIG FILE FINAL "
+    "FIPS FY GDPR GRADE GRANT GROUP HALL HEFCE HTML HTTP IEEE ISBN ISO ISSN ITEM JAN "
+    "JSON JUL JULY JUN JUNE LAB LEVEL MAR MAY MLA MODULE NHS NIST NO NOV OCT OECD "
+    "OWASP PAGE PAPER PART PP QAA QUIZ REF REPORT RFC ROOM SARS SDG SEC SECT SEM SEP "
+    "SEPT SPRING STEP STUDY SUMMER TAB TASK TEAM TEF TERM UK UKRI UN UNESCO UNIT US "
+    "VOL WCAG WEEK WHO WINTER YAML YEAR".split()
 )
 _LIST_MARKER = r"(?:(?:[-*•]|\d{1,2}[.)])[ \t]+)"
 _TITLE_LEAD = rf"(?:^[ \t]*{_LIST_MARKER}?|[.!?]\s+)"
+_COVER_CLAUSE_BODY = r"((?:[^\n.]+|\.(?!\s+[A-Z]|\s*$))+)"
 _TITLE_PAGE = re.compile(
-    rf"(?im)^[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*:\s*(.+)$"
+    rf"(?im)^[ \t]*\|?[ \t]*{_LIST_MARKER}?(?:title|cover)\s+(?:page|sheet)(?:\s*\([^()\n]{{1,40}}\))?\s*(?::\s*\|?|\|)\s*(.+)$"
 )
 _TITLE_PAGE_SAYS = re.compile(
     rf"(?im){_TITLE_LEAD}"
     r"(?:(?:the|a|an|your)\s+)?(?:anonymous\s+)?"
     r"(?:title|cover)\s+(?:page|sheet)\s+"
     r"(?:(?:should|must|needs\s+to|needs)\s+|(?:with|showing|containing|including|listing)\s+)"
-    r"([^.\n]+)"
+    rf"{_COVER_CLAUSE_BODY}"
 )
 _TITLE_PAGE_WITH = re.compile(
     rf"(?im){_TITLE_LEAD}"
@@ -98,7 +66,7 @@ _TITLE_PAGE_WITH = re.compile(
     r"(?:(?:a|an|the|your)\s+)?(?:anonymous\s+)?"
     r"(?:title|cover)\s+(?:page|sheet)\s+"
     r"(?:with|showing|containing|including|listing|stating|specifying)\s+"
-    r"([^.\n]+)"
+    rf"{_COVER_CLAUSE_BODY}"
 )
 _TITLE_PAGE_ON = re.compile(
     rf"(?im){_TITLE_LEAD}"
@@ -137,12 +105,22 @@ _ANONYMOUS_MARKING = re.compile(
     r"\bsubmit(?:ted)?\s+anonymously\b"
     r")"
 )
+_ANONYMOUS_NEG_BEFORE = re.compile(r"(?i)\b(?:no|not|non[- ]?|without)\s*$")
+_ANONYMOUS_NEG_AFTER = re.compile(
+    r"(?i)^[^.;!?\n]{0,48}\b(?:does\s+not\s+apply|do\s+not\s+apply|doesn['\u2019]t\s+apply|"
+    r"will\s+not\s+apply|is\s+not\s+(?:used|applied|required|in\s+(?:place|effect|use))|"
+    r"not\s+(?:used|applied|required|applicable)|n/?a)\b"
+)
 _NON_STUDENT_NAME_ASK = re.compile(
-    r"(?i)\b(?:module|course|unit|tutor|lecturer|instructor|supervisor|marker|examiner|"
+    r"(?i)\b(?:(?:module|course|unit|programme|program|academic|clinical)\s+)?"
+    r"(?:module|course|unit|tutor|lecturer|instructor|supervisor|marker|examiner|"
+    r"leader|convenor|convener|co-?ordinator|director|assessor|professor|prof\.?|"
+    r"teacher|mentor|advis[eo]r|author|firm|employer|partner|hospital|trust|patient|"
     r"university|institution|college|school|faculty|department|company|organisation|organization|"
     r"client)(?:['\u2019]s)?\s+name\b|"
-    r"\bname\s+of\s+(?:the\s+)?(?:module|course|unit|tutor|lecturer|supervisor|university|"
-    r"institution|company|organisation|organization)\b"
+    r"\bname\s+of\s+(?:the\s+)?(?:(?:module|course|unit|programme|program)\s+)?"
+    r"(?:module|course|unit|tutor|lecturer|supervisor|leader|convenor|convener|"
+    r"co-?ordinator|director|assessor|university|institution|company|organisation|organization)\b"
 )
 _NAME_ON = re.compile(
     r"(?i)(?:include|show|print|carries|with) (?:the |a |your )?student name|"
@@ -163,7 +141,10 @@ _REG_NON_COVER = re.compile(
     r"save\s+(?:your|the)\s+file\s+as|upload\s+(?:to|via|on)|"
     r"submit(?:ted|ting)?\s+(?:via|through|on|to)\s+(?:turnitin|moodle|blackboard|canvas|vle|portal)|"
     r"log\s*in|login|sign\s*in|password|email|e-mail|subject\s+line|"
-    r"extension\s+request|mitigating\s+circumstances"
+    r"extension\s+request|mitigating\s+circumstances|"
+    r"student\s+services|helpdesk|it\s+support|technical\s+issues?|contact\s+|"
+    r"data\s+privacy|dataset|survey|anonymi[sz]ed|"
+    r"companies\s+house|company|corporate|charity|vat|tax|vehicle|patent|clinical\s+trial|ethics"
     r")\b"
 )
 _REG_COVER_CUE = re.compile(
@@ -234,13 +215,15 @@ _PROGRAMME_NAME_ASK = re.compile(rf"(?i)\b(?:{_PROGRAMME_NAME})\b")
 _PROGRAMME_FIELD = re.compile(
     r"(?i)^(?:"
     r"(?:(?:degree|course|study|academic)\s+)?program(?:me)?(?:\s+(?:name|code|title|of\s+study))?"
+    r"|degree(?:\s+(?:name|title|programme|program|course))?"
+    r"|award(?:\s+title)?"
     r"|name\s+of\s+(?:(?:the|a|an)\s+)?(?:(?:degree|course)\s+)?program(?:me)?"
     r"|(?:(?:degree|course)\s+)?program(?:me)?['\u2019]s\s+name"
     r"|partner\s+institution"
     r")$"
 )
 _BRIEF_PROGRAMME_LINE = re.compile(
-    r"(?im)^\s*(?:[-*•]\s+)?(?:\*\*)?(?:(?:degree|course)\s+)?program(?:me)?(?:\*\*)?\s*:\s*(.+?)\s*$"
+    r"(?im)^\s*(?:[-*•]\s+)?(?:\*\*)?(?:(?:degree|course)\s+)?(?:program(?:me)?|degree(?:\s+(?:title|name))?)(?:\*\*)?\s*(?::\s*\|?|\|)\s*(.+?)\s*$"
 )
 _BANDISH = re.compile(
     r"(?i)\b(?:thin|partial|sound|clear|exact|consistent|coherent|competent|"
@@ -284,7 +267,9 @@ _CRUMB_LABEL = re.compile(
     r"(?i)(?:"
     r"\b(?:length|lengths|structure|structures|presentation|formatting|layout|"
     r"margins?|tutorials|guidance|fluent|marking|criteria|criterion|rubric|"
-    r"fonts?|spacing)\b|"
+    r"fonts?|spacing|abstract|executive\s+summary|table\s+of\s+contents|"
+    r"introduction|conclusion|methodology|literature\s+review|discussion|"
+    r"recommendations?|bibliography)\b|"
     r"\bacademic\s+style\b|"
     r"\b(?:it\s+)?should\s+specify\b"
     r")"
@@ -338,7 +323,16 @@ _ASK_ARTICLE = re.compile(r"(?i)^(?:the|a|an|your)\s+")
 _ASK_TRAIL = re.compile(
     r"(?i)\s+(?:are|is|must be|should be)\s+(?:present|shown|included|stated|given)\s*$"
 )
-_NEG_START = re.compile(r"(?i)^(?:do not|don['\u2019]t|must not|should not|without|no)\b")
+_NEG_START = re.compile(
+    r"(?i)^(?:(?:the|a|an|your)\s+(?:title|cover)\s+(?:page|sheet)\s+)?"
+    r"(?:do not|don['\u2019]t|must not|should not|cannot|may not|never|"
+    r"not your|without|omit|exclude|remove|leave off|no\b)"
+)
+_CLAUSE_NEG_SPLIT = re.compile(
+    r"(?i)(?:;\s*|,\s*(?:and\s+)?(?=(?:not\s+your|without\b|no\s+(?:student\s+)?|must\s+not|should\s+not|do\s+not|don['\u2019]t|omit\b|exclude\b))|"
+    r"\band\s+(?=(?:must\s+not|should\s+not|do\s+not|don['\u2019]t|never\b|omit\b|exclude\b)))"
+)
+_ABBREV_DOT = re.compile(r"(?i)\b(nos?|e\.g|i\.e|etc|dr|prof)\.")
 
 _COVER_RESIDUE = re.compile(
     r"(?i)^(?:"
@@ -364,9 +358,9 @@ _SIZE = re.compile(r"(?i)\bsize\s+12\b")
 _HEADING_LARGER = re.compile(r"(?i)heading[^\n]{0,40}\b(?:14|16|18|larger)\b")
 _JUSTIFY = re.compile(
     r"(?i)(?:"
-    r"(?:body\s+text|text|paragraphs?|margins?|layout|formatting|pages?)\b"
-    r"[^\n.!?]{0,40}\b(?:fully\s+)?justif(?:ied|y)\b"
-    r"|\b(?:fully\s+)?justif(?:ied|y)\s+(?:body\s+)?(?:text|paragraphs?|margins?)\b"
+    r"(?:body\s+text|text|paragraphs?|margins?|layout|formatting|pages?|alignment)\b"
+    r"[^\n.!?]{0,40}\b(?:fully\s+|left\s+and\s+right\s+)?justified\b"
+    r"|\b(?:fully\s+)?justif(?:ied|y)\s+(?:(?:the|your|all)\s+)?(?:body\s+)?(?:text|paragraphs?|margins?)\b"
     r")"
 )
 
@@ -395,7 +389,7 @@ def _is_valid_module_code(code: str, *, unlabelled: bool = False) -> bool:
     prefix = prefix_match.group(1)
     if prefix in _NON_MODULE_PREFIXES:
         return False
-    if unlabelled and len(prefix) == 2 and re.match(r"^[A-Z]{2}[ -](?:19|20)\d{2}$", code):
+    if unlabelled and re.match(r"^[A-Z]{2,6}[ -](?:19|20)\d{2}$", code):
         return False
     return True
 
@@ -497,6 +491,18 @@ def _has_label(blob: str, label: str) -> bool:
     return re.search(r"(?i)(?<![a-z])" + re.escape(label) + r"(?![a-z])", blob) is not None
 
 
+def _anonymous_marking_active(labels: str) -> bool:
+    for match in _ANONYMOUS_MARKING.finditer(labels):
+        floor = max(0, match.start() - 24)
+        nl = labels.rfind("\n", floor, match.start())
+        before = labels[(nl + 1 if nl != -1 else floor) : match.start()]
+        after = labels[match.end() : match.end() + 64]
+        if _ANONYMOUS_NEG_BEFORE.search(before) or _ANONYMOUS_NEG_AFTER.match(after):
+            continue
+        return True
+    return False
+
+
 def _marking_title_asks(labels: str) -> str:
     """Title-page asks written in the marking table. Other rows are not fields."""
     span = essay_brief_io.marking_table_span(labels)
@@ -519,8 +525,14 @@ def _marking_title_asks(labels: str) -> str:
             if cell_folded in {"title page", "cover page"}:
                 continue
             if "title page" in cell_folded or "cover page" in cell_folded:
-                tail = re.split(r"(?i)\b(?:title page|cover page)\b", cell, maxsplit=1)[-1]
-                tail = tail.strip(" :.-")
+                after = re.split(r"(?i)\b(?:title page|cover page)\b", cell, maxsplit=1)[-1]
+                if not re.match(
+                    r"(?i)^\s*(?::|with\b|includ(?:e|es|ing)\b|show(?:s|ing)?\b|contain(?:s|ing)?\b|"
+                    r"list(?:s|ing)?\b|must\b|should\b|has\b|carries\b|states?\b|specif(?:y|ies)\b)",
+                    after,
+                ):
+                    continue
+                tail = after.strip(" :.-")
                 if tail:
                     found.append(tail)
                 continue
@@ -533,32 +545,50 @@ def _marking_title_asks(labels: str) -> str:
     return "\n".join(found)
 
 
-def _phrase_items(ask: str) -> list[str]:
-    """Field phrases in a title-page ask. A do-not-include sentence is not a phrase."""
-    items: list[str] = []
+def _split_cover_clauses(ask: str) -> tuple[list[str], list[str]]:
+    """Split title-page ask text into (positive_clauses, negative_clauses)."""
+    positive: list[str] = []
+    negative: list[str] = []
     for raw in ask.splitlines():
         line = _TITLE_BULLET.sub("", raw[:4000]).strip()
         if not line or line.startswith("|"):
             continue
-        for sentence in re.split(r"[.!?]+", line):
-            sentence = sentence.strip(" -*")
+        safe_line = _ABBREV_DOT.sub(r"\1", line)
+        for sentence in re.split(r"[.!?]+", safe_line):
             sentence = re.sub(r"\([^()]*\)", " ", sentence)
-            sentence = re.sub(r"\s+", " ", sentence).strip()
-            if not sentence or _NAME_OFF.search(sentence) or _NEG_START.search(sentence):
+            sentence = re.sub(r"\s+", " ", sentence).strip(" -*")
+            if not sentence:
                 continue
-            if _REG_ASK.search(sentence) and _REG_NEG.search(sentence):
-                continue
-            if _FIELD_CUE.search(sentence) and _FIELD_CUE_WORTH.search(sentence):
-                sentence = _FIELD_CUE.sub("", sentence, count=1).strip()
-                if not sentence:
+            for clause in _CLAUSE_NEG_SPLIT.split(sentence):
+                clause = clause.strip(" ,;:-*")
+                if not clause:
                     continue
-            for part in _ASK_SPLIT.split(sentence):
-                part = part.strip(" .:-*")
-                part = _ASK_LEAD.sub("", part).strip()
-                part = _ASK_ARTICLE.sub("", part).strip()
-                part = _ASK_TRAIL.sub("", part).strip(" .:-")
-                if part:
-                    items.append(part)
+                if _NEG_START.search(clause) or _NAME_OFF.search(clause):
+                    negative.append(clause)
+                elif _REG_ASK.search(clause) and _REG_NEG.search(clause):
+                    negative.append(clause)
+                else:
+                    positive.append(clause)
+    return positive, negative
+
+
+def _phrase_items(ask: str) -> list[str]:
+    """Field phrases in a title-page ask. Negated clauses are excluded without wiping siblings."""
+    items: list[str] = []
+    positive, _negative = _split_cover_clauses(ask)
+    for clause in positive:
+        sentence = clause
+        if _FIELD_CUE.search(sentence) and _FIELD_CUE_WORTH.search(sentence):
+            sentence = _FIELD_CUE.sub("", sentence, count=1).strip()
+            if not sentence:
+                continue
+        for part in _ASK_SPLIT.split(sentence):
+            part = part.strip(" .:-*")
+            part = _ASK_LEAD.sub("", part).strip()
+            part = _ASK_ARTICLE.sub("", part).strip()
+            part = _ASK_TRAIL.sub("", part).strip(" .:-")
+            if part:
+                items.append(part)
     return items
 
 
@@ -601,7 +631,9 @@ def _plausible_field(phrase: str) -> bool:
         return False
     if not re.search(r"[A-Za-z]", phrase):
         return False
-    if len(words) <= 3 and _BANDISH.search(phrase):
+    if (len(words) <= 3 or re.search(r"(?i)\b(?:is|are|was|were)\b", phrase)) and _BANDISH.search(
+        phrase
+    ):
         return False
     folded = phrase.casefold()
     if folded in {"title page", "cover page", "front page", "criterion", "feedback"}:
@@ -765,13 +797,11 @@ def _without_programme_name(text: str) -> str:
 
 
 def _positive_name_ask(ask: str) -> bool:
-    """True when a title-page sentence asks for the name and does not ban it."""
-    for sentence in re.split(r"[\n.!?]+", ask):
-        if not _has_label(_without_programme_name(sentence.casefold()), "name"):
-            continue
-        if _NAME_OFF.search(sentence) or _NEG_START.search(sentence):
-            continue
-        return True
+    """True when a positive title-page clause asks for the student's name."""
+    positive, _negative = _split_cover_clauses(ask)
+    for clause in positive:
+        if _has_label(_without_programme_name(clause.casefold()), "name"):
+            return True
     return False
 
 
@@ -787,7 +817,7 @@ def title_page_spec(text: str) -> dict[str, Any]:
     if not isinstance(text, str) or not text.strip():
         return spec
     labels = _plain_brief(text)
-    if _NAME_OFF.search(labels) or _ANONYMOUS_MARKING.search(labels):
+    if _NAME_OFF.search(labels) or _anonymous_marking_active(labels):
         spec["name"] = "forbidden"
     elif _NAME_ON.search(labels):
         spec["name"] = "required"
@@ -795,19 +825,28 @@ def title_page_spec(text: str) -> dict[str, Any]:
     ask = "\n".join(
         part for part in (_title_page_blob(labels), _marking_title_asks(labels)) if part
     )
-    folded = ask.casefold()
-    if folded:
+    if ask:
+        positive_clauses, negative_clauses = _split_cover_clauses(ask)
+        positive_folded = "\n".join(positive_clauses).casefold()
+        negative_folded = "\n".join(negative_clauses).casefold()
+        forbidden_fields = {
+            key
+            for label, key in _TITLE_LABELS
+            if key != "name" and _has_label(negative_folded, label)
+        }
         for label, key in _TITLE_LABELS:
+            if key in forbidden_fields:
+                continue
             if key == "name" and spec["name"] == "forbidden":
                 continue
             if key == "name" and not _positive_name_ask(ask):
                 continue
             if key == "registration" and not spec["registration"]:
                 continue
-            if _has_label(folded, label) and key not in spec["fields"]:
+            if _has_label(positive_folded, label) and key not in spec["fields"]:
                 spec["fields"].append(key)
         phrases = _phrase_items(ask)
-        if "assignment_title" not in spec["fields"]:
+        if "assignment_title" not in spec["fields"] and "assignment_title" not in forbidden_fields:
             for phrase in phrases:
                 cleaned = _ASK_ARTICLE.sub("", phrase.casefold().strip()).strip()
                 if cleaned == "title":
@@ -821,6 +860,8 @@ def title_page_spec(text: str) -> dict[str, Any]:
                     break
         if "name" in spec["fields"] and spec["name"] == "silent":
             spec["name"] = "required"
+        if forbidden_fields:
+            spec["fields"] = [key for key in spec["fields"] if key not in forbidden_fields]
     if spec["name"] == "forbidden":
         spec["fields"] = [key for key in spec["fields"] if key != "name"]
     if not spec["registration"]:

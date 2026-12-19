@@ -428,3 +428,69 @@ def test_diary_split_list_preserves_compound_and_ampersand_names() -> None:
     assert diary.named_entries(
         "One entry for each occasion: North occasion and South occasion."
     ) == ["North occasion", "South occasion"]
+
+
+def test_explicit_format_negations_and_report_modifiers_override_diary_heuristics(
+    workspace,
+) -> None:
+    # Explicit Format/Genre beats heuristic diary signals and diary titles.
+    for code, brief_text, expected in (
+        (
+            "NURS3001",
+            "Format: Essay\nQuestion: Critically evaluate the role of a reflective journal in nursing education, analysing evidence and clinical decisions.\n",
+            "essay",
+        ),
+        (
+            "NURS3002",
+            "Format:\u00a0Report\nThis is a business report, not a reflective diary. Analyse strategic decisions with evidence.\n",
+            "report",
+        ),
+        (
+            "NURS3003",
+            "Genre: Essay\nTitle: Evaluating the reflective diary in teacher training\nAnalyse evidence and decisions.\n",
+            "essay",
+        ),
+        (
+            "BMAN3010",
+            "Task: Do not write an essay; write a business report evaluating supply chain risk.\n",
+            "report",
+        ),
+        (
+            "MGMT4020",
+            "Assessment Task: Write a formal business report analysing corporate governance decisions using agency theory.\n"
+            "Note: Unlike a reflective diary, do not write personal entries or use first person.\n",
+            "report",
+        ),
+        (
+            "FIN3001",
+            "Format: Financial Report\nQuestion: Evaluate liquidity.\n",
+            "report",
+        ),
+        (
+            "FIN3002",
+            "Task: Write an individual 2,500-word business report on capital structure.\n",
+            "report",
+        ),
+        (
+            "CHEM2001",
+            "Genre: Lab report\nQuestion: Measure viscosity.\n",
+            "report",
+        ),
+    ):
+        _write_brief(code, brief_text)
+        seq = _open(code)
+        assert read_assignment(seq)["format"] == expected, code
+
+    # Positive reflective log / learning journal recognition.
+    log_brief = (
+        "Assignment Title: Clinical Reflective Log\n"
+        "Write 5 weekly entries reflecting on your own practice and learning events "
+        "using Gibbs' reflective cycle.\n"
+    )
+    assert genre_from_brief_text(log_brief) == "diary"
+    assert (
+        genre_from_brief_text(
+            "Write a formal business report. Unlike a reflective diary, do not write personal entries."
+        )
+        != "diary"
+    )

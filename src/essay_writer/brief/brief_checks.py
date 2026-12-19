@@ -11,7 +11,6 @@ from typing import Any
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
-    filter_non_reference_brief_lines,
     mark_scheme_text,
     referencing_style_notice,
     study_defaults_allowed,
@@ -19,7 +18,14 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.brief.brief_io import module_brief_text
 from essay_writer.brief.programme import MODULE_EXAMPLES
-from essay_writer.citations.textutil import WORD, count_words, norm_space, sentences
+from essay_writer.brief.referencing_detect import detect_referencing_styles
+from essay_writer.citations.textutil import (
+    WORD,
+    count_words,
+    norm_space,
+    sentences,
+    word_band_from_brief_text,
+)
 from essay_writer.citations.writer_markers import has_markers, mask_markers
 from essay_writer.workspace.paths import module_code
 
@@ -210,36 +216,6 @@ _INDIVIDUAL_WORK = re.compile(
     r"|\b(?:assessed|marked|submitted|completed|written)\s+individually\b"
     r")"
 )
-_HARVARD_NON_REF_LINE = re.compile(
-    r"(?i)\bharvard\s++(?:business|law|medical|kennedy|divinity|graduate|college|"
-    r"university(?:\s++press)?|press|case\s++stud(?:y|ies))\b"
-)
-_HARVARD_APA_SLASH = re.compile(r"(?i)\b(?:harvard\s*/\s*apa|apa\s*/\s*harvard)\b")
-_HARVARD_APA = re.compile(r"(?i)harvard\s*/\s*apa|\bharvard\b.*\bapa\b|\bapa\b.*\bharvard\b")
-_NEG_APA = re.compile(
-    r"(?i)(?:"
-    r"\b(?:not|no|never|avoid|without|rather\s++than|instead\s++of|do\s++not\s++use|don['’]t\s++use)\s++"
-    r"(?:use\s++)?(?:the\s++)?apa\b"
-    r"|\bapa"
-    r"(?:\s*+\([^()\n]{1,40}\))?"
-    r"(?:\s++(?:[1-9]|1\d)(?:st|nd|rd|th)(?:\s++ed(?:ition)?\.?)?)?"
-    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
-    r"\s++(?:(?:is|are)\s++(?:not|never)|(?:must|should)\s++not(?:\s++be)?|"
-    r"not\s++(?:accepted|acceptable|allowed|permitted|used|required))\b"
-    r")"
-)
-_NEG_HARVARD = re.compile(
-    r"(?i)(?:"
-    r"\b(?:not|no|never|avoid|without|rather\s++than|instead\s++of|do\s++not\s++use|don['’]t\s++use)\s++"
-    r"(?:use\s++)?(?:the\s++)?(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)[\s-]++)?harvard\b"
-    r"|\b(?:(?:australian|au|agps|unsw|uts|cite\s++them\s++right|ctr|uk|british)[\s-]++)?harvard"
-    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
-    r"(?:\s*+\([^()\n]{1,40}\))?"
-    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
-    r"\s++(?:(?:is|are)\s++(?:not|never)|(?:must|should)\s++not(?:\s++be)?|"
-    r"not\s++(?:accepted|acceptable|allowed|permitted|used|required))\b"
-    r")"
-)
 _TOTAL_100 = re.compile(
     r"(?i)(?:"
     r"\|\s*(?:total|overall|sum)\b[^|\n]*\|\s*100\s*%\s*\|?"
@@ -298,8 +274,13 @@ _TOTAL_HINT = re.compile(
     r"(?i)\b(?:total|overall|whole|words?|word\s*count|essay|report|assignment|piece|submission|coursework|diary)\b"
 )
 _NOT_TOTAL = re.compile(
-    r"(?i)\b(?:each|per|every|entry|entries|section|sections|part|parts|minimum|maximum|least|most)\b"
+    r"(?i)\b(?:each|per|every|entry|entries|section|sections|part|parts|penalt(?:y|ies)|penalis\w*|penaliz\w*|deduct\w*)\b"
 )
+_MIN_BOUND_CUE = re.compile(r"(?i)\b(?:minimum|at\s+least|no\s+(?:less|fewer)\s+than)\b")
+_MAX_BOUND_CUE = re.compile(
+    r"(?i)\b(?:maximum|at\s+most|capped\s+at|no\s+more\s+than|not\s+exceed(?:ing)?)\b"
+)
+_THRESHOLD_PREFIX = re.compile(r"(?i)\b(?:under|below|fewer\s+than|less\s+than|per|every)\s*$")
 _RANGE_TOKEN = re.compile(r"\d[\d,]*\s*(?:[-–—]|to)\s*\d[\d,]*")
 _SENTENCE_LINE = re.compile(r"(?<=[.!?])\s+")
 # Parts that have their own length. A count next to one is not the whole-piece
@@ -379,27 +360,38 @@ def stated_word_totals(text: str) -> list[int]:
     """Whole-piece word counts the brief states, in the order it states them.
 
     A per-entry or per-section length, a part's own length (a labeled line or a
-    sentence such as "The abstract is limited to 150 words"), a minimum or
-    maximum, and a printed range are not this list. Nothing is inferred from a
-    percentage.
+    sentence such as "The abstract is limited to 150 words"), a penalty threshold,
+    a compatible min/max band endpoint, and a printed range are not this list.
     """
     if not isinstance(text, str) or not text.strip():
         return []
+    band = word_band_from_brief_text(text)
+    band_edges = {v for k in ("min", "max") if isinstance((v := band.get(k)), int)}
+    band_limit = band.get("limit") if isinstance(band.get("limit"), int) else None
     totals: list[int] = []
     for line in text.splitlines():
         for sentence in _SENTENCE_LINE.split(line):
             if _NOT_TOTAL.search(sentence) or not _TOTAL_HINT.search(sentence):
                 continue
+            has_min = _MIN_BOUND_CUE.search(sentence) is not None
+            has_max = _MAX_BOUND_CUE.search(sentence) is not None
+            if has_min and has_max:
+                continue
             ranges = [match.span() for match in _RANGE_TOKEN.finditer(sentence)]
             for match in _WORD_COUNT.finditer(sentence):
                 if any(start <= match.start() < end for start, end in ranges):
                     continue
-                if _PART_LABEL.search(sentence[max(0, match.start() - 50) : match.start()]):
+                before = sentence[max(0, match.start() - 50) : match.start()]
+                if _PART_LABEL.search(before) or _THRESHOLD_PREFIX.search(before):
                     continue
                 if _is_prose_part_limit(sentence, match.start()):
                     continue
                 value = int(match.group(1).replace(",", ""))
-                if 100 <= value <= 20000 and value not in totals:
+                if not (100 <= value <= 20000):
+                    continue
+                if (has_min or has_max) and totals and band_limit in totals and value in band_edges:
+                    continue
+                if value not in totals:
                     totals.append(value)
     return totals
 
@@ -488,20 +480,12 @@ def section_budget_issues(
 
 
 def _has_harvard_apa_clash(text: str) -> bool:
-    """True when the brief positively asks for both Harvard and APA without excluding one."""
-    filtered = "\n".join(filter_non_reference_brief_lines(text))
-    cleaned_text = _HARVARD_NON_REF_LINE.sub(" ", filtered)
-    if _HARVARD_APA_SLASH.search(cleaned_text):
-        return True
-    for line in cleaned_text.splitlines():
-        if _HARVARD_APA.search(line) is None:
-            continue
-        neg_apa = _NEG_APA.search(line) is not None
-        neg_harvard = _NEG_HARVARD.search(line) is not None
-        if neg_apa != neg_harvard:
-            continue
-        return True
-    return False
+    """True when the brief has conflicting Harvard and APA directives (not a valid choice)."""
+    detection = detect_referencing_styles(text)
+    supported = set(detection.get("supported_styles") or ())
+    has_harvard = bool(supported & {"harvard_ctr", "harvard_au"})
+    has_apa = "apa7" in supported
+    return has_harvard and has_apa and bool(detection.get("style_conflict"))
 
 
 def brief_contradictions(text: str) -> list[str]:

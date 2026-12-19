@@ -16,12 +16,45 @@ from camp_cite.names import fold_name as fold_name
 from essay_writer.citations.writer_markers import mask_markers
 from essay_writer.research.sources import family_name
 
-_EMPHASIS = re.compile(r"[*_`]+")
-_WORD_TOKEN = re.compile(r"(?i)words?")
+_EMPHASIS = re.compile(r"[*`]+|(?<![A-Za-z0-9])_+|_+(?![A-Za-z0-9])")
+_WORD_TOKEN = re.compile(r"(?i)\bwords?\b")
 _RANGE = re.compile(r"(\d[\d,]*)\s*(?:–|-|—|to)\s*(\d[\d,]*)")
-_STATED_COUNT = re.compile(r"(?i)\b(\d[\d,]*)\s+words?\b")
+_STATED_COUNT = re.compile(
+    r"(?i)\b(\d[\d,]*)[ \t]+words?\b(?![ \t]+(?:limit|count|length|band|target|budget)\b)"
+)
 _SECTION_NEAR = re.compile(
     r"(?i)\b(?:each|per|every)\s+(?:entry|section|part)\b|\bper[- ]entry\b|\beach entry\b"
+)
+_COMPONENT_LABEL = re.compile(
+    r"(?i)(?:^|[\n;,.])\s*(?:[-*•]\s*)?"
+    r"(?:part\s+[a-z0-9]+|section\s+[a-z0-9]+|task\s+[a-z0-9]+|question\s+[a-z0-9]+|"
+    r"abstract|executive\s+summary|introduction|conclusion|methodology|literature\s+review|"
+    r"reference\s+list|references|bibliography|appendix|appendices|title\s+page|cover\s+page)"
+    r"\s*(?::|[-–—]|\()"
+)
+_COMPONENT_SUBJECT = re.compile(
+    r"(?i)^\s*(?:[-*•]\s*)?(?:(?:the|a|an|your|its|this|that)\s+)?"
+    r"(?:part\s+[a-z0-9]+|section\s+[a-z0-9]+|task\s+[a-z0-9]+|"
+    r"abstract|executive\s+summary|introduction|conclusion|reference\s+list|"
+    r"references|bibliography|appendix|appendices)\b"
+)
+_NON_TOTAL_PREFIX = re.compile(
+    r"(?i)\b(?:per|every|for\s+each|under|below|fewer\s+than|less\s+than|over\s+by|exceeds?\s+by)\s*$"
+)
+_PENALTY_CUE = re.compile(
+    r"(?i)(?:-\s*\d+(?:\.\d+)?\s*%|\bpenalt(?:y|ies)|penalis|penaliz|deduct(?:ed|ion)?\b)"
+)
+_RANGE_NON_WORD_BEFORE = re.compile(
+    r"(?i)\b(?:year|academic\s+year|period|era|cohort|session|grade|mark|band|score|scale)\b[^.;!?\n]{0,20}$"
+)
+_EXPLICIT_TOLERANCE = re.compile(
+    r"(?i)(?:±|\+\s*+/\s*+-|plus\s++or\s++minus)\s*+(\d{1,2}(?:\.\d+)?)\s*+%"
+)
+_TOLERANCE_NEGATED = re.compile(
+    r"(?i)(?:\b(?:no|without(?:\s++(?:any|a))?)\s++(?:\+\s*+/\s*+-|±|\+)\s*+\d|"
+    r"(?:\+\s*+/\s*+-|±|\+)\s*+\d{1,2}(?:\.\d+)?\s*+%\s*+"
+    r"(?:(?:leeway|allowance|tolerance|margin|buffer|overrun|rule|policy)\s++)?"
+    r"(?:does\s++not|do\s++not|will\s++not|shall\s++not|cannot|doesn['’]t|won['’]t)\s++apply\b)"
 )
 _CITATIONS_COUNT = re.compile(
     r"(?i)(?:"
@@ -58,13 +91,23 @@ _STRICT_MAX_BEFORE = re.compile(
     r"\b(?:max(?:imum)?|strict|hard)\s++(?:word\s++)?(?:count|limit|length)\b[^.;!?\n]{0,48}$"
     r"|\b(?:max(?:imum)?(?:\s++(?:of|is))?|strict(?:ly)?(?:\s++max(?:imum)?)?|"
     r"must\s++not\s++exceed|should\s++not\s++exceed|cannot\s++exceed|may\s++not\s++exceed|"
-    r"not\s++(?:to\s++)?exceed|no\s++more\s++than|capped\s++at|"
+    r"not\s++(?:to\s++)?exceed(?:ing)?|no\s++more\s++than|at\s++most|capped\s++at|"
     r"up\s++to\s++a\s++max(?:imum)?\s++of)\s*+(?::\s*+)?(?:about\s++|approximately\s++)?$"
     r")"
 )
 _STRICT_MAX_AFTER = re.compile(
     r"(?i)^\s*+(?:[,;:\-(]|\bis\s++a\b)?\s*+"
     r"(?:(?:strict|hard|absolute)\s++)?max(?:imum)?(?:\s*+[,;.)]|\s*+$)"
+)
+_STRICT_MIN_BEFORE = re.compile(
+    r"(?i)(?:"
+    r"\bmin(?:imum)?\s++(?:word\s++)?(?:count|limit|length)\b[^.;!?\n]{0,48}$"
+    r"|\b(?:min(?:imum)?(?:\s++(?:of|is))?|at\s++least|"
+    r"no\s++(?:less|fewer)\s++than|not\s++(?:less|fewer)\s++than)\s*+(?::\s*+)?$"
+    r")"
+)
+_STRICT_MIN_AFTER = re.compile(
+    r"(?i)^\s*+(?:[,;:\-(]|\bis\s++a\b)?\s*+min(?:imum)?(?:\s*+[,;.)]|\s*+$)"
 )
 
 
@@ -84,12 +127,14 @@ def _count_token(token: str) -> int:
 
 
 def decode_stored_text(raw: bytes) -> str:
-    """Decode a text file. UTF-8 and UTF-16 are accepted when a BOM marks them.
+    """Decode a text file. UTF-8, UTF-16, and UTF-32 are accepted when a BOM marks them.
 
     Other encodings raise UnicodeDecodeError. The caller says to re-save as UTF-8.
     """
     if raw.startswith(b"\xef\xbb\xbf"):
         return raw.decode("utf-8-sig")
+    if raw.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        return raw.decode("utf-32")
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return raw.decode("utf-16")
     return raw.decode("utf-8")
@@ -99,43 +144,134 @@ def unmarked_labels(text: str) -> str:
     """Drop markdown emphasis so Genre, Format, and Question labels can be read.
 
     **Genre:** report and *Format:* essay are the same labels as the plain lines.
-    The stored brief is unchanged.
+    Intra-word underscores (such as BUS_501) are preserved. The stored brief is unchanged.
     """
     if not isinstance(text, str) or not text:
         return ""
     return "\n".join(_EMPHASIS.sub("", line) for line in text.splitlines())
 
 
+def _sentence_bounds(text: str, pos: int) -> tuple[int, int]:
+    """Bounds (start, end) of the sentence or line containing ``pos``."""
+    floor = max(0, pos - 400)
+    ceil = min(len(text), pos + 400)
+    left = text.rfind("\n", floor, pos)
+    if left == -1:
+        left = floor - 1
+    for sep in (".", "!", "?", ";"):
+        idx = pos
+        while True:
+            found = text.rfind(sep, max(floor, left + 1), idx)
+            if found == -1:
+                break
+            if (
+                sep == "."
+                and found > 0
+                and found + 1 < len(text)
+                and text[found - 1].isdigit()
+                and text[found + 1].isdigit()
+            ):
+                idx = found
+                continue
+            left = max(left, found)
+            break
+    start = left + 1
+    right = ceil
+    nl = text.find("\n", pos, right)
+    if nl != -1:
+        right = min(right, nl)
+    for sep in (".", "!", "?", ";"):
+        idx = pos
+        while idx < right:
+            found = text.find(sep, idx, right)
+            if found == -1:
+                break
+            if (
+                sep == "."
+                and found > 0
+                and found + 1 < len(text)
+                and text[found - 1].isdigit()
+                and text[found + 1].isdigit()
+            ):
+                idx = found + 1
+                continue
+            right = found
+            break
+    return start, right
+
+
+def _is_component_sentence(sentence: str, local_start: int | None = None) -> bool:
+    if re.search(r"(?i)\b(?:not\s+counted|excluded|not\s+included)\b", sentence):
+        return False
+    head = sentence if local_start is None else sentence[:local_start]
+    if _COMPONENT_LABEL.search(head):
+        return True
+    if _COMPONENT_SUBJECT.match(sentence):
+        return True
+    return False
+
+
 def _count_role(text: str, start: int, end: int) -> str:
-    """Entry length is marked only in the same sentence as the count."""
-    left = max(text.rfind("\n", 0, start), text.rfind(".", 0, start))
-    window = text[left + 1 : end + 40]
+    """Classify a word-count match as 'section', 'component', 'non_total', or 'total'."""
+    sent_start, sent_end = _sentence_bounds(text, start)
+    sentence = text[sent_start:sent_end]
+    local_start = start - sent_start
+    local_end = end - sent_start
+    before = sentence[:local_start]
+    if _NON_TOTAL_PREFIX.search(before):
+        return "non_total"
+    if _PENALTY_CUE.search(sentence) and local_end <= len(sentence):
+        raw_num = _STATED_COUNT.match(sentence[local_start:local_end])
+        if raw_num is not None and _count_token(raw_num.group(1)) <= 500:
+            return "non_total"
+    window = text[sent_start : min(len(text), end + 40)]
     if _SECTION_NEAR.search(window):
         return "section"
+    if _is_component_sentence(sentence, local_start):
+        return "component"
     return "total"
 
 
 def _matches_for(text: str, pattern: re.Pattern[str], role: str) -> list[re.Match[str]]:
     matches = list(pattern.finditer(text))
-    sectionish = [
-        match for match in matches if _count_role(text, match.start(), match.end()) == "section"
-    ]
-    plain = [
-        match for match in matches if _count_role(text, match.start(), match.end()) != "section"
-    ]
+    classified = [(match, _count_role(text, match.start(), match.end())) for match in matches]
+    sectionish = [m for m, kind in classified if kind == "section"]
+    totals = [m for m, kind in classified if kind == "total"]
     if role == "section":
         return sectionish
-    if sectionish and plain:
-        return plain
-    if sectionish:
-        return []
-    return matches
+    if totals:
+        return totals
+    return []
+
+
+def _sentence_has_explicit_tolerance(sentence: str) -> float | None:
+    if _TOLERANCE_NEGATED.search(sentence):
+        return None
+    match = _EXPLICIT_TOLERANCE.search(sentence)
+    if match is None:
+        return None
+    pct = float(match.group(1))
+    if 0.0 < pct <= 50.0:
+        return pct / 100.0
+    return None
+
+
+def _has_global_strict_max(text: str) -> bool:
+    for raw_line in text.splitlines():
+        for sentence in re.split(r"(?<!\d)[.!?]+(?!\d)", raw_line):
+            if not sentence.strip():
+                continue
+            if _SECTION_NEAR.search(sentence) or _is_component_sentence(sentence):
+                continue
+            if _STRICT_MAX_GLOBAL.search(sentence):
+                return True
+    return False
 
 
 def _is_strict_max(text: str, stated_match: re.Match[str], *, allow_global: bool) -> bool:
     """True when the brief explicitly states a strict maximum / no +10% leeway."""
-    if allow_global and _STRICT_MAX_GLOBAL.search(text):
-        return True
+    sent_start, sent_end = _sentence_bounds(text, stated_match.start())
+    sentence = text[sent_start:sent_end]
     start = stated_match.start()
     end = stated_match.end()
     line_start = text.rfind("\n", 0, start)
@@ -162,7 +298,45 @@ def _is_strict_max(text: str, stated_match: re.Match[str], *, allow_global: bool
         if idx != -1:
             after_end = idx
     after = text[end:after_end]
-    return _STRICT_MAX_AFTER.search(after) is not None
+    if _STRICT_MAX_AFTER.search(after) is not None:
+        return True
+    if allow_global and _sentence_has_explicit_tolerance(sentence) is None:
+        return _has_global_strict_max(text)
+    return False
+
+
+def _is_strict_min(text: str, stated_match: re.Match[str]) -> bool:
+    """True when the stated count is an explicit minimum bound (e.g. 'minimum 2,000 words')."""
+    sent_start, sent_end = _sentence_bounds(text, stated_match.start())
+    before = text[sent_start : stated_match.start()]
+    if _STRICT_MIN_BEFORE.search(before):
+        return True
+    after = text[stated_match.end() : sent_end]
+    return _STRICT_MIN_AFTER.search(after) is not None
+
+
+def _is_plausible_word_range(sentence: str, found: re.Match[str], left: int, right: int) -> bool:
+    if right <= left:
+        return False
+    after = sentence[found.end() :]
+    before = sentence[: found.start()]
+    if re.match(r"^\s*%", after):
+        return False
+    if _NON_TOTAL_PREFIX.search(before):
+        return False
+    directly_words = re.match(r"(?i)^\s*words?\b", after) is not None
+    if right <= 100 and not directly_words:
+        return False
+    if (
+        1900 <= left <= 2100
+        and 1900 <= right <= 2100
+        and (right - left) <= 20
+        and not directly_words
+    ):
+        return False
+    if not directly_words and _RANGE_NON_WORD_BEFORE.search(before):
+        return False
+    return True
 
 
 def _band_from_matches(
@@ -172,32 +346,41 @@ def _band_from_matches(
     *,
     allow_global_strict: bool = False,
 ) -> dict[str, Any]:
-    """One band. A bare count uses the ten-percent band. A printed range wins."""
+    """One band. A bare count uses the ten-percent band (or stated ±X%). A printed range wins."""
     rules: dict[str, Any] = {}
     low: int | None = None
     high: int | None = None
     for match in word_matches:
-        window = text[max(0, match.start() - 80) : match.end() + 80]
-        found = _RANGE.search(window)
-        if found is None:
-            continue
-        left = _count_token(found.group(1))
-        right = _count_token(found.group(2))
-        if left > right:
-            left, right = right, left
-        if right <= left:
-            continue
-        low, high = left, right
-        break
+        sent_start, sent_end = _sentence_bounds(text, match.start())
+        sentence = text[sent_start:sent_end]
+        for found in _RANGE.finditer(sentence):
+            left = _count_token(found.group(1))
+            right = _count_token(found.group(2))
+            if left > right:
+                left, right = right, left
+            if not _is_plausible_word_range(sentence, found, left, right):
+                continue
+            low, high = left, right
+            break
+        if low is not None:
+            break
     stated: int | None = None
     if stated_matches:
         stated = _count_token(stated_matches[0].group(1))
     if low is None and stated is not None and stated > 0:
-        low = round(stated * 0.9)
+        sent_start, sent_end = _sentence_bounds(text, stated_matches[0].start())
+        sentence = text[sent_start:sent_end]
+        explicit_tol = _sentence_has_explicit_tolerance(sentence)
+        tol = explicit_tol if explicit_tol is not None else 0.1
         if _is_strict_max(text, stated_matches[0], allow_global=allow_global_strict):
+            low = round(stated * (1.0 - tol))
             high = stated
+        elif _is_strict_min(text, stated_matches[0]):
+            low = stated
+            high = round(stated * (1.0 + tol))
         else:
-            high = round(stated * 1.1)
+            low = round(stated * (1.0 - tol))
+            high = round(stated * (1.0 + tol))
     if low is None or high is None:
         return rules
     rules["min"] = low

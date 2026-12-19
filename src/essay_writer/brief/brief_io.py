@@ -8,7 +8,13 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.citations.textutil import unmarked_labels
-from essay_writer.workspace.paths import BRIEF_NAMES, essay_dir
+from essay_writer.workspace.paths import (
+    BRIEF_NAMES,
+    essay_dir,
+    refuse_absolute_symlink_chain,
+    work_dir,
+    workspace_root,
+)
 
 _BRIEF_ASK: ContextVar[dict[str, str] | None] = ContextVar("essay_writer_brief_ask", default=None)
 _OPENING_ASK: ContextVar[dict[str, Any] | None] = ContextVar(
@@ -22,12 +28,20 @@ _TABLE_HEADING = re.compile(
     r"(?:[^.;!?\n–—\-:|]{1,64}[–—\-:|]\s*+)?"
     r"(?:(?:generic|undergraduate|postgraduate|module)\s++)?"
     r"(?:marking\s++criteria(?:\s*+/\s*+feedback\s++form)?|"
-    r"assessment\s++criteria|grade\s++descriptors|marking\s++table|feedback\s++form)\b"
+    r"assessment\s++criteria|grade\s++descriptors|marking\s++table|feedback\s++form|"
+    r"(?:marking\s++|assessment\s++)?rubric)\b"
 )
-_KNOWN_SCHEME = re.compile(r"(?i)^#{0,3}\s*(?:mark scheme|marking guidelines?|rubric)\b")
+_CONTINUATION_HEAD = re.compile(
+    r"(?i)^#{0,3}\s*+(?:"
+    r"(?:page\s++\d+|rubric|marking\s++(?:criteria|scheme|rubric|table)|"
+    r"assessment\s++criteria|grade\s++descriptors)[^\n]{0,40}\bcont(?:inued|\.)\b"
+    r"|page\s++\d+\s*+(?:\([^)\n]{0,30}\))?\s*+$"
+    r")"
+)
+_KNOWN_SCHEME = re.compile(r"(?i)^#{0,3}\s*(?:mark scheme|marking guidelines?)\b")
 _FORM_FIELD = re.compile(
     r"(?i)^(?:#{0,3}\s*)?(?:participant number|comments|strengths|"
-    r"areas for improvement|marker(?:'s|s)? comments)\b"
+    r"areas for improvement|marker(?:['’]s|s)? comments)\b"
 )
 _HAS_BAND = re.compile(
     r"(?im)(?:\d{1,3}\s*+\+|\d{1,3}\s*+[-–]\s*+\d{1,3}|"
@@ -39,7 +53,8 @@ _HAS_BAND = re.compile(
 )
 _RUBRIC_LEAD = re.compile(
     r"(?i)^(?:\|\s*)?(?:item\s*/\s*criteria|item\s*/\s*criterion|criteria|criterion|"
-    r"marking\s+criteria|assessment\s+criteria|component|dimension|aspect|"
+    r"marking\s+criteria|assessment\s+criteria|assessment\s+area|marking\s+area|"
+    r"component|dimension|aspect|area|element|domain|"
     r"classification|category|grade|band)\b"
 )
 _BAND_RANGE_TOKEN = re.compile(r"(?<!\d)(?:\d{1,3}\s*\+|\d{1,3}\s*[-–]\s*\d{1,3})(?!\d)")
@@ -47,13 +62,21 @@ _NAMED_BAND_TOKEN = re.compile(
     r"(?i)\b(?:1st|first(?:\s+class)?|2:1|2:2|3rd|high\s+distinction|distinction|merit|credit|"
     r"pass|fail|(?:upper|middle|mid|lower)\s+(?:100|[1-9]?\d))\b"
 )
+_AU_ABBREV_BANDS = frozenset({"HD", "D", "DN", "C", "CR", "P", "PS", "F", "FL", "N"})
 _TABULAR_SEP = re.compile(r"\||\t| {2,}")
 _RUBRIC_STOP_LABEL = re.compile(
     r"(?i)^#{0,3}\s*+(?:assignment\s++question|essay\s++question|report\s++question|"
     r"question|assessment\s++task|assignment\s++task|task\s++description|task|prompt|"
     r"assignment\s++ask|ask)\s*+(?::\s*+)?$"
 )
-PERCENT_RE = re.compile(r"(?<!\d)(\d{1,3})\s*%")
+_PLAIN_SECTION_STOP = re.compile(
+    r"(?i)^(?:format|genre|word\s++(?:count|limit)|length|formatting|layout|presentation|"
+    r"title\s++page|cover\s++page|referencing(?:\s++style)?|submission(?:\s++(?:date|deadline|details?|requirements?|guidelines?))?|"
+    r"deadline|due\s++date|instructions?|general\s++instructions?|learning\s++outcomes?|"
+    r"module\s++(?:code|title|name)|course\s++(?:code|title|name)|programme|degree)\s*+:"
+)
+PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
+_MAX_BRIEF_TEXT_BYTES = 10 * 1024 * 1024
 
 
 def begin_brief_ask() -> tuple[Token[dict[str, str] | None], Token[dict[str, Any] | None]]:
@@ -85,15 +108,61 @@ def keep_opening(essay_id: str, opening: Any) -> None:
         cache[essay_id] = opening
 
 
+def _candidate_brief_folders(essay_id: str) -> list[Path]:
+    folders = [essay_dir(essay_id)]
+    wdir = work_dir(essay_id)
+    if wdir != folders[0]:
+        folders.append(wdir)
+    return folders
+
+
+def _safe_folder_and_file(folder: Path, path: Path) -> bool:
+    if folder.is_symlink() or path.is_symlink():
+        return False
+    try:
+        refuse_absolute_symlink_chain(path)
+        ws_root = workspace_root().resolve()
+        folder_resolved = folder.resolve()
+        path_resolved = path.resolve()
+    except OSError:
+        return False
+    return folder_resolved.is_relative_to(ws_root) and path_resolved.is_relative_to(folder_resolved)
+
+
+def _decode_brief_fallback(path: Path) -> str:
+    if path.suffix.lower() not in {".md", ".txt"}:
+        return ""
+    if path.is_symlink() or not path.is_file():
+        return ""
+    try:
+        if path.stat().st_size > _MAX_BRIEF_TEXT_BYTES:
+            return ""
+        raw = path.read_bytes()
+    except OSError:
+        return ""
+    if b"\x00" in raw:
+        return ""
+    for encoding in ("cp1252", "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return ""
+
+
 def brief_path(essay_id: str) -> Path | None:
     """First non-empty brief file (``brief.md``, ``brief.txt``, ``brief.docx``, ``brief.pdf``) on disk."""
-    folder = essay_dir(essay_id)
-    for name in _BRIEF_READ_ORDER:
-        if name not in BRIEF_NAMES:
+    for folder in _candidate_brief_folders(essay_id):
+        if folder.is_symlink() or not folder.is_dir():
             continue
-        path = folder / name
-        if path.is_file() and path.stat().st_size > 0:
-            return path
+        for name in _BRIEF_READ_ORDER:
+            if name not in BRIEF_NAMES:
+                continue
+            path = folder / name
+            if not _safe_folder_and_file(folder, path):
+                continue
+            if path.is_file() and path.stat().st_size > 0:
+                return path
     return None
 
 
@@ -117,21 +186,48 @@ def _read_module_brief(essay_id: str) -> str:
     # cite_open/pypdfium2.
     from essay_writer.citations.cite_open import read_gathered_text
 
-    folder = essay_dir(essay_id)
-    if not folder.is_dir():
-        return ""
-    chunks: list[str] = []
-    for name in _BRIEF_READ_ORDER:
-        if name not in BRIEF_NAMES:
+    for folder in _candidate_brief_folders(essay_id):
+        if folder.is_symlink() or not folder.is_dir():
             continue
-        path = folder / name
-        if not path.is_file():
-            continue
-        try:
-            chunks.append(read_gathered_text(path, essay_id))
-        except (OSError, ValueError):
-            continue
-    return "\n".join(chunks)
+        chunks: list[str] = []
+        for name in _BRIEF_READ_ORDER:
+            if name not in BRIEF_NAMES:
+                continue
+            path = folder / name
+            if not _safe_folder_and_file(folder, path) or not path.is_file():
+                continue
+            try:
+                chunks.append(read_gathered_text(path, essay_id))
+            except ValueError:
+                fallback = _decode_brief_fallback(path)
+                if fallback:
+                    chunks.append(fallback)
+            except OSError:
+                continue
+        if chunks:
+            return "\n".join(chunks)
+    return ""
+
+
+def _au_abbrev_band_count(line: str) -> int:
+    if not _TABULAR_SEP.search(line):
+        return 0
+    if "|" in line:
+        cells = [cell.strip(" *`") for cell in line.strip().strip("|").split("|")]
+    else:
+        cells = [cell.strip(" *`") for cell in re.split(r"\t| {2,}", line.strip())]
+    matched = [cell for cell in cells if cell in _AU_ABBREV_BANDS]
+    if "HD" in matched and len(matched) >= 2:
+        return len(matched)
+    if len(matched) >= 3 and bool({"D", "DN", "C", "CR"} & set(matched)):
+        return len(matched)
+    return 0
+
+
+def _text_has_band(text: str) -> bool:
+    if _HAS_BAND.search(text):
+        return True
+    return any(_au_abbrev_band_count(line) >= 2 for line in text.splitlines())
 
 
 def _rubric_band_count(text: str) -> int:
@@ -140,7 +236,11 @@ def _rubric_band_count(text: str) -> int:
     if len(ranges) >= 2:
         return len(ranges)
     if _TABULAR_SEP.search(text):
-        return max(len(ranges), len(_NAMED_BAND_TOKEN.findall(text)))
+        return max(
+            len(ranges),
+            len(_NAMED_BAND_TOKEN.findall(text)),
+            _au_abbrev_band_count(text),
+        )
     return 0
 
 
@@ -160,7 +260,7 @@ def _is_rubric_header(lines: list[str], index: int) -> bool:
 
 def _heading_reaches_band(lines: list[str], start: int) -> bool:
     """True when a table heading reaches a grade band in its first block."""
-    if _HAS_BAND.search(lines[start]):
+    if _text_has_band(lines[start]):
         return True
     seen_content = False
     for line in lines[start + 1 :]:
@@ -171,10 +271,12 @@ def _heading_reaches_band(lines: list[str], start: int) -> bool:
             continue
         if _FORM_FIELD.match(stripped) or _RUBRIC_STOP_LABEL.match(stripped):
             return False
+        if not stripped.startswith("|") and _PLAIN_SECTION_STOP.match(stripped):
+            return False
         if stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
             return False
         seen_content = True
-        if _HAS_BAND.search(stripped):
+        if _text_has_band(stripped):
             return True
     return False
 
@@ -202,15 +304,27 @@ def marking_table_bounds(brief: str) -> tuple[int, int] | None:
         stripped = lines[index].strip()
         if index > start and _FORM_FIELD.match(stripped):
             break
-        if index > start and stripped.startswith("#") and not _TABLE_HEADING.match(stripped):
+        if (
+            index > start
+            and stripped.startswith("#")
+            and not _TABLE_HEADING.match(stripped)
+            and not _CONTINUATION_HEAD.match(stripped)
+        ):
             break
         if index > start and _RUBRIC_STOP_LABEL.match(stripped):
+            break
+        if (
+            index > start
+            and not stripped.startswith("|")
+            and _PLAIN_SECTION_STOP.match(stripped)
+            and not _text_has_band(stripped)
+        ):
             break
         end = index + 1
     while end > start and not lines[end - 1].strip():
         end -= 1
     text = "\n".join(lines[start:end]).strip()
-    if not text or not _HAS_BAND.search(text):
+    if not text or not _text_has_band(text):
         return None
     return start, end
 

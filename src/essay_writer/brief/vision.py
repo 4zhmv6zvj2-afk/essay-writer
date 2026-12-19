@@ -10,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.paths import refuse_absolute_symlink_chain
 
 SOURCE = "essay_writer.brief.vision.prepare_photo"
 MAX_PHOTO_BYTES = 2_000_000
@@ -57,13 +58,28 @@ def photo_words_path(image: Path) -> Path:
     return Path(str(image) + ".txt")
 
 
+def _has_symlink_in_chain(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    try:
+        refuse_absolute_symlink_chain(path)
+    except OSError:
+        return True
+    return False
+
+
 def saved_photo_words(path: Path) -> str:
+    if _has_symlink_in_chain(path):
+        raise ValueError(_SYMLINK)
     sidecar = photo_words_path(path)
-    if sidecar.is_symlink() or not sidecar.is_file():
+    if _has_symlink_in_chain(sidecar) or not sidecar.is_file():
         raise ValueError(_NO_SAVED)
     if sidecar.stat().st_size > MAX_READING_CHARS * 4:
         raise ValueError(_TOO_LONG)
-    text = sidecar.read_text(encoding="utf-8")
+    try:
+        text = sidecar.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError("Saved photo text is not valid UTF-8.") from exc
     if not text.strip():
         raise ValueError(_NO_SAVED)
     return text
@@ -85,7 +101,7 @@ def clean_reading(reading: object) -> tuple[str | None, str | None]:
 
 def photo_problem(path: Path) -> str | None:
     """Plain-English reason to refuse, or None when the photo can be shown."""
-    if path.is_symlink():
+    if _has_symlink_in_chain(path):
         return _SYMLINK
     suffix = path.suffix.lower()
     if suffix in _UNSUPPORTED:
@@ -105,7 +121,7 @@ def photo_problem(path: Path) -> str | None:
 
 def prepare_photo(path: Path) -> dict[str, object]:
     """Payload the model sees. Intake and Grok Build both call this."""
-    if path.is_symlink():
+    if _has_symlink_in_chain(path):
         return {
             "ok": False,
             "reason": _SYMLINK,
@@ -206,8 +222,10 @@ def _webp_status(data: bytes) -> str:
 def _jpeg_status(data: bytes) -> str:
     if not data.startswith(b"\xff\xd8"):
         return "not"
-    if len(data) < 4 or not data.endswith(b"\xff\xd9"):
+    trimmed = data.rstrip(b"\x00 \t\r\n")
+    if len(trimmed) < 4 or not trimmed.endswith(b"\xff\xd9"):
         return "damaged"
+    data = trimmed
     index = 2
     while index + 3 < len(data):
         if data[index] != 0xFF:

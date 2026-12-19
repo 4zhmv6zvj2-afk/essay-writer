@@ -17,6 +17,7 @@ SUPPORTED_STYLES = ("harvard_ctr", "harvard_au", "apa7")
 REFERENCING_DOCS = {
     "harvard_ctr": "docs/referencing-harvard.md",
     "harvard_au": "docs/referencing-harvard-au.md",
+    "apa7": "docs/referencing-apa.md",
 }
 
 REFERENCING = {

@@ -124,7 +124,7 @@ def test_standard_module_code_opens_sequence_and_parses_from_brief(workspace) ->
     assert module_id_from_brief(brief) == "URB7010"
     assert module_id_from_brief("Module code: CS1001\n") == "CS1001"
     assert module_id_from_brief("**Module code:** MATH201\n") == "MATH201"
-    assert module_id_from_brief("Module code: PBS5001C\n") is None
+    assert module_id_from_brief("Module code: A101\n") is None
     assert module_id_from_brief("Module code: urb7010\n") is None
 
     seq = _plant("URB7010", brief)
@@ -333,3 +333,119 @@ def test_markdown_rubric_table_fallbacks(workspace) -> None:
     assert opening_rows.startswith("The mark scheme scores ")
     assert "|" not in opening_rows
     assert "70-100" in opening_rows
+
+
+def test_module_codes_positive_variants_and_non_module_traps() -> None:
+    assert (
+        module_id_from_brief("Module Code: LAW204A\nModule Title: Administrative Law") == "LAW204A"
+    )
+    assert (
+        module_id_from_brief("Module Code: COMP-3012\nModule Title: Distributed Systems")
+        == "COMP-3012"
+    )
+    assert (
+        module_id_from_brief("Module Code: BUS_501\nModule Title: Organisational Behaviour")
+        == "BUS_501"
+    )
+    assert module_id_from_brief("Module Code: MGT-7001B\nModule Title: Strategy") == "MGT-7001B"
+
+    # Negative guards: months, seasons, acronyms+year, generic unit labels must not capture.
+    for trap in (
+        "MAY 2026: Assessment Brief",
+        "FALL 2026 - Research Methods",
+        "UNIT 101: Introduction to Ethics",
+        "# GDPR-2018: Data Governance Compliance\n# SDG-2030: Sustainable Cities Framework",
+    ):
+        assert module_id_from_brief(trap) is None, trap
+
+
+def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None:
+    from essay_writer.brief.assignment_gate import percentage_weights_only, read_assignment
+    from essay_writer.brief.brief_io import PERCENT_RE, marking_table_bounds
+
+    # AU abbreviated bands (HD | D | C | P | F).
+    au_brief = (
+        "Module code: MGMT2005\nGenre: report\n"
+        "Question: Analyse supply chain resilience.\nWord count: 2,500 words.\n\n"
+        "## Marking Criteria\n"
+        "| Criterion | HD | D | C | P | F |\n| --- | --- | --- | --- | --- | --- |\n"
+        "| Analysis | Insightful | Strong | Competent | Basic | Incomplete |\n"
+    )
+    au_seq = _plant("MGMT2005", au_brief)
+    au_rec = read_assignment(au_seq)
+    assert au_rec["mark_scheme"] is True
+    assert au_rec["highest_band"] == "HD"
+
+    # Named bands without numeric ranges never fall back to Pass; 0-100 scale never beats Distinction.
+    named_brief = (
+        "Module code: MGMT2006\nGenre: essay\nQuestion: Evaluate governance.\n\n"
+        "## Marking Criteria\n"
+        "| Criterion | High Distinction | Distinction | Credit | Pass | Fail |\n"
+        "| --- | --- | --- | --- | --- | --- |\n"
+        "| Analysis | Exceptional | Strong | Good | Basic | Poor |\n"
+    )
+    assert read_assignment(_plant("MGMT2006", named_brief))["highest_band"] == "High Distinction"
+
+    scale_brief = (
+        "Module code: MGMT2007\nGenre: essay\nQuestion: Evaluate governance.\n\n"
+        "## Mark scheme\nMarking scale: scored 0-100.\n"
+        "Distinction (70%+): Original work.\n"
+    )
+    assert read_assignment(_plant("MGMT2007", scale_brief))["highest_band"] in {
+        "Distinction",
+        "70+",
+    }
+
+    # Pointer line skipped + multi-page continuation preserved + opening includes Page 3 criteria.
+    multipage_brief = (
+        "Module code: PUBH4010\nGenre: essay\nWord count: 3,000 words.\n"
+        "Question: Evaluate vaccine hesitancy interventions.\n"
+        "Rubric: see the full assessment rubric at the end of this brief.\n\n"
+        "Instructions: Read all case readings carefully.\n\n"
+        "## Rubric\n"
+        "| Assessment Area | Exemplary (85-100%) | Proficient (70-84%) | Pass (50-69%) | Fail (0-49%) |\n"
+        "| --- | --- | --- | --- | --- |\n"
+        "| Epidemiological rigour | Authoritative | Clear | Adequate | Flawed |\n\n"
+        "## Page 3 (continued)\n"
+        "| Policy feasibility | Actionable | Sound | Limited | Absent |\n"
+        "| Referencing accuracy | Flawless | Minor slips | Inconsistent | Missing |\n"
+    )
+    mp_seq = _plant("PUBH4010", multipage_brief)
+    mp_rec = read_assignment(mp_seq)
+    assert mp_rec["mark_scheme"] is True
+    assert mp_rec["highest_band"] == "85-100"
+    assert "Policy feasibility" in mark_scheme_text(mp_seq)
+    mp_opening = standard_opening(mp_seq)
+    assert "Policy feasibility" in mp_opening
+
+    # Plain-text tail stop and curly apostrophe Marker’s comments.
+    pdf_style = (
+        "Module code: ECON3001\nMarking Criteria\n"
+        "Criterion | 70-100 | 60-69\nAnalysis | Great | Good\n"
+        "Format: Essay\nWord count: 2,500 words\n"
+    )
+    assert marking_table_bounds(pdf_style) == (1, 4)
+    curly = (
+        "Marking Criteria\nCriterion | 70-100 | 60-69\nAnalysis | Great | Good\n"
+        "Marker\u2019s comments:\nWell done.\n"
+    )
+    assert marking_table_bounds(curly) == (0, 3)
+
+    # Decimal % weights and point-based weights.
+    assert PERCENT_RE.findall("12.5% / 50% / 37.5%") == ["12.5", "50", "37.5"]
+    dec_brief = (
+        "Module code: ECON3002\nGenre: essay\nQuestion: Evaluate inflation.\n\n"
+        "| Criterion | Weight |\n| --- | --- |\n"
+        "| Argument | 12.5% |\n| Evidence | 50% |\n| Clarity | 37.5% |\n"
+    )
+    assert percentage_weights_only(_plant("ECON3002", dec_brief)) is True
+
+    pts_brief = (
+        "Module code: CIVL3002\nGenre: report\nQuestion: Assess flood barriers.\n\n"
+        "## Marking Breakdown (out of 100 points)\n"
+        "| Criterion | Max Points |\n| --- | --- |\n"
+        "| Hydrological modelling | 40 pts |\n| Cost-benefit | 35 pts |\n| Clarity | 25 pts |\n"
+    )
+    pts_seq = _plant("CIVL3002", pts_brief)
+    assert read_assignment(pts_seq)["mark_scheme"] is True
+    assert "Hydrological modelling" in mark_scheme_text(pts_seq)

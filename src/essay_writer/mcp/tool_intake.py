@@ -53,6 +53,8 @@ from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
+    STATE_FILENAME,
     confine,
     refuse_absolute_symlink_chain,
     refuse_symlink_chain,
@@ -69,6 +71,54 @@ from essay_writer.workspace.voice_profile import (
     save_voice_profile,
     scrub_voice_sample,
 )
+
+_INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
+    {
+        ".sequence.db.lock",
+        "incident.jsonl",
+        STATE_FILENAME.casefold(),
+        "brief-meta.json",
+        ARCHIVED_NAME.casefold(),
+        "pdf-read-gaps.json",
+        "last-saved.json",
+        "marking-table.md",
+        *(name.casefold() for name in SETUP_SENSITIVE_FILES),
+    }
+)
+_BLOCKED_SYSTEM_ROOTS: Final[tuple[Path, ...]] = (
+    Path("/etc"),
+    Path("/private/etc"),
+    Path("/System"),
+    Path("/usr"),
+    Path("/bin"),
+    Path("/sbin"),
+    Path("/proc"),
+    Path("/sys"),
+    Path("/dev"),
+)
+
+
+def _refuse_system_source_path(src: Path) -> None:
+    candidates = [src]
+    try:
+        candidates.append(src.resolve())
+    except OSError:
+        pass
+    for candidate in candidates:
+        if not candidate.is_absolute():
+            continue
+        for root in _BLOCKED_SYSTEM_ROOTS:
+            if candidate == root or candidate.is_relative_to(root):
+                raise ValueError("Cannot upload files from operating-system directories.")
+
+
+def _normalize_intake_genre(raw_genre: object) -> str:
+    if not isinstance(raw_genre, str) or not raw_genre.strip():
+        return "essay"
+    folded = raw_genre.strip().casefold()
+    if folded in {"reflective diary", "diary", "reflective-diary"}:
+        return "reflective_diary"
+    return folded
 
 
 def _upload_file_to_vnext_folder(
@@ -90,6 +140,7 @@ def _upload_file_to_vnext_folder(
         name=name,
         active_essay_id=seq_id,
     )
+    _refuse_system_source_path(src)
 
     raw_target_arg = args.get("name")
     target_rel = (
@@ -103,8 +154,8 @@ def _upload_file_to_vnext_folder(
         for part in target_parts
     ):
         raise ValueError("Target filenames cannot be hidden or have leading/trailing whitespace.")
-    if target_parts[0].strip().casefold() == "output":
-        raise ValueError("Cannot upload directly into the reserved compiled output folder.")
+    if any(part.strip().casefold() in {"output", "versions"} for part in target_parts):
+        raise ValueError("Cannot upload directly into reserved output or version archive folders.")
     dest_root.mkdir(parents=True, exist_ok=True)
     target = confine(dest_root, target_rel.strip())
     refuse_symlink_chain(target, dest_root)
@@ -112,7 +163,7 @@ def _upload_file_to_vnext_folder(
     if (
         target_folded == SEQUENCE_DB_NAME
         or target_folded.startswith(f"{SEQUENCE_DB_NAME}-")
-        or target_folded in {".sequence.db.lock", "incident.jsonl", *SETUP_SENSITIVE_FILES}
+        or target_folded in _INTERNAL_CONTROL_FILENAMES
         or target.name.startswith(".")
     ):
         raise ValueError(
@@ -221,6 +272,8 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
     raw_contract = args.get("contract")
     if isinstance(raw_contract, Mapping):
         normalized_contract = dict(raw_contract)
+        if "genre" in normalized_contract:
+            normalized_contract["genre"] = _normalize_intake_genre(normalized_contract["genre"])
         raw_nested_rubric = normalized_contract.get("rubric_criteria")
         if isinstance(raw_nested_rubric, Sequence) and not isinstance(
             raw_nested_rubric, (str, bytes)
@@ -239,10 +292,22 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         return AssignmentContract.from_dict(normalized_contract)
 
     question = require_str(args, "question", "the assignment question or prompt")
-    genre = optional_str(args, "genre") or "essay"
-    min_words = int(args.get("min_words", 500))
-    max_words = int(args.get("max_words", 2500))
-    target_words = int(args.get("target_words", (min_words + max_words) // 2))
+    genre = _normalize_intake_genre(optional_str(args, "genre"))
+    raw_tol = args.get("tolerance")
+    if isinstance(raw_tol, bool):
+        raise ValueError("tolerance must be a number between 0 and 1.")
+    tolerance = float(raw_tol) if raw_tol is not None else 0.1
+    raw_min = args.get("min_words")
+    raw_max = args.get("max_words")
+    raw_target = args.get("target_words")
+    if raw_min is None and raw_max is None and raw_target is not None:
+        target_words = int(raw_target)
+        min_words = round(target_words * (1.0 - tolerance))
+        max_words = round(target_words * (1.0 + tolerance))
+    else:
+        min_words = int(raw_min) if raw_min is not None else 500
+        max_words = int(raw_max) if raw_max is not None else max(2500, min_words)
+        target_words = int(raw_target) if raw_target is not None else (min_words + max_words) // 2
     exclude_cites = coerce_bool(args.get("exclude_in_text_citations"), default=False)
 
     raw_headings = args.get("required_headings") or ()
@@ -336,6 +401,7 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
             min_words=min_words,
             max_words=max_words,
             target_words=target_words,
+            tolerance=tolerance,
             exclude_in_text_citations=exclude_cites,
         ),
         cover_spec=cover_spec,
@@ -445,7 +511,13 @@ def _action_read_brief(ctx: _IntakeContext) -> types.CallToolResult:
                     f"{style_display_name('harvard_ctr')}, "
                     f"{style_display_name('harvard_au')}, and {style_display_name('apa7')}"
                 )
-            style_note = f" The brief allows choosing between {choices_text}."
+            if style_detection.get("style_conflict"):
+                style_note = (
+                    f" The brief contains conflicting referencing instructions ({choices_text}); "
+                    "confirm which style to follow."
+                )
+            else:
+                style_note = f" The brief allows choosing between {choices_text}."
         elif style_detection.get("edition_mismatch"):
             style_note = (
                 f" Note: the brief mentions {style_detection['edition_mismatch']}; "
