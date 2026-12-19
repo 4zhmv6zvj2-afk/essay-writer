@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.6 — 2026-12-20
+
+- **MCP session diagnostics on `essay_system(action="health")`** (PR #550): exposed negotiated `mcp_protocol_version`, privacy-filtered `mcp_client_capabilities`, and `mcp_form_elicitation` inside `data.health` (omitting `client_info`, unexpected top-level keys, and arbitrary nested values; scrubbing capability subkeys and extension keys with bounded node/key inspection caps at `64`); updated `_extract_request_capabilities(ctx)` to prefer `session.client_capabilities` over `session.client_params.capabilities`, read per-request `io.modelcontextprotocol/clientCapabilities` metadata instead of `_meta["capabilities"]`, and preserve explicit empty `{}` capabilities separately from missing/no-session `None`.
+
 ## 0.16.5 — 2026-12-20
 
 - **Word import, Track Changes, & OOXML archive hardening** (PR #540): preserved Unicode word characters, diacritics, CJK, and underscores in Track Changes diffs and fallback paths; added `<w:br/>`/`<w:tab/>` symmetry inside `<w:del>` runs; hardened OOXML archive/path validation and extracted `src/essay_writer/word/docx_ooxml.py`; and hardened comment extraction, V2+ roll-forward import, and citation re-linking.
