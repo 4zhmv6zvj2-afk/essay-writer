@@ -18,6 +18,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
+from essay_writer.decisions import adapter as decision_client
+from essay_writer.decisions.claim_audit import (
+    CLAIM_GROUNDING_WALL_CLOCK_SECONDS,
+    audit_draft_grounding,
+)
+from essay_writer.decisions.plan_audit import load_unresolved_plan_contradictions
 from essay_writer.domain.claim_audit import (
     attach_semantic_audit_flags,
     build_semantic_audit_coverage,
@@ -50,12 +56,7 @@ from essay_writer.engine.evidence_verify import (
 from essay_writer.engine.gates import GateReport
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.research import decision_client, safe_url
-from essay_writer.research.decision_audit import (
-    CLAIM_GROUNDING_WALL_CLOCK_SECONDS,
-    audit_draft_grounding,
-    load_unresolved_plan_contradictions,
-)
+from essay_writer.research import safe_url
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import is_archived
 

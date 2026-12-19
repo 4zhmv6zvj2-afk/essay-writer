@@ -13,6 +13,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
+from essay_writer.decisions import adapter as decision_client
+from essay_writer.decisions.plan_audit import audit_plan_evidence, eligible_plan_pairs
 from essay_writer.domain.claim_audit import (
     PLAN_AUDIT_SKIPPED_MOVES,
     build_semantic_plan_warnings,
@@ -45,8 +47,7 @@ from essay_writer.engine.evidence_verify import (
 )
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.research import decision_client, safe_url
-from essay_writer.research.decision_audit import audit_plan_evidence, eligible_plan_pairs
+from essay_writer.research import safe_url
 from essay_writer.research.download_state import load_download_state
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words

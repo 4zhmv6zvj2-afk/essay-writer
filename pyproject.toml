@@ -75,6 +75,10 @@ camp_cite = [
   "py.typed",
   "styles/*/*.json",
 ]
+decision_model = [
+  "py.typed",
+  "README.md",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -116,11 +120,11 @@ exclude = ["src/essay_writer/_vendor/**"]
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["essay_writer", "camp_cite"]
+packages = ["essay_writer", "camp_cite", "decision_model"]
 ignore_missing_imports = true
 
 [tool.coverage.run]
-source = ["essay_writer", "camp_cite"]
+source = ["essay_writer", "camp_cite", "decision_model"]
 omit = ["tests/*"]
 # PEP 669 sys.monitoring is built into Python 3.12+ and preserves line counts with lower overhead.
 core = "sysmon"

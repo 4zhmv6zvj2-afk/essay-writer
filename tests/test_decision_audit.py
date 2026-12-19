@@ -10,9 +10,11 @@ from typing import Any
 
 import pytest
 
+from essay_writer.decisions import adapter as decision_client
+from essay_writer.decisions import audit_cache, claim_audit, plan_audit
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
 from essay_writer.install import mac_keys_dialog
-from essay_writer.research import decision_client, safe_url
+from essay_writer.research import safe_url
 from essay_writer.server import main as server_main
 from essay_writer.workspace import setup_store
 
@@ -605,7 +607,6 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
 ) -> None:
     from essay_writer.diagnostics.debug_log import support_bundle
     from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
-    from essay_writer.research import decision_audit
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
 
@@ -654,7 +655,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
 
     # First call hits provider once and writes 0600 hidden cache (and populates outcomes_out)
     plan_outcomes: list[str] = []
-    res1 = decision_audit.audit_plan_evidence(
+    res1 = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -667,7 +668,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     assert plan_outcomes == ["ok"]
     assert calls["n"] == 1
 
-    cache_path = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
+    cache_path = seq_folder / audit_cache.AUDIT_CACHE_FILENAME
     assert cache_path.is_file()
     assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
@@ -679,7 +680,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     assert "sk-or-v1-" not in raw_cache
 
     # Second call hits disk cache (0 HTTP calls)
-    res2 = decision_audit.audit_plan_evidence(
+    res2 = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -693,7 +694,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     # Bypass cache completely when AUDIT is off or resolvers=off
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "0")
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             contract=contract,
@@ -706,7 +707,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             contract=contract,
@@ -735,7 +736,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     snap_res = snapshot_after_stage_save("URB9100-1", "1", "plan")
     assert snap_res.get("ok") is True or snap_res.get("snapshot_id")
     backup_files = [p.name for p in (workspace / "Essay-writer" / "URB9100" / "backups").rglob("*")]
-    assert decision_audit.AUDIT_CACHE_FILENAME not in backup_files
+    assert audit_cache.AUDIT_CACHE_FILENAME not in backup_files
 
     bundle_res = support_bundle()
     if bundle_res.get("ok") is True and bundle_res.get("path"):
@@ -743,8 +744,8 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
             assert all(".decision-audit-cache" not in name for name in zf.namelist())
 
     # LRU eviction caps on-disk plan namespace at MAX_PLAN_CACHE_ENTRIES (64) entries
-    for idx in range(decision_audit.MAX_PLAN_CACHE_ENTRIES + 4):
-        decision_audit._cache_store(  # noqa: SLF001 - testing bounded LRU storage directly
+    for idx in range(audit_cache.MAX_PLAN_CACHE_ENTRIES + 4):
+        audit_cache._cache_store(  # noqa: SLF001 - testing bounded LRU storage directly
             seq_folder,
             "URB9100-1",
             f"k{idx:02d}",
@@ -757,17 +758,16 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     after_lru = json.loads(cache_path.read_text(encoding="utf-8"))
     assert after_lru["schema_version"] == 2
     plan_ns = after_lru["namespaces"]["plan"]
-    assert len(plan_ns["entries"]) == decision_audit.MAX_PLAN_CACHE_ENTRIES
-    assert len(plan_ns["order"]) == decision_audit.MAX_PLAN_CACHE_ENTRIES
+    assert len(plan_ns["entries"]) == audit_cache.MAX_PLAN_CACHE_ENTRIES
+    assert len(plan_ns["order"]) == audit_cache.MAX_PLAN_CACHE_ENTRIES
     assert "k00" not in plan_ns["entries"]
-    assert f"k{decision_audit.MAX_PLAN_CACHE_ENTRIES + 3:02d}" in plan_ns["entries"]
+    assert f"k{audit_cache.MAX_PLAN_CACHE_ENTRIES + 3:02d}" in plan_ns["entries"]
 
 
 def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_429_cache(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import decision_audit
     from essay_writer.workspace.paths import ARCHIVED_NAME
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -783,7 +783,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     victim.write_text('{"untouched": true}\n', encoding="utf-8")
     hop1 = tmp_path / "hop1.json"
     hop1.symlink_to(victim)
-    (sym_dir / decision_audit.AUDIT_CACHE_FILENAME).symlink_to(hop1)
+    (sym_dir / audit_cache.AUDIT_CACHE_FILENAME).symlink_to(hop1)
 
     calls = {"n": 0}
 
@@ -794,7 +794,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         )
 
     monkeypatch.setattr(safe_url, "open_url", ok_transport)
-    out = decision_audit.audit_plan_evidence(
+    out = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -805,7 +805,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     assert out == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert victim.read_text(encoding="utf-8") == '{"untouched": true}\n'
     # Second call hits in-memory LRU fallback without touching symlink
-    out2 = decision_audit.audit_plan_evidence(
+    out2 = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -817,13 +817,13 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     assert calls["n"] == 1
 
     # 2. Symlinked parent directory refuses disk write and uses in-memory fallback
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     real_parent = tmp_path / "real_parent"
     real_parent.mkdir()
     link_parent = tmp_path / "link_parent"
     link_parent.symlink_to(real_parent)
     calls["n"] = 0
-    out_link = decision_audit.audit_plan_evidence(
+    out_link = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -832,16 +832,16 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         cache_dir=link_parent,
     )
     assert out_link == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-    assert not (real_parent / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (real_parent / audit_cache.AUDIT_CACHE_FILENAME).exists()
     assert calls["n"] == 1
 
     # 3. Archived / read-only dir does not write to disk and falls back to bounded in-memory LRU
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     arch_dir = tmp_path / "archived_seq"
     arch_dir.mkdir()
     (arch_dir / ARCHIVED_NAME).write_text('{"archived": true}\n', encoding="utf-8")
     calls["n"] = 0
-    r1 = decision_audit.audit_plan_evidence(
+    r1 = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -849,7 +849,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         source_texts_by_id=texts,
         cache_dir=arch_dir,
     )
-    r2 = decision_audit.audit_plan_evidence(
+    r2 = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -859,11 +859,11 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     )
     assert r1 == r2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert calls["n"] == 1
-    assert not (arch_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
-    assert not (arch_dir / decision_audit.AUDIT_CACHE_LOCK_FILENAME).exists()
+    assert not (arch_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+    assert not (arch_dir / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
     # Resetting in-memory cache forces fresh call
-    decision_audit.reset_audit_cache_for_tests()
-    decision_audit.audit_plan_evidence(
+    audit_cache.reset_audit_cache_for_tests()
+    plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -874,13 +874,13 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     assert calls["n"] == 2
 
     # 3b. Read-only (0555) directory falls back gracefully to in-memory LRU
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     ro_dir = tmp_path / "readonly_seq"
     ro_dir.mkdir()
     ro_dir.chmod(0o555)
     calls["n"] = 0
     try:
-        ro1 = decision_audit.audit_plan_evidence(
+        ro1 = plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             contract=contract,
@@ -888,7 +888,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
             source_texts_by_id=texts,
             cache_dir=ro_dir,
         )
-        ro2 = decision_audit.audit_plan_evidence(
+        ro2 = plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             contract=contract,
@@ -898,7 +898,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         )
         assert ro1 == ro2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
         assert calls["n"] == 1
-        assert not (ro_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+        assert not (ro_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
     finally:
         ro_dir.chmod(0o755)
 
@@ -907,7 +907,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     pin_dir.mkdir()
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
     calls["n"] = 0
-    decision_audit.audit_plan_evidence(
+    plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -917,13 +917,13 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     )
     assert calls["n"] == 1
     # Tamper stored resolved_provider to "gemini" -> pinned "openrouter" MUST reject it and re-fetch
-    pin_cache = pin_dir / decision_audit.AUDIT_CACHE_FILENAME
+    pin_cache = pin_dir / audit_cache.AUDIT_CACHE_FILENAME
     doc = json.loads(pin_cache.read_text(encoding="utf-8"))
     assert doc["schema_version"] == 2
     for ent in doc["namespaces"]["plan"]["entries"].values():
         ent["resolved_provider"] = "gemini"
     pin_cache.write_text(json.dumps(doc), encoding="utf-8")
-    decision_audit.audit_plan_evidence(
+    plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         contract=contract,
@@ -944,7 +944,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
 
     monkeypatch.setattr(safe_url, "open_url", err_429)
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             contract=contract,
@@ -954,10 +954,10 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         )
         is None
     )
-    assert not (err_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (err_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
     # Second call still attempts network because 429 was not cached
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             contract=contract,
@@ -987,7 +987,6 @@ def test_128kib_shrink_loop_cjk_utf8_payload_too_large_pii_and_prompt_injection(
         EvidenceRecord,
         EvidenceSpanRef,
     )
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -1045,7 +1044,7 @@ def test_128kib_shrink_loop_cjk_utf8_payload_too_large_pii_and_prompt_injection(
         return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in q_ids}})
 
     monkeypatch.setattr(safe_url, "open_url", capture_post)
-    verdicts = decision_audit.audit_plan_evidence(
+    verdicts = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
         evidence=catalog,
@@ -1054,7 +1053,7 @@ def test_128kib_shrink_loop_cjk_utf8_payload_too_large_pii_and_prompt_injection(
     )
     # Capped at <= 20 items, single POST <= 128 KiB
     assert verdicts is not None
-    assert len(verdicts) == decision_audit.MAX_AUDIT_ITEMS
+    assert len(verdicts) == audit_cache.MAX_AUDIT_ITEMS
     assert len(captured_bodies) == 1
     assert len(captured_bodies[0]) <= safe_url.MAX_POST_BODY_BYTES
 
@@ -1077,7 +1076,7 @@ def test_128kib_shrink_loop_cjk_utf8_payload_too_large_pii_and_prompt_injection(
     assert "untrusted passive data" in body_text.lower()
 
     # Forced payload_too_large returns None with 0 POSTs and emits secret-free diagnostic event
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     emitted: list[dict[str, Any]] = []
     monkeypatch.setattr(operator_event, "emit", lambda ev: emitted.append(dict(ev)))
     monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 256)
@@ -1087,7 +1086,7 @@ def test_128kib_shrink_loop_cjk_utf8_payload_too_large_pii_and_prompt_injection(
         lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("must not POST when over budget")),
     )
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9100-1",
             graph,
             evidence=catalog,
@@ -1393,9 +1392,8 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
     _no_floats_anywhere(rctx["claim_audit_items"])
     _no_floats_anywhere(rctx["priority_audit_sentence_ids"])
     _no_floats_anywhere(rctx["priority_rubric_criteria"])
-    from essay_writer.research import decision_audit
 
-    cache_file = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
+    cache_file = seq_folder / audit_cache.AUDIT_CACHE_FILENAME
     cache_json = json.loads(cache_file.read_text(encoding="utf-8"))
     _no_floats_anywhere(cache_json)
     assert cache_json["schema_version"] == 2
@@ -1411,7 +1409,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
     # 3. essay_review(record_verdict) MUST make 0 semantic audit / network calls!
     # Clear disk cache and memory cache so a call would hit open_url if record_verdict tried!
     cache_file.unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.setattr(
         safe_url,
         "open_url",
@@ -1492,7 +1490,6 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
         ManuscriptIR,
     )
     from essay_writer.domain.manuscript_codec import parse_section_markdown
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -1549,7 +1546,7 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
         )
 
     monkeypatch.setattr(safe_url, "open_url", fake_plan_post)
-    plan_res = decision_audit.audit_plan_evidence(
+    plan_res = plan_audit.audit_plan_evidence(
         "URB9300-1",
         graph,
         evidence=catalog,
@@ -1565,7 +1562,7 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
     assert plan_years_out == ["", "", "", "", "", "2023", "2024a", "n.d."]
 
     # 2. audit_draft_claims outbound envelope
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     sentences = " ".join(
         f"Bus reliability improved in study {i} [@S{i}, p. 1]."
         for i in range(1, len(all_years) + 1)
@@ -1597,7 +1594,7 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_claim_post)
-    claim_res = decision_audit.audit_draft_claims(
+    claim_res = claim_audit.audit_draft_claims(
         "URB9300-1",
         manuscript,
         evidence=catalog,
@@ -1625,7 +1622,6 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
 def test_safe_year_rejects_non_ascii_unicode_digits_and_preserves_academic_brackets() -> None:
     from essay_writer.domain.ir import EvidenceRecord
     from essay_writer.domain.source_relevance import sanitize_decision_text
-    from essay_writer.research import decision_audit
 
     # Non-ASCII Unicode decimal digits (e.g. Arabic-Indic ٢٠٢٣) must be rejected by _SAFE_YEAR_RE
     arabic_rec = EvidenceRecord(
@@ -1642,8 +1638,8 @@ def test_safe_year_rejects_non_ascii_unicode_digits_and_preserves_academic_brack
         year="2023-24",
         locator="sources/s2.pdf",
     )
-    assert decision_audit._source_year_safe(arabic_rec) == ""  # noqa: SLF001 - direct guard test
-    assert decision_audit._source_year_safe(ascii_range_rec) == "2023-24"  # noqa: SLF001
+    assert audit_cache._source_year_safe(arabic_rec) == ""  # noqa: SLF001 - direct guard test
+    assert audit_cache._source_year_safe(ascii_range_rec) == "2023-24"  # noqa: SLF001
 
     # Bracketed academic tags ([R01], [C14], [P1], [S2]) are preserved intact alongside normal prose
     text_with_tags = "See [R01] [C14] [P1] [S2] alongside research [1], [Review], and R1 findings."
@@ -1656,7 +1652,6 @@ def test_partial_refusal_salvage_and_no_partial_cache_poisoning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import decision_audit, decision_client
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -1679,7 +1674,7 @@ def test_partial_refusal_salvage_and_no_partial_cache_poisoning(
         )
 
     monkeypatch.setattr(safe_url, "open_url", fake_partial_plan)
-    plan_res = decision_audit.audit_plan_evidence(
+    plan_res = plan_audit.audit_plan_evidence(
         "URB9100-partial",
         graph,
         contract=contract,
@@ -1688,7 +1683,7 @@ def test_partial_refusal_salvage_and_no_partial_cache_poisoning(
         cache_dir=cache_dir,
     )
     assert plan_res == {"C1::S1": "supports_claim"}
-    assert not (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     # 2. 100%-refused response returns None and records skipped_out="refusal".
     qs = [
@@ -1724,8 +1719,6 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import urllib.parse
-
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -1770,7 +1763,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
 
     monkeypatch.setattr(safe_url, "open_url", fake_auto_transport)
     # 1. Primary fails -> fallback OpenRouter succeeds, but MUST NOT poison "auto" cache.
-    res1 = decision_audit.audit_plan_evidence(
+    res1 = plan_audit.audit_plan_evidence(
         "URB9100-auto",
         graph,
         contract=contract,
@@ -1780,12 +1773,12 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
     )
     assert res1 == {"C1::S1": "contradicts_claim", "C2::S2": "weak_or_tangential"}
     assert hosts_called == ["generativelanguage.googleapis.com", "openrouter.ai"]
-    assert not (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     # 2. Primary recovers -> next call hits primary Gemini (not stale fallback) and caches Gemini verdict!
     hosts_called.clear()
     primary_down["down"] = False
-    res2 = decision_audit.audit_plan_evidence(
+    res2 = plan_audit.audit_plan_evidence(
         "URB9100-auto",
         graph,
         contract=contract,
@@ -1795,11 +1788,11 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
     )
     assert res2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
     assert hosts_called == ["generativelanguage.googleapis.com"]
-    assert (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     # 3. Repeat hits cached Gemini entry with 0 HTTP calls.
     hosts_called.clear()
-    res3 = decision_audit.audit_plan_evidence(
+    res3 = plan_audit.audit_plan_evidence(
         "URB9100-auto",
         graph,
         contract=contract,
@@ -1815,8 +1808,6 @@ def test_openrouter_token_cap_and_model_family_routing_guard(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import urllib.parse
-
-    from essay_writer.research import decision_client
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -1954,7 +1945,6 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.evidence_verify import verify_and_open_evidence
     from essay_writer.engine.reviewer import inspect_for_review
-    from essay_writer.research import decision_client
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
 
@@ -2070,10 +2060,9 @@ def test_provider_scoped_burst_circuit_breaker_allows_healthy_gemini_fallback(
     assert rctx.priority_rubric_criteria == ()
 
     # Also verify Google Cloud solo invalid_grant circuit-breaks after 1 OAuth call across both lanes.
-    from essay_writer.research import decision_audit
 
     decision_client.clear_decision_token_cache()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     called_hosts.clear()
 
@@ -2262,7 +2251,6 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
-    from essay_writer.research import decision_audit
     from essay_writer.workspace.fingerprint import file_sha256
     from essay_writer.workspace.paths import work_dir
 
@@ -2342,7 +2330,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         render_calls.append((path.name, page_index))
         return real_extract(path, page_index, essay_id=essay_id, max_bytes=max_bytes)
 
-    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", spy_extract)
+    monkeypatch.setattr(claim_audit, "extract_pdf_page_visual_attachment", spy_extract)
 
     posted_bodies: list[dict[str, Any]] = []
     post_mode = {"status": 200}
@@ -2406,7 +2394,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     # 1. OpenRouter-pinned session -> 0 renders & 0 HTTP calls
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
     assert (
-        decision_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_claims_multimodal(
             seq_id,
             low_ms,
             evidence=catalog,
@@ -2421,7 +2409,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     # 2. Gemini active, but high-text page (>= 100 chars) only -> 0 renders & 0 HTTP calls
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
     assert (
-        decision_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_claims_multimodal(
             seq_id,
             high_ms,
             evidence=catalog,
@@ -2437,7 +2425,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     post_mode["status"] = 429
     outcomes_429: list[str] = []
     assert (
-        decision_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_claims_multimodal(
             seq_id,
             low_ms,
             evidence=catalog,
@@ -2449,13 +2437,13 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         is None
     )
     assert "rate_limited" in outcomes_429
-    assert not (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     # 4. Healthy run: 1 single POST packing 3 deduplicated pages (cap=3) and 4 eligible non-quote sentences
     post_mode["status"] = 200
     render_calls.clear()
     posted_bodies.clear()
-    verdicts = decision_audit.audit_draft_claims_multimodal(
+    verdicts = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2501,7 +2489,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     assert sents_in_order[5] not in verdicts  # pure quote skipped
 
     # Cache file is 0600, contains ZERO image bytes, ZERO floats, ZERO prose
-    cache_path = seq_folder / decision_audit.AUDIT_CACHE_FILENAME
+    cache_path = seq_folder / audit_cache.AUDIT_CACHE_FILENAME
     assert cache_path.is_file()
     assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     raw_cache = cache_path.read_text(encoding="utf-8")
@@ -2514,7 +2502,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     # 5. Repeat call hits cache with 0 renders & 0 HTTP calls!
     render_calls.clear()
     posted_bodies.clear()
-    verdicts_cached = decision_audit.audit_draft_claims_multimodal(
+    verdicts_cached = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2540,7 +2528,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
             ),
         )
     )
-    verdicts_rehashed = decision_audit.audit_draft_claims_multimodal(
+    verdicts_rehashed = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=updated_catalog,
@@ -2571,7 +2559,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
     render_calls.clear()
     posted_bodies.clear()
-    verdicts_gcp = decision_audit.audit_draft_claims_multimodal(
+    verdicts_gcp = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2589,11 +2577,11 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     sym_dir.mkdir()
     victim = tmp_path / "mm_victim.json"
     victim.write_text('{"untouched": true}\n', encoding="utf-8")
-    (sym_dir / decision_audit.AUDIT_CACHE_FILENAME).symlink_to(victim)
-    decision_audit.reset_audit_cache_for_tests()
+    (sym_dir / audit_cache.AUDIT_CACHE_FILENAME).symlink_to(victim)
+    audit_cache.reset_audit_cache_for_tests()
     render_calls.clear()
     posted_bodies.clear()
-    s1 = decision_audit.audit_draft_claims_multimodal(
+    s1 = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2601,7 +2589,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         page_index_maps=idx_maps,
         cache_dir=sym_dir,
     )
-    s2 = decision_audit.audit_draft_claims_multimodal(
+    s2 = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2614,13 +2602,11 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     assert victim.read_text(encoding="utf-8") == '{"untouched": true}\n'
 
     # 5e. Oversized/unsliceable pages (extract returning None) fail closed cleanly with 0 HTTP calls
-    monkeypatch.setattr(
-        decision_audit, "extract_pdf_page_visual_attachment", lambda *_a, **_kw: None
-    )
-    decision_audit.reset_audit_cache_for_tests()
+    monkeypatch.setattr(claim_audit, "extract_pdf_page_visual_attachment", lambda *_a, **_kw: None)
+    audit_cache.reset_audit_cache_for_tests()
     posted_bodies.clear()
     assert (
-        decision_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_claims_multimodal(
             seq_id,
             low_ms,
             evidence=catalog,
@@ -2631,15 +2617,15 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         is None
     )
     assert posted_bodies == []
-    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", spy_extract)
+    monkeypatch.setattr(claim_audit, "extract_pdf_page_visual_attachment", spy_extract)
 
     # 6. Archived mode uses memory LRU without creating disk cache
     arch_dir = tmp_path / "mm_archived"
     arch_dir.mkdir()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     render_calls.clear()
     posted_bodies.clear()
-    a1 = decision_audit.audit_draft_claims_multimodal(
+    a1 = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2648,7 +2634,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         cache_dir=arch_dir,
         is_archived=True,
     )
-    a2 = decision_audit.audit_draft_claims_multimodal(
+    a2 = claim_audit.audit_draft_claims_multimodal(
         seq_id,
         low_ms,
         evidence=catalog,
@@ -2660,7 +2646,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     assert a1 == a2 == verdicts
     assert len(posted_bodies) == 1
     assert len(render_calls) == 3
-    assert not (arch_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (arch_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
 
 def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_verdict_or_gate1(
@@ -2679,7 +2665,6 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.sequence_eval import evaluate_sequence
     from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
-    from essay_writer.research import decision_audit
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.fingerprint import file_sha256
     from essay_writer.workspace.paths import work_dir
@@ -2843,8 +2828,8 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     assert post_log == ["multimodal"]
 
     # 2. Text Lane 429 fails open cleanly after Visual Lane succeeds without blocking review inspect
-    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    audit_cache.reset_audit_cache_for_tests()
     fail_stage["stage"] = "claim"
     post_log.clear()
     r_claim_429 = dispatch_reviewer_tool(
@@ -2854,8 +2839,8 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     assert post_log == ["multimodal", "claim"]
 
     # 3. Healthy inspect runs Visual Lane FIRST -> disjoint Text Lane SECOND (zero duplicate work, no merge helper)
-    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    audit_cache.reset_audit_cache_for_tests()
     fail_stage["stage"] = ""
     post_log.clear()
     r_ok = dispatch_reviewer_tool(
@@ -2888,8 +2873,8 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     assert post_log == []
 
     # 5. record_verdict and Gate 1 (evaluate_sequence) make 0 HTTP calls even with cache cleared!
-    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    audit_cache.reset_audit_cache_for_tests()
     post_log.clear()
     verdict_res = dispatch_reviewer_tool(
         "essay_review",
@@ -2909,8 +2894,8 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
     assert post_log == []
 
     # 6. OpenRouter-pinned inspect runs text claim ONLY (0 multimodal calls, 0 rubric calls)
-    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("inspect-or-only"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
     post_log.clear()
@@ -2929,11 +2914,10 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
 
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
-    from essay_writer.research import decision_audit
     from essay_writer.workspace.fingerprint import file_sha256
 
     decision_client.clear_decision_token_cache()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
 
     # Configure all 3 providers under provider_preference="auto":
     # google_ai_studio (primary), openrouter (text/plan fallback), google_cloud (multimodal fallback).
@@ -3015,7 +2999,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         render_calls.append((pdf_path, page_idx))
         return ("image/png", fake_png)
 
-    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", spy_extract_mm)
+    monkeypatch.setattr(claim_audit, "extract_pdf_page_visual_attachment", spy_extract_mm)
 
     def transport_by_host(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
@@ -3062,7 +3046,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     # but MUST NOT write fallback verdicts into the "auto" primary cache slot.
     cold_dir = tmp_path / "cold_excluded"
     cold_dir.mkdir()
-    res_plan_fb = decision_audit.audit_plan_evidence(
+    res_plan_fb = plan_audit.audit_plan_evidence(
         "URB9701-1",
         graph,
         contract=contract,
@@ -3073,10 +3057,10 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     )
     assert res_plan_fb == {"C1::S1": "contradicts_claim", "C2::S2": "contradicts_claim"}
     assert hosts_called == ["openrouter.ai"]
-    assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     hosts_called.clear()
-    res_claim_fb = decision_audit.audit_draft_claims(
+    res_claim_fb = claim_audit.audit_draft_claims(
         "URB9701-1",
         manuscript,
         contract=contract,
@@ -3087,11 +3071,11 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     )
     assert res_claim_fb == {claim_sid: "extrapolatory"}
     assert hosts_called == ["openrouter.ai"]
-    assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     hosts_called.clear()
     render_calls.clear()
-    res_mm_fb = decision_audit.audit_draft_claims_multimodal(
+    res_mm_fb = claim_audit.audit_draft_claims_multimodal(
         "URB9701-1",
         mm_ms,
         contract=contract,
@@ -3104,8 +3088,8 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     assert res_mm_fb == {mm_sid: "extrapolatory"}
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
-    assert not (cold_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
-    assert not decision_audit._MEM_CACHE  # noqa: SLF001 - fallback must not populate memory cache either
+    assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+    assert not audit_cache._MEM_CACHE  # noqa: SLF001 - fallback must not populate memory cache either
 
     # (a.2) Warm cache from primary google_ai_studio + subsequent exclude_providers=("google_ai_studio",)
     # under "auto": must still HIT the valid gemini cache entry (0 HTTP calls, 0 renders) and never overwrite it!
@@ -3113,7 +3097,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     warm_dir.mkdir()
     hosts_called.clear()
     render_calls.clear()
-    assert decision_audit.audit_plan_evidence(
+    assert plan_audit.audit_plan_evidence(
         "URB9701-1",
         graph,
         contract=contract,
@@ -3121,7 +3105,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=warm_dir,
     ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-    assert decision_audit.audit_draft_claims(
+    assert claim_audit.audit_draft_claims(
         "URB9701-1",
         manuscript,
         contract=contract,
@@ -3129,7 +3113,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         source_texts_by_id=texts,
         cache_dir=warm_dir,
     ) == {claim_sid: "supported"}
-    assert decision_audit.audit_draft_claims_multimodal(
+    assert claim_audit.audit_draft_claims_multimodal(
         "URB9701-1",
         mm_ms,
         contract=contract,
@@ -3138,11 +3122,11 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         page_index_maps=mm_idx_maps,
         cache_dir=warm_dir,
     ) == {mm_sid: "supported"}
-    assert (warm_dir / decision_audit.AUDIT_CACHE_FILENAME).is_file()
+    assert (warm_dir / audit_cache.AUDIT_CACHE_FILENAME).is_file()
 
     hosts_called.clear()
     render_calls.clear()
-    assert decision_audit.audit_plan_evidence(
+    assert plan_audit.audit_plan_evidence(
         "URB9701-1",
         graph,
         contract=contract,
@@ -3151,7 +3135,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=warm_dir,
         exclude_providers=("google_ai_studio",),
     ) == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-    assert decision_audit.audit_draft_claims(
+    assert claim_audit.audit_draft_claims(
         "URB9701-1",
         manuscript,
         contract=contract,
@@ -3160,7 +3144,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         cache_dir=warm_dir,
         exclude_providers=("google_ai_studio",),
     ) == {claim_sid: "supported"}
-    assert decision_audit.audit_draft_claims_multimodal(
+    assert claim_audit.audit_draft_claims_multimodal(
         "URB9701-1",
         mm_ms,
         contract=contract,
@@ -3175,7 +3159,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
 
     # (b) Already-written poisoned fallback "openrouter" entry under "auto" is rejected on _cache_lookup
     # when a higher-priority provider is configured; unknown resolved_provider is rejected for all kinds.
-    cache_path = warm_dir / decision_audit.AUDIT_CACHE_FILENAME
+    cache_path = warm_dir / audit_cache.AUDIT_CACHE_FILENAME
     disk_data = json.loads(cache_path.read_text(encoding="utf-8"))
     assert disk_data["schema_version"] == 2
     plan_entries = disk_data["namespaces"]["plan"]["entries"]
@@ -3187,10 +3171,10 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         "C2": "weak_or_tangential",
     }
     cache_path.write_text(json.dumps(disk_data), encoding="utf-8")
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
 
     assert (
-        decision_audit._cache_lookup(  # noqa: SLF001 - direct regression check on poisoned fallback entry
+        audit_cache._cache_lookup(  # noqa: SLF001 - direct regression check on poisoned fallback entry
             warm_dir,
             poisoned_key,
             audit_kind="plan",
@@ -3200,7 +3184,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit._validate_cache_entry(  # noqa: SLF001 - reject unknown provider for all audit kinds
+        audit_cache._validate_cache_entry(  # noqa: SLF001 - reject unknown provider for all audit kinds
             {
                 "audit_kind": "plan",
                 "resolved_provider": "bogus_provider",
@@ -3213,7 +3197,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit._validate_cache_entry(  # noqa: SLF001 - reject local/auto as resolved_provider
+        audit_cache._validate_cache_entry(  # noqa: SLF001 - reject local/auto as resolved_provider
             {
                 "audit_kind": "claim",
                 "resolved_provider": "auto",
@@ -3228,7 +3212,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
 
     # End-to-end: poisoned on-disk openrouter plan entry is ignored and refreshed from primary google_ai_studio.
     hosts_called.clear()
-    refreshed = decision_audit.audit_plan_evidence(
+    refreshed = plan_audit.audit_plan_evidence(
         "URB9701-1",
         graph,
         contract=contract,
@@ -3242,7 +3226,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     # (c) Fail-closed when expected_primary is None (invalid ESSAY_WRITER_DECISION_MODEL or no credentials):
     # cached "auto" entries MUST NOT be returned (and _validate_cache_entry/_cache_lookup reject expected_primary=None).
     assert (
-        decision_audit._validate_cache_entry(  # noqa: SLF001 - fail-closed when expected_primary is None
+        audit_cache._validate_cache_entry(  # noqa: SLF001 - fail-closed when expected_primary is None
             {
                 "audit_kind": "plan",
                 "resolved_provider": "google_cloud",
@@ -3255,7 +3239,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit._cache_lookup(  # noqa: SLF001 - disk lookup fails closed when expected_primary is None
+        audit_cache._cache_lookup(  # noqa: SLF001 - disk lookup fails closed when expected_primary is None
             warm_dir,
             poisoned_key,
             audit_kind="plan",
@@ -3269,7 +3253,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     render_calls.clear()
     monkeypatch.setenv("ESSAY_WRITER_DECISION_MODEL", "https://evil.invalid/model?x=1")
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9701-1",
             graph,
             contract=contract,
@@ -3280,7 +3264,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit.audit_draft_claims(
+        claim_audit.audit_draft_claims(
             "URB9701-1",
             manuscript,
             contract=contract,
@@ -3291,7 +3275,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_claims_multimodal(
             "URB9701-1",
             mm_ms,
             contract=contract,
@@ -3311,7 +3295,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9701-1",
             graph,
             contract=contract,
@@ -3322,7 +3306,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit.audit_draft_claims(
+        claim_audit.audit_draft_claims(
             "URB9701-1",
             manuscript,
             contract=contract,
@@ -3333,7 +3317,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         is None
     )
     assert (
-        decision_audit.audit_draft_claims_multimodal(
+        claim_audit.audit_draft_claims_multimodal(
             "URB9701-1",
             mm_ms,
             contract=contract,
@@ -3351,9 +3335,8 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
 def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_preference(
     tmp_path: Path,
 ) -> None:
-    from essay_writer.research import decision_audit
 
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     reject_dir = tmp_path / "cache_store_reject"
     reject_dir.mkdir()
 
@@ -3368,7 +3351,7 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
         ("k_local", "local", "google_cloud", "google_cloud", False),
     ]
     for cache_key, pref, resolved, expected_primary, mem_only in rejected_cases:
-        decision_audit._cache_store(  # noqa: SLF001 - direct fail-closed storage guard probe
+        audit_cache._cache_store(  # noqa: SLF001 - direct fail-closed storage guard probe
             reject_dir,
             "URB9702-1",
             cache_key,
@@ -3380,8 +3363,8 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
             expected_primary_provider=expected_primary,
             force_memory_only=mem_only,
         )
-        assert not (reject_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
-        assert not decision_audit._MEM_CACHE  # noqa: SLF001 - must not populate memory cache either
+        assert not (reject_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+        assert not audit_cache._MEM_CACHE  # noqa: SLF001 - must not populate memory cache either
 
 
 # ---------------------------------------------------------------------------
@@ -3402,9 +3385,8 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
         EvidenceRecord,
         EvidenceSpanRef,
     )
-    from essay_writer.research import decision_audit
 
-    assert decision_audit.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
+    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("v2-skip-moves"))
@@ -3471,7 +3453,7 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
         ),
     )
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9801-1",
             only_skipped_graph,
             evidence=catalog,
@@ -3523,7 +3505,7 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
         )
 
     monkeypatch.setattr(safe_url, "open_url", capture_mixed)
-    verdicts = decision_audit.audit_plan_evidence(
+    verdicts = plan_audit.audit_plan_evidence(
         "URB9801-1",
         mixed_graph,
         evidence=catalog,
@@ -3552,7 +3534,6 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
         EvidenceRecord,
         EvidenceSpanRef,
     )
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -3688,7 +3669,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
     monkeypatch.setattr(safe_url, "open_url", fake_post)
     cache_dir = tmp_path / "conf_cache"
     cache_dir.mkdir()
-    verdicts = decision_audit.audit_plan_evidence(
+    verdicts = plan_audit.audit_plan_evidence(
         "URB9802-1",
         graph,
         evidence=catalog,
@@ -3704,7 +3685,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
     assert verdicts["C3::S4"] == "weak_or_tangential"
 
     # Disk cache has zero floats and did NOT cache C2::S3 as contradicts_claim
-    cache_path = cache_dir / decision_audit.AUDIT_CACHE_FILENAME
+    cache_path = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
     cache_doc = json.loads(cache_path.read_text(encoding="utf-8"))
     _no_floats_anywhere(cache_doc)
     assert cache_doc["schema_version"] == 2
@@ -3713,7 +3694,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
     assert stored_entry["verdicts"]["C2::S3"] != "contradicts_claim"
 
     # Reload from cache reproduces exact same high-confidence contradiction set (0 HTTP calls)
-    verdicts_cached = decision_audit.audit_plan_evidence(
+    verdicts_cached = plan_audit.audit_plan_evidence(
         "URB9802-1",
         graph,
         evidence=catalog,
@@ -3750,10 +3731,9 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         EvidenceRecord,
         EvidenceSpanRef,
     )
-    from essay_writer.research import decision_audit
 
     # Hard floor invariant: no tier in _PLAN_SHRINK_BUDGETS shrinks excerpt_chars below 300.
-    assert all(budget[3] >= 300 for budget in decision_audit._PLAN_SHRINK_BUDGETS)  # noqa: SLF001
+    assert all(budget[3] >= 300 for budget in plan_audit._PLAN_SHRINK_BUDGETS)  # noqa: SLF001
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -3835,7 +3815,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         )
 
     monkeypatch.setattr(safe_url, "open_url", capture_a)
-    res_a = decision_audit.audit_plan_evidence(
+    res_a = plan_audit.audit_plan_evidence(
         "URB9803-a",
         graph_a,
         evidence=catalog_a,
@@ -3853,7 +3833,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
     assert claims_a[2]["evidence_refs"][0]["page_match_status"] == "abstract_only"
 
     # Part B: Oversized payload drops trailing (claim, source) pairs instead of shrinking excerpts < 300 chars
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     long_page = (
         "Empirical urban transit reliability improved steadily across metropolitan bus corridors. "
         * 20
@@ -3899,7 +3879,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         )
 
     monkeypatch.setattr(safe_url, "open_url", capture_b)
-    res_b = decision_audit.audit_plan_evidence(
+    res_b = plan_audit.audit_plan_evidence(
         "URB9803-b",
         graph_b,
         evidence=catalog_b,
@@ -3921,7 +3901,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
     assert all(len(page_text) >= 290 for page_text in kept_pages)
 
     # Part C: OpenRouter token cap also drops trailing pairs without shrinking excerpts < 300 chars
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 128 * 1024)
     monkeypatch.setattr(decision_client, "OPENROUTER_MAX_ESTIMATED_TOKENS", 1700)
     envelopes_c: list[dict[str, Any]] = []
@@ -3937,7 +3917,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         )
 
     monkeypatch.setattr(safe_url, "open_url", capture_c)
-    res_c = decision_audit.audit_plan_evidence(
+    res_c = plan_audit.audit_plan_evidence(
         "URB9803-c",
         graph_b,
         evidence=catalog_b,
@@ -3968,7 +3948,6 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
         EvidenceRecord,
         EvidenceSpanRef,
     )
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -4055,7 +4034,7 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
 
     monkeypatch.setattr(safe_url, "open_url", fake_stop1)
     assert (
-        decision_audit.audit_plan_evidence(
+        plan_audit.audit_plan_evidence(
             "URB9804-1",
             graph,
             evidence=catalog,
@@ -4066,7 +4045,7 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
     )
 
     # Clear memory cache and forbid any network calls for carry-forward lookup!
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.setattr(
         safe_url,
         "open_url",
@@ -4075,14 +4054,14 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
         ),
     )
 
-    cf = decision_audit.load_unresolved_plan_contradictions(cache_dir, graph)
+    cf = plan_audit.load_unresolved_plan_contradictions(cache_dir, graph)
     assert cf.source_pages == frozenset({("S1", "12"), ("S3", "")})
     assert cf.section_sources == frozenset({("sec-1", "S1"), ("sec-2", "S3")})
     assert not cf.is_empty
 
     # Fails open cleanly when unopted (AUDIT=0)
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "0")
-    cf_off = decision_audit.load_unresolved_plan_contradictions(cache_dir, graph)
+    cf_off = plan_audit.load_unresolved_plan_contradictions(cache_dir, graph)
     assert cf_off.source_pages == frozenset()
     assert cf_off.section_sources == frozenset()
     assert cf_off.is_empty
@@ -4091,7 +4070,7 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
     # Respects "auto" primary-provider validation: adding higher-priority GEMINI_API_KEY
     # rejects cached openrouter entry under "auto"
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("HigherPriCarry"))
-    cf_auto_mismatch = decision_audit.load_unresolved_plan_contradictions(cache_dir, graph)
+    cf_auto_mismatch = plan_audit.load_unresolved_plan_contradictions(cache_dir, graph)
     assert cf_auto_mismatch.is_empty
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
 
@@ -4108,56 +4087,54 @@ def test_load_unresolved_plan_contradictions_carry_forward_and_fail_open_guards(
             ),
         ),
     )
-    assert decision_audit.load_unresolved_plan_contradictions(cache_dir, edited_graph).is_empty
+    assert plan_audit.load_unresolved_plan_contradictions(cache_dir, edited_graph).is_empty
 
     # Fails open when cache directory is missing
-    assert decision_audit.load_unresolved_plan_contradictions(
-        tmp_path / "missing_dir", graph
-    ).is_empty
+    assert plan_audit.load_unresolved_plan_contradictions(tmp_path / "missing_dir", graph).is_empty
 
     # Fails open when cache file is corrupt JSON
     corrupt_dir = tmp_path / "corrupt_seq"
     corrupt_dir.mkdir()
-    (corrupt_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text("{not-json", encoding="utf-8")
-    assert decision_audit.load_unresolved_plan_contradictions(corrupt_dir, graph).is_empty
+    (corrupt_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text("{not-json", encoding="utf-8")
+    assert plan_audit.load_unresolved_plan_contradictions(corrupt_dir, graph).is_empty
 
     # Fails open when cache file contains a float (zero-float guard)
     float_dir = tmp_path / "float_seq"
     float_dir.mkdir()
     cache_doc = json.loads(
-        (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+        (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
     for ent in cache_doc["namespaces"]["plan"]["entries"].values():
         ent["confidence"] = 0.91
-    (float_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
+    (float_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text(
         json.dumps(cache_doc), encoding="utf-8"
     )
-    assert decision_audit.load_unresolved_plan_contradictions(float_dir, graph).is_empty
+    assert plan_audit.load_unresolved_plan_contradictions(float_dir, graph).is_empty
 
     # Fails open when cache file is a multi-hop symlink or cache_dir is a symlink
     sym_dir = tmp_path / "sym_carry"
     sym_dir.mkdir()
     hop = tmp_path / "carry_hop.json"
-    hop.symlink_to(cache_dir / decision_audit.AUDIT_CACHE_FILENAME)
-    (sym_dir / decision_audit.AUDIT_CACHE_FILENAME).symlink_to(hop)
-    assert decision_audit.load_unresolved_plan_contradictions(sym_dir, graph).is_empty
+    hop.symlink_to(cache_dir / audit_cache.AUDIT_CACHE_FILENAME)
+    (sym_dir / audit_cache.AUDIT_CACHE_FILENAME).symlink_to(hop)
+    assert plan_audit.load_unresolved_plan_contradictions(sym_dir, graph).is_empty
 
     link_dir = tmp_path / "link_carry_dir"
     link_dir.symlink_to(cache_dir)
-    assert decision_audit.load_unresolved_plan_contradictions(link_dir, graph).is_empty
+    assert plan_audit.load_unresolved_plan_contradictions(link_dir, graph).is_empty
 
     # Fails open when cached entry is stale plan_audit_v1 (not plan_audit_v2)
     stale_dir = tmp_path / "stale_v1_carry"
     stale_dir.mkdir()
     stale_doc = json.loads(
-        (cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+        (cache_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
     for ent in stale_doc["namespaces"]["plan"]["entries"].values():
         ent["prompt_version"] = "plan_audit_v1"
-    (stale_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
+    (stale_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text(
         json.dumps(stale_doc), encoding="utf-8"
     )
-    assert decision_audit.load_unresolved_plan_contradictions(stale_dir, graph).is_empty
+    assert plan_audit.load_unresolved_plan_contradictions(stale_dir, graph).is_empty
 
 
 # ---------------------------------------------------------------------------
@@ -4411,6 +4388,7 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
 
 
 def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_coverage() -> None:
+    from essay_writer.decisions.adapter import DecisionAnswer
     from essay_writer.domain.claim_audit import (
         VALID_SEMANTIC_AUDIT_STATUSES,
         attach_semantic_audit_flags,
@@ -4421,7 +4399,6 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
         select_ranked_page_tokens,
     )
     from essay_writer.domain.manuscript_codec import replace_citation_markers_with_slots
-    from essay_writer.research.decision_client import DecisionAnswer
 
     # 1. [srcXX] attribution slots distinguish swapped multi-source citations without leaking author names
     slot_map = {"S1": "src01", "S2": "src02"}
@@ -4673,7 +4650,6 @@ def test_domain_slots_integrated_quotes_ranked_ranges_probability_fusion_and_cov
 
 
 def test_scrub_audit_text_blocks_double_encoded_entities_and_file_or_label_prefixed_paths() -> None:
-    from essay_writer.research import decision_audit
 
     dbl_or_token = "sk" + "&amp;#45;" + "or-v1-" + ("a" * 32)
     zw_google_token = "AI" + "za" + "\u200b" + "Sy" + ("B" * 33)
@@ -4687,7 +4663,7 @@ def test_scrub_audit_text_blocks_double_encoded_entities_and_file_or_label_prefi
         "C:/Users/alice\\secret.docx "
         "Keep https://example.org/workspace/paper and [P1] [src01] intact."
     )
-    cleaned = decision_audit.scrub_audit_text(hostile, max_chars=800)
+    cleaned = audit_cache.scrub_audit_text(hostile, max_chars=800)
     for leaked in (
         "alice@example.com",
         "alice&",
@@ -4724,16 +4700,15 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
     from essay_writer.engine import reviewer
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_visual_metrics
     from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
-    from essay_writer.research import decision_audit
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.fingerprint import file_sha256
     from essay_writer.workspace.paths import work_dir
 
     # _merge_semantic_claim_flags MUST be deleted from reviewer.py
     assert not hasattr(reviewer, "_merge_semantic_claim_flags")
-    assert decision_audit.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
-    assert decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
-    assert decision_audit.LOW_TEXT_PAGE_CHAR_THRESHOLD == 150
+    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
+    assert audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
+    assert claim_audit.LOW_TEXT_PAGE_CHAR_THRESHOLD == 150
 
     seq_id = "URB9620-1"
     seq_folder = work_dir(seq_id)
@@ -4957,12 +4932,12 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
     assert "skipped_by_reason" not in rctx["semantic_audit_coverage"]
 
     # Partial render failure caches render_failed_pages so 2nd run does 0 re-renders and 0 HTTP calls!
-    (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
-    decision_audit.reset_audit_cache_for_tests()
+    (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).unlink(missing_ok=True)
+    audit_cache.reset_audit_cache_for_tests()
     pdf_paths, visual_metrics = load_verified_pdf_page_visual_metrics(
         seq_id, catalog, base_dir=seq_folder
     )
-    real_extract = decision_audit.extract_pdf_page_visual_attachment
+    real_extract = claim_audit.extract_pdf_page_visual_attachment
     extract_calls: list[int] = []
 
     def fail_page2(
@@ -4973,7 +4948,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
             return None  # simulate render failure on p.12
         return real_extract(path, page_index, essay_id=essay_id, max_bytes=max_bytes)
 
-    monkeypatch.setattr(decision_audit, "extract_pdf_page_visual_attachment", fail_page2)
+    monkeypatch.setattr(claim_audit, "extract_pdf_page_visual_attachment", fail_page2)
     posted.clear()
 
     def fake_partial_render_post(_url: str, **kwargs: Any) -> safe_url.Response:
@@ -5013,7 +4988,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
         },
         "S2": {"4": "Sibling subsidies rose by 15 percent."},
     }
-    res1 = decision_audit.audit_draft_grounding(
+    res1 = claim_audit.audit_draft_grounding(
         seq_id,
         manuscript,
         contract=contract,
@@ -5031,7 +5006,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
     assert len(posted) == 2
     assert len(extract_calls) == 2
     cache_doc = json.loads(
-        (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+        (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
     _no_floats_anywhere(cache_doc)
     assert cache_doc["schema_version"] == 2
@@ -5041,7 +5016,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
     # Second run hits cache: ZERO re-renders and ZERO HTTP calls!
     extract_calls.clear()
     posted.clear()
-    res2 = decision_audit.audit_draft_grounding(
+    res2 = claim_audit.audit_draft_grounding(
         seq_id,
         manuscript,
         contract=contract,
@@ -5069,7 +5044,6 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
         SectionIR,
         SentenceUnit,
     )
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -5163,7 +5137,7 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
     audit_items = [
         {"sentence_id": "sec-1.p1.s60", "citations": [{"support_signal": "number_mismatch"}]}
     ]
-    carry = decision_audit.PlanContradictionCarryForward(
+    carry = plan_audit.PlanContradictionCarryForward(
         source_pages=frozenset({("S1", "9")}),
         section_sources=frozenset(),
     )
@@ -5198,7 +5172,7 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_prio_post)
-    res = decision_audit.audit_draft_grounding(
+    res = claim_audit.audit_draft_grounding(
         "URB9621-1",
         ms,
         evidence=catalog,
@@ -5234,7 +5208,7 @@ def test_stop1_carry_forward_priority_cap_refusal_provider_error_and_no_source_t
 
     # When unopted (AUDIT=0), every eligible sentence gets skipped_unopted and 0 HTTP calls!
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "0")
-    res_off = decision_audit.audit_draft_grounding(
+    res_off = claim_audit.audit_draft_grounding(
         "URB9621-1",
         ms,
         evidence=catalog,
@@ -5261,7 +5235,6 @@ def test_text_lane_e2e_swapped_slots_scrubbed_preceding_sentence_and_ranked_page
         SectionIR,
         SentenceUnit,
     )
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -5354,7 +5327,7 @@ def test_text_lane_e2e_swapped_slots_scrubbed_preceding_sentence_and_ranked_page
             )
 
         monkeypatch.setattr(safe_url, "open_url", fake_post)
-        res = decision_audit.audit_draft_grounding(
+        res = claim_audit.audit_draft_grounding(
             "URB9622-1",
             ms,
             evidence=catalog,
@@ -5978,7 +5951,6 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from essay_writer.domain.ir import ManuscriptIR, SectionIR, SentenceUnit
-    from essay_writer.research import decision_audit
     from essay_writer.workspace import durable
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -5995,7 +5967,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     read_calls = {"n": 0}
     real_lock = durable.file_lock
     real_replace = durable.replace_secret_text
-    real_read_disk = decision_audit._read_disk_cache  # noqa: SLF001
+    real_read_disk = audit_cache._read_disk_cache  # noqa: SLF001
 
     def count_read(d: Path) -> Any:
         read_calls["n"] += 1
@@ -6022,13 +5994,13 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_post)
-    monkeypatch.setattr(decision_audit, "_read_disk_cache", count_read)
+    monkeypatch.setattr(audit_cache, "_read_disk_cache", count_read)
     monkeypatch.setattr(durable, "file_lock", count_lock)
     monkeypatch.setattr(durable, "replace_secret_text", count_replace)
 
     # First pass: 30 sentences across 6 micro-batches, exactly 1 pre-dispatch disk read
     # and 1 locked post-join atomic cache write.
-    res1 = decision_audit.audit_draft_grounding(
+    res1 = claim_audit.audit_draft_grounding(
         "URB9940-1",
         manuscript,
         evidence=catalog,
@@ -6043,7 +6015,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     assert read_calls["n"] == 2
 
     # Edit ONLY the 30th sentence; 29 unchanged sentences MUST hit disk cache!
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     posted_batches.clear()
     write_calls["lock"] = 0
     write_calls["replace"] = 0
@@ -6069,7 +6041,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
         ),
     )
 
-    res2 = decision_audit.audit_draft_grounding(
+    res2 = claim_audit.audit_draft_grounding(
         "URB9940-1",
         edited_ms,
         evidence=catalog,
@@ -6094,7 +6066,6 @@ def test_greedy_source_affinity_bin_packing_and_multisource_single_batch(
         SectionIR,
         SentenceUnit,
     )
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -6168,7 +6139,7 @@ def test_greedy_source_affinity_bin_packing_and_multisource_single_batch(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_post)
-    res = decision_audit.audit_draft_grounding(
+    res = claim_audit.audit_draft_grounding(
         "URB9941-1",
         ms,
         evidence=catalog,
@@ -6224,7 +6195,7 @@ def test_greedy_source_affinity_bin_packing_and_multisource_single_batch(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_post_18k)
-    res_18k = decision_audit.audit_draft_grounding(
+    res_18k = claim_audit.audit_draft_grounding(
         "URB9941-18k",
         ms_18k,
         evidence=cat_18k,
@@ -6239,7 +6210,6 @@ def test_fifty_sentence_full_coverage_and_sixty_five_sentence_cap(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -6258,7 +6228,7 @@ def test_fifty_sentence_full_coverage_and_sixty_five_sentence_cap(
 
     # 50-sentence essay achieves 100% coverage with skipped_by_reason omitted
     cat50, ms50, txt50 = _build_bulk_grounding_fixture(50, source_count=10)
-    res50 = decision_audit.audit_draft_grounding(
+    res50 = claim_audit.audit_draft_grounding(
         "URB9942-50",
         ms50,
         evidence=cat50,
@@ -6270,7 +6240,7 @@ def test_fifty_sentence_full_coverage_and_sixty_five_sentence_cap(
 
     # 65-sentence essay audits 60 and marks 5 skipped_cap
     cat65, ms65, txt65 = _build_bulk_grounding_fixture(65, source_count=10)
-    res65 = decision_audit.audit_draft_grounding(
+    res65 = claim_audit.audit_draft_grounding(
         "URB9942-65",
         ms65,
         evidence=cat65,
@@ -6290,13 +6260,12 @@ def test_claim_passage_shrink_floor_400_and_batch_split_never_crushes_passages(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import decision_audit
 
     # 1. Zero sub-400 tiers exist in _CLAIM_SHRINK_BUDGETS
-    assert decision_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
+    assert claim_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
     assert all(
         page_lim >= 400
-        for _sent_lim, page_lim in decision_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
+        for _sent_lim, page_lim in claim_audit._CLAIM_SHRINK_BUDGETS  # noqa: SLF001
     )
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -6324,7 +6293,7 @@ def test_claim_passage_shrink_floor_400_and_batch_split_never_crushes_passages(
     monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 4600)
     monkeypatch.setattr(safe_url, "open_url", fake_post)
 
-    res = decision_audit.audit_draft_grounding(
+    res = claim_audit.audit_draft_grounding(
         "URB9943-1",
         ms,
         evidence=cat,
@@ -6343,7 +6312,6 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -6374,7 +6342,7 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
         return _resp({"error": "rate_limited"}, status=429)
 
     monkeypatch.setattr(safe_url, "open_url", fake_429_second)
-    res1 = decision_audit.audit_draft_grounding(
+    res1 = claim_audit.audit_draft_grounding(
         "URB9944-1",
         ms,
         evidence=cat,
@@ -6391,7 +6359,7 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
 
     # Second inspect after recovery: the 5 Batch #1 verdicts hit disk cache (0 HTTP calls for them!),
     # and ONLY the remaining 10 uncached sentences are submitted across 2 batches.
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     resumed_claims: list[str] = []
     resumed_calls = {"n": 0}
 
@@ -6407,7 +6375,7 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_recover)
-    res2 = decision_audit.audit_draft_grounding(
+    res2 = claim_audit.audit_draft_grounding(
         "URB9944-1",
         ms,
         evidence=cat,
@@ -6427,10 +6395,8 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
     import threading
     import time
 
-    from essay_writer.research import decision_audit
-
-    assert decision_audit.TEXT_MICROBATCH_DEADLINE_SECONDS == 8.0
-    assert decision_audit.CLAIM_GROUNDING_WALL_CLOCK_SECONDS == 25.0
+    assert claim_audit.TEXT_MICROBATCH_DEADLINE_SECONDS == 8.0
+    assert claim_audit.CLAIM_GROUNDING_WALL_CLOCK_SECONDS == 25.0
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -6462,7 +6428,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
                 in_flight["cur"] -= 1
 
     monkeypatch.setattr(safe_url, "open_url", slow_or)
-    res_or = decision_audit.audit_draft_grounding(
+    res_or = claim_audit.audit_draft_grounding(
         "URB9945-or",
         ms,
         evidence=cat,
@@ -6473,7 +6439,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
     assert in_flight["max"] == 1
 
     # 2. Google Gemini -> max_workers == 2 (peak in-flight concurrency reaches 2 and never exceeds 2)
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("ConcGem"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
@@ -6508,7 +6474,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
                 in_flight["cur"] -= 1
 
     monkeypatch.setattr(safe_url, "open_url", slow_gem)
-    res_gem = decision_audit.audit_draft_grounding(
+    res_gem = claim_audit.audit_draft_grounding(
         "URB9945-gem",
         ms,
         evidence=cat,
@@ -6519,7 +6485,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
     assert in_flight["max"] == 2
 
     # 3. Exceeding the 25.0s wall-clock ceiling stops unstarted batches cleanly and preserves completed ones.
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("WallClockOR"))
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
     fake_clock = {"t": 1000.0}
@@ -6539,11 +6505,11 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
         }
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(decision_audit.time, "monotonic", fake_monotonic)
+    monkeypatch.setattr(claim_audit.time, "monotonic", fake_monotonic)
     monkeypatch.setattr(safe_url, "open_url", wall_post)
     wall_dir = tmp_path / "wall_clock"
     wall_dir.mkdir()
-    res_wall = decision_audit.audit_draft_grounding(
+    res_wall = claim_audit.audit_draft_grounding(
         "URB9945-wall",
         ms,
         evidence=cat,
@@ -6556,7 +6522,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
         "eligible": 20,
         "skipped_by_reason": {"provider_error": 15},
     }
-    wall_cache = json.loads((wall_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text("utf-8"))
+    wall_cache = json.loads((wall_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text("utf-8"))
     assert len(wall_cache["namespaces"]["claim"]["entries"]) == 5
 
 
@@ -6564,7 +6530,6 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -6573,7 +6538,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
 
     cache_dir = tmp_path / "v2_lru"
     cache_dir.mkdir()
-    cache_path = cache_dir / decision_audit.AUDIT_CACHE_FILENAME
+    cache_path = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
 
     # 1. Legacy schema_version: 1 file on disk fails open cleanly as empty/miss (no crash),
     #    and load_unresolved_plan_contradictions also fails open cleanly.
@@ -6585,8 +6550,8 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
                 "audit_kind": "plan",
                 "resolved_provider": "gemini",
                 "resolved_model": "gemini-decision-2",
-                "prompt_version": decision_audit.PLAN_AUDIT_PROMPT_VERSION,
-                "graph_sha256": decision_audit._sha256_canonical(graph.to_dict()),  # noqa: SLF001
+                "prompt_version": audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+                "graph_sha256": audit_cache._sha256_canonical(graph.to_dict()),  # noqa: SLF001
                 "verdicts": {"C1::S1": "contradicts_claim"},
             }
         },
@@ -6594,7 +6559,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
     }
     cache_path.write_text(json.dumps(legacy_v1_doc), encoding="utf-8")
     assert (
-        decision_audit._cache_lookup(  # noqa: SLF001
+        audit_cache._cache_lookup(  # noqa: SLF001
             cache_dir,
             "legacy_k1",
             audit_kind="plan",
@@ -6602,7 +6567,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         )
         is None
     )
-    assert decision_audit.load_unresolved_plan_contradictions(cache_dir, graph).is_empty
+    assert plan_audit.load_unresolved_plan_contradictions(cache_dir, graph).is_empty
 
     # 2. Writing to the directory upgrades cleanly to schema_version: 2 with 0600 permissions
     #    and independent per-namespace LRU rings: plan=64, claim=512, claim_multimodal=128.
@@ -6645,7 +6610,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         )
         for i in range(520)
     ]
-    decision_audit._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(  # noqa: SLF001
         cache_dir,
         "URB9946-1",
         [*plan_writes, *mm_writes, *claim_writes],
@@ -6653,7 +6618,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
     )
     assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     raw_bytes = cache_path.read_bytes()
-    assert len(raw_bytes) <= decision_audit.MAX_AUDIT_CACHE_BYTES
+    assert len(raw_bytes) <= audit_cache.MAX_AUDIT_CACHE_BYTES
     doc = json.loads(raw_bytes.decode("utf-8"))
     _no_floats_anywhere(doc)
     assert doc["schema_version"] == 2
@@ -6687,15 +6652,15 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         )
         for i in range(64)
     ]
-    decision_audit._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(  # noqa: SLF001
         big_dir,
         "URB9946-2",
         big_plans,
         provider_preference="gemini",
     )
-    big_path = big_dir / decision_audit.AUDIT_CACHE_FILENAME
+    big_path = big_dir / audit_cache.AUDIT_CACHE_FILENAME
     assert big_path.is_file()
-    assert len(big_path.read_bytes()) <= decision_audit.MAX_AUDIT_CACHE_BYTES
+    assert len(big_path.read_bytes()) <= audit_cache.MAX_AUDIT_CACHE_BYTES
     big_doc = json.loads(big_path.read_text("utf-8"))
     assert big_doc["schema_version"] == 2
     assert f"{63:064x}" in big_doc["namespaces"]["plan"]["entries"]
@@ -6703,7 +6668,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
     # 4. Zero-float and Gemini-only multimodal guards reject poisoned entries on write
     bad_dir = tmp_path / "v2_bad"
     bad_dir.mkdir()
-    decision_audit._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(  # noqa: SLF001
         bad_dir,
         "URB9946-3",
         [
@@ -6731,15 +6696,15 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         ],
         provider_preference="gemini",
     )
-    assert not (bad_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (bad_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     # 5. Symlinked lock file and multi-hop symlinked cache file are refused on _cache_store_many
     sym_lock_dir = tmp_path / "v2_sym_lock"
     sym_lock_dir.mkdir()
     victim_lock = tmp_path / "victim_lock.txt"
     victim_lock.write_text("UNTOUCHED", encoding="utf-8")
-    (sym_lock_dir / decision_audit.AUDIT_CACHE_LOCK_FILENAME).symlink_to(victim_lock)
-    decision_audit._cache_store_many(  # noqa: SLF001
+    (sym_lock_dir / audit_cache.AUDIT_CACHE_LOCK_FILENAME).symlink_to(victim_lock)
+    audit_cache._cache_store_many(  # noqa: SLF001
         sym_lock_dir,
         "URB9946-4",
         [
@@ -6756,7 +6721,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         ],
         provider_preference="gemini",
     )
-    assert not (sym_lock_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (sym_lock_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
     assert victim_lock.read_text(encoding="utf-8") == "UNTOUCHED"
 
     # 6. Partial/refused items inside a succeeded batch are NOT cached while complete items ARE cached
@@ -6785,7 +6750,7 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_partial_batch)
-    p1 = decision_audit.audit_draft_grounding(
+    p1 = claim_audit.audit_draft_grounding(
         "URB9946-5",
         ms_p,
         evidence=cat_p,
@@ -6797,8 +6762,8 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         "eligible": 5,
         "skipped_by_reason": {"refusal": 1},
     }
-    decision_audit.reset_audit_cache_for_tests()
-    p2 = decision_audit.audit_draft_grounding(
+    audit_cache.reset_audit_cache_for_tests()
+    p2 = claim_audit.audit_draft_grounding(
         "URB9946-5",
         ms_p,
         evidence=cat_p,
@@ -7014,7 +6979,6 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
         SentenceUnit,
     )
     from essay_writer.domain.manuscript_codec import parse_section_markdown
-    from essay_writer.research import decision_audit
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
@@ -7096,7 +7060,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
     monkeypatch.setattr(safe_url, "open_url", fake_post)
     cdir = tmp_path / "piggy_cache"
     cdir.mkdir()
-    res = decision_audit.audit_draft_grounding(
+    res = claim_audit.audit_draft_grounding(
         "URB9950-1",
         ms,
         evidence=catalog,
@@ -7132,8 +7096,8 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
     _no_floats_anywhere(dict(res.advisory_flags))
 
     # Cache hit on Inspect #2 preserves advisory_flags with 0 network calls
-    decision_audit.reset_audit_cache_for_tests()
-    res_hit = decision_audit.audit_draft_grounding(
+    audit_cache.reset_audit_cache_for_tests()
+    res_hit = claim_audit.audit_draft_grounding(
         "URB9950-1",
         ms,
         evidence=catalog,
@@ -7155,7 +7119,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
             ),
         )
     )
-    decision_audit.audit_draft_grounding(
+    claim_audit.audit_draft_grounding(
         "URB9950-1",
         ms,
         evidence=catalog.__class__(records=cat_alt_author.records),
@@ -7194,7 +7158,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
             ),
         ),
     )
-    decision_audit.audit_draft_grounding(
+    claim_audit.audit_draft_grounding(
         "URB9950-1",
         ms_quote_origin,
         evidence=catalog,
@@ -7216,7 +7180,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
         title="Alt Secondary",
         sections=(sec_alt_sec,),
     )
-    decision_audit.audit_draft_grounding(
+    claim_audit.audit_draft_grounding(
         "URB9950-1",
         ms_alt_sec,
         evidence=catalog,
@@ -7236,16 +7200,16 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
     ms_shrink = _build_manuscript("URB9950-2", (sec_shrink,))
     shrink_txt = {"S1": "[p. 1]\n" + ("Miller et al. (2018) measured commuter speeds. " * 60)}
     # Measure shrunk vs full request body size so MAX_POST_BODY_BYTES sits cleanly between them
-    from essay_writer.research import decision_client as _dc
+    from essay_writer.decisions import adapter as _dc
 
     _ptc: dict[tuple[str, str], str] = {}
-    _cand_s = decision_audit._GroundingCandidate(  # noqa: SLF001
+    _cand_s = claim_audit._GroundingCandidate(  # noqa: SLF001
         order_idx=0,
         section_id="sec-1",
         unit=sec_shrink.paragraphs[0][0],
         preceding_text=None,
         text_anchors=(
-            decision_audit._GroundingTextAnchor(  # noqa: SLF001
+            claim_audit._GroundingTextAnchor(  # noqa: SLF001
                 source_id="S1",
                 raw_page="1",
                 selected_tokens=("1",),
@@ -7254,7 +7218,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
         visual_refs=(),
         priority_tier=3,
     )
-    _prep_s = decision_audit._prepare_text_claim(  # noqa: SLF001
+    _prep_s = claim_audit._prepare_text_claim(  # noqa: SLF001
         _cand_s,
         evidence=catalog,
         source_texts_by_id=shrink_txt,
@@ -7265,10 +7229,10 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
         page_text_cache=_ptc,
     )
     assert _prep_s is not None
-    _full_t, _full_q, _ = decision_audit._build_text_batch_envelope(  # noqa: SLF001
+    _full_t, _full_q, _ = claim_audit._build_text_batch_envelope(  # noqa: SLF001
         [_prep_s], catalog, sentence_limit=600, page_limit=4500
     )
-    _small_t, _small_q, _ = decision_audit._build_text_batch_envelope(  # noqa: SLF001
+    _small_t, _small_q, _ = claim_audit._build_text_batch_envelope(  # noqa: SLF001
         [_prep_s], catalog, sentence_limit=240, page_limit=400
     )
     _full_b = _dc.build_decision_request_body(
@@ -7281,11 +7245,11 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
 
     monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", len(_small_b) + 10)
     monkeypatch.setattr(
-        decision_audit,
+        claim_audit,
         "_CLAIM_SHRINK_BUDGETS",
         ((600, 4500), (240, 400)),
     )
-    res_shrink = decision_audit.audit_draft_grounding(
+    res_shrink = claim_audit.audit_draft_grounding(
         "URB9950-2",
         ms_shrink,
         evidence=catalog,
@@ -7296,7 +7260,7 @@ def test_v0152_phase4_piggybacks_gating_authors_truncation_and_cache_keys(
     assert res_shrink.advisory_flags[sec_shrink.paragraphs[0][0].sentence_id] == (
         "secondary_citation_risk",
     )
-    cache_file = shrink_dir / decision_audit.AUDIT_CACHE_FILENAME
+    cache_file = shrink_dir / audit_cache.AUDIT_CACHE_FILENAME
     if cache_file.exists():
         doc = json.loads(cache_file.read_text(encoding="utf-8"))
         assert doc["namespaces"]["claim"]["entries"] == {}
@@ -7313,7 +7277,6 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
-    from essay_writer.research import decision_audit
     from essay_writer.workspace.fingerprint import file_sha256
     from essay_writer.workspace.paths import work_dir
 
@@ -7369,7 +7332,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_mm_post)
-    mm_res = decision_audit.audit_draft_grounding(
+    mm_res = claim_audit.audit_draft_grounding(
         seq_id,
         ms,
         evidence=catalog,
@@ -7413,29 +7376,27 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     mm_shrink_dir.mkdir()
     # Compute exact size between (600, 3000) and (140, 120)
     from essay_writer.citations.cite_open import extract_pdf_page_visual_attachment
-    from essay_writer.research import decision_client as _dc_mm
+    from essay_writer.decisions import adapter as _dc_mm
 
     _att_mm = extract_pdf_page_visual_attachment(pdf_path, 0, essay_id=seq_id, max_bytes=1_200_000)
     assert _att_mm is not None
-    _cand_mm = decision_audit._GroundingCandidate(  # noqa: SLF001
+    _cand_mm = claim_audit._GroundingCandidate(  # noqa: SLF001
         order_idx=0,
         section_id="sec-1",
         unit=sec_mm_shrink.paragraphs[0][0],
         preceding_text=None,
         text_anchors=(
-            decision_audit._GroundingTextAnchor(
+            claim_audit._GroundingTextAnchor(
                 source_id="S1", raw_page="11", selected_tokens=("11",)
             ),  # noqa: SLF001
-            decision_audit._GroundingTextAnchor(
-                source_id="S2", raw_page="4", selected_tokens=("4",)
-            ),  # noqa: SLF001
+            claim_audit._GroundingTextAnchor(source_id="S2", raw_page="4", selected_tokens=("4",)),  # noqa: SLF001
         ),
         visual_refs=(
-            decision_audit._GroundingVisualRef(source_id="S1", token="11", pdf_page_idx=0),  # noqa: SLF001, S106
+            claim_audit._GroundingVisualRef(source_id="S1", token="11", pdf_page_idx=0),  # noqa: SLF001, S106
         ),
         priority_tier=3,
     )
-    _mm_full_t, _mm_full_q, _, _ = decision_audit._build_multimodal_claim_envelope(  # noqa: SLF001
+    _mm_full_t, _mm_full_q, _, _ = claim_audit._build_multimodal_claim_envelope(  # noqa: SLF001
         [("S1", 0)],
         [_cand_mm],
         sib_cat,
@@ -7446,7 +7407,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
         sentence_limit=600,
         sibling_page_limit=3000,
     )
-    _mm_small_t, _mm_small_q, _, _ = decision_audit._build_multimodal_claim_envelope(  # noqa: SLF001
+    _mm_small_t, _mm_small_q, _, _ = claim_audit._build_multimodal_claim_envelope(  # noqa: SLF001
         [("S1", 0)],
         [_cand_mm],
         sib_cat,
@@ -7465,7 +7426,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     )
     assert _mm_full_b is not None and _mm_small_b is not None and len(_mm_small_b) < len(_mm_full_b)
     monkeypatch.setattr(safe_url, "MAX_MULTIMODAL_POST_BODY_BYTES", len(_mm_small_b) + 10)
-    res_mm_shrink = decision_audit.audit_draft_grounding(
+    res_mm_shrink = claim_audit.audit_draft_grounding(
         seq_id,
         ms_mm_shrink,
         evidence=sib_cat,
@@ -7479,7 +7440,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     assert res_mm_shrink.advisory_flags == {
         sec_mm_shrink.paragraphs[0][0].sentence_id: ("secondary_citation_risk",)
     }
-    mm_shrink_file = mm_shrink_dir / decision_audit.AUDIT_CACHE_FILENAME
+    mm_shrink_file = mm_shrink_dir / audit_cache.AUDIT_CACHE_FILENAME
     if mm_shrink_file.exists():
         mm_doc = json.loads(mm_shrink_file.read_text(encoding="utf-8"))
         assert mm_doc["namespaces"]["claim_multimodal"]["entries"] == {}
@@ -7493,10 +7454,10 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     # Visual Lane payload_too_large diagnostic emits exact question count (6, not 2*2=4)
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     monkeypatch.setattr(safe_url, "MAX_MULTIMODAL_POST_BODY_BYTES", 100)
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     too_big_dir = tmp_path / "mm_too_big"
     too_big_dir.mkdir()
-    decision_audit.audit_draft_grounding(
+    claim_audit.audit_draft_grounding(
         seq_id,
         ms,
         evidence=catalog,
@@ -7539,7 +7500,6 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
     from essay_writer.engine.reviewer import inspect_for_review
     from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
-    from essay_writer.research import decision_audit
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.fingerprint import file_sha256
     from essay_writer.workspace.paths import work_dir
@@ -7547,7 +7507,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     # 1. Orphan pruning on read & write + flagged=False evicted before flagged=True
     orphan_dir = tmp_path / "orphan_cache"
     orphan_dir.mkdir()
-    (orphan_dir / decision_audit.AUDIT_CACHE_FILENAME).write_text(
+    (orphan_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text(
         json.dumps(
             {
                 "schema_version": 2,
@@ -7591,7 +7551,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         ),
         encoding="utf-8",
     )
-    loaded = decision_audit._read_disk_cache(orphan_dir)  # noqa: SLF001
+    loaded = audit_cache._read_disk_cache(orphan_dir)  # noqa: SLF001
     assert loaded is not None
     assert loaded["claim"] == (
         {
@@ -7617,7 +7577,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
 
     # Reject int/float bool subclasses in sentinel validation
     assert (
-        decision_audit._validate_sentinel_entry(  # noqa: SLF001
+        audit_cache._validate_sentinel_entry(  # noqa: SLF001
             {"flagged": 1, "resolved_provider": "gemini", "resolved_model": "gemini-decision-2"},
             audit_kind="claim",
             provider_preference="gemini",
@@ -7652,7 +7612,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         )
         for i in range(256)
     ]
-    decision_audit._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(  # noqa: SLF001
         evict_dir,
         "URB9952-1",
         [],
@@ -7660,7 +7620,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         provider_preference="gemini",
     )
     # Attempt to downgrade true_000 -> False must NOT overwrite True
-    decision_audit._cache_store_many(  # noqa: SLF001
+    audit_cache._cache_store_many(  # noqa: SLF001
         evict_dir,
         "URB9952-1",
         [],
@@ -7678,7 +7638,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         provider_preference="gemini",
     )
     evict_doc = json.loads(
-        (evict_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+        (evict_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
     assert len(evict_doc["sentinel"]["order"]) == 256
     assert evict_doc["sentinel"]["entries"]["true_000"]["flagged"] is True
@@ -7706,9 +7666,9 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         + ["true_keep"]
         + [f"false_drop_{i:03d}" for i in range(10, 25)]
     )
-    monkeypatch.setattr(decision_audit, "MAX_AUDIT_CACHE_BYTES", 1500)
-    fit_text = decision_audit._serialize_and_fit_cache_v2(  # noqa: SLF001
-        decision_audit._empty_cache_namespaces(),  # noqa: SLF001
+    monkeypatch.setattr(audit_cache, "MAX_AUDIT_CACHE_BYTES", 1500)
+    fit_text = audit_cache._serialize_and_fit_cache_v2(  # noqa: SLF001
+        audit_cache._empty_cache_namespaces(),  # noqa: SLF001
         (s_entries_fit, s_order_fit),
     )
     monkeypatch.undo()
@@ -7763,7 +7723,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
             }
         ),
     )
-    tri_res = decision_audit.audit_draft_grounding(
+    tri_res = claim_audit.audit_draft_grounding(
         "URB9952-9",
         ms_tri,
         evidence=s2_only_cat,
@@ -7773,9 +7733,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     )
     assert len(tri_res.verdicts) == 1
     assert tri_res.untrusted_source_warnings == ()
-    tri_doc = json.loads(
-        (tri_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
-    )
+    tri_doc = json.loads((tri_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
     assert "sentinel" not in tri_doc
 
     # 2. Single-source Text + Visual Inspect #1 -> Inspect #2 surfaces untrusted_source_warnings with 0 calls,
@@ -7909,7 +7867,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     )
 
     # Inspect #2 hits cache (0 network calls) and STILL surfaces untrusted_source_warnings for both S1 and S2!
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     ctx2 = inspect_for_review(seq_id, include_semantic_audit=True)
     assert rv_calls["n"] == 2
     assert ctx2.untrusted_source_warnings == ("S1", "S2")
@@ -7917,7 +7875,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     # Archived memory-only parity: _MEM_SENTINEL_CACHE surfaces warnings on Inspect #2 with 0 disk writes
     arch_dir = tmp_path / "arch_mem"
     arch_dir.mkdir()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     arch_ms = _build_manuscript(
         "URB9952-8",
         (
@@ -7935,7 +7893,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         return fake_rv_post(_url, **kwargs)
 
     monkeypatch.setattr(safe_url, "open_url", fake_arch_post)
-    a1 = decision_audit.audit_draft_grounding(
+    a1 = claim_audit.audit_draft_grounding(
         "URB9952-8",
         arch_ms,
         evidence=s2_only_cat,
@@ -7944,7 +7902,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         is_archived=True,
         enable_visual_lane=False,
     )
-    a2 = decision_audit.audit_draft_grounding(
+    a2 = claim_audit.audit_draft_grounding(
         "URB9952-8",
         arch_ms,
         evidence=s2_only_cat,
@@ -7956,7 +7914,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     assert arch_calls["n"] == 1
     assert a1.untrusted_source_warnings == ("S2",)
     assert a2.untrusted_source_warnings == ("S2",)
-    assert not (arch_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (arch_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
     monkeypatch.setattr(safe_url, "open_url", fake_rv_post)
     rv_calls_before_verdict = rv_calls["n"]
 
@@ -7999,7 +7957,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_multi_post)
-    m1 = decision_audit.audit_draft_grounding(
+    m1 = claim_audit.audit_draft_grounding(
         "URB9952-3",
         ms_m,
         evidence=cat_rv,
@@ -8011,9 +7969,9 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         enable_visual_lane=False,
     )
     assert m1.untrusted_source_warnings == ("S1", "S2")
-    assert not (multi_dir / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (multi_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
     # Inspect #2 re-runs instead of silently dropping the warning!
-    m2 = decision_audit.audit_draft_grounding(
+    m2 = claim_audit.audit_draft_grounding(
         "URB9952-3",
         ms_m,
         evidence=cat_rv,
@@ -8041,14 +7999,14 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         b"trailer\r\n<</Size 5/ID[<CCC3><DDD4>]>>\r\n"
     )
     pdf_c = pdf_a.replace(b"page-body-A", b"page-body-B")
-    h_pdf_a = decision_audit._rendered_attachment_sha256("application/pdf", pdf_a)  # noqa: SLF001
-    h_pdf_b = decision_audit._rendered_attachment_sha256("application/pdf", pdf_b)  # noqa: SLF001
-    h_pdf_c = decision_audit._rendered_attachment_sha256("application/pdf", pdf_c)  # noqa: SLF001
+    h_pdf_a = audit_cache._rendered_attachment_sha256("application/pdf", pdf_a)  # noqa: SLF001
+    h_pdf_b = audit_cache._rendered_attachment_sha256("application/pdf", pdf_b)  # noqa: SLF001
+    h_pdf_c = audit_cache._rendered_attachment_sha256("application/pdf", pdf_c)  # noqa: SLF001
     assert h_pdf_a == h_pdf_b
     assert h_pdf_a != h_pdf_c
-    assert decision_audit._rendered_attachment_sha256(  # noqa: SLF001
+    assert audit_cache._rendered_attachment_sha256(  # noqa: SLF001
         "image/png", pdf_a
-    ) != decision_audit._rendered_attachment_sha256("image/png", pdf_b)
+    ) != audit_cache._rendered_attachment_sha256("image/png", pdf_b)
     _ = load_verified_pdf_page_index_maps  # keep helper import exercised
 
 
@@ -8056,6 +8014,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from essay_writer.decisions.adapter import DecisionAnswer
     from essay_writer.diagnostics import operator_event
     from essay_writer.domain.claim_audit import CLAIM_CHOICE_LABELS, CLAIM_VERDICT_LABELS
     from essay_writer.domain.ir import (
@@ -8066,15 +8025,13 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         SentenceUnit,
     )
     from essay_writer.mcp.server_vnext import dispatch_writer_tool
-    from essay_writer.research import decision_audit, decision_client
-    from essay_writer.research.decision_client import DecisionAnswer
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
 
     # 1. Version bumps and label sets
-    assert decision_audit.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
-    assert decision_audit.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
-    assert decision_audit.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
+    assert audit_cache.PLAN_AUDIT_PROMPT_VERSION == "plan_audit_v3"
+    assert audit_cache.CLAIM_AUDIT_PROMPT_VERSION == "claim_audit_v4"
+    assert audit_cache.MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION == "claim_multimodal_audit_v4"
     assert CLAIM_CHOICE_LABELS == frozenset({"supported", "extrapolatory", "contradicted"})
     assert CLAIM_VERDICT_LABELS == frozenset(
         {"supported", "extrapolatory", "contradicted", "uncertain"}
@@ -8082,13 +8039,13 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
 
     # 2. _resolve_plan_verdict_label strict distribution check
     assert (
-        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
             DecisionAnswer(question_id="p01", kind="choice", choice="contradicts_claim")
         )
         == "weak_or_tangential"
     )
     assert (
-        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
             DecisionAnswer(
                 question_id="p01",
                 kind="choice",
@@ -8099,7 +8056,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         == "weak_or_tangential"
     )
     assert (
-        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
             DecisionAnswer(
                 question_id="p01",
                 kind="choice",
@@ -8110,7 +8067,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         == "weak_or_tangential"
     )
     assert (
-        decision_audit._resolve_plan_verdict_label(  # noqa: SLF001
+        plan_audit._resolve_plan_verdict_label(  # noqa: SLF001
             DecisionAnswer(
                 question_id="p01",
                 kind="choice",
@@ -8165,7 +8122,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     refused_cache = seq_folder / "refused_sentinel_cache"
     refused_cache.mkdir()
     sentinel_map_refused: dict[str, bool] = {}
-    verdicts_refused = decision_audit.audit_plan_evidence(
+    verdicts_refused = plan_audit.audit_plan_evidence(
         seq_id,
         graph,
         contract=contract,
@@ -8177,10 +8134,10 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     assert verdicts_refused == {"C1::S1": "supports_claim", "C2::S2": "weak_or_tangential"}
     assert "prompt_injection_detected" in refused_qids[0]
     assert sentinel_map_refused == {}
-    assert (refused_cache / decision_audit.AUDIT_CACHE_FILENAME).is_file()
+    assert (refused_cache / audit_cache.AUDIT_CACHE_FILENAME).is_file()
 
     # (a.2) Clean sentinel (< 0.75) records False in sentinel_out and caches clean verdicts
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
 
     def fake_clean_sentinel(_url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
@@ -8205,7 +8162,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     clean_cache = seq_folder / "clean_sentinel_cache"
     clean_cache.mkdir()
     sentinel_map_clean: dict[str, bool] = {}
-    verdicts_clean = decision_audit.audit_plan_evidence(
+    verdicts_clean = plan_audit.audit_plan_evidence(
         seq_id,
         graph,
         contract=contract,
@@ -8216,10 +8173,10 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     )
     assert verdicts_clean == {"C1::S1": "supports_claim", "C2::S2": "weak_or_tangential"}
     assert sentinel_map_clean == {decision_client.SENTINEL_QUESTION_ID: False}
-    assert (clean_cache / decision_audit.AUDIT_CACHE_FILENAME).is_file()
+    assert (clean_cache / audit_cache.AUDIT_CACHE_FILENAME).is_file()
 
     # (b) Flagged sentinel (>= 0.75) skips cache write, emits event, surfaces Stop 1 warnings
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     emitted_events: list[dict[str, Any]] = []
     monkeypatch.setattr(operator_event, "events_enabled", lambda: True)
     monkeypatch.setattr(
@@ -8260,9 +8217,9 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         "plan-evidence-semantic-contradicts"
     ]
     assert store.current_plan_sha256() == baseline_plan_sha
-    assert not (seq_folder / decision_audit.AUDIT_CACHE_FILENAME).exists()
+    assert not (seq_folder / audit_cache.AUDIT_CACHE_FILENAME).exists()
     assert any(
-        ev.get("tool") == decision_audit.PLAN_DIAG_TOOL
+        ev.get("tool") == plan_audit.PLAN_DIAG_TOOL
         and ev.get("reason") == "sentinel=prompt_injection"
         for ev in emitted_events
     )
@@ -8296,7 +8253,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     _no_floats_anywhere(approve_res["data"])
 
     # 4. Cache round-trip for "uncertain" claim grounding verdict (zero floats)
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     unc_dir = seq_folder / "uncertain_cache"
     unc_dir.mkdir()
     unc_cat = EvidenceCatalog(
@@ -8357,7 +8314,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_uncertain_post)
-    unc_res1 = decision_audit.audit_draft_grounding(
+    unc_res1 = claim_audit.audit_draft_grounding(
         "URB9960-unc",
         unc_ms,
         evidence=unc_cat,
@@ -8370,12 +8327,12 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
     assert unc_res1.coverage == {"audited": 1, "eligible": 1}
     assert unc_calls["n"] == 1
     unc_cache_json = json.loads(
-        (unc_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
+        (unc_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8")
     )
     _no_floats_anywhere(unc_cache_json)
 
-    decision_audit.reset_audit_cache_for_tests()
-    unc_res2 = decision_audit.audit_draft_grounding(
+    audit_cache.reset_audit_cache_for_tests()
+    unc_res2 = claim_audit.audit_draft_grounding(
         "URB9960-unc",
         unc_ms,
         evidence=unc_cat,
@@ -8409,10 +8366,8 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
 ) -> None:
     import threading
 
-    from essay_writer.research import decision_audit, decision_client
-
     # Verify resolve_text_lane_batch_profile directly across all 4 provider combinations.
-    prof_ai = decision_audit.resolve_text_lane_batch_profile(
+    prof_ai = claim_audit.resolve_text_lane_batch_profile(
         ("google_ai_studio", "openrouter"), enforce_or_cap=True
     )
     assert (
@@ -8426,7 +8381,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     )
     assert prof_ai.solo_429_retry_delay_seconds == 0.0 and prof_ai.mode == "google_ai_studio"
 
-    prof_ai_solo = decision_audit.resolve_text_lane_batch_profile(
+    prof_ai_solo = claim_audit.resolve_text_lane_batch_profile(
         ("google_ai_studio",), enforce_or_cap=False
     )
     assert (
@@ -8436,7 +8391,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     ) == (5, 18_000, 2)
     assert prof_ai_solo.solo_429_retry_delay_seconds == 0.0
 
-    prof_or = decision_audit.resolve_text_lane_batch_profile(("openrouter",), enforce_or_cap=True)
+    prof_or = claim_audit.resolve_text_lane_batch_profile(("openrouter",), enforce_or_cap=True)
     assert (
         prof_or.max_claims_per_batch,
         prof_or.max_passage_chars_per_batch,
@@ -8448,7 +8403,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     )
     assert prof_or.solo_429_retry_delay_seconds == 0.0 and prof_or.mode == "openrouter"
 
-    prof_gc_backup = decision_audit.resolve_text_lane_batch_profile(
+    prof_gc_backup = claim_audit.resolve_text_lane_batch_profile(
         ("google_cloud", "openrouter"), enforce_or_cap=True
     )
     assert (
@@ -8459,7 +8414,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
         prof_gc_backup.mode,
     ) == (5, 18_000, 1, 0.0, "google_cloud_with_backup")
 
-    prof_gc_solo = decision_audit.resolve_text_lane_batch_profile(
+    prof_gc_solo = claim_audit.resolve_text_lane_batch_profile(
         ("google_cloud",), enforce_or_cap=False
     )
     assert (
@@ -8520,7 +8475,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
                 in_flight["cur"] -= 1
 
     monkeypatch.setattr(safe_url, "open_url", or_backup_429_transport)
-    res_backup = decision_audit.audit_draft_grounding(
+    res_backup = claim_audit.audit_draft_grounding(
         "URB9970-gc-backup",
         ms,
         evidence=cat,
@@ -8541,7 +8496,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     # Case B: google_cloud solo (no live backup) -> up to 12 same-source claims packed in 1 batch
     # strictly within 18,000 passage chars, ZERO passage shrinkage, 1 bounded 429 retry recovers!
     decision_client.clear_decision_token_cache()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
     sleep_calls.clear()
@@ -8563,7 +8518,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", gc_solo_retry_ok)
-    res_solo_ok = decision_audit.audit_draft_grounding(
+    res_solo_ok = claim_audit.audit_draft_grounding(
         "URB9970-gc-solo-ok",
         ms,
         evidence=cat,
@@ -8582,7 +8537,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
     # Case C: google_cloud solo double-429 -> 1 bounded retry, then excludes google_cloud for
     # remaining batches (0 HTTP calls for batch #2) and emits 1 fallback_to_local=True hint.
     decision_client.clear_decision_token_cache()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     cat24, ms24, texts24 = _build_bulk_grounding_fixture(14, source_count=1, page_text_len=1200)
     sleep_calls.clear()
     double_429_posts = {"n": 0}
@@ -8594,7 +8549,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
         return _resp({"error": "rate_limited"}, status=429)
 
     monkeypatch.setattr(safe_url, "open_url", gc_solo_double_429)
-    res_solo_fail = decision_audit.audit_draft_grounding(
+    res_solo_fail = claim_audit.audit_draft_grounding(
         "URB9970-gc-solo-fail",
         ms24,
         evidence=cat24,
@@ -8619,7 +8574,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
 
     # Case D: tight remaining deadline (<= delay + 1.0s) skips sleep and makes 1 HTTP POST.
     decision_client.clear_decision_token_cache()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
     sleep_calls.clear()
     tight_posts = {"n": 0}
 
@@ -8630,7 +8585,7 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
         return _resp({"error": "rate_limited"}, status=429)
 
     monkeypatch.setattr(safe_url, "open_url", gc_tight_429)
-    res_tight = decision_audit.audit_draft_grounding(
+    res_tight = claim_audit.audit_draft_grounding(
         "URB9970-gc-tight",
         ms24,
         evidence=cat24,
@@ -8790,11 +8745,10 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
 
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
-    from essay_writer.research import decision_audit
     from essay_writer.workspace.fingerprint import file_sha256
 
     decision_client.clear_decision_token_cache()
-    decision_audit.reset_audit_cache_for_tests()
+    audit_cache.reset_audit_cache_for_tests()
 
     gcloud_dir = tmp_path / "gcloud_or_gc"
     gcloud_dir.mkdir(parents=True, exist_ok=True)
@@ -8854,7 +8808,7 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
     render_calls: list[tuple[Path, int]] = []
     fake_png = b"\x89PNG\r\n\x1a\n" + b"\x00\x00\x00\rIHDR" + (b"C" * 32)
     monkeypatch.setattr(
-        decision_audit,
+        claim_audit,
         "extract_pdf_page_visual_attachment",
         lambda p, idx, **_kw: render_calls.append((p, idx)) or ("image/png", fake_png),
     )
@@ -8876,7 +8830,7 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
     cache_dir.mkdir()
 
     # Inspect #1: OpenRouter handles Text Lane; Google Cloud handles Visual Lane.
-    res1 = decision_audit.audit_draft_grounding(
+    res1 = claim_audit.audit_draft_grounding(
         "URB9980-or-gc",
         ms,
         evidence=cat,
@@ -8888,7 +8842,7 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
     assert res1.coverage == {"audited": 2, "eligible": 2}
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com", "openrouter.ai"]
     assert len(render_calls) == 1
-    disk = json.loads((cache_dir / decision_audit.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
+    disk = json.loads((cache_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
     assert {v["resolved_provider"] for v in disk["namespaces"]["claim"]["entries"].values()} == {
         "openrouter"
     }
@@ -8899,7 +8853,7 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
     # Inspect #2: Both lanes hit their own valid cache entries under "auto" (0 HTTP calls, 0 renders).
     hosts_called.clear()
     render_calls.clear()
-    res2 = decision_audit.audit_draft_grounding(
+    res2 = claim_audit.audit_draft_grounding(
         "URB9980-or-gc",
         ms,
         evidence=cat,

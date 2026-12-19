@@ -339,6 +339,7 @@ def test_run_coverage_uses_xdist_worksteal_and_skips_duplicate_lint(
         "--dist=worksteal",
         "--cov=essay_writer",
         "--cov=camp_cite",
+        "--cov=decision_model",
         "--cov-report=term",
         "--cov-fail-under=85",
     ]

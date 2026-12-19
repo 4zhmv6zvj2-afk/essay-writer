@@ -11,6 +11,8 @@ from typing import Any
 import pytest
 from helpers import open_sequence, store_confirmed_question
 
+from essay_writer.decisions import adapter as decision_client
+from essay_writer.decisions import rerank as decision_rerank
 from essay_writer.domain.source_relevance import (
     DecisionVerdict,
     RelevanceContext,
@@ -20,7 +22,7 @@ from essay_writer.domain.source_relevance import (
     select_decision_batch_indices,
     tokenize_academic_terms,
 )
-from essay_writer.research import decision_client, resolvers, safe_url, search
+from essay_writer.research import resolvers, safe_url, search
 from essay_writer.research.search_state import load_search_card
 
 
@@ -267,14 +269,14 @@ def test_decision_client_requires_opt_in_and_live_mode(
     )
     ctx = RelevanceContext(question="Does congestion pricing help buses?")
     assert (
-        decision_client.rerank_search_candidates([{"title": "Congestion pricing bus"}], ctx) is None
+        decision_rerank.rerank_search_candidates([{"title": "Congestion pricing bus"}], ctx) is None
     )
 
     # Even with opt-in on, resolvers=off prevents network calls.
     monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "1")
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     assert (
-        decision_client.rerank_search_candidates([{"title": "Congestion pricing bus"}], ctx) is None
+        decision_rerank.rerank_search_candidates([{"title": "Congestion pricing bus"}], ctx) is None
     )
 
 
@@ -483,7 +485,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
         for i in range(25)
     ]
 
-    reranked = decision_client.rerank_search_candidates(papers, ctx)
+    reranked = decision_rerank.rerank_search_candidates(papers, ctx)
     assert reranked is not None
     assert len(reranked) == 25
     assert seen_urls == [
@@ -503,7 +505,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
             AssertionError("invalid model must not call network")
         ),
     )
-    assert decision_client.rerank_search_candidates(papers[:2], ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers[:2], ctx) is None
 
     # Schema bijection failure (missing key or bool probability) discards partial results -> None.
     monkeypatch.delenv("ESSAY_WRITER_DECISION_MODEL", raising=False)
@@ -521,7 +523,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
         return _resp({"answers": {first_qid: {"probability": True}}})
 
     monkeypatch.setattr(safe_url, "open_url", bad_schema_transport)
-    assert decision_client.rerank_search_candidates(papers[:2], ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers[:2], ctx) is None
 
 
 # ---------------------------------------------------------------------------
@@ -802,7 +804,7 @@ def test_evaluate_decisions_supports_sequence_criteria_and_prompt_injection_stri
             "Urban congestion pricing improves bus reliability across city corridors."
         ),
     }
-    res = decision_client.rerank_search_candidates([injected_paper], ctx)
+    res = decision_rerank.rerank_search_candidates([injected_paper], ctx)
     assert res is not None
     rerank_payload = json.dumps(seen_bodies[-1])
     assert "<jats:p>" not in rerank_payload
@@ -1325,7 +1327,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
         "open_url",
         lambda *_a, **_kw: _resp({"error": "RAW_OFF_BODY"}, status=400),
     )
-    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is None
     assert not debug_log_path().exists()
     assert not ml_events_path().exists()
 
@@ -1348,7 +1350,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", rate_limit_then_ok)
-    ok_res = decision_client.rerank_search_candidates(papers, ctx)
+    ok_res = decision_rerank.rerank_search_candidates(papers, ctx)
     assert ok_res is not None
 
     rows = [
@@ -1398,7 +1400,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
         return _resp({"error": f"RAW_OPENROUTER_BODY {openrouter_secret}"}, status=400)
 
     monkeypatch.setattr(safe_url, "open_url", all_fail_transport)
-    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is None
 
     # 4. Also exercise timeout, network_error, invalid_response, and HTTP 500 via evaluate_decisions.
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
@@ -1609,7 +1611,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
     assert decision_client.evaluate_decisions("paper text", q) is not None
     assert called_hosts == ["openrouter.ai"]
     called_hosts.clear()
-    assert decision_client.rerank_search_candidates(papers, ctx) is not None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is not None
     assert called_hosts == ["openrouter.ai"]
 
     # Even when OpenRouter fails, strict pinning does NOT fall back to Google Cloud or Gemini!
@@ -1624,7 +1626,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
     assert decision_client.evaluate_decisions("paper text", q) is None
     assert called_hosts == ["openrouter.ai"]
     called_hosts.clear()
-    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is None
     assert called_hosts == ["openrouter.ai"]
 
     # 3. Pinned "google_cloud": uses ONLY Google Cloud; failure never calls Gemini or OpenRouter.
@@ -1637,7 +1639,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
     assert h_gcp["enabled"] is True
     assert h_gcp["mode"] == "google_cloud"
     assert h_gcp["provider_preference"] == "google_cloud"
-    assert decision_client.rerank_search_candidates(papers, ctx) is not None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is not None
     assert called_hosts == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
 
     called_hosts.clear()
@@ -1664,7 +1666,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         assert h_gem["enabled"] is True
         assert h_gem["mode"] == "gemini_api_key"
         assert h_gem["provider_preference"] == "gemini"
-        assert decision_client.rerank_search_candidates(papers, ctx) is not None
+        assert decision_rerank.rerank_search_candidates(papers, ctx) is not None
         assert called_hosts == ["generativelanguage.googleapis.com"]
 
     called_hosts.clear()
@@ -1693,7 +1695,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         assert decision_client._configured_providers() == ()
         assert decision_client._rerank_opted_in() is False
         assert decision_client.evaluate_decisions("paper text", q) is None
-        assert decision_client.rerank_search_candidates(papers, ctx) is None
+        assert decision_rerank.rerank_search_candidates(papers, ctx) is None
     h_local = decision_client.decision_reranker_health()
     assert h_local == {
         "enabled": False,
@@ -1763,7 +1765,7 @@ def test_decision_provider_env_override_unrecognized_fallback_and_off_wins(
             is None
         )
         assert (
-            decision_client.rerank_search_candidates(
+            decision_rerank.rerank_search_candidates(
                 [{"title": "Municipal Transit Study"}],
                 RelevanceContext(question="Does transit investment reduce car commutes?"),
             )
@@ -2219,7 +2221,7 @@ def test_decision_end_to_end_monotonic_deadline_budget(
     monkeypatch.setattr(safe_url, "open_url", rerank_hop_exhausts)
     ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
     papers = [{"title": "Urban Congestion Pricing and Bus Reliability"}]
-    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is None
     assert seen_calls == [("generativelanguage.googleapis.com", pytest.approx(5.0))]
 
 
@@ -2248,7 +2250,7 @@ def test_decision_utf8_cjk_batch_trims_abstracts_under_post_cap(
     ]
 
     indices = list(range(25))
-    input_text, questions, _prefix = decision_client._build_rerank_payload(papers, indices, ctx)
+    input_text, questions, _prefix = decision_rerank._build_rerank_payload(papers, indices, ctx)
     encoded = decision_client._build_request_body(
         decision_client.DEFAULT_GOOGLE_MODEL, input_text, questions, input_field="input"
     )
@@ -2267,7 +2269,7 @@ def test_decision_utf8_cjk_batch_trims_abstracts_under_post_cap(
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", ok_cjk)
-    reranked = decision_client.rerank_search_candidates(papers, ctx)
+    reranked = decision_rerank.rerank_search_candidates(papers, ctx)
     assert reranked is not None
     assert len(reranked) == 25
     assert seen_bytes and seen_bytes[0] <= safe_url.MAX_POST_BODY_BYTES
@@ -2338,7 +2340,7 @@ def test_decision_oauth_short_ttl_not_cached_and_preflight_guards(
         rubric_criteria=("Must cite empirical data",),
     )
     assert (
-        decision_client.rerank_search_candidates([{"title": "Empirical Data Study"}], blank_ctx)
+        decision_rerank.rerank_search_candidates([{"title": "Empirical Data Study"}], blank_ctx)
         is None
     )
 
@@ -2356,7 +2358,7 @@ def test_decision_oauth_short_ttl_not_cached_and_preflight_guards(
             "abstract_snippet": "Fallback snippet for non-string abstract.",
         },
     ]
-    payload_str, _qs, _pmap = decision_client._build_rerank_payload(cands, [0, 1], ctx)
+    payload_str, _qs, _pmap = decision_rerank._build_rerank_payload(cands, [0, 1], ctx)
     payload_obj = json.loads(payload_str)
     assert payload_obj["papers"][0]["abstract"] == "Fallback snippet for whitespace abstract."
     assert payload_obj["papers"][1]["abstract"] == "Fallback snippet for non-string abstract."
@@ -3115,10 +3117,10 @@ def test_study_type_other_or_unclear_decoupled_from_relevance_and_old_label_gone
     assert "other_or_unclear_type" in VALID_STUDY_TYPES
     assert "tangential_or_unclear" not in VALID_STUDY_TYPES
     assert (
-        decision_client._STUDY_TYPE_CRITERIA["other_or_unclear_type"]
+        decision_rerank._STUDY_TYPE_CRITERIA["other_or_unclear_type"]
         == "Methodology or document type cannot be determined from the available metadata."
     )
-    assert "tangential_or_unclear" not in decision_client._STUDY_TYPE_CRITERIA
+    assert "tangential_or_unclear" not in decision_rerank._STUDY_TYPE_CRITERIA
 
     dv_fallback = DecisionVerdict(0.8, 0.8, "unknown_type")
     assert dv_fallback.study_type == "other_or_unclear_type"
@@ -3163,8 +3165,8 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
     monkeypatch.setenv("GEMINI_API_KEY", "gem-shrink-key")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
 
-    assert decision_client._ABSTRACT_CHAR_BUDGETS == (1200, 800, 400, 200)
-    assert 0 not in decision_client._ABSTRACT_CHAR_BUDGETS
+    assert decision_rerank._ABSTRACT_CHAR_BUDGETS == (1200, 800, 400, 200)
+    assert 0 not in decision_rerank._ABSTRACT_CHAR_BUDGETS
 
     ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
     long_abs = (
@@ -3216,7 +3218,7 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", fake_open)
-    reranked = decision_client.rerank_search_candidates(papers, ctx, skip_off_topic=False)
+    reranked = decision_rerank.rerank_search_candidates(papers, ctx, skip_off_topic=False)
     assert reranked is not None
     assert len(seen_payloads) == 1
     sent_count = len(json.loads(seen_payloads[0]["input"])["papers"])
@@ -3232,7 +3234,7 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
     # OpenRouter token-cap path also shrinks N instead of stripping abstracts to "".
     monkeypatch.setattr(safe_url, "MAX_POST_BODY_BYTES", 128 * 1024)
     monkeypatch.setattr(decision_client, "OPENROUTER_MAX_ESTIMATED_TOKENS", 3_000)
-    inp_or, qs_or, pmap_or = decision_client._build_rerank_payload(
+    inp_or, qs_or, pmap_or = decision_rerank._build_rerank_payload(
         papers, list(range(2, 12)), ctx, enforce_openrouter_token_cap=True
     )
     or_papers = json.loads(inp_or)["papers"]
@@ -3259,7 +3261,7 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
             AssertionError("oversized single-paper payload must not call network")
         ),
     )
-    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is None
 
 
 def test_snowball_cocitation_presort_and_post_verdict_sort_no_inversion(
@@ -3340,7 +3342,7 @@ def test_snowball_cocitation_presort_and_post_verdict_sort_no_inversion(
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", fake_open)
-    reranked = decision_client.rerank_search_candidates(
+    reranked = decision_rerank.rerank_search_candidates(
         papers, ctx, skip_off_topic=False, prefer_cocitation=True
     )
     assert reranked is not None
@@ -3396,7 +3398,7 @@ def test_rerank_query_scrubs_pii_secrets_and_local_paths_before_transport(
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", fake_open)
-    res = decision_client.rerank_search_candidates(papers, ctx)
+    res = decision_rerank.rerank_search_candidates(papers, ctx)
     assert res is not None
     assert len(captured) == 1
     payload_text = captured[0]
@@ -3480,7 +3482,7 @@ def test_rerank_query_scrub_blocks_double_encoded_entities_file_uris_and_prefixe
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", fake_open)
-    res = decision_client.rerank_search_candidates(papers, ctx)
+    res = decision_rerank.rerank_search_candidates(papers, ctx)
     assert res is not None
     assert len(captured) == 1
     payload_text = captured[0]
@@ -3560,7 +3562,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
 
     monkeypatch.setattr(safe_url, "open_url", refused_sentinel_open)
     sent_refused: dict[str, bool] = {}
-    res_refused = decision_client.rerank_search_candidates(papers, ctx, sentinel_out=sent_refused)
+    res_refused = decision_rerank.rerank_search_candidates(papers, ctx, sentinel_out=sent_refused)
     assert res_refused is not None
     assert sent_refused == {}
 
@@ -3575,7 +3577,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", missing_paper_q_open)
-    res_salvaged = decision_client.rerank_search_candidates(papers, ctx)
+    res_salvaged = decision_rerank.rerank_search_candidates(papers, ctx)
     assert res_salvaged is not None
     by_doi = {cand["doi"]: out for cand, out in res_salvaged}
     assert by_doi["10.1000/inject-1"].decision_applied is False
@@ -3598,7 +3600,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         return _resp({"answers": answers})
 
     monkeypatch.setattr(safe_url, "open_url", all_incomplete_open)
-    assert decision_client.rerank_search_candidates(papers, ctx) is None
+    assert decision_rerank.rerank_search_candidates(papers, ctx) is None
     new_ev_rows = [
         json.loads(line)
         for line in ml_events_path().read_text(encoding="utf-8").splitlines()[events_before:]
@@ -3629,7 +3631,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
 
     monkeypatch.setattr(safe_url, "open_url", flagged_sentinel_open)
     sent_flagged: dict[str, bool] = {}
-    res_flagged = decision_client.rerank_search_candidates(papers, ctx, sentinel_out=sent_flagged)
+    res_flagged = decision_rerank.rerank_search_candidates(papers, ctx, sentinel_out=sent_flagged)
     assert res_flagged is not None
     assert sent_flagged == {"prompt_injection_detected": True}
     ev_rows = [

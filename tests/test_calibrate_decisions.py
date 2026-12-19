@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from essay_writer.research.decision_audit import (
+from essay_writer.decisions.audit_cache import (
     CLAIM_AUDIT_PROMPT_VERSION,
     MULTIMODAL_CLAIM_AUDIT_PROMPT_VERSION,
     PLAN_AUDIT_PROMPT_VERSION,

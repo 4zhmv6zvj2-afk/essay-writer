@@ -19,8 +19,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Final
 
 from camp_cite import page_value_kind
+from decision_model import DecisionFallbackTracker
 from essay_writer import __version__
 from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
+from essay_writer.decisions.rerank import rerank_search_candidates
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
@@ -30,7 +32,6 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import safe_url
-from essay_writer.research.decision_client import DecisionFallbackTracker, rerank_search_candidates
 from essay_writer.research.sources import (
     ET_AL_TAIL,
     canonical_doi,

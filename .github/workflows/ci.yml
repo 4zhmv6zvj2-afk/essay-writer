@@ -135,7 +135,7 @@ jobs:
         if: matrix.python-version == '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
-        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov-report=term --cov-fail-under=85
+        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term --cov-fail-under=85
       - name: Docs-truth tests
         if: matrix.python-version == '3.12' && github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
         run: python -m pytest -q tests/test_docs_truth.py
@@ -230,7 +230,9 @@ jobs:
                 docs/*|\
                 src/essay_writer/prompts/*|\
                 src/camp_cite/py.typed|\
-                src/camp_cite/styles/*/*.json)
+                src/camp_cite/styles/*/*.json|\
+                src/decision_model/py.typed|\
+                src/decision_model/README.md)
                   artifacts=true
                   ;;
               esac
@@ -371,6 +373,7 @@ jobs:
           from mcp.client.stdio import StdioServerParameters, stdio_client
 
           import camp_cite
+          import decision_model
           import essay_writer
           from essay_writer.diagnostics.build_status import tip_sheet
           from essay_writer.citations.referencing_guide import read_handbook
@@ -387,6 +390,16 @@ jobs:
           assert camp_cite.get_style("apa7").metadata.style_id == "apa7"
           assert camp_cite.get_style("harvard_au").metadata.style_id == "harvard_au"
           assert camp_cite.get_style("unsw_harvard").metadata.style_id == "harvard_au"
+
+          dm_pkg = pathlib.Path(decision_model.__file__).parent
+          for name in ("py.typed", "README.md"):
+              assert (dm_pkg / name).is_file(), f"wheel is missing decision_model/{name}"
+          assert decision_model.make_sentinel_question().question_id == decision_model.SENTINEL_QUESTION_ID
+          assert decision_model.CheckSpec(
+              spec_id="smoke_check",
+              mode="binary",
+              instructions="Smoke check?",
+          ).to_question().kind == "noul"
 
           package = pathlib.Path(essay_writer.__file__).parent
           for name in (

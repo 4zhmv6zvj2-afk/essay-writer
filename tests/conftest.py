@@ -21,8 +21,8 @@ def _isolated_incident_cache():
 @pytest.fixture(autouse=True)
 def _isolated_home(tmp_path_factory):
     """Isolate HOME, Path.home, and default workspace root for every test."""
-    from essay_writer.research.decision_audit import reset_audit_cache_for_tests
-    from essay_writer.research.decision_client import clear_decision_token_cache
+    from essay_writer.decisions.adapter import clear_decision_token_cache
+    from essay_writer.decisions.audit_cache import reset_audit_cache_for_tests
     from essay_writer.workspace import paths as essay_paths
 
     isolated_home = tmp_path_factory.mktemp("home")
@@ -74,9 +74,9 @@ def _isolated_home(tmp_path_factory):
 @pytest.fixture
 def workspace(tmp_path):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
+    from essay_writer.decisions.adapter import clear_decision_token_cache
+    from essay_writer.decisions.audit_cache import reset_audit_cache_for_tests
     from essay_writer.diagnostics.build_status import reset_status
-    from essay_writer.research.decision_audit import reset_audit_cache_for_tests
-    from essay_writer.research.decision_client import clear_decision_token_cache
     from essay_writer.workspace.paths import workspace_root_lock
 
     real_which = shutil.which
