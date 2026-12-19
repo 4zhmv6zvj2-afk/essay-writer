@@ -21,3 +21,7 @@ Prefer asserting on tool replies, persisted JSON/Markdown files, or `.docx` XML 
 ## 5. Minimal comments (fix code first; comment only as a last resort)
 
 If a piece of code feels like it needs a comment, fix the code first: rename symbols, extract a small helper, encode the invariant in a type or constant, move cross-cutting rules into docs, and lock the behaviour down with a test. Write a `#` comment only when there is genuinely no other way around it — tool directives (`# noqa`, `# type: ignore[...]`, `# pragma: no cover`) or an external constraint outside our control (an upstream API quirk, OS edge case, regex ReDoS limit, or counterintuitive external specification rule) that even clear code cannot convey on its own. Avoid section banners (`# --- ... ---`) and "what" narration, and prune redundant comments opportunistically when touching an existing file.
+
+## 6. Feature-aligned tests and shared builders
+
+Add new tests to the feature's existing test module rather than creating chronological PR, wave, polish, or fix bucket files (`test_pr*`, `test_wave*`, `*_polish.py`, `*_fixes.py`). Reuse shared builders in `tests/helpers.py` (`setup_workspace`, `write_standard_pdf`, `json_url_response`) instead of copy-pasting local workspace, PDF, or URL stub helpers across test files.
