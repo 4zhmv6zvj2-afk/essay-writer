@@ -944,3 +944,127 @@ def test_essay_draft_trim_check_schema_and_mcp_lifecycle(
     assert archived_trim.structured_content["data"]["safe"] is True
     assert archived_trim.structured_content["data"]["version_archived"] is True
     assert db_path.read_bytes() == archived_db_bytes
+
+
+def test_consistency_hardened_proper_nouns_quotes_acronyms_hyphenation_and_trim() -> None:
+    """Hardened consistency guards prevent false positives while still catching genuine defects."""
+    # 1. Positive: US spellings in institutional proper nouns, computing 'program', single/multi-sentence quotes,
+    #    inch marks before quotes, universal acronyms, valid comma/quoted/single-word/accented definitions,
+    #    and grammatical modifier vs predicative/noun/phrasal-verb hyphenation pairs.
+    clean_ir = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Global Standards",
+                (
+                    "UK analysts examine how the World Health Organization and the International Labour "
+                    "Organization coordinate vaccination programmes using a Python program. "
+                    "Data from the Centers for Disease Control, the Federal Reserve Center, the Department "
+                    "of Defense, and the Program for International Student Assessment inform modelling. "
+                    'On a 15" display, Smith wrote, "The organization analyzed commuter color preferences. '
+                    'City centers prioritized defense contracts." [@S1, p. 8] '
+                    "Another reviewer noted ‘the council’s program optimized neighborhood labor rules’ [@S2, p. 3]. "
+                    "WHO, NATO, NASA, BBC, NHS, UNESCO, UNICEF, OECD, IMF, WTO, NGOs, STEM, MP, DC, and CFO "
+                    "reports are standard. "
+                    'Strengths, Weaknesses, Opportunities, Threats (SWOT), "Universal Basic Income" (UBI), '
+                    "Electrocardiogram (ECG), Ultraviolet (UV), and Société Générale (SG) appear before "
+                    "SWOT, UBI, ECG, UV, and SG metrics. "
+                    "A long-term strategy protects riders over the long term. "
+                    "Strong decision-making frameworks improve municipal decision making. "
+                    "A well-known researcher whose findings are well known studied second-language learners "
+                    "acquiring a second language. "
+                    "Follow-up visits let nurses follow up with patients, and a roll-out plan helps councils "
+                    "roll out new buses."
+                ),
+            )
+        ]
+    )
+    assert audit_mechanical_consistency(clean_ir) == []
+
+    # 2. Negative: undefined specialist acronyms in/before non-defining parens MUST still trigger.
+    bypass_acro_ir = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Clinical Review",
+                (
+                    "Patients received standard care (CBT) while models improved accuracy (RMSE). "
+                    "GDPR (which took effect in 2018) and EBITDA (a key profitability metric) shaped compliance. "
+                    "Later CBT, RMSE, GDPR, and EBITDA were compared."
+                ),
+            )
+        ]
+    )
+    acro_findings = [
+        f
+        for f in audit_mechanical_consistency(bypass_acro_ir)
+        if f.code == "consistency-undefined-acronym"
+    ]
+    assert len(acro_findings) == 1
+    for code in ("CBT", "RMSE", "GDPR", "EBITDA"):
+        assert code in acro_findings[0].message
+
+    # 3. Negative: mixed US manuscript title with UK body prose MUST trigger consistency-spelling-mixed.
+    mixed_title_ir = ManuscriptIR(
+        sequence_id="MOD4001-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Organizational Behavior Analysis",
+        sections=_make_manuscript(
+            [("sec-1", "Introduction", "Teams analyse organisational behaviour across councils.")]
+        ).sections,
+    )
+    assert any(
+        f.code == "consistency-spelling-mixed" for f in audit_mechanical_consistency(mixed_title_ir)
+    )
+
+    # 4. Prepositional noun-phrase hyphenation pairs pass, while same-role mixed hyphenation triggers.
+    prep_np_hyph = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Policy",
+                (
+                    "Low-income households benefit when households with low income receive rebates. "
+                    "Large-scale trials show that savings at a large scale emerge quickly."
+                ),
+            )
+        ]
+    )
+    assert not any(
+        f.code == "consistency-hyphenation-mixed"
+        for f in audit_mechanical_consistency(prep_np_hyph)
+    )
+
+    same_role_hyph = _make_manuscript(
+        [
+            (
+                "sec-1",
+                "Methods",
+                "Our decision-making process improved the low-income households plan.",
+            ),
+            ("sec-2", "Results", "Their decision making process weakened low income households."),
+        ]
+    )
+    assert any(
+        f.code == "consistency-hyphenation-mixed"
+        for f in audit_mechanical_consistency(same_role_hyph)
+    )
+
+    # 5. Secondary citation attribution must survive check_citation_safe_trim.
+    orig_sec = (
+        "Early welfare economics shaped congestion pricing [Pigou, 1920, cited in @S1, p. 12]."
+    )
+    stripped_sec = "Welfare economics shaped congestion pricing [@S1, p. 12]."
+    kept_sec = "Welfare economics shaped pricing [Pigou, 1920, cited in @S1, p. 12]."
+    assert check_citation_safe_trim(orig_sec, stripped_sec)["safe"] is False
+    assert check_citation_safe_trim(orig_sec, kept_sec)["safe"] is True
+
+    # 6. Linear-time O(n) guard on unpaired single quotes (no O(n^2) scan).
+    t0 = time.monotonic()
+    unpaired_ir = _make_manuscript(
+        [("sec-1", "Stress", (" 'a" * 20_000) + " " + ("\u2018" * 20_000))]
+    )
+    _ = audit_mechanical_consistency(unpaired_ir)
+    assert time.monotonic() - t0 < 0.5

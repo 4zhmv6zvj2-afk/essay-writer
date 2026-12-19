@@ -58,6 +58,7 @@ from essay_writer.domain.source_relevance import (
 from essay_writer.domain.stylometry import (
     audit_student_voice_preservation,
     audit_stylometry,
+    is_conclusion_heading,
     standard_profile,
     top_polish_highlights,
 )
@@ -86,7 +87,7 @@ _ESSAY_ONLY_HEADINGS: Final[frozenset[str]] = frozenset({"introduction", "conclu
 _DIARY_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(?:entry|week|day|session|log|journal|diary|reflection|reflective|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b"
 )
-_FIRST_PERSON_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:I|my|me|myself)\b")
+_FIRST_PERSON_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:I|[Mm]y|[Mm]e|[Mm]yself)\b")
 _IDENTITY_NAME_KEYS: Final[frozenset[str]] = frozenset(
     {
         "student name",
@@ -1005,8 +1006,9 @@ def _run_gate1_citations(
                         sentence_id=unit.sentence_id,
                     )
                 )
-                if unit_has_markers:
-                    for parked in decorative_citations(u_text):
+                if unit_has_markers and unit.origin != "quote":
+                    in_conclusion = is_conclusion_heading(section.heading)
+                    for parked in decorative_citations(u_text, in_conclusion=in_conclusion):
                         findings.append(
                             GateFinding(
                                 code="citation-decorative",
@@ -1691,7 +1693,6 @@ def run_unified_gates(
     para_entries = _collect_para_entries(manuscript)
     word_count = _count_words_from_paras(para_entries, exclude_in_text_citations=exclude_cites)
 
-    # Gate 1 — Citation & Source Integrity
     gate1_findings, cited_ids = _run_gate1_citations(
         manuscript,
         contract=contract,
@@ -1704,7 +1705,6 @@ def run_unified_gates(
         para_entries=para_entries,
     )
 
-    # Gate 2 — Contract & Structure
     gate2_findings = _run_gate2_contract(
         manuscript,
         contract=contract,
@@ -1713,21 +1713,18 @@ def run_unified_gates(
         word_count_acknowledged=word_count_acknowledged,
     )
 
-    # Gate 3 — Student-Voice & Anti-Inflation Guard
     gate3_findings: list[GateFinding] = []
     if profile is not None or _has_student_source_notes(manuscript):
         voice_profile = profile if profile is not None else standard_profile()
         gate3_findings = audit_student_voice_preservation(manuscript, voice_profile)
 
-    # Gate 4 — Sliding-Window Stylometric, Anti-Template & Mechanical Consistency Audit
-    # Always runs whenever the manuscript has prose (falling back to standard_profile()
-    # when no student voice profile is saved).
     gate4_findings: list[GateFinding] = []
     if word_count > 0 and (profile is not None or use_default_stylometry_profile):
         gate4_findings = list(
             audit_stylometry(
                 manuscript,
                 profile if profile is not None else standard_profile(),
+                genre=contract.genre if contract is not None else None,
             )
         )
     if word_count > 0:

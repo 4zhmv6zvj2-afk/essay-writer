@@ -856,3 +856,151 @@ def test_unified_gates_table_shape_references_heading_and_empty_locked_heading()
     assert codes.count("contract-invalid-visual-grid") == 2
     assert "citation-references-heading" in codes
     assert "contract-locked-heading-empty" in codes
+
+
+def test_gates_decorative_citation_and_reflective_diary_guards_with_negatives() -> None:
+    """Direct quotes, quantitative data, conclusion echoes, and sentence-initial 'My' diaries pass cleanly."""
+    from essay_writer.domain.ir import AssignmentContract, CoverSpec, WordBand
+
+    # 1. Positive: verbatim quote, specific quantitative finding, and grounded conclusion echo pass Gate 1.
+    grounded_ms = ManuscriptIR(
+        sequence_id="URB7020-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="c" * 64,
+        title="Urban Policy",
+        sections=(
+            parse_section_markdown(
+                "sec-1",
+                "Findings",
+                (
+                    'Smith wrote "Research shows that sleep deprivation impairs working memory" [@S1, p. 12]. '
+                    "Empirical research shows that congestion pricing cut NO2 emissions in Stockholm by 14% [@S1, p. 12]."
+                ),
+            ),
+            parse_section_markdown(
+                "sec-2",
+                "Concluding Remarks",
+                (
+                    "As discussed above, rural commuters face a 19% fuel surcharge without bus alternatives [@S1, p. 12]. "
+                    "As discussed above, reflective coatings cut peak indoor heat rapidly across trial housing blocks [@S1, p. 12]."
+                ),
+            ),
+        ),
+    )
+    rep_ok = run_unified_gates(grounded_ms, evidence=_sample_evidence(), profile=standard_profile())
+    assert not any(b.code == "citation-decorative" for b in rep_ok.blockers)
+
+    # 1b. Negative: genuinely vague parked citations STILL trigger citation-decorative blocker.
+    vague_ms = ManuscriptIR(
+        sequence_id="URB7020-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="c" * 64,
+        title="Urban Policy",
+        sections=(
+            parse_section_markdown(
+                "sec-1",
+                "Analysis",
+                "Many researchers agree that leadership is important [@S1, p. 12].",
+            ),
+        ),
+    )
+    rep_vague = run_unified_gates(vague_ms, evidence=_sample_evidence(), profile=standard_profile())
+    assert rep_vague.passed is False
+    assert any(b.code == "citation-decorative" for b in rep_vague.blockers)
+
+    # 2. Positive: reflective diary starting with sentence-initial "My ..." passes Gate 2 & skips unsourced filler.
+    diary_contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="reflective_diary",
+        question="Reflect on your clinical placement experience.",
+        word_band=WordBand(min_words=20, max_words=2000, target_words=400),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=(),
+        rubric_criteria=(),
+        gather_floor=1,
+    )
+    diary_body = (
+        "My first shift began early on the acute admissions ward during a busy morning handover. "
+        "My supervisor explained how various clinical priorities shape numerous daily challenges in modern society today. "
+        "My notes showed that overall communication plays a key role across a wide range of urgent ward tasks. "
+        "My confidence grew as significant adjustments became easier in this complex hospital context. "
+        "My mentor highlighted how broadly clear checklists prevent missed allergies during busy periods. "
+        "My plan for next week focuses on concise handovers so various team members receive essential details quickly. "
+        "My shift ended with a quiet debrief where numerous important reflections helped clarify overall ward impact. "
+        "My supervisor noted that in recent years patient flow has become crucial for safe triage across wards. "
+        "My main lesson was that listening carefully resolves complex uncertainty even when urgent cases arrive together. "
+        "My reflection also reinforced why various practical routines remain important across busy hospital placements today. "
+        "My next target is to practise structured summaries before each morning ward round."
+    )
+    diary_ms = ManuscriptIR(
+        sequence_id="URB7021-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="c" * 64,
+        title="Clinical Placement Reflection",
+        sections=(parse_section_markdown("sec-1", "Clinical Placement", diary_body),),
+    )
+    diary_rep = run_unified_gates(
+        diary_ms,
+        contract=diary_contract,
+        evidence=_sample_evidence(),
+        profile=standard_profile(),
+    )
+    assert diary_rep.passed is True
+    assert not any(b.code == "contract-genre-structure" for b in diary_rep.blockers)
+    assert not any(a.code == "stylometry-unsourced-filler" for a in diary_rep.advisories)
+
+    # 2b. Negative: third-person reflective diary (even with lowercase '(i)' numeral) STILL triggers
+    #     contract-genre-structure, and body echoes / vague conclusion echoes / single-quoted platitudes
+    #     STILL trigger citation-decorative.
+    bad_diary_ms = ManuscriptIR(
+        sequence_id="URB7021-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="c" * 64,
+        title="Clinical Overview",
+        sections=(
+            parse_section_markdown(
+                "sec-1",
+                "Clinical Placement",
+                "Nurses complete (i) morning handovers across acute wards. Checklists improve patient safety.",
+            ),
+        ),
+    )
+    bad_diary_rep = run_unified_gates(
+        bad_diary_ms,
+        contract=diary_contract,
+        evidence=_sample_evidence(),
+        profile=standard_profile(),
+    )
+    assert bad_diary_rep.passed is False
+    assert any(b.code == "contract-genre-structure" for b in bad_diary_rep.blockers)
+
+    for bad_sec_heading, bad_text in (
+        (
+            "Analysis",
+            "As discussed above, reflective coatings cut peak indoor heat rapidly across trial blocks [@S1, p. 12].",
+        ),
+        (
+            "Concluding Remarks",
+            "As discussed above, this is important [@S1, p. 12].",
+        ),
+        (
+            "Analysis",
+            "Smith wrote 'Research shows that leadership is important' [@S1, p. 12].",
+        ),
+    ):
+        dec_ms = ManuscriptIR(
+            sequence_id="URB7022-1",
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="c" * 64,
+            title="Urban Policy",
+            sections=(parse_section_markdown("sec-1", bad_sec_heading, bad_text),),
+        )
+        dec_rep = run_unified_gates(dec_ms, evidence=_sample_evidence(), profile=standard_profile())
+        assert dec_rep.passed is False, bad_text
+        assert any(b.code == "citation-decorative" for b in dec_rep.blockers), bad_text

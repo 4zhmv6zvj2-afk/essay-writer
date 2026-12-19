@@ -1199,26 +1199,31 @@ def _is_direct_quote_sentence(text: str) -> bool:
     return len(_WORD_RE.findall(leading)) < 5
 
 
-def _match_seed_note(
-    sentence_text: str,
+def _prepare_seed_candidates(
     seed_notes: Sequence[StudentSeedNote],
-) -> tuple[SentenceOrigin, StudentSeedNote | None]:
-    if _is_direct_quote_sentence(sentence_text):
-        return "quote", None
-    if not seed_notes:
-        return "assistant", None
-    prepared = [(seed, stems) for seed in seed_notes if (stems := _content_stems(seed.raw_text))]
-    return _match_seed_note_prepared(sentence_text, prepared)
+) -> list[tuple[StudentSeedNote, str, set[str]]]:
+    prepared: list[tuple[StudentSeedNote, str, set[str]]] = []
+    for seed in seed_notes:
+        whole_stems = _content_stems(seed.raw_text)
+        if whole_stems:
+            prepared.append((seed, seed.raw_text, whole_stems))
+        sub_sents = split_sentences(seed.raw_text)
+        if len(sub_sents) >= 2:
+            for sub in sub_sents:
+                sub_stems = _content_stems(sub)
+                if sub_stems:
+                    prepared.append((seed, sub, sub_stems))
+    return prepared
 
 
 def _match_seed_note_prepared(
     sentence_text: str,
-    prepared_seeds: Sequence[tuple[StudentSeedNote, set[str]]],
-) -> tuple[SentenceOrigin, StudentSeedNote | None]:
+    prepared_seeds: Sequence[tuple[StudentSeedNote, str, set[str]]],
+) -> tuple[SentenceOrigin, StudentSeedNote | None, str | None]:
     if _is_direct_quote_sentence(sentence_text):
-        return "quote", None
+        return "quote", None, None
     if not prepared_seeds:
-        return "assistant", None
+        return "assistant", None, None
 
     stripped_lower = _strip_markers_raw(sentence_text).lower()
     sent_stems = {
@@ -1227,12 +1232,13 @@ def _match_seed_note_prepared(
         if len(token) >= 4 and token not in _STOPWORDS
     }
     if not sent_stems:
-        return "assistant", None
+        return "assistant", None, None
 
     best_seed: StudentSeedNote | None = None
+    best_text: str | None = None
     best_score = 0.0
 
-    for seed, seed_stems in prepared_seeds:
+    for seed, cand_text, seed_stems in prepared_seeds:
         if len(sent_stems) < 2 and len(seed_stems) >= 2:
             continue
         overlap = len(sent_stems.intersection(seed_stems))
@@ -1242,21 +1248,22 @@ def _match_seed_note_prepared(
         if coverage >= 0.45 and coverage > best_score:
             best_score = coverage
             best_seed = seed
+            best_text = cand_text
 
-    if best_seed is None:
-        return "assistant", None
+    if best_seed is None or best_text is None:
+        return "assistant", None, None
 
     if best_seed.kind == "complete_sentence":
         sent_words = _WORD_RE.findall(stripped_lower)
-        seed_words = _WORD_RE.findall(_strip_markers_raw(best_seed.raw_text).lower())
+        seed_words = _WORD_RE.findall(_strip_markers_raw(best_text).lower())
         union = set(sent_words) | set(seed_words)
         jaccard = (len(set(sent_words) & set(seed_words)) / len(union)) if union else 0.0
         if jaccard >= 0.75:
-            return "student_complete", best_seed
-        return "student_repaired", best_seed
+            return "student_complete", best_seed, best_text
+        return "student_repaired", best_seed, best_text
     if best_seed.kind == "rough_sentence":
-        return "student_repaired", best_seed
-    return "student_expanded", best_seed
+        return "student_repaired", best_seed, best_text
+    return "student_expanded", best_seed, best_text
 
 
 def parse_paragraphs_to_section(
@@ -1270,9 +1277,7 @@ def parse_paragraphs_to_section(
 ) -> SectionIR:
     """Deterministically parse pre-split paragraphs into a typed SectionIR."""
     section_seeds = [n for n in seed_notes if n.section_id == section_id] or list(seed_notes)
-    prepared_seeds = [
-        (seed, stems) for seed in section_seeds if (stems := _content_stems(seed.raw_text))
-    ]
+    prepared_seeds = _prepare_seed_candidates(section_seeds)
     paragraphs: list[tuple[SentenceUnit, ...]] = []
 
     for p_idx, raw_para in enumerate(raw_paragraphs, start=1):
@@ -1283,13 +1288,14 @@ def parse_paragraphs_to_section(
         for s_idx, sent_text in enumerate(sentences, start=1):
             anchors = extract_citation_anchors(sent_text)
             if prepared_seeds:
-                origin, matched_seed = _match_seed_note_prepared(sent_text, prepared_seeds)
-            elif '"' in sent_text or "“" in sent_text:
-                origin, matched_seed = (
-                    ("quote", None) if _is_direct_quote_sentence(sent_text) else ("assistant", None)
+                origin, matched_seed, matched_text = _match_seed_note_prepared(
+                    sent_text, prepared_seeds
                 )
+            elif '"' in sent_text or "“" in sent_text:
+                origin = "quote" if _is_direct_quote_sentence(sent_text) else "assistant"
+                matched_seed, matched_text = None, None
             else:
-                origin, matched_seed = "assistant", None
+                origin, matched_seed, matched_text = "assistant", None, None
             units.append(
                 SentenceUnit(
                     sentence_id=f"{section_id}.p{p_idx}.s{s_idx}",
@@ -1297,7 +1303,7 @@ def parse_paragraphs_to_section(
                     origin=origin,
                     locked_citations=anchors,
                     source_note_id=matched_seed.note_id if matched_seed else None,
-                    source_note_text=matched_seed.raw_text if matched_seed else None,
+                    source_note_text=matched_text,
                 )
             )
         if units:

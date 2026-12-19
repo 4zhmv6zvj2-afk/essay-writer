@@ -921,3 +921,255 @@ def test_writing_sheet_import_save_uses_phase_neutral_next_wording(workspace: Pa
         "Your headings and prose are now locked as the base for drafting and revision."
         in saved["next"]
     )
+
+
+def test_iter_table_row_paragraphs_preserves_all_cells_on_large_tables() -> None:
+    """Large tables retain strong <w:tc> references so no cells are silently dropped."""
+    from essay_writer.word.docx_ooxml import iter_table_row_paragraphs
+    from essay_writer.word.docx_primitives import paragraph_text
+
+    doc = Document()
+    tbl = doc.add_table(rows=20, cols=4)
+    expected: list[str] = []
+    for r in range(20):
+        for c in range(4):
+            label = f"R{r}C{c}"
+            tbl.cell(r, c).text = label
+            expected.append(label)
+    buf = io.BytesIO()
+    doc.save(buf)
+
+    reopened = open_docx_safe(buf.getvalue())
+    extracted: list[str] = []
+    for row in iter_table_row_paragraphs(reopened.tables[0]._tbl):
+        for cell_ps in row:
+            extracted.append(" ".join(paragraph_text(p).strip() for p in cell_ps))
+    assert extracted == expected
+
+
+def test_validate_docx_archive_rejects_doctype_in_non_xml_opc_part() -> None:
+    """Renamed OPC XML parts (e.g. word/document.ooxml) cannot bypass DOCTYPE/ENTITY checks."""
+    from essay_writer.word.docx_ooxml import validate_docx_archive
+
+    base = Document()
+    base.add_paragraph("Safe baseline content.")
+    raw_buf = io.BytesIO()
+    base.save(raw_buf)
+    validate_docx_archive(raw_buf.getvalue())
+
+    out_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(raw_buf.getvalue()), "r") as src_zip,
+        zipfile.ZipFile(out_buf, "w") as dst_zip,
+    ):
+        for info in src_zip.infolist():
+            payload = src_zip.read(info.filename)
+            if info.filename == "[Content_Types].xml":
+                payload = payload.replace(b"/word/document.xml", b"/word/document.ooxml")
+                dst_zip.writestr(info, payload)
+            elif info.filename == "_rels/.rels":
+                payload = payload.replace(b"word/document.xml", b"word/document.ooxml")
+                dst_zip.writestr(info, payload)
+            elif info.filename == "word/document.xml":
+                injected = payload.replace(
+                    b"<w:document",
+                    b'<!DOCTYPE document [<!ENTITY xxe "EXPANDED">]><w:document',
+                    1,
+                )
+                dst_zip.writestr("word/document.ooxml", injected)
+            else:
+                dst_zip.writestr(info, payload)
+
+    with pytest.raises(ValueError, match="disallowed XML declarations"):
+        validate_docx_archive(out_buf.getvalue())
+
+
+def test_writing_sheet_handles_messy_word_docs_pages_edits_and_roundtrip_escaping() -> None:
+    """Extraction handles tables, SDT, Heading 2, ColorSync/stripped shading, markers, bullets, and '# ' escaping."""
+    from docx.oxml import OxmlElement
+
+    from essay_writer.word.writing_sheet import extract_student_seed_notes
+
+    raw = build_writing_sheet(title="Urban Transit", sections=_essay_sections()[:2])
+    edited = _simulate_student_draft(
+        raw,
+        {
+            "Introduction": [
+                "# 1 priority is reliable morning buses.",
+                "NBSP\u00a0spacing works cleanly.",
+            ],
+            "Reflective roof mandates": [
+                "Comparison summary:",
+                "Bus lanes reduce peak delays",
+                "Ticket caps encourage switching",
+            ],
+        },
+    )
+    doc = Document(io.BytesIO(edited))
+
+    # 1. Zero-width & case drift on markers, ColorSync shading shift, stripped shading + deleted guide end/label,
+    #    inherited shading after Your draft:, inline placeholder + prose, Shift+Enter multi-line bullets,
+    #    native <w:numPr> bullets, and merged table cells.
+    for para in list(doc.paragraphs):
+        t = para.text.strip()
+        if t == GUIDE_START_MARKER:
+            para.text = "[Sec\u200btion\u00a0guide]"
+        elif t == GUIDE_END_MARKER:
+            para._element.getparent().remove(para._element)
+        elif t == DRAFT_LABEL:
+            para.text = f"Your\u200bDraft: {DRAFT_PLACEHOLDER} Inline opening sentence."
+        elif "NBSP" in t:
+            # Inherited ColorSync-shifted guide fill after Your Draft: must STILL keep student prose.
+            p_pr = para._p.get_or_add_pPr()
+            shd = OxmlElement("w:shd")
+            shd.set(qn("w:val"), "clear")
+            shd.set(qn("w:fill"), "F2F4F8")
+            p_pr.append(shd)
+        elif t in {"Bus lanes reduce peak delays", "Ticket caps encourage switching"}:
+            p_pr = para._p.get_or_add_pPr()
+            num_pr = OxmlElement("w:numPr")
+            num_id = OxmlElement("w:numId")
+            num_id.set(qn("w:val"), "1")
+            num_pr.append(num_id)
+            p_pr.append(num_pr)
+        elif t == "Comparison summary:":
+            tbl = doc.add_table(rows=2, cols=2)
+            tbl.cell(0, 0).text = "Corridor Overview"
+            tbl.rows[0].cells[0].merge(tbl.rows[0].cells[1])
+            tbl.cell(1, 0).text = "North Route"
+            tbl.cell(1, 1).text = "18% faster"
+            para._element.addnext(tbl._element)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    extracted = extract_writing_sheet(buf.getvalue())
+    sec0 = extracted["sections"][0]["paragraphs"]
+    sec1 = extracted["sections"][1]["paragraphs"]
+    assert "Inline opening sentence." in sec0
+    assert "# 1 priority is reliable morning buses." in sec0
+    assert "NBSP spacing works cleanly." in sec0
+    assert any("Corridor Overview" in p for p in sec1)
+    assert sum(p.count("Corridor Overview") for p in sec1) == 1
+    assert any("North Route" in p and "18% faster" in p for p in sec1)
+
+    # Round-trip markdown escaping preserves leading '# ' prose instead of injecting a heading.
+    notes_from_dict = extract_student_seed_notes(extracted)
+    notes_from_md = extract_student_seed_notes(extracted["markdown"])
+    assert [n.raw_text for n in notes_from_md] == [n.raw_text for n in notes_from_dict]
+    sec1_bullets = [
+        n for n in notes_from_dict if n.section_id == "sec-2" and "Bus lanes" in n.raw_text
+    ]
+    assert sec1_bullets and sec1_bullets[0].kind == "bullet"
+
+    # 2. Content control (<w:sdt>) + Heading 2 + Shift+Enter marker/bullet split + negative shaded guide table.
+    sdt_doc = Document()
+    sdt_doc.add_paragraph("Heat Plan")
+    sdt_doc.add_heading("Introduction", level=2)
+    guide_tbl = sdt_doc.add_table(rows=2, cols=1)
+    for row_idx, line in enumerate((GUIDE_START_MARKER, "Hidden shaded guide bullet")):
+        p = guide_tbl.cell(row_idx, 0).paragraphs[0]
+        p.text = line
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:fill"), "F2F4F7")
+        p._p.get_or_add_pPr().append(shd)
+    p_br = sdt_doc.add_paragraph()
+    p_br.add_run(GUIDE_END_MARKER)
+    p_br.add_run().add_break()
+    p_br.add_run("Cool roofs cut indoor heat peaks.")
+    parent = p_br._p.getparent()
+    idx = list(parent).index(p_br._p)
+    sdt = OxmlElement("w:sdt")
+    sdt_content = OxmlElement("w:sdtContent")
+    parent.remove(p_br._p)
+    sdt_content.append(p_br._p)
+    sdt.append(sdt_content)
+    parent.insert(idx, sdt)
+
+    p_bullets = sdt_doc.add_paragraph()
+    p_bullets.add_run("- first point")
+    p_bullets.add_run().add_break()
+    p_bullets.add_run("- second point")
+
+    sdt_buf = io.BytesIO()
+    sdt_doc.save(sdt_buf)
+    sdt_out = extract_writing_sheet(sdt_buf.getvalue())
+    assert [s["heading"] for s in sdt_out["sections"]] == ["Introduction"]
+    assert sdt_out["sections"][0]["paragraphs"] == [
+        "Cool roofs cut indoor heat peaks.",
+        "- first point",
+        "- second point",
+    ]
+    assert "Hidden shaded guide" not in sdt_out["markdown"]
+
+    # 3. Stripped <w:shd> + deleted [End section guide] + deleted Your draft: still recovers student prose
+    #    via preserved guide border / muted run styling.
+    stripped_doc = Document(io.BytesIO(edited))
+    for para in list(stripped_doc.paragraphs):
+        p_pr = para._p.find(qn("w:pPr"))
+        if p_pr is not None:
+            for shd in list(p_pr.findall(qn("w:shd"))):
+                p_pr.remove(shd)
+        if para.text.strip() in {GUIDE_END_MARKER, DRAFT_LABEL}:
+            para._element.getparent().remove(para._element)
+    stripped_buf = io.BytesIO()
+    stripped_doc.save(stripped_buf)
+    stripped_out = extract_writing_sheet(stripped_buf.getvalue())
+    assert "# 1 priority is reliable morning buses." in stripped_out["sections"][0]["paragraphs"]
+    assert "Define urban heat islands" not in stripped_out["markdown"]
+
+
+def test_validate_docx_archive_fails_closed_on_content_types_media_and_padded_doctype() -> None:
+    """Oversized [Content_Types].xml, media-prefixed XML DOCTYPE, and whitespace-padded DOCTYPE all fail closed."""
+    from essay_writer.word.docx_ooxml import MAX_DOCX_RELS_BYTES, validate_docx_archive
+
+    base = Document()
+    base.add_paragraph("Safe baseline content.")
+    raw_buf = io.BytesIO()
+    base.save(raw_buf)
+    raw_bytes = raw_buf.getvalue()
+
+    def _rebuild(mutator: Any) -> bytes:
+        out_buf = io.BytesIO()
+        with (
+            zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as src_zip,
+            zipfile.ZipFile(out_buf, "w") as dst_zip,
+        ):
+            mutator(src_zip, dst_zip)
+        return out_buf.getvalue()
+
+    # 1. Oversized [Content_Types].xml must raise ValueError rather than failing open.
+    def _oversize_ct(src_zip: zipfile.ZipFile, dst_zip: zipfile.ZipFile) -> None:
+        for info in src_zip.infolist():
+            payload = src_zip.read(info.filename)
+            if info.filename == "[Content_Types].xml":
+                pad = b" " * (MAX_DOCX_RELS_BYTES + 64)
+                payload = payload.replace(b"</Types>", pad + b"</Types>")
+            dst_zip.writestr(info.filename, payload)
+
+    with pytest.raises(ValueError, match="content types exceed size limit"):
+        validate_docx_archive(_rebuild(_oversize_ct))
+
+    # 2. word/media/document.ooxml containing <!DOCTYPE must NOT bypass XML sniffing via media prefix.
+    def _media_doctype(src_zip: zipfile.ZipFile, dst_zip: zipfile.ZipFile) -> None:
+        for info in src_zip.infolist():
+            dst_zip.writestr(info, src_zip.read(info.filename))
+        dst_zip.writestr(
+            "word/media/document.ooxml",
+            b'<!DOCTYPE document [<!ENTITY xxe "EXPANDED">]><w:document/>',
+        )
+
+    with pytest.raises(ValueError, match="disallowed XML declarations"):
+        validate_docx_archive(_rebuild(_media_doctype))
+
+    # 3. >= 300 leading spaces before <!DOCTYPE in a non-.xml OPC member must STILL be caught.
+    def _padded_doctype(src_zip: zipfile.ZipFile, dst_zip: zipfile.ZipFile) -> None:
+        for info in src_zip.infolist():
+            dst_zip.writestr(info, src_zip.read(info.filename))
+        dst_zip.writestr(
+            "word/document.ooxml",
+            (b" " * 400) + b'<!DOCTYPE document [<!ENTITY xxe "EXPANDED">]><w:document/>',
+        )
+
+    with pytest.raises(ValueError, match="disallowed XML declarations"):
+        validate_docx_archive(_rebuild(_padded_doctype))

@@ -17,7 +17,6 @@ from essay_writer.domain.ir import (
     GateFinding,
     ManuscriptIR,
     SectionIR,
-    SeedKind,
     SentenceUnit,
     StylometricProfile,
     VoiceMode,
@@ -25,11 +24,19 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     split_sentences,
-    strip_citation_markers,
+)
+from essay_writer.domain.stylometry_cleaning import (
+    WORD_RE,
+    classify_student_seed,
+    clean_prose_for_metrics,
+    extract_prose_blocks_for_calibration,
+    is_nominalization,
+    scrub_excerpt,
+    tokenize_words,
 )
 
-_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'\u2019][A-Za-z]+)*")
-_INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”')
+_WORD_RE = WORD_RE
+_REEXPORTED_CLEANING = (classify_student_seed,)
 _BRACKET_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"\[@S[1-9]\d*(?:[^\]\n]{0,160})\]")
 _NARRATIVE_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"@S[1-9]\d*")
 _PAREN_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
@@ -38,186 +45,11 @@ _PAREN_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
 _INTEGRAL_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\b[A-Z][A-Za-z'\-]{1,30}(?:\s+et\s+al\.)?\s+\((?:19|20)\d{2}[a-z]?\)"
 )
-_EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
-)
-_BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[-*•–—]\s+|\d{1,2}[.)]\s+)")
-_SHORTHAND_ARROW_RE: Final[re.Pattern[str]] = re.compile(r"(?:->|=>|\s/\s)")
 _PASSIVE_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:is|are|was|were|be|been|being)\s+(?:[a-z]{2,18}ly\s+)?"
     r"(?:[a-z]{3,20}ed|shown|found|seen|given|taken|made|built|known|drawn|held|led|"
     r"written|driven|chosen|broken|done|kept|left|meant|paid|sent|spent|told|understood)\b",
     re.IGNORECASE,
-)
-
-# Concrete ESL / rough-draft markers (simple, linear, non-backtracking).
-_ROUGH_GRAMMAR_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(
-        r"\b(?:the\s+(?:policy|study|report|law|tax|rule|model|paper|system|data|result|author|government|market))\s+"
-        r"(?:make|show|cause|have|do|go|need|want|say|give|take|hit|affect|create|lead|help|change)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(
-        r"\b(?:people|students|families|drivers|workers|researchers)\s+(?:is|was|has)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\b(?:it|he|she|this|that)\s+(?:are|were|have)\b", re.IGNORECASE),
-    re.compile(r"\b(?:they|we|these|those)\s+(?:is|was|has)\b", re.IGNORECASE),
-    re.compile(
-        r"\bmany\s+(?:rural\s+)?(?:family|person|student|people|driver|policy|money|cost)\b",
-        re.IGNORECASE,
-    ),
-    re.compile(r"\bmuch\s+(?:people|families|students|drivers|papers|studies)\b", re.IGNORECASE),
-    re.compile(
-        r"\b(?:dont|cant|wont|doesnt|didnt|isnt|arent|wasnt|werent|havent|hasnt)\b", re.IGNORECASE
-    ),
-    re.compile(r"\b(the|a|an|is|are|to|of|and|in)\s+\1\b", re.IGNORECASE),
-)
-
-_COMMON_VERBS: Final[frozenset[str]] = frozenset(
-    {
-        "is",
-        "are",
-        "was",
-        "were",
-        "be",
-        "been",
-        "being",
-        "am",
-        "have",
-        "has",
-        "had",
-        "do",
-        "does",
-        "did",
-        "can",
-        "cannot",
-        "could",
-        "will",
-        "would",
-        "shall",
-        "should",
-        "may",
-        "might",
-        "must",
-        "make",
-        "makes",
-        "made",
-        "show",
-        "shows",
-        "showed",
-        "shown",
-        "argue",
-        "argues",
-        "argued",
-        "find",
-        "finds",
-        "found",
-        "suggest",
-        "suggests",
-        "suggested",
-        "cause",
-        "causes",
-        "caused",
-        "pay",
-        "pays",
-        "paid",
-        "afford",
-        "need",
-        "needs",
-        "needed",
-        "use",
-        "uses",
-        "used",
-        "increase",
-        "increases",
-        "increased",
-        "reduce",
-        "reduces",
-        "reduced",
-        "fail",
-        "fails",
-        "failed",
-        "delay",
-        "delays",
-        "delayed",
-        "fell",
-        "fall",
-        "falls",
-        "rise",
-        "rises",
-        "rose",
-        "help",
-        "helps",
-        "helped",
-        "create",
-        "creates",
-        "created",
-        "affect",
-        "affects",
-        "affected",
-        "lead",
-        "leads",
-        "led",
-        "remain",
-        "remains",
-        "remained",
-        "depend",
-        "depends",
-        "depended",
-        "face",
-        "faces",
-        "faced",
-        "grow",
-        "grows",
-        "grew",
-        "lack",
-        "lacks",
-        "lacked",
-        "hit",
-        "hits",
-        "improve",
-        "improves",
-        "improved",
-        "explain",
-        "explains",
-        "explained",
-        "compare",
-        "compares",
-        "compared",
-        "raise",
-        "raises",
-        "raised",
-        "cut",
-        "cuts",
-        "push",
-        "pushes",
-        "pushed",
-        "keep",
-        "keeps",
-        "kept",
-        "take",
-        "takes",
-        "took",
-        "give",
-        "gives",
-        "gave",
-        "see",
-        "sees",
-        "saw",
-        "go",
-        "goes",
-        "went",
-        "come",
-        "comes",
-        "came",
-        "say",
-        "says",
-        "said",
-        "think",
-        "thinks",
-        "thought",
-    }
 )
 
 _SUBORDINATORS: Final[frozenset[str]] = frozenset(
@@ -236,129 +68,6 @@ _SUBORDINATORS: Final[frozenset[str]] = frozenset(
         "whose",
         "whom",
         "that",
-    }
-)
-
-_NOMINALIZATION_SUFFIXES: Final[tuple[str, ...]] = (
-    "izations",
-    "isations",
-    "ization",
-    "isation",
-    "ations",
-    "ation",
-    "itions",
-    "ition",
-    "ments",
-    "ment",
-    "tions",
-    "tion",
-    "sions",
-    "sion",
-    "ities",
-    "ity",
-    "ances",
-    "ance",
-    "ences",
-    "ence",
-    "nesses",
-    "ness",
-)
-
-_NOMINALIZATION_ALLOWLIST: Final[frozenset[str]] = frozenset(
-    {
-        "station",
-        "stations",
-        "nation",
-        "nations",
-        "section",
-        "sections",
-        "question",
-        "questions",
-        "moment",
-        "moments",
-        "evidence",
-        "science",
-        "sciences",
-        "mention",
-        "mentions",
-        "action",
-        "actions",
-        "business",
-        "comment",
-        "comments",
-        "student",
-        "students",
-        "parent",
-        "parents",
-        "payment",
-        "payments",
-        "document",
-        "documents",
-        "element",
-        "elements",
-        "patient",
-        "patients",
-        "difference",
-        "differences",
-        "sentence",
-        "sentences",
-        "reference",
-        "references",
-        "experience",
-        "experiences",
-        "community",
-        "communities",
-        "university",
-        "universities",
-        "majority",
-        "minority",
-        "quality",
-        "capacity",
-        "security",
-        "authority",
-        "government",
-        "governments",
-        "department",
-        "departments",
-        "environment",
-        "agreement",
-        "treatment",
-        "management",
-        "development",
-        "population",
-        "populations",
-        "condition",
-        "conditions",
-        "position",
-        "positions",
-        "situation",
-        "situations",
-        "information",
-        "education",
-        "attention",
-        "decision",
-        "decisions",
-        "distance",
-        "distances",
-        "instance",
-        "instances",
-        "presence",
-        "absence",
-        "audience",
-        "audiences",
-        "balance",
-        "balances",
-        "insurance",
-        "facility",
-        "facilities",
-        "activity",
-        "activities",
-        "priority",
-        "priorities",
-        "severity",
-        "equipment",
-        "emission",
-        "emissions",
     }
 )
 
@@ -616,12 +325,31 @@ _FORMULAIC_OPENERS: Final[tuple[tuple[str, re.Pattern[str]], ...]] = (
 _NON_ANALYTICAL_HEADINGS: Final[tuple[str, ...]] = (
     "introduction",
     "conclusion",
+    "concluding",
     "abstract",
     "executive summary",
     "summary",
     "reflection",
+    "reflective",
     "overview",
+    "closing",
+    "final remarks",
+    "final thoughts",
+    "final assessment",
+    "diary",
+    "journal",
+    "placement log",
 )
+_DIARY_ENTRY_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:week|day|entry|session)\s+\d+\b",
+    re.IGNORECASE,
+)
+_CONCLUSION_HEADING_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:conclusion|conclusions|concluding|summary|closing|"
+    r"final\s+(?:remarks|thoughts|summary|assessment|synthesis|judgement|judgment))\b",
+    re.IGNORECASE,
+)
+_AI_DRAFTED_ORIGINS: Final[frozenset[str]] = frozenset({"assistant", "student_expanded"})
 
 _METHODS_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:methods?|methodolog(?:y|ical)|research\s+design|materials\s+and\s+methods)\b",
@@ -761,88 +489,10 @@ def recommended_writing_sheet_points(target_words: int) -> int:
     return 6
 
 
-def _strip_quotes(text: str) -> str:
-    if '"' not in text and "\u201c" not in text:
-        return text
-    return _INLINE_QUOTE_RE.sub(" ", text)
-
-
-def _clean_prose_for_metrics(text: str) -> str:
-    return strip_citation_markers(_strip_quotes(text))
-
-
-def _tokenize_words(text: str) -> list[str]:
-    return _WORD_RE.findall(text)
-
-
-def _is_nominalization(word: str) -> bool:
-    if len(word) < 7:
-        return False
-    lower = word if word.islower() else word.lower()
-    if lower in _NOMINALIZATION_ALLOWLIST:
-        return False
-    return lower.endswith(_NOMINALIZATION_SUFFIXES)
-
-
-def _has_finite_verb(words: Sequence[str]) -> bool:
-    for word in words:
-        lower = word.lower()
-        if lower in _COMMON_VERBS:
-            return True
-        if len(lower) >= 5 and lower.endswith(("ed", "ing")) and not lower.endswith("thing"):
-            return True
-    return False
-
-
-def classify_student_seed(text: str) -> SeedKind:
-    """Classify a student's Writing Sheet input as bullet, rough_sentence, or complete_sentence."""
-    if not isinstance(text, str) or not text.strip():
-        raise ValueError("student seed text must be a non-empty string")
-    raw = text.strip()
-    lines = [line.strip() for line in raw.splitlines() if line.strip()]
-
-    # Explicit bullet prefix or multi-line bulleted points.
-    if _BULLET_PREFIX_RE.match(raw) or (
-        len(lines) >= 2 and sum(1 for ln in lines if _BULLET_PREFIX_RE.match(ln)) >= 2
-    ):
-        return "bullet"
-
-    prose = strip_citation_markers(raw)
-    if _SHORTHAND_ARROW_RE.search(prose):
-        return "bullet"
-
-    words = _tokenize_words(prose)
-    if not words:
-        return "bullet"
-
-    ends_terminal = prose[-1] in ".?!" or prose.endswith(('."', '?"', '!"', ".”", "?”", "!”", ".)"))
-    has_verb = _has_finite_verb(words)
-
-    # Terse verbless fragment or short note without sentence structure.
-    if not has_verb:
-        return "bullet"
-    if len(words) < 5 and not ends_terminal:
-        return "bullet"
-
-    # Check rough/ESL sentence cues.
-    first_alpha = next((ch for ch in prose if ch.isalpha()), "")
-    starts_lowercase = bool(first_alpha and first_alpha.islower())
-    has_rough_grammar = any(pat.search(prose) for pat in _ROUGH_GRAMMAR_PATTERNS)
-    missing_terminal = not ends_terminal
-    run_on = len(words) > 28 and "," not in prose and ";" not in prose and ":" not in prose
-
-    if starts_lowercase or has_rough_grammar or missing_terminal or run_on:
-        return "rough_sentence"
-
-    return "complete_sentence"
-
-
-def _scrub_excerpt(text: str, *, max_chars: int = 240) -> str:
-    normalized = " ".join(text.split())
-    cleaned = _EMAIL_RE.sub("[redacted-email]", normalized) if "@" in normalized else normalized
-    if len(cleaned) <= max_chars:
-        return cleaned
-    return cleaned[: max_chars - 3].rstrip() + "..."
+_clean_prose_for_metrics = clean_prose_for_metrics
+_tokenize_words = tokenize_words
+_is_nominalization = is_nominalization
+_scrub_excerpt = scrub_excerpt
 
 
 def _measure_citation_ratio(raw_text: str) -> float:
@@ -888,11 +538,8 @@ def compute_stylometric_profile(
 
     sentences: list[str] = []
     for sample in non_empty:
-        for block in sample.splitlines():
-            stripped = block.strip()
-            if not stripped:
-                continue
-            cleaned = _clean_prose_for_metrics(stripped)
+        for block in extract_prose_blocks_for_calibration(sample):
+            cleaned = _clean_prose_for_metrics(block)
             for sent in split_sentences(cleaned):
                 if _tokenize_words(sent):
                     sentences.append(sent)
@@ -1232,7 +879,7 @@ def _audit_uniform_cadence(
     eligible = [
         (idx, para_index_by_id.get(id(unit), 0), word_counts[idx])
         for idx, unit in enumerate(sentences)
-        if unit.origin != "quote" and word_counts[idx] >= 8
+        if unit.origin not in {"quote", "student_complete"} and word_counts[idx] >= 8
     ]
     if len(eligible) < 5:
         return findings
@@ -1279,6 +926,7 @@ def _audit_uniform_cadence(
                 ):
                     break
                 run_lengths = cand_lengths
+                run_mean, run_std = next_mean, next_std
                 end_pos += 1
             first_idx = eligible[i][0]
             run_count = end_pos - i
@@ -1326,13 +974,15 @@ def _audit_rlhf_crutches(
     if not windows:
         return findings
 
-    # Precompute per-sentence hits once so overlapping windows avoid rescanning regexes.
+    is_conclusion = _is_conclusion_section(section)
     sent_hits: list[tuple[tuple[tuple[str, int, bool], ...], int, int] | None] = []
     for unit, non_quoted in zip(sentences, clean_texts, strict=True):
-        if unit.origin == "quote" or not non_quoted:
+        if unit.origin in {"quote", "student_complete"} or not non_quoted:
             sent_hits.append(None)
             continue
         deduped_hits = _match_rlhf_rules(non_quoted) if has_crutch else ()
+        if is_conclusion and deduped_hits:
+            deduped_hits = tuple(hit for hit in deduped_hits if hit[0] != "In conclusion")
         nx = (
             len(_NOT_X_BUT_Y_RE.findall(non_quoted))
             if has_not and ("not" in non_quoted or "Not" in non_quoted or "NOT" in non_quoted)
@@ -1351,6 +1001,7 @@ def _audit_rlhf_crutches(
             continue
         matched_labels: list[str] = []
         first_hit_sentence: SentenceUnit | None = None
+        first_dash_sentence: SentenceUnit | None = None
         lexical_score = 0
         mild_count = 0
         not_x_hits = 0
@@ -1378,6 +1029,8 @@ def _audit_rlhf_crutches(
                     first_hit_sentence = unit
             if dashes:
                 em_dash_hits += dashes
+                if first_dash_sentence is None:
+                    first_dash_sentence = unit
                 if dashes >= 2:
                     paired_em_dash = True
                     if first_hit_sentence is None:
@@ -1389,13 +1042,13 @@ def _audit_rlhf_crutches(
         if em_dash_hits >= 3 or (paired_em_dash and lexical_score >= 1):
             total_score += 1
             matched_labels.append("em-dash clause chain")
+            if first_hit_sentence is None:
+                first_hit_sentence = first_dash_sentence
 
-        # Require either: >=2 lexical/cluster points, or >=2 mild transitions,
-        # or >=1 lexical cliché paired with structural crutches (>=2 total),
-        # or >=2 structural crutches (not-X-but-Y / heavy em-dash chains).
+        mild_threshold = 3 if is_conclusion else 2
         has_enough_evidence = (
             lexical_score >= 2
-            or mild_count >= 2
+            or mild_count >= mild_threshold
             or (lexical_score >= 1 and total_score >= 2)
             or not_x_hits >= 2
             or em_dash_hits >= 4
@@ -1557,7 +1210,18 @@ def _is_non_analytical_section(section: SectionIR) -> bool:
     heading = section.heading.strip().casefold()
     if not heading:
         return False
-    return any(tag in heading for tag in _NON_ANALYTICAL_HEADINGS)
+    return any(tag in heading for tag in _NON_ANALYTICAL_HEADINGS) or bool(
+        _DIARY_ENTRY_HEADING_RE.search(heading)
+    )
+
+
+def is_conclusion_heading(heading: str) -> bool:
+    cleaned = heading.strip()
+    return bool(cleaned and _CONCLUSION_HEADING_RE.search(cleaned))
+
+
+def _is_conclusion_section(section: SectionIR) -> bool:
+    return is_conclusion_heading(section.heading)
 
 
 def _is_methods_section(section: SectionIR) -> bool:
@@ -1574,7 +1238,7 @@ def _audit_wordy_constructions(
     hits: list[str] = []
     first_unit: SentenceUnit | None = None
     for unit, clean in zip(sentences, clean_texts, strict=True):
-        if unit.origin != "assistant" or not clean:
+        if unit.origin not in _AI_DRAFTED_ORIGINS or not clean:
             continue
         found = _WORDY_CONSTRUCTION_RE.findall(clean)
         if found:
@@ -1613,7 +1277,7 @@ def _audit_meta_signposting(
     hits: list[str] = []
     first_unit: SentenceUnit | None = None
     for unit, clean in zip(sentences, clean_texts, strict=True):
-        if unit.origin != "assistant" or not clean:
+        if unit.origin not in _AI_DRAFTED_ORIGINS or not clean:
             continue
         found = _META_SIGNPOST_RE.findall(clean)
         if found:
@@ -1646,7 +1310,7 @@ def _audit_long_wall_paragraph(
 ) -> list[GateFinding]:
     """Flag AI-generated paragraphs > 260 words or single AI-generated sentences > 48 words."""
     for para in section.paragraphs:
-        ai_units = [u for u in para if u.origin == "assistant"]
+        ai_units = [u for u in para if u.origin in _AI_DRAFTED_ORIGINS]
         if not ai_units:
             continue
         para_words = 0
@@ -1709,7 +1373,7 @@ def _audit_passive_cluster(
     for para in section.paragraphs:
         run: list[SentenceUnit] = []
         for unit in para:
-            if unit.origin != "assistant":
+            if unit.origin not in _AI_DRAFTED_ORIGINS:
                 run = []
                 continue
             cached = cleaned_words_by_id.get(id(unit))
@@ -1791,19 +1455,26 @@ def audit_stylometry(
     profile: StylometricProfile,
     *,
     window_words: int = 180,
+    genre: str | None = None,
 ) -> list[GateFinding]:
     """Run sliding-window stylometry & anti-RLHF cluster checks across a ManuscriptIR."""
     if isinstance(window_words, bool) or not isinstance(window_words, int) or window_words < 40:
         raise ValueError(f"window_words must be an int >= 40, got {window_words!r}")
 
     findings: list[GateFinding] = []
+    skip_unsourced_filler = (genre or "").strip().casefold() == "reflective_diary"
     for section in manuscript.sections:
         sentences = _section_sentences(section)
         if not sentences:
             continue
         clean_texts = [
             " ".join(u.text.split())
-            if ('"' not in u.text and "\u201c" not in u.text and "@S" not in u.text)
+            if (
+                '"' not in u.text
+                and "\u201c" not in u.text
+                and "@S" not in u.text
+                and "(" not in u.text
+            )
             else _clean_prose_for_metrics(u.text)
             for u in sentences
         ]
@@ -1840,7 +1511,10 @@ def audit_stylometry(
             )
         )
         findings.extend(_audit_opener_symmetry(section, cleaned_words_by_id))
-        findings.extend(_audit_unsourced_filler(section, sentences, clean_texts, words_per_sent))
+        if not skip_unsourced_filler:
+            findings.extend(
+                _audit_unsourced_filler(section, sentences, clean_texts, words_per_sent)
+            )
         findings.extend(_audit_wordy_constructions(section, sentences, clean_texts))
         findings.extend(_audit_meta_signposting(section, sentences, clean_texts))
         findings.extend(_audit_long_wall_paragraph(section, cleaned_words_by_id))
@@ -1892,6 +1566,102 @@ def _count_rlhf_hits(text: str) -> int:
     if ("—" in text or "--" in text) and len(_EM_DASH_RE.findall(text)) >= 2:
         hits += 1
     return hits
+
+
+def _best_complete_seed_similarity(
+    seed_raw_text: str,
+    candidates: Sequence[SentenceUnit],
+    linked: Sequence[SentenceUnit],
+) -> tuple[float, SentenceUnit]:
+    seed_words = _normalized_words(seed_raw_text)
+    best_sim = 0.0
+    best_unit = candidates[0]
+    for unit in candidates:
+        u_words = _normalized_words(unit.text)
+        union = seed_words | u_words
+        sim = (len(seed_words & u_words) / len(union)) if union else 0.0
+        if sim > best_sim:
+            best_sim = sim
+            best_unit = unit
+    seed_sents = split_sentences(seed_raw_text)
+    if len(seed_sents) >= 2 and best_sim < 0.6:
+        if len(linked) >= 2:
+            combined_words: set[str] = set()
+            for unit in linked:
+                combined_words.update(_normalized_words(unit.text))
+            union = seed_words | combined_words
+            combined_sim = (len(seed_words & combined_words) / len(union)) if union else 0.0
+            if combined_sim > best_sim:
+                return combined_sim, linked[0]
+        else:
+            part_sims: list[float] = []
+            for part in seed_sents:
+                p_words = _normalized_words(part)
+                if not p_words:
+                    continue
+                p_best = max(
+                    (
+                        len(p_words & u_words) / len(p_words | u_words)
+                        for unit in candidates
+                        if (u_words := _normalized_words(unit.text))
+                    ),
+                    default=0.0,
+                )
+                part_sims.append(p_best)
+            if part_sims:
+                mean_part_sim = sum(part_sims) / len(part_sims)
+                if mean_part_sim > best_sim:
+                    best_sim = mean_part_sim
+    return best_sim, best_unit
+
+
+def _register_inflation_metrics(
+    unit: SentenceUnit,
+    raw_words: Sequence[str],
+    draft_words: Sequence[str],
+    raw_clean: str,
+    draft_clean: str,
+    profile: StylometricProfile,
+) -> tuple[bool, float, float, float, float]:
+    raw_nom_count = sum(1 for w in raw_words if _is_nominalization(w))
+    draft_nom_count = sum(1 for w in draft_words if _is_nominalization(w))
+    raw_nom_rate = 100.0 * raw_nom_count / len(raw_words)
+    draft_nom_rate = 100.0 * draft_nom_count / len(draft_words)
+
+    raw_long_count = sum(1 for w in raw_words if len(w) >= 10)
+    draft_long_count = sum(1 for w in draft_words if len(w) >= 10)
+    raw_long_rate = 100.0 * raw_long_count / len(raw_words)
+    draft_long_rate = 100.0 * draft_long_count / len(draft_words)
+
+    raw_rlhf = _count_rlhf_hits(raw_clean)
+    draft_rlhf = _count_rlhf_hits(draft_clean)
+
+    nom_spike = draft_nom_count >= 2 and draft_nom_rate >= max(
+        raw_nom_rate + 8.0, profile.nominalization_rate + 6.0, 10.0
+    )
+    long_threshold = max(raw_long_rate + 12.0, profile.long_word_rate + 10.0, 18.0)
+    if unit.origin == "student_expanded" and draft_nom_count == 0 and draft_rlhf == 0:
+        has_heavy_long = any(len(w) >= 14 for w in draft_words)
+        long_spike = (
+            draft_long_count >= 4 or (draft_long_count >= 3 and has_heavy_long)
+        ) and draft_long_rate >= long_threshold
+    else:
+        long_spike = draft_long_count >= 3 and draft_long_rate >= long_threshold
+    combined_spike = (
+        draft_long_count >= 2
+        and draft_nom_count >= 1
+        and draft_nom_rate > raw_nom_rate + 5.0
+        and draft_long_rate > raw_long_rate + 8.0
+        and draft_long_rate > profile.long_word_rate + 5.0
+    )
+    crutch_injection = draft_rlhf > raw_rlhf and (
+        draft_nom_rate > raw_nom_rate + 3.0 or draft_long_rate > raw_long_rate + 5.0
+    )
+    repaired_balloon = unit.origin == "student_repaired" and len(draft_words) > max(
+        int(len(raw_words) * 1.8), int(profile.sentence_len_mean * 1.6), 28
+    )
+    inflated = nom_spike or long_spike or combined_spike or crutch_injection or repaired_balloon
+    return inflated, raw_nom_rate, draft_nom_rate, raw_long_rate, draft_long_rate
 
 
 def audit_student_voice_preservation(
@@ -2027,19 +1797,9 @@ def audit_student_voice_preservation(
                     )
                 )
 
-        # Complete-sentence overwrite check.
         if seed.kind == "complete_sentence" and not content_dropped and sec_units:
             candidates = linked if linked else sec_units
-            seed_words = _normalized_words(seed.raw_text)
-            best_sim = 0.0
-            best_unit = candidates[0]
-            for unit in candidates:
-                u_words = _normalized_words(unit.text)
-                union = seed_words | u_words
-                sim = (len(seed_words & u_words) / len(union)) if union else 0.0
-                if sim > best_sim:
-                    best_sim = sim
-                    best_unit = unit
+            best_sim, best_unit = _best_complete_seed_similarity(seed.raw_text, candidates, linked)
             if best_sim < 0.6:
                 findings.append(
                     GateFinding(
@@ -2057,7 +1817,6 @@ def audit_student_voice_preservation(
                     )
                 )
 
-    # 2. Sentence-level register inflation & complete-sentence overwrite checks.
     for section in manuscript.sections:
         for para in section.paragraphs:
             for unit in para:
@@ -2075,46 +1834,16 @@ def audit_student_voice_preservation(
                 if not raw_words or not draft_words:
                     continue
 
-                raw_nom_count = sum(1 for w in raw_words if _is_nominalization(w))
-                draft_nom_count = sum(1 for w in draft_words if _is_nominalization(w))
-                raw_nom_rate = 100.0 * raw_nom_count / len(raw_words)
-                draft_nom_rate = 100.0 * draft_nom_count / len(draft_words)
-
-                raw_long_count = sum(1 for w in raw_words if len(w) >= 10)
-                draft_long_count = sum(1 for w in draft_words if len(w) >= 10)
-                raw_long_rate = 100.0 * raw_long_count / len(raw_words)
-                draft_long_rate = 100.0 * draft_long_count / len(draft_words)
-
-                raw_rlhf = _count_rlhf_hits(raw_clean)
-                draft_rlhf = _count_rlhf_hits(draft_clean)
-
-                nom_spike = draft_nom_count >= 2 and draft_nom_rate >= max(
-                    raw_nom_rate + 8.0, profile.nominalization_rate + 6.0, 10.0
+                (
+                    inflated,
+                    raw_nom_rate,
+                    draft_nom_rate,
+                    raw_long_rate,
+                    draft_long_rate,
+                ) = _register_inflation_metrics(
+                    unit, raw_words, draft_words, raw_clean, draft_clean, profile
                 )
-                long_spike = draft_long_count >= 3 and draft_long_rate >= max(
-                    raw_long_rate + 12.0, profile.long_word_rate + 10.0, 18.0
-                )
-                combined_spike = (
-                    draft_long_count >= 2
-                    and draft_nom_count >= 1
-                    and draft_nom_rate > raw_nom_rate + 5.0
-                    and draft_long_rate > raw_long_rate + 8.0
-                    and draft_long_rate > profile.long_word_rate + 5.0
-                )
-                crutch_injection = draft_rlhf > raw_rlhf and (
-                    draft_nom_rate > raw_nom_rate + 3.0 or draft_long_rate > raw_long_rate + 5.0
-                )
-                repaired_balloon = unit.origin == "student_repaired" and len(draft_words) > max(
-                    int(len(raw_words) * 1.8), int(profile.sentence_len_mean * 1.6), 28
-                )
-
-                if (
-                    nom_spike
-                    or long_spike
-                    or combined_spike
-                    or crutch_injection
-                    or repaired_balloon
-                ):
+                if inflated:
                     findings.append(
                         GateFinding(
                             code="voice-register-inflation",
