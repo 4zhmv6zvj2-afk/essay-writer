@@ -3137,10 +3137,10 @@ def test_study_type_other_or_unclear_decoupled_from_relevance_and_old_label_gone
     assert "other_or_unclear_type" in VALID_STUDY_TYPES
     assert "tangential_or_unclear" not in VALID_STUDY_TYPES
     assert (
-        decision_rerank._STUDY_TYPE_CRITERIA["other_or_unclear_type"]
+        decision_rerank.STUDY_TYPE_CRITERIA["other_or_unclear_type"]
         == "Methodology or document type cannot be determined from the available metadata."
     )
-    assert "tangential_or_unclear" not in decision_rerank._STUDY_TYPE_CRITERIA
+    assert "tangential_or_unclear" not in decision_rerank.STUDY_TYPE_CRITERIA
 
     dv_fallback = DecisionVerdict(0.8, 0.8, "unknown_type")
     assert dv_fallback.study_type == "other_or_unclear_type"
@@ -3282,6 +3282,111 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
         ),
     )
     assert decision_rerank.rerank_search_candidates(papers, ctx) is None
+
+
+def test_rerank_study_type_distribution_wins_over_disagreeing_choice() -> None:
+    """rerank._answers_to_verdicts prefers valid probabilities over raw choice."""
+    prefix_map = {"p01": 0, "p02": 1, "p03": 2, "p04": 3}
+    answers = {
+        # p01: raw choice disagrees with valid probabilities -> probabilities win.
+        "p01_fit": decision_client.DecisionAnswer(
+            question_id="p01_fit", kind="noul", probability=0.9
+        ),
+        "p01_support": decision_client.DecisionAnswer(
+            question_id="p01_support", kind="noul", probability=0.8
+        ),
+        "p01_type": decision_client.DecisionAnswer(
+            question_id="p01_type",
+            kind="choice",
+            choice="empirical_study",
+            probabilities={
+                "empirical_study": 0.10,
+                "review_or_meta_analysis": 0.70,
+                "policy_or_theoretical": 0.10,
+                "other_or_unclear_type": 0.10,
+            },
+        ),
+        # p02: choice=None with valid probabilities -> accepted using argmax.
+        "p02_fit": decision_client.DecisionAnswer(
+            question_id="p02_fit", kind="noul", probability=0.9
+        ),
+        "p02_support": decision_client.DecisionAnswer(
+            question_id="p02_support", kind="noul", probability=0.8
+        ),
+        "p02_type": decision_client.DecisionAnswer(
+            question_id="p02_type",
+            kind="choice",
+            choice=None,
+            probabilities={
+                "empirical_study": 0.05,
+                "review_or_meta_analysis": 0.05,
+                "policy_or_theoretical": 0.85,
+                "other_or_unclear_type": 0.05,
+            },
+        ),
+        # p03: tie with choice not tied -> conservative other_or_unclear_type when included.
+        "p03_fit": decision_client.DecisionAnswer(
+            question_id="p03_fit", kind="noul", probability=0.9
+        ),
+        "p03_support": decision_client.DecisionAnswer(
+            question_id="p03_support", kind="noul", probability=0.8
+        ),
+        "p03_type": decision_client.DecisionAnswer(
+            question_id="p03_type",
+            kind="choice",
+            choice="review_or_meta_analysis",
+            probabilities={
+                "empirical_study": 0.45,
+                "other_or_unclear_type": 0.45,
+                "policy_or_theoretical": 0.10,
+            },
+        ),
+        # p04: both choice and probabilities missing -> skipped cleanly.
+        "p04_fit": decision_client.DecisionAnswer(
+            question_id="p04_fit", kind="noul", probability=0.9
+        ),
+        "p04_support": decision_client.DecisionAnswer(
+            question_id="p04_support", kind="noul", probability=0.8
+        ),
+        "p04_type": decision_client.DecisionAnswer(
+            question_id="p04_type",
+            kind="choice",
+            choice=None,
+            probabilities=None,
+        ),
+    }
+    verdicts = decision_rerank._answers_to_verdicts(answers, prefix_map)  # noqa: SLF001
+    assert verdicts[0].study_type == "review_or_meta_analysis"
+    assert verdicts[1].study_type == "policy_or_theoretical"
+    assert verdicts[2].study_type == "other_or_unclear_type"
+    assert 3 not in verdicts
+
+
+def test_essay_writer_credential_fingerprint_is_salted_and_tenant_scoped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EssayWriterCredentialBroker uses per-process salted HMAC-SHA256 scoped by tenant."""
+    import hashlib
+
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-fake-fp-key-123456")
+    broker_a = decision_client.EssayWriterCredentialBroker()
+    broker_b = decision_client.EssayWriterCredentialBroker()
+
+    fp_a_default = broker_a.credential_fingerprint("typesafe", tenant="default")
+    fp_a_other = broker_a.credential_fingerprint("typesafe", tenant="tenant-2")
+    fp_b_default = broker_b.credential_fingerprint("typesafe", tenant="default")
+
+    unsalted = hashlib.sha256(
+        json.dumps(
+            ["typesafe", "ts-fake-fp-key-123456"], ensure_ascii=False, separators=(",", ":")
+        ).encode("utf-8")
+    ).hexdigest()
+
+    assert len(fp_a_default) == 64
+    assert fp_a_default != unsalted
+    assert fp_a_default != fp_a_other
+    assert fp_a_default != fp_b_default
+    assert fp_a_default == broker_a.credential_fingerprint("typesafe", tenant="default")
 
 
 def test_snowball_cocitation_presort_and_post_verdict_sort_no_inversion(

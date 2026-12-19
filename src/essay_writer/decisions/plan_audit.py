@@ -44,7 +44,7 @@ PLAN_DIAG_TOOL: Final[str] = "decision_plan_audit"
 PLAN_CONTRADICTION_MIN_PROB: Final[float] = 0.60
 PLAN_MIN_EXCERPT_CHARS: Final[int] = 300
 
-_PLAN_CRITERIA: Final[dict[str, str]] = {
+PLAN_CRITERIA: Final[dict[str, str]] = {
     "supports_claim": (
         "The cited source abstract, findings, or excerpt clearly supports the planned claim."
     ),
@@ -72,7 +72,7 @@ _PLAN_UNTRUSTED_INSTRUCTION: Final[str] = (
 # Progressive (claim_chars, quote_chars, abstract_chars, excerpt_chars, title_chars) budgets.
 # Never shrinks excerpt_chars below PLAN_MIN_EXCERPT_CHARS (300); oversized payloads instead
 # drop trailing (claim, source) pairs down to >= 1.
-_PLAN_SHRINK_BUDGETS: Final[tuple[tuple[int, int, int, int, int], ...]] = (
+PLAN_SHRINK_BUDGETS: Final[tuple[tuple[int, int, int, int, int], ...]] = (
     (500, 300, 1200, 1800, 240),
     (400, 240, 800, 1200, 200),
     (320, 180, 500, 800, 160),
@@ -107,12 +107,22 @@ def _normalize_carry_forward_pages(page: str | None) -> tuple[str, ...]:
     return (cleaned,)
 
 
+_PLAN_NON_CONTRA_TIE_ORDER: Final[tuple[str, ...]] = (
+    "partial_or_weak",
+    "not_addressed",
+    "supports_claim",
+)
+
+
 def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | None:
-    """Apply high-confidence contradiction floor and return a zero-float qualitative label."""
-    if not isinstance(ans.choice, str):
-        return None
-    norm_choice = LEGACY_PLAN_LABEL_ALIASES.get(ans.choice, ans.choice)
-    if norm_choice not in PLAN_VERDICT_LABELS:
+    """Apply high-confidence contradiction floor and distribution-wins rule for a zero-float label."""
+    norm_choice: str | None
+    if isinstance(ans.choice, str):
+        mapped_choice = LEGACY_PLAN_LABEL_ALIASES.get(ans.choice, ans.choice)
+        norm_choice = mapped_choice if mapped_choice in PLAN_VERDICT_LABELS else None
+    elif ans.choice is None:
+        norm_choice = None
+    else:
         return None
     probs = ans.probabilities
     valid_probs: dict[str, float] | None = None
@@ -132,7 +142,11 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
             ):
                 is_valid = False
                 break
-            val = float(v)
+            try:
+                val = float(v)
+            except (OverflowError, ValueError):
+                is_valid = False
+                break
             if not math.isfinite(val) or val < 0.0 or val > 1.0:
                 is_valid = False
                 break
@@ -143,9 +157,19 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
         contra_prob = valid_probs.get("contradicts_claim", 0.0)
         if contra_prob >= PLAN_CONTRADICTION_MIN_PROB:
             return "contradicts_claim"
-        if norm_choice == "contradicts_claim":
-            return "partial_or_weak"
-        return norm_choice
+        non_contra_labels = ("supports_claim", "partial_or_weak", "not_addressed")
+        best_p = max(valid_probs.get(lbl, 0.0) for lbl in non_contra_labels)
+        tied = [lbl for lbl in non_contra_labels if valid_probs.get(lbl, 0.0) == best_p]
+        if len(tied) == 1:
+            return tied[0]
+        if norm_choice is not None and norm_choice in tied:
+            return norm_choice
+        for lbl in _PLAN_NON_CONTRA_TIE_ORDER:
+            if lbl in tied:
+                return lbl
+        return "partial_or_weak"
+    if norm_choice is None:
+        return None
     if norm_choice == "contradicts_claim":
         return "partial_or_weak"
     return norm_choice
@@ -533,7 +557,7 @@ def audit_plan_evidence(
                     f"{qid} supports_claim, is partial_or_weak, is not_addressed, or "
                     "contradicts_claim."
                 ),
-                criteria=_PLAN_CRITERIA,
+                criteria=PLAN_CRITERIA,
             )
         )
     if questions:
@@ -556,7 +580,7 @@ def audit_plan_evidence(
     fitted_specs: list[dict[str, Any]] = claim_specs
     fitted_questions: list[decision_client.DecisionQuestion] = questions
 
-    for budget in _PLAN_SHRINK_BUDGETS:
+    for budget in PLAN_SHRINK_BUDGETS:
         candidate_text = _build_plan_envelope(
             claim_specs,
             slot_to_record=slot_to_record,
@@ -579,7 +603,7 @@ def audit_plan_evidence(
             break
 
     if fitted_input_text is None and len(claim_specs) > 1:
-        min_budget = _PLAN_SHRINK_BUDGETS[-1]
+        min_budget = PLAN_SHRINK_BUDGETS[-1]
         for keep_count in range(len(claim_specs) - 1, 0, -1):
             sliced_specs = claim_specs[:keep_count]
             sliced_questions = [*questions[:keep_count], decision_client.make_sentinel_question()]

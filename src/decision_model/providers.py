@@ -348,7 +348,10 @@ def finite_float(
     """Return ``float(value)`` when finite and inside ``[lo, hi]``, else None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    num = float(value)
+    try:
+        num = float(value)
+    except (OverflowError, ValueError):
+        return None
     if not math.isfinite(num):
         return None
     if lo is not None and num < lo:
@@ -691,14 +694,33 @@ class GoogleOAuthTokenCache:
         self._clock: Clock = clock or SystemClock()
         # Keyed by (tenant, source_id, mtime_ns, project) -> (access_token, expires_monotonic)
         self._cache: dict[tuple[str, str, int, str], tuple[str, float]] = {}
+        self._refresh_locks: dict[tuple[str, str, int, str], threading.Lock] = {}
+
+    def _get_refresh_lock(self, cache_key: tuple[str, str, int, str]) -> threading.Lock:
+        with self._lock:
+            lock = self._refresh_locks.get(cache_key)
+            if lock is None:
+                lock = threading.Lock()
+                self._refresh_locks[cache_key] = lock
+            return lock
 
     def clear(self) -> None:
         with self._lock:
             self._cache.clear()
 
-    def invalidate(self, cache_key: tuple[str, str, int, str]) -> None:
+    def invalidate(
+        self,
+        cache_key: tuple[str, str, int, str],
+        *,
+        token: str | None = None,
+    ) -> None:
         with self._lock:
-            self._cache.pop(cache_key, None)
+            if token is None:
+                self._cache.pop(cache_key, None)
+                return
+            cached = self._cache.get(cache_key)
+            if cached is not None and cached[0] == token:
+                self._cache.pop(cache_key, None)
 
     def get_access_token(
         self,
@@ -708,6 +730,7 @@ class GoogleOAuthTokenCache:
         tenant: str,
         transport: Transport,
         force_refresh: bool = False,
+        stale_token: str | None = None,
         deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
         on_auth_failed: Callable[[], None] | None = None,
     ) -> tuple[str, tuple[str, str, int, str], bool] | None:
@@ -725,67 +748,89 @@ class GoogleOAuthTokenCache:
         if deadline_seconds <= 0.0:
             return None
 
-        form = urllib.parse.urlencode(
-            {
-                "client_id": adc.client_id,
-                "client_secret": adc.client_secret,
-                "refresh_token": adc.refresh_token,
-                "grant_type": "refresh_token",
-            }
-        ).encode("utf-8")
+        finite_deadline = math.isfinite(deadline_seconds)
+        deadline_at = now + deadline_seconds if finite_deadline else math.inf
+        refresh_lock = self._get_refresh_lock(cache_key)
+        if finite_deadline:
+            wait_seconds = deadline_at - self._clock.monotonic()
+            if wait_seconds <= 0.0 or not refresh_lock.acquire(timeout=wait_seconds):
+                return None
+        else:
+            refresh_lock.acquire()
 
-        req = TransportRequest(
-            url=OAUTH_TOKEN_URL,
-            method="POST",
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
-            body=form,
-            allowed_hosts=OAUTH_ALLOWED_HOSTS,
-            deadline_seconds=deadline_seconds,
-            max_request_bytes=MAX_ADC_FILE_BYTES,
-            max_response_bytes=MAX_ADC_FILE_BYTES,
-            allow_redirects=False,
-        )
         try:
-            resp = transport.send(req)
-        except TransportError as exc:
-            if exc.status in {400, 401, 403} and on_auth_failed is not None:
-                on_auth_failed()
-            return None
-        except (OSError, ValueError, RuntimeError):
-            return None
+            now_locked = self._clock.monotonic()
+            with self._lock:
+                cached = self._cache.get(cache_key)
+                if cached is not None and cached[1] > now_locked:
+                    if not force_refresh or (stale_token is not None and cached[0] != stale_token):
+                        return cached[0], cache_key, True
+                elif cached is not None:
+                    self._cache.pop(cache_key, None)
 
-        status = int(resp.status)
-        if status < 200 or status >= 300:
-            if status in {400, 401, 403} and on_auth_failed is not None:
-                on_auth_failed()
-            return None
-        try:
-            token_payload = json.loads(resp.body.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            return None
-        if not isinstance(token_payload, dict):
-            return None
-        access_token = valid_header_secret(token_payload.get("access_token"))
-        if access_token is None:
-            return None
-        raw_expires = token_payload.get("expires_in", 3600)
-        if raw_expires is None:
-            raw_expires = 3600
-        ttl: float | None = None
-        if (
-            not isinstance(raw_expires, bool)
-            and isinstance(raw_expires, (int, float))
-            and math.isfinite(raw_expires)
-            and float(raw_expires) > 60.0
-        ):
-            ttl = min(float(raw_expires), 7200.0) - 60.0
+            remaining = (deadline_at - now_locked) if finite_deadline else deadline_seconds
+            if remaining <= 0.0:
+                return None
 
-        with self._lock:
-            if ttl is not None and ttl > 0.0:
-                self._cache[cache_key] = (access_token, self._clock.monotonic() + ttl)
-            else:
-                self._cache.pop(cache_key, None)
-        return access_token, cache_key, False
+            form = urllib.parse.urlencode(
+                {
+                    "client_id": adc.client_id,
+                    "client_secret": adc.client_secret,
+                    "refresh_token": adc.refresh_token,
+                    "grant_type": "refresh_token",
+                }
+            ).encode("utf-8")
+
+            req = TransportRequest(
+                url=OAUTH_TOKEN_URL,
+                method="POST",
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                body=form,
+                allowed_hosts=OAUTH_ALLOWED_HOSTS,
+                deadline_seconds=remaining,
+                max_request_bytes=MAX_ADC_FILE_BYTES,
+                max_response_bytes=MAX_ADC_FILE_BYTES,
+                allow_redirects=False,
+            )
+            try:
+                resp = transport.send(req)
+            except TransportError as exc:
+                if exc.status in {400, 401, 403} and on_auth_failed is not None:
+                    on_auth_failed()
+                return None
+            except (OSError, ValueError, RuntimeError):
+                return None
+
+            status = int(resp.status)
+            if status < 200 or status >= 300:
+                if status in {400, 401, 403} and on_auth_failed is not None:
+                    on_auth_failed()
+                return None
+            try:
+                token_payload = json.loads(resp.body.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                return None
+            if not isinstance(token_payload, dict):
+                return None
+            access_token = valid_header_secret(token_payload.get("access_token"))
+            if access_token is None:
+                return None
+            raw_expires = token_payload.get("expires_in", 3600)
+            if raw_expires is None:
+                raw_expires = 3600
+            ttl: float | None = None
+            expires_num = finite_float(raw_expires)
+            if expires_num is not None and expires_num > 60.0:
+                ttl = min(expires_num, 7200.0) - 60.0
+
+            with self._lock:
+                if ttl is not None and ttl > 0.0:
+                    self._cache[cache_key] = (access_token, self._clock.monotonic() + ttl)
+                else:
+                    self._cache.pop(cache_key, None)
+            return access_token, cache_key, False
+        finally:
+            refresh_lock.release()
 
 
 def post_decision_json(

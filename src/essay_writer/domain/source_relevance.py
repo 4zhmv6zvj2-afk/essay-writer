@@ -71,6 +71,11 @@ VALID_STUDY_TYPES: Final[frozenset[str]] = frozenset(
     }
 )
 
+SEMANTIC_FIT_WEIGHT: Final[float] = 0.55
+SEMANTIC_SUPPORT_WEIGHT: Final[float] = 0.45
+BLEND_LEXICAL_WEIGHT: Final[float] = 0.35
+BLEND_SEMANTIC_WEIGHT: Final[float] = 0.65
+
 # Fixed, frozen, non-tunable academic boilerplate downweight (0.35).
 # Automatically disabled (1.0) for any normalized term appearing in
 # context.question or context.rubric_criteria.
@@ -1593,8 +1598,8 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                 lex_norm = min(1.0, max(0.0, lex_score))
                 f = dv.discipline_fit
                 s = dv.supports_argument
-                sem = (0.55 * f) + (0.45 * s)
-                blended = (0.35 * lex_norm) + (0.65 * sem)
+                sem = (SEMANTIC_FIT_WEIGHT * f) + (SEMANTIC_SUPPORT_WEIGHT * s)
+                blended = (BLEND_LEXICAL_WEIGHT * lex_norm) + (BLEND_SEMANTIC_WEIGHT * sem)
                 is_low_fit = (f < 0.30) or (s < 0.20)
                 is_borderline = (f < 0.50) or (s < 0.45)
                 study_type: StudyType = dv.study_type  # type: ignore[assignment]

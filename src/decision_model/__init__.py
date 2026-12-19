@@ -14,7 +14,7 @@ from decision_model.runtime import (
     DecisionRuntime,
     plain_decision_failure_reason,
 )
-from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
+from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber, scrub_local_paths
 from decision_model.sentinel import (
     DEFAULT_SENTINEL_CRITERIA,
     DEFAULT_SENTINEL_PROMPT_VERSION,
@@ -120,5 +120,6 @@ __all__ = [
     "normalize_provider_preference",
     "plain_decision_failure_reason",
     "salted_credential_fingerprint",
+    "scrub_local_paths",
     "sha256_canonical",
 ]

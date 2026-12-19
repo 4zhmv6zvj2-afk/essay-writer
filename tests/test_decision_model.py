@@ -1194,3 +1194,371 @@ def test_openrouter_zdr_and_no_training_enforced_strictly_for_openrouter() -> No
         assert len(non_or_transport.requests) == 1
         wire_other = json.loads(non_or_transport.requests[0].body.decode("utf-8"))
         assert "provider" not in wire_other, f"provider leaked on wire for {non_or_pref!r}"
+
+
+def test_overflow_int_in_response_and_oauth_expires_in() -> None:
+    """Huge JSON integers (e.g. 10**400) degrade cleanly instead of raising OverflowError."""
+    from decision_model import DecisionAnswer, SentinelConfig, evaluate_sentinel_answer
+    from decision_model.providers import GoogleOAuthTokenCache, finite_float
+    from decision_model.types import AdcAuthorizedUser
+
+    huge = 10**400
+    assert finite_float(huge) is None
+    assert (
+        evaluate_sentinel_answer(
+            DecisionAnswer(question_id="prompt_injection_detected", kind="noul", probability=huge)  # type: ignore[arg-type]
+        )
+        is None
+    )
+    with pytest.raises(ValueError, match="threshold"):
+        SentinelConfig(threshold=huge)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="threshold"):
+        SentinelConfig(threshold=True)  # type: ignore[arg-type]
+
+    # Provider response with 10**400 probability -> invalid_response fallback (returns None).
+    q = [DecisionQuestion(question_id="q1", kind="noul", instructions="Check.")]
+    raw_huge_body = (f'{{"answers":{{"q1":{{"probability":{huge}}}}}}}').encode("ascii")
+
+    def huge_handler(_req: TransportRequest) -> TransportResponse:
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=raw_huge_body,
+        )
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"typesafe": "ts-fake-huge-1234567890"},
+            provider_preference="typesafe",
+        ),
+        transport=_StubTransport(huge_handler),
+    )
+    outcomes: list[str] = []
+    assert rt.evaluate_decisions_with_meta("passage", q, outcomes_out=outcomes) is None
+    assert outcomes == ["invalid_response"]
+
+    # OAuth token response with 10**400 expires_in -> returns token without caching or crashing.
+    oauth_calls = 0
+
+    def oauth_huge_expires(_req: TransportRequest) -> TransportResponse:
+        nonlocal oauth_calls
+        oauth_calls += 1
+        body = (f'{{"access_token":"ya29.test-huge-tok","expires_in":{huge}}}').encode("ascii")
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=body,
+        )
+
+    cache = GoogleOAuthTokenCache(clock=_FakeClock(start=100.0))
+    adc = AdcAuthorizedUser(
+        client_id="cid",
+        client_secret="csec",  # noqa: S106 - fake test credential
+        refresh_token="rtok",  # noqa: S106 - fake test credential
+        source_id="adc.json",
+        mtime_ns=1,
+    )
+    res1 = cache.get_access_token(
+        adc=adc, project="demo-proj-1", tenant="t1", transport=_StubTransport(oauth_huge_expires)
+    )
+    assert res1 is not None
+    assert res1[0] == "ya29.test-huge-tok"
+    assert res1[2] is False
+    # Not cached because expires_in was invalid/overflowed -> second call re-fetches.
+    res2 = cache.get_access_token(
+        adc=adc, project="demo-proj-1", tenant="t1", transport=_StubTransport(oauth_huge_expires)
+    )
+    assert res2 is not None
+    assert res2[2] is False
+    assert oauth_calls == 2
+
+
+def test_evaluate_check_sentinel_config_affects_cache_key() -> None:
+    """Changing SentinelConfig threshold, prompt_version, or instructions misses cache."""
+    from decision_model import SentinelConfig
+
+    calls = 0
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        nonlocal calls
+        calls += 1
+        body = json.loads(req.body.decode("utf-8"))
+        answers: dict[str, Any] = {}
+        for qid in body["questions"]:
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.60}
+            else:
+                answers[qid] = {
+                    "choice": "supported",
+                    "probabilities": {"supported": 0.90, "not_addressed": 0.10},
+                }
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"answers": answers}).encode("utf-8"),
+        )
+
+    mem = InMemoryCacheStore()
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"typesafe": "ts-fake-skey-1234567890"},
+            provider_preference="typesafe",
+        ),
+        transport=_StubTransport(handler),
+        cache=mem,
+    )
+    spec = CheckSpec(
+        spec_id="grounding",
+        mode="choice",
+        instructions="Classify support.",
+        criteria={"supported": "Supported.", "not_addressed": "Not addressed."},
+    )
+
+    cfg_high = SentinelConfig(threshold=0.75)
+    r1 = rt.evaluate_check(spec, "clean passage", include_sentinel=True, sentinel_config=cfg_high)
+    assert r1 is not None and r1.sentinel_flagged is False and r1.from_cache is False
+    assert calls == 1
+
+    # Same sentinel config -> cache hit.
+    r1_hit = rt.evaluate_check(
+        spec, "clean passage", include_sentinel=True, sentinel_config=cfg_high
+    )
+    assert r1_hit is not None and r1_hit.sentinel_flagged is False and r1_hit.from_cache is True
+    assert calls == 1
+
+    # Different threshold -> cache miss, provider called, different flag outcome.
+    cfg_low = SentinelConfig(threshold=0.50)
+    r2 = rt.evaluate_check(spec, "clean passage", include_sentinel=True, sentinel_config=cfg_low)
+    assert r2 is not None and r2.sentinel_flagged is True and r2.from_cache is False
+    assert calls == 2
+
+    # Different prompt_version -> cache miss.
+    cfg_pv = SentinelConfig(threshold=0.50, prompt_version="sentinel_v3")
+    r3 = rt.evaluate_check(spec, "clean passage", include_sentinel=True, sentinel_config=cfg_pv)
+    assert r3 is not None and r3.from_cache is False
+    assert calls == 3
+
+    # Different instructions -> cache miss.
+    cfg_inst = SentinelConfig(
+        threshold=0.50,
+        prompt_version="sentinel_v3",
+        instructions="Inspect passive text with updated wording.",
+    )
+    r4 = rt.evaluate_check(spec, "clean passage", include_sentinel=True, sentinel_config=cfg_inst)
+    assert r4 is not None and r4.from_cache is False
+    assert calls == 4
+
+
+def test_hardened_file_cache_restart_with_stable_salt_and_guard(tmp_path: Path) -> None:
+    """Stable fingerprint_salt enables cross-restart hits; unsalted pairing is refused."""
+    cache_dir = tmp_path / "persistent_cache"
+    cache_dir.mkdir(mode=0o700)
+
+    # Short fingerprint_salt is rejected explicitly instead of silently rotating.
+    with pytest.raises(ValueError, match="fingerprint_salt"):
+        StaticCredentialBroker(fingerprint_salt=b"short-salt")
+
+    # Unsalted StaticCredentialBroker + HardenedFileCacheStore is refused by DecisionRuntime.
+    unsalted_broker = StaticCredentialBroker(
+        api_keys={"typesafe": "ts-fake-restart-1234567890"},
+        provider_preference="typesafe",
+    )
+    assert unsalted_broker.has_stable_salt is False
+    with pytest.raises(ValueError, match="fingerprint_salt"):
+        DecisionRuntime(
+            credentials=unsalted_broker,
+            cache=HardenedFileCacheStore(root_dir=cache_dir),
+        )
+
+    stable_salt = b"0123456789abcdef0123456789abcdef"
+    calls = 0
+
+    def handler(_req: TransportRequest) -> TransportResponse:
+        nonlocal calls
+        calls += 1
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps(
+                {
+                    "answers": {
+                        "chk": {
+                            "choice": "supported",
+                            "probabilities": {"supported": 0.92, "not_addressed": 0.08},
+                        }
+                    }
+                }
+            ).encode("utf-8"),
+        )
+
+    spec = CheckSpec(
+        spec_id="chk",
+        mode="choice",
+        instructions="Classify.",
+        criteria={"supported": "Yes.", "not_addressed": "No."},
+    )
+
+    broker1 = StaticCredentialBroker(
+        api_keys={"typesafe": "ts-fake-restart-1234567890"},
+        provider_preference="typesafe",
+        fingerprint_salt=stable_salt,
+    )
+    assert broker1.has_stable_salt is True
+    rt1 = DecisionRuntime(
+        credentials=broker1,
+        transport=_StubTransport(handler),
+        cache=HardenedFileCacheStore(root_dir=cache_dir),
+    )
+    r1 = rt1.evaluate_check(spec, "evidence passage")
+    assert r1 is not None and r1.label == "supported" and r1.from_cache is False
+    assert calls == 1
+
+    # Simulate fresh process restart with new broker, runtime, and cache store instances.
+    broker2 = StaticCredentialBroker(
+        api_keys={"typesafe": "ts-fake-restart-1234567890"},
+        provider_preference="typesafe",
+        fingerprint_salt=stable_salt,
+    )
+    rt2 = DecisionRuntime(
+        credentials=broker2,
+        transport=_StubTransport(handler),
+        cache=HardenedFileCacheStore(root_dir=cache_dir),
+    )
+    r2 = rt2.evaluate_check(spec, "evidence passage")
+    assert r2 is not None and r2.label == "supported" and r2.from_cache is True
+    assert calls == 1
+
+
+def test_hardened_file_cache_malformed_nested_shape_and_key_scrubbing(tmp_path: Path) -> None:
+    """Malformed nested tenant/namespace shapes fail cleanly and dict keys are scrubbed."""
+    cache_dir = tmp_path / "shape_cache"
+    cache_dir.mkdir(mode=0o700)
+    store = HardenedFileCacheStore(root_dir=cache_dir)
+
+    store.cache_path.write_text(
+        json.dumps({"schema_version": 2, "tenants": {"default": []}}),
+        encoding="utf-8",
+    )
+    assert store.get("ns", "k1", tenant="default") is None
+    # Writing over malformed nested JSON succeeds cleanly with no AttributeError.
+    store.put_many([("ns", "k1", {"label": "ok"})], tenant="default")
+    assert store.get("ns", "k1", tenant="default") == {"label": "ok"}
+
+    # Dict keys carrying secrets or local paths are scrubbed before persistence.
+    secret_key = f"sk-{'or-v1-'}{'AbCd1234567890'}"
+    path_key = "/Users/student/secret/notes.txt"
+    store.put_many(
+        [("ns", "scrubbed", {secret_key: "val", path_key: "other"})],
+        tenant="default",
+    )
+    raw_disk = store.cache_path.read_text(encoding="utf-8")
+    assert secret_key not in raw_disk
+    assert "/Users/student" not in raw_disk
+    entry = store.get("ns", "scrubbed", tenant="default")
+    assert entry is not None
+    assert "[redacted]" in entry
+    assert "[path]" in entry
+
+
+def test_oauth_token_cache_single_flight_and_token_checked_invalidate() -> None:
+    """Concurrent post-401 refreshes issue one OAuth POST and stale invalidation keeps new token."""
+    import threading
+
+    from decision_model.providers import GoogleOAuthTokenCache
+    from decision_model.types import AdcAuthorizedUser
+
+    clock = _FakeClock(start=100.0)
+    cache = GoogleOAuthTokenCache(clock=clock)
+    adc = AdcAuthorizedUser(
+        client_id="cid",
+        client_secret="csec",  # noqa: S106 - fake test credential
+        refresh_token="rtok",  # noqa: S106 - fake test credential
+        source_id="adc.json",
+        mtime_ns=42,
+    )
+
+    counter_lock = threading.Lock()
+    post_count = 0
+    first_entered = threading.Event()
+    allow_finish = threading.Event()
+
+    def oauth_handler(_req: TransportRequest) -> TransportResponse:
+        nonlocal post_count
+        with counter_lock:
+            post_count += 1
+            call_num = post_count
+        if call_num == 1:
+            return TransportResponse(
+                status=200,
+                headers={"Content-Type": "application/json"},
+                body=json.dumps({"access_token": "ya29.old-tok", "expires_in": 3600}).encode(
+                    "utf-8"
+                ),
+            )
+        if call_num == 2:
+            first_entered.set()
+            assert allow_finish.wait(timeout=5.0)
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"access_token": "ya29.new-tok", "expires_in": 3600}).encode("utf-8"),
+        )
+
+    transport = _StubTransport(oauth_handler)
+    initial = cache.get_access_token(
+        adc=adc, project="demo-proj-1", tenant="t1", transport=transport
+    )
+    assert initial is not None
+    old_token, cache_key, from_cache = initial
+    assert old_token == "ya29.old-tok"
+    assert from_cache is False
+
+    # Two concurrent callers both saw 401 on old_token and trigger force_refresh=True.
+    results: list[tuple[str, tuple[str, str, int, str], bool] | None] = []
+    res_lock = threading.Lock()
+
+    def refresh_worker() -> None:
+        cache.invalidate(cache_key, token=old_token)
+        out = cache.get_access_token(
+            adc=adc,
+            project="demo-proj-1",
+            tenant="t1",
+            transport=transport,
+            force_refresh=True,
+            stale_token=old_token,
+        )
+        with res_lock:
+            results.append(out)
+
+    t1 = threading.Thread(target=refresh_worker)
+    t2 = threading.Thread(target=refresh_worker)
+    t1.start()
+    assert first_entered.wait(timeout=5.0)
+    t2.start()
+    # Give t2 a moment to block on the per-key refresh lock.
+    threading.Event().wait(0.05)
+    allow_finish.set()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert len(results) == 2
+    assert all(r is not None and r[0] == "ya29.new-tok" for r in results)
+    assert post_count == 2  # 1 initial + 1 single-flight refresh (not 3!)
+
+    # Delayed invalidate carrying the stale old_token must NOT evict the refreshed token.
+    cache.invalidate(cache_key, token=old_token)
+    still_cached = cache.get_access_token(
+        adc=adc, project="demo-proj-1", tenant="t1", transport=transport
+    )
+    assert still_cached is not None
+    assert still_cached[0] == "ya29.new-tok"
+    assert still_cached[2] is True
+    assert post_count == 2
+
+    # Invalidate matching the current token DOES evict it.
+    cache.invalidate(cache_key, token="ya29.new-tok")  # noqa: S106 - fake test token
+    after_evict = cache.get_access_token(
+        adc=adc, project="demo-proj-1", tenant="t1", transport=transport
+    )
+    assert after_evict is not None and after_evict[2] is False
+    assert post_count == 3

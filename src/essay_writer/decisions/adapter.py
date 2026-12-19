@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import stat
 import time
@@ -41,6 +39,7 @@ from decision_model import (
     make_sentinel_question,
     normalize_provider_preference,
     plain_decision_failure_reason,
+    salted_credential_fingerprint,
 )
 from decision_model.providers import (
     build_multimodal_request_body,
@@ -176,6 +175,9 @@ class EssayWriterTransport:
 class EssayWriterCredentialBroker:
     """Adapter reading Essay Writer env overrides, ``setup.secrets.json``, and local gcloud ADC."""
 
+    def __init__(self) -> None:
+        self._salt: bytes = os.urandom(32)
+
     def provider_preference(self) -> str:
         raw_env = os.environ.get(PROVIDER_ENV)
         if isinstance(raw_env, str) and raw_env.strip():
@@ -214,13 +216,13 @@ class EssayWriterCredentialBroker:
         return "default"
 
     def credential_fingerprint(self, provider: str, *, tenant: str = "default") -> str:
-        _ = tenant
+        effective_tenant = tenant or self.tenant_id()
         if provider == "google_ai_studio":
-            payload: object = ["google_ai_studio", self.api_key("google_ai_studio") or ""]
+            parts: list[object] = [self.api_key("google_ai_studio") or ""]
         elif provider == "typesafe":
-            payload = ["typesafe", self.api_key("typesafe") or ""]
+            parts = [self.api_key("typesafe") or ""]
         elif provider == "openrouter":
-            payload = ["openrouter", self.api_key("openrouter") or ""]
+            parts = [self.api_key("openrouter") or ""]
         elif provider == "google_cloud":
             adc_path = _adc_credentials_path()
             adc = read_adc_authorized_user_file(adc_path, max_bytes=MAX_ADC_FILE_BYTES)
@@ -229,16 +231,19 @@ class EssayWriterCredentialBroker:
                 if adc is not None
                 else None
             )
-            payload = [
-                "google_cloud",
+            parts = [
                 self.gcp_project_id() or "",
                 str(adc_path),
                 loaded,
             ]
         else:
-            payload = [provider]
-        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+            parts = []
+        return salted_credential_fingerprint(
+            provider,
+            parts,
+            salt=self._salt,
+            tenant=effective_tenant,
+        )
 
 
 class EssayWriterTextScrubber:

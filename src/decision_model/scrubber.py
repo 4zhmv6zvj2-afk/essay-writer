@@ -103,6 +103,16 @@ _SECRET_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
 )
 
 
+def scrub_local_paths(text: str) -> str:
+    """Redact home, volume, POSIX absolute, and Windows local paths with ``[path]``."""
+    if not isinstance(text, str) or not text:
+        return ""
+    cleaned = _HOME_TAIL_RE.sub("[path]", text)
+    cleaned = _LOCAL_ABS_PATH_RE.sub("[path]", cleaned)
+    cleaned = _WINDOWS_PATH_RE.sub("[path]", cleaned)
+    return cleaned
+
+
 class DefaultTextScrubber:
     """Built-in scrubber redacting credentials, tokens, emails, paths, and BiDi/control chars."""
 
@@ -123,9 +133,7 @@ class DefaultTextScrubber:
         for pattern in _SECRET_PATTERNS:
             cleaned = pattern.sub(REDACTED, cleaned)
         cleaned = _EMAIL_RE.sub(REDACTED, cleaned)
-        cleaned = _HOME_TAIL_RE.sub("[path]", cleaned)
-        cleaned = _LOCAL_ABS_PATH_RE.sub("[path]", cleaned)
-        cleaned = _WINDOWS_PATH_RE.sub("[path]", cleaned)
+        cleaned = scrub_local_paths(cleaned)
         return cleaned
 
 

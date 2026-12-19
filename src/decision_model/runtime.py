@@ -8,7 +8,11 @@ import urllib.parse
 from collections.abc import Collection, Sequence
 from typing import Any, Final
 
-from decision_model.cache import build_composite_cache_key, sha256_canonical
+from decision_model.cache import (
+    HardenedFileCacheStore,
+    build_composite_cache_key,
+    sha256_canonical,
+)
 from decision_model.providers import (
     GoogleOAuthTokenCache,
     build_multimodal_request_body,
@@ -211,6 +215,15 @@ class DecisionRuntime:
         ),
     ) -> None:
         self._credentials: CredentialBroker = credentials or StaticCredentialBroker()
+        if (
+            isinstance(cache, HardenedFileCacheStore)
+            and isinstance(self._credentials, StaticCredentialBroker)
+            and not self._credentials.has_stable_salt
+        ):
+            raise ValueError(
+                "HardenedFileCacheStore requires a stable fingerprint_salt (>= 16 bytes) "
+                "on StaticCredentialBroker so cache entries survive process restarts."
+            )
         self._scrubber: TextScrubber = (
             ChainedTextScrubber(scrubber) if scrubber is not None else DefaultTextScrubber()
         )
@@ -741,7 +754,7 @@ class DecisionRuntime:
                 strict_403_auth=self._strict_403_auth,
             )
             if status == 401:
-                self._token_cache.invalidate(cache_key)
+                self._token_cache.invalidate(cache_key, token=token)
                 if not from_cache:
                     _record_outcome("auth_failed", is_auth_failure=True)
                     self.emit_diagnostic(
@@ -763,6 +776,7 @@ class DecisionRuntime:
                     tenant=eff_tenant,
                     transport=eff_transport,
                     force_refresh=True,
+                    stale_token=token,
                     deadline_seconds=remaining,
                     on_auth_failed=lambda: self.mark_session_auth_failed(
                         "google_cloud", tenant=eff_tenant
@@ -790,7 +804,7 @@ class DecisionRuntime:
                     strict_403_auth=self._strict_403_auth,
                 )
                 if status == 401:
-                    self._token_cache.invalidate(cache_key2)
+                    self._token_cache.invalidate(cache_key2, token=token2)
                     _record_outcome("auth_failed", is_auth_failure=True)
                     self.emit_diagnostic(
                         diag_tool=diag_tool,
@@ -1342,6 +1356,7 @@ class DecisionRuntime:
             else ""
         )
         payload_digest = sha256_canonical({"input_text": input_text})
+        sentinel_digest = eff_sentinel_cfg.cache_fingerprint() if include_sentinel else ""
         cache_key = build_composite_cache_key(
             spec_id=spec.spec_id,
             spec_version=f"{spec.schema_version}:{spec.prompt_version}",
@@ -1354,6 +1369,7 @@ class DecisionRuntime:
             tenant=eff_tenant,
             payload_digest=payload_digest,
             include_sentinel=include_sentinel,
+            sentinel_digest=sentinel_digest,
         )
         if use_cache and self._cache is not None and primary_provider:
             cached = self._cache.get(spec.spec_id, cache_key, tenant=eff_tenant)
@@ -1425,6 +1441,7 @@ class DecisionRuntime:
                 tenant=eff_tenant,
                 payload_digest=payload_digest,
                 include_sentinel=include_sentinel,
+                sentinel_digest=sentinel_digest,
             )
             self._cache.put_many([(spec.spec_id, write_key, cache_entry)], tenant=eff_tenant)
 
