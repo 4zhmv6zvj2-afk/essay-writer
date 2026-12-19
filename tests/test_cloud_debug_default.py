@@ -8,7 +8,6 @@ AC3: Grok Bot and Grok Build share that default.
 
 from __future__ import annotations
 
-import inspect
 import json
 from pathlib import Path
 
@@ -179,8 +178,27 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
                 shells.append((row.get("shell"), row.get("shell_event")))
         assert ("Build", "start") in shells
 
-        assert "note_call" in inspect.getsource(note_mid_office)
-        assert "debug_enabled()" in inspect.getsource(note_call)
-        assert "return redaction.debug_enabled()" in inspect.getsource(events_enabled)
+        debug_log_path(sequence).unlink()
+        ml_events_path(sequence).unlink()
+
+        for disabled_value in (None, "0"):
+            if disabled_value is None:
+                monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
+            else:
+                monkeypatch.setenv("ESSAY_WRITER_DEBUG", disabled_value)
+            assert debug_enabled() is False
+            assert events_enabled() is debug_enabled()
+            note_call("essay_system", {"action": "health"}, result={"ok": True})
+            note_mid_office("done", sequence, "Build")
+            _assert_operator_logs_absent(workspace)
+            assert not debug_log_path(sequence).exists()
+            assert not ml_events_path(sequence).exists()
+
+        monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+        assert debug_enabled() is True
+        assert events_enabled() is debug_enabled()
+        note_call("essay_system", {"action": "health"}, result={"ok": True})
+        assert "essay_system" in debug_log_path().read_text(encoding="utf-8")
+        assert '"tool":"essay_system"' in ml_events_path().read_text(encoding="utf-8")
     finally:
         reset_status()

@@ -87,9 +87,31 @@ def test_notes_record_citation_shape():
     assert "**References**" in printer
     assert "Available at: https://doi.org/" in printer
     assert "stays blank" in printer
-    assert "[online]" not in (
-        REPO / "src" / "essay_writer" / "citations" / "textutil.py"
-    ).read_text(encoding="utf-8")
+    online_article = {
+        "author": "Smith, J.",
+        "year": "2020",
+        "title": "Chokepoints and crude",
+        "container": "Maritime Policy",
+        "volume": "12",
+        "issue": "3",
+        "pages": "4-9",
+        "url": "https://example.org/chokepoints",
+        "source_type": "journal-article",
+    }
+    webpage = {
+        "author": "International Energy Agency",
+        "year": "2024",
+        "title": "Global oil transit chokepoints",
+        "url": "https://example.org/iea-chokepoints",
+        "accessed": "2025-02-01",
+        "source_type": "webpage",
+    }
+    for source in (online_article, webpage):
+        rendered = reference_line(source)
+        raw = raw_reference_line(source)
+        assert "Available at: https://example.org/" in rendered
+        assert "[online]" not in rendered.casefold()
+        assert "[online]" not in raw.casefold()
 
 
 def test_citation_check_opens_a_large_pdf(workspace):

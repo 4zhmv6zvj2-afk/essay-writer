@@ -1,9 +1,11 @@
 """Opt-in shell log. Off unless asked. Secrets stay out. Students are not shown it."""
 
 import inspect
+import io
 import json
 import os
 import stat
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -246,7 +248,9 @@ def test_setup_keeps_an_operator_flag_out_of_the_reply(workspace, monkeypatch):
     assert not _log(workspace).exists()
 
 
-def test_path_is_documented_for_operators_and_shells():
+def test_path_is_documented_for_operators_and_shells(workspace, monkeypatch):
+    from essay_writer.word import render as word_render
+
     note = (REPO / "docs" / "operator-log.md").read_text(encoding="utf-8")
     assert "debug.log" in note
     assert "ESSAY_WRITER_DEBUG" in note
@@ -256,9 +260,46 @@ def test_path_is_documented_for_operators_and_shells():
     assert "Grok Bot, and Grok Build" in note and "Essay Bot" in note
     assert "not shown in chat" in note
     assert "not written into Word" in note
-    render_src = (REPO / "src" / "essay_writer" / "word" / "render.py").read_text(encoding="utf-8")
-    assert "debug.log" not in render_src
-    assert "debug_log" not in render_src
+    assert all(
+        obj is not debug_log
+        and getattr(obj, "__module__", "") != "essay_writer.diagnostics.debug_log"
+        for obj in vars(word_render).values()
+    )
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    note_call("essay_system", {"action": "health"}, result={"ok": True, "alive": True})
+    assert _log(workspace).is_file()
+    docx_bytes = word_render.render_word(
+        {
+            "title": "Chokepoints on the corridor",
+            "sections": [
+                {
+                    "heading": "Introduction",
+                    "paragraphs": ["The corridor carries bulk trade [@S1]."],
+                }
+            ],
+            "visuals": [],
+        },
+        [
+            {
+                "short_id": "S1",
+                "author": "Smith, J.",
+                "year": "2020",
+                "title": "Chokepoints and crude",
+                "container": "Maritime Policy",
+            }
+        ],
+        {"module": "MOD1004AA", "assessment": "Essay"},
+    )
+    with zipfile.ZipFile(io.BytesIO(docx_bytes)) as archive:
+        xml_dump = "\n".join(
+            archive.read(member).decode("utf-8", errors="ignore")
+            for member in archive.namelist()
+            if member.endswith((".xml", ".rels"))
+        )
+    assert "debug.log" not in xml_dump
+    assert "debug_log" not in xml_dump
+    assert "ml-events" not in xml_dump
+    assert "essay_system" not in xml_dump
     assert "debug.log" not in vnext_instructions()
     assert all("debug.log" not in (spec.description or "") for spec in WRITER_TOOL_SPECS)
     assert LOG_FILENAME in (REPO / ".gitignore").read_text(encoding="utf-8")

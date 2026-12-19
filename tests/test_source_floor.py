@@ -37,13 +37,14 @@ from essay_writer.research.min_sources import (
     work_key,
 )
 from essay_writer.research.papers_to_download import essay_cite_bounds
+from essay_writer.research.resolvers import openalex_lookup
 from essay_writer.research.saved_sources import (
     first_write_block,
     list_written,
     short_in_text,
     stored_in_text,
 )
-from essay_writer.research.search import essay_dig, openalex_search
+from essay_writer.research.search import essay_dig
 from essay_writer.word.essay_draft import abstract_only_ids, ship_4b
 from essay_writer.workspace.paths import essay_dir, module_code, work_dir
 
@@ -580,9 +581,18 @@ def test_openalex_follows_the_cursor_until_the_floor_or_the_last_page(workspace,
     titles = [hit["title"] for hit in draft["card"]["openalex"]["hits"]]
     assert "Last paper" in titles
     assert len(titles) == 6
-    source = Path(openalex_search.__code__.co_filename)
-    lookup = (source.parent / "resolvers.py").read_text(encoding="utf-8")
-    assert '"per_page": 3' in lookup or '"per_page":3' in lookup
+    lookup_urls: list[str] = []
+
+    def fake_lookup(url: str) -> dict[str, Any]:
+        lookup_urls.append(url)
+        return {"results": [_work("Coastal trade", 2020, "Ada", "10.8/lookup")]}
+
+    monkeypatch.setattr("essay_writer.research.resolvers._lookup_json", fake_lookup)
+    matched = openalex_lookup("Coastal trade", year=2020, author="Ada")
+    assert matched is not None
+    assert len(lookup_urls) == 1
+    assert _host(lookup_urls[0]) == "api.openalex.org"
+    assert _queries(lookup_urls[0])["per_page"] == ["3"]
     assert workspace is not None
 
 

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 from pathlib import Path
 
 from helpers import (
@@ -98,14 +97,46 @@ def test_ac4_two_sequences_do_not_overwrite_fixed_deliverable_names(
     assert second == b"two"
 
 
-def test_ac5_build_covered_mac_copy_and_sequence_folder_share_implementation():
-    """AC5. Mac copy and sequence folder helpers share one implementation slice."""
+def test_ac5_build_covered_mac_copy_and_sequence_folder_share_implementation(
+    workspace, tmp_path, monkeypatch
+):
+    """AC5. Mac copy, sequence folder, and module/shared helpers track one Mac handoff root."""
     from essay_writer.install import first_run
 
-    copy_src = inspect.getsource(copy_deliverable_to_mac)
-    ensure_src = inspect.getsource(ensure_sequence_mac_folder)
-    assert "_mac_copy_folder" in copy_src or "sequence_mac_deliverables_dir" in copy_src
-    assert "module_shared_mac_deliverables_dir" in ensure_src
-    assert "module_mac_deliverables_dir" in inspect.getsource(
-        first_run.sequence_mac_deliverables_dir
-    )
+    write_upload(workspace)
+    seq = open_sequence()
+    out = workspace / "Essay-writer" / ESSAY / "versions" / "1" / "output"
+    out.mkdir(parents=True, exist_ok=True)
+    deliverable = out / "annotation.docx"
+    deliverable.write_bytes(b"ann-v1")
+
+    bot_one = _essay_bot(tmp_path)
+    bot_two = tmp_path / "Documents" / "Essay Bot Two"
+    for bot in (bot_one, bot_two):
+        bot.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(bot))
+
+        seq_dir = first_run.sequence_mac_deliverables_dir(seq)
+        mod_dir = first_run.module_mac_deliverables_dir(ESSAY)
+        shared_dir = first_run.module_shared_mac_deliverables_dir(seq)
+        assert seq_dir is not None and mod_dir is not None and shared_dir is not None
+        assert seq_dir.parent == mod_dir
+        assert shared_dir.parent == mod_dir
+
+        ensured = ensure_sequence_mac_folder(seq)
+        assert ensured["ok"] is True
+        assert Path(ensured["path"]) == seq_dir.resolve()
+        assert Path(ensured["module_path"]) == mod_dir.resolve()
+        assert Path(ensured["shared_path"]) == shared_dir.resolve()
+        assert seq_dir.is_dir() and shared_dir.is_dir()
+
+        copied = copy_deliverable_to_mac(deliverable)
+        assert copied["copied"] is True
+        copied_path = Path(copied["path"])
+        assert copied_path.parent == seq_dir.resolve()
+        assert copied_path == (seq_dir / "annotation.docx").resolve()
+        assert copied_path.read_bytes() == b"ann-v1"
+
+    assert (bot_one / ESSAY / seq / "annotation.docx").is_file()
+    assert (bot_two / ESSAY / seq / "annotation.docx").is_file()
+    assert (bot_two / ESSAY / "shared").is_dir()
