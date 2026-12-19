@@ -272,7 +272,7 @@ def test_safe_stdlib_transport_ssrf_and_policy_guards(monkeypatch: pytest.Monkey
     transport = SafeStdlibTransport()
     bad_urls = [
         "http://openrouter.ai/api/v1/decisions",
-        "https://user:pass@openrouter.ai/api/v1/decisions",
+        "https://user:pass@example.com/api/v1/decisions",
         "https://evil.example.invalid/api/v1/decisions",
         "https://openrouter.ai:8443/api/v1/decisions",
     ]
@@ -282,7 +282,7 @@ def test_safe_stdlib_transport_ssrf_and_policy_guards(monkeypatch: pytest.Monkey
                 TransportRequest(
                     url=url,
                     body=b"{}",
-                    allowed_hosts=frozenset({"openrouter.ai"}),
+                    allowed_hosts=frozenset({"openrouter.ai", "example.com"}),
                 )
             )
         assert exc_info.value.kind == "refused"
