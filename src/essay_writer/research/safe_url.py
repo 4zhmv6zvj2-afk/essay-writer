@@ -31,6 +31,7 @@ import socket
 import ssl
 import string
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -356,8 +357,7 @@ def _status_copy(status: int) -> str:
     return SERVER_COPY
 
 
-def _is_ambiguous_ip_literal(host: str) -> bool:
-    """True for non-canonical numeric IPv4 literals (octal 0177.0.0.1, hex, integer, shorthand)."""
+def _is_ambiguous_ip_literal_candidate(host: str) -> bool:
     stripped = host.rstrip(".")
     if not stripped or ":" in stripped:
         return False
@@ -370,6 +370,25 @@ def _is_ambiguous_ip_literal(host: str) -> bool:
     return 1 <= len(parts) <= 4 and all(
         _AMBIGUOUS_IPV4_LABEL_RE.fullmatch(part) is not None for part in parts
     )
+
+
+def _is_ambiguous_ip_literal(host: str) -> bool:
+    """True for non-canonical numeric IPv4 literals (octal, hex, integer, shorthand, or fullwidth)."""
+    if _is_ambiguous_ip_literal_candidate(host):
+        return True
+    nfkc = (
+        unicodedata.normalize("NFKC", host)
+        .replace("\u3002", ".")
+        .replace("\uff0e", ".")
+        .replace("\uff61", ".")
+    )
+    if nfkc != host and _is_ambiguous_ip_literal_candidate(nfkc):
+        return True
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
+    except UnicodeError:
+        return False
+    return ascii_host != host and _is_ambiguous_ip_literal_candidate(ascii_host)
 
 
 def _resolve_addresses(host: str, port: int, clock: Clock | None = None) -> list[str]:
@@ -1019,32 +1038,17 @@ def _status_action(
     return "gave_up"
 
 
-def open_url(
-    url: object,
+def _normalize_open_url_args(
     *,
-    timeout: float = DEFAULT_TIMEOUT,
     max_bytes: int,
-    headers: dict[str, str] | None = None,
-    transport: Transport | None = None,
-    clock: Clock | None = None,
-    connect_timeout: float | None = None,
-    read_timeout: float | None = None,
-    max_attempts: int | None = None,
-    method: str = "GET",
-    allowed_hosts: frozenset[str] | None = None,
-    data: bytes | None = None,
-    allow_redirects: bool = True,
-    deadline_seconds: float | None = None,
-    max_post_bytes: int | None = None,
-) -> Response:
-    """Read a public http(s) address. The body is whole or TooLarge is raised.
-
-    Connect and read each have a timeout. The default uses ``timeout`` for both.
-    A GET or HEAD without a body retries a timeout, a dropped connection, a 429,
-    or a 5xx up to READ_ATTEMPTS. POST or requests with ``data`` try once by
-    default. A retry waits on ``clock``. An HTTP status that is not retried is
-    returned as a Response.
-    """
+    allowed_hosts: frozenset[str] | None,
+    max_post_bytes: int | None,
+    allow_redirects: bool,
+    data: bytes | None,
+    deadline_seconds: float | None,
+    method: str,
+    max_attempts: int | None,
+) -> tuple[frozenset[str] | None, float | None, str, int]:
     if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes <= 0:
         raise ValueError("max_bytes must be a positive integer")
     normalized_hosts = (
@@ -1067,16 +1071,15 @@ def open_url(
             raise ValueError(
                 "max_post_bytes must be a positive integer <= MAX_MULTIMODAL_POST_BODY_BYTES"
             )
-        if max_post_bytes > MAX_POST_BODY_BYTES:
-            if (
-                allow_redirects is not False
-                or not normalized_hosts
-                or not normalized_hosts.issubset(MULTIMODAL_POST_ALLOWED_HOSTS)
-            ):
-                raise BlockedURL(
-                    "multimodal POST bodies above MAX_POST_BODY_BYTES require allow_redirects=False "
-                    "and allowed_hosts pinned to MULTIMODAL_POST_ALLOWED_HOSTS"
-                )
+        if max_post_bytes > MAX_POST_BODY_BYTES and (
+            allow_redirects is not False
+            or not normalized_hosts
+            or not normalized_hosts.issubset(MULTIMODAL_POST_ALLOWED_HOSTS)
+        ):
+            raise BlockedURL(
+                "multimodal POST bodies above MAX_POST_BODY_BYTES require allow_redirects=False "
+                "and allowed_hosts pinned to MULTIMODAL_POST_ALLOWED_HOSTS"
+            )
         effective_max_post_bytes = max_post_bytes
     if data is not None:
         if not isinstance(data, bytes):
@@ -1104,6 +1107,45 @@ def open_url(
         if isinstance(max_attempts, bool) or not isinstance(max_attempts, int):
             raise ValueError("max_attempts must be an integer")
         attempts = max(1, min(max_attempts, READ_ATTEMPTS))
+    return normalized_hosts, deadline_cap, verb, attempts
+
+
+def open_url(
+    url: object,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,
+    max_bytes: int,
+    headers: dict[str, str] | None = None,
+    transport: Transport | None = None,
+    clock: Clock | None = None,
+    connect_timeout: float | None = None,
+    read_timeout: float | None = None,
+    max_attempts: int | None = None,
+    method: str = "GET",
+    allowed_hosts: frozenset[str] | None = None,
+    data: bytes | None = None,
+    allow_redirects: bool = True,
+    deadline_seconds: float | None = None,
+    max_post_bytes: int | None = None,
+) -> Response:
+    """Read a public http(s) address. The body is whole or TooLarge is raised.
+
+    Connect and read each have a timeout. The default uses ``timeout`` for both.
+    A GET or HEAD without a body retries a timeout, a dropped connection, a 429,
+    or a 5xx up to READ_ATTEMPTS. POST or requests with ``data`` try once by
+    default. A retry waits on ``clock``. An HTTP status that is not retried is
+    returned as a Response.
+    """
+    normalized_hosts, deadline_cap, verb, attempts = _normalize_open_url_args(
+        max_bytes=max_bytes,
+        allowed_hosts=allowed_hosts,
+        max_post_bytes=max_post_bytes,
+        allow_redirects=allow_redirects,
+        data=data,
+        deadline_seconds=deadline_seconds,
+        method=method,
+        max_attempts=max_attempts,
+    )
     timer = clock or _CLOCK
     opener = transport or _open
     deadline_at: float | None = (timer.now() + deadline_cap) if deadline_cap is not None else None
@@ -1151,7 +1193,7 @@ def open_url(
             request._safe_url_allow_redirects = bool(allow_redirects)  # type: ignore[attr-defined]
             request._connect_timeout = attempt_connect  # type: ignore[attr-defined]
             request._read_timeout = attempt_read  # type: ignore[attr-defined]
-            request._safe_url_clock = timer  # type: ignore[attr-defined]
+            request._safe_url_clock = dns_clock  # type: ignore[attr-defined]
             try:
                 raw = opener(request, attempt_connect)
             except urllib.error.HTTPError as exc:

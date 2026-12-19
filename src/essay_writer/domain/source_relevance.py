@@ -6,7 +6,6 @@ stdlib and ``essay_writer.domain.*``.
 
 from __future__ import annotations
 
-import html
 import math
 import re
 import unicodedata
@@ -24,7 +23,6 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import (
     MARGIN_LINE_NUM_RE,
-    ZERO_WIDTH_TRANS,
     find_quote_spans,
     format_roman_page,
     is_non_page_locator,
@@ -42,6 +40,34 @@ from essay_writer.domain.numeric_grounding import (
     extract_numeric_facts_v2,
     find_running_header_start,
     running_header_page_token,
+)
+from essay_writer.domain.source_identity import (
+    BIDI_AND_CONTROL_TRANS as _BIDI_AND_CONTROL_TRANS,
+)
+from essay_writer.domain.source_identity import (
+    canonical_doi as canonical_doi,
+)
+from essay_writer.domain.source_identity import (
+    collect_retracted_candidate_index,
+    find_matching_dedup_slot,
+    is_retracted_or_twin_candidate,
+    merge_duplicate_candidate_metadata,
+    sanitize_remote_text,
+)
+from essay_writer.domain.source_identity import (
+    is_placeholder_abstract as _identity_is_placeholder_abstract,
+)
+from essay_writer.domain.source_identity import (
+    is_preprint_doi as is_preprint_doi,
+)
+from essay_writer.domain.source_identity import (
+    is_retracted_source as is_retracted_source,
+)
+from essay_writer.domain.source_identity import (
+    strip_jats_html as strip_jats_html,
+)
+from essay_writer.domain.source_identity import (
+    transliterate_unicode as transliterate_unicode,
 )
 
 RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
@@ -117,7 +143,6 @@ _MAX_CITED_BY_TIEBREAK: Final[int] = 500
 _TITLE_ONLY_ABSTRACT_THRESHOLD: Final[int] = 20
 _MAX_SUMMARY_ITEMS: Final[int] = 25
 _MAX_SUMMARY_ABSTRACT_CHARS: Final[int] = 250
-_MAX_DOI_CHARS: Final[int] = 256
 
 _STOPWORDS: Final[frozenset[str]] = frozenset(
     {
@@ -529,94 +554,6 @@ _DOUBLE_L_EXCEPTIONS: Final[frozenset[str]] = frozenset(
 _POSSESSIVE_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]s\b", re.IGNORECASE)
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)?")
 _UNICODE_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\.[0-9]+)?", re.UNICODE)
-_JATS_BLOCK_TAG_RE: Final[re.Pattern[str]] = re.compile(
-    r"</?(?:br|div|h[1-6]|li|p|td|th|tr|jats:p|jats:title|jats:sec)(?:\s[^<>]{0,600}+|/)?>",
-    re.IGNORECASE,
-)
-_JATS_TAG_RE: Final[re.Pattern[str]] = re.compile(
-    r"</?[A-Za-z][A-Za-z0-9:_-]{0,63}+(?:\s[^<>]{0,600}+)?/?>"
-)
-_PLACEHOLDER_ABSTRACT_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A(?:abstract\s*:\s*)?"
-    r"(?:"
-    r"(?:an?\s+)?abstract\s+(?:is\s+)?(?:not\s+available|unavailable)"
-    r"|no\s+abstract\s+(?:is\s+)?(?:available|provided)"
-    r"|this\s+(?:article|paper|document|record|item|chapter)\s+has\s+no\s+abstract"
-    r")"
-    r"(?:\s+for\s+this\s+(?:article|paper|content|document|record|item|chapter|book|work))?"
-    r"(?:\s+so\s+a\s+preview\s+has\s+been\s+provided)?"
-    r"[.!;:,\s\-–—]*",
-    re.IGNORECASE,
-)
-_STANDALONE_PLACEHOLDER_ABSTRACT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A(?:abstract\s*:\s*)?"
-    r"(?:n\s*/?\s*a|none(?:\s+(?:available|provided))?|null"
-    r"|not\s+(?:available|provided|applicable)|unavailable|no\s+abstract|[\-–—.]+)"
-    r"\s*[.!;:]*\Z",
-    re.IGNORECASE,
-)
-_BOILERPLATE_NOTICE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:©|\(c\)|copyright|all\s+rights\s+reserved|rights\s+reserved|no\s+part\s+of\s+this|"
-    r"reproduced|transmitted|republication|permission|permissions|publisher|published\s+by|"
-    r"elsevier|wiley|springer|taylor\s*&\s*francis|sage\s+publications|"
-    r"oxford\s+university\s+press|cambridge\s+university\s+press|informa|"
-    r"preview|full\s+text|available\s+online|access\s+options)",
-    re.IGNORECASE,
-)
-_DOI_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"\Adoi:\s*", re.IGNORECASE)
-_DOI_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"\A(?:https?://)?(?:(?:dx|www)\.)?doi\.org(?::(?:80|443))?/(.+)\Z",
-    re.IGNORECASE,
-)
-_DOI_SAFE_PCT_RE: Final[re.Pattern[str]] = re.compile(r"%(?:2f|28|29|3a|3b)", re.IGNORECASE)
-_DOI_SAFE_PCT_MAP: Final[dict[str, str]] = {
-    "%2f": "/",
-    "%28": "(",
-    "%29": ")",
-    "%3a": ":",
-    "%3b": ";",
-}
-_PREPRINT_DOI_PREFIXES: Final[tuple[str, ...]] = (
-    "10.48550/arxiv.",
-    "10.1101/",
-    "10.2139/ssrn.",
-    "10.31234/",
-    "10.31219/",
-    "10.31235/",
-    "10.31222/",
-    "10.26434/",
-    "10.21203/",
-    "10.20944/",
-    "10.13140/",
-    "10.1002/essoar.",
-    "10.22541/",
-    "10.33774/",
-)
-_LATIN_TRANSLIT_TABLE: Final[dict[int, str]] = str.maketrans(
-    {
-        "Ø": "O",
-        "ø": "o",
-        "Ł": "L",
-        "ł": "l",
-        "Đ": "D",
-        "đ": "d",
-        "Ð": "D",
-        "ð": "d",
-        "Þ": "Th",
-        "þ": "th",
-        "ß": "ss",
-        "Æ": "AE",
-        "æ": "ae",
-        "Œ": "OE",
-        "œ": "oe",
-        "İ": "I",
-        "ı": "i",
-        "Ħ": "H",
-        "ħ": "h",
-        "Ŧ": "T",
-        "ŧ": "t",
-    }
-)
 _EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
     r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
@@ -627,26 +564,6 @@ _STANDALONE_ROMAN_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([ivxlc]{1,
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
 _PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
-
-_BIDI_AND_CONTROL_TRANS: Final[dict[int, int | None]] = {
-    **ZERO_WIDTH_TRANS,
-    **{code: None for code in range(0x00, 0x20) if code not in (0x09, 0x0A, 0x0D)},
-    0x7F: None,
-    **{code: None for code in range(0x80, 0xA0)},
-    0x061C: None,
-    0x200E: None,
-    0x200F: None,
-    0x202A: None,
-    0x202B: None,
-    0x202C: None,
-    0x202D: None,
-    0x202E: None,
-    0x2066: None,
-    0x2067: None,
-    0x2068: None,
-    0x2069: None,
-    **{code: None for code in range(0xE0000, 0xE0080)},
-}
 
 
 @dataclass(frozen=True)
@@ -770,32 +687,9 @@ class ClaimGroundingResult:
     numeric_mismatches: tuple[str, ...] = ()
 
 
-def strip_jats_html(text: object) -> str:
-    """Strip JATS/HTML markup and decode HTML entities in O(N) while preserving math comparisons."""
-    if not isinstance(text, str) or not text:
-        return ""
-    cleaned = text
-    if "<" in cleaned:
-        cleaned = _JATS_BLOCK_TAG_RE.sub(" ", cleaned)
-        cleaned = _JATS_TAG_RE.sub("", cleaned)
-    cleaned = html.unescape(cleaned)
-    if "<" in cleaned:
-        cleaned = _JATS_BLOCK_TAG_RE.sub(" ", cleaned)
-        cleaned = _JATS_TAG_RE.sub("", cleaned)
-    return " ".join(cleaned.split()).strip()
-
-
-def transliterate_unicode(value: str) -> str:
-    """NFC + Latin diacritic/Nordic transliteration while preserving non-Latin scripts (e.g. CJK)."""
-    nfc = unicodedata.normalize("NFC", value).translate(_LATIN_TRANSLIT_TABLE)
-    nfkd = unicodedata.normalize("NFKD", nfc)
-    stripped = "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
-    return unicodedata.normalize("NFC", stripped).casefold()
-
-
 def sanitize_evidence_text(text: object, *, max_chars: int = 400) -> str:
     """Sanitize and clamp untrusted evidence or claim text in linear O(N) time."""
-    return _clamp_text(_sanitize_remote_text(text), max_chars)
+    return _clamp_text(sanitize_remote_text(text), max_chars)
 
 
 def sanitize_decision_text(text: object, *, max_chars: int = 1200) -> str:
@@ -805,53 +699,24 @@ def sanitize_decision_text(text: object, *, max_chars: int = 1200) -> str:
     """
     if max_chars <= 0:
         return ""
-    cleaned = _sanitize_remote_text(text)
+    cleaned = sanitize_remote_text(text)
     if not cleaned:
         return ""
     return _clamp_text(cleaned, max_chars)
 
 
-def _sanitize_remote_text(text: object) -> str:
-    """Strip JATS XML tags, HTML entities, ASCII control chars, and bidi overrides in O(N)."""
-    if not isinstance(text, str) or not text:
-        return ""
-    cleaned = strip_jats_html(text)
-    cleaned = unicodedata.normalize("NFC", cleaned).translate(_BIDI_AND_CONTROL_TRANS)
-    return " ".join(cleaned.split()).strip()
+_sanitize_remote_text = sanitize_remote_text
 
 
 def is_placeholder_abstract(text: object) -> bool:
     """True when an abstract is empty or only a publisher 'no abstract available' placeholder."""
-    cleaned = _sanitize_remote_text(text)
-    if not cleaned:
-        return True
-    if _STANDALONE_PLACEHOLDER_ABSTRACT_RE.fullmatch(cleaned) is not None:
-        return True
-    sentences = [part.strip() for part in _SENTENCE_BREAK_RE.split(cleaned) if part.strip()]
-    if not sentences:
-        return True
-    found_placeholder = False
-    for sentence in sentences:
-        match = _PLACEHOLDER_ABSTRACT_PREFIX_RE.match(sentence)
-        if match is not None:
-            found_placeholder = True
-            remainder = sentence[match.end() :].strip()
-            if not remainder:
-                continue
-            if _BOILERPLATE_NOTICE_MARKER_RE.search(remainder) is not None:
-                continue
-            if len(tokenize_academic_terms(remainder)) < 4:
-                continue
-            return False
-        if _BOILERPLATE_NOTICE_MARKER_RE.search(sentence) is not None:
-            continue
-        if len(tokenize_academic_terms(sentence)) < 4:
-            continue
-        return False
-    return found_placeholder
+    return _identity_is_placeholder_abstract(
+        text, term_counter=lambda s: len(tokenize_academic_terms(s))
+    )
 
 
 _is_placeholder_abstract = is_placeholder_abstract
+_canonical_doi = canonical_doi
 
 
 def _candidate_with_effective_abstract(candidate: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -866,98 +731,6 @@ def _candidate_with_effective_abstract(candidate: Mapping[str, Any]) -> Mapping[
     ):
         return {**candidate, "abstract": raw_snippet}
     return candidate
-
-
-def _strip_doi_trailing_punct(raw: str) -> str:
-    end = len(raw)
-    open_p = raw.count("(")
-    close_p = raw.count(")")
-    open_b = raw.count("[")
-    close_b = raw.count("]")
-    while end > 0:
-        ch = raw[end - 1]
-        if ch in ".,;/":
-            end -= 1
-        elif ch == ")" and close_p > open_p:
-            end -= 1
-            close_p -= 1
-        elif ch == "]" and close_b > open_b:
-            end -= 1
-            close_b -= 1
-        else:
-            break
-    return raw[:end]
-
-
-_DOI_INVISIBLE_TRANS: Final[dict[int, int | None]] = {
-    **ZERO_WIDTH_TRANS,
-    **{code: None for code in range(0x80, 0xA0)},
-    0x061C: None,
-    0x200E: None,
-    0x200F: None,
-    0x202A: None,
-    0x202B: None,
-    0x202C: None,
-    0x202D: None,
-    0x202E: None,
-    0x2066: None,
-    0x2067: None,
-    0x2068: None,
-    0x2069: None,
-    **{code: None for code in range(0xE0000, 0xE0080)},
-}
-
-
-def canonical_doi(raw: object) -> str:
-    """Normalize a DOI string to sanitized lowercase bare ``10....`` form (<= 256 chars)."""
-    if not isinstance(raw, str):
-        return ""
-    cleaned = unicodedata.normalize("NFC", raw).translate(_DOI_INVISIBLE_TRANS).strip()
-    if not cleaned:
-        return ""
-    while cleaned:
-        updated = _DOI_LABEL_RE.sub("", cleaned).strip()
-        url_match = _DOI_URL_RE.fullmatch(updated)
-        if url_match is not None:
-            path = url_match.group(1).lstrip("/")
-            if "?" in path:
-                path = path.split("?", 1)[0]
-            if "#" in path:
-                path = path.split("#", 1)[0]
-            updated = path.strip()
-        updated = _DOI_SAFE_PCT_RE.sub(
-            lambda m: _DOI_SAFE_PCT_MAP[m.group(0).lower()],
-            updated,
-        )
-        updated = _strip_doi_trailing_punct(updated).strip()
-        if updated == cleaned:
-            break
-        cleaned = updated
-    cleaned = cleaned.casefold()
-    if not cleaned:
-        return ""
-    if (
-        "://" in cleaned
-        or "?" in cleaned
-        or "#" in cleaned
-        or "\\" in cleaned
-        or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned)
-    ):
-        return ""
-    if any(seg in {".", ".."} for seg in cleaned.split("/")):
-        return ""
-    return cleaned[:_MAX_DOI_CHARS]
-
-
-_canonical_doi = canonical_doi
-
-
-def is_preprint_doi(doi: object) -> bool:
-    """True when ``doi`` belongs to a known preprint server prefix."""
-    cleaned = canonical_doi(doi)
-    if not cleaned:
-        return False
-    return any(cleaned.startswith(prefix) for prefix in _PREPRINT_DOI_PREFIXES)
 
 
 def _non_negative_int(value: object) -> int:
@@ -1357,84 +1130,11 @@ def _evaluate_candidate(
     return verdict, score, capped_cites
 
 
-def _is_retracted_candidate(candidate: Mapping[str, Any]) -> bool:
-    for key in ("retracted", "is_retracted", "isRetracted"):
-        raw = candidate.get(key)
-        if raw is True:
-            return True
-        if isinstance(raw, str) and raw.strip().casefold() == "true":
-            return True
-    return False
-
-
-def _candidate_author_surnames(candidate: Mapping[str, Any]) -> set[str]:
-    raw_authors = candidate.get("authors")
-    names: list[str] = []
-    if isinstance(raw_authors, list):
-        names.extend(item for item in raw_authors if isinstance(item, str) and item.strip())
-    elif isinstance(raw_authors, str) and raw_authors.strip():
-        names.append(raw_authors)
-    raw_author = candidate.get("author")
-    if not names and isinstance(raw_author, str) and raw_author.strip():
-        names.append(raw_author)
-    surnames: set[str] = set()
-    for name in names:
-        folded = transliterate_unicode(name)
-        if "," in folded:
-            head = folded.split(",", 1)[0]
-            tokens = _UNICODE_WORD_RE.findall(head)
-            if tokens:
-                surnames.add(tokens[-1])
-        else:
-            tokens = _UNICODE_WORD_RE.findall(folded)
-            if tokens:
-                surnames.add(tokens[-1])
-    return surnames
-
-
-def _candidates_authors_compatible(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
-    left_surnames = _candidate_author_surnames(left)
-    right_surnames = _candidate_author_surnames(right)
-    if not left_surnames or not right_surnames:
-        return True
-    return bool(left_surnames & right_surnames)
-
-
-def _merge_duplicate_candidate_metadata[CandidateT: Mapping[str, Any]](
-    winner: CandidateT,
-    loser: CandidateT,
-) -> CandidateT:
-    merged: dict[str, Any] = dict(winner)
-    w_cites = _non_negative_int(winner.get("cited_by_count"))
-    l_cites = _non_negative_int(loser.get("cited_by_count"))
-    if l_cites > w_cites:
-        merged["cited_by_count"] = l_cites
-    for field in ("abstract", "abstract_snippet"):
-        w_val = merged.get(field)
-        l_val = loser.get(field)
-        if (
-            (not isinstance(w_val, str) or is_placeholder_abstract(w_val))
-            and isinstance(l_val, str)
-            and not is_placeholder_abstract(l_val)
-        ):
-            merged[field] = l_val.strip()
-    for field in ("primary_topic", "journal", "venue", "source_venue", "year", "authors", "author"):
-        if not merged.get(field) and loser.get(field):
-            merged[field] = loser[field]
-    w_doi = _canonical_doi(winner.get("doi"))
-    l_doi = _canonical_doi(loser.get("doi"))
-    if l_doi and not is_preprint_doi(l_doi) and (not w_doi or is_preprint_doi(w_doi)):
-        merged["doi"] = l_doi
-    if _is_retracted_candidate(winner) or _is_retracted_candidate(loser):
-        merged["retracted"] = True
-    return merged  # type: ignore[return-value]
-
-
 def _persisted_decision_verdict(
     candidate: Mapping[str, Any],
     lex_verdict: RelevanceVerdict,
 ) -> RelevanceVerdict:
-    if _is_retracted_candidate(candidate):
+    if is_retracted_source(candidate):
         return RelevanceVerdict(
             band="off_topic",
             matched_terms=lex_verdict.matched_terms,
@@ -1506,6 +1206,70 @@ def _candidate_order_position(
     return len(order_map)
 
 
+type _RankedEntry[CandidateT: Mapping[str, Any]] = tuple[
+    CandidateT, RelevanceVerdict, int, float, int, int, int
+]
+
+
+def _dedupe_ranked_entries[CandidateT: Mapping[str, Any]](
+    entries: Sequence[_RankedEntry[CandidateT]],
+) -> list[_RankedEntry[CandidateT]]:
+    deduped: list[_RankedEntry[CandidateT]] = []
+    doi_to_slot: dict[str, int] = {}
+    title_to_slots: dict[str, list[int]] = {}
+    for entry in entries:
+        cand, verdict, order_pos, score, capped_cites, url_prio, _idx = entry
+        doi_key = _canonical_doi(cand.get("doi"))
+        title_key = _normalized_title_key(cand.get("title"))
+        existing_slot = find_matching_dedup_slot(
+            cand,
+            doi_key,
+            title_key,
+            doi_to_slot,
+            title_to_slots,
+            [item[0] for item in deduped],
+        )
+        if existing_slot is None:
+            slot = len(deduped)
+            deduped.append(entry)
+            if doi_key:
+                doi_to_slot[doi_key] = slot
+            if title_key:
+                title_to_slots.setdefault(title_key, []).append(slot)
+            continue
+        prev_cand, prev_verdict, prev_order, prev_score, prev_cites, prev_prio, prev_idx = deduped[
+            existing_slot
+        ]
+        prev_rank = (_BAND_RANK[prev_verdict.band], -prev_order, round(prev_score, 6), prev_cites)
+        curr_rank = (_BAND_RANK[verdict.band], -order_pos, round(score, 6), capped_cites)
+        if url_prio > prev_prio or (url_prio == prev_prio and curr_rank > prev_rank):
+            winner_cand = merge_duplicate_candidate_metadata(cand, prev_cand)
+            winner_prio = url_prio
+        else:
+            winner_cand = merge_duplicate_candidate_metadata(prev_cand, cand)
+            winner_prio = prev_prio
+        best_v, best_o, best_s, best_c = (
+            (verdict, order_pos, score, capped_cites)
+            if curr_rank > prev_rank
+            else (prev_verdict, prev_order, prev_score, prev_cites)
+        )
+        deduped[existing_slot] = (
+            winner_cand,
+            best_v,
+            best_o,
+            best_s,
+            best_c,
+            winner_prio,
+            prev_idx,
+        )
+        for key_doi in (doi_key, _canonical_doi(winner_cand.get("doi"))):
+            if key_doi and key_doi not in doi_to_slot:
+                doi_to_slot[key_doi] = existing_slot
+        if title_key and existing_slot not in title_to_slots.get(title_key, ()):
+            title_to_slots.setdefault(title_key, []).append(existing_slot)
+    return deduped
+
+
 def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
     candidates: Sequence[CandidateT],
     context: RelevanceContext,
@@ -1522,46 +1286,16 @@ def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
             if isinstance(key, str) and key:
                 order_map.setdefault(key, pos)
 
-    retracted_dois: set[str] = set()
-    retracted_titles: dict[str, list[Mapping[str, Any]]] = {}
-    for cand in candidates:
-        if not isinstance(cand, Mapping) or not _is_retracted_candidate(cand):
-            continue
-        r_doi = _canonical_doi(cand.get("doi"))
-        if r_doi:
-            retracted_dois.add(r_doi)
-        r_title = _normalized_title_key(cand.get("title"))
-        if r_title:
-            retracted_titles.setdefault(r_title, []).append(cand)
-
-    def _is_retracted_or_twin(cand: Mapping[str, Any]) -> bool:
-        if _is_retracted_candidate(cand):
-            return True
-        c_doi = _canonical_doi(cand.get("doi"))
-        if c_doi and c_doi in retracted_dois:
-            return True
-        c_title = _normalized_title_key(cand.get("title"))
-        if c_title and c_title in retracted_titles:
-            for ret_cand in retracted_titles[c_title]:
-                if not _candidates_authors_compatible(cand, ret_cand):
-                    continue
-                r_doi = _canonical_doi(ret_cand.get("doi"))
-                if (
-                    not c_doi
-                    or not r_doi
-                    or c_doi == r_doi
-                    or is_preprint_doi(c_doi)
-                    or is_preprint_doi(r_doi)
-                ):
-                    return True
-        return False
-
-    # Tuple layout: (candidate, verdict, order_pos, score, capped_cites, url_prio, first_idx)
-    entries: list[tuple[CandidateT, RelevanceVerdict, int, float, int, int, int]] = []
+    retracted_dois, retracted_titles = collect_retracted_candidate_index(
+        candidates, _normalized_title_key
+    )
+    entries: list[_RankedEntry[CandidateT]] = []
     for idx, cand in enumerate(candidates):
         if not isinstance(cand, Mapping):
             continue
-        if _is_retracted_or_twin(cand):
+        if is_retracted_or_twin_candidate(
+            cand, retracted_dois, retracted_titles, _normalized_title_key
+        ):
             if context.skip_off_topic:
                 continue
             verdict = RelevanceVerdict(band="off_topic", reason="Retracted source excluded.")
@@ -1578,98 +1312,7 @@ def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
         )
 
     if dedupe_by_doi and entries:
-        deduped: list[tuple[CandidateT, RelevanceVerdict, int, float, int, int, int]] = []
-        doi_to_slot: dict[str, int] = {}
-        title_to_slots: dict[str, list[int]] = {}
-
-        for entry in entries:
-            cand, verdict, order_pos, score, capped_cites, url_prio, idx = entry
-            doi_key = _canonical_doi(cand.get("doi"))
-            title_key = _normalized_title_key(cand.get("title"))
-
-            existing_slot: int | None = None
-            if doi_key and doi_key in doi_to_slot:
-                existing_slot = doi_to_slot[doi_key]
-            elif title_key and title_key in title_to_slots:
-                for slot_idx in title_to_slots[title_key]:
-                    prev_cand = deduped[slot_idx][0]
-                    prev_doi = _canonical_doi(prev_cand.get("doi"))
-                    if doi_key and prev_doi and doi_key != prev_doi:
-                        if is_preprint_doi(doi_key) == is_preprint_doi(prev_doi):
-                            continue
-                    if not _candidates_authors_compatible(cand, prev_cand):
-                        continue
-                    existing_slot = slot_idx
-                    break
-
-            if existing_slot is None:
-                slot = len(deduped)
-                deduped.append(entry)
-                if doi_key:
-                    doi_to_slot[doi_key] = slot
-                if title_key:
-                    title_to_slots.setdefault(title_key, []).append(slot)
-            else:
-                (
-                    prev_cand,
-                    prev_verdict,
-                    prev_order,
-                    prev_score,
-                    prev_cites,
-                    prev_prio,
-                    prev_idx,
-                ) = deduped[existing_slot]
-                prev_rank_key = (
-                    _BAND_RANK[prev_verdict.band],
-                    -prev_order,
-                    round(prev_score, 6),
-                    prev_cites,
-                )
-                curr_rank_key = (
-                    _BAND_RANK[verdict.band],
-                    -order_pos,
-                    round(score, 6),
-                    capped_cites,
-                )
-                if (url_prio > prev_prio) or (
-                    url_prio == prev_prio and curr_rank_key > prev_rank_key
-                ):
-                    winner_cand = _merge_duplicate_candidate_metadata(cand, prev_cand)
-                    winner_prio = url_prio
-                else:
-                    winner_cand = _merge_duplicate_candidate_metadata(prev_cand, cand)
-                    winner_prio = prev_prio
-                if curr_rank_key > prev_rank_key:
-                    best_verdict, best_order, best_score, best_cites = (
-                        verdict,
-                        order_pos,
-                        score,
-                        capped_cites,
-                    )
-                else:
-                    best_verdict, best_order, best_score, best_cites = (
-                        prev_verdict,
-                        prev_order,
-                        prev_score,
-                        prev_cites,
-                    )
-                deduped[existing_slot] = (
-                    winner_cand,
-                    best_verdict,
-                    best_order,
-                    best_score,
-                    best_cites,
-                    winner_prio,
-                    prev_idx,
-                )
-                if doi_key and doi_key not in doi_to_slot:
-                    doi_to_slot[doi_key] = existing_slot
-                merged_doi = _canonical_doi(winner_cand.get("doi"))
-                if merged_doi and merged_doi not in doi_to_slot:
-                    doi_to_slot[merged_doi] = existing_slot
-                if title_key and existing_slot not in title_to_slots.get(title_key, ()):
-                    title_to_slots.setdefault(title_key, []).append(existing_slot)
-        entries = deduped
+        entries = _dedupe_ranked_entries(entries)
 
     entries.sort(
         key=lambda item: (
@@ -1680,10 +1323,8 @@ def _rank_and_filter_with_verdicts[CandidateT: Mapping[str, Any]](
             item[6],
         )
     )
-
     if apply_max_downloads and context.max_downloads is not None:
         entries = entries[: context.max_downloads]
-
     return [(item[0], item[1]) for item in entries]
 
 
@@ -1718,7 +1359,7 @@ def select_decision_batch_indices(
     profile = _prepare_context_profile(context)
     eligible: list[tuple[int, Mapping[str, Any], int, float, int]] = []
     for idx, cand in enumerate(candidates):
-        if not isinstance(cand, Mapping) or _is_retracted_candidate(cand):
+        if not isinstance(cand, Mapping) or is_retracted_source(cand):
             continue
         eval_cand = _candidate_with_effective_abstract(cand)
         verdict, lex_score, _cites = _evaluate_candidate(eval_cand, context, profile)
@@ -1813,7 +1454,7 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
         co_cites = _non_negative_int(cand.get("co_citation_count"))
         raw_cites = min(_non_negative_int(cand.get("cited_by_count")), _MAX_CITED_BY_TIEBREAK)
 
-        if _is_retracted_candidate(cand):
+        if is_retracted_source(cand):
             outcome = QualitativeDecision(
                 verdict=RelevanceVerdict(
                     band="off_topic",

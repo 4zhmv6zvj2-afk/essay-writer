@@ -1536,6 +1536,7 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
         "http://0x7f000001/",
         "http://2130706433/",
         "http://127.1/",
+        "http://０１７７.０.０.１/",
     ):
         with pytest.raises(safe_url.BlockedURL):
             safe_url.validate_url(bad_ip_url)
@@ -1577,6 +1578,18 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
 
     with pytest.raises(ssl.SSLCertVerificationError):
         safe_url.open_url("https://api.example.org/", max_bytes=1024, transport=raise_ssl)
+
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(
+            ssl.SSLCertVerificationError(1, "certificate verify failed")
+        ),
+    )
+    with pytest.raises(search.LookupRefused) as ssl_exc:
+        search._get_json("https://api.openalex.org/works?search=test")
+    assert "invalid request header" not in str(ssl_exc.value).casefold()
+    assert "certificate verify failed" in str(ssl_exc.value).casefold()
 
     monkeypatch.setattr(
         safe_url,
@@ -1638,6 +1651,43 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
         )
     assert dns_attempts == 1
     assert clock.slept == []
+
+    # 6b. Redirect hop inherits dns_clock (respecting max_attempts and deadline_seconds)
+    redirect_dns_attempts = 0
+
+    def selective_dns(host: str, *_args: Any, **_kwargs: Any) -> Any:
+        nonlocal redirect_dns_attempts
+        if host == "api.example.org":
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_V4, 443))]
+        redirect_dns_attempts += 1
+        raise socket.gaierror("redirect host failed")
+
+    monkeypatch.setattr(safe_url.socket, "getaddrinfo", selective_dns)
+    redirect_clock = _RecordingClock()
+
+    def trigger_redirect_hop(req: urllib.request.Request, _timeout: float) -> Any:
+        redir_handler = safe_url._GuardedRedirectHandler()
+        redir_handler.redirect_request(
+            req,
+            io.BytesIO(b""),
+            302,
+            "Found",
+            {"location": "https://redirect.example.org/next"},
+            "https://redirect.example.org/next",
+        )
+        return FakeRaw(b"{}")
+
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.open_url(
+            "https://api.example.org/start",
+            max_bytes=1024,
+            max_attempts=1,
+            deadline_seconds=0.05,
+            clock=redirect_clock,
+            transport=trigger_redirect_hop,
+        )
+    assert redirect_dns_attempts == 1
+    assert redirect_clock.slept == []
 
     # 7. Resolver error scrubbing removes resolved non-public IP addresses
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")

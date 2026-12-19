@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-import urllib.parse
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
@@ -45,22 +44,6 @@ HIT_TEXT_FIELDS: Final[tuple[str, ...]] = (
     "issue",
     "url",
 )
-_PINNED_SEARCH_HOSTS: Final[frozenset[str]] = frozenset(
-    {"api.openalex.org", "api.consensus.app", "api.unpaywall.org"}
-)
-
-
-def pinned_search_hosts_for_url(url: str) -> frozenset[str] | None:
-    """Return a single-host allowlist when ``url`` targets a known search registry host."""
-    if not isinstance(url, str) or not url.strip():
-        return None
-    try:
-        host = (urllib.parse.urlsplit(url.strip()).hostname or "").casefold().rstrip(".")
-    except ValueError:
-        return None
-    if host in _PINNED_SEARCH_HOSTS:
-        return frozenset({host})
-    return None
 
 
 def fold_lookup(text: str) -> str:

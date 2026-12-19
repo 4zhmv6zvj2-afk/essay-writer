@@ -24,7 +24,7 @@ MAX_REGISTRY_TITLE_CHARS: Final[int] = 2_000
 MAX_REGISTRY_NAME_CHARS: Final[int] = 200
 MAX_REGISTRY_FIELD_CHARS: Final[int] = 500
 _RETRACTION_KINDS: Final[frozenset[str]] = frozenset({"retraction", "withdrawal", "retracted"})
-_PINNED_LOOKUP_HOSTS: Final[frozenset[str]] = frozenset(
+PINNED_LOOKUP_HOSTS: Final[frozenset[str]] = frozenset(
     {
         "api.crossref.org",
         "api.openalex.org",
@@ -33,17 +33,24 @@ _PINNED_LOOKUP_HOSTS: Final[frozenset[str]] = frozenset(
         "api.semanticscholar.org",
     }
 )
+PINNED_SEARCH_HOSTS: Final[frozenset[str]] = frozenset(
+    {"api.openalex.org", "api.consensus.app", "api.unpaywall.org"}
+)
 
 
-def pinned_lookup_hosts_for_url(url: str) -> frozenset[str] | None:
-    """Return a single-host allowlist when ``url`` targets a known academic registry host."""
+def pinned_hosts_for_url(
+    url: str,
+    *,
+    allowed: frozenset[str] = PINNED_LOOKUP_HOSTS,
+) -> frozenset[str] | None:
+    """Return a single-host allowlist when ``url`` targets a host in ``allowed``."""
     if not isinstance(url, str) or not url.strip():
         return None
     try:
         host = (urllib.parse.urlsplit(url.strip()).hostname or "").casefold().rstrip(".")
     except ValueError:
         return None
-    if host in _PINNED_LOOKUP_HOSTS:
+    if host in allowed:
         return frozenset({host})
     return None
 

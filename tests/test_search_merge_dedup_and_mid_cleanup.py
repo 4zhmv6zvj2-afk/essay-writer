@@ -1136,5 +1136,14 @@ def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
         p_slash = saved_sources._source_record_path(seq_id, "doi:10.1234/a/b")
         assert p_underscore is not None and p_slash is not None and p_underscore != p_slash
         assert saved_sources._source_record_path(seq_id, "doi:10.1234/bad\x00id") is None
+
+        cjk_a = "研" * 70
+        cjk_b = "研" * 71
+        stem_a = sources.safe_source_record_stem(cjk_a)
+        stem_b = sources.safe_source_record_stem(cjk_b)
+        assert stem_a is not None and stem_b is not None
+        assert stem_a != stem_b
+        assert len(stem_a.encode("utf-8")) <= 180
+        assert len(stem_b.encode("utf-8")) <= 180
     finally:
         bind_workspace_root(None)

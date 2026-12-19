@@ -32,7 +32,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Any
 
 from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.domain.source_relevance import (
@@ -100,13 +100,6 @@ from essay_writer.workspace.state import guard_damaged_records, load_state
 Fetch = Callable[[str], tuple[int, str | None, bytes]]
 
 LEFTOVERS_TOOL = "essay_download_remaining"
-
-
-class _GapOnlySave(TypedDict):
-    gap_only: Literal[True]
-    path: str
-    read_gaps: list[dict[str, object]]
-    bytes_leave_machine: bool
 
 
 STUCK_AFTER = timedelta(minutes=10)
@@ -646,15 +639,6 @@ def _commit_candidate(
         if saved is None:
             attempts[url] = attempts.get(url, 0) + 1
             _upsert_failure(state["failures"], _failure_row(candidate, "empty", attempts[url]))
-        elif "gap_only" in saved:
-            attempts[url] = attempts.get(url, 0) + 1
-            row = _failure_row(candidate, "read-gap", attempts[url])
-            if isinstance(saved.get("path"), str) and saved["path"]:
-                row["path"] = saved["path"]
-            gaps = saved.get("read_gaps")
-            if isinstance(gaps, list) and gaps:
-                row["read_gaps"] = gaps
-            _upsert_failure(state["failures"], row)
         else:
             state["failures"] = [item for item in state["failures"] if item.get("url") != url]
             state["papers"].append(saved)
@@ -796,33 +780,12 @@ def _run_work_loop(
                 next_idx += 1
                 continue
             if not _http_url(url):
-                run_bytes, live_mark, should_break = _commit_candidate(
-                    essay_id,
-                    candidate,
-                    "empty",
-                    b"",
-                    state=state,
-                    attempts=attempts,
-                    paper_urls=paper_urls,
-                    fetched=fetched,
-                    run_bytes=run_bytes,
-                    moment=moment,
-                    now=now,
-                    live_mark=live_mark,
-                )
-                if state.get("stop_reason") == "budget":
-                    stopped_loop = True
+                bucket, body = "empty", b""
+            else:
+                if next_idx not in results:
                     return
-                seen.add(url)
-                next_idx += 1
-                if should_break:
-                    stopped_loop = True
-                    return
-                continue
-            if next_idx not in results:
-                return
-            bucket, body = results.pop(next_idx)
-            buffered_bytes -= len(body)
+                bucket, body = results.pop(next_idx)
+                buffered_bytes -= len(body)
             run_bytes, live_mark, should_break = _commit_candidate(
                 essay_id,
                 candidate,
@@ -1050,7 +1013,7 @@ def _save_pdf(
     candidate: DownloadCandidate,
     body: bytes,
     papers: Sequence[SavedPaperRow],
-) -> SavedPaperRow | _GapOnlySave | None:
+) -> SavedPaperRow | None:
     if not pdf_magic(body) or not _has_valid_pdf_structure(body):
         return None
     folder = uploads_dir(essay_id)
@@ -1080,31 +1043,13 @@ def _save_pdf(
     if not reused:
         replace_bytes(path, body)
 
-    if not readable_pdf(body) or len(body) > PART_LIMIT:
+    if len(body) > PART_LIMIT:
         chopped = chop_pdf(path)
         gaps = chopped.get("gaps") or []
-        readable_parts = chopped.get("parts") or []
-        if readable_pdf(body) and len(body) > PART_LIMIT:
-            row = _paper_row(candidate, path)
-            if gaps:
-                row["read_gaps"] = gaps
-            return row
-        if readable_parts:
-            first = readable_parts[0]
-            part_path = first.get("path")
-            if isinstance(part_path, str):
-                row = _paper_row(candidate, Path(part_path))
-                if gaps:
-                    row["read_gaps"] = gaps
-                return row
-        if not reused:
-            path.unlink(missing_ok=True)
-        return {
-            "gap_only": True,
-            "path": relative(path),
-            "read_gaps": gaps,
-            "bytes_leave_machine": False,
-        }
+        row = _paper_row(candidate, path)
+        if gaps:
+            row["read_gaps"] = gaps
+        return row
     with path.open("rb") as handle:
         saved = handle.read(1024)
     if not pdf_magic(saved):

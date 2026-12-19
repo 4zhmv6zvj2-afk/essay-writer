@@ -35,8 +35,7 @@ from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import registry_parse, safe_url
 from essay_writer.research.registry_parse import (
     crossref_retraction_info,
-    openalex_oa_url,
-    pinned_lookup_hosts_for_url,
+    pinned_hosts_for_url,
     scrub_registry_text,
 )
 from essay_writer.research.sources import (
@@ -49,28 +48,16 @@ from essay_writer.research.sources import (
 )
 from essay_writer.workspace import setup_store
 
-_MAX_REGISTRY_CONTRIBUTORS = registry_parse.MAX_REGISTRY_CONTRIBUTORS
-_MAX_REGISTRY_FIELD_CHARS = registry_parse.MAX_REGISTRY_FIELD_CHARS
-_MAX_REGISTRY_NAME_CHARS = registry_parse.MAX_REGISTRY_NAME_CHARS
+openalex_oa_url = registry_parse.openalex_oa_url
 _MAX_REGISTRY_TITLE_CHARS = registry_parse.MAX_REGISTRY_TITLE_CHARS
-_UNSAFE_REGISTRY_CHARS_RE = registry_parse.UNSAFE_REGISTRY_CHARS_RE
-_clean_registry_str = registry_parse.clean_registry_str
-_crossref_institution_name = registry_parse.crossref_institution_name
-_crossref_people_list = registry_parse.crossref_people_list
-_crossref_person_entry = registry_parse.crossref_person_entry
-_crossref_published_date = registry_parse.crossref_published_date
 _exact_crossref_title = registry_parse.exact_crossref_title
-_extract_capped_contributors = registry_parse.extract_capped_contributors
 _first_clean_str = registry_parse.first_clean_str
 _normalize_registry_title = registry_parse.normalize_registry_title
-_openalex_author_entry = registry_parse.openalex_author_entry
-_openalex_authors_list = registry_parse.openalex_authors_list
 _record_from_crossref_message = registry_parse.record_from_crossref_message
 _record_from_openalex_work = registry_parse.record_from_openalex_work
 _registry_title_matches = registry_parse.registry_title_matches
 _title_matches = registry_parse.title_matches
 _year_int = registry_parse.year_int
-_OPENALEX_OA_URL = openalex_oa_url
 
 MAX_LOOKUP_BYTES = 1024 * 1024
 LOOKUP_TIMEOUT = 15.0
@@ -136,7 +123,7 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
             timeout=LOOKUP_TIMEOUT,
             max_bytes=MAX_LOOKUP_BYTES,
             headers={"User-Agent": USER_AGENT},
-            allowed_hosts=pinned_lookup_hosts_for_url(url),
+            allowed_hosts=pinned_hosts_for_url(url),
         ) as response:
             status = int(getattr(response, "status", 200) or 200)
             if status < 200 or status >= 300:

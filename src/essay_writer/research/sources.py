@@ -90,10 +90,13 @@ from camp_cite.names import (
 from camp_cite.names import (
     title_caps_surname_word as title_caps_surname_word,
 )
-from essay_writer.domain.source_relevance import (
+from essay_writer.domain.source_identity import (
     canonical_doi as canonical_doi,
 )
-from essay_writer.domain.source_relevance import (
+from essay_writer.domain.source_identity import (
+    is_retracted_source as is_retracted_source,
+)
+from essay_writer.domain.source_identity import (
     strip_jats_html,
     transliterate_unicode,
 )
@@ -216,19 +219,6 @@ def text(value: object) -> str:
     return ""
 
 
-def is_retracted_source(source: object) -> bool:
-    """True when a source record or hit is marked retracted."""
-    if not isinstance(source, Mapping):
-        return False
-    for key in ("retracted", "is_retracted", "isRetracted"):
-        raw = source.get(key)
-        if raw is True:
-            return True
-        if isinstance(raw, str) and raw.strip().casefold() == "true":
-            return True
-    return False
-
-
 def propagate_retraction(target: dict[str, Any], *incoming: object) -> bool:
     """Fail-safe OR retraction flags and notice DOI onto ``target``; return True if retracted."""
     if not (is_retracted_source(target) or any(is_retracted_source(src) for src in incoming)):
@@ -259,9 +249,11 @@ def safe_source_record_stem(source_id: str) -> str | None:
     ident = raw.replace("\\", "_").replace("/", "_")
     if not ident or ident in {".", ".."}:
         return None
-    if "_" in raw or "\\" in raw or "~" in raw or len(ident) > 180:
+    ident_bytes = ident.encode("utf-8")
+    if "_" in raw or "\\" in raw or "~" in raw or len(ident_bytes) > 180:
         digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-        return f"{ident[:160]}~{digest}"
+        prefix = ident_bytes[:160].decode("utf-8", errors="ignore")
+        return f"{prefix}~{digest}"
     return ident
 
 

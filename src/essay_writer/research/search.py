@@ -14,7 +14,6 @@ import contextvars
 import http.client
 import json
 import logging
-import re
 import threading
 import urllib.error
 import urllib.parse
@@ -61,6 +60,11 @@ from essay_writer.research.min_sources import (
     saved_upload_records,
     work_key,
 )
+from essay_writer.research.registry_parse import (
+    NON_PUBLIC_ADDRESS_RE,
+    PINNED_SEARCH_HOSTS,
+    pinned_hosts_for_url,
+)
 from essay_writer.research.resolvers import (
     backfill_missing_abstracts,
     openalex_api_key,
@@ -70,11 +74,7 @@ from essay_writer.research.resolvers import (
 )
 from essay_writer.research.search_helpers import (
     MAX_ABSTRACT_CHARS,
-    MAX_ABSTRACT_WORD_LEN,
-    MAX_ABSTRACT_WORDS,
-    MAX_SAVED_ABSTRACTS,
     build_search_hit,
-    pinned_search_hosts_for_url,
 )
 from essay_writer.research.search_state import (
     is_retracted_in_index,
@@ -117,27 +117,20 @@ from essay_writer.workspace.roll_forward import omit_keepers_from_card
 
 _abstract_from_index = search_helpers.abstract_from_index
 _abstract_hits = search_helpers.abstract_hits
-_abstract_name = search_helpers.abstract_name
-_abstract_text = search_helpers.abstract_text
 _biblio_text = search_helpers.biblio_text
-_clean_author_name = search_helpers.clean_author_name
 _compact_slot_hit = search_helpers.compact_slot_hit
 _fill_blank_details = search_helpers.fill_blank_details
 _fold_lookup = search_helpers.fold_lookup
 _lookup_author = search_helpers.lookup_author
 _merge_pdf_files = search_helpers.merge_pdf_files
 _merge_pdf_record = search_helpers.merge_pdf_record
-_normalize_locator = search_helpers.normalize_locator
-_printed_name_year = search_helpers.printed_name_year
 _provided_details = search_helpers.provided_details
 _save_lookup_abstracts = search_helpers.save_lookup_abstracts
-_ABSTRACT_LIMITS = (MAX_ABSTRACT_WORDS, MAX_ABSTRACT_WORD_LEN, MAX_SAVED_ABSTRACTS)
 
 TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"
 CONSENSUS_URL = "https://api.consensus.app/v1/search"
 _OPERATOR = logging.getLogger("essay_writer.research.search")
-_NON_PUBLIC_ADDRESS = re.compile(r"the host resolves to a non-public address \([^)]*\)")
 
 UNPAYWALL_URL = "https://api.unpaywall.org/v2/"
 MAX_API_BYTES = 2 * 1024 * 1024
@@ -283,7 +276,7 @@ def _refusal_detail(status: int, body: bytes) -> str:
 def _student_lookup_detail(detail: str) -> str:
     """Card text. A resolved internal address is logged for the operator and removed here."""
     scrubbed = _redact_remote_detail(detail)
-    match = _NON_PUBLIC_ADDRESS.search(scrubbed)
+    match = NON_PUBLIC_ADDRESS_RE.search(scrubbed)
     if match is None:
         return scrubbed[:200]
     _OPERATOR.warning("look-up refused: non-public address")
@@ -308,7 +301,7 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
             timeout=API_TIMEOUT,
             max_bytes=MAX_API_BYTES,
             headers=headers or {},
-            allowed_hosts=pinned_search_hosts_for_url(url),
+            allowed_hosts=pinned_hosts_for_url(url, allowed=PINNED_SEARCH_HOSTS),
         ) as response:
             body = response.read()
             status = int(getattr(response, "status", 200) or 200)
@@ -326,8 +319,6 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
             step="json",
         )
         raise LookupRefused(0, "The look-up did not return JSON. Try this look-up again.") from None
-    except ValueError:
-        raise LookupRefused(0, "invalid request header") from None
     except (
         safe_url.Refused,
         urllib.error.URLError,
@@ -337,6 +328,8 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
     ) as exc:
         detail = str(exc).strip() or "the look-up did not answer"
         raise LookupRefused(0, _student_lookup_detail(detail)) from None
+    except ValueError:
+        raise LookupRefused(0, "invalid request header") from None
     if not isinstance(payload, dict):
         return None
     return payload

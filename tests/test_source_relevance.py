@@ -1412,3 +1412,26 @@ def test_jats_math_preservation_placeholders_canonical_doi_and_distinct_doi_dedu
         {**preprint_and_published[1], "retracted": True},
     ]
     assert rank_and_filter_candidates(preprint_and_retracted, ctx, dedupe_by_doi=True) == []
+
+
+def test_placeholder_abstract_and_canonical_doi_are_linear_time_and_reject_post_truncation_dotdot() -> (
+    None
+):
+    import time
+
+    from essay_writer.domain import source_relevance
+    from essay_writer.research import sources
+
+    t0 = time.monotonic()
+    assert source_relevance.is_placeholder_abstract("." * 20_000 + "x") is False
+    assert (time.monotonic() - t0) < 0.5
+
+    t1 = time.monotonic()
+    assert source_relevance.canonical_doi("doi:" * 250_000) == ""
+    assert (time.monotonic() - t1) < 0.5
+
+    # Truncating at 256 chars must never leave a trailing ``..`` path segment.
+    assert source_relevance.canonical_doi("10.1000/" + "a" * 245 + "/..x") == ""
+
+    # Single-owner consolidation: sources re-exports the domain implementation directly.
+    assert sources.is_retracted_source is source_relevance.is_retracted_source
