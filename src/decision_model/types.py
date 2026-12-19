@@ -227,7 +227,7 @@ class CheckSpec:
     thresholds: Mapping[str, float] = field(default_factory=dict)
     prompt_version: str = "v1"
     model_hint: str | None = None
-    sentinel_version: str = "sentinel_v1"
+    sentinel_version: str = "sentinel_v2"
     sentinel_threshold: float = 0.75
     reducer_version: str = "v1"
     schema_version: int = 2

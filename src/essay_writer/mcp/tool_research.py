@@ -315,9 +315,9 @@ def _action_summarize(ctx: _ResearchContext) -> types.CallToolResult:
         tool="essay_research",
         action=ctx.action,
         ok=ok,
-        summary=legacy_summary(res, "Saved your source summary.", "Could not summarize sources."),
+        summary=legacy_summary(res, "Saved your source summary.", "Could not summarise sources."),
         next_step=legacy_next_step(
-            res, "Make sure verified sources are saved first, then try summarizing again."
+            res, "Make sure verified sources are saved first, then try summarising again."
         ),
         essay_id=ctx.seq_id,
         data={"result": res},

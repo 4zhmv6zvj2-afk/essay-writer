@@ -612,7 +612,7 @@ def _audit_anchor(
                     sentence_id=sentence_id,
                     message=f"Cited source @{sid} does not exist in the verified EvidenceCatalog.",
                     excerpt=excerpt[:180],
-                    remediation=f"Replace @{sid} with a verified source ID from the opened catalog.",
+                    remediation=f"Replace @{sid} with a verified source ID from the opened catalogue.",
                 )
             )
         else:
