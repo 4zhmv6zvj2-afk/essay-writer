@@ -228,6 +228,7 @@ def _build_rerank_payload(
                 input_text,
                 active_questions,
                 input_field="state",
+                provider="openrouter" if enforce_openrouter_token_cap else None,
                 max_post_bytes=safe_url.MAX_POST_BODY_BYTES,
                 max_estimated_tokens=max_tokens,
             )
@@ -244,6 +245,7 @@ def _build_rerank_payload(
                 input_text,
                 active_questions,
                 input_field="state",
+                provider="openrouter" if enforce_openrouter_token_cap else None,
                 max_post_bytes=safe_url.MAX_POST_BODY_BYTES,
                 max_estimated_tokens=max_tokens,
             )

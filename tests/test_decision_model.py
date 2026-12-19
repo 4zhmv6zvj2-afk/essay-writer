@@ -1124,3 +1124,73 @@ def test_sentinel_v2_default_prompt_and_contrastive_criteria() -> None:
     assert "criteria" not in or_map[q.question_id]
     assert "Yes:" in or_map[q.question_id]["instructions"]
     assert "No (do not flag):" in or_map[q.question_id]["instructions"]
+
+
+def test_openrouter_zdr_and_no_training_enforced_strictly_for_openrouter() -> None:
+    from decision_model.providers import build_request_body
+
+    questions = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    or_raw = build_request_body(
+        "perplexity/pplx-decider-v1.3:free",
+        "passage",
+        questions,
+        input_field="state",
+        provider="openrouter",
+    )
+    assert or_raw is not None
+    or_payload = json.loads(or_raw.decode("utf-8"))
+    assert or_payload["provider"] == {"zdr": True, "data_collection": "deny"}
+
+    for other_provider in ("google_ai_studio", "google_cloud", "typesafe", None):
+        raw = build_request_body(
+            "gemini-decision-2",
+            "passage",
+            questions,
+            input_field="input"
+            if other_provider in {"google_ai_studio", "google_cloud"}
+            else "state",
+            provider=other_provider,
+        )
+        assert raw is not None
+        payload = json.loads(raw.decode("utf-8"))
+        assert "provider" not in payload, f"provider leaked for {other_provider!r}"
+
+    def ok_handler(req: TransportRequest) -> TransportResponse:
+        body = json.loads(req.body.decode("utf-8"))
+        answers = {qid: {"probability": 0.75} for qid in body["questions"]}
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"answers": answers}).encode("utf-8"),
+        )
+
+    or_transport = _StubTransport(ok_handler)
+    or_rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("zdr")},
+            provider_preference="openrouter",
+        ),
+        transport=or_transport,
+    )
+    assert or_rt.evaluate_decisions("passage", questions) is not None
+    assert len(or_transport.requests) == 1
+    wire_or = json.loads(or_transport.requests[0].body.decode("utf-8"))
+    assert wire_or["provider"] == {"zdr": True, "data_collection": "deny"}
+
+    for non_or_pref, api_keys in (
+        ("gemini", {"google_ai_studio": _fake_gem_key("nozdr")}),
+        ("typesafe", {"typesafe": "ts-fake-nozdr-1234567890"}),
+    ):
+        non_or_transport = _StubTransport(ok_handler)
+        non_or_rt = DecisionRuntime(
+            credentials=StaticCredentialBroker(
+                api_keys=api_keys,
+                provider_preference=non_or_pref,
+            ),
+            transport=non_or_transport,
+        )
+        assert non_or_rt.evaluate_decisions("passage", questions) is not None
+        assert len(non_or_transport.requests) == 1
+        wire_other = json.loads(non_or_transport.requests[0].body.decode("utf-8"))
+        assert "provider" not in wire_other, f"provider leaked on wire for {non_or_pref!r}"
