@@ -1,6 +1,6 @@
 # Writing-type checklist
 
-A new writing type does not ride the essay or report contract. The brief is read once onto the `AssignmentContract` record in `sequence.db`. Phase 1 (`essay_intake`), Phase 2 (`essay_research`), Phase 3 (`essay_draft`), and Phase 5 compilation (`essay_compile` / `word/render.py`) read that contract.
+A new writing type does not ride the essay or report contract. Brief parsing and writing-type mapping live in `src/essay_writer/brief/brief_contract.py` (producing the brief-to-record dict), while live workflow state persists as the `AssignmentContract` dataclass (`src/essay_writer/domain/ir.py`) inside `sequence.db`. Phase 1 (`essay_intake`), Phase 2 (`essay_research`), Phase 3 (`essay_draft`), and Phase 5 compilation (`essay_compile` / `word/render.py`) read that persisted `AssignmentContract`.
 
 ## Required mapping
 
@@ -17,11 +17,11 @@ Essay stays a thesis. Report stays purpose and scope. Neither stores a diary par
 
 ## Named parts
 
-The list reader accepts a colon sentence, a heading plus dash or star bullets, and a heading plus `1.` or `1)` items. A short tail on the heading is part of the heading (`Workshop topics`). It stops at a blank line or the next heading. It does not hardcode a type name, a module code, or a real title. `Entry 1` is refused when the brief named the parts.
+For reflective diaries (`src/essay_writer/brief/diary.py`, `named_entries`), the reader accepts a colon sentence (`One entry for each ...:`), or a heading followed by `-`, `*`, `•`, or `1.` / `1)` items (with a short tail on the heading, such as `Workshop topics`). It skips blank lines while another list item follows within the next two lines and skips indented continuation/description lines (`continue`) rather than adding continuation text to `named_entries`, stopping once the list ends or a new heading/block begins. For reports (`src/essay_writer/brief/brief_contract.py`, `report_section_names`), the reader captures `named_entries` from `-`, `*`, or `1.` / `1)` items under a sections heading and stops at the first blank line after items start. Neither reader hardcodes a type name, a module code, or a real title. `Entry 1` is refused when the brief named the parts.
 
 ## Findings opening
 
-The label lives on the assignment record. Diary with a mark table uses `how_to_score_high`. Essay and report with a scheme use `mark_scheme`. The check that a findings note matches that label, and the mid-status sentence, are a later batch. This batch only stores the label.
+The label lives on the brief-to-record mapping. Diary with a mark table uses `how_to_score_high`. Essay and report with a scheme use `mark_scheme`.
 
 ## Title page
 

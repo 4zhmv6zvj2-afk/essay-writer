@@ -2,7 +2,7 @@
 
 This document records the **APA 7th Edition** rules implemented by `camp_cite.styles.apa7` (`style_id: "apa7"`), based on the *Publication Manual of the American Psychological Association* (7th ed., 2020), the official APA Style Blog (September 9, 2025 *Citing generative AI in APA Style* update), and audited against the official CSL specification (`apa.csl`).
 
-Harvard (Cite Them Right, UK) is a separate style documented in [referencing-harvard.md](referencing-harvard.md).
+Essay Writer supports three referencing styles; this guide covers **APA 7th Edition** (`apa7`). The other supported styles are documented in [referencing-harvard.md](referencing-harvard.md) (Cite Them Right, UK, 13th ed., `harvard_ctr`, default when a brief is silent) and [referencing-harvard-au.md](referencing-harvard-au.md) (Australian / UNSW, `harvard_au`).
 
 ## Official Handbook Section Map
 
@@ -20,7 +20,7 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 | `social_media` | Ch. 10 §10.15 (Social Media) | X, Instagram, LinkedIn, TikTok, Facebook, Reddit (`u/` preserved without `@`) |
 | `audiovisual` | Ch. 10 §10.12 (Film & TV), §10.13 (Podcasts/Audio), §10.14 (Online Videos) | Per-contributor roles, standalone films/videos/webinars, TV & podcast episodes |
 | `legislation` | Ch. 11 §11.5–11.6 (US Bluebook) + **jurisdiction-faithful international adaptations** | Non-US rules (UK, HK, China/PRC, AU, EU) are jurisdiction-faithful international adaptations preserving native statutory citations |
-| `case_law` | Ch. 11 §11.4 (US Bluebook) + **jurisdiction-faithful international adaptations** | Non-US rules (UK, HK, China/PRC, AU, EU) are jurisdiction-faithful international adaptations; roman reference + italicized in-text case name |
+| `case_law` | Ch. 11 §11.4 (US Bluebook) + **jurisdiction-faithful international adaptations** | Non-US rules (UK, HK, China/PRC, AU, EU) are jurisdiction-faithful international adaptations; roman reference + italicised in-text case name |
 | `conference_paper` | Ch. 10 §10.5 (Conference Presentations & Proceedings) | Published proceedings (periodical or edited book) & unpublished presentations/posters/keynotes |
 | `dataset` | Ch. 10 §10.9 (Data Sets & Unpublished Raw Data) | Single semicolon-joined identifier/version parenthesis |
 | `standard` | Ch. 10 §10.4 (Reports & Gray Literature — Technical Standards) | Verbatim standard code in parentheses (never prefixed with `Report No.`) |
@@ -30,7 +30,7 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 
 - **One author:** `(Smith, 2020)` or narrative `Smith (2020)`.
 - **Two authors:** use an ampersand `&` inside parentheses `(Smith & Jones, 2020)` and the word `and` in narrative prose `Smith and Jones (2020)`.
-- **Three or more authors:** shorten to `et al.` from the **very first citation**: `(Smith et al., 2020)` or `Smith et al. (2020)`. `et al.` is upright (not italicized).
+- **Three or more authors:** shorten to `et al.` from the **very first citation**: `(Smith et al., 2020)` or `Smith et al. (2020)`. `et al.` is upright (not italicised).
 - **`et al.` collision expansion:** if two distinct 3+ author works from the same year shorten to the same form, list as many authors as needed to distinguish them (`(Smith, Jones, et al., 2020)` vs. `(Smith, Patel, et al., 2020)`). Never use `et al.` to stand for a single remaining author; list all authors instead (`(Adams, Baker, & Carter, 2019)`).
 - **Lead-author initial disambiguation:** if different first authors in the same document share a surname (even in different years), include first-author initials in every in-text citation: `(A. Smith, 2020)` and `(B. Smith, 2018)`.
 - **Group authors with verified abbreviations:** when a group author carries a verified `organisation_abbreviation`, introduce it on the first citation (`(World Health Organization [WHO], 2020)` or `World Health Organization (WHO, 2020)`) and use the abbreviation on all subsequent citations (`(WHO, 2020)` / `WHO (2020)`). Abbreviations are never invented when absent, and the reference list always prints the full organisation name.
@@ -39,10 +39,10 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 - **Locators:** `(Smith, 2020, p. 12)`, `(Smith, 2020, pp. 12–14)` (expanded en-dash ranges, e.g. `123–145`), `(Smith, 2020, para. 4)`, `(Smith, 2020, Chapter 2)`, `(Smith, 2020, Section 3)`, `(Smith, 2020, Table 1)`, `(Smith, 2020, line 10)`, `(Spielberg, 1993, 01:12:05)`. Jurisdiction-faithful statute pinpoints preserve their native prefix: `§ 12101`, `s. 13`, `ss. 13–15`, `art. 5`, `cl. 2`, `sch. 1`.
 - **Legal sources (APA Ch. 11):**
   - **Legislation:** roman, full or `short_title` (never truncated to 4 words): `(Americans With Disabilities Act, 1990, § 12101)` or `(Equality Act 2010, s. 13)` (omits duplicate year when already embedded in the Act title; omits `n.d.` on undated consolidated statutes such as `(Personal Data (Privacy) Ordinance)`).
-  - **Case law:** **italicized** case name in text (APA §11.4), roman in the reference list: `(*Brown v. Board of Education*, 1954)` or narrative `*Brown v. Board of Education* (1954)`.
+  - **Case law:** **italicised** case name in text (APA §11.4), roman in the reference list: `(*Brown v. Board of Education*, 1954)` or narrative `*Brown v. Board of Education* (1954)`.
 - **Social media:** uses the real author name when present (`(World Health Organization, 2024)`), never the handle; uses `(@handle, 2024)` or `(u/researcher, 2024)` only when handle-only.
 - **Secondary citations:** use `as cited in` — `(Primary Author, Year, as cited in Secondary Author, Year, p. N)`. Only the secondary source read appears in **References**.
-- **No-author works:** cite a shortened title in Title Case — italicized for standalone works (`(*Global Health Report*, 2020)`) and in double quotation marks for articles or chapters (`("Study Finds," 2020)`).
+- **No-author works:** cite a shortened title in Title Case — italicised for standalone works (`(*Global Health Report*, 2020)`) and in double quotation marks for articles or chapters (`("Study Finds," 2020)`).
 - **Suppressed author:** emits `(2020)` or `(2020, p. 12)`.
 
 ## Reference List
@@ -57,7 +57,7 @@ Harvard (Cite Them Right, UK) is a separate style documented in [referencing-har
 
 ### Supported Source Types (17/17)
 
-Most work titles in the reference list use **sentence case** (with acronyms, mixed-case tokens, and Roman numerals protected; titles with `parsed_reference` provenance are never re-cased). Sentence-ending periods are placed inside closing double quotation marks (e.g., `“Dr. House.”`). Legal titles, case names, software names, and social-media post text preserve their verbatim casing. Journal and newspaper titles use **Title Case** and italics. DOIs and URLs are printed bare (`https://doi.org/...` or `https://...`) with **no `Available at:` prefix** and **no trailing period**.
+Most work titles in the reference list use **sentence case** (with acronyms, mixed-case tokens, and Roman numerals protected; titles with `parsed_reference` provenance are never re-cased). Sentence-ending full stops are placed inside closing double quotation marks (e.g., `“Dr. House.”`). Legal titles, case names, software names, and social-media post text preserve their verbatim casing. Journal and newspaper titles use **Title Case** and italics. DOIs and URLs are printed bare (`https://doi.org/...` or `https://...`) with **no `Available at:` prefix** and **no trailing full stop**.
 
 1. **Journal article (`journal_article`):**
    `Author, A. A. (2020). Article title in sentence case. *Journal Title*, *12*(3), 45–60. https://doi.org/10.xxxx/xxxx`
@@ -86,14 +86,14 @@ Most work titles in the reference list use **sentence case** (with acronyms, mix
    Statistical/coding software & mobile apps: `IBM Corp. (2023). *IBM SPSS Statistics* (Version 29) [Computer software]. https://www.ibm.com/spss`
 10. **Social media (`social_media`, §10.15):**
     `World Health Organization [@WHO]. (2024, May 14). *Global immunization update #VaccinesWork* [Image attached] [Post]. X. https://x.com/WHO/status/...`
-    (Period follows `[@handle].`; Reddit `u/` is preserved without `@`; handle-only accounts emit `@handle.` without brackets; exact post capitalization, hashtags, and upright emojis are preserved; ephemeral posts without a URL emit a `check()` warning.)
+    (Full stop follows `[@handle].`; Reddit `u/` is preserved without `@`; handle-only accounts emit `@handle.` without brackets; exact post capitalisation, hashtags, and upright emojis are preserved; ephemeral posts without a URL emit a `check()` warning.)
 11. **Audiovisual (`audiovisual`, §10.12–10.14):**
     Film: `Bong, J.-H. (Director). (2019). *Gisaengchung* [Parasite] [Film]. Barunson E&A.`
     TV episode: `Favreau, J. (Writer), & Filoni, D. (Director). (2019, November 12). Chapter 1: The Mandalorian (Season 1, Episode 1) [TV series episode]. In J. Favreau (Executive Producer), *The Mandalorian*. Lucasfilm.`
     Podcast episode: `Vedantam, S. (Host). (2024, May 14). The hidden brain (No. 443) [Audio podcast episode]. In *Hidden Brain*. NPR. https://...`
     Online video: `TED. (2023, June 5). *How cities adapt to extreme heat* [Video]. YouTube. https://www.youtube.com/watch?v=...`
 12. **Legislation (`legislation`, §11.5–11.6 + jurisdiction-faithful international adaptations):**
-    Roman title leads (never italicized); preserves `title` and `legal_citation` verbatim; deduplicates embedded years; omits `(n.d.)` on undated consolidated statutes:
+    Roman title leads (never italicised); preserves `title` and `legal_citation` verbatim; deduplicates embedded years; omits `(n.d.)` on undated consolidated statutes:
     US: `Americans With Disabilities Act of 1990, 42 U.S.C. § 12101 et seq. (1990).`
     UK (international adaptation): `Equality Act 2010, c. 15. https://www.legislation.gov.uk/ukpga/2010/15`
     HK (international adaptation): `Personal Data (Privacy) Ordinance, Cap. 486. https://www.elegislation.gov.hk/hk/cap486`
@@ -101,7 +101,7 @@ Most work titles in the reference list use **sentence case** (with acronyms, mix
     AU (international adaptation): `Privacy Act 1988 (Cth). https://...`
     EU (international adaptation): `Regulation (EU) 2016/679. https://...`
 13. **Case law (`case_law`, §11.4 + jurisdiction-faithful international adaptations):**
-    Roman case name in reference list, **italicized** in-text; deduplicates embedded years and courts already encoded in `legal_citation`:
+    Roman case name in reference list, **italicised** in-text; deduplicates embedded years and courts already encoded in `legal_citation`:
     US: `Brown v. Board of Education, 347 U.S. 483 (1954).`
     UK (international adaptation): `R (Miller) v Prime Minister, [2019] UKSC 41. https://...`
     China/PRC (international adaptation): `Zhang v. Li [张某诉李某], （2021）最高法民终123号 (Supreme People's Court). https://...`
@@ -119,7 +119,7 @@ Most work titles in the reference list use **sentence case** (with acronyms, mix
 
 When an assignment brief does not specify References formatting, `apa7` provides these fallback layout defaults:
 
-- Heading: centered bold **References** on a new page (`page_break_before: true`)
+- Heading: centred bold **References** on a new page (`page_break_before: true`)
 - Spacing: double-spaced (`line_spacing: 2.0`, `space_after_pt: 0.0`)
 - Indent: 0.5-inch hanging indent
 
@@ -135,7 +135,7 @@ When an assignment brief does not specify References formatting, `apa7` provides
 | Page ranges | En-dash (`12–14`); no `pp.` on journal articles | En-dash (`12–14`); `pp.` on journal articles |
 | Publisher city on books | Omitted | Omitted (13th ed.) |
 | Edition label | `2nd ed.` | `2nd edn.` |
-| DOI / URL prefix & ending | Bare `https://doi.org/...` or `https://...`, no trailing period | `Available at: https://doi.org/...` or `Available at: URL` (no trailing period after DOI/URL) |
+| DOI / URL prefix & ending | Bare `https://doi.org/...` or `https://...`, no trailing full stop | `Available at: https://doi.org/...` or `Available at: URL` (no trailing full stop after DOI/URL) |
 | Retrieval / access dates | Only on dynamic/unarchived webpages (`is_dynamic_web=True`) | Printed as `(Accessed: D Month YYYY).` on URL-only online sources and `(in press)` works (omitted on published DOI works) |
 | Group-author abbreviations | Introduced on first cite `[ABBR]`, then `ABBR` | Full name retained |
 | Reference author cap | Up to 20 listed; 21+ uses first 19 `, ... ` last | All authors listed |

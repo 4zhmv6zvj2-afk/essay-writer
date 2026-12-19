@@ -48,7 +48,7 @@ def render_workflow() -> str:
     for spec in REVIEWER_TOOL_SPECS:
         desc = " ".join((spec.description or "").split())
         lines.append(
-            f"| `{spec.name}` | Reviewer (`essay-writer --reviewer`, read-only) | {desc} |"
+            f"| `{spec.name}` | Reviewer (`essay-writer --reviewer`, read-only inspect / verdict-only writes) | {desc} |"
         )
     return shell.replace("<!-- generated:vnext_tools -->", "\n".join(lines))
 

@@ -4,11 +4,11 @@
 
 ## Precedence
 
-The module brief, do not invent sources, approve the checkpoint, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
+The module brief, do not invent sources, approve the checkpoint, and the report's confirmed referencing style still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations follow the confirmed style: **Harvard (Cite Them Right, UK, 13th ed.)** (`docs/referencing-harvard.md`, default when silent), **Harvard (Australian / UNSW)** (`docs/referencing-harvard-au.md`), or **APA 7th Edition** (`docs/referencing-apa.md`).
 
-Essay Bot and Grok Build walk the phase checklist internally while structured records live in `sequence.db`. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean confirmation prompt. Bullets or a table are fine when the content is long. Limits the person must know, such as Phase 1 limiting conditions, always appear in that prose.
+Antigravity App and Essay Bot / Grok Build walk the phase checklist internally while structured records live in `sequence.db`. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean confirmation prompt. Bullets or a table are fine when the content is long. Limits the person must know, such as Phase 1 limiting conditions, always appear in that prose.
 
-The Business School *Writing a report* PDF is the primary report voice. Engineering and science pages do not override that voice. Engineering author-date advice, and the Business PDF’s statement that most courses require Harvard, do not switch the style.
+The Business School *Writing a report* PDF is the primary report voice. Engineering and science pages do not override that voice. Generic engineering author-date remarks, and the Business PDF's statement that most courses require Harvard, do not override the assignment's confirmed referencing style.
 
 ## When to open this file
 
@@ -70,15 +70,15 @@ Write the report as an argument that answers the question. The critical-review n
 
 A section the brief names as reflection uses the reflective-writing rules in `docs/academic-writing-helpers.md`. The rest of the report stays a report.
 
-Do not invent sources. Complete independent review and Stop 4 approval before treating the draft as locked for final Word compilation.
+Complete Stop 3 (Micro Writing Sheet via `writing_sheet_create` / `writing_sheet_import`, or `writing_sheet_skip`), then draft one section at a time via `next_section` → `commit_section` as detailed in `docs/academic-writing-helpers.md`. Do not invent sources. Complete independent review and Stop 4 approval before treating the draft as locked for final Word compilation.
 
 Drafting chat stays quiet until the sections are saved. When the critical-review notes are too long, follow the Phase 3 drafting checklist in `docs/academic-writing-helpers.md`: drop only a repeated model line, then groups that fit, then a re-opened passage. Do not cut a note short in silence, and do not invent a quotation.
 
 ## Phase 4 (`VERIFY_AND_REVISE`): Re-read, feedback, edit, and citations
 
 - **Re-read and ask for feedback:** Use the shared checklists in `docs/academic-writing-helpers.md`. The structure test is the report’s sections. On the default path those sections are the Business PDF’s. The engineering case-study shape is not this test unless the brief is that case.
-- **Edit and redraft your report:** The Business PDF conclusion summarises and evaluates the findings, with limitations, in qualified language. Recommendations appear only as the brief allows, as that PDF’s “should” statements (who, what, where, when, how, and sometimes cost). Do not use the engineering marker list as this test. The default quality test is **What makes a good report (business)** below. Shared re-read and redraft habits are in `docs/academic-writing-helpers.md`. When rolling forward a completed or edited report to Version `N+1`, students choose a restart point (Stages 1–4, default Stage 4 — Verify and revise).
-- **References and citations:** Use `docs/referencing-harvard.md` only. Independent review (`essay_review`) and Stop 4 approval run before the tool compiles the final `.docx`.
+- **Edit and redraft your report:** The Business PDF conclusion summarises and evaluates the findings, with limitations, in qualified language. Recommendations appear only as the brief allows, as that PDF’s “should” statements (who, what, where, when, how, and sometimes cost). Do not use the engineering marker list as this test. The default quality test is **What makes a good report (business)** below. Shared re-read and redraft habits are in `docs/academic-writing-helpers.md`. When rolling forward a completed or edited report to Version `N+1`, students choose a restart point (`Stages 1–4` in the roll-forward UI correspond to Phases 1–4; default Stage 4 — Verify and revise).
+- **References and citations:** Follow the confirmed referencing style (`docs/referencing-harvard.md`, `docs/referencing-harvard-au.md`, or `docs/referencing-apa.md`). Independent review (`essay_review`) and Stop 4 approval run before the tool compiles the final `.docx`.
 
 ## Phase 5 (`COMPILE`): Finish the Word file
 
@@ -105,7 +105,7 @@ Not every section below is in every report. University reports still show and ap
 | Conclusion | Always. Summarise and evaluate the findings, including the key recommendations. It may identify limitations. The language is qualified, as in the discussion. |
 | Recommendations | Not always a separate section. Point or numbered form. Usually “should” statements: who should do what, where, when, how, and sometimes at what cost. |
 | Appendix | Charts, tables, and other detail that would clog the body. A table or figure the argument depends on may stay in the body. |
-| References | Harvard Referencing. See `docs/referencing-harvard.md`. |
+| References | Confirmed style: UK Harvard (`docs/referencing-harvard.md`), Australian Harvard (`docs/referencing-harvard-au.md`), or APA 7th (`docs/referencing-apa.md`). |
 
 Example main headings the PDF names, which are not always present: introduction, literature review, methodology, findings, discussion, conclusion.
 

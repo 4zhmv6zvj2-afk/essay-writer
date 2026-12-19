@@ -4,9 +4,9 @@
 
 ## Precedence
 
-The module brief, do not invent sources, approve the checkpoint, and Harvard Referencing still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations are in `docs/referencing-harvard.md`.
+The module brief, do not invent sources, approve the checkpoint, and the essay's confirmed referencing style still win. Shared checklists, clue words, source use, academic style, reflective writing, and editing habits are in `docs/academic-writing-helpers.md`. Citations follow the confirmed style: **Harvard (Cite Them Right, UK, 13th ed.)** (`docs/referencing-harvard.md`, default when silent), **Harvard (Australian / UNSW)** (`docs/referencing-harvard-au.md`), or **APA 7th Edition** (`docs/referencing-apa.md`).
 
-Essay Bot and Grok Build walk the phase checklist internally while structured records live in `sequence.db`. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean confirmation prompt. Bullets or a table are fine when the content is long. Limits the person must know, such as Phase 1 limiting conditions, always appear in that prose.
+Antigravity App and Essay Bot / Grok Build walk the phase checklist internally while structured records live in `sequence.db`. Never dump the checklist on the user. Student-facing chat is only what the person must know: warm, concise helper prose, and a clean confirmation prompt. Bullets or a table are fine when the content is long. Limits the person must know, such as Phase 1 limiting conditions, always appear in that prose.
 
 ## When to open this file
 
@@ -60,15 +60,15 @@ Write the essay as an argument that answers the question. The critical-review no
 
 A section the brief names as reflection uses the reflective-writing rules in `docs/academic-writing-helpers.md`. The rest of this file stays an essay.
 
-Paraphrase, summary, and quotation follow the source-use note in `docs/academic-writing-helpers.md`. Opposing views come only from gathered material. Do not invent sources. Complete independent review and Stop 4 approval before treating the draft as locked for final Word compilation.
+Complete Stop 3 (Micro Writing Sheet via `writing_sheet_create` / `writing_sheet_import`, or `writing_sheet_skip`), then draft one section at a time via `next_section` → `commit_section` as detailed in `docs/academic-writing-helpers.md`. Paraphrase, summary, and quotation follow the source-use note in `docs/academic-writing-helpers.md`. Opposing views come only from gathered material. Do not invent sources. Complete independent review and Stop 4 approval before treating the draft as locked for final Word compilation.
 
 Drafting chat stays quiet until the sections are saved. When the critical-review notes are too long, follow the Phase 3 drafting checklist in `docs/academic-writing-helpers.md`: drop only a repeated model line, then groups that fit, then a re-opened passage. Do not cut a note short in silence, and do not invent a quotation.
 
 ## Phase 4 (`VERIFY_AND_REVISE`): Re-read, feedback, edit, and citations
 
 - **Re-read and ask for feedback:** Use the shared checklists in `docs/academic-writing-helpers.md`. The structure test is **Essay shape** below.
-- **Edit and redraft your essay:** The conclusion adds nothing new. Each paragraph supports the thesis. Shared re-read and redraft habits are in `docs/academic-writing-helpers.md`. When rolling forward a completed or edited essay to Version `N+1`, students choose a restart point (Stages 1–4, default Stage 4 — Verify and revise).
-- **References and citations:** Use `docs/referencing-harvard.md` only. Independent review (`essay_review`) and Stop 4 approval run before the tool compiles the final `.docx`.
+- **Edit and redraft your essay:** The conclusion adds nothing new. Each paragraph supports the thesis. Shared re-read and redraft habits are in `docs/academic-writing-helpers.md`. When rolling forward a completed or edited essay to Version `N+1`, students choose a restart point (`Stages 1–4` in the roll-forward UI correspond to Phases 1–4; default Stage 4 — Verify and revise).
+- **References and citations:** Follow the confirmed referencing style (`docs/referencing-harvard.md`, `docs/referencing-harvard-au.md`, or `docs/referencing-apa.md`). Independent review (`essay_review`) and Stop 4 approval run before the tool compiles the final `.docx`.
 
 ## Phase 5 (`COMPILE`): Finish the Word file
 

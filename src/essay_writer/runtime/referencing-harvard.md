@@ -1,6 +1,6 @@
 # Harvard Referencing
 
-Essay Writer uses **Harvard Referencing** (author and year). The full university handbook is not in this repository. Do not invent a source type that this note does not cover, and do not copy habits from old scripts as if they were the handbook.
+Essay Writer supports three referencing styles; this guide covers **Harvard (Cite Them Right, UK, 13th ed.)** (`style_id: "harvard_ctr"`, default when a brief is silent). The other supported styles are documented in [referencing-harvard-au.md](referencing-harvard-au.md) (Australian / UNSW, `harvard_au`) and [referencing-apa.md](referencing-apa.md) (APA 7th Edition, `apa7`). Do not invent a source type that this note does not cover, and do not copy habits from old scripts as if they were the handbook.
 
 The rules below are an author-date Harvard style. Where two examples in this note disagree, follow the later one.
 
@@ -19,7 +19,7 @@ Plymouth Cite Them Right **is** Harvard referencing. It is this Harvard style, n
 - CSL file: none checked in. Do not invent a CSL file from memory or from an old script.
 - The author-date rules in this note follow *Cite Them Right* (13th ed.) patterns for all 17 `SourceType` templates implemented by `camp_cite.styles.harvard_ctr`.
 
-APA is not this style.
+`harvard_au` (Australian / UNSW; see `docs/referencing-harvard-au.md`) and `apa7` (APA 7th Edition; see `docs/referencing-apa.md`) are separate supported styles.
 
 ## Official Handbook Section Map (Cite Them Right, 13th ed.)
 
@@ -36,7 +36,7 @@ APA is not this style.
 | `software` | Computer programs/software & Generative AI | `(Creator, Year)` — never invent student name for private prompts |
 | `social_media` | Social media (G26.2) | `(Author, Year)` or `(@handle, Year)` if handle-only |
 | `audiovisual` | Audiovisual media (Films, Videos, Podcasts, TV, Webinars) | Films title-led `(*Title*, Year)`; videos/podcasts `(Creator, Year)` |
-| `legislation` | Legal material — Legislation (UK, HK, CN, AU, US, EU) | Italicized title `(*Equality Act 2010*, s. 13)` |
+| `legislation` | Legal material — Legislation (UK, HK, CN, AU, US, EU) | Italicised title `(*Equality Act 2010*, s. 13)` |
 | `case_law` | Legal material — Cases (UK, HK, CN, AU, US, EU) | Single-quoted case name `('R v. Smith', 2018)` |
 | `conference_paper` | Conferences (published proceedings & unpublished papers) | `(Author, Year)` |
 | `dataset` | Datasets | `(Author, Year)` |
@@ -58,7 +58,7 @@ Harvard here is an author-date system. Two parts: a citation in the text, and a 
 - Several sources in one pair of brackets, oldest first. Works from the same year go in alphabetical order: `(Midgley, 1994; Smith, 1994; UNCHS, 1996; Gandelsonas, 2002)`.
 - No personal author: cite the organisation that produced the work.
 - No author and no organisation: cite the title.
-- Films and legislation are cited by italicized title (`(*Parasite*, 2019)`, `(*Equality Act 2010*, s. 13)` — omitting a duplicate comma-year when the year is already in the Act title). Cases are cited in single quotation marks (`('R v. Smith', 2018)`).
+- Films and legislation are cited by italicised title (`(*Parasite*, 2019)`, `(*Equality Act 2010*, s. 13)` — omitting a duplicate comma-year when the year is already in the Act title). Cases are cited in single quotation marks (`('R v. Smith', 2018)`).
 - A short quotation uses double quotation marks and includes the page. A longer quotation is indented, has no quotation marks, and includes the page. The library FAQ treats about three lines as the break.
 - An omission inside a quotation is an ellipsis. Words you insert are in square brackets. Do not change the meaning.
 - A source you have not read: find the original if you can. If you cannot, name it with “quoted in” or “cited in”, and put only the work you read in the reference list.
@@ -66,7 +66,7 @@ Harvard here is an author-date system. Two parts: a citation in the text, and a 
 
 ### Reference list
 
-The later tutorial page is the one to follow. An earlier page in the same file still says `et al.` in the list after three authors, and `6th ed.` Ignore that earlier page.
+Follow the *Cite Them Right* (13th ed.) reference-list rules below; ignore older `6th ed.` examples or guides that print `et al.` in the reference list after three authors.
 
 - Heading: **References**.
 - Order: alphabetical by the first author's family name, or by the organisation, or by the title when there is no author, then by year, then by title. Films, legislation, and cases sort by title. Two works with the same author and year are `2018a` and `2018b`, in title order, in the list and in the text.
@@ -82,7 +82,7 @@ The later tutorial page is the one to follow. An earlier page in the same file s
 Patterns from *Cite Them Right* (13th ed.):
 
 - Book: `Surname, Initial. (Year) Title. 6th edn. Publisher.` The title is italic.
-- Journal article: `Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start–end. Available at: https://doi.org/10.xxxx/xxxxx` The journal title is italic (no trailing period after DOI; `, article 1157` for article numbers).
+- Journal article: `Surname, Initial. (Year) 'Article title', Journal Title, volume(issue), pp. start–end. Available at: https://doi.org/10.xxxx/xxxxx` The journal title is italic (no trailing full stop after DOI; `, article 1157` for article numbers).
 - Advance online article (G2.2): `Surname, Initial. (Year) 'Article title', Journal Title (in press). Available at: https://doi.org/10.xxxx/xxxxx (Accessed: Day Month Year).`
 - Organisation web page: `Organisation (Year) Title. Available at: URL (Accessed: 17 May 2022).` The title is italic.
 - Chapter: `Surname, Initial. (Year) 'Chapter title', in Editor (ed.) Book title. 5th edn. Publisher, pp. start–end.` The book title is italic.
@@ -108,11 +108,11 @@ Patterns from *Cite Them Right* (13th ed.):
 - Dataset (G17.3): `Author (Year) 'Dataset title' (Version X). Archive/Publisher. Available at: https://doi.org/...` (or URL + `(Accessed: Day Month Year).` when no DOI; dataset title is single-quoted and roman).
 - Technical standard (G17.1): `Issuing Organisation (Year) *Standard Code: Standard title*. Publisher.` (or `Available at: URL (Accessed: Day Month Year).`; never repeat the code if the title already starts with it, and never invent publisher).
 
-The tutorial’s own exercise still prints one `et al.` list entry and one `6th ed.` chapter line. Those examples disagree with the later rules above. Follow the rules, not those two lines.
+Older guides and worked examples occasionally show `et al.` in a reference-list entry or `6th ed.` chapter formatting; follow the *Cite Them Right* (13th ed.) rules above instead.
 
 ## What the Word file prints today
 
-The printer in `src/essay_writer/citations/textutil.py` and `src/essay_writer/word/render.py` emits the Cite Them Right Harvard lines recorded above across all 17 source types. Every compiled student-facing Word deliverable (`<module>-final.docx`) uses this same list. A surname alone is not an entry.
+The formatter in `src/camp_cite/styles/harvard_ctr/`, wired into Essay Writer through `src/essay_writer/citations/camp_cite_adapter.py` and `src/essay_writer/word/render.py`, emits the Cite Them Right Harvard lines recorded above across all 17 source types. Every compiled student-facing Word deliverable (`<module>-final.docx`) using `harvard_ctr` uses this same list. A surname alone is not an entry.
 
 - Heading: **References**.
 - A journal title, law report/database name, book title, report title, film title, legislation title, software/standard title, or conference proceedings title is italic. An article title, dataset title (G17.3), social media post, or case name is in single quotation marks and is not italic.
@@ -125,7 +125,7 @@ The printer in `src/essay_writer/citations/textutil.py` and `src/essay_writer/wo
 
 ## Local subject notes
 
-Optional module notes on this computer (a personal notes folder). Layout matches `Essay-writer/<module>/` (for example `Essay-writer/MOD1004AA/`). This tool does not invent that note. A passage from those notes may be cited only when it was read (`origin: kb1`, `read: true`, and the excerpt that was read).
+Optional module notes on this computer (a personal notes folder). Layout matches `Essay-writer/<module>/` (for example `Essay-writer/MOD1004AA/`). This tool does not invent that note. A passage from those notes may be cited only when it has been opened and read, keeping the matching excerpt.
 
 ## What a reference may contain
 
@@ -136,7 +136,7 @@ Missing pages, DOIs, volumes, access dates, and journal titles stay blank when t
 ## What is not a source
 
 - `docs/samples-study.md` records synthetic teaching patterns for rubrics and feedback. Habits in that note, including reference-list lines, are not gathered sources and are not this style.
-- Clarify answers (`objective`, `background`, `issues`, `guidance`) frame the question. They are not evidence.
+- Background framing notes or brief-clarification answers in chat frame the question; they are not evidence.
 - Student names and student numbers are not written.
 
 Do not invent sources for any citation this tool emits.
