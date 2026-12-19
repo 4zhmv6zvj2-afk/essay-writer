@@ -56,8 +56,11 @@ _HIGH_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset({"number_misma
 _LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
     {"weak_overlap", "excerpt_unlocated"}
 )
-SemanticAuditFlag = Literal["contradicted", "extrapolatory"]
-VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset({"contradicted", "extrapolatory"})
+SemanticAuditFlag = Literal["contradicted", "not_addressed", "overclaims"]
+VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset(
+    {"contradicted", "not_addressed", "overclaims"}
+)
+LEGACY_CLAIM_LABEL_ALIASES: Final[dict[str, str]] = {"extrapolatory": "overclaims"}
 SemanticAdvisoryFlag = Literal["secondary_citation_risk", "close_paraphrase_verify"]
 VALID_SEMANTIC_ADVISORY_FLAGS: Final[frozenset[str]] = frozenset(
     {"secondary_citation_risk", "close_paraphrase_verify"}
@@ -69,16 +72,17 @@ _SEMANTIC_ADVISORY_FLAG_ORDER: Final[tuple[str, ...]] = (
 ADVISORY_FLAG_THRESHOLD: Final[float] = 0.75
 PATCHWRITE_MIN_PROSE_WORDS: Final[int] = 12
 CLAIM_CHOICE_LABELS: Final[frozenset[str]] = frozenset(
-    {"supported", "extrapolatory", "contradicted"}
+    {"supported", "overclaims", "contradicted", "not_addressed"}
 )
-ClaimVerdictLabel = Literal["supported", "extrapolatory", "contradicted", "uncertain"]
+ClaimVerdictLabel = Literal["supported", "overclaims", "contradicted", "not_addressed", "uncertain"]
 CLAIM_VERDICT_LABELS: Final[frozenset[str]] = frozenset(
-    {"supported", "extrapolatory", "contradicted", "uncertain"}
+    {"supported", "overclaims", "contradicted", "not_addressed", "uncertain"}
 )
 SemanticAuditStatus = Literal[
     "supported",
-    "extrapolatory",
+    "overclaims",
     "contradicted",
+    "not_addressed",
     "uncertain",
     "skipped_cap",
     "skipped_provider_error",
@@ -89,8 +93,9 @@ SemanticAuditStatus = Literal[
 VALID_SEMANTIC_AUDIT_STATUSES: Final[frozenset[str]] = frozenset(
     {
         "supported",
-        "extrapolatory",
+        "overclaims",
         "contradicted",
+        "not_addressed",
         "uncertain",
         "skipped_cap",
         "skipped_provider_error",
@@ -99,6 +104,15 @@ VALID_SEMANTIC_AUDIT_STATUSES: Final[frozenset[str]] = frozenset(
         "skipped_unopted",
     }
 )
+
+
+def normalize_claim_verdict_label(raw: object) -> str | None:
+    """Normalize a claim verdict label, mapping legacy ``'extrapolatory'`` to ``'overclaims'``."""
+    if not isinstance(raw, str):
+        return None
+    return LEGACY_CLAIM_LABEL_ALIASES.get(raw, raw)
+
+
 _SKIPPED_STATUS_TO_REASON: Final[dict[str, str]] = {
     "skipped_cap": "cap",
     "skipped_provider_error": "provider_error",
@@ -720,15 +734,15 @@ def reduce_claim_grounding_answer(
     choice_answer: Any,
     reversal_answer: Any,
 ) -> ClaimVerdictLabel | None:
-    """Fuse 3-way choice distribution + reversal ``noul`` probability into one qualitative label.
+    """Fuse 4-way (or legacy 3-way) choice distribution + reversal ``noul`` into one qualitative label.
 
-    Discards all floats immediately; returns ``None`` only when ``choice_answer`` is missing or
-    has an unrecognized choice label outside ``CLAIM_CHOICE_LABELS``.
+    Discards all floats immediately; normalises legacy ``'extrapolatory'`` to ``'overclaims'``;
+    returns ``None`` only when ``choice_answer`` is missing or outside ``CLAIM_CHOICE_LABELS``.
     """
     if choice_answer is None:
         return None
-    raw_choice = getattr(choice_answer, "choice", None)
-    if not isinstance(raw_choice, str) or raw_choice not in CLAIM_CHOICE_LABELS:
+    norm_choice = normalize_claim_verdict_label(getattr(choice_answer, "choice", None))
+    if norm_choice is None or norm_choice not in CLAIM_CHOICE_LABELS:
         return None
 
     raw_rev = getattr(reversal_answer, "probability", None) if reversal_answer is not None else None
@@ -742,27 +756,38 @@ def reduce_claim_grounding_answer(
         candidate_probs: dict[str, float] = {}
         valid_dist = True
         for k, v in raw_probs.items():
-            if not isinstance(k, str) or k not in CLAIM_CHOICE_LABELS:
+            canon_k = normalize_claim_verdict_label(k)
+            if canon_k is None or canon_k not in CLAIM_CHOICE_LABELS or canon_k in candidate_probs:
                 valid_dist = False
                 break
             prob_val = _valid_unit_probability(v)
             if prob_val is None:
                 valid_dist = False
                 break
-            candidate_probs[k] = prob_val
+            candidate_probs[canon_k] = prob_val
         if valid_dist and abs(sum(candidate_probs.values()) - 1.0) <= 0.02:
             parsed_probs = candidate_probs
 
     if parsed_probs is not None:
         p_con = parsed_probs.get("contradicted", 0.0)
-        p_ext = parsed_probs.get("extrapolatory", 0.0)
+        p_ovr = parsed_probs.get("overclaims", 0.0)
+        p_na = parsed_probs.get("not_addressed", 0.0)
         p_sup = parsed_probs.get("supported", 0.0)
         if p_rev >= 0.70 or (p_con >= 0.55 and p_rev >= 0.35) or p_con >= 0.70:
             return "contradicted"
-        if p_ext >= 0.45 and p_ext > p_sup and p_ext > p_con and p_con < 0.40 and p_rev < 0.50:
-            return "extrapolatory"
-        if p_sup >= 0.45 and p_sup > p_ext and p_sup > p_con and p_con < 0.40 and p_rev < 0.50:
-            return "supported"
+        if p_con < 0.40 and p_rev < 0.50:
+            others: tuple[tuple[ClaimVerdictLabel, float], ...] = (
+                ("overclaims", p_ovr),
+                ("not_addressed", p_na),
+                ("supported", p_sup),
+            )
+            best_lbl, best_p = max(others, key=lambda item: item[1])
+            if (
+                best_p >= 0.45
+                and best_p > p_con
+                and all(best_p > other_p for other_lbl, other_p in others if other_lbl != best_lbl)
+            ):
+                return best_lbl
         return "uncertain"
 
     if p_rev >= 0.70:
@@ -813,7 +838,8 @@ def build_semantic_audit_coverage(
     audited = 0
     skipped_counts: dict[str, int] = {}
     for sid in eligible_sentence_ids:
-        status = semantic_statuses.get(sid, "skipped_unopted")
+        raw_status = semantic_statuses.get(sid, "skipped_unopted")
+        status = normalize_claim_verdict_label(raw_status) or "skipped_unopted"
         if status in CLAIM_VERDICT_LABELS:
             audited += 1
         else:
@@ -839,19 +865,17 @@ def attach_semantic_audit_flags(
     for item in audit_items:
         copied = dict(item)
         sid = copied.get("sentence_id")
-        raw_flag = semantic_flags.get(sid) if (isinstance(sid, str) and semantic_flags) else None
-        flag: str | None = (
-            raw_flag
-            if (isinstance(raw_flag, str) and raw_flag in VALID_SEMANTIC_AUDIT_FLAGS)
-            else None
+        norm_flag = normalize_claim_verdict_label(
+            semantic_flags.get(sid) if (isinstance(sid, str) and semantic_flags) else None
         )
-        raw_status = (
+        flag: str | None = norm_flag if (norm_flag in VALID_SEMANTIC_AUDIT_FLAGS) else None
+        norm_status = normalize_claim_verdict_label(
             semantic_statuses.get(sid) if (isinstance(sid, str) and semantic_statuses) else None
         )
-        if isinstance(raw_status, str) and raw_status in VALID_SEMANTIC_AUDIT_STATUSES:
-            status: str = raw_status
-        elif isinstance(raw_flag, str) and raw_flag in CLAIM_VERDICT_LABELS:
-            status = raw_flag
+        if norm_status is not None and norm_status in VALID_SEMANTIC_AUDIT_STATUSES:
+            status: str = norm_status
+        elif norm_flag is not None and norm_flag in CLAIM_VERDICT_LABELS:
+            status = norm_flag
         else:
             status = "skipped_unopted"
         raw_advisory = (
@@ -875,10 +899,10 @@ def merge_priority_audit_sentence_ids(
 
     Order:
     - Tier 0: semantic ``contradicted``
-    - Tier 1: deterministic ``number_mismatch`` / ``no_overlap``
-    - Tier 2: semantic ``extrapolatory`` or ``secondary_citation_risk`` (manuscript order)
-    - Tier 3: ``close_paraphrase_verify`` or deterministic ``excerpt_unlocated`` first (manuscript order),
-      followed by deterministic ``weak_overlap`` (manuscript order).
+    - Tier 1: semantic ``not_addressed`` or deterministic ``number_mismatch`` / ``no_overlap``
+    - Tier 2: semantic ``overclaims`` (or legacy ``extrapolatory``) or ``secondary_citation_risk``
+    - Tier 3: ``close_paraphrase_verify`` or deterministic ``excerpt_unlocated`` first,
+      followed by deterministic ``weak_overlap``.
     Deduplicated and restricted strictly to sentence IDs present in ``audit_items``.
     """
     tier0: list[str] = []
@@ -899,11 +923,8 @@ def merge_priority_audit_sentence_ids(
             if (semantic_flags and sid in semantic_flags)
             else item.get("semantic_audit_flag")
         )
-        sem_flag = (
-            raw_flag
-            if (isinstance(raw_flag, str) and raw_flag in VALID_SEMANTIC_AUDIT_FLAGS)
-            else None
-        )
+        norm_flag = normalize_claim_verdict_label(raw_flag)
+        sem_flag = norm_flag if (norm_flag in VALID_SEMANTIC_AUDIT_FLAGS) else None
         raw_advisory: object = (
             semantic_advisory_flags.get(sid)
             if (semantic_advisory_flags and sid in semantic_advisory_flags)
@@ -922,9 +943,9 @@ def merge_priority_audit_sentence_ids(
 
         if sem_flag == "contradicted":
             tier0.append(sid)
-        elif signals & _HIGH_PRIORITY_SUPPORT_SIGNALS:
+        elif sem_flag == "not_addressed" or (signals & _HIGH_PRIORITY_SUPPORT_SIGNALS):
             tier1.append(sid)
-        elif sem_flag == "extrapolatory" or "secondary_citation_risk" in advisory_set:
+        elif sem_flag == "overclaims" or "secondary_citation_risk" in advisory_set:
             tier2.append(sid)
         elif "close_paraphrase_verify" in advisory_set or "excerpt_unlocated" in signals:
             tier3_primary.append(sid)

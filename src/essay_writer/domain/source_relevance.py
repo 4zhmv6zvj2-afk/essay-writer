@@ -662,6 +662,9 @@ def _validate_unit_float(value: object, name: str) -> float:
     return num
 
 
+COUNTER_EVIDENCE_THRESHOLD: Final[float] = 0.75
+
+
 @dataclass(frozen=True)
 class DecisionVerdict:
     """Validated neural decision scores for one candidate source (internal only)."""
@@ -669,10 +672,16 @@ class DecisionVerdict:
     discipline_fit: float
     supports_argument: float
     study_type: str
+    counter_evidence: float | None = None
 
     def __post_init__(self) -> None:
         fit = _validate_unit_float(self.discipline_fit, "discipline_fit")
         sup = _validate_unit_float(self.supports_argument, "supports_argument")
+        counter = (
+            _validate_unit_float(self.counter_evidence, "counter_evidence")
+            if self.counter_evidence is not None
+            else None
+        )
         raw_type = self.study_type.strip().casefold() if isinstance(self.study_type, str) else ""
         normalized_type: StudyType = (
             raw_type if raw_type in VALID_STUDY_TYPES else "other_or_unclear_type"  # type: ignore[assignment]
@@ -680,6 +689,7 @@ class DecisionVerdict:
         object.__setattr__(self, "discipline_fit", fit)
         object.__setattr__(self, "supports_argument", sup)
         object.__setattr__(self, "study_type", normalized_type)
+        object.__setattr__(self, "counter_evidence", counter)
 
 
 @dataclass(frozen=True)
@@ -691,6 +701,7 @@ class QualitativeDecision:
     demoted: bool = False
     check_needed: bool = False
     decision_applied: bool = False
+    offers_counter_evidence: bool = False
 
 
 @dataclass(frozen=True)
@@ -1594,9 +1605,21 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                 else:
                     non_borderline_band = "weak"
 
+                offers_counter = (
+                    dv.counter_evidence is not None
+                    and dv.counter_evidence >= COUNTER_EVIDENCE_THRESHOLD
+                )
                 if lex_verdict.title_only:
-                    if is_low_fit or is_borderline:
-                        final_band: RelevanceBand = "weak"
+                    if not is_low_fit and is_borderline and f >= 0.65 and blended >= 0.60:
+                        final_band: RelevanceBand = "partial"
+                        demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
+                        check_needed = True
+                        reason = (
+                            "Title-only record shows strong discipline fit; "
+                            "verify full text before citing."
+                        )
+                    elif is_low_fit or is_borderline:
+                        final_band = "weak"
                         demoted = _BAND_RANK[final_band] < _BAND_RANK[lex_verdict.band]
                         check_needed = True
                         reason = (
@@ -1637,6 +1660,7 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
                     demoted=demoted,
                     check_needed=check_needed,
                     decision_applied=True,
+                    offers_counter_evidence=offers_counter,
                 )
                 sort_score = blended
                 capped_cites = raw_cites if (final_band != "off_topic" or prefer_cocitation) else 0

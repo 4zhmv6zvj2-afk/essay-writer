@@ -13,6 +13,7 @@ from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import audit_cache
 from essay_writer.decisions.audit_cache import (
     AUDIT_CACHE_FILENAME,
+    LEGACY_PLAN_LABEL_ALIASES,
     MAX_AUDIT_ITEMS,
     MAX_RANGE_PAGES,
     PLAN_AUDIT_PROMPT_VERSION,
@@ -45,11 +46,15 @@ PLAN_MIN_EXCERPT_CHARS: Final[int] = 300
 
 _PLAN_CRITERIA: Final[dict[str, str]] = {
     "supports_claim": (
-        "The cited source abstract, findings, or excerpt plausibly supports the planned claim."
+        "The cited source abstract, findings, or excerpt clearly supports the planned claim."
     ),
-    "weak_or_tangential": (
-        "The cited source is only loosely related, off-topic, or provides insufficient evidence "
-        "for the planned claim."
+    "partial_or_weak": (
+        "The cited source is on-topic and touches related ideas, but only partially supports "
+        "the planned claim or leaves key parts unproven."
+    ),
+    "not_addressed": (
+        "The cited source does not address the planned claim (off-topic, wrong aspect, or "
+        "missing the claimed finding)."
     ),
     "contradicts_claim": (
         "The cited source reports findings or conclusions that directly contradict or reverse "
@@ -104,7 +109,10 @@ def _normalize_carry_forward_pages(page: str | None) -> tuple[str, ...]:
 
 def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | None:
     """Apply high-confidence contradiction floor and return a zero-float qualitative label."""
-    if ans.choice not in PLAN_VERDICT_LABELS:
+    if not isinstance(ans.choice, str):
+        return None
+    norm_choice = LEGACY_PLAN_LABEL_ALIASES.get(ans.choice, ans.choice)
+    if norm_choice not in PLAN_VERDICT_LABELS:
         return None
     probs = ans.probabilities
     valid_probs: dict[str, float] | None = None
@@ -112,9 +120,13 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
         candidate: dict[str, float] = {}
         is_valid = True
         for k, v in probs.items():
+            if not isinstance(k, str):
+                is_valid = False
+                break
+            canon_k = LEGACY_PLAN_LABEL_ALIASES.get(k, k)
             if (
-                not isinstance(k, str)
-                or k not in PLAN_VERDICT_LABELS
+                canon_k not in PLAN_VERDICT_LABELS
+                or canon_k in candidate
                 or isinstance(v, bool)
                 or not isinstance(v, (int, float))
             ):
@@ -124,19 +136,19 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
             if not math.isfinite(val) or val < 0.0 or val > 1.0:
                 is_valid = False
                 break
-            candidate[k] = val
+            candidate[canon_k] = val
         if is_valid and abs(sum(candidate.values()) - 1.0) <= 0.02:
             valid_probs = candidate
     if valid_probs is not None:
         contra_prob = valid_probs.get("contradicts_claim", 0.0)
         if contra_prob >= PLAN_CONTRADICTION_MIN_PROB:
             return "contradicts_claim"
-        if ans.choice == "contradicts_claim":
-            return "weak_or_tangential"
-        return ans.choice
-    if ans.choice == "contradicts_claim":
-        return "weak_or_tangential"
-    return ans.choice
+        if norm_choice == "contradicts_claim":
+            return "partial_or_weak"
+        return norm_choice
+    if norm_choice == "contradicts_claim":
+        return "partial_or_weak"
+    return norm_choice
 
 
 def _build_plan_envelope(
@@ -243,7 +255,7 @@ def load_unresolved_plan_contradictions(
     provider_preference: str | None = None,
     expected_primary_provider: str | None = None,
 ) -> PlanContradictionCarryForward:
-    """Load read-only unresolved Stop 1 contradictions for ``graph`` from cached ``plan_audit_v3``.
+    """Load read-only unresolved Stop 1 contradictions for ``graph`` from cached ``plan_audit_v4``.
 
     Makes zero network calls, writes nothing to disk, requires zero SQLite schema changes,
     respects ``_validate_cache_entry`` and ``"auto"`` primary-provider validation, and fails
@@ -427,7 +439,7 @@ def audit_plan_evidence(
 
     Expands non-skipped claim nodes into deduplicated ``(claim_id, source_id)`` pairs (skipping
     ``counter_evidence`` and ``method_critique`` nodes) and returns
-    ``{"claim_id::source_id": "supports_claim" | "weak_or_tangential" | "contradicts_claim"}``
+    ``{"claim_id::source_id": "supports_claim" | "partial_or_weak" | "not_addressed" | "contradicts_claim"}``
     (zero floats) or ``None`` cleanly when disabled, offline, unconfigured, over budget, or on error.
     """
     if not decision_client.decision_audit_opted_in():
@@ -518,7 +530,8 @@ def audit_plan_evidence(
                 kind="choice",
                 instructions=(
                     f"Evaluate whether the cited source evidence for planned claim-source pair "
-                    f"{qid} supports the claim, is weak/tangential, or directly contradicts the claim."
+                    f"{qid} supports_claim, is partial_or_weak, is not_addressed, or "
+                    "contradicts_claim."
                 ),
                 criteria=_PLAN_CRITERIA,
             )

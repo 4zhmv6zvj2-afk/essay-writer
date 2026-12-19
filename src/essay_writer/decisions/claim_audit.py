@@ -85,6 +85,37 @@ REVERSAL_PROMOTION_THRESHOLD: Final[float] = 0.70
 
 _CLAIM_CRITERIA: Final[dict[str, str]] = {
     "supported": (
+        "The source backs this claim, including cautious downward hedging and fair "
+        "multi-source synthesis."
+    ),
+    "overclaims": (
+        "On-topic, but the claim stretches the source too far (causal leap, stronger "
+        "certainty, or broader scope/generalisation)."
+    ),
+    "contradicted": (
+        "The source says the opposite, reports a different number or direction, or "
+        "directly contradicts the claim."
+    ),
+    "not_addressed": (
+        "The source does not actually cover this claim (wrong page, wrong paper, or "
+        "missing information)."
+    ),
+}
+
+_CLAIM_REVERSAL_CRITERIA: Final[dict[str, str]] = {
+    "true": (
+        "The draft claim directly reverses, negates, flips the direction/sign of, or "
+        "fabricates a conflicting number or conclusion against the cited source passage(s)."
+    ),
+    "false": (
+        "The draft claim preserves the source's direction, uses cautious downward hedging, "
+        "only partially covers or omits detail, or over-generalises without stating the opposite."
+    ),
+}
+
+# Keep Visual Lane (claim_multimodal_audit_v4) strictly 3-label and untouched.
+_MULTIMODAL_CLAIM_CRITERIA: Final[dict[str, str]] = {
+    "supported": (
         "The draft sentence is fairly supported by its bundled cited source passage(s), "
         "respecting cautious downward hedging and multi-source synthesis."
     ),
@@ -642,7 +673,7 @@ def _build_multimodal_claim_envelope(
                     f"for draft claim {cid}, and classify whether the claim is supported, "
                     "extrapolatory, or contradicted."
                 ),
-                criteria=_CLAIM_CRITERIA,
+                criteria=_MULTIMODAL_CLAIM_CRITERIA,
             )
         )
         questions.append(
@@ -1407,8 +1438,8 @@ def _build_text_batch_envelope(
                 question_id=cid,
                 kind="choice",
                 instructions=(
-                    f"Classify whether draft claim {cid} is supported, extrapolatory, or "
-                    "contradicted by its bundled cited source passage(s)."
+                    f"Classify whether draft claim {cid} is supported, overclaims, contradicted, "
+                    "or not_addressed by its bundled cited source passage(s)."
                 ),
                 criteria=_CLAIM_CRITERIA,
             )
@@ -1421,6 +1452,7 @@ def _build_text_batch_envelope(
                     f"Does draft claim {cid} reverse, negate, or directly invert the direction "
                     "or meaning of its cited source passage(s)?"
                 ),
+                criteria=_CLAIM_REVERSAL_CRITERIA,
             )
         )
         has_passage_text = bool(serialized_claim_passages)

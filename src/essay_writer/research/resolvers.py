@@ -1531,13 +1531,17 @@ def _rank_snowball_bucket(
             cand["relevance_band"] = outcome.verdict.band
             cand["matched_terms"] = list(outcome.verdict.matched_terms[:10])
             if outcome.decision_applied:
-                cand["decision"] = {
+                dec_meta: dict[str, Any] = {
                     "band": outcome.verdict.band,
                     "study_type": outcome.study_type,
                     "demoted": outcome.demoted,
                     "check_needed": outcome.check_needed,
                     "reason": outcome.verdict.reason,
+                    "offers_counter_evidence": outcome.offers_counter_evidence,
                 }
+                if outcome.offers_counter_evidence:
+                    dec_meta["advisory_badge"] = "Offers counter-evidence / limitations"
+                cand["decision"] = dec_meta
             out.append(cand)
         return out
 

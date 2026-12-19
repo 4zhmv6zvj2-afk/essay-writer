@@ -24,6 +24,18 @@ from essay_writer.research import safe_url
 
 _DIAG_TOOL: Final[str] = "decision_rerank"
 _ABSTRACT_CHAR_BUDGETS: Final[tuple[int, ...]] = (adapter.MAX_PAPER_ABSTRACT_CHARS, 800, 400, 200)
+_FIT_CRITERIA: Final[dict[str, str]] = {
+    "true": "Same academic discipline and subject domain as the research question.",
+    "false": "Different field or cross-discipline false friend (shared words, wrong topic).",
+}
+_SUPPORT_CRITERIA: Final[dict[str, str]] = {
+    "true": "Provides substantive evidence, findings, or theory relevant to the question.",
+    "false": "Passing mention, tangential note, or lacks material to answer the question.",
+}
+_COUNTER_CRITERIA: Final[dict[str, str]] = {
+    "true": "Explicitly reports null/opposite findings, caveats, limitations, or counter-evidence.",
+    "false": "Neutral discussion, supportive findings, or lacks counter-evidence or limitations.",
+}
 _STUDY_TYPE_CRITERIA: Final[dict[str, str]] = {
     "empirical_study": "Primary empirical, experimental, econometric, observational, or qualitative data study.",
     "review_or_meta_analysis": "Systematic review, meta-analysis, scoping review, or structured synthesis.",
@@ -134,6 +146,7 @@ def _build_rerank_payload(
                     f"Does paper {pid} belong to the same academic discipline and subject domain "
                     "as the research question (not a cross-discipline false friend)?"
                 ),
+                criteria=_FIT_CRITERIA,
             )
         )
         questions.append(
@@ -144,6 +157,7 @@ def _build_rerank_payload(
                     f"Does paper {pid} provide substantive evidence, analysis, or conceptual "
                     "support relevant to answering the research question?"
                 ),
+                criteria=_SUPPORT_CRITERIA,
             )
         )
         questions.append(
@@ -152,6 +166,17 @@ def _build_rerank_payload(
                 kind="choice",
                 instructions=f"Classify paper {pid}'s methodology or document type from its metadata.",
                 criteria=_STUDY_TYPE_CRITERIA,
+            )
+        )
+        questions.append(
+            adapter.DecisionQuestion(
+                question_id=f"{pid}_counter",
+                kind="noul",
+                instructions=(
+                    f"Does paper {pid} explicitly report null or opposite findings, caveats, "
+                    "methodological limitations, or counter-evidence?"
+                ),
+                criteria=_COUNTER_CRITERIA,
             )
         )
 
@@ -166,7 +191,7 @@ def _build_rerank_payload(
         count: int, abs_limit: int
     ) -> tuple[str, list[adapter.DecisionQuestion], dict[str, int]]:
         active_records = paper_records[:count]
-        active_questions = list(questions[: count * 3])
+        active_questions = list(questions[: count * 4])
         if count > 0:
             active_questions.append(adapter.make_sentinel_question())
         active_prefix = {pid: prefix_to_index[pid] for pid, *_rest in active_records}
@@ -238,6 +263,7 @@ def _answers_to_verdicts(
         ans_fit = answers.get(f"{pid}_fit")
         ans_sup = answers.get(f"{pid}_support")
         ans_type = answers.get(f"{pid}_type")
+        ans_counter = answers.get(f"{pid}_counter")
         if ans_fit is None or ans_sup is None or ans_type is None:
             continue
         if ans_fit.probability is None or ans_sup.probability is None or ans_type.choice is None:
@@ -247,11 +273,17 @@ def _answers_to_verdicts(
             if ans_type.choice in VALID_STUDY_TYPES
             else "other_or_unclear_type"
         )
+        counter_prob = (
+            ans_counter.probability
+            if (ans_counter is not None and ans_counter.probability is not None)
+            else None
+        )
         try:
             verdicts[cand_idx] = DecisionVerdict(
                 discipline_fit=ans_fit.probability,
                 supports_argument=ans_sup.probability,
                 study_type=study_type,
+                counter_evidence=counter_prob,
             )
         except ValueError:
             continue
@@ -335,7 +367,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
 
     answers: dict[str, adapter.DecisionAnswer] | None = None
     active_prefix_map: dict[str, int] = {}
-    last_question_count = len(batch_indices) * 3 + 1
+    last_question_count = len(batch_indices) * 4 + 1
     started = time.monotonic()
     deadline_at = started + adapter.DEFAULT_DEADLINE_SECONDS
     total_provider_count = len(providers)
@@ -417,7 +449,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         adapter.emit_decision_diagnostic(
             diag_tool=_DIAG_TOOL,
             outcome="fallback_local",
-            question_count=len(active_prefix_map) * 3 + 1,
+            question_count=len(active_prefix_map) * 4 + 1,
             item_count=len(active_prefix_map),
             provider_count=len(providers),
             elapsed_ms=_elapsed_ms(started),
