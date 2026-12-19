@@ -63,7 +63,7 @@ TypeSafe AI (`jev-1.16.0`) handles **Text Lane** checks only. If you also have G
    > Please turn on optional smarter paper filtering using OpenRouter. First look up OpenRouter's current Decisions API models, prices, and no-training / Zero Data Retention status, recommend 1–2 plain-English options for me to choose from, then open the private Mac pop-up so I can save my key safely and check that it works. Do not ask me to open Terminal or edit any files.
 
 > **First-time OpenRouter model lookup (instruction for Antigravity App):**
-> Before saving an OpenRouter choice, check OpenRouter's live **Decisions API** model list (**never** normal chat LLMs) for current model IDs, pricing, and no-training / Zero Data Retention (ZDR) status. Present **1–2 plain-English options** to the student, wait for their confirmation, and save the confirmed model ID into `setup.json` (`ESSAY_WRITER_DECISION_MODEL`). If the live lookup fails or is unavailable, fall back cleanly to the built-in ZDR-reviewed list: `perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`.
+> Before saving an OpenRouter choice, check OpenRouter's live **Decisions API** model list (**never** normal chat LLMs) for current model IDs, pricing, and no-training / Zero Data Retention (ZDR) status. Present **1–2 plain-English options** to the student, wait for their confirmation, and save the confirmed model ID into `setup.json` (`ESSAY_WRITER_DECISION_MODEL`). If the live lookup fails or is unavailable, fall back cleanly to the built-in list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), which were listed on OpenRouter's Zero Data Retention (ZDR) endpoints list at release time. Essay Writer does not send per-request `provider.zdr` flags on the wire; students wanting strict enforcement can enable ZDR and no-training rules in their OpenRouter account privacy settings.
 
 ### Option 4 (Advanced — Using Google Cloud Credits): Google Cloud
 
@@ -140,7 +140,7 @@ The private Mac pop-up is only available on macOS. Ask **Antigravity App** in ch
 #### Option C: OpenRouter (Live Decisions API Lookup + Built-In Fallback)
 
 1. Create a key at **https://openrouter.ai/keys**.
-2. Check OpenRouter's live **Decisions API** model list (never normal chat LLMs) for current IDs, pricing, and no-training / ZDR status, confirm the student's choice, and record it in `setup.json` as `ESSAY_WRITER_DECISION_MODEL`. If the lookup fails, fall back cleanly to the built-in OpenRouter list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`).
+2. Check OpenRouter's live **Decisions API** model list (never normal chat LLMs) for current IDs, pricing, and no-training / ZDR status, confirm the student's choice, and record it in `setup.json` as `ESSAY_WRITER_DECISION_MODEL`. If the lookup fails, fall back cleanly to the built-in OpenRouter list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), listed on OpenRouter's ZDR endpoints list at release time. Essay Writer does not send per-request `provider.zdr` flags on the wire; enable ZDR and no-training rules in OpenRouter account privacy settings for strict enforcement.
 3. Save the key privately on macOS (input is hidden):
    ```text
    essay-writer --set-keys --key openrouter
