@@ -408,7 +408,8 @@ def test_the_operator_doc_names_the_mode_and_the_dev_fallback() -> None:
     assert "dev-only degradation" in text
     assert "incident.jsonl" in text
     assert "are not members" in text
-    assert "Two processes can still pass each other." in text
+    assert ".incident.jsonl.lock" in text
+    assert "fcntl" in text
     ignored = (ROOT / ".gitignore").read_text(encoding="utf-8")
     assert "incident.jsonl" in ignored
     assert "incident.jsonl.1" in ignored

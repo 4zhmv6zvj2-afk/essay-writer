@@ -44,7 +44,7 @@ On a fresh Mac, invoking `/usr/bin/python3` triggers an Apple Command Line Tools
 Unpack the release archive into `~/Library/Application Support/EssayWriter/install`.
 
 - **If no real Python 3.12+ or `uv` exists (brand-new Mac or older Python — primary zero-Python starter flow):**
-  1. **Do not invoke `/usr/bin/python3`.** (Only the Stage 1 starter `./bootstrap.sh` on macOS/Linux — or `powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1` on Windows — acquires pinned SHA-256-verified `uv` and Python `3.15` after `--install-python`. Running `./bootstrap.sh --attach-antigravity` without a usable `.venv` and without `--install-python` prints `python_missing` or `python_too_old` with `needs_consent: true` and installs nothing.)
+  1. **Do not invoke `/usr/bin/python3`.** (On macOS/Linux, the Stage 1 starter `./bootstrap.sh` acquires pinned SHA-256-verified `uv` and Python `3.15` after `--install-python`. Running `./bootstrap.sh --attach-antigravity` without a usable `.venv` and without `--install-python` prints `python_missing` or `python_too_old` with `needs_consent: true` and installs nothing.)
   2. Ask one plain-language yes/no question in the student's language, for example:
      *"Set up needs a private Python 3.15 helper on this Mac (one-time download). Nothing already installed is changed. Continue?"*
   3. If the student says **No**, stop immediately and leave the Mac unchanged.
@@ -64,7 +64,7 @@ Unpack the release archive into `~/Library/Application Support/EssayWriter/insta
        ```
 
 - **If a real Python 3.12+ (and `uv`, when provisioning) already exists:**
-  1. Run `./bootstrap.sh --attach-antigravity` (to reuse a warm `.venv`) or `<python> first_run.py --attach-antigravity` from `~/Library/Application Support/EssayWriter/install`. This installs hash-pinned `requirements-runtime.txt` first and writes the Antigravity plugin.
+  1. Run `./bootstrap.sh --attach-antigravity` (to reuse a warm `.venv`) or `<python> first_run.py --attach-antigravity` from `~/Library/Application Support/EssayWriter/install`. This installs hash-pinned `requirements-build.txt` and `requirements-runtime.txt` first and writes the Antigravity plugin.
   2. `<python> first_run.py` / `<python> first_run.py --install-python` applies only when Python 3.12+ (and `uv`, when provisioning) is already installed; running `python first_run.py --install-python` without `uv` returns `needs_uv` (exit `4`) with `tip` instead of downloading `uv`. If a project-local environment needs to be provisioned, ask once in plain language and rerun `./bootstrap.sh --install-python --attach-antigravity` (or `<python> first_run.py --install-python --attach-antigravity` when `uv` is present).
 
 Never install `grok` on the Mac. After the plugin is written, instruct the student to quit and reopen Antigravity (or toggle `[Essay Writer](customization://essay-writer)`) and start a new chat so the newly attached MCP server loads.

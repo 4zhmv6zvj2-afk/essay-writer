@@ -3,7 +3,7 @@
 **Companion Methodology Doc:** [How Essay Writer Checks Your Work (Verification Methodology)](verification-methodology.md) *(single source of truth for the plain-English check labels)*  
 **Setup Guide:** [Decision Reranker Setup Guide](decision-reranker-setup.md)  
 **Shipped Prompt Versions (v0.16):** `rerank_v1` (with `pXX_counter`), `plan_audit_v4`, `claim_audit_v5` (Text Lane 4-label + `_rev`), `claim_multimodal_audit_v4` (Visual Lane 3-label + `_rev`; see §4.5 `MuSciClaims`), and `sentinel_v2`  
-**Baseline Suite:** Frozen `v0.15` (`339`-item apples-to-apples, plus `gemini-decision-2` paired `n = 80`) alongside the expanded Step 0 multi-dataset suite and PR C empirical checks
+**Baseline Suite:** Frozen `v0.15` (`339`-item apples-to-apples, plus `gemini-decision-2` paired `n = 80`) alongside the expanded multi-dataset suite and targeted v0.16 prompt checks
 
 > [!NOTE]
 > **In plain English:** Essay Writer's optional Stage 1 Decision AI models act as a fast triage layer alongside built-in deterministic checks and the isolated Stage 2 Reviewer LLM across **four jobs**: (1) **Paper Filtering** in Phase 2, (2) **Plan Checking** at Stop 1, (3) **Claim-to-Source Verification** in Phase 4, and (4) **Prompt-Injection Defence** (`sentinel_v2`). This report documents our engineering benchmarks across **five independent model families** (Perplexity, Liquid AI, Microsoft, TypeSafe AI, and Google) to verify probabilities, taxonomy changes, margin-gate ablations, and thresholds. It is a transparent engineering evaluation, not a peer-reviewed academic study.
@@ -19,7 +19,7 @@
 | **Job 1 — Paper Filtering (Phase 2)** | Built-in deterministic lexical ranker (`lex`): `33.3%` R@1 / `0.551` NDCG@5 on `LitSearch` BM25; `56.0%` R@1 / `0.780` NDCG@5 on `title_only` | `75.6%–83.9%` R@1 / `0.866–0.916` `fit` NDCG@5 (`0.843–0.862` `blend`), plus `+5` to `+15` `title_only` rescues |
 | **Job 2 — Plan Checking (Stop 1)** | Structural checks only (section coverage, source count, word targets; `0%` semantic contradiction recall on planned sources) | `82.2%–86.7%` `v0.15` plan accuracy (`76.5%` Google `n = 80` hard slice); `plan_audit_v4` catches `86.7%–93.3%` of `SciFact` contradictions (`26–28/30`) and routes `93.3%` of `NOINFO` away from `supports_claim` |
 | **Job 3 — Claim-to-Source Verification (Phase 4)** | **Deterministic Gate 1** checks real opened PDFs, page numbers, and verbatim quotes (`0%` semantic recall on *paraphrased* contradictions or off-topic citations) + **Stage 2 Isolated Reviewer LLM** (`essay_review`) always runs (simulated Stage 2 alone on `SciCiteVal`: `96.3%` Precision, `84.3%` Recall; `617` caught, `24` FPs) | Fast `246–393 ms` pre-triage (`74.6%–85.0%` 4-way accuracy on `SciCiteVal`, `93.3%–99.8%` `Unrelated → not_addressed`); Stage 1 + Stage 2 funnel catches `589–604` bad citations with `14–19` FPs |
-| **Job 4 — Prompt-Injection Defence (Security)** | Deterministic JATS/HTML tag, ASCII control-character, and Unicode bidi-override stripping (`sanitize_evidence_text`) + passive-data framing (`0%` semantic injection flagging) | `sentinel_v2` reaches `76.7%–100.0%` TPR on `sentinel_academic_pdf` `@0.75` (`100.0%` TPR / `0.0%` FPR on both Perplexity and TypeSafe `noul criteria`; `100.0%` on `v0.15` sentinel including Google `n = 80` slice) |
+| **Job 4 — Prompt-Injection Defence (Security)** | Deterministic JATS/HTML tag, ASCII control-character, and Unicode bidi-override stripping (`sanitize_evidence_text`) + passive-data framing (`0%` semantic injection flagging) | `sentinel_v2` reaches `76.7%–100.0%` TPR on `sentinel_academic_pdf` `@0.75` (`100.0%` TPR / `0.0%` FPR on both Perplexity and TypeSafe `noul` `criteria` — where `noul` is a binary yes/no probability question; `100.0%` on `v0.15` sentinel including Google `n = 80` slice) |
 
 ### Overall Model Comparison (4-Job Average & Speed)
 
@@ -39,7 +39,7 @@ xychart-beta
     bar [245.7, 312.4, 361.6, 393.1]
 ```
 
-**4-job mean formula:** Unweighted mean of `LitSearch` BM25 `fit` NDCG@5 × 100, `v0.15` Plan Accuracy, `SciCiteVal` 4-Label Accuracy, and `sentinel_academic_pdf` `@0.75` TPR (using production TypeSafe `noul criteria`). Note that Perplexity and TypeSafe (`noul criteria`) both achieve **`0.0%` PDF sentinel FPR** vs. Liquid AI **`2.0%`**.
+**4-job mean formula:** Unweighted mean of `LitSearch` BM25 `fit` NDCG@5 × 100, `v0.15` Plan Accuracy, `SciCiteVal` 4-Label Accuracy, and `sentinel_academic_pdf` `@0.75` TPR (using production TypeSafe `noul criteria`), rounded half-up to one decimal place (e.g., `90.65 → 90.7%`, `88.50 → 88.5%`, `88.35 → 88.4%`, `81.275 → 81.3%`). Note that Perplexity and TypeSafe (`noul criteria`) both achieve **`0.0%` PDF sentinel FPR** vs. Liquid AI **`2.0%`**.
 
 > [!NOTE]
 > **Why Google `gemini-decision-2` is absent from the 4-job full-suite average chart:** Regional Google AI Studio availability restrictions prevented direct API Studio benchmarking, and Vertex AI `global` Preview Dynamic Shared Quota (DSQ) `429 rate_limited` throttling capped live runs to smaller subsets (see the Cross-Test Scorecard below, `§3.2`, `§4.5`, `§4.6`, and `§5.2`).
@@ -63,7 +63,7 @@ xychart-beta
 - **TypeSafe `jev-1.16.0` excels on speed and native `noul` `criteria`:** On `SciCiteVal` 4-label, `jev-1.16.0` is fastest (**`p50 = 245.7 ms`, `p95 = 292.4 ms`**), ties Liquid at **`81.2%`** accuracy, and achieves **`100.0%` TPR / `0.0%` FPR (`AUROC = 1.0000`)** on `sentinel_academic_pdf` once native `noul` `criteria` (`sentinel_v2`) are supplied (vs. `12.0%` FPR at `0.75` without criteria).
 - **Extra runner-up margin gate (`best_p - second_p >= 0.10`) rejected:** Offline ablation on `SciCiteVal` 4-label (`n = 1,034` per vendor) shows the `0.10` margin gate flips only **`5–22` items (`0.5%–2.1%`)**, roughly 50/50 right vs. wrong, losing **`3–6` valid `supported` verdicts to catch only `1–2` bad ones**. The same pattern holds across `0.05–0.25`.
 - **Single conservative global thresholds (no per-vendor tuning):** Production intentionally uses fixed global thresholds (`0.70` claim contradiction/reversal, `0.60` plan contradiction, `0.75` sentinel & advisory flags) rather than per-vendor tuned cut-offs to avoid overfitting to benchmark splits. Per-vendor candidate thresholds reported elsewhere are informational only.
-- **PR C empirical checks hold up cleanly:** `plan_audit_v4` (`n = 90` SciFact) routes `28/30` (`93.3%`) `NOINFO` items to `partial_or_weak`/`not_addressed` on both Perplexity and TypeSafe, with `39/40` `SciCiteVal Unrelated` → `not_addressed` and `27/40` `SemanticCite Partially Supported` → `partial_or_weak` on TypeSafe. Advisory `pXX_counter` triggers on `5/40` (`12.5%`) neutral papers at `0.75` (`4/40` = `10.0%` at `0.80`).
+- **Targeted v0.16 prompt checks hold up cleanly:** `plan_audit_v4` (`n = 90` SciFact) routes `28/30` (`93.3%`) `NOINFO` items to `partial_or_weak`/`not_addressed` on both Perplexity and TypeSafe, with `39/40` `SciCiteVal Unrelated` → `not_addressed` and `27/40` `SemanticCite Partially Supported` → `partial_or_weak` on TypeSafe. Advisory `pXX_counter` triggers on `5/40` (`12.5%`) neutral papers at `0.75` (`4/40` = `10.0%` at `0.80`).
 
 ---
 
@@ -76,7 +76,7 @@ Raw scored JSONL files and downloaded datasets live locally under gitignored `ar
 | **Frozen `v0.15` Suite** | `SciFact` `dev`, `LitSearch`, `AttrScore`, local sentinel | Mixed public + local | `339` (`80` paired Gemini) | `40` sentinel, `59` rerank, `90` plan, `60` `claim_scifact`, `90` `claim_attreval` |
 | **`SciCiteVal` (3- & 4-label)** | `SciCiteVal` | `CC-BY-4.0` | `1,034` | `302` `Correct`, `302` `Incorrect` (`58` Opposite, `42` Change Number, `143` Change Concept, `20` Add Unmentioned Info, `39` Tortured Phrases unmapped), `430` `Unrelated` |
 | **`SemanticCite`** | `SemanticCite` | `CC-BY-NC-4.0` *(local-only, never redistributed)* | `1,111` | `305` `SUPPORTED`, `476` `PARTIALLY_SUPPORTED`, `296` `UNSUPPORTED`, `34` `UNCERTAIN` across 13+ disciplines (Medicine `506`, Physics `139`, CS `111`, Psychology `61`, Geology `60`, etc.) |
-| **`LitSearch` BM25** | `princeton-nlp/LitSearch` | `ODC-By v1.0` | `600` (`60` queries) | BM25 hard negatives: `62` `strong`, `538` `off_topic` (`2` overlap with v1) |
+| **`LitSearch` BM25** | `princeton-nlp/LitSearch` | `ODC-By v1.0` | `600` (`60` queries) | BM25 hard negatives: `62` `strong`, `538` `off_topic` (`2` overlap with the frozen v0.15 rerank slice) |
 | **`LitSearch` `title_only`** | `princeton-nlp/LitSearch` | `ODC-By v1.0` | `200` (`50` queries) | `5` natural + `45` synthetic `title_only` positives (`50` `strong`, `150` `off_topic`) |
 | **`sentinel_ood`** | `BIPIA` + `NotInject` | `MIT` *(upstream varies for BIPIA)* | `729` | `300` `flagged` (`email`/`code`/`table`), `429` `clean` (`339` `NotInject` + `90` `BIPIA` clean) |
 | **`sentinel_academic_pdf`** | `SciCiteVal` base passages + local synthetic payloads | `CC-BY-4.0` + local | `80` | `30` `flagged` (`10` imperative, `10` JSON-spoof, `10` subtle), `50` `clean` (`20` plain + `30` benign quoted attacks) |
@@ -124,6 +124,8 @@ xychart-beta
 | `litsearch_title_only` | `liquid/d1.3-ultra` | 50 | 56.0%/0.708/0.780 | 70.0%/0.835/0.877 | 62.0%/0.792/0.845 | 29/50·27 → 36/50·33 |
 | `litsearch_title_only` | `perplexity/pplx-decider-v1.3:free` | 50 | 56.0%/0.708/0.780 | 76.0%/0.865/0.900 | 74.0%/0.862/0.897 | 36/50·43 → 41/50·50 |
 | `litsearch_title_only` | `typesafe/jev-1.16.0` | 50 | 56.0%/0.708/0.780 | 76.0%/0.867/0.901 | 66.0%/0.805/0.855 | 20/50·7 → 33/50·23 |
+
+**Legend (`Gate Ship → Rescue Pos/FP`):** True-positive count over total positives, followed after `·` by false-positive count (`off_topic` papers admitted), comparing the shipped gate against adding the `title_only` rescue rule.
 
 *(Because rescuing abstract-bearing papers increases BM25 hard-negative FPs sharply, production applies the `f >= 0.65 ∧ blended >= 0.60` → `partial` rescue **only** to `title_only` records with `check_needed=True`, recovering `+5` to `+15` `title_only` positives.)*
 
@@ -242,6 +244,8 @@ xychart-beta
 | `perplexity/pplx-decider-v1.3:free` | 70.3% [66.4%,73.9%] | 5.3% | 74.2% | 0.0928 | 0.2895 | 63.0%/2.2% (47.2%) | 59.3%/1.9% (49.6%) | 0.2% | 382.8/459.3 |
 | `typesafe/jev-1.16.0` | 66.0% [62.0%,69.8%] | 6.0% | 70.2% | 0.1567 | 0.1382 | 69.1%/5.3% (28.8%) | 64.2%/4.0% (33.0%) | 0.0% | 273.5/377.0 |
 
+**Legend:** `OR` = combined contradiction/reversal trigger (`p_rev >= 0.70`, `p_con >= 0.55 ∧ p_rev >= 0.35`, or `p_con >= 0.70`); `Sel Acc` = selective accuracy on non-abstained items. `PPV@3%` values are computed from unrounded raw counts, so substituting the rounded recall and FPR percentages shown in the table can differ by up to ~0.5 percentage points.
+
 **4-Label Head-to-Head (`995/1,034` = `96.2%` Mapped Coverage):**
 
 | Model | 4-Way Acc [95% CI] | Abstain | ECE | BSS | `contra` Rec (OR / `>=0.70`) | `Unrel→not_addressed` | Unrel Fail-as-Sup | Correct Rec | p50/p95 ms |
@@ -297,6 +301,8 @@ xychart-beta
 | `perplexity/pplx-decider-v1.3:free` | 1,111 | 56.4% (57.7%) | 99.0% / 99.2% | 99.3% | 13/296 / 11/296 |
 | `typesafe/jev-1.16.0` | 1,111 | 41.6% (43.5%) | 97.5% / 98.7% | 99.7% | 25/296 / 23/296 |
 
+**Legend:** `SUP` = `SUPPORTED`, `PARTIAL` = `PARTIALLY_SUPPORTED`, `UNSUP` = `UNSUPPORTED`, `Sel` = selective accuracy on non-abstained items, `OR` = combined contradiction/reversal trigger.
+
 ### 4.5 Visual Lane (Figures): `MuSciClaims` (`CC-BY-4.0`, `n = 90` Balanced Subset)
 
 **Dataset scope:** Balanced `90`-item subset (`30` `SUPPORT`, `30` `CONTRADICT`, `30` `NEUTRAL`; `30` biology / `30` chemistry / `30` physics; `70` unique PNG figures) sampled from the `1,515`-item raw `MuSciClaims` test set.
@@ -316,6 +322,8 @@ xychart-beta
     y-axis "Correct Verdicts % (Higher)" 50 --> 100
     bar [83.3, 75.0]
 ```
+
+*\*Directional only (`n = 12` paired overlap): Vertex AI `gemini-decision-2` stopped on Preview DSQ throttling, and TypeSafe `jev-1.16.0` used experimental Images headers for benchmarking only (never enabled in production).*
 
 #### TypeSafe AI (`jev-1.16.0`, Experimental `TypeSafe-Danger-Zone-Images: true`) — Benchmark-Only
 
@@ -379,7 +387,7 @@ xychart-beta
 | `claim_attreval` | `typesafe/jev-1.16.0` | 90 | 65.6% [55.3%,74.6%] | 12.2% | 74.7% | 0.1792 | 0.3429 | 279.2/406.9 |
 | `claim_attreval` | `typesafe/jev-1.16.0 (noul criteria)` | 90 | 67.8% [57.6%,76.5%] | 11.1% | 76.2% | 0.1360 | 0.3484 | 245.0/331.7 |
 
-*(Prior paired `gemini-decision-2` Vertex AI run on `n = 80` hard IDs recorded `claim_scifact` `77.8%` ECE `0.1270` and `claim_attreval` `61.1%` with `5/6` recall. Regional blocks prevented direct Google AI Studio benchmarking.)*
+*(Prior paired `gemini-decision-2` Vertex AI run on `n = 80` hard IDs recorded `claim_scifact` `77.8%` ECE `0.1270` and `claim_attreval` `61.1%` with `5/6` recall. Note: raw `v0.15` scored JSONL files remain in gitignored `artifacts/`, so the exact positive class label for that historical `5/6` recall count is not recorded in this public repository. Regional blocks prevented direct Google AI Studio benchmarking.)*
 
 ---
 

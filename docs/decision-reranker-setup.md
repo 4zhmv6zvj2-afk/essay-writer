@@ -63,7 +63,7 @@ TypeSafe AI (`jev-1.16.0`) handles **Text Lane** checks only. If you also have G
    > Please turn on optional smarter paper filtering using OpenRouter. First look up OpenRouter's current Decisions API models, prices, and no-training / Zero Data Retention status, recommend 1–2 plain-English options for me to choose from, then open the private Mac pop-up so I can save my key safely and check that it works. Do not ask me to open Terminal or edit any files.
 
 > **First-time OpenRouter model lookup (instruction for Antigravity App):**
-> Before saving an OpenRouter choice, check OpenRouter's live **Decisions API** model list (**never** normal chat LLMs) for current model IDs, pricing, and no-training / Zero Data Retention (ZDR) status. Present **1–2 plain-English options** to the student, wait for their confirmation, and save the confirmed model ID into `setup.secrets.json` (`ESSAY_WRITER_DECISION_MODEL`). If the live lookup fails or is unavailable, fall back cleanly to the built-in list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), which were listed on OpenRouter's Zero Data Retention (ZDR) endpoints list at release time. Essay Writer enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire so OpenRouter only routes to Zero Data Retention / no-training endpoints; students can also set account-level privacy preferences in their OpenRouter settings if desired.
+> Before saving an OpenRouter choice, check OpenRouter's live **Decisions API** model list (**never** normal chat LLMs) for current model IDs, pricing, and no-training / Zero Data Retention (ZDR) status. Present **1–2 plain-English options** to the student and wait for their confirmation. Leaving `ESSAY_WRITER_DECISION_MODEL` unset keeps OpenRouter's built-in 3-model fallback chain and multi-provider `auto` pairing active; saving a `vendor/model` override into `setup.secrets.json` (or MCP `"env"`, not `--set-keys`) disables Gemini (including Visual Lane) and TypeSafe AI in `auto` mode and pins OpenRouter to that single model. If the live lookup fails or is unavailable, fall back cleanly to the built-in list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), which were listed on OpenRouter's Zero Data Retention (ZDR) endpoints list at release time. Essay Writer enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire so OpenRouter only routes to Zero Data Retention / no-training endpoints; students can also set account-level privacy preferences in their OpenRouter settings if desired.
 
 ### Option 4 (Advanced — Using Google Cloud Credits): Google Cloud
 
@@ -86,9 +86,9 @@ Turning on smarter paper filtering **only** helps sort search results. An extra 
 
 - To turn it on or off, just say in chat: *"Turn on optional claim checking."* or *"Turn off optional claim checking."*
 
-### Using Windows or Linux?
+### Using Grok Bot, Linux, or Windows (WSL/VM)?
 
-The private Mac pop-up is only available on macOS. Ask **Antigravity App** in chat to walk you through saving a key safely in your app's own private settings — **never paste a key into chat** — or pass the [Linux and Windows](#linux-and-windows-non-macos-environment-variables) section below to someone helping you set it up.
+The private Mac pop-up is only available on macOS. Native Windows is **not supported** (Essay Writer requires POSIX `fcntl` file locking); on Windows, run Essay Writer inside **WSL** or a **Linux VM**. On **Grok Bot**, **Linux**, or **WSL/VM**, ask your host assistant to walk you through saving a key safely in the app's own private settings — **never paste a key into chat** — or pass the [Linux and Windows](#linux-and-windows-non-macos-environment-variables) section below to someone helping you set it up.
 
 ## Privacy at a Glance (Plain English)
 
@@ -109,7 +109,7 @@ The private Mac pop-up is only available on macOS. Ask **Antigravity App** in ch
 > - **Technical limits (`ESSAY_WRITER_DECISION_RERANK` & `ESSAY_WRITER_DECISION_AUDIT`):**
 >   - Paper filtering (`ESSAY_WRITER_DECISION_RERANK`) sends only the sanitised research question, sub-questions, public paper metadata (title, year, topic, abstract), and a qualitative prompt-injection sentinel (`untrusted_source_warning` when triggered).
 >   - Separate opt-in auditing (`ESSAY_WRITER_DECISION_AUDIT`) covers Stop 1 plan evidence auditing (`plan_audit_v4`) and Phase 4 Two-Lane claim-to-page grounding prioritisation (`claim_audit_v5` Text Lane, `claim_multimodal_audit_v4` Visual Lane; qualitative only — never numeric grades or marks). Phase 4 Text Lane covers up to `60` cited sentences via source-grouped micro-batches of `<= 5` claims with a `>= 400`-character passage floor, opaque `[srcXX]` / `[secondary via srcXX]` source slots, read-only `<= 250`-character `preceding_sentence` context, and advisory `secondary_citation_risk` / `close_paraphrase_verify` / `sentinel_v2` prompt-injection checks, capped at `128 KiB` per text check (`24,000` estimated tokens on OpenRouter). Qualitative per-claim and sentinel results are cached locally in a hidden `0600` `schema_version: 2` `.decision-audit-cache.json` file (`<= 256 KiB`, per-namespace LRU caps `plan: 64`, `claim: 512`, `claim_multimodal: 128`, sibling `sentinel: 256`).
->   - Visual Lane (when `google_cloud` or `gemini` is active; resolved first and disjoint from Text Lane): up to 3 unique cited verified PDF pages per review triggered by low body text (`< 150` chars), large raster images (`> 25%` page area), or figure/table/chart/graph/panel/map cues on pages with visual objects may be extracted strictly in memory (`<= 1.2 MiB` per page, `<= 4 MiB` total, zero disk writes) as metadata-stripped, annotation-free single-page PDF slices (`application/pdf`, `resolution: "high"`), falling back to full-colour RGB Sub-filtered PNGs (`>= 110` DPI floor) when interactive annotations/forms are present or a PDF slice exceeds the cap (never sent to TypeSafe AI or OpenRouter).
+>   - Visual Lane (when `google_cloud` or `gemini` is active; resolved first and disjoint from Text Lane): up to 3 unique cited verified PDF pages per review triggered by low body text (`< 150` chars), large raster images (`> 25%` page area), or figure/table/chart/graph/panel/map cues on pages with visual objects may be extracted strictly in memory (`1.2 MB` routing cap / `1.2 MiB` client part cap per page, `<= 4 MiB` total raw bytes, zero disk writes) as metadata-stripped, annotation-free single-page PDF slices (`application/pdf`, `resolution: "high"`), falling back to full-colour RGB Sub-filtered PNGs (`>= 110` DPI floor) when interactive annotations/forms are present or a PDF slice exceeds the cap (never sent to TypeSafe AI or OpenRouter).
 
 ### Tier 2 Commands (1-Key API Setup)
 
@@ -142,7 +142,7 @@ Production Essay Writer keeps TypeSafe strictly text-only and **never** sends ex
 #### Option C: OpenRouter (Live Decisions API Lookup + Built-In Fallback)
 
 1. Create a key at **https://openrouter.ai/keys**.
-2. Check OpenRouter's live **Decisions API** model list (never normal chat LLMs) for current IDs, pricing, and no-training / ZDR status, confirm the student's choice, and record it in `setup.secrets.json` as `ESSAY_WRITER_DECISION_MODEL`. If the lookup fails, fall back cleanly to the built-in OpenRouter list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), listed on OpenRouter's ZDR endpoints list at release time. Essay Writer enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire so OpenRouter only routes to ZDR / no-training endpoints; account-level privacy preferences can also be set in OpenRouter settings if desired.
+2. Check OpenRouter's live **Decisions API** model list (never normal chat LLMs) for current IDs, pricing, and no-training / ZDR status, and confirm the student's choice. Leaving `ESSAY_WRITER_DECISION_MODEL` unset keeps OpenRouter's built-in 3-model fallback chain and multi-provider `auto` pairing active; if you do record a `vendor/model` override, set `ESSAY_WRITER_DECISION_MODEL` in `setup.secrets.json` or MCP `"env"` directly (not `--set-keys`), and note that a `vendor/model` value disables Gemini (including Visual Lane) and TypeSafe AI in `auto` mode and pins OpenRouter to that single model. If the lookup fails, fall back cleanly to the built-in OpenRouter list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), listed on OpenRouter's ZDR endpoints list at release time. Essay Writer enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire so OpenRouter only routes to ZDR / no-training endpoints; account-level privacy preferences can also be set in OpenRouter settings if desired.
 3. Save the key privately on macOS (input is hidden):
    ```text
    essay-writer --set-keys --key openrouter
@@ -222,7 +222,7 @@ essay-writer --set-keys --key google_cloud
 
 If you have more than one provider saved (for example, both Google Cloud and TypeSafe AI, or OpenRouter) or want to pause smarter paper filtering temporarily without deleting saved keys, set a provider preference:
 
-- **Cross-platform command (macOS, Linux, and Windows):**
+- **Cross-platform command (macOS, Linux, and WSL/VM on Windows):**
   ```text
   essay-writer --set-provider gemini
   essay-writer --set-provider typesafe
@@ -243,7 +243,7 @@ If you have more than one provider saved (for example, both Google Cloud and Typ
 
 By default, saving a decision provider key or switching providers enables only **paper metadata filtering** (`ESSAY_WRITER_DECISION_RERANK`). Optional **semantic plan evidence auditing** (Stop 1 `semantic_plan_warnings`) and **claim-to-page grounding prioritisation** (Phase 4 `essay_review(inspect)`) stay **off** until turned on separately:
 
-- **Turn on or off (macOS, Linux, and Windows):**
+- **Turn on or off (macOS, Linux, and WSL/VM on Windows):**
   ```text
   essay-writer --set-audit on
   essay-writer --set-audit off
@@ -267,7 +267,7 @@ By default, saving a decision provider key or switching providers enables only *
   essay-writer --clear-key openrouter
   ```
   - Clearing a provider automatically removes a saved `ESSAY_WRITER_DECISION_PROVIDER` pin that pointed to the removed provider, so any other saved provider stays active under `auto` instead of dropping to `local_only`.
-  - When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes both `ESSAY_WRITER_DECISION_RERANK` and `ESSAY_WRITER_DECISION_AUDIT` as well so you return cleanly to Option 1 local mode, while preserving an explicit `local` pause if you set one.
+  - When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes both `ESSAY_WRITER_DECISION_RERANK` and `ESSAY_WRITER_DECISION_AUDIT` as well so you return cleanly to Free Local (default) mode, while preserving an explicit `local` pause if you set one.
 - **Instant temporary disable:** Setting `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_AUDIT=0` (or `false`, `off`, `no`) in your environment **always** disables that feature immediately, even if enabled in `setup.secrets.json`.
 
 ---
@@ -276,9 +276,9 @@ By default, saving a decision provider key or switching providers enables only *
 
 | Signal / Code | Meaning | 1-Step Fix |
 | --- | --- | --- |
-| `adc_missing` / `gcloud_adc_missing` / `adc_ready: false` | Google Cloud project ID is saved, but local Application Default Credentials are missing. | Install the official Google Cloud CLI (`https://cloud.google.com/sdk/docs/install`), then run `gcloud auth application-default login` (first Google Cloud box only) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`. |
-| `adc_invalid` | Local ADC file is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove `~/.config/gcloud/application_default_credentials.json` (or run `gcloud auth application-default revoke`) and unset any `GOOGLE_APPLICATION_CREDENTIALS` pointing to a service-account JSON file, then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
-| `unauthorized` / `http_401` / `http_403` | Rejected API key or Google Cloud project missing `aiplatform.googleapis.com` / billing quota link. (Generic policy/WAF HTTP `403` responses are treated as `forbidden_policy` rather than wiping a valid saved key.) | For Google Cloud, enable `aiplatform.googleapis.com` (Agent Platform / Vertex AI API, not Vision API) and run `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`; for AI Studio, TypeSafe AI, or OpenRouter, replace or clear the key with `essay-writer --set-keys --key <gemini|typesafe|openrouter>` or `essay-writer --clear-key <gemini|typesafe|openrouter>`. |
+| `adc_missing` / `adc_ready: false` / `adc_present: false` / `adc_authorized_user: false` | Google Cloud project ID is saved, but local Application Default Credentials are missing (or not an `authorized_user` login). | Install the official Google Cloud CLI (`https://cloud.google.com/sdk/docs/install`), then run `gcloud auth application-default login` (first Google Cloud box only) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`. |
+| `status: "error"` (invalid ADC message) | Local ADC file (under `~/.config/gcloud/application_default_credentials.json`, or `$CLOUDSDK_CONFIG/application_default_credentials.json` when `CLOUDSDK_CONFIG` is set) is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove that file (or run `gcloud auth application-default revoke`), then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
+| `unauthorized` / `auth_failed` / `HTTP 401` / `HTTP 403` | Rejected API key or Google Cloud project missing `aiplatform.googleapis.com` / billing quota link. (Generic policy/WAF HTTP `403` responses are treated as `forbidden_policy` rather than tripping credential exclusions or wiping a valid saved key.) | For Google Cloud, enable `aiplatform.googleapis.com` (Agent Platform / Vertex AI API, not Vision API) and run `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`; for AI Studio, TypeSafe AI, or OpenRouter, replace or clear the key with `essay-writer --set-keys --key <gemini|typesafe|openrouter>` or `essay-writer --clear-key <gemini|typesafe|openrouter>`. |
 | `429` / `rate_limited` / `529` / `overloaded` | Temporary rate limiting, Vertex AI Free Trial throttling (even with unused credits), Vertex AI `global` Preview Dynamic Shared Quota (DSQ) throttling (which can also affect paid Google Cloud accounts), the 15–60 minute post-upgrade delay, or temporary service overload (`HTTP 529`). Essay Writer automatically fails over to the next configured provider (in `auto` mode) or the free built-in local ranking so your work never stalls. | For Google Cloud, open **Billing -> Overview -> Upgrade** (checking your project ID is linked under **Billing -> Account management**) and wait 15–60 minutes; or configure TypeSafe AI (`essay-writer --set-keys --key typesafe`) or OpenRouter (`essay-writer --set-keys --key openrouter`) with `essay-writer --set-provider auto`. |
 | `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_PROVIDER` set in environment | An environment variable is overriding saved settings in `~/.essay-writer/setup.secrets.json` for this session. | Unset `ESSAY_WRITER_DECISION_RERANK` / `ESSAY_WRITER_DECISION_PROVIDER` in your shell or MCP host `"env"` block and restart your host, then confirm with `essay-writer --health`. |
 
@@ -286,7 +286,9 @@ By default, saving a decision provider key or switching providers enables only *
 
 ## Linux and Windows (Non-macOS Environment Variables)
 
-The native `--set-keys` pop-up uses macOS dialogues and is only available on macOS. On **Linux** or **Windows**, add keys directly into your own MCP host `"env"` block or shell environment — **never paste keys into chat**:
+**Note: Native Windows is not supported (Essay Writer requires POSIX `fcntl` file locking). On Windows, use WSL or a Linux VM.**
+
+The native `--set-keys` pop-up uses macOS dialogues and is only available on macOS. On **Linux** or **WSL / Linux VM on Windows**, add keys directly into your own MCP host `"env"` block or shell environment — **never paste keys into chat**:
 
 ```json
 {
@@ -303,7 +305,7 @@ The native `--set-keys` pop-up uses macOS dialogues and is only available on mac
 2. **Choose one or more providers (`auto` order: `gemini` → `typesafe` → `openrouter` → `google_cloud`):**
    - **Google AI Studio (easiest visual-capable option):** Confirm regional availability at `https://aistudio.google.com/docs/available-regions`, then set `GEMINI_API_KEY` in your MCP `"env"` block or shell environment.
    - **TypeSafe AI (Text Lane only):** Set `TYPESAFE_API_KEY` in your MCP `"env"` block or shell environment (defaults to `jev-1.16.0`).
-   - **OpenRouter (easiest global 1-key text option):** Set `OPENROUTER_API_KEY` in your MCP `"env"` block or shell environment (live lookup picks the student's confirmed Decisions API model, saved as `ESSAY_WRITER_DECISION_MODEL`; falls back to the built-in list including `perplexity/pplx-decider-v1.3:free` and `microsoft/microsoft-decision-1.1`).
+   - **OpenRouter (easiest global 1-key text option):** Set `OPENROUTER_API_KEY` in your MCP `"env"` block or shell environment. Leaving `ESSAY_WRITER_DECISION_MODEL` unset keeps OpenRouter's built-in 3-model fallback chain (including `perplexity/pplx-decider-v1.3:free` and `microsoft/microsoft-decision-1.1`) and multi-provider `auto` pairing active.
    - **Google Cloud (advanced / cloud credits):** Install the official Google Cloud CLI from `https://cloud.google.com/sdk/docs/install`, run `gcloud auth application-default login` (ticking only the first Google Cloud data box) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and set `GOOGLE_CLOUD_PROJECT=YOUR_PROJECT_ID`.
-3. **Optional model override:** Set `ESSAY_WRITER_DECISION_MODEL` only if you want to override the provider default (`gemini-decision-2` on Google Cloud / AI Studio, `jev-1.16.0` on TypeSafe AI, or your confirmed OpenRouter Decisions API model).
+3. **Optional model override (read carefully):** Set `ESSAY_WRITER_DECISION_MODEL` via MCP `"env"` or `setup.secrets.json` directly (not `--set-keys`) only if you want to pin a single model. Leaving it unset keeps OpenRouter's 3-model fallback chain and multi-provider `auto` pairing active; setting a `vendor/model` override disables Gemini (including Visual Lane) and TypeSafe AI in `auto` mode and pins OpenRouter to that single model.
 4. **Verify:** If you added variables in your MCP host `"env"` JSON block, **restart or reload your MCP host** and verify in chat via `essay_system(action="health")` to confirm `decision_reranker.enabled` is `true` and `decision_reranker.mode` shows your chosen provider. Running `essay-writer --health` in a separate shell reads shell environment variables and `setup.secrets.json` (not the MCP host's `"env"` block), while `essay-writer --test-keys` specifically probes keys saved in `setup.secrets.json` (and `--clear-key` manages `setup.secrets.json` on all platforms).

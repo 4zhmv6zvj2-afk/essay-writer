@@ -1,6 +1,6 @@
 # `decision_model` — Portable Stdlib Decisions API Runtime
 
-`decision_model` is a self-contained, Python 3.12+ **standard-library-only** package for calling structured Decisions APIs (`noul`, `choice`, `score`) with strict security defaults and zero host-framework imports.
+`decision_model` is a self-contained, Python 3.12+ **standard-library-only** package for calling structured Decisions APIs (`noul` — a binary yes/no probability question, `choice`, and `score`) with strict security defaults and zero host-framework imports.
 
 Copy `src/decision_model/` directly into another Python project — it exposes zero MCP tools and never reads ambient `os.environ` or personal `~/.config/gcloud` credentials unless your host `CredentialBroker` explicitly supplies them.
 
@@ -23,6 +23,7 @@ broker = StaticCredentialBroker(
     # HardenedFileCacheStore entries survive process restarts.
     fingerprint_salt=b"replace-with-32-byte-app-secret!",
 )
+# root_dir must already exist as a real (non-symlink) directory before writes.
 cache = HardenedFileCacheStore(root_dir=Path("/var/lib/acme-app/decision-cache"))
 runtime = DecisionRuntime(credentials=broker, cache=cache)
 
@@ -46,17 +47,17 @@ if result is not None:
 | Port | Default Standalone Implementation | Security / Behaviour Responsibility |
 | --- | --- | --- |
 | `Transport` | `SafeStdlibTransport` | Handles **all** outbound HTTP including OAuth token refresh. Enforces HTTPS-only, allowlisted hosts, no userinfo, no redirects, private/link-local/metadata/ULA/mapped-IPv6 denial, TLS 1.2+ with SNI & certificate checks, and request/response byte caps. |
-| `CredentialBroker` | `StaticCredentialBroker` | Supplies provider preference, model override, API keys, optional Google Cloud project/ADC state, tenant ID, and HMAC-salted credential fingerprints (never ambient env/ADC pickup). Accepts `"gemini"` alias for `google_ai_studio`. Pairing `HardenedFileCacheStore` without a stable `fingerprint_salt` (>= 16 bytes) **never hits across restarts** and is refused by `DecisionRuntime`. |
+| `CredentialBroker` | `StaticCredentialBroker` | Supplies provider preference, model override, API keys, optional Google Cloud project/ADC state, tenant ID, and HMAC-salted credential fingerprints (never ambient env/ADC pickup). Accepts `"gemini"` alias for `google_ai_studio`. |
 | `Clock` / `Sleeper` | `SystemClock` | Supplies monotonic/wall timestamps and bounded backoff sleep. |
-| `CacheStore` | `None` (opt-in `InMemoryCacheStore` or `HardenedFileCacheStore`) | Requires an explicit absolute `root_dir`, rejects symlinks (`dirfd`/`O_NOFOLLOW` on POSIX), enforces float-free qualitative-only JSON, tenant scoping, composite keys `(spec, criteria, prompt, reducer, provider, credential_fp, tenant, sentinel_digest)`, and byte caps. `InMemoryCacheStore` uses bounded **LRU** eviction; `HardenedFileCacheStore` uses bounded **FIFO** (write-order eviction) so `get()` avoids disk writes/`flock`. Pairing `HardenedFileCacheStore` without a stable `fingerprint_salt` (>= 16 bytes) **never hits across restarts** and is refused by `DecisionRuntime`. |
+| `CacheStore` | `None` (opt-in `InMemoryCacheStore` or `HardenedFileCacheStore`) | Requires an explicit absolute `root_dir`, rejects symlinks (`dirfd`/`O_NOFOLLOW` on POSIX), enforces float-free qualitative-only JSON, tenant scoping, composite keys `(spec, criteria, prompt, reducer, provider, model, credential_fp, tenant, payload_digest, sentinel_digest)`, and byte caps. `InMemoryCacheStore` uses bounded **LRU** eviction; `HardenedFileCacheStore` uses bounded **FIFO** (write-order eviction) so `get()` avoids disk writes/`flock`. |
 | `TextScrubber` + `DiagnosticSink` | `DefaultTextScrubber` (mandatory) / `None` (optional sink) | `DefaultTextScrubber` always runs before any event, cache write, or error snippet — passing a custom scrubber chains it via `ChainedTextScrubber` so redaction can never become a no-op. `DiagnosticSink` receives optional versioned, pre-scrubbed events. |
 
 ## Security Model & Cross-Platform Cache Notes
 
 - **Provider routing & privacy defaults:** Exact `auto` order is `google_ai_studio` → `typesafe` → `openrouter` → `google_cloud`. TypeSafe AI (`jev-1.16.0`) is strictly text-only (never sends experimental `TypeSafe-Danger-Zone-*` headers and is excluded from multimodal checks). OpenRouter uses the built-in fallback order `perplexity/pplx-decider-v1.3:free` → `liquid/d1.3-ultra` → `microsoft/microsoft-decision-1.1` and enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire.
-- **Auth circuit-breaker:** Session exclusions are keyed by `(tenant, provider)` against the current salted `credential_fingerprint`, clearing automatically when credentials change. Use `strict_403_auth=True` on new integrations so generic HTTP `403` (WAF/geo blocks) map to `forbidden_policy` instead of tripping credential exclusions; only `401` and auth-typed `403` (`detail.error_type == "authentication_error"`) trip exclusions.
+- **Auth circuit-breaker:** Session exclusions are keyed by `(tenant, provider)` against the current salted `credential_fingerprint`, clearing automatically when credentials change. `strict_403_auth=True` is already the default so generic HTTP `403` (WAF/geo blocks) map to `forbidden_policy` instead of tripping credential exclusions; only `401` and auth-typed `403` (e.g., `detail.error_type == "authentication_error"`) trip exclusions.
 - **Typed HTTP outcomes:** `classify_http_status_detailed` classifies `401`, `403`, `413`, `429` (`Retry-After`), `529` overload (`Retry-After`), and `5xx`.
-- **Persistent cache salt:** `HardenedFileCacheStore` hashes credential fingerprints into cache keys. Without an explicit stable `fingerprint_salt` (>= 16 bytes) on `StaticCredentialBroker`, a random per-process salt is generated, so persistent cache entries **never hit across restarts** (and `DecisionRuntime` refuses that pairing with `ValueError`).
+- **Persistent cache salt:** `HardenedFileCacheStore` hashes credential fingerprints into cache keys. Without an explicit stable `fingerprint_salt` (>= 16 bytes) on `StaticCredentialBroker`, a random per-process salt is generated, so persistent cache entries **never hit across restarts** (`DecisionRuntime.__init__` refuses that pairing by raising `ValueError`).
 - **Float-free caching:** Both `InMemoryCacheStore` and `HardenedFileCacheStore` reject any payload containing Python `float` values to prevent raw AI probabilities from persisting on disk.
 - **POSIX vs. Windows cache permissions:**
   - On **POSIX** (macOS/Linux), `HardenedFileCacheStore` uses `fcntl.flock`, `O_DIRECTORY`/`O_NOFOLLOW` directory-FD opens when available, atomic `os.replace`, and `0600` file permissions.
