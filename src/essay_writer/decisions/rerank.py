@@ -319,9 +319,9 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         return None
 
     bounded_max = max(1, min(int(max_items), adapter.MAX_GOOGLE_BATCH_PAPERS))
-    google_providers = [p for p in providers if p != "openrouter"]
+    has_non_openrouter = any(p != "openrouter" for p in providers)
     initial_limit = (
-        bounded_max if google_providers else min(bounded_max, adapter.MAX_OPENROUTER_BATCH_PAPERS)
+        bounded_max if has_non_openrouter else min(bounded_max, adapter.MAX_OPENROUTER_BATCH_PAPERS)
     )
 
     batch_indices = select_decision_batch_indices(
@@ -339,74 +339,48 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     started = time.monotonic()
     deadline_at = started + adapter.DEFAULT_DEADLINE_SECONDS
     total_provider_count = len(providers)
-    attempt_idx = 0
+    std_payload: tuple[str, list[adapter.DecisionQuestion], dict[str, int]] | None = None
 
-    if google_providers:
-        input_text, questions, prefix_to_index = _build_rerank_payload(
-            candidates, batch_indices, context
+    for attempt_idx, provider in enumerate(providers):
+        if adapter.remaining_budget(deadline_at) <= 0.0:
+            break
+        attempt_deadline = adapter.provider_attempt_deadline(
+            deadline_at,
+            provider_index=attempt_idx,
+            provider_count=total_provider_count,
         )
-        last_question_count = len(questions)
-        for provider in google_providers:
-            if adapter.remaining_budget(deadline_at) <= 0.0:
-                break
-            attempt_deadline = adapter.provider_attempt_deadline(
-                deadline_at,
-                provider_index=attempt_idx,
-                provider_count=total_provider_count,
-            )
-            attempt_idx += 1
-            prov_outcomes: list[str] = []
-            res = adapter.call_provider_with_model(
-                provider,
-                input_text=input_text,
-                questions=questions,
-                model_override=model_override,
-                deadline_at=attempt_deadline,
-                transport=transport,
-                paper_count=len(prefix_to_index),
-                outcomes_out=prov_outcomes,
-                allow_partial=True,
-            )
-            if res is not None:
-                answers = res[0]
-                tracker.record_success(provider)
-                active_prefix_map = prefix_to_index
-                break
-            for outc in prov_outcomes:
-                if outc != "ok":
-                    tracker.record_failure(provider, outc)
-
-    if (
-        answers is None
-        and "openrouter" in providers
-        and adapter.remaining_budget(deadline_at) > 0.0
-    ):
-        or_indices = batch_indices[: adapter.MAX_OPENROUTER_BATCH_PAPERS]
-        if or_indices:
+        if provider == "openrouter":
+            or_indices = batch_indices[: adapter.MAX_OPENROUTER_BATCH_PAPERS]
+            if not or_indices:
+                continue
             input_text, questions, prefix_to_index = _build_rerank_payload(
                 candidates, or_indices, context, enforce_openrouter_token_cap=True
             )
-            last_question_count = len(questions)
-            or_outcomes: list[str] = []
-            res = adapter.call_provider_with_model(
-                "openrouter",
-                input_text=input_text,
-                questions=questions,
-                model_override=model_override,
-                deadline_at=deadline_at,
-                transport=transport,
-                paper_count=len(prefix_to_index),
-                outcomes_out=or_outcomes,
-                allow_partial=True,
-            )
-            if res is not None:
-                answers = res[0]
-                tracker.record_success("openrouter")
-                active_prefix_map = prefix_to_index
-            else:
-                for outc in or_outcomes:
-                    if outc != "ok":
-                        tracker.record_failure("openrouter", outc)
+        else:
+            if std_payload is None:
+                std_payload = _build_rerank_payload(candidates, batch_indices, context)
+            input_text, questions, prefix_to_index = std_payload
+        last_question_count = len(questions)
+        prov_outcomes: list[str] = []
+        res = adapter.call_provider_with_model(
+            provider,
+            input_text=input_text,
+            questions=questions,
+            model_override=model_override,
+            deadline_at=attempt_deadline,
+            transport=transport,
+            paper_count=len(prefix_to_index),
+            outcomes_out=prov_outcomes,
+            allow_partial=True,
+        )
+        if res is not None:
+            answers = res[0]
+            tracker.record_success(provider)
+            active_prefix_map = prefix_to_index
+            break
+        for outc in prov_outcomes:
+            if outc != "ok":
+                tracker.record_failure(provider, outc)
 
     if answers is None:
         tracker.record_local_fallback()

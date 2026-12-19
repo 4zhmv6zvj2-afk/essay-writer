@@ -206,6 +206,7 @@ class TextLaneBatchProfile:
     solo_429_retry_delay_seconds: float
     mode: Literal[
         "google_ai_studio",
+        "typesafe",
         "openrouter",
         "google_cloud_with_backup",
         "google_cloud_solo",
@@ -249,7 +250,11 @@ def resolve_text_lane_batch_profile(
         max_passage_chars_per_batch=MAX_TEXT_MICROBATCH_PASSAGE_CHARS,
         max_workers=1 if enforce_or_cap else 2,
         solo_429_retry_delay_seconds=0.0,
-        mode="openrouter" if primary == "openrouter" else "google_ai_studio",
+        mode=(
+            "typesafe"
+            if primary == "typesafe"
+            else ("openrouter" if primary == "openrouter" else "google_ai_studio")
+        ),
     )
 
 

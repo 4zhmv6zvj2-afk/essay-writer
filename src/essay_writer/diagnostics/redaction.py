@@ -56,6 +56,7 @@ _SECRET_NAMES = frozenset(
         "openalex_api_key",
         "xai_api_key",
         "gemini_api_key",
+        "typesafe_api_key",
         "openrouter_api_key",
         "unpaywall_email",
         "api_key",
@@ -85,6 +86,7 @@ _ENV_SECRETS = (
     "GEMINI_API_KEY",
     "OPENALEX_API_KEY",
     "OPENROUTER_API_KEY",
+    "TYPESAFE_API_KEY",
     "XAI_API_KEY",
 )
 _EMAIL = re.compile(
@@ -119,8 +121,8 @@ _SLACK_TOKEN = re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}\b")
 # from pieces so this pattern is not itself a stored credential.
 _REDACT_FIELDS = (
     "CONSENSUS_API_KEY|ESSAY_WRITER_UNPAYWALL_EMAIL|OPENALEX_API_KEY|XAI_API_KEY|"
-    "GEMINI_API_KEY|OPENROUTER_API_KEY|"
-    "consensus_api_key|openalex_api_key|xai_api_key|gemini_api_key|openrouter_api_key|"
+    "GEMINI_API_KEY|TYPESAFE_API_KEY|OPENROUTER_API_KEY|"
+    "consensus_api_key|openalex_api_key|xai_api_key|gemini_api_key|typesafe_api_key|openrouter_api_key|"
     "unpaywall_email|set-cookie|cookie|"
     "access_token|refresh_token|client_secret|private_key|x-goog-api-key|x-api-key|"
     "api_key|api-key|apikey|mailto|"
@@ -177,7 +179,7 @@ _X_API_KEY = re.compile(
     r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"'\\\r\n}]+)"""
 )
 _QUERY_KEY = re.compile(
-    r"""(?i)([?&](?:api_key|api-key|apikey|gemini_api_key|openrouter_api_key|x-goog-api-key|key|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#"'<>]+"""
+    r"""(?i)([?&](?:api_key|api-key|apikey|gemini_api_key|typesafe_api_key|openrouter_api_key|x-goog-api-key|key|mailto|cookie|set-cookie|proxy-authorization)=)[^&\s#"'<>]+"""
 )
 
 _SECRET_FILE_CACHE_MAX = 64

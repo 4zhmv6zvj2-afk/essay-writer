@@ -140,7 +140,7 @@ def test_a_post_is_not_retried(workspace, monkeypatch):
 
 def test_retry_statuses_and_the_attempt_count_stay_fixed() -> None:
     assert safe_url.READ_ATTEMPTS == 3
-    assert safe_url._RETRY_STATUSES == frozenset({429, 500, 502, 503, 504})
+    assert safe_url._RETRY_STATUSES == frozenset({429, 500, 502, 503, 504, 529})
 
 
 @pytest.mark.parametrize("status", [429, 500, 502, 503, 504])

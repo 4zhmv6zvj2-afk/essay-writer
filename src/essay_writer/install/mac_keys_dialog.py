@@ -22,6 +22,7 @@ VALID_KEY_CHOICES: tuple[str, ...] = (
     "consensus",
     "google_cloud",
     "gemini",
+    "typesafe",
     "openrouter",
 )
 VALID_PROVIDER_PREFERENCES: tuple[str, ...] = decision_client.VALID_PROVIDER_PREFERENCES
@@ -37,6 +38,7 @@ _ENV_CONSENSUS = "CONSENSUS_API_KEY"
 _ENV_CONSENSUS_PAID = "ESSAY_WRITER_CONSENSUS_PAID"
 _ENV_GOOGLE_CLOUD_PROJECT = "GOOGLE_CLOUD_PROJECT"
 _ENV_GEMINI_API_KEY = "GEMINI_API_KEY"
+_ENV_TYPESAFE_API_KEY = "TYPESAFE_API_KEY"
 _ENV_OPENROUTER_API_KEY = "OPENROUTER_API_KEY"
 _ENV_DECISION_RERANK = "ESSAY_WRITER_DECISION_RERANK"
 _ENV_DECISION_AUDIT = decision_client.AUDIT_ENV
@@ -47,23 +49,25 @@ _AUDIT_ON_INPUTS: frozenset[str] = frozenset({"on", "1", "true"})
 _AUDIT_OFF_INPUTS: frozenset[str] = frozenset({"off", "0", "false"})
 _INVALID_AUDIT_REASON = "Choose on or off."
 
-_DECISION_CHOICES: frozenset[str] = frozenset({"google_cloud", "gemini", "openrouter"})
+_DECISION_CHOICES: frozenset[str] = frozenset({"google_cloud", "gemini", "typesafe", "openrouter"})
 _RERANK_OFF_VALUES: frozenset[str] = frozenset({"0", "false", "off", "no"})
 _DECISION_ENV_KEYS: tuple[str, ...] = (
     _ENV_GOOGLE_CLOUD_PROJECT,
     _ENV_GEMINI_API_KEY,
+    _ENV_TYPESAFE_API_KEY,
     _ENV_OPENROUTER_API_KEY,
 )
 _INVALID_CHOICE_REASON = (
-    "Choose openalex, unpaywall, consensus, google_cloud, gemini, or openrouter."
+    "Choose openalex, unpaywall, consensus, google_cloud, gemini, typesafe, or openrouter."
 )
-_INVALID_PROVIDER_REASON = "Choose auto, google_cloud, gemini, openrouter, or local."
+_INVALID_PROVIDER_REASON = "Choose auto, google_cloud, gemini, typesafe, openrouter, or local."
 
 _OPENALEX_PROBE_URL = "https://api.openalex.org/works"
 _UNPAYWALL_PROBE_DOI = "10.1038/nature12373"
 _UNPAYWALL_PROBE_BASE = "https://api.unpaywall.org/v2/"
 _CONSENSUS_PROBE_URL = "https://api.consensus.app/v1/search"
 _GEMINI_PROBE_URL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+_TYPESAFE_PROBE_URL = "https://api.typesafe.ai/v1/models"
 _OPENROUTER_PROBE_URL = "https://openrouter.ai/api/v1/key"
 
 _PROBE_ALLOWED_HOSTS: dict[str, frozenset[str]] = {
@@ -72,6 +76,7 @@ _PROBE_ALLOWED_HOSTS: dict[str, frozenset[str]] = {
     "consensus": frozenset({"api.consensus.app"}),
     "google_cloud": decision_client.OAUTH_ALLOWED_HOSTS,
     "gemini": frozenset({"generativelanguage.googleapis.com"}),
+    "typesafe": decision_client.TYPESAFE_ALLOWED_HOSTS,
     "openrouter": frozenset({"openrouter.ai"}),
 }
 
@@ -81,6 +86,7 @@ _CHOICE_ENV_KEYS: dict[str, tuple[str, ...]] = {
     "consensus": (_ENV_CONSENSUS, _ENV_CONSENSUS_PAID),
     "google_cloud": (_ENV_GOOGLE_CLOUD_PROJECT,),
     "gemini": (_ENV_GEMINI_API_KEY,),
+    "typesafe": (_ENV_TYPESAFE_API_KEY,),
     "openrouter": (_ENV_OPENROUTER_API_KEY,),
 }
 
@@ -90,6 +96,7 @@ _CHOICE_PRIMARY_KEY: dict[str, str] = {
     "consensus": _ENV_CONSENSUS,
     "google_cloud": _ENV_GOOGLE_CLOUD_PROJECT,
     "gemini": _ENV_GEMINI_API_KEY,
+    "typesafe": _ENV_TYPESAFE_API_KEY,
     "openrouter": _ENV_OPENROUTER_API_KEY,
 }
 
@@ -99,6 +106,7 @@ _HELPER_LABELS: dict[str, tuple[str, str]] = {
     "consensus": ("Consensus", "Consensus API key"),
     "google_cloud": ("Google Cloud", "Google Cloud project ID"),
     "gemini": ("Google AI Studio", "Google AI Studio API key"),
+    "typesafe": ("TypeSafe AI", "TypeSafe AI API key"),
     "openrouter": ("OpenRouter", "OpenRouter API key"),
 }
 
@@ -108,7 +116,8 @@ _PICKER_LABELS: tuple[tuple[str, str], ...] = (
     ("Consensus API key (optional)", "consensus"),
     ("Google Cloud Project (Gemini Decision 2)", "google_cloud"),
     ("Google AI Studio API key (Gemini Decision 2)", "gemini"),
-    ("OpenRouter API key (Microsoft Decision 1.1)", "openrouter"),
+    ("TypeSafe AI API key (Jev 1.16 text only)", "typesafe"),
+    ("OpenRouter API key (auto-fallback models)", "openrouter"),
 )
 _PICKER_SAVED_SUFFIX = " — saved"
 
@@ -148,9 +157,15 @@ set reply to display dialog "Enter your Google AI Studio API key to turn on opti
 return text returned of reply
 """
 
+_TYPESAFE_DIALOG_SCRIPT = """\
+activate
+set reply to display dialog "Enter your TypeSafe AI API key to turn on optional smarter paper filtering and text checks with Jev 1.16 (leave blank or click Skip):" with title "Essay Writer — TypeSafe AI" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+return text returned of reply
+"""
+
 _OPENROUTER_DIALOG_SCRIPT = """\
 activate
-set reply to display dialog "Enter your OpenRouter API key to turn on optional smarter paper filtering, defaulting to Microsoft Decision 1.1 (leave blank or click Skip):" with title "Essay Writer — OpenRouter" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
+set reply to display dialog "Enter your OpenRouter API key to turn on optional smarter paper filtering (leave blank or click Skip):" with title "Essay Writer — OpenRouter" default answer "" buttons {"Skip", "Save"} default button "Save" cancel button "Skip" with hidden answer
 return text returned of reply
 """
 
@@ -563,6 +578,27 @@ def set_keys_via_mac_dialog(
             updates[_ENV_GEMINI_API_KEY] = raw_value
             updates[_ENV_DECISION_RERANK] = "1"
             saved.append("gemini")
+        elif choice == "typesafe":
+            status, detail = _run_osascript(_TYPESAFE_DIALOG_SCRIPT, exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                continue
+            raw_value = _strip_osascript_newline(detail).strip()
+            if not raw_value:
+                continue
+            if not setup_store.is_valid_api_key(raw_value):
+                return _invalid_entry_reply(
+                    "TypeSafe AI API key",
+                    record_path,
+                    secret_path,
+                    existing_secrets,
+                    updates,
+                    saved,
+                )
+            updates[_ENV_TYPESAFE_API_KEY] = raw_value
+            updates[_ENV_DECISION_RERANK] = "1"
+            saved.append("typesafe")
         elif choice == "openrouter":
             status, detail = _run_osascript(_OPENROUTER_DIALOG_SCRIPT, exec_runner)
             if status == "error":
@@ -725,6 +761,14 @@ def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) ->
                 "Essay Writer uses the free local filter."
             )
         return None
+    if provider == "typesafe":
+        if not health.get("typesafe_key_present"):
+            return (
+                "TypeSafe AI is selected, but no TypeSafe AI API key is configured yet. "
+                "Save one with search-keys setup or set TYPESAFE_API_KEY; until then, "
+                "Essay Writer uses the free local filter."
+            )
+        return None
     if provider == "openrouter":
         if not health.get("openrouter_key_present"):
             return (
@@ -737,6 +781,7 @@ def _missing_provider_credentials_note(provider: str, health: dict[str, Any]) ->
         has_any = (
             bool(health.get("google_cloud_project_present") and health.get("adc_authorized_user"))
             or bool(health.get("gemini_key_present"))
+            or bool(health.get("typesafe_key_present"))
             or bool(health.get("openrouter_key_present"))
         )
         if not has_any:
@@ -901,6 +946,11 @@ def _probe_request(choice: str, value: str) -> tuple[str, dict[str, str]]:
         return url, {"User-Agent": "essay-writer"}
     if choice == "gemini":
         return _GEMINI_PROBE_URL, {"x-goog-api-key": value, "User-Agent": "essay-writer"}
+    if choice == "typesafe":
+        return _TYPESAFE_PROBE_URL, {
+            "Authorization": f"Bearer {value}",
+            "User-Agent": "essay-writer",
+        }
     if choice == "openrouter":
         return _OPENROUTER_PROBE_URL, {
             "Authorization": f"Bearer {value}",
@@ -998,7 +1048,9 @@ def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
             "User-Agent": "essay-writer",
         }
     else:
-        if choice in {"gemini", "openrouter"} and not setup_store.is_valid_api_key(value):
+        if choice in {"gemini", "typesafe", "openrouter"} and not setup_store.is_valid_api_key(
+            value
+        ):
             return {
                 "configured": True,
                 "status": "error",

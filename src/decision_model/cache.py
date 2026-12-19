@@ -24,6 +24,7 @@ DEFAULT_CACHE_FILENAME: Final[str] = ".decision-model-cache.json"
 DEFAULT_CACHE_LOCK_FILENAME: Final[str] = ".decision-model-cache.lock"
 DEFAULT_MAX_CACHE_BYTES: Final[int] = 256 * 1024
 DEFAULT_NAMESPACE_CAP: Final[int] = 256
+DEFAULT_MAX_BUCKETS: Final[int] = 128
 
 try:
     import fcntl as _fcntl
@@ -67,22 +68,24 @@ def build_composite_cache_key(
     credential_fp: str = "",
     tenant: str = "default",
     payload_digest: str = "",
+    include_sentinel: bool = False,
 ) -> str:
     """Build a versioned composite cache key binding spec, criteria, prompt, reducer, provider, credential, and tenant."""
-    return sha256_canonical(
-        {
-            "spec_id": spec_id,
-            "spec_version": spec_version,
-            "criteria_digest": criteria_digest,
-            "prompt_version": prompt_version,
-            "reducer_version": reducer_version,
-            "provider": provider,
-            "model": model,
-            "credential_fp": credential_fp,
-            "tenant": tenant or "default",
-            "payload_digest": payload_digest,
-        }
-    )
+    payload: dict[str, Any] = {
+        "spec_id": spec_id,
+        "spec_version": spec_version,
+        "criteria_digest": criteria_digest,
+        "prompt_version": prompt_version,
+        "reducer_version": reducer_version,
+        "provider": provider,
+        "model": model,
+        "credential_fp": credential_fp,
+        "tenant": tenant or "default",
+        "payload_digest": payload_digest,
+    }
+    if include_sentinel:
+        payload["include_sentinel"] = True
+    return sha256_canonical(payload)
 
 
 def _scrub_entry(value: Any, scrubber: TextScrubber) -> Any:
@@ -115,14 +118,18 @@ class InMemoryCacheStore:
         self,
         *,
         max_entries_per_namespace: int = DEFAULT_NAMESPACE_CAP,
+        max_buckets: int = DEFAULT_MAX_BUCKETS,
         scrubber: TextScrubber | None = None,
     ) -> None:
         self._cap = max(1, int(max_entries_per_namespace))
+        self._max_buckets = max(1, int(max_buckets))
         self._scrubber: TextScrubber = (
             ChainedTextScrubber(scrubber) if scrubber is not None else DefaultTextScrubber()
         )
         self._lock = threading.Lock()
-        self._buckets: dict[tuple[str, str], OrderedDict[str, dict[str, Any]]] = {}
+        self._buckets: OrderedDict[tuple[str, str], OrderedDict[str, dict[str, Any]]] = (
+            OrderedDict()
+        )
 
     def get(
         self,
@@ -139,6 +146,7 @@ class InMemoryCacheStore:
             entry = bucket.get(key)
             if entry is None:
                 return None
+            self._buckets.move_to_end(bucket_key)
             bucket.move_to_end(key)
             return dict(entry)
 
@@ -160,11 +168,19 @@ class InMemoryCacheStore:
             return
         with self._lock:
             for ns, key, entry in sanitized:
-                bucket = self._buckets.setdefault((eff_tenant, ns), OrderedDict())
+                bucket_key = (eff_tenant, ns)
+                bucket = self._buckets.get(bucket_key)
+                if bucket is None:
+                    bucket = OrderedDict()
+                    self._buckets[bucket_key] = bucket
+                else:
+                    self._buckets.move_to_end(bucket_key)
                 bucket[key] = entry
                 bucket.move_to_end(key)
                 while len(bucket) > self._cap:
                     bucket.popitem(last=False)
+                while len(self._buckets) > self._max_buckets:
+                    self._buckets.popitem(last=False)
 
     def clear(self) -> None:
         with self._lock:

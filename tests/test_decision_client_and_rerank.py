@@ -447,7 +447,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
         assert kwargs["allowed_hosts"] == frozenset({"openrouter.ai"})
         body = json.loads(kwargs["data"].decode("utf-8"))
         assert "state" in body and "input" not in body
-        assert body["model"] == "microsoft/microsoft-decision-1.1"
+        assert body["model"] == decision_client.DEFAULT_OPENROUTER_MODEL
         assert len(body["questions"]) <= 20 * 3 + 1
         assert "prompt_injection_detected" in body["questions"]
         answers: dict[str, Any] = {}
@@ -1058,6 +1058,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
         "adc_present": False,
         "adc_authorized_user": False,
         "gemini_key_present": False,
+        "typesafe_key_present": False,
         "openrouter_key_present": False,
         "last_outcomes": {},
     }
@@ -1127,6 +1128,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
         "adc_present": False,
         "adc_authorized_user": False,
         "gemini_key_present": False,
+        "typesafe_key_present": False,
         "openrouter_key_present": False,
         "last_outcomes": {},
     }
@@ -1166,6 +1168,7 @@ def test_decision_reranker_health_modes_adc_hardening_and_vnext_health(
         "adc_present": True,
         "adc_authorized_user": True,
         "gemini_key_present": False,
+        "typesafe_key_present": False,
         "openrouter_key_present": False,
         "last_outcomes": {},
     }
@@ -1533,6 +1536,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         "auto",
         "google_cloud",
         "gemini",
+        "typesafe",
         "openrouter",
         "local",
     )
@@ -1705,6 +1709,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         "adc_present": True,
         "adc_authorized_user": True,
         "gemini_key_present": True,
+        "typesafe_key_present": False,
         "openrouter_key_present": True,
         "last_outcomes": {
             "google_cloud": "http_error",
@@ -2114,15 +2119,16 @@ def test_decision_end_to_end_monotonic_deadline_budget(
 
     seen_calls: list[tuple[str, float]] = []
 
-    # Under auto with multiple providers, primary (google_ai_studio) is capped at half the budget (5.0s)
-    # so a slow primary fails over cleanly to OpenRouter (leaving half the remaining 4.5s for Google Cloud).
+    # Under auto with 3 providers (google_ai_studio, openrouter, google_cloud),
+    # fair slicing caps primary at 10/3s (~3.33s), leaving ~4.5s across remaining 2 providers
+    # so OpenRouter receives half of 4.5s (2.25s) and Google Cloud retains the final 2.25s.
     def slow_primary_falls_back_under_auto(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
         dl = float(kwargs["deadline_seconds"])
         seen_calls.append((host, dl))
         if host == "generativelanguage.googleapis.com":
             now["t"] += (
-                5.5  # exceeds primary 5.0s sub-deadline, leaves 4.5s for remaining fallbacks
+                5.5  # exceeds primary 3.33s sub-deadline, leaves 4.5s for remaining fallbacks
             )
             return _resp({"error": "slow"}, status=503)
         if host == "openrouter.ai":
@@ -2135,7 +2141,7 @@ def test_decision_end_to_end_monotonic_deadline_budget(
     assert auto_res is not None
     assert auto_res["q1"].probability == pytest.approx(0.77)
     assert seen_calls == [
-        ("generativelanguage.googleapis.com", pytest.approx(5.0)),
+        ("generativelanguage.googleapis.com", pytest.approx(10.0 / 3.0)),
         ("openrouter.ai", pytest.approx(2.25)),
     ]
 
@@ -4013,14 +4019,35 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
     q = [decision_client.DecisionQuestion("q1", "noul", "Relevant?")]
     seen_hosts: list[str] = []
 
-    def fail_gem_403_ok_or(url: str, **kwargs: Any) -> safe_url.Response:
+    # Generic HTTP 403 (WAF/geo/policy) MUST fail over WITHOUT tripping session auth exclusion.
+    def fail_gem_generic_403_ok_or(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname or ""
         seen_hosts.append(host)
         if host == "generativelanguage.googleapis.com":
             return _resp({"error": f"forbidden {bad_gem_key}"}, status=403)
         return _resp({"answers": {"q1": 0.91}})
 
-    monkeypatch.setattr(safe_url, "open_url", fail_gem_403_ok_or)
+    monkeypatch.setattr(safe_url, "open_url", fail_gem_generic_403_ok_or)
+    res_waf = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res_waf is not None and res_waf[1] == "openrouter"
+    assert seen_hosts == ["generativelanguage.googleapis.com", "openrouter.ai"]
+    assert "google_ai_studio" not in decision_client.session_excluded_providers()
+    assert decision_client.last_decision_outcomes() == {
+        "google_ai_studio": "http_error",
+        "openrouter": "ok",
+    }
+
+    # Auth-typed HTTP 403 (detail.error_type == "authentication_error") DOES trip session exclusion.
+    seen_hosts.clear()
+
+    def fail_gem_auth_403_ok_or(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        seen_hosts.append(host)
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"detail": {"error_type": "authentication_error"}}, status=403)
+        return _resp({"answers": {"q1": 0.91}})
+
+    monkeypatch.setattr(safe_url, "open_url", fail_gem_auth_403_ok_or)
     res1 = decision_client.evaluate_decisions_with_meta("paper text", q)
     assert res1 is not None and res1[1] == "openrouter"
     assert seen_hosts == ["generativelanguage.googleapis.com", "openrouter.ai"]
@@ -4049,6 +4076,24 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
     assert "google_ai_studio" not in decision_client.session_excluded_providers()
     health_after_rotate = vnext_essay_health()
     assert health_after_rotate["decision_reranker"]["last_outcomes"] == {"openrouter": "ok"}
+
+    # HTTP 401 also trips session auth exclusion.
+    def fail_gem_401_ok_or(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        seen_hosts.append(host)
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": "unauthorized"}, status=401)
+        return _resp({"answers": {"q1": 0.91}})
+
+    seen_hosts.clear()
+    monkeypatch.setattr(safe_url, "open_url", fail_gem_401_ok_or)
+    res_401 = decision_client.evaluate_decisions_with_meta("paper text", q)
+    assert res_401 is not None and res_401[1] == "openrouter"
+    assert "google_ai_studio" in decision_client.session_excluded_providers()
+
+    # Rotate again to restore google_ai_studio cleanly.
+    monkeypatch.setenv("GEMINI_API_KEY", good_gem_key + "v2")
+    assert "google_ai_studio" not in decision_client.session_excluded_providers()
 
     seen_hosts.clear()
     monkeypatch.setattr(
@@ -4319,3 +4364,44 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
     }
     assert gem_secret not in json.dumps(sb["decision_fallback"])
     assert "401" not in json.dumps(sb["decision_fallback"])
+
+
+def test_safe_url_gave_up_propagates_529_retry_after_to_decision_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.decisions.adapter import EssayWriterTransport
+
+    def fake_529_open(_url: str, **_kwargs: Any) -> safe_url.Response:
+        raise safe_url.GaveUp(
+            safe_url.SERVER_COPY,
+            status=529,
+            headers={"Retry-After": "1.5"},
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", fake_529_open)
+    tr = EssayWriterTransport()
+    with pytest.raises(decision_client.TransportError) as exc_info:
+        tr.send(
+            decision_client.TransportRequest(
+                url="https://api.typesafe.ai/v1/systemone",
+                body=b"{}",
+                allowed_hosts=frozenset({"api.typesafe.ai"}),
+            )
+        )
+    assert exc_info.value.status == 529
+    assert exc_info.value.headers.get("Retry-After") == "1.5"
+
+    # End-to-end classification through DecisionRuntime preserves "overloaded" outcome.
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-overload-key-123456")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "typesafe")
+    outcomes: list[str] = []
+    res = decision_client.evaluate_decisions_with_meta(
+        "paper text",
+        [decision_client.DecisionQuestion("q1", "noul", "Relevant?")],
+        outcomes_out=outcomes,
+    )
+    assert res is None
+    assert outcomes == ["overloaded"]
+    assert decision_client.last_decision_outcomes() == {"typesafe": "overloaded"}
+    assert "typesafe" not in decision_client.session_excluded_providers()

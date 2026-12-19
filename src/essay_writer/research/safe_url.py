@@ -53,7 +53,7 @@ MULTIMODAL_POST_ALLOWED_HOSTS = frozenset(
 DEFAULT_TIMEOUT = 20.0
 READ_ATTEMPTS = 3
 MAX_RETRY_AFTER = 5.0
-_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504, 529})
 _HEADER_NAME_RE = re.compile(r"^[A-Za-z0-9!#$%&'*+\-.^_`|~]+$")
 TIMEOUT_COPY = "The look-up timed out. Try this look-up again."
 RATE_COPY = "The look-up is busy. Try this look-up again."
@@ -153,11 +153,21 @@ class TooLarge(Refused):
 class GaveUp(Refused):
     """A read failed after its bounded attempts. The body was not returned."""
 
-    def __init__(self, reason: str | BaseException, *, status: int | None = None) -> None:
+    def __init__(
+        self,
+        reason: str | BaseException,
+        *,
+        status: int | None = None,
+        headers: Any = None,
+    ) -> None:
         super().__init__(reason)
         self.status: int | None = (
             status if isinstance(status, int) and not isinstance(status, bool) else None
         )
+        if headers is not None and hasattr(headers, "items"):
+            self.headers: dict[str, str] = {str(k): str(v) for k, v in headers.items()}
+        else:
+            self.headers = {}
 
 
 class Clock:
@@ -937,7 +947,7 @@ def _status_action(
         return "keep"
     _close(body)
     if attempt + 1 < attempts:
-        delay = _retry_after_seconds(headers) if status in {429, 503} else None
+        delay = _retry_after_seconds(headers) if status in {429, 503, 529} else None
         if _retry_sleep(timer, attempt, delay=delay, deadline_at=deadline_at):
             return "retry"
         _note_read("read-fallback", disposition="fallback")
@@ -1106,7 +1116,9 @@ def open_url(
                     if action == "retry":
                         continue
                     if action == "gave_up":
-                        raise GaveUp(_status_copy(status), status=status) from None
+                        raise GaveUp(
+                            _status_copy(status), status=status, headers=exc.headers
+                        ) from None
                     return Response(status, exc.headers, error_body)
                 action = _status_action(
                     status,
@@ -1120,7 +1132,7 @@ def open_url(
                 if action == "retry":
                     continue
                 if action == "gave_up":
-                    raise GaveUp(_status_copy(status), status=status) from None
+                    raise GaveUp(_status_copy(status), status=status, headers=exc.headers) from None
                 return Response(
                     status,
                     exc.headers,
@@ -1164,7 +1176,9 @@ def open_url(
                     continue
                 if action == "gave_up":
                     raw = None
-                    raise GaveUp(_status_copy(status), status=status) from None
+                    raise GaveUp(
+                        _status_copy(status), status=status, headers=response_headers
+                    ) from None
                 return Response(status, response_headers, body)
             action = _status_action(
                 status,
@@ -1180,7 +1194,9 @@ def open_url(
                 continue
             if action == "gave_up":
                 raw = None
-                raise GaveUp(_status_copy(status), status=status) from None
+                raise GaveUp(
+                    _status_copy(status), status=status, headers=response_headers
+                ) from None
             body = _read_capped(
                 raw,
                 response_headers,

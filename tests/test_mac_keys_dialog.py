@@ -34,7 +34,7 @@ JARGON_RE = re.compile(
 )
 
 
-EXPECTED_USAGE_CHOICES = "openalex|unpaywall|consensus|google_cloud|gemini|openrouter"
+EXPECTED_USAGE_CHOICES = "openalex|unpaywall|consensus|google_cloud|gemini|typesafe|openrouter"
 
 EXPECTED_PICKER_LABELS = (
     ("OpenAlex API key (free)", "openalex"),
@@ -42,7 +42,8 @@ EXPECTED_PICKER_LABELS = (
     ("Consensus API key (optional)", "consensus"),
     ("Google Cloud Project (Gemini Decision 2)", "google_cloud"),
     ("Google AI Studio API key (Gemini Decision 2)", "gemini"),
-    ("OpenRouter API key (Microsoft Decision 1.1)", "openrouter"),
+    ("TypeSafe AI API key (Jev 1.16 text only)", "typesafe"),
+    ("OpenRouter API key (auto-fallback models)", "openrouter"),
 )
 
 
@@ -54,6 +55,7 @@ def _empty_present(**overrides: bool) -> dict[str, bool]:
         "consensus_plan": False,
         "google_cloud": False,
         "gemini": False,
+        "typesafe": False,
         "openrouter": False,
     }
     base.update(overrides)
@@ -1533,7 +1535,7 @@ def test_server_main_test_keys_cli_routing_and_exit_codes(
     usage_text = str(caught_usage.value)
     assert f"--clear-key {EXPECTED_USAGE_CHOICES}" in usage_text
     assert f"--test-keys [--key {EXPECTED_USAGE_CHOICES}]" in usage_text
-    assert "--set-provider auto|google_cloud|gemini|openrouter|local" in usage_text
+    assert "--set-provider auto|google_cloud|gemini|typesafe|openrouter|local" in usage_text
 
 
 def test_server_main_clear_and_test_end_to_end_never_leak_secrets(
@@ -1714,6 +1716,7 @@ def test_picker_labels_have_no_commas_quotes_backslashes_and_parse_all_six() -> 
         "consensus",
         "google_cloud",
         "gemini",
+        "typesafe",
         "openrouter",
     )
     assert mac_keys_dialog._PICKER_LABELS == EXPECTED_PICKER_LABELS
@@ -1731,7 +1734,7 @@ def test_picker_labels_have_no_commas_quotes_backslashes_and_parse_all_six() -> 
 
     saved_comma = (
         "Google Cloud Project (Gemini Decision 2) — saved, "
-        "OpenRouter API key (Microsoft Decision 1.1)\n"
+        "OpenRouter API key (auto-fallback models)\n"
     )
     assert mac_keys_dialog._parse_picker_selection(saved_comma) == ["google_cloud", "openrouter"]
 
@@ -1834,7 +1837,7 @@ def test_gemini_and_openrouter_dialogs_hide_input_and_save_opt_in(
         [
             (
                 "Google AI Studio API key (Gemini Decision 2)\n"
-                "OpenRouter API key (Microsoft Decision 1.1)\n"
+                "OpenRouter API key (auto-fallback models)\n"
             ),
             f"{gem_val}\n",
             f"{or_val}\n",
@@ -2142,6 +2145,7 @@ def test_set_decision_provider_cross_platform_local_pin_auto_and_mirrors(
         "auto",
         "google_cloud",
         "gemini",
+        "typesafe",
         "openrouter",
         "local",
     )
@@ -2442,7 +2446,7 @@ def test_server_main_set_provider_cli_routing_and_exit_codes(
         assert caught_bad.value.code == 2
         captured = capsys.readouterr()
         assert (
-            "usage: essay-writer --set-provider auto|google_cloud|gemini|openrouter|local"
+            "usage: essay-writer --set-provider auto|google_cloud|gemini|typesafe|openrouter|local"
             in captured.err
         )
 

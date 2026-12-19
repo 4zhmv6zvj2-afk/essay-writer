@@ -15,6 +15,7 @@ from decision_model.providers import (
     build_request_body,
     configured_providers,
     model_for_provider,
+    models_for_provider,
     parse_decision_response,
     post_decision_json,
     validate_multimodal_image_parts,
@@ -44,6 +45,8 @@ from decision_model.types import (
     OPENROUTER_ALLOWED_HOSTS,
     OPENROUTER_MAX_ESTIMATED_TOKENS,
     OPENROUTER_URL,
+    TYPESAFE_ALLOWED_HOSTS,
+    TYPESAFE_URL,
     CacheStore,
     CheckResult,
     CheckSpec,
@@ -53,6 +56,7 @@ from decision_model.types import (
     DecisionQuestion,
     DiagnosticEvent,
     DiagnosticSink,
+    HttpErrorOutcome,
     IsLiveFn,
     Sleeper,
     StaticCredentialBroker,
@@ -64,11 +68,39 @@ from decision_model.types import (
 )
 
 _MIN_SOLO_429_RETRY_REMAINING_SECONDS: Final[float] = 1.0
+_MIN_FAIR_ATTEMPT_SECONDS: Final[float] = 1.5
 _FALLBACK_OUTCOME_PRIORITY: Final[dict[str, int]] = {
     "auth_failed": 0,
     "oauth_failed": 0,
     "rate_limited": 1,
+    "overloaded": 1,
 }
+_OPENROUTER_MODEL_RETIRED_MARKERS: Final[tuple[str, ...]] = (
+    "not found",
+    "retired",
+    "deprecated",
+    "does not exist",
+    "unavailable",
+    "no longer available",
+    "unknown model",
+    "invalid model",
+)
+
+
+def _should_try_next_openrouter_model(
+    status: int | None,
+    outcome: HttpErrorOutcome,
+    error_body: bytes | None,
+) -> bool:
+    if outcome.is_credential_auth_failure or outcome.kind == "timeout":
+        return False
+    if status == 404 or outcome.kind in {"rate_limited", "overloaded"}:
+        return True
+    if status in {400, 410, 422} and error_body:
+        lowered = error_body[:4096].decode("utf-8", errors="ignore").casefold()
+        if "model" in lowered and any(m in lowered for m in _OPENROUTER_MODEL_RETIRED_MARKERS):
+            return True
+    return False
 
 
 def plain_decision_failure_reason(provider: str, outcome: str) -> str:
@@ -81,6 +113,8 @@ def plain_decision_failure_reason(provider: str, outcome: str) -> str:
         return "Google Cloud sign-in expired and needs to be refreshed."
     if outcome == "rate_limited":
         return "The service is temporarily busy right now."
+    if outcome == "overloaded":
+        return "The service is temporarily overloaded right now."
     if outcome == "timeout":
         return "The service took too long to respond."
     if outcome == "network_error":
@@ -164,7 +198,7 @@ class DecisionRuntime:
         cache: CacheStore | None = None,
         scrubber: TextScrubber | None = None,
         diagnostics: DiagnosticSink | None = None,
-        strict_403_auth: bool = False,
+        strict_403_auth: bool = True,
         default_diag_tool: str = "decision_rerank",
         allowed_diag_tools: frozenset[str] = frozenset(
             {
@@ -504,20 +538,27 @@ class DecisionRuntime:
         self,
         deadline_at: float,
         *,
-        provider_index: int,
-        provider_count: int,
+        provider_index: int = 0,
+        provider_count: int = 1,
+        is_last: bool | None = None,
     ) -> float:
-        """Bound a non-final provider attempt so fallback providers retain budget.
-
-        PR A preserves exact existing ``max(1.0, remaining / 2.0)`` behaviour.
-        """
-        if provider_index >= provider_count - 1:
+        """Bound a non-final provider attempt fairly across remaining providers."""
+        last = is_last if is_last is not None else (provider_index >= provider_count - 1)
+        if last:
+            return deadline_at
+        remaining_providers = max(1, provider_count - provider_index)
+        if is_last is False and remaining_providers <= 1:
+            remaining_providers = 2
+        if remaining_providers <= 1:
             return deadline_at
         now = self._clock.monotonic()
         remaining = max(0.0, deadline_at - now)
         if remaining <= 0.0:
             return deadline_at
-        cap_seconds = max(1.0, remaining / 2.0)
+        cap_seconds = min(
+            remaining,
+            max(_MIN_FAIR_ATTEMPT_SECONDS, remaining / remaining_providers),
+        )
         return min(deadline_at, now + cap_seconds)
 
     def call_provider_with_model(
@@ -539,6 +580,7 @@ class DecisionRuntime:
         max_multimodal_post_bytes: int = MAX_MULTIMODAL_POST_BODY_BYTES,
         openrouter_max_tokens: int = OPENROUTER_MAX_ESTIMATED_TOKENS,
         tenant: str | None = None,
+        retry_after_out: list[float] | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str] | None:
         started = self._clock.monotonic()
         eff_transport = transport or self._transport
@@ -645,6 +687,7 @@ class DecisionRuntime:
                     input_text,
                     image_parts,
                     questions,
+                    provider=provider,
                     max_post_bytes=max_multimodal_post_bytes,
                 )
                 if image_parts is not None
@@ -653,6 +696,7 @@ class DecisionRuntime:
                     input_text,
                     questions,
                     input_field="input",
+                    provider=provider,
                     max_post_bytes=max_post_bytes,
                 )
             )
@@ -758,6 +802,8 @@ class DecisionRuntime:
                         elapsed_ms=self._elapsed_ms(started),
                     )
                     return None
+            if retry_after_out is not None and outcome_obj.retry_after_seconds is not None:
+                retry_after_out.append(outcome_obj.retry_after_seconds)
             return _finish_payload(
                 payload,
                 status,
@@ -779,6 +825,7 @@ class DecisionRuntime:
                     input_text,
                     image_parts,
                     questions,
+                    provider=provider,
                     max_post_bytes=max_multimodal_post_bytes,
                 )
                 if image_parts is not None
@@ -787,6 +834,7 @@ class DecisionRuntime:
                     input_text,
                     questions,
                     input_field="input",
+                    provider=provider,
                     max_post_bytes=max_post_bytes,
                 )
             )
@@ -809,6 +857,53 @@ class DecisionRuntime:
                 max_post_bytes=post_cap,
                 strict_403_auth=self._strict_403_auth,
             )
+            if retry_after_out is not None and outcome_obj.retry_after_seconds is not None:
+                retry_after_out.append(outcome_obj.retry_after_seconds)
+            return _finish_payload(
+                payload,
+                status,
+                outcome_obj.legacy_outcome,
+                model,
+                is_auth_failure=outcome_obj.is_credential_auth_failure,
+            )
+
+        if provider == "typesafe":
+            # Text Lane only — multimodal requests are rejected above.
+            api_key = self._credentials.api_key("typesafe")
+            if api_key is None:
+                return None
+            model = model_for_provider(provider, model_override)
+            if model is None:
+                return None
+            body = build_request_body(
+                model,
+                input_text,
+                questions,
+                input_field="state",
+                provider="typesafe",
+                max_post_bytes=max_post_bytes,
+            )
+            if body is None:
+                _payload_too_large()
+                return None
+            remaining = self.remaining_budget(deadline_at)
+            if remaining <= 0.0:
+                return _finish_payload(None, None, "timeout", model, is_auth_failure=False)
+            payload, status, outcome_obj = post_decision_json(
+                eff_transport,
+                TYPESAFE_URL,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                body=body,
+                allowed_hosts=TYPESAFE_ALLOWED_HOSTS,
+                deadline_seconds=remaining,
+                max_post_bytes=max_post_bytes,
+                strict_403_auth=self._strict_403_auth,
+            )
+            if retry_after_out is not None and outcome_obj.retry_after_seconds is not None:
+                retry_after_out.append(outcome_obj.retry_after_seconds)
             return _finish_payload(
                 payload,
                 status,
@@ -821,42 +916,76 @@ class DecisionRuntime:
             api_key = self._credentials.api_key("openrouter")
             if api_key is None:
                 return None
-            model = model_for_provider(provider, model_override)
-            if model is None:
+            candidate_models = models_for_provider(provider, model_override)
+            if not candidate_models:
                 return None
-            body = build_request_body(
-                model,
-                input_text,
-                questions,
-                input_field="state",
-                max_post_bytes=max_post_bytes,
-                max_estimated_tokens=openrouter_max_tokens,
-            )
-            if body is None:
-                _payload_too_large()
+            last_status: int | None = None
+            last_outcome: HttpErrorOutcome | None = None
+            last_model = candidate_models[0]
+            for model_idx, model in enumerate(candidate_models):
+                last_model = model
+                body = build_request_body(
+                    model,
+                    input_text,
+                    questions,
+                    input_field="state",
+                    provider="openrouter",
+                    max_post_bytes=max_post_bytes,
+                    max_estimated_tokens=openrouter_max_tokens,
+                )
+                if body is None:
+                    _payload_too_large()
+                    return None
+                remaining = self.remaining_budget(deadline_at)
+                if remaining <= 0.0:
+                    return _finish_payload(None, None, "timeout", model, is_auth_failure=False)
+                err_bodies: list[bytes] = []
+                payload, status, outcome_obj = post_decision_json(
+                    eff_transport,
+                    OPENROUTER_URL,
+                    headers={
+                        "Authorization": f"Bearer {api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    body=body,
+                    allowed_hosts=OPENROUTER_ALLOWED_HOSTS,
+                    deadline_seconds=remaining,
+                    max_post_bytes=max_post_bytes,
+                    strict_403_auth=self._strict_403_auth,
+                    error_body_out=err_bodies,
+                )
+                last_status = status
+                last_outcome = outcome_obj
+                if payload is not None:
+                    return _finish_payload(
+                        payload,
+                        status,
+                        outcome_obj.legacy_outcome,
+                        model,
+                        is_auth_failure=outcome_obj.is_credential_auth_failure,
+                    )
+                has_next = model_idx + 1 < len(candidate_models)
+                if (
+                    has_next
+                    and self.remaining_budget(deadline_at) > 0.0
+                    and _should_try_next_openrouter_model(
+                        status,
+                        outcome_obj,
+                        err_bodies[0] if err_bodies else None,
+                    )
+                ):
+                    continue
+                break
+            if last_outcome is None:
                 return None
-            remaining = self.remaining_budget(deadline_at)
-            if remaining <= 0.0:
-                return _finish_payload(None, None, "timeout", model, is_auth_failure=False)
-            payload, status, outcome_obj = post_decision_json(
-                eff_transport,
-                OPENROUTER_URL,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                body=body,
-                allowed_hosts=OPENROUTER_ALLOWED_HOSTS,
-                deadline_seconds=remaining,
-                max_post_bytes=max_post_bytes,
-                strict_403_auth=self._strict_403_auth,
-            )
+            if retry_after_out is not None and last_outcome.retry_after_seconds is not None:
+                retry_after_out.append(last_outcome.retry_after_seconds)
             return _finish_payload(
-                payload,
-                status,
-                outcome_obj.legacy_outcome,
-                model,
-                is_auth_failure=outcome_obj.is_credential_auth_failure,
+                None,
+                last_status,
+                last_outcome.legacy_outcome,
+                last_model,
+                is_auth_failure=last_outcome.is_credential_auth_failure,
             )
 
         return None
@@ -886,7 +1015,7 @@ class DecisionRuntime:
         started = self._clock.monotonic()
         deadline_at = started + float(deadline_seconds)
         last_skipped: dict[str, str] = {}
-        is_solo_google_cloud = len(providers) == 1 and providers[0] == "google_cloud"
+        is_solo_provider = len(providers) == 1
 
         for idx, provider in enumerate(providers):
             if self.remaining_budget(deadline_at) <= 0.0:
@@ -898,6 +1027,7 @@ class DecisionRuntime:
             )
             provider_outcomes: list[str] = []
             provider_skipped: dict[str, str] = {}
+            retry_after_hints: list[float] = []
             result = self.call_provider_with_model(
                 provider,
                 input_text=input_text,
@@ -914,19 +1044,24 @@ class DecisionRuntime:
                 max_multimodal_post_bytes=max_multimodal_post_bytes,
                 openrouter_max_tokens=openrouter_max_tokens,
                 tenant=tenant,
+                retry_after_out=retry_after_hints,
             )
             if (
                 result is None
-                and is_solo_google_cloud
-                and provider == "google_cloud"
+                and is_solo_provider
                 and provider_outcomes
-                and provider_outcomes[-1] == "rate_limited"
+                and provider_outcomes[-1] in {"rate_limited", "overloaded"}
                 and not isinstance(solo_429_retry_delay_seconds, bool)
                 and isinstance(solo_429_retry_delay_seconds, (int, float))
                 and math.isfinite(solo_429_retry_delay_seconds)
                 and solo_429_retry_delay_seconds > 0.0
             ):
-                delay = min(float(solo_429_retry_delay_seconds), MAX_SOLO_429_RETRY_DELAY_SECONDS)
+                base_delay = float(solo_429_retry_delay_seconds)
+                if retry_after_hints:
+                    hint = retry_after_hints[-1]
+                    delay = min(max(base_delay, hint), MAX_SOLO_429_RETRY_DELAY_SECONDS)
+                else:
+                    delay = min(base_delay, MAX_SOLO_429_RETRY_DELAY_SECONDS)
                 remaining = self.remaining_budget(attempt_deadline)
                 if remaining > delay + _MIN_SOLO_429_RETRY_REMAINING_SECONDS:
                     self._sleeper.sleep(delay)
@@ -1218,21 +1353,23 @@ class DecisionRuntime:
             credential_fp=primary_cred_fp,
             tenant=eff_tenant,
             payload_digest=payload_digest,
+            include_sentinel=include_sentinel,
         )
         if use_cache and self._cache is not None and primary_provider:
             cached = self._cache.get(spec.spec_id, cache_key, tenant=eff_tenant)
             if isinstance(cached, dict):
                 raw_label = cached.get("label")
                 raw_flag = cached.get("sentinel_flagged")
-                return CheckResult(
-                    spec_id=spec.spec_id,
-                    label=raw_label if isinstance(raw_label, str) else None,
-                    provider=str(cached.get("provider", primary_provider)),
-                    model=str(cached.get("model", primary_model)),
-                    reducer_version=str(cached.get("reducer_version", spec.reducer_version)),
-                    sentinel_flagged=raw_flag if type(raw_flag) is bool else None,
-                    from_cache=True,
-                )
+                if not include_sentinel or type(raw_flag) is bool:
+                    return CheckResult(
+                        spec_id=spec.spec_id,
+                        label=raw_label if isinstance(raw_label, str) else None,
+                        provider=str(cached.get("provider", primary_provider)),
+                        model=str(cached.get("model", primary_model)),
+                        reducer_version=str(cached.get("reducer_version", spec.reducer_version)),
+                        sentinel_flagged=raw_flag if type(raw_flag) is bool else None,
+                        from_cache=True,
+                    )
 
         res = self.evaluate_decisions_with_meta(
             input_text,
@@ -1287,6 +1424,7 @@ class DecisionRuntime:
                 credential_fp=used_fp,
                 tenant=eff_tenant,
                 payload_digest=payload_digest,
+                include_sentinel=include_sentinel,
             )
             self._cache.put_many([(spec.spec_id, write_key, cache_entry)], tenant=eff_tenant)
 
@@ -1309,21 +1447,25 @@ class DecisionRuntime:
         *,
         opted_in: bool,
         adc_present: bool,
-    ) -> tuple[str, str, bool, bool, bool, bool, bool]:
+    ) -> tuple[str, str, bool, bool, bool, bool, bool, bool]:
         """Zero-network, zero-subprocess, zero-secret health summary tuple."""
         pref = self._credentials.provider_preference()
         model_override, model_ok = self.resolve_model_override(None)
         project_present = self._credentials.gcp_project_id() is not None
         adc_auth = self._credentials.adc_state() is not None
         gemini_present = self._credentials.api_key("google_ai_studio") is not None
+        typesafe_present = self._credentials.api_key("typesafe") is not None
         openrouter_present = self._credentials.api_key("openrouter") is not None
         google_model_ok = model_for_provider("google_ai_studio", model_override) is not None
+        typesafe_model_ok = model_for_provider("typesafe", model_override) is not None
 
         mode = "local_only"
         if opted_in and model_ok and pref not in {"local", "invalid"}:
             if pref == "auto":
                 if google_model_ok and gemini_present:
                     mode = "gemini_api_key"
+                elif typesafe_model_ok and typesafe_present:
+                    mode = "typesafe"
                 elif openrouter_present:
                     mode = "openrouter"
                 elif google_model_ok and project_present and adc_auth:
@@ -1334,6 +1476,9 @@ class DecisionRuntime:
             elif pref == "gemini":
                 if google_model_ok and gemini_present:
                     mode = "gemini_api_key"
+            elif pref == "typesafe":
+                if typesafe_model_ok and typesafe_present:
+                    mode = "typesafe"
             elif pref == "openrouter":
                 if openrouter_present:
                     mode = "openrouter"
@@ -1344,6 +1489,7 @@ class DecisionRuntime:
             adc_present,
             adc_auth,
             gemini_present,
+            typesafe_present,
             openrouter_present,
         )
 

@@ -1171,10 +1171,11 @@ def test_deadline_seconds_caps_budgets_and_gave_up_exposes_status(
         )
     assert caught_dl.value.status is None
 
-    # HTTP 429 (non-quota-cap) and 503 on single-attempt POST expose GaveUp.status while keeping str(exc).
+    # HTTP 429 (non-quota-cap), 503, and 529 on single-attempt POST expose GaveUp.status and headers while keeping str(exc).
     for status_code, expected_copy in (
         (429, safe_url.RATE_COPY),
         (503, safe_url.SERVER_COPY),
+        (529, safe_url.SERVER_COPY),
     ):
 
         def _err_transport(req: urllib.request.Request, _t: float, code: int = status_code) -> Any:
@@ -1182,7 +1183,7 @@ def test_deadline_seconds_caps_budgets_and_gave_up_exposes_status(
                 req.full_url,
                 code,
                 "Err",
-                {},
+                {"Retry-After": "1.25"},
                 io.BytesIO(b'{"error": "temporary"}'),
             )
 
@@ -1196,6 +1197,7 @@ def test_deadline_seconds_caps_budgets_and_gave_up_exposes_status(
                 transport=_err_transport,
             )
         assert exc_info.value.status == status_code
+        assert exc_info.value.headers.get("Retry-After") == "1.25"
         assert str(exc_info.value) == expected_copy
 
 

@@ -17,6 +17,8 @@ from decision_model.types import (
     DEFAULT_DEADLINE_SECONDS,
     DEFAULT_GOOGLE_MODEL,
     DEFAULT_OPENROUTER_MODEL,
+    DEFAULT_PROVIDER_MODELS,
+    DEFAULT_TYPESAFE_MODEL,
     GEMINI_PROVIDERS,
     MAX_ADC_FILE_BYTES,
     MAX_MULTIMODAL_PAGES,
@@ -25,6 +27,7 @@ from decision_model.types import (
     MAX_MULTIMODAL_RAW_BYTES,
     MAX_POST_BODY_BYTES,
     MAX_RESPONSE_BYTES,
+    NOUL_CRITERIA_PROVIDERS,
     OAUTH_ALLOWED_HOSTS,
     OAUTH_TOKEN_URL,
     PDF_MAGIC,
@@ -45,6 +48,7 @@ from decision_model.types import (
 
 _PROVIDER_PRIORITY_ORDER: Final[tuple[str, ...]] = (
     "google_ai_studio",
+    "typesafe",
     "openrouter",
     "google_cloud",
 )
@@ -144,8 +148,45 @@ def normalize_score_criteria(raw: Mapping[str, str] | Sequence[str] | None) -> l
     return [item.strip() for item in raw if isinstance(item, str) and item.strip()]
 
 
+def _normalize_noul_criteria(
+    raw: Mapping[str, str] | Sequence[str] | None,
+) -> dict[str, str]:
+    """Normalize ``noul`` criteria into ``{\"true\": ..., \"false\": ...}`` when present."""
+    if not isinstance(raw, Mapping):
+        return {}
+    out: dict[str, str] = {}
+    for key, val in raw.items():
+        if not isinstance(val, str) or not val.strip():
+            continue
+        if isinstance(key, str):
+            norm_key = key.strip().casefold()
+            if norm_key in {"true", "false"}:
+                out[norm_key] = val.strip()
+        elif type(key) is bool:
+            out["true" if key else "false"] = val.strip()
+    return out
+
+
+def _append_noul_contrastive_instructions(
+    instructions: str, noul_criteria: Mapping[str, str]
+) -> str:
+    """Fold ``noul`` criteria into contrastive instructions for providers without native support."""
+    lines: list[str] = []
+    true_text = noul_criteria.get("true")
+    false_text = noul_criteria.get("false")
+    if true_text:
+        lines.append(f"Yes: {true_text}")
+    if false_text:
+        lines.append(f"No (do not flag): {false_text}")
+    if not lines:
+        return instructions
+    return f"{instructions}\n" + "\n".join(lines)
+
+
 def build_questions_map(
     questions: Sequence[DecisionQuestion],
+    *,
+    provider: str | None = None,
 ) -> dict[str, dict[str, Any]] | None:
     """Serialize ``DecisionQuestion`` items into the Decisions API ``questions`` object."""
     if not questions:
@@ -154,11 +195,21 @@ def build_questions_map(
     for q in questions:
         if not isinstance(q, DecisionQuestion) or q.question_id in q_map:
             return None
+        instructions = q.instructions
         spec: dict[str, Any] = {
             "type": q.kind,
-            "instructions": q.instructions,
+            "instructions": instructions,
         }
-        if q.kind == "choice":
+        if q.kind == "noul":
+            noul_criteria = _normalize_noul_criteria(q.criteria)
+            if noul_criteria:
+                if provider in NOUL_CRITERIA_PROVIDERS:
+                    spec["criteria"] = noul_criteria
+                else:
+                    spec["instructions"] = _append_noul_contrastive_instructions(
+                        instructions, noul_criteria
+                    )
+        elif q.kind == "choice":
             criteria = normalize_criteria(q.criteria)
             if not criteria:
                 return None
@@ -214,11 +265,12 @@ def build_request_body(
     questions: Sequence[DecisionQuestion],
     *,
     input_field: str = "input",
+    provider: str | None = None,
     max_post_bytes: int = MAX_POST_BODY_BYTES,
     max_estimated_tokens: int | None = None,
 ) -> bytes | None:
     """Serialize one text Decisions API payload and enforce byte and optional token caps."""
-    q_map = build_questions_map(questions)
+    q_map = build_questions_map(questions, provider=provider)
     if q_map is None:
         return None
     payload = {
@@ -243,6 +295,7 @@ def build_multimodal_request_body(
     image_parts: Sequence[tuple[str, bytes]],
     questions: Sequence[DecisionQuestion],
     *,
+    provider: str | None = None,
     max_post_bytes: int = MAX_MULTIMODAL_POST_BODY_BYTES,
 ) -> bytes | None:
     """Serialize one Gemini multimodal Decisions API payload under ``max_post_bytes``."""
@@ -253,7 +306,7 @@ def build_multimodal_request_body(
     validated_images = validate_multimodal_image_parts(image_parts)
     if validated_images is None:
         return None
-    q_map = build_questions_map(questions)
+    q_map = build_questions_map(questions, provider=provider)
     if q_map is None:
         return None
     input_items: list[dict[str, str]] = [{"type": "text", "text": input_text}]
@@ -558,10 +611,16 @@ def parse_decision_response(
 
 
 def model_for_provider(provider: str, model_override: str | None) -> str | None:
-    """Resolve the model name for ``provider``, skipping mismatched provider families."""
+    """Resolve the primary model name for ``provider``, skipping mismatched provider families."""
     if provider in GEMINI_PROVIDERS:
         if model_override is None:
             return DEFAULT_GOOGLE_MODEL
+        if "/" in model_override:
+            return None
+        return model_override
+    if provider == "typesafe":
+        if model_override is None:
+            return DEFAULT_TYPESAFE_MODEL
         if "/" in model_override:
             return None
         return model_override
@@ -574,6 +633,16 @@ def model_for_provider(provider: str, model_override: str | None) -> str | None:
     return None
 
 
+def models_for_provider(provider: str, model_override: str | None) -> tuple[str, ...]:
+    """Return ordered candidate models for ``provider`` (single model when explicitly overridden)."""
+    if provider == "openrouter":
+        if model_override is not None and "/" in model_override:
+            return (model_override,)
+        return DEFAULT_PROVIDER_MODELS["openrouter"]
+    single = model_for_provider(provider, model_override)
+    return (single,) if single is not None else ()
+
+
 def configured_providers(broker: CredentialBroker) -> tuple[str, ...]:
     """Return configured providers in priority order without session auth filtering."""
     pref = broker.provider_preference()
@@ -581,12 +650,15 @@ def configured_providers(broker: CredentialBroker) -> tuple[str, ...]:
         return ()
     has_gcp = broker.gcp_project_id() is not None and broker.adc_state() is not None
     has_gemini = broker.api_key("google_ai_studio") is not None
+    has_typesafe = broker.api_key("typesafe") is not None
     has_openrouter = broker.api_key("openrouter") is not None
 
     if pref == "google_cloud":
         return ("google_cloud",) if has_gcp else ()
     if pref == "gemini":
         return ("google_ai_studio",) if has_gemini else ()
+    if pref == "typesafe":
+        return ("typesafe",) if has_typesafe else ()
     if pref == "openrouter":
         return ("openrouter",) if has_openrouter else ()
     if pref != "auto":
@@ -595,6 +667,8 @@ def configured_providers(broker: CredentialBroker) -> tuple[str, ...]:
     providers: list[str] = []
     if has_gemini:
         providers.append("google_ai_studio")
+    if has_typesafe:
+        providers.append("typesafe")
     if has_openrouter:
         providers.append("openrouter")
     if has_gcp:
@@ -721,7 +795,8 @@ def post_decision_json(
     allowed_hosts: frozenset[str],
     deadline_seconds: float,
     max_post_bytes: int | None = None,
-    strict_403_auth: bool = False,
+    strict_403_auth: bool = True,
+    error_body_out: list[bytes] | None = None,
 ) -> tuple[dict[str, Any] | None, int | None, HttpErrorOutcome]:
     """POST one decision payload strictly through ``Transport.send``."""
     if deadline_seconds <= 0.0:
@@ -745,6 +820,8 @@ def post_decision_json(
         resp = transport.send(req)
     except TransportError as exc:
         if exc.status is not None:
+            if error_body_out is not None and exc.body:
+                error_body_out.append(exc.body)
             return (
                 None,
                 exc.status,
@@ -771,6 +848,8 @@ def post_decision_json(
 
     status = int(resp.status)
     if status < 200 or status >= 300:
+        if error_body_out is not None and resp.body:
+            error_body_out.append(resp.body)
         return (
             None,
             status,

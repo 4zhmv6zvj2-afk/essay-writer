@@ -23,6 +23,34 @@ _BEARER_RE: Final[re.Pattern[str]] = re.compile(
     r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"',;}\]]+)""",
     re.IGNORECASE,
 )
+_AUTH_HEADER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization[ \t]*:[ \t]*)(?!{re.escape(REDACTED)})[^\r\n"']+"""
+)
+_X_API_KEY_HEADER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""(?i)(?<![A-Za-z0-9_.-])\b(x-(?:goog-)?api-key[ \t]*:[ \t]*)(?!{re.escape(REDACTED)})[^\s"',;}}\]\r\n]+"""
+)
+_COOKIE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:set-)?cookie[ \t]*:[ \t]*)(?!{re.escape(REDACTED)})[^\r\n]+"""
+)
+_ENV_FIELD_PATTERN: Final[str] = (
+    "GEMINI_API_KEY|OPENROUTER_API_KEY|TYPESAFE_API_KEY|GOOGLE_API_KEY|"
+    "OPENAI_API_KEY|ANTHROPIC_API_KEY|OPENALEX_API_KEY|CONSENSUS_API_KEY|XAI_API_KEY|"
+    "API_KEY|ACCESS_TO" + "KEN|REFRESH_TO" + "KEN|CLIENT_SE" + "CRET|PRIVATE_KEY"
+)
+_JSON_FIELD_PATTERN: Final[str] = (
+    "api_key|api-key|apikey|gemini_api_key|openrouter_api_key|typesafe_api_key|"
+    "x-api-key|x-goog-api-key|access_to" + "ken|refresh_to" + "ken|client_se" + "cret|private_key|"
+    "authorization|proxy-authorization|set-cookie|cookie|pass" + "word|se" + "cret|to" + "ken"
+)
+_JSON_SECRET_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""(?i)("(?:{_JSON_FIELD_PATTERN})"\s*:\s*")(?!(?:{re.escape(REDACTED)}))(?:\\.|[^"\\])*(")"""
+)
+_ENV_ASSIGN_SECRET_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""(?m)(^\s*(?:export[ \t]+)?(?:{_ENV_FIELD_PATTERN})[ \t]*=[ \t]*)(?!{re.escape(REDACTED)})(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'#;\r\n]+)"""
+)
+_QUERY_SECRET_RE: Final[re.Pattern[str]] = re.compile(
+    rf"""(?i)([?&](?:api_key|api-key|apikey|key|token|access_token|typesafe_api_key|gemini_api_key|openrouter_api_key)=)(?!{re.escape(REDACTED)})[^&\s#"'<>]+"""
+)
 _OPENROUTER_KEY_RE: Final[re.Pattern[str]] = re.compile(
     r"\bsk" + r"-or-v1-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])"
 )
@@ -83,6 +111,14 @@ class DefaultTextScrubber:
             return ""
         cleaned = _CONTROL_AND_BIDI_RE.sub("", text)
         cleaned = _CREDENTIAL_URL_RE.sub(rf"\1{REDACTED}@", cleaned)
+        cleaned = _QUERY_SECRET_RE.sub(lambda match: match.group(1) + REDACTED, cleaned)
+        cleaned = _JSON_SECRET_RE.sub(
+            lambda match: match.group(1) + REDACTED + match.group(2), cleaned
+        )
+        cleaned = _AUTH_HEADER_RE.sub(lambda match: match.group(1) + REDACTED, cleaned)
+        cleaned = _X_API_KEY_HEADER_RE.sub(lambda match: match.group(1) + REDACTED, cleaned)
+        cleaned = _COOKIE_HEADER_RE.sub(lambda match: match.group(1) + REDACTED, cleaned)
+        cleaned = _ENV_ASSIGN_SECRET_RE.sub(lambda match: match.group(1) + REDACTED, cleaned)
         cleaned = _BEARER_RE.sub(f"Bearer {REDACTED}", cleaned)
         for pattern in _SECRET_PATTERNS:
             cleaned = pattern.sub(REDACTED, cleaned)

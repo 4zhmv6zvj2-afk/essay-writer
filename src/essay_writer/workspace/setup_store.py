@@ -75,6 +75,7 @@ def secrets_present(secrets: Mapping[str, str]) -> dict[str, bool]:
         "consensus": bool(secrets.get("CONSENSUS_API_KEY", "").strip()),
         "google_cloud": bool(secrets.get("GOOGLE_CLOUD_PROJECT", "").strip()),
         "gemini": bool(secrets.get("GEMINI_API_KEY", "").strip()),
+        "typesafe": bool(secrets.get("TYPESAFE_API_KEY", "").strip()),
         "openrouter": bool(secrets.get("OPENROUTER_API_KEY", "").strip()),
     }
 
