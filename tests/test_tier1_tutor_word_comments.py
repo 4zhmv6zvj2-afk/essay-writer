@@ -1118,7 +1118,7 @@ def test_comment_extraction_table_heading_scope_unclosed_range_multipara_reply_a
     base_docx = tmp_path / "comment-edge-cases.docx"
     doc = Document()
     doc.add_heading("Introduction", level=1)
-    p_unclosed = doc.add_paragraph("First anchored sentence.")
+    doc.add_paragraph("First anchored sentence.")
     doc.add_paragraph("Unrelated second paragraph.")
 
     table = doc.add_table(rows=1, cols=1)
@@ -1126,9 +1126,9 @@ def test_comment_extraction_table_heading_scope_unclosed_range_multipara_reply_a
     cell_p.style = doc.styles["Heading 2"]
     cell_p.text = "Table Cell Subheading"
 
-    p_after_tbl = doc.add_paragraph()
-    p_multi_a = doc.add_paragraph()
-    p_multi_b = doc.add_paragraph()
+    doc.add_paragraph()
+    doc.add_paragraph()
+    doc.add_paragraph()
     doc.save(str(base_docx))
 
     # Inject raw OOXML anchors directly into word/document.xml for exact structural testing.
@@ -1160,10 +1160,6 @@ def test_comment_extraction_table_heading_scope_unclosed_range_multipara_reply_a
         r_end_3 = etree.Element(f"{_W}commentRangeEnd")
         r_end_3.set(f"{_W}id", "3")
         body.insert(list(body).index(body_ps[5]) + 1, r_end_3)
-
-        # Keep unused local variables referenced cleanly in structure.
-        assert p_unclosed is not None and p_after_tbl is not None
-        assert p_multi_a is not None and p_multi_b is not None
 
         w14 = "http://schemas.microsoft.com/office/word/2010/wordml"
         w15 = "http://schemas.microsoft.com/office/word/2012/wordml"

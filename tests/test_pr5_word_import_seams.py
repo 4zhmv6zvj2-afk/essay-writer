@@ -739,18 +739,71 @@ def test_archive_security_hardening_symlink_ancestor_doctype_dups_and_ratio(
         with pytest.raises(ValueError, match="disallowed XML"):
             open_docx_safe(bad_doc)
 
-    # Duplicate ZIP member names (exact and case-variant) rejected.
-    for dup_name in ("word/comments.xml", "WORD/COMMENTS.XML"):
+    # Duplicate ZIP member names (exact, case-variant, and normalized path tricks) rejected.
+    for dup_name in (
+        "word/comments.xml",
+        "WORD/COMMENTS.XML",
+        "word/./comments.xml",
+        "word//comments.xml",
+        "word/comments.xml/",
+    ):
         dup_buf = io.BytesIO()
         with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(dup_buf, "w") as zout:
             for item in zin.infolist():
                 zout.writestr(item, zin.read(item.filename))
             zout.writestr("word/comments.xml", b"<w:comments/>")
             zout.writestr(dup_name, b"<w:comments/>")
-        dup_docx = tmp_path / f"dup-{dup_name.replace('/', '_')}.docx"
+        dup_docx = tmp_path / f"dup-{dup_name.replace('/', '_').replace('.', '_')}.docx"
         dup_docx.write_bytes(dup_buf.getvalue())
-        with pytest.raises(ValueError, match="duplicate"):
+        with pytest.raises(ValueError, match="duplicate|unsafe"):
             validate_docx_archive(dup_docx)
+
+    # Trailing-space .xml and .vml parts carrying DOCTYPE/ENTITY are rejected.
+    for part_name in ("word/document.xml ", "word/drawings/vmlDrawing1.vml"):
+        bad_part_buf = io.BytesIO()
+        with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(bad_part_buf, "w") as zout:
+            for item in zin.infolist():
+                zout.writestr(item, zin.read(item.filename))
+            zout.writestr(
+                part_name,
+                b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x "y">]><root/>',
+            )
+        with pytest.raises(ValueError, match="disallowed XML"):
+            validate_docx_archive(bad_part_buf.getvalue())
+
+    # Spoofed oversized compress_size in central directory header rejected.
+    spoof_buf = io.BytesIO()
+    with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(spoof_buf, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+    spoof_bytes = bytearray(spoof_buf.getvalue())
+    cd_idx = spoof_bytes.find(b"PK\x01\x02")
+    assert cd_idx != -1
+    # Patch compressed size (offset 20 in central directory header) to exceed archive length.
+    spoof_bytes[cd_idx + 20 : cd_idx + 24] = (len(spoof_bytes) + 10_000).to_bytes(4, "little")
+    with pytest.raises(ValueError, match="compression header"):
+        validate_docx_archive(bytes(spoof_bytes))
+
+    # Multi-member sub-1 MiB split bomb rejected by archive-level ratio check.
+    split_buf = io.BytesIO()
+    with (
+        zipfile.ZipFile(base, "r") as zin,
+        zipfile.ZipFile(split_buf, "w", compression=zipfile.ZIP_DEFLATED) as zout,
+    ):
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        chunk_xml = b"<x>" + (b"A" * 500_000) + b"</x>"
+        for i in range(10):
+            zout.writestr(f"word/customXml/item{i}.xml", chunk_xml)
+    with pytest.raises(ValueError, match="compressed"):
+        validate_docx_archive(split_buf.getvalue())
+
+    # Relative path under symlinked cwd ancestor directory refused.
+    with pytest.MonkeyPatch.context() as mp:
+        mp.chdir(real_dir)
+        mp.setattr(Path, "cwd", classmethod(lambda cls: sym_dir))
+        with pytest.raises(ValueError, match="symlink"):
+            read_docx_bytes_bounded(Path("essay.docx"))
 
     # Extreme compression ratio (> 100x once uncompressed > 1 MB) rejected; small parts pass.
     bomb_buf = io.BytesIO()

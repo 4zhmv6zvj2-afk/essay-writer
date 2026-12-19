@@ -112,7 +112,6 @@ __all__ = [
     "WordImportResult",
     "extract_docx_comments",
     "import_edited_word_manuscript",
-    "import_edited_word_manuscript_bytes",
 ]
 
 _OPENING_BODY_HEADINGS: Final[frozenset[str]] = frozenset(
@@ -818,14 +817,15 @@ def _citation_field_visible_edited(
     expected_pages = sorted(
         _norm_field_page_key(p) for _, raw_pg in items if (p := sanitize_citation_page(raw_pg))
     )
-    page_scan_surface = strip_zero_width(vis_clean)
+    clean_visible = strip_zero_width(vis_clean)
+    page_scan_surface = clean_visible
     if (
         len(items) == 1
-        and page_scan_surface.startswith("(")
-        and page_scan_surface.endswith(")")
-        and "cited" in page_scan_surface.casefold()
+        and clean_visible.startswith("(")
+        and clean_visible.endswith(")")
+        and "cited" in clean_visible.casefold()
     ):
-        sec_chk = parse_secondary_citation_clause(page_scan_surface[1:-1], include_locator=True)
+        sec_chk = parse_secondary_citation_clause(clean_visible[1:-1], include_locator=True)
         if sec_chk is not None:
             page_scan_surface = sec_chk[3]
     visible_pages = sorted(
@@ -837,11 +837,11 @@ def _citation_field_visible_edited(
         return True
 
     if (
-        vis_clean.startswith("(")
-        and vis_clean.endswith(")")
-        and "cited" not in vis_clean.casefold()
+        clean_visible.startswith("(")
+        and clean_visible.endswith(")")
+        and "cited" not in clean_visible.casefold()
     ):
-        parts = [p.strip() for p in vis_clean[1:-1].split(";") if p.strip()]
+        parts = [p.strip() for p in clean_visible[1:-1].split(";") if p.strip()]
         expected_ids = {sid for sid, _ in items}
         expected_years: set[str] = set()
         for sid in expected_ids:
@@ -1908,25 +1908,29 @@ def _build_section_id_resolver(
     return by_heading, seeds_by_sec_id, used_ids
 
 
-def import_edited_word_manuscript_bytes(
-    raw_bytes: bytes,
+def import_edited_word_manuscript(
+    docx_path: Path,
     *,
-    filename: str = "edited.docx",
     sequence_id: str,
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog,
     parent_manuscript: ManuscriptIR | None,
     referencing_style: str | None = None,
+    docx_bytes: bytes | None = None,
 ) -> WordImportResult:
-    """Import pre-read student-edited ``.docx`` bytes into a clean, re-linked ``ManuscriptIR``."""
+    """Import a student-edited ``.docx`` file into a clean, re-linked ``ManuscriptIR``."""
     if not isinstance(sequence_id, str) or not sequence_id.strip():
         raise ValueError("sequence_id must be a non-empty string.")
     if not isinstance(evidence, EvidenceCatalog):
         raise TypeError(f"evidence must be EvidenceCatalog, got {type(evidence).__name__}")
 
-    docx_bytes = bytes(raw_bytes)
-    docx_sha256 = hashlib.sha256(docx_bytes).hexdigest()
-    document = open_docx_safe(docx_bytes)
+    target = Path(docx_path)
+    if target.suffix.lower() != ".docx":
+        raise ValueError("Edited draft must be a Word (.docx) file.")
+
+    raw_bytes = bytes(docx_bytes) if docx_bytes is not None else read_docx_bytes_bounded(target)
+    docx_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    document = open_docx_safe(raw_bytes)
     style_names = docx_style_names(document)
 
     active_style = normalize_essay_style(
@@ -1937,7 +1941,7 @@ def import_edited_word_manuscript_bytes(
     lookup = _build_citation_lookup(evidence, referencing_style=active_style)
     extracted, field_relinked = _extract_paragraphs(document, lookup)
     note_items, note_field_relinked = extract_note_entries(
-        docx_bytes,
+        raw_bytes,
         extract_para=lambda para, allow: _extract_single_paragraph(
             para, lookup, style_names, allow_heading_and_break=allow
         ),
@@ -1962,7 +1966,7 @@ def import_edited_word_manuscript_bytes(
     )
     known_headings_set = frozenset(by_heading.keys())
     tutor_comments = extract_docx_comments_from_bytes(
-        docx_bytes,
+        raw_bytes,
         document=document,
         known_headings=known_headings_set,
     )
@@ -2064,12 +2068,11 @@ def import_edited_word_manuscript_bytes(
         else (parent_manuscript.contract_sha256 if parent_manuscript is not None else "")
     )
     prior_log = parent_manuscript.student_revision_log if parent_manuscript is not None else ()
-    display_name = Path(filename).name if filename else "edited.docx"
     import_diff = RevisionDiff(
         revision=1,
         section_id="all",
         actor="student",
-        summary=f"Imported edited Word draft ({display_name})",
+        summary=f"Imported edited Word draft ({target.name})",
         timestamp_utc=_utc_now_iso(),
     )
 
@@ -2095,30 +2098,4 @@ def import_edited_word_manuscript_bytes(
         stripped_cover_lines=stripped_cover,
         stripped_reference_lines=stripped_refs,
         tutor_comments=tutor_comments,
-    )
-
-
-def import_edited_word_manuscript(
-    docx_path: Path,
-    *,
-    sequence_id: str,
-    contract: AssignmentContract | None,
-    evidence: EvidenceCatalog,
-    parent_manuscript: ManuscriptIR | None,
-    referencing_style: str | None = None,
-    docx_bytes: bytes | None = None,
-) -> WordImportResult:
-    """Import a student-edited ``.docx`` file into a clean, re-linked ``ManuscriptIR``."""
-    target = Path(docx_path)
-    if target.suffix.lower() != ".docx":
-        raise ValueError("Edited draft must be a Word (.docx) file.")
-    raw_bytes = bytes(docx_bytes) if docx_bytes is not None else read_docx_bytes_bounded(target)
-    return import_edited_word_manuscript_bytes(
-        raw_bytes,
-        filename=target.name,
-        sequence_id=sequence_id,
-        contract=contract,
-        evidence=evidence,
-        parent_manuscript=parent_manuscript,
-        referencing_style=referencing_style,
     )

@@ -1,7 +1,8 @@
-"""Focused OOXML-delegated helpers for ``essay_writer.engine.word_import``.
+"""Focused OOXML-delegated and pure text helpers for ``essay_writer.engine.word_import``.
 
 Keeps ``word_import.py`` free of direct ``zipfile``, ``lxml``, or ``python-docx`` imports
-by routing all XML/archive traversal through ``word.docx_primitives``.
+by routing XML/archive traversal through ``word.docx_primitives`` alongside small pure
+text helpers for zero-width stripping, author boundary scanning, and narrative prefixes.
 """
 
 from __future__ import annotations
