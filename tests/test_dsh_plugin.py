@@ -198,6 +198,20 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(node_exe))
     assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == derived_cli
 
+    # Upward walk stops before world-writable / temp roots.
+    ww_root = tmp_path / "world-writable"
+    ww_root.mkdir()
+    ww_root.chmod(0o777)
+    try:
+        decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
+        ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")
+        candidates = dsh_plugin._node_executable_cli_candidates(str(ww_node))
+        assert decoy_cli not in candidates
+        monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(ww_node))
+        assert dsh_plugin.find_dsh_cli(which=lambda _n: None) is None
+    finally:
+        ww_root.chmod(0o700)
+
 
 def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -244,6 +258,46 @@ def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     )
     with pytest.raises(ValueError):
         dsh_launch_entry("essay_writer")
+
+    # Symlinked venv interpreter is preserved when ESSAY_WRITER_INTERPRETER is unset.
+    monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
+    monkeypatch.setattr("essay_writer.install.dsh_plugin.serving_interpreter", lambda: None)
+    base_python = tmp_path / "base" / "bin" / "python3.15"
+    base_python.parent.mkdir(parents=True)
+    base_python.write_text("#!/bin/sh\n", encoding="utf-8")
+    venv_python = tmp_path / "venv" / "bin" / "python"
+    venv_python.parent.mkdir(parents=True)
+    venv_python.symlink_to(base_python)
+    monkeypatch.setattr("essay_writer.install.dsh_plugin.sys.executable", str(venv_python))
+
+    venv_writer = dsh_launch_entry("essay_writer")
+    venv_reviewer = dsh_launch_entry("essay_reviewer")
+    assert venv_writer["command"] == str(venv_python)
+    assert venv_reviewer["command"] == str(venv_python)
+    assert str(base_python) not in venv_writer["command"]
+
+    venv_patch = render_dsh_cordis_patch(reviewer=True)
+    assert f"command: '{venv_python}'" in venv_patch
+    assert str(base_python) not in venv_patch
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [
+        "bad\x07bell",
+        "bad\x1besc",
+        "bad\x7fdel",
+        "bad\x85nel",
+        "bad\x9bcsi",
+        "bad\u2028ls",
+        "bad\u2029ps",
+    ],
+)
+def test_yaml_single_quote_rejects_control_and_line_separator_chars(bad_value: str) -> None:
+    from essay_writer.install.dsh_plugin import _yaml_single_quote
+
+    with pytest.raises(ValueError):
+        _yaml_single_quote(bad_value)
 
 
 def test_render_dsh_env_passthrough_never_emits_secrets_or_undefined(
@@ -556,6 +610,22 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
     assert res_anc["ok"] is False
     assert list(outside.iterdir()) == []
 
+    # Relative plugin_dir traversing a symlink, and relative plugin_dir under a symlinked cwd.
+    with monkeypatch.context() as scoped:
+        scoped.chdir(tmp_path)
+        res_rel_sym = dsh_plugin.attach_dsh_plugin(
+            plugin_dir=Path("sym-parent/child"), which=lambda _n: None
+        )
+        assert res_rel_sym["ok"] is False
+        assert list(outside.iterdir()) == []
+
+        scoped.setattr(Path, "cwd", classmethod(lambda _cls: sym_parent))
+        res_rel_anc = dsh_plugin.attach_dsh_plugin(
+            plugin_dir=Path("rel-child"), which=lambda _n: None
+        )
+        assert res_rel_anc["ok"] is False
+        assert list(outside.iterdir()) == []
+
     # Symlinked locale/ dir.
     target_locale = tmp_path / "sym-locale"
     target_locale.mkdir()
@@ -594,15 +664,22 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
         encoding="utf-8",
     )
     (prof_parent / "desktop").symlink_to(outside_prof)
+    runner_calls: list[list[str]] = []
+
+    def forbid_runner(argv: list[str], **_kw: Any) -> subprocess.CompletedProcess[str]:
+        runner_calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
     res_sym_prof = dsh_plugin.attach_dsh_plugin(
         plugin_dir=ok_bundle,
         dsh_home_dir=sym_home,
         which=lambda _n: str(cli),
-        runner=lambda argv, **_kw: subprocess.CompletedProcess(argv, 0, stdout="", stderr=""),
+        runner=forbid_runner,
     )
     assert res_sym_prof["ok"] is True
     assert res_sym_prof["registered"] is False
     assert res_sym_prof["registration_status"] == "unverified"
+    assert runner_calls == []
 
     # Symlinked profile package.json.
     sym_home2 = tmp_path / "sym-dsh-home2"
@@ -613,11 +690,12 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
         plugin_dir=ok_bundle,
         dsh_home_dir=sym_home2,
         which=lambda _n: str(cli),
-        runner=lambda argv, **_kw: subprocess.CompletedProcess(argv, 0, stdout="", stderr=""),
+        runner=forbid_runner,
     )
     assert res_sym_pkg["ok"] is True
     assert res_sym_pkg["registered"] is False
     assert res_sym_pkg["registration_status"] == "unverified"
+    assert runner_calls == []
 
     # dsh_reviewer_enabled refuses symlinked cordis.patch.yml and defaults to True.
     sym_rev = tmp_path / "sym-rev"

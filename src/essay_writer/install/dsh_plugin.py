@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable
@@ -99,8 +100,36 @@ def resolve_dsh_profile(profile: str | None = None, *, home: Path | None = None)
     return "desktop"
 
 
+_STOP_WALK_ROOTS: Final[frozenset[Path]] = frozenset(
+    {
+        Path("/"),
+        # Deny-list roots where upward CLI discovery must stop; never written to.
+        Path("/tmp"),  # noqa: S108
+        Path("/private/tmp"),
+        Path("/var/tmp"),  # noqa: S108
+        Path("/private/var/tmp"),
+    }
+)
+
+
 def _has_control_chars(value: str) -> bool:
     return any(ch in value for ch in ("\n", "\r", "\x00"))
+
+
+def _has_yaml_control_chars(value: str) -> bool:
+    return any(
+        ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F or ch in ("\u2028", "\u2029") for ch in value
+    )
+
+
+def _is_stop_walk_root(path: Path) -> bool:
+    if path.parent == path or path in _STOP_WALK_ROOTS:
+        return True
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and bool(st.st_mode & 0o002)
 
 
 def _is_usable_cli(candidate: Path) -> bool:
@@ -126,6 +155,8 @@ def _node_executable_cli_candidates(node_raw: str) -> list[Path]:
     seen: set[Path] = set()
     current = parent
     for _ in range(5):
+        if _is_stop_walk_root(current):
+            break
         for rel in (("cli", "bin", "dsh"), ("runtime", "cli", "bin", "dsh")):
             cand = current.joinpath(*rel)
             if cand not in seen:
@@ -138,7 +169,14 @@ def _node_executable_cli_candidates(node_raw: str) -> list[Path]:
 
 
 def find_dsh_cli(*, which: Callable[[str], str | None] | None = None) -> Path | None:
-    """Locate an executable DeepSeek Harness CLI without following unsafe paths."""
+    """Locate an executable DeepSeek Harness CLI without following unsafe paths.
+
+    Accepts executable CLI shims/symlinks returned by ``which("dsh")`` (such as
+    package-manager symlinks in ``/opt/homebrew/bin``), the default macOS app
+    binary, or a sibling ``cli/bin/dsh`` derived from ``DSH_NODE_EXECUTABLE``
+    (stopping at ``/`` or world-writable/temp roots), while rejecting
+    non-executable files and paths containing control characters.
+    """
     finder = which or shutil.which
     found = finder("dsh")
     if isinstance(found, str) and found.strip() and not _has_control_chars(found):
@@ -169,14 +207,14 @@ def dsh_launch_entry(
     else:
         raise ValueError(f"Unknown DeepSeek Harness server name: {name!r}")
     interpreter = serving_interpreter()
-    command = str(interpreter) if interpreter is not None else str(Path(sys.executable).resolve())
+    command = str(interpreter) if interpreter is not None else os.path.abspath(sys.executable)
     if _has_control_chars(command) or any(_has_control_chars(arg) for arg in args):
         raise ValueError("DeepSeek Harness launch command contains an unsafe control character.")
     return {"command": command, "args": args}
 
 
 def _yaml_single_quote(value: str) -> str:
-    if _has_control_chars(value):
+    if _has_yaml_control_chars(value):
         raise ValueError("DeepSeek Harness YAML value contains an unsafe control character.")
     return "'" + value.replace("'", "''") + "'"
 
@@ -355,19 +393,27 @@ def _looks_like_profile_lock(text: str) -> bool:
     return any(marker in lowered for marker in _PROFILE_LOCK_MARKERS)
 
 
-def _verify_dsh_profile_registration(
-    home: Path,
-    profile: str,
-    package_name: str,
-) -> tuple[bool, str]:
+def _profile_symlink_error(home: Path, profile: str) -> str | None:
     profiles_dir = home / "profiles"
     profile_dir = profiles_dir / profile
     pkg_path = profile_dir / "package.json"
     for candidate in (home, profiles_dir, profile_dir, pkg_path):
         if candidate.is_symlink():
-            return False, "DeepSeek Harness profile path cannot be a symbolic link."
-    if has_symlink_ancestor(pkg_path):
-        return False, "DeepSeek Harness profile path cannot live under a symbolic link."
+            return "DeepSeek Harness profile path cannot be a symbolic link."
+    if has_symlink_ancestor(pkg_path) or has_symlink_ancestor(Path(os.path.abspath(str(pkg_path)))):
+        return "DeepSeek Harness profile path cannot live under a symbolic link."
+    return None
+
+
+def _verify_dsh_profile_registration(
+    home: Path,
+    profile: str,
+    package_name: str,
+) -> tuple[bool, str]:
+    symlink_error = _profile_symlink_error(home, profile)
+    if symlink_error is not None:
+        return False, symlink_error
+    pkg_path = home / "profiles" / profile / "package.json"
     if not pkg_path.is_file():
         return False, f"Profile package.json was not found at {pkg_path}."
     try:
@@ -451,6 +497,7 @@ def attach_dsh_plugin(
         return {"ok": False, "host": "dsh", "reason": str(exc)}
 
     target = Path(plugin_dir).expanduser() if plugin_dir is not None else default_dsh_plugin_dir()
+    abs_target = Path(os.path.abspath(str(target)))
     locale_dir = target / "locale"
     package_path = target / "package.json"
     patch_path = target / "cordis.patch.yml"
@@ -459,7 +506,11 @@ def attach_dsh_plugin(
     readme_path = target / "README.md"
     bundle_files = (package_path, patch_path, locale_path, icon_path, readme_path)
 
-    if has_symlink_ancestor(target):
+    if (
+        has_symlink_ancestor(target)
+        or has_symlink_ancestor(abs_target)
+        or (not target.is_absolute() and has_symlink_ancestor(Path.cwd()))
+    ):
         return {
             "ok": False,
             "host": "dsh",
@@ -473,7 +524,7 @@ def attach_dsh_plugin(
                 "reason": "DeepSeek Harness plugin path cannot be a symbolic link.",
             }
     try:
-        refuse_repo_write(target)
+        refuse_repo_write(abs_target)
         for file_path in bundle_files:
             refuse_repo_write(file_path)
     except RepoSaveRefused as exc:
@@ -518,6 +569,17 @@ def attach_dsh_plugin(
             "registered": False,
             "registration_status": "cli_missing",
             "cli_path": None,
+            "next_step": _manual_add_next_step(target),
+        }
+
+    profile_symlink_error = _profile_symlink_error(effective_home, resolved_profile)
+    if profile_symlink_error is not None:
+        return {
+            **base_result,
+            "registered": False,
+            "registration_status": "unverified",
+            "cli_path": str(cli),
+            "detail": redaction.scrub(profile_symlink_error),
             "next_step": _manual_add_next_step(target),
         }
 
