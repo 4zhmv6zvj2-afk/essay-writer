@@ -2267,249 +2267,369 @@ def _edge_folio_tokens(
     return tokens
 
 
-def _printed_numbers_by_page(page_texts: list[str], article_number: str | None) -> list[list[str]]:
-    total_pages = len(page_texts)
-    raw_structured: list[list[str] | None] = []
-    raw_edge_hits: list[list[str]] = []
-    raw_body_hits: list[list[str]] = []
-    raw_soft_tokens: list[set[str]] = []
-    for page_idx, text in enumerate(page_texts):
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        seen_on_page: set[str] = set()
-        margin_indices = {idx for idx, line in enumerate(lines) if _MARGIN_LINE_NUM.match(line)}
-        has_margin_line_numbers = len(margin_indices) >= 3
-        edge_indices = {0, 1, len(lines) - 2, len(lines) - 1} if lines else set()
-        page_of_edge_indices = (
-            {0, 1, 2, len(lines) - 3, len(lines) - 2, len(lines) - 1} if lines else set()
+_BARE_FOLIO_TOKEN = re.compile(r"[1-9]\d{0,3}")
+_MIN_MARGIN_LINE_NUMBERS = 3
+_MIN_WATERMARK_PAGES = 3
+_WATERMARK_RATIO_NUMERATOR = 2
+_WATERMARK_RATIO_DENOMINATOR = 5
+_MIN_SPINE_PAGES = 3
+
+
+@dataclass(frozen=True)
+class _PageLineLayout:
+    lines: list[str]
+    margin_indices: set[int]
+    has_margin_line_numbers: bool
+    edge_indices: set[int]
+    page_of_edge_indices: set[int]
+
+
+@dataclass(frozen=True)
+class _RawPageFolios:
+    structured: list[str] | None
+    edge_hits: list[str]
+    body_hits: list[str]
+    soft_tokens: set[str]
+
+
+def _page_line_layout(text: str) -> _PageLineLayout:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    margin_indices = {idx for idx, line in enumerate(lines) if _MARGIN_LINE_NUM.match(line)}
+    has_margin_line_numbers = len(margin_indices) >= _MIN_MARGIN_LINE_NUMBERS
+    edge_indices = {0, 1, len(lines) - 2, len(lines) - 1} if lines else set()
+    page_of_edge_indices = (
+        {0, 1, 2, len(lines) - 3, len(lines) - 2, len(lines) - 1} if lines else set()
+    )
+    if has_margin_line_numbers:
+        non_margin = [idx for idx in range(len(lines)) if idx not in margin_indices]
+        if non_margin:
+            edge_indices.update(non_margin[:2])
+            edge_indices.update(non_margin[-2:])
+            page_of_edge_indices.update(non_margin[:3])
+            page_of_edge_indices.update(non_margin[-3:])
+    return _PageLineLayout(
+        lines=lines,
+        margin_indices=margin_indices,
+        has_margin_line_numbers=has_margin_line_numbers,
+        edge_indices=edge_indices,
+        page_of_edge_indices=page_of_edge_indices,
+    )
+
+
+def _matches_exact_total_page_of(token: str, hit: str, total_pages: int) -> bool:
+    window = token[:_MAX_EDGE_LINE_CHARS]
+    hit_int = int(hit)
+    return any(
+        int(m.group("page")) == hit_int and int(m.group("total")) == total_pages
+        for m in _ALL_N_OF_M.finditer(window)
+    ) or any(
+        int(m.group(1)) == hit_int and int(m.group(2)) == total_pages
+        for m in _EDGE_INLINE_EXPLICIT_PAGE_OF.finditer(window)
+    )
+
+
+def _extract_page_of_folio_hits(
+    layout: _PageLineLayout,
+    *,
+    total_pages: int,
+    page_idx: int,
+) -> list[str]:
+    page_of_hits: list[str] = []
+    exact_total_hits: list[str] = []
+    seen: set[str] = set()
+    for line_idx, token in enumerate(layout.lines):
+        if layout.has_margin_line_numbers and line_idx in layout.margin_indices:
+            continue
+        hit = _extract_page_of(
+            token,
+            is_edge=line_idx in layout.page_of_edge_indices,
+            total_pages=total_pages,
+            page_idx=page_idx,
         )
-        if has_margin_line_numbers:
-            non_margin = [idx for idx in range(len(lines)) if idx not in margin_indices]
-            if non_margin:
-                edge_indices.update(non_margin[:2])
-                edge_indices.update(non_margin[-2:])
-                page_of_edge_indices.update(non_margin[:3])
-                page_of_edge_indices.update(non_margin[-3:])
+        if hit is not None and hit not in seen:
+            seen.add(hit)
+            page_of_hits.append(hit)
+            if total_pages >= 2 and _matches_exact_total_page_of(token, hit, total_pages):
+                exact_total_hits.append(hit)
+    if len(page_of_hits) > 1 and exact_total_hits:
+        return exact_total_hits
+    return page_of_hits
 
-        # Prefer explicit header/footer 'N of M', 'Page N of M', or exact-total 'N / M'
-        # page indicators over spurious body numbers like figure axis ticks or margin line numbers.
-        page_of_hits: list[str] = []
-        exact_total_page_of_hits: list[str] = []
-        for line_idx, token in enumerate(lines):
-            if has_margin_line_numbers and line_idx in margin_indices:
-                continue
-            hit = _extract_page_of(
-                token,
-                is_edge=line_idx in page_of_edge_indices,
-                total_pages=total_pages,
-                page_idx=page_idx,
-            )
-            if hit is not None and hit not in seen_on_page:
-                seen_on_page.add(hit)
-                page_of_hits.append(hit)
-                if total_pages >= 2:
-                    window = token[:_MAX_EDGE_LINE_CHARS]
-                    hit_int = int(hit)
-                    if any(
-                        int(m.group("page")) == hit_int and int(m.group("total")) == total_pages
-                        for m in _ALL_N_OF_M.finditer(window)
-                    ) or any(
-                        int(m.group(1)) == hit_int and int(m.group(2)) == total_pages
-                        for m in _EDGE_INLINE_EXPLICIT_PAGE_OF.finditer(window)
-                    ):
-                        exact_total_page_of_hits.append(hit)
-        if page_of_hits:
-            if len(page_of_hits) > 1 and exact_total_page_of_hits:
-                page_of_hits = exact_total_page_of_hits
-            raw_structured.append(page_of_hits)
-            raw_edge_hits.append([])
-            raw_body_hits.append([])
-            raw_soft_tokens.append(set())
+
+def _extract_acm_edge_folio_hits(layout: _PageLineLayout, *, total_pages: int) -> list[str]:
+    hits: list[str] = []
+    seen: set[str] = set()
+    for line_idx, token in enumerate(layout.lines):
+        if layout.has_margin_line_numbers and line_idx in layout.margin_indices:
             continue
-
-        # Prefer explicit ACM '<article>:<page>' running-head folios over bare edge/body numbers.
-        acm_hits: list[str] = []
-        for line_idx, token in enumerate(lines):
-            if has_margin_line_numbers and line_idx in margin_indices:
-                continue
-            if line_idx not in edge_indices:
-                continue
-            acm_hit = _extract_acm_edge_folio(token, total_pages=total_pages)
-            if acm_hit is not None and acm_hit not in seen_on_page:
-                seen_on_page.add(acm_hit)
-                acm_hits.append(acm_hit)
-        if acm_hits:
-            raw_structured.append(acm_hits)
-            raw_edge_hits.append([])
-            raw_body_hits.append([])
-            raw_soft_tokens.append(set())
+        if line_idx not in layout.edge_indices:
             continue
+        acm_hit = _extract_acm_edge_folio(token, total_pages=total_pages)
+        if acm_hit is not None and acm_hit not in seen:
+            seen.add(acm_hit)
+            hits.append(acm_hit)
+    return hits
 
-        # Prefer explicit institutional 'Page <N> ...' / 'Page <roman> ...' edge headers.
-        inst_hits: list[str] = []
-        inst_soft: set[str] = set()
-        for line_idx, token in enumerate(lines):
-            if has_margin_line_numbers and line_idx in margin_indices:
-                continue
-            if line_idx not in edge_indices:
-                continue
-            inst_hit = _extract_institutional_page_header(token)
-            if inst_hit is None:
-                continue
-            folio_tok, is_strong = inst_hit
-            if folio_tok not in inst_hits:
-                inst_hits.append(folio_tok)
-                if not is_strong:
-                    inst_soft.add(folio_tok)
-        if inst_hits and any(tok not in inst_soft for tok in inst_hits):
-            raw_structured.append(inst_hits)
-            raw_edge_hits.append([])
-            raw_body_hits.append([])
-            raw_soft_tokens.append(inst_soft)
+
+def _extract_institutional_edge_folio_hits(
+    layout: _PageLineLayout,
+) -> tuple[list[str], set[str]] | None:
+    hits: list[str] = []
+    soft: set[str] = set()
+    for line_idx, token in enumerate(layout.lines):
+        if layout.has_margin_line_numbers and line_idx in layout.margin_indices:
             continue
+        if line_idx not in layout.edge_indices:
+            continue
+        inst_hit = _extract_institutional_page_header(token)
+        if inst_hit is None:
+            continue
+        folio_tok, is_strong = inst_hit
+        if folio_tok not in hits:
+            hits.append(folio_tok)
+            if not is_strong:
+                soft.add(folio_tok)
+    if hits and any(tok not in soft for tok in hits):
+        return hits, soft
+    return None
 
-        edge_hits: list[str] = []
-        body_hits: list[str] = []
-        soft_hits: set[str] = set()
-        for line_idx, token in enumerate(lines):
-            if has_margin_line_numbers and line_idx in margin_indices:
-                continue
-            is_edge = line_idx in edge_indices
-            extracted: list[str] = []
-            if re.fullmatch(r"[1-9]\d{0,3}", token):
-                extracted.append(token)
-            elif is_edge:
-                extracted.extend(
-                    _edge_folio_tokens(token, total_pages=total_pages, soft_out=soft_hits)
-                )
-            for item in extracted:
-                if item not in seen_on_page:
-                    seen_on_page.add(item)
-                    if is_edge:
-                        edge_hits.append(item)
-                    else:
-                        body_hits.append(item)
-        raw_structured.append(None)
-        raw_edge_hits.append(edge_hits)
-        raw_body_hits.append(body_hits)
-        raw_soft_tokens.append(soft_hits)
 
-    # Reject constant publisher watermark/logo numbers (e.g. Springer '123') that repeat
-    # identically on >= 3 pages and >= 40% of pages before spine detection and backfill.
-    constant_watermarks: set[str] = set()
-    if total_pages >= 3:
-        watermark_counts: dict[str, int] = {}
-        for p_idx in range(total_pages):
-            if raw_structured[p_idx] is not None:
-                continue
-            edge = raw_edge_hits[p_idx]
-            soft = raw_soft_tokens[p_idx]
-            has_non_year_edge = any(
-                tok not in soft and not _YEAR_TOKEN.fullmatch(tok) for tok in edge
-            )
-            active = edge if has_non_year_edge else [*edge, *raw_body_hits[p_idx]]
-            for tok in {t for t in active if t.isdigit()}:
-                watermark_counts[tok] = watermark_counts.get(tok, 0) + 1
-        constant_watermarks = {
-            tok
-            for tok, count in watermark_counts.items()
-            if count >= 3 and count * 5 >= total_pages * 2
-        }
+def _extract_fallback_folio_hits(
+    layout: _PageLineLayout,
+    *,
+    total_pages: int,
+) -> tuple[list[str], list[str], set[str]]:
+    edge_hits: list[str] = []
+    body_hits: list[str] = []
+    soft_hits: set[str] = set()
+    seen: set[str] = set()
+    for line_idx, token in enumerate(layout.lines):
+        if layout.has_margin_line_numbers and line_idx in layout.margin_indices:
+            continue
+        is_edge = line_idx in layout.edge_indices
+        extracted: list[str] = []
+        if _BARE_FOLIO_TOKEN.fullmatch(token):
+            extracted.append(token)
+        elif is_edge:
+            extracted.extend(_edge_folio_tokens(token, total_pages=total_pages, soft_out=soft_hits))
+        for item in extracted:
+            if item not in seen:
+                seen.add(item)
+                if is_edge:
+                    edge_hits.append(item)
+                else:
+                    body_hits.append(item)
+    return edge_hits, body_hits, soft_hits
 
+
+def _extract_raw_page_folios(
+    text: str,
+    *,
+    page_idx: int,
+    total_pages: int,
+) -> _RawPageFolios:
+    layout = _page_line_layout(text)
+    page_of_hits = _extract_page_of_folio_hits(
+        layout,
+        total_pages=total_pages,
+        page_idx=page_idx,
+    )
+    if page_of_hits:
+        return _RawPageFolios(
+            structured=page_of_hits, edge_hits=[], body_hits=[], soft_tokens=set()
+        )
+    acm_hits = _extract_acm_edge_folio_hits(layout, total_pages=total_pages)
+    if acm_hits:
+        return _RawPageFolios(structured=acm_hits, edge_hits=[], body_hits=[], soft_tokens=set())
+    inst_result = _extract_institutional_edge_folio_hits(layout)
+    if inst_result is not None:
+        inst_hits, inst_soft = inst_result
+        return _RawPageFolios(
+            structured=inst_hits,
+            edge_hits=[],
+            body_hits=[],
+            soft_tokens=inst_soft,
+        )
+    edge_hits, body_hits, soft_hits = _extract_fallback_folio_hits(
+        layout,
+        total_pages=total_pages,
+    )
+    return _RawPageFolios(
+        structured=None,
+        edge_hits=edge_hits,
+        body_hits=body_hits,
+        soft_tokens=soft_hits,
+    )
+
+
+def _has_non_year_edge_folio(edge_hits: Sequence[str], soft_tokens: set[str]) -> bool:
+    return any(tok not in soft_tokens and not _YEAR_TOKEN.fullmatch(tok) for tok in edge_hits)
+
+
+def _constant_watermark_tokens(raw_pages: Sequence[_RawPageFolios]) -> set[str]:
+    total_pages = len(raw_pages)
+    if total_pages < _MIN_WATERMARK_PAGES:
+        return set()
+    watermark_counts: dict[str, int] = {}
+    for raw in raw_pages:
+        if raw.structured is not None:
+            continue
+        active = (
+            raw.edge_hits
+            if _has_non_year_edge_folio(raw.edge_hits, raw.soft_tokens)
+            else [*raw.edge_hits, *raw.body_hits]
+        )
+        for tok in {t for t in active if t.isdigit()}:
+            watermark_counts[tok] = watermark_counts.get(tok, 0) + 1
+    return {
+        tok
+        for tok, count in watermark_counts.items()
+        if count >= _MIN_WATERMARK_PAGES
+        and count * _WATERMARK_RATIO_DENOMINATOR >= total_pages * _WATERMARK_RATIO_NUMERATOR
+    }
+
+
+def _resolve_page_candidates(
+    raw_pages: Sequence[_RawPageFolios],
+    watermarks: set[str],
+) -> tuple[list[list[str]], list[bool], list[set[str]]]:
     page_candidates: list[list[str]] = []
     page_is_structured: list[bool] = []
     page_soft_tokens: list[set[str]] = []
-    for p_idx in range(total_pages):
-        structured = raw_structured[p_idx]
-        if structured is not None:
-            page_candidates.append(structured)
+    for raw in raw_pages:
+        if raw.structured is not None:
+            page_candidates.append(raw.structured)
             page_is_structured.append(True)
-            page_soft_tokens.append(raw_soft_tokens[p_idx])
+            page_soft_tokens.append(raw.soft_tokens)
             continue
-        edge = [tok for tok in raw_edge_hits[p_idx] if tok not in constant_watermarks]
-        body = [tok for tok in raw_body_hits[p_idx] if tok not in constant_watermarks]
-        soft = {tok for tok in raw_soft_tokens[p_idx] if tok not in constant_watermarks}
-        has_non_year_edge = any(tok not in soft and not _YEAR_TOKEN.fullmatch(tok) for tok in edge)
-        candidates = list(edge) if has_non_year_edge else [*edge, *body]
+        edge = [tok for tok in raw.edge_hits if tok not in watermarks]
+        body = [tok for tok in raw.body_hits if tok not in watermarks]
+        soft = {tok for tok in raw.soft_tokens if tok not in watermarks}
+        candidates = list(edge) if _has_non_year_edge_folio(edge, soft) else [*edge, *body]
         page_candidates.append(candidates)
         page_is_structured.append(False)
         page_soft_tokens.append(soft)
+    return page_candidates, page_is_structured, page_soft_tokens
 
-    page_nums = [{int(tok) for tok in cands if tok.isdigit()} for cands in page_candidates]
-    page_roman_nums = [
-        {val for tok in cands if not tok.isdigit() and (val := parse_roman_page(tok)) is not None}
-        for cands in page_candidates
+
+def _split_numeric_and_roman_folios(
+    tokens_by_page: Sequence[Sequence[str]],
+) -> tuple[list[set[int]], list[set[int]]]:
+    arabic_by_page = [{int(tok) for tok in toks if tok.isdigit()} for toks in tokens_by_page]
+    roman_by_page = [
+        {val for tok in toks if not tok.isdigit() and (val := parse_roman_page(tok)) is not None}
+        for toks in tokens_by_page
     ]
+    return arabic_by_page, roman_by_page
+
+
+def _has_structured_doc_folios(
+    page_is_structured: Sequence[bool],
+    page_nums: Sequence[set[int]],
+    page_roman_nums: Sequence[set[int]],
+) -> bool:
+    total_pages = len(page_is_structured)
+    if total_pages < 2:
+        return False
     structured_indices = [i for i, is_s in enumerate(page_is_structured) if is_s]
-    has_structured_doc_folios = False
-    if total_pages >= 2 and len(structured_indices) >= 2:
-        has_structured_doc_folios = True
-    elif total_pages >= 2 and len(structured_indices) == 1:
-        s_idx = structured_indices[0]
-        chains_to_neighbour = any(
-            (s_idx > 0 and (v - 1) in page_nums[s_idx - 1])
-            or (s_idx + 1 < total_pages and (v + 1) in page_nums[s_idx + 1])
-            for v in page_nums[s_idx]
-        ) or any(
-            (s_idx > 0 and (v - 1) in page_roman_nums[s_idx - 1])
-            or (s_idx + 1 < total_pages and (v + 1) in page_roman_nums[s_idx + 1])
-            for v in page_roman_nums[s_idx]
-        )
-        has_structured_doc_folios = chains_to_neighbour
+    if len(structured_indices) >= 2:
+        return True
+    if len(structured_indices) != 1:
+        return False
+    s_idx = structured_indices[0]
+    return any(
+        (s_idx > 0 and (v - 1) in page_nums[s_idx - 1])
+        or (s_idx + 1 < total_pages and (v + 1) in page_nums[s_idx + 1])
+        for v in page_nums[s_idx]
+    ) or any(
+        (s_idx > 0 and (v - 1) in page_roman_nums[s_idx - 1])
+        or (s_idx + 1 < total_pages and (v + 1) in page_roman_nums[s_idx + 1])
+        for v in page_roman_nums[s_idx]
+    )
 
-    def _propagate_connected(nums_by_page: list[set[int]]) -> list[set[int]]:
-        connected: list[set[int]] = [
-            set(nums) if is_struct else set()
-            for nums, is_struct in zip(nums_by_page, page_is_structured, strict=False)
-        ]
-        if not has_structured_doc_folios:
-            return connected
-        for p_idx in range(total_pages):
-            if page_is_structured[p_idx]:
-                continue
-            for val in nums_by_page[p_idx]:
-                if p_idx > 0 and (val - 1) in connected[p_idx - 1]:
-                    connected[p_idx].add(val)
-                elif p_idx > 1 and not connected[p_idx - 1] and (val - 2) in connected[p_idx - 2]:
-                    connected[p_idx].add(val)
-        for p_idx in range(total_pages - 1, -1, -1):
-            if page_is_structured[p_idx]:
-                continue
-            for val in nums_by_page[p_idx]:
-                if p_idx + 1 < total_pages and (val + 1) in connected[p_idx + 1]:
-                    connected[p_idx].add(val)
-                elif (
-                    p_idx + 2 < total_pages
-                    and not connected[p_idx + 1]
-                    and (val + 2) in connected[p_idx + 2]
-                ):
-                    connected[p_idx].add(val)
+
+def _propagate_connected_folios(
+    nums_by_page: Sequence[set[int]],
+    page_is_structured: Sequence[bool],
+    *,
+    has_structured_doc: bool,
+) -> list[set[int]]:
+    total_pages = len(nums_by_page)
+    connected: list[set[int]] = [
+        set(nums) if is_struct else set()
+        for nums, is_struct in zip(nums_by_page, page_is_structured, strict=False)
+    ]
+    if not has_structured_doc:
         return connected
+    for p_idx in range(total_pages):
+        if page_is_structured[p_idx]:
+            continue
+        for val in nums_by_page[p_idx]:
+            if p_idx > 0 and (val - 1) in connected[p_idx - 1]:
+                connected[p_idx].add(val)
+            elif p_idx > 1 and not connected[p_idx - 1] and (val - 2) in connected[p_idx - 2]:
+                connected[p_idx].add(val)
+    for p_idx in range(total_pages - 1, -1, -1):
+        if page_is_structured[p_idx]:
+            continue
+        for val in nums_by_page[p_idx]:
+            if p_idx + 1 < total_pages and (val + 1) in connected[p_idx + 1]:
+                connected[p_idx].add(val)
+            elif (
+                p_idx + 2 < total_pages
+                and not connected[p_idx + 1]
+                and (val + 2) in connected[p_idx + 2]
+            ):
+                connected[p_idx].add(val)
+    return connected
 
-    connected_nums = _propagate_connected(page_nums)
-    connected_roman_nums = _propagate_connected(page_roman_nums)
 
-    def _is_sequential_in(nums_by_page: list[set[int]], page_idx: int, value: int) -> bool:
-        if page_idx > 0 and (value - 1) in nums_by_page[page_idx - 1]:
-            return True
-        if page_idx + 1 < total_pages and (value + 1) in nums_by_page[page_idx + 1]:
-            return True
-        if (
-            page_idx > 1
-            and not nums_by_page[page_idx - 1]
-            and (value - 2) in nums_by_page[page_idx - 2]
-        ):
-            return True
-        return (
-            page_idx + 2 < total_pages
-            and not nums_by_page[page_idx + 1]
-            and (value + 2) in nums_by_page[page_idx + 2]
-        )
+def _is_sequential_folio(nums_by_page: Sequence[set[int]], page_idx: int, value: int) -> bool:
+    total_pages = len(nums_by_page)
+    if page_idx > 0 and (value - 1) in nums_by_page[page_idx - 1]:
+        return True
+    if page_idx + 1 < total_pages and (value + 1) in nums_by_page[page_idx + 1]:
+        return True
+    if (
+        page_idx > 1
+        and not nums_by_page[page_idx - 1]
+        and (value - 2) in nums_by_page[page_idx - 2]
+    ):
+        return True
+    return (
+        page_idx + 2 < total_pages
+        and not nums_by_page[page_idx + 1]
+        and (value + 2) in nums_by_page[page_idx + 2]
+    )
 
+
+def _verify_page_folios(
+    page_candidates: Sequence[Sequence[str]],
+    page_is_structured: Sequence[bool],
+    page_soft_tokens: Sequence[set[str]],
+    *,
+    article_number: str | None,
+) -> list[list[str]]:
+    page_nums, page_roman_nums = _split_numeric_and_roman_folios(page_candidates)
+    has_structured_doc = _has_structured_doc_folios(
+        page_is_structured,
+        page_nums,
+        page_roman_nums,
+    )
+    connected_nums = _propagate_connected_folios(
+        page_nums,
+        page_is_structured,
+        has_structured_doc=has_structured_doc,
+    )
+    connected_roman_nums = _propagate_connected_folios(
+        page_roman_nums,
+        page_is_structured,
+        has_structured_doc=has_structured_doc,
+    )
     verified_by_page: list[list[str]] = []
     for page_idx, candidates in enumerate(page_candidates):
-        unstructured_under_structured_doc = (
-            has_structured_doc_folios and not page_is_structured[page_idx]
-        )
+        unstructured_under_structured_doc = has_structured_doc and not page_is_structured[page_idx]
+        soft_tokens = page_soft_tokens[page_idx]
         kept: list[str] = []
         for token in candidates:
             if token.isdigit():
@@ -2518,11 +2638,11 @@ def _printed_numbers_by_page(page_texts: list[str], article_number: str | None) 
                 val = int(token)
                 if unstructured_under_structured_doc and val not in connected_nums[page_idx]:
                     continue
-                if token in page_soft_tokens[page_idx] and not _is_sequential_in(
+                if token in soft_tokens and not _is_sequential_folio(page_nums, page_idx, val):
+                    continue
+                if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_folio(
                     page_nums, page_idx, val
                 ):
-                    continue
-                if _YEAR_TOKEN.fullmatch(token) and not _is_sequential_in(page_nums, page_idx, val):
                     continue
                 kept.append(token)
             else:
@@ -2531,133 +2651,165 @@ def _printed_numbers_by_page(page_texts: list[str], article_number: str | None) 
                     continue
                 if unstructured_under_structured_doc and rval not in connected_roman_nums[page_idx]:
                     continue
-                if token in page_soft_tokens[page_idx] and not _is_sequential_in(
+                if token in soft_tokens and not _is_sequential_folio(
                     page_roman_nums, page_idx, rval
                 ):
                     continue
                 kept.append(token)
         verified_by_page.append(kept)
+    return verified_by_page
 
-    # Dominant-spine outlier filtering: when a >=3-page PDF has a clear monotonic +1 Arabic
-    # spine (folio - page_idx == constant on >=3 pages and >= half of Arabic-folio pages),
-    # exclude spurious non-spine numbers on pages belonging to or adjacent to that spine.
-    if total_pages >= 3:
-        offset_pages: dict[int, set[int]] = {}
-        arabic_page_count = 0
-        for page_idx, tokens in enumerate(verified_by_page):
-            arabic_vals = [int(tok) for tok in tokens if tok.isdigit()]
-            if not arabic_vals:
-                continue
-            arabic_page_count += 1
-            for val in arabic_vals:
-                offset_pages.setdefault(val - page_idx, set()).add(page_idx)
-        if arabic_page_count >= 3 and offset_pages:
-            ranked = sorted(
-                offset_pages.items(),
-                key=lambda pair: len(pair[1]),
-                reverse=True,
-            )
-            best_offset, spine_pages = ranked[0]
-            is_unique_best = len(ranked) == 1 or len(spine_pages) > len(ranked[1][1])
-            if (
-                is_unique_best
-                and len(spine_pages) >= 3
-                and len(spine_pages) * 2 >= arabic_page_count
-            ):
-                lo_idx = max(0, min(spine_pages) - 1)
-                hi_idx = min(total_pages - 1, max(spine_pages) + 1)
-                for page_idx in range(lo_idx, hi_idx + 1):
-                    if page_is_structured[page_idx]:
-                        continue
-                    expected = page_idx + best_offset
-                    verified_by_page[page_idx] = [
-                        tok
-                        for tok in verified_by_page[page_idx]
-                        if not tok.isdigit() or int(tok) == expected
-                    ]
 
-    arabic_by_page = [{int(tok) for tok in toks if tok.isdigit()} for toks in verified_by_page]
-    roman_by_page = [
-        {val for tok in toks if not tok.isdigit() and (val := parse_roman_page(tok)) is not None}
-        for toks in verified_by_page
-    ]
-
-    # Unnumbered opening page backfill (e.g. BMC 'Page 2 of N', Copernicus '9071–9098',
-    # or IOP download cover sheet followed by unnumbered article page 1).
-    cover_page0 = total_pages >= 2 and _is_publisher_cover_sheet(page_texts[0])
+def _filter_dominant_arabic_spine_outliers(
+    verified_by_page: list[list[str]],
+    page_is_structured: Sequence[bool],
+) -> None:
+    total_pages = len(verified_by_page)
+    if total_pages < _MIN_SPINE_PAGES:
+        return
+    offset_pages: dict[int, set[int]] = {}
+    arabic_page_count = 0
+    for page_idx, tokens in enumerate(verified_by_page):
+        arabic_vals = [int(tok) for tok in tokens if tok.isdigit()]
+        if not arabic_vals:
+            continue
+        arabic_page_count += 1
+        for val in arabic_vals:
+            offset_pages.setdefault(val - page_idx, set()).add(page_idx)
+    if arabic_page_count < _MIN_SPINE_PAGES or not offset_pages:
+        return
+    ranked = sorted(offset_pages.items(), key=lambda pair: len(pair[1]), reverse=True)
+    best_offset, spine_pages = ranked[0]
+    is_unique_best = len(ranked) == 1 or len(spine_pages) > len(ranked[1][1])
     if (
-        total_pages >= 2
-        and not cover_page0
-        and page_texts[0].strip()
-        and not page_is_structured[0]
-        and not roman_by_page[0]
-        and len(arabic_by_page[1]) == 1
+        not is_unique_best
+        or len(spine_pages) < _MIN_SPINE_PAGES
+        or len(spine_pages) * 2 < arabic_page_count
     ):
-        k = next(iter(arabic_by_page[1]))
-        if (
-            k >= 2
-            and (k - 1) not in arabic_by_page[0]
-            and not _page_range_starts_with(page_texts[0], k)
-            and (article_number is None or str(k - 1) != article_number)
-        ):
-            sequence_confirmed = (
-                (page_is_structured[1] and k == 2)
-                or (total_pages >= 3 and (k + 1) in arabic_by_page[2])
-                or _page_range_starts_with(page_texts[0], k - 1)
-            )
-            if sequence_confirmed:
-                verified_by_page[0].insert(0, str(k - 1))
-                arabic_by_page[0].add(k - 1)
-    elif (
-        cover_page0
-        and total_pages >= 3
-        and page_texts[1].strip()
-        and not page_is_structured[1]
-        and not roman_by_page[1]
-        and not arabic_by_page[1]
-        and len(arabic_by_page[2]) == 1
+        return
+    lo_idx = max(0, min(spine_pages) - 1)
+    hi_idx = min(total_pages - 1, max(spine_pages) + 1)
+    for page_idx in range(lo_idx, hi_idx + 1):
+        if page_is_structured[page_idx]:
+            continue
+        expected = page_idx + best_offset
+        verified_by_page[page_idx] = [
+            tok for tok in verified_by_page[page_idx] if not tok.isdigit() or int(tok) == expected
+        ]
+
+
+def _backfill_unnumbered_opening_page(
+    page_texts: Sequence[str],
+    verified_by_page: list[list[str]],
+    arabic_by_page: list[set[int]],
+    roman_by_page: Sequence[set[int]],
+    page_is_structured: Sequence[bool],
+    article_number: str | None,
+) -> None:
+    total_pages = len(page_texts)
+    if total_pages < 2:
+        return
+    has_cover_sheet = _is_publisher_cover_sheet(page_texts[0])
+    target_idx = 1 if has_cover_sheet else 0
+    anchor_idx = target_idx + 1
+    if total_pages <= anchor_idx:
+        return
+    if (
+        not page_texts[target_idx].strip()
+        or page_is_structured[target_idx]
+        or roman_by_page[target_idx]
+        or (has_cover_sheet and arabic_by_page[target_idx])
+        or len(arabic_by_page[anchor_idx]) != 1
     ):
-        k = next(iter(arabic_by_page[2]))
+        return
+    anchor_val = next(iter(arabic_by_page[anchor_idx]))
+    prev_val = anchor_val - 1
+    range_pages = page_texts[:anchor_idx]
+    if (
+        anchor_val < 2
+        or prev_val in arabic_by_page[target_idx]
+        or any(_page_range_starts_with(text, anchor_val) for text in range_pages)
+        or (article_number is not None and str(prev_val) == article_number)
+    ):
+        return
+    next_idx = anchor_idx + 1
+    sequence_confirmed = (
+        (page_is_structured[anchor_idx] and anchor_val == 2)
+        or (next_idx < total_pages and (anchor_val + 1) in arabic_by_page[next_idx])
+        or any(_page_range_starts_with(text, prev_val) for text in range_pages)
+    )
+    if sequence_confirmed:
+        verified_by_page[target_idx].insert(0, str(prev_val))
+        arabic_by_page[target_idx].add(prev_val)
+
+
+def _backfill_single_page_interior_gaps(
+    page_texts: Sequence[str],
+    verified_by_page: list[list[str]],
+    arabic_by_page: list[set[int]],
+    roman_by_page: Sequence[set[int]],
+    page_is_structured: Sequence[bool],
+    article_number: str | None,
+) -> None:
+    total_pages = len(page_texts)
+    if total_pages < 3:
+        return
+    snapshot_arabic = [set(nums) for nums in arabic_by_page]
+    for page_idx in range(1, total_pages - 1):
         if (
-            k >= 2
-            and not _page_range_starts_with(page_texts[0], k)
-            and not _page_range_starts_with(page_texts[1], k)
-            and (article_number is None or str(k - 1) != article_number)
+            not page_texts[page_idx].strip()
+            or page_is_structured[page_idx]
+            or roman_by_page[page_idx]
         ):
-            sequence_confirmed = (
-                (page_is_structured[2] and k == 2)
-                or (total_pages >= 4 and (k + 1) in arabic_by_page[3])
-                or _page_range_starts_with(page_texts[0], k - 1)
-                or _page_range_starts_with(page_texts[1], k - 1)
-            )
-            if sequence_confirmed:
-                verified_by_page[1].insert(0, str(k - 1))
-                arabic_by_page[1].add(k - 1)
+            continue
+        prev_nums = snapshot_arabic[page_idx - 1]
+        next_nums = snapshot_arabic[page_idx + 1]
+        curr_nums = snapshot_arabic[page_idx]
+        bridge_vals = [
+            v + 1 for v in sorted(prev_nums) if (v + 2) in next_nums and (v + 1) not in curr_nums
+        ]
+        if len(bridge_vals) == 1:
+            fill = str(bridge_vals[0])
+            if article_number is None or fill != article_number:
+                verified_by_page[page_idx].append(fill)
+                arabic_by_page[page_idx].add(bridge_vals[0])
 
-    # Single-page interior gap backfill (e.g. glued folio between v and v + 2).
-    if total_pages >= 3:
-        snapshot_arabic = [set(nums) for nums in arabic_by_page]
-        for page_idx in range(1, total_pages - 1):
-            if (
-                not page_texts[page_idx].strip()
-                or page_is_structured[page_idx]
-                or roman_by_page[page_idx]
-            ):
-                continue
-            prev_nums = snapshot_arabic[page_idx - 1]
-            next_nums = snapshot_arabic[page_idx + 1]
-            curr_nums = snapshot_arabic[page_idx]
-            bridge_vals = [
-                v + 1
-                for v in sorted(prev_nums)
-                if (v + 2) in next_nums and (v + 1) not in curr_nums
-            ]
-            if len(bridge_vals) == 1:
-                fill = str(bridge_vals[0])
-                if article_number is None or fill != article_number:
-                    verified_by_page[page_idx].append(fill)
-                    arabic_by_page[page_idx].add(bridge_vals[0])
 
+def _printed_numbers_by_page(page_texts: list[str], article_number: str | None) -> list[list[str]]:
+    total_pages = len(page_texts)
+    raw_pages = [
+        _extract_raw_page_folios(text, page_idx=page_idx, total_pages=total_pages)
+        for page_idx, text in enumerate(page_texts)
+    ]
+    constant_watermarks = _constant_watermark_tokens(raw_pages)
+    page_candidates, page_is_structured, page_soft_tokens = _resolve_page_candidates(
+        raw_pages,
+        constant_watermarks,
+    )
+    verified_by_page = _verify_page_folios(
+        page_candidates,
+        page_is_structured,
+        page_soft_tokens,
+        article_number=article_number,
+    )
+    _filter_dominant_arabic_spine_outliers(verified_by_page, page_is_structured)
+    arabic_by_page, roman_by_page = _split_numeric_and_roman_folios(verified_by_page)
+    _backfill_unnumbered_opening_page(
+        page_texts,
+        verified_by_page,
+        arabic_by_page,
+        roman_by_page,
+        page_is_structured,
+        article_number,
+    )
+    _backfill_single_page_interior_gaps(
+        page_texts,
+        verified_by_page,
+        arabic_by_page,
+        roman_by_page,
+        page_is_structured,
+        article_number,
+    )
     return verified_by_page
 
 
