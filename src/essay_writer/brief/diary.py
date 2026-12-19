@@ -17,10 +17,13 @@ from essay_writer.citations.textutil import (
 
 MAX_DIARY_ENTRIES = 100
 
-_DIARY_NAME = re.compile(r"(?i)\b(?:reflective diary|learning diary|reflective journal)\b")
+_DIARY_NAME = re.compile(
+    r"(?i)\b(?:reflective\s+(?:diary|journal|log|portfolio)|learning\s+(?:diary|journal|log))\b"
+)
 _TITLE_DIARY = re.compile(
     r"(?i)(?:assignment(?:\s+title)?(?:\s+\d+)?|title)\s*:\s*[^\n]{0,180}"
-    r"\b(?:individual\s+)?(?:reflective diary|learning diary|reflective journal)\b"
+    r"\b(?:individual\s+)?(?:(?:clinical|practice|weekly|personal)\s+)?"
+    r"(?:reflective\s+(?:diary|journal|log|portfolio)|learning\s+(?:diary|journal|log))\b"
 )
 _ENTRIES = re.compile(
     r"(?i)\b(?:entries|each entry|one entry|per entry|weekly entries|workshop entries)\b"
@@ -30,7 +33,21 @@ _ANALYSIS = re.compile(r"(?i)\b(?:analys\w*|theory|evidence)\b")
 _SECTION_ONLY = re.compile(
     r"(?i)\b(?:reflective section|reflection section|section (?:on|of) reflection)\b"
 )
-_GENRE_LINE = re.compile(r"(?im)^\s*genre\s*:\s*(essay|report)\b")
+_GENRE_LINE = re.compile(
+    r"(?im)^[ \t]*+(?:\|[ \t]*+)?(?:genre|format)[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+    r"(?:(?:an?[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?:[a-z]++[ \t]++){0,3})?"
+    r"(essay|report|case[ \t]++study|dissertation|literature[ \t]++review)\b"
+)
+_PROSE_NON_DIARY_TASK = re.compile(
+    r"(?i)\b(?:write|produce|submit|this\s+(?:assignment|assessment|task)\s+is)\s+an?\s+"
+    r"(?:(?:individual|formal|academic|critical|extended|analytical|business|technical|"
+    r"research|financial|strategic|lab|laboratory|short|brief)\s+){0,3}"
+    r"(?:\d[\d,]*[- ]words?\s+)?(?:essay|report)\b"
+)
+_DIARY_NEG_BEFORE = re.compile(
+    r"(?i)\b(?:not|no|never|unlike|rather\s+than|instead\s+of|without|avoid|"
+    r"(?:do|must|should|shall|may|will)\s+not|don['’]t|mustn['’]t|shouldn['’]t|cannot|can['’]t)\b"
+)
 _TITLE_OTHER = re.compile(r"(?im)^(?:assignment(?:\s+title)?(?:\s+\d+)?|title)\s*:\s*([^\n]+)$")
 
 _AIM = "aim"
@@ -100,23 +117,40 @@ def _title_is_other(labels: str) -> bool:
     return re.search(r"(?i)\b(?:essay|report|case study|case analysis)\b", line) is not None
 
 
+def _has_unnegated_match(text: str, pattern: re.Pattern[str]) -> bool:
+    for line in text.splitlines():
+        for clause in re.split(r"[.!?;]+", line):
+            for match in pattern.finditer(clause):
+                before = clause[: match.start()]
+                if _DIARY_NEG_BEFORE.search(before):
+                    continue
+                return True
+    return False
+
+
 def diary_signals(text: str) -> bool:
     """True when the whole assignment is a reflective diary of entries.
 
     The name alone is not enough. An essay or a report that only contains
-    a reflective section stays that kind of writing.
+    a reflective section stays that kind of writing. Explicit Format/Genre
+    labels for another genre always take precedence.
     """
     if not isinstance(text, str) or not text.strip():
         return False
 
-    labels = unmarked_labels(text)
-    if not _DIARY_NAME.search(labels):
+    labels = unmarked_labels(text.replace("\u00a0", " ").replace("\u202f", " "))
+    if _GENRE_LINE.search(labels):
         return False
-    if not (_ENTRIES.search(labels) or (_OWN.search(labels) and _ANALYSIS.search(labels))):
+    if not _has_unnegated_match(labels, _DIARY_NAME):
+        return False
+    if not (
+        _has_unnegated_match(labels, _ENTRIES)
+        or (_has_unnegated_match(labels, _OWN) and _ANALYSIS.search(labels))
+    ):
         return False
     if _title_is_diary(labels):
         return True
-    if _GENRE_LINE.search(labels):
+    if _has_unnegated_match(labels, _PROSE_NON_DIARY_TASK):
         return False
     if _title_is_other(labels):
         return False

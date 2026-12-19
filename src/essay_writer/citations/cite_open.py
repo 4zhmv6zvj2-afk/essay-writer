@@ -4342,31 +4342,9 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     if suffix == ".pdf":
         return open_for_citation(target, essay_id).text
     if suffix == ".docx":
-        from essay_writer.word.docx_primitives import (
-            MAX_DOCX_TABLE_CELLS,
-            MAX_DOCX_TEXT_CHARS,
-            iter_table_tc_elements,
-            open_docx_safe,
-            tc_text,
-        )
+        from essay_writer.word.docx_primitives import extract_docx_text
 
-        document = open_docx_safe(target)
-        chunks: list[str] = []
-        total_chars = 0
-        for paragraph in document.paragraphs:
-            text = paragraph.text
-            chunks.append(text)
-            total_chars += len(text) + 1
-            if total_chars >= MAX_DOCX_TEXT_CHARS:
-                return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-        for table in document.tables:
-            for tc in iter_table_tc_elements(table, max_cells=MAX_DOCX_TABLE_CELLS):
-                text = tc_text(tc)
-                chunks.append(text)
-                total_chars += len(text) + 1
-                if total_chars >= MAX_DOCX_TEXT_CHARS:
-                    return "\n".join(chunks)[:MAX_DOCX_TEXT_CHARS]
-        return "\n".join(chunks)
+        return extract_docx_text(target)
 
     if is_image_suffix(suffix):
         return saved_photo_words(target)

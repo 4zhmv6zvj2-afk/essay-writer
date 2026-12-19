@@ -13,6 +13,7 @@ from essay_writer.brief import assignment_gate as essay_assignment_gate
 from essay_writer.brief.assignment_gate import assignment_gate, mark_scheme_text
 from essay_writer.brief.brief_contract import FINDINGS_HOW_TO_SCORE_HIGH, FINDINGS_NONE
 from essay_writer.brief.brief_io import (
+    CONTINUATION_HEAD,
     begin_brief_ask,
     brief_ask_active,
     end_brief_ask,
@@ -58,6 +59,10 @@ _RUBRIC_FIRST_CELL_HEADERS = frozenset(
         "marking criteria",
         "assessment criterion",
         "assessment criteria",
+        "assessment area",
+        "marking area",
+        "area",
+        "domain",
         "component",
         "dimension",
         "aspect",
@@ -114,8 +119,19 @@ def _markdown_table_scores_summary(scheme: str, matched_index: int, band: str) -
         )
         criteria: list[str] = []
         seen: set[str] = set()
-        for line in lines[matched_index + 1 :]:
-            if not line.strip() or "|" not in line:
+        remaining = lines[matched_index + 1 :]
+        for offset, line in enumerate(remaining):
+            stripped = line.strip()
+            if not stripped:
+                next_nonempty = next(
+                    (ln.strip() for ln in remaining[offset + 1 :] if ln.strip()), ""
+                )
+                if "|" in next_nonempty or CONTINUATION_HEAD.match(next_nonempty):
+                    continue
+                break
+            if "|" not in line:
+                if CONTINUATION_HEAD.match(stripped):
+                    continue
                 break
             cells = _pipe_cells(line)
             if _is_markdown_separator_row(cells) or not cells:

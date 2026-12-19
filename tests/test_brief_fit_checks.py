@@ -331,3 +331,70 @@ def test_inclusive_totals_and_a_real_second_total_still_work(workspace):
     assert len(notes) == 1
     assert "2,000 and 1,800" in str(notes[0]["reason"])
     assert "brief-word-clash" not in _codes(view["blockers"])
+
+
+def test_word_total_clash_catches_conflicting_caps_and_allows_compatible_bounds() -> None:
+    conflicting = (
+        "Assessment Summary: Word Limit 2,500 words (±10%, excluding references).\n"
+        "Submission Policy: Submissions are capped at a maximum 3,000 words.\n"
+    )
+    assert stated_word_totals(conflicting) == [2500, 3000]
+    assert word_total_clash(conflicting) is not None
+
+    compatible = (
+        "Word Limit: 2,500 words (±10%, excluding references).\n"
+        "Maximum allowed submission length is 2,750 words.\n"
+    )
+    assert stated_word_totals(compatible) == [2500]
+    assert word_total_clash(compatible) is None
+
+    penalty = (
+        "Word count: 2,500 words.\nFail: Under 1,200 words or -5% penalty per 100 words over.\n"
+    )
+    assert stated_word_totals(penalty) == [2500]
+    assert word_total_clash(penalty) is None
+
+    # Range-vs-single clash catches an out-of-range total and ignores an in-range total.
+    range_clash = (
+        "Length: 1,800–2,200 words (excluding references).\n"
+        "Submission summary: Total essay length is 3,000 words.\n"
+    )
+    assert word_total_clash(range_clash) is not None
+
+    range_compat = "Word count: 2,000 words (1,800–2,200 words, excluding references).\n"
+    assert word_total_clash(range_compat) is None
+
+    assert stated_word_totals("Word count: no fewer than 2,000 words.") == [2000]
+    abstract_strict = (
+        "Word count: 2,500 words.\nThe abstract has a strict maximum word limit of 150 words.\n"
+    )
+    assert stated_word_totals(abstract_strict) == [2500]
+    assert word_total_clash(abstract_strict) is None
+
+
+def test_brief_contradictions_referencing_conflicts_choices_and_linear_time() -> None:
+    import time
+
+    from essay_writer.brief.brief_checks import brief_contradictions
+
+    # Multi-line Harvard vs APA conflict is caught.
+    multiline_clash = (
+        "Referencing: Harvard.\nFormatting Rules: All citations must follow APA 7th referencing.\n"
+    )
+    assert len(brief_contradictions(multiline_clash)) == 1
+
+    # Valid student choice is NOT flagged as a contradiction.
+    choice = "Referencing: You may use either Harvard or APA 7th referencing."
+    assert brief_contradictions(choice) == []
+
+    # Negated and institutional mentions are NOT contradictions.
+    assert brief_contradictions("Use Harvard referencing; do not follow APA.") == []
+    assert (
+        brief_contradictions("Compare the Harvard Educational Review article with APA guidelines.")
+        == []
+    )
+
+    # Linear-time safety on pathological repeated Harvard tokens (no ReDoS).
+    start = time.process_time()
+    assert brief_contradictions("harvard " * 25000) == []
+    assert time.process_time() - start < 2.5

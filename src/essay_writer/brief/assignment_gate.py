@@ -39,9 +39,16 @@ from essay_writer.brief.brief_contract import (
     writing_type_of,
 )
 from essay_writer.brief.brief_io import (
+    AU_ABBREV_BAND_RANKS,
+    CONTINUATION_HEAD,
     PERCENT_RE,
+    PLAIN_SECTION_STOP,
+    au_abbrev_bands_in_line,
+    candidate_brief_folders,
+    canonical_named_bands_in_line,
     marking_table_bounds,
     marking_table_span,
+    safe_folder_and_file,
 )
 from essay_writer.brief.cover_spec import (
     CoverFieldRow,
@@ -56,7 +63,18 @@ from essay_writer.brief.cover_spec import (
     stated_alignment,
 )
 from essay_writer.brief.diary import section_word_plan
-from essay_writer.citations.camp_cite_adapter import style_display_name
+from essay_writer.brief.referencing_detect import (
+    detect_referencing_styles as detect_referencing_styles,
+)
+from essay_writer.brief.referencing_detect import (
+    filter_non_reference_brief_lines as filter_non_reference_brief_lines,
+)
+from essay_writer.brief.referencing_detect import (
+    referencing_style_notice as referencing_style_notice,
+)
+from essay_writer.brief.referencing_detect import (
+    referencing_style_notice_from_detection,
+)
 from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.textutil import (
     COMMON_STOPWORDS,
@@ -65,7 +83,6 @@ from essay_writer.citations.textutil import (
     unmarked_labels,
     word_band_from_brief_text,
 )
-from essay_writer.citations.writer_markers import is_reference_line
 from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.workspace.confirm import refuse
@@ -86,44 +103,78 @@ from essay_writer.workspace.state import load_state, update_state
 
 _SCHEME_NAMES = SCHEME_NAMES
 _SCHEME_HEAD = re.compile(r"(?im)^#{0,3}\s*(mark scheme|marking guidelines?|rubric)\s*:?\s*(.*)$")
-_WEIGHTS_HEAD = re.compile(r"(?im)^#{0,3}\s*(section\s+weights?)\s*:?\s*(.*)$")
+_WEIGHTS_HEAD = re.compile(
+    r"(?im)^#{0,3}\s*(section\s+weights?|marking\s+breakdown|assessment\s+breakdown|"
+    r"mark\s+breakdown|grade\s+breakdown|mark\s+allocation|points?\s+breakdown|weightings?)"
+    r"(?:\s*\([^)\n]{0,40}\))?\s*:?\s*(.*)$"
+)
 _REPORT_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|research|technical|business|analytical|"
     r"critical|consultancy|consulting|policy|management|project|diagnostic|"
-    r"advisory|scientific|formal|written|case[ \t]+study)|individual)"
+    r"advisory|scientific|formal|written|case[ \t]+study|"
+    r"financial|strategic|audit|lab(?:oratory)?|clinical|marketing|feasibility|"
+    r"evaluation|investigative|engineering|field|operational|economic|"
+    r"environmental|sustainability|industry|sector)|individual)"
 )
 _ESSAY_MOD = (
     r"(?:(?:individual[ \t]+)?(?:academic|critical|extended|analytical|"
     r"argumentative|discursive|persuasive|research|reflective|formal|written)|individual)"
 )
-_REPORT_KIND = rf"(?:{_REPORT_MOD}[ \t]+)?report"
-_ESSAY_KIND = rf"(?:{_ESSAY_MOD}[ \t]+)?essay"
+_REPORT_KIND = rf"(?:{_REPORT_MOD}[ \t]+){{0,2}}report"
+_ESSAY_KIND = rf"(?:{_ESSAY_MOD}[ \t]+){{0,2}}essay"
 _DIARY_KIND = (
-    r"(?:individual[ \t]+)?(?:reflective[ \t]+(?:diary|journal)|learning[ \t]+(?:diary|journal))"
+    r"(?:individual[ \t]+)?(?:(?:clinical|practice|weekly|personal)[ \t]+)?"
+    r"(?:reflective[ \t]+(?:diary|journal|log|portfolio)|learning[ \t]+(?:diary|journal|log))"
 )
 _FORMAT_KIND = rf"({_DIARY_KIND}|{_REPORT_KIND}|{_ESSAY_KIND})"
 _FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*format[ \t]*:[ \t]*(?:an?[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+    rf"(?im)^[ \t]*+(?:\|[ \t]*+)?format[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+    rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
 )
 _GENRE_FORMAT_LINE = re.compile(
-    rf"(?im)^[ \t]*genre[ \t]*:[ \t]*(?:an?[ \t]+)?(?:\d[\d,]*[- ]words?[ \t]+)?(?P<kind>{_FORMAT_KIND})\b[^\n]*"
+    rf"(?im)^[ \t]*+(?:\|[ \t]*+)?genre[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
+    rf"(?:an?[ \t]++)?(?:individual[ \t]++)?(?:\d[\d,]*+[- ]words?[ \t]++)?(?P<kind>{_FORMAT_KIND})\b[^\n]*+"
 )
 # Same question, whichever field the brief uses. Question wins over Title.
 _QUESTION_FIELDS = (
-    re.compile(r"(?im)^[ \t]*assignment\s+question[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*essay\s+question[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*report\s+question[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*question[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*assessment\s+task[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*assignment\s+task[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*task\s+description[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*task[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*prompt[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*assignment\s+ask[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*ask[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*essay\s+title[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*assessment\s+title[ \t]*:[ \t]*(.+)$"),
-    re.compile(r"(?im)^[ \t]*title[ \t]*:[ \t]*(.+)$"),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?essay\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?report\s++question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?question[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assessment\s++task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?task\s++description[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(r"(?im)^[ \t]*+(?:\|[ \t]*+)?task[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?prompt[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assignment\s++ask[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(r"(?im)^[ \t]*+(?:\|[ \t]*+)?ask[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?essay\s++title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?assessment\s++title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
+    re.compile(
+        r"(?im)^[ \t]*+(?:\|[ \t]*+)?title[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)(.++)$"
+    ),
 )
 _QUESTION_LABELS = (
     "assignment question",
@@ -178,7 +229,8 @@ _NUMERIC_BAND = re.compile(
 _NOTCHED_BAND = re.compile(r"(?i)\b(?P<label>(?:upper|middle|lower)\s++(?P<score>100|[1-9]?\d))\b")
 _TABLE_UK_BAND = re.compile(
     r"(?i)(?:\||(?<![ \t])(?:[ \t]*+\t| {2,}+))[ \t]*+"
-    r"(?P<label>first\s++class|first|1st|2:1|2:2|3rd|pass|fail)\b(?![ \t]*+,[ \t]*+[a-z])"
+    r"(?P<label>high\s++distinction|distinction|exemplary|outstanding|excellent|"
+    r"first\s++class|first|1st|merit|credit|2:1|2:2|3rd|pass|fail)\b(?![ \t]*+,[ \t]*+[a-z])"
 )
 _BAND_LINE = re.compile(
     r"(?im)^(?:"
@@ -189,14 +241,19 @@ _BAND_LINE = re.compile(
 )
 BAND_RANK = {
     "high distinction": 100,
+    "exemplary": 95,
     "outstanding": 95,
     "excellent": 90,
     "distinction": 85,
     "first class": 84,
     "first": 80,
+    "1st": 80,
     "merit": 70,
     "credit": 65,
+    "2:1": 65,
+    "2:2": 55,
     "pass": 50,
+    "3rd": 45,
     "fail": 0,
 }
 
@@ -222,11 +279,11 @@ _TASK_VERB = re.compile(
 _ASSIGNMENT_TYPE = re.compile(
     rf"(?i)(?:"
     rf"\b(?:assessment|assignment)(?:[ \t]+(?:type|format))?"
-    rf"(?:\s*:\s*|[ \t]*\t[ \t]*| {{2,}})(?:an?[ \t]+)?(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
+    rf"(?:\s*:\s*|[ \t]*\t[ \t]*| {{2,}})(?:an?[ \t]+)?(?:individual[ \t]+)?(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
     rf"|"
-    rf"\bthis\s+(?:assignment|assessment|task)\s+is\s+an?\s+(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
+    rf"\bthis\s+(?:assignment|assessment|task)\s+is\s+an?\s+(?:individual[ \t]+)?(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
     rf"|"
-    rf"\b(?:write|produce|submit)\s+an?\s+(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
+    rf"\b(?:write|produce|submit)\s+an?\s+(?:individual[ \t]+)?(?:\d[\d,]*[- ]word[ \t]+)?{_FORMAT_KIND}\b"
     rf")"
 )
 _EITHER_OR = re.compile(rf"(?i)\b{_FORMAT_KIND}[ \t]+or[ \t]+(?:an?[ \t]+)?{_FORMAT_KIND}\b")
@@ -272,197 +329,12 @@ _FAQ_QUESTION = re.compile(
     r")"
 )
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
-_IGNORED_REF_SECTION_HEADING = re.compile(
-    r"(?i)^[ \t]*(?:#{1,6}[ \t]++|[-*+•][ \t]++)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?[ \t]++)?"
-    r"(?:references|reference\s++list|list\s++of\s++references|bibliography|works\s++cited|"
-    r"(?:recommended|further|essential|core|suggested|indicative|key|additional)\s++readings?|"
-    r"reading\s++list)(?:\*\*|__)?[ \t]*+:?[ \t]*+$"
-)
-_RESUME_BRIEF_SECTION_HEADING = re.compile(
-    r"(?i)^[ \t]*(?:"
-    r"#{1,6}[ \t]++\S"
-    r"|\*\*[A-Z][^*\n]{1,80}\*\*[ \t]*+:?[ \t]*+$"
-    r"|__[A-Z][^_\n]{1,80}__[ \t]*+:?[ \t]*+$"
-    r"|(?:\d+(?:\.\d+)*[.)][ \t]++)?(?:marking\s++(?:criteria|rubric|scheme|guide)|"
-    r"assessment\s++(?:criteria|brief|task|details?|requirements?)|"
-    r"referencing(?:\s++(?:style|requirements?|guidelines?|guide))?|"
-    r"submission(?:\s++(?:details?|requirements?|guidelines?))?|"
-    r"word\s++(?:count|limit)|grading\s++(?:criteria|rubric)|rubric|appendix|"
-    r"general\s++instructions?|formatting(?:\s++requirements?)?)[ \t]*+:?[ \t]*+$"
-    r")"
-)
-_HARVARD_NON_REF = re.compile(
-    r"(?i)\bharvard\s++(?:business|law|medical|kennedy|divinity|graduate|college|"
-    r"university(?:\s++press)?|press|case\s++stud(?:y|ies))\b"
-)
-_HARVARD_PHRASE = re.compile(
-    r"(?i)\b(?:"
-    r"(?P<explicit_ctr>"
-    r"(?:plymouth\s++)?cite\s++them\s++right(?:[\s-]++harvard\b|\s*+\(\s*+harvard\s*+\)|\b)"
-    r"|harvard(?:\s++(?:referencing|style|system))?\s*+\(\s*+cite\s++them\s++right(?:\s*+,\s*+uk)?\s*+\)"
-    r"|harvard[\s-]++cite\s++them\s++right\b"
-    r"|(?:ctr|uk|british)[\s-]++harvard\b"
-    r"|harvard[\s-]++(?:ctr|uk)\b"
-    r"|harvard(?:\s++(?:referencing|style|system))?\s*+\(\s*+(?:ctr|uk)\s*+\)"
-    r")"
-    r"|(?P<explicit_au>"
-    r"(?:australian|au|agps|unsw|uts)[\s-]++harvard\b"
-    r"|harvard(?:\s++(?:referencing|style|system))?\s*+\(\s*+(?:australian(?:\s*+/\s*+unsw)?|au|agps|unsw)\s*+\)"
-    r"|harvard[\s-]++(?:australian|agps|unsw)\b"
-    r"|agps[\s-]++(?:6th(?:\s++ed(?:ition)?\b\.?)?|style\s++manual\b)"
-    r"|australian\s++government\s++style\s++manual\b"
-    r")"
-    r"|(?P<bare>harvard\b)"
-    r")"
-)
-_AU_UNI_NAME_CUE = re.compile(
-    r"(?i)\b(?:"
-    r"university\s++of\s++new\s++south\s++wales"
-    r"|unsw(?:\s++sydney)?"
-    r"|university\s++of\s++sydney"
-    r"|university\s++of\s++queensland"
-    r"|rmit\s++university"
-    r"|swinburne\s++university(?:\s++of\s++technology)?"
-    r"|university\s++of\s++south\s++australia"
-    r"|university\s++of\s++adelaide"
-    r"|university\s++of\s++western\s++australia"
-    r"|flinders\s++university"
-    r"|monash\s++university"
-    r"|australian\s++national\s++university"
-    r")\b(?!\s++(?:press|publishing|epress|books)\b)"
-)
-_AU_EDU_DOMAIN_CUE = re.compile(r"(?i)(?<![a-z0-9.-])(?:[a-z0-9-]++\.){1,16}edu\.au\b")
-_EXCLUDED_AU_EDU_DOMAINS = (
-    "deakin.edu.au",
-    "unimelb.edu.au",
-    "melbourne.edu.au",
-    "curtin.edu.au",
-    "uts.edu.au",
-)
-_UK_HK_DOMAIN_CUE = re.compile(r"(?i)(?<![a-z0-9.-])(?:[a-z0-9-]++\.){1,16}(?:ac\.uk|edu\.hk)\b")
-_UK_HK_UNI_CUE = re.compile(
-    r"(?i)\b(?:"
-    r"hku|cuhk|hkust|polyu|cityu|hkbu|eduhk"
-    r"|university\s++of\s++hong\s++kong"
-    r"|chinese\s++university\s++of\s++hong\s++kong"
-    r"|hong\s++kong\s++university\s++of\s++science\s++and\s++technology"
-    r"|hong\s++kong\s++polytechnic\s++university"
-    r"|city\s++university\s++of\s++hong\s++kong"
-    r"|hong\s++kong\s++baptist\s++university"
-    r"|lingnan\s++university"
-    r"|ucl|lse|kcl|soas"
-    r"|imperial\s++college(?:\s++london)?"
-    r"|king['’]s\s++college\s++london"
-    r"|london\s++school\s++of\s++economics"
-    r"|university\s++college\s++london"
-    r"|university\s++of\s++(?:manchester|oxford|cambridge|edinburgh|bristol|warwick|"
-    r"birmingham|leeds|sheffield|nottingham|liverpool|glasgow|southampton|exeter|"
-    r"york|durham|bath|leicester|sussex|surrey|reading|plymouth|cardiff|st\s++andrews|"
-    r"aberdeen|strathclyde|east\s++anglia|kent|essex|lancaster|loughborough)"
-    r"|(?:manchester|oxford|cambridge|edinburgh|bristol|warwick|birmingham|leeds|"
-    r"sheffield|nottingham|liverpool|glasgow|cardiff|plymouth|newcastle|durham|bath|"
-    r"exeter|york|coventry|kingston|middlesex|westminster|greenwich|salford|"
-    r"de\s++montfort|bournemouth|portsmouth|swansea|ulster)\s++university"
-    r"|university\s++of\s++the\s++west\s++of\s++england"
-    r"|open\s++university"
-    r")\b(?!\s++(?:press|publishing|books)\b)"
-)
-_PROSE_TOPIC_GUARD = re.compile(
-    r"(?i)(?:^[ \t]*(?:question|prompt|topic|case\s++study|scenario|background|task)\s*+:|"
-    r"\b(?:published\s++by|study\s++at|studies\s++at|"
-    r"research(?:ers)?\s++(?:at|by|from|conducted\s++at)|conducted\s++at|case\s++study|"
-    r"critically\s++(?:evaluate|analys(?:e|es|ed|ing)|analyz(?:e|es|ed|ing)|examine|assess|discuss|review)|"
-    r"evaluate\s++research|examined|investigated|found\s++that|reported\s++by|according\s++to|"
-    r"compare|discuss|analys(?:e|es|ed|ing)|analyz(?:e|es|ed|ing)|evaluate|examine|explain|"
-    r"describe|explore|investigate|assess|outline|using\s++data\s++from|data\s++from|"
-    r"in\s++your\s++(?:answer|essay|report|response|discussion|analysis)|"
-    r"to\s++answer\s++the\s++question|role\s++of)\b)"
-)
-_AU_REF_RUBRIC_CONTEXT = re.compile(
-    r"(?i)\b(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
-    r"harvard|rubric|marking\s++(?:criteria|guide|rubric|scheme)|style\s++guide|"
-    r"library(?:\s++guide)?|libguides?)\b"
-)
-_INSTITUTION_META_LABEL = re.compile(
-    r"(?i)^[ \t]*(?:institution|university|faculty|school|department|college|"
-    r"course|unit|module|subject|campus|programme|program|guide|library|website|url)\s*+:"
-)
-_COVER_HEADER_CUE = re.compile(
-    r"(?i)\b(?:faculty|school\s++of|(?:business|law|medical|graduate)\s++school|"
-    r"department\s++of|cricos(?:\s++provider)?|assessment\s++(?:brief|rubric|criteria|task)|"
-    r"assignment\s++brief|module\s++brief|course\s++(?:guide|assessment|outline|brief)|"
-    r"unit\s++(?:guide|outline)|subject\s++(?:guide|outline)|marking\s++criteria|handbook|syllabus)\b"
-)
-_REF_LINE_LABEL = re.compile(
-    r"(?i)^\s*(?:referencing|reference|citation|citations|bibliography|style\s+guide)"
-    r"(?:\s+(?:style|system|format|guide))?\s*:"
-)
-_REF_CONTEXT_CUE = re.compile(
-    r"(?i)\b(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
-    r"in-text|reference\s+list|style\s+guide|footnotes?)\b"
-)
-_STYLE_NEGATION = re.compile(
-    r"(?i)\b(?:not|no|avoid|do\s+not\s+use|don['’]t\s+use|never\s+use|rather\s+than|instead\s+of)\s+(?:the\s+)?$"
-)
-_STYLE_TRAILING_NEGATION = re.compile(
-    r"(?i)(?:\s*+\([^()\n]{1,40}\))?"
-    r"(?:\s++(?:[1-9]|1\d)(?:st|nd|rd|th)(?:\s++ed(?:ition)?\.?)?)?"
-    r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
-    r"\s++(?:(?:is|are)\s++(?:not|never)|(?:must|should)\s++not\s++be)\s++"
-    r"(?:accepted|acceptable|allowed|permitted|used|required)\b"
-)
-_STYLE_PREFIX_WINDOW = 96
-_APA_EDITION_NUM_RE = re.compile(r"(?i)^apa\s*(\d+)(?:st|nd|rd|th)?$")
-_UNAMBIGUOUS_STYLE = re.compile(
-    r"(?i)\b(?:"
-    r"(?P<apa_ed>APA\s*(?:(?:[1-9]|1\d)(?:st|nd|rd|th)?)(?:\s*ed(?:ition)?\.?)?)"
-    r"|(?P<mla_ed>MLA\s*(?:[7-9](?:th)?)(?:\s*ed(?:ition)?\.?)?)"
-    r"|(?P<oscola>(?:OSCOLA|MHRA|Turabian)(?:\s*\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?)"
-    r"|(?P<named>APA|Chicago|MLA|IEEE|Vancouver|OSCOLA|MHRA|Turabian|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)"
-    r"(?:\s+\d+(?:st|nd|rd|th)(?:\s*ed(?:ition)?\.?)?)?(?:\s+|-)"
-    r"(?:footnote\s+style|endnote\s+style|numeric(?:al)?\s+(?:style|system)|"
-    r"referencing(?:\s+(?:style|guidelines?))?|references?|citations?(?:\s+style)?|"
-    r"author-date|notes\s+and\s+bibliography)"
-    r")\b"
-)
-_CONTEXT_STYLE = re.compile(
-    r"(?i)\b(?P<style>APA(?:\s*(?:[1-9]|1\d)(?:st|nd|rd|th)?)?|Chicago|MLA(?:\s*[7-9](?:th)?)?|IEEE(?!\s*\d{3,4}\b)|"
-    r"Vancouver|OSCOLA(?:\s*\d+(?:st|nd|rd|th))?|MHRA(?:\s*\d+(?:st|nd|rd|th))?|"
-    r"Turabian(?:\s*\d+(?:st|nd|rd|th))?|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)\b"
-)
-_CITY_STYLE_VERB = re.compile(
-    r"(?i)\b(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|"
-    r"(?:referenc(?:e|ed|es|ing)|cit(?:e|ed|ing|ations?)|bibliograph(?:y|ies)|"
-    r"format(?:ted|ting)?|styled?|written)\s+(?:in|with))\s+(?:the\s+)?$"
-)
-_CITY_STYLES = frozenset({"chicago", "vancouver"})
-_CONTEXT_VERB_STYLES = _CITY_STYLES | frozenset(
-    {"mla", "ama", "acs", "asa", "cse", "aglc", "rsc", "nlm"}
-)
-_CANONICAL_STYLE = {
-    "apa": "APA",
-    "chicago": "Chicago",
-    "mla": "MLA",
-    "ieee": "IEEE",
-    "vancouver": "Vancouver",
-    "oscola": "OSCOLA",
-    "mhra": "MHRA",
-    "turabian": "Turabian",
-    "ama": "AMA",
-    "bluebook": "Bluebook",
-    "acs": "ACS",
-    "asa": "ASA",
-    "cse": "CSE",
-    "aglc": "AGLC",
-    "rsc": "RSC",
-    "nlm": "NLM",
-}
 # A plain weight row, a column header such as "Section Weight", and a pipe row
 # open a weights block. A labelled field or ordinary prose does not, whatever
 # percentage it carries, so `Word count: ... 10%` is not read as a weight.
 _PLAIN_WEIGHT_ROW = re.compile(
-    r"^\s*(?:[-*•]\s*|\d{1,2}[.)]\s*)?[A-Za-z][A-Za-z &/'().,\-]{0,63}"
-    r"\s*(?:—|–|-|:)?\s*\d{1,3}\s*%\s*[.]?\s*$"
+    r"(?i)^\s*(?:[-*•]\s*|\d{1,2}[.)]\s*)?[A-Za-z][A-Za-z &/'().,\-]{0,63}"
+    r"\s*(?:—|–|-|:)?\s*\d{1,3}(?:\.\d+)?\s*(?:%|pts?|points?|marks?)\s*[.]?\s*$"
 )
 _WEIGHT_HEADER_WORDS = frozenset(
     {
@@ -558,6 +430,12 @@ _WEIGHT_VALUE_WORDS = frozenset(
         "percentage",
         "percentages",
         "score",
+        "point",
+        "points",
+        "pt",
+        "pts",
+        "max",
+        "out",
         "%",
     }
 )
@@ -575,8 +453,14 @@ _WEIGHT_BAND_WORDS = frozenset(
         "fail",
     }
 )
-_TOTAL_LABEL = re.compile(r"(?i)^(?:total|overall)(?:\s+(?:weight|weighting|marks?|score|%))?$")
-_CELL_PERCENT = re.compile(r"^\(?\s*(\d{1,3})\s*%\s*\)?$")
+_TOTAL_LABEL = re.compile(
+    r"(?i)^(?:total|overall)(?:\s+(?:weight|weighting|marks?|points?|pts?|score|%))?$"
+)
+_CELL_PERCENT = re.compile(r"^\(?\s*(\d{1,3}(?:\.\d+)?)\s*%\s*\)?$")
+_CELL_POINTS = re.compile(r"(?i)^\(?\s*(\d{1,3}(?:\.\d+)?)\s*(?:pts?|points?|marks?)\s*\)?$")
+_CELL_BARE_NUM = re.compile(r"^\(?\s*(\d{1,3}(?:\.\d+)?)\s*\)?$")
+_POINTS_RE = re.compile(r"(?i)(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*(?:pts?|points?|marks?)\b")
+_POINTS_HEADER_WORDS = frozenset({"point", "points", "pt", "pts", "mark", "marks"})
 _TABULAR_SPLIT = re.compile(r"\t| {2,}")
 
 
@@ -613,8 +497,20 @@ def _is_weight_table_header(line: str) -> bool:
     return any(token in _WEIGHT_VALUE_WORDS for token in rest_tokens)
 
 
-def _tabular_weight_row(line: str) -> tuple[str, int, bool] | None:
-    """Parse one row of a standalone weight table as (label, percentage, is_total)."""
+def _header_uses_points(line: str) -> bool:
+    cells = _split_tabular_cells(line)
+    rest_tokens = [
+        token.casefold() for cell in cells[1:] for token in re.findall(r"[A-Za-z%]+", cell)
+    ]
+    return any(token in _POINTS_HEADER_WORDS for token in rest_tokens) and "%" not in rest_tokens
+
+
+def _tabular_weight_row(
+    line: str,
+    *,
+    allow_bare_points: bool = False,
+) -> tuple[str, float, bool, str] | None:
+    """Parse one row of a standalone weight table as (label, value, is_total, unit)."""
     stripped = line.strip()
     if not stripped or stripped.startswith("#") or BAND_RANGE.search(stripped):
         return None
@@ -627,32 +523,48 @@ def _tabular_weight_row(line: str) -> tuple[str, int, bool] | None:
         label = cells[0]
         if not re.search(r"[A-Za-z]", label) or len(re.findall(r"[A-Za-z]+", label)) > 16:
             return None
-        pcts: list[int] = []
+        pcts: list[float] = []
+        pts: list[float] = []
         for cell in cells[1:]:
             match = _CELL_PERCENT.fullmatch(cell)
             if match:
-                pcts.append(int(match.group(1)))
-        if not pcts:
-            tail = re.match(r"^(.*?)\s+(\d{1,3})\s*%$", label)
+                pcts.append(float(match.group(1)))
+                continue
+            pt_match = _CELL_POINTS.fullmatch(cell)
+            if pt_match:
+                pts.append(float(pt_match.group(1)))
+                continue
+            if allow_bare_points:
+                num_match = _CELL_BARE_NUM.fullmatch(cell)
+                if num_match:
+                    pts.append(float(num_match.group(1)))
+        if not pcts and not pts:
+            tail = re.match(r"^(.*?)\s+(\d{1,3}(?:\.\d+)?)\s*%$", label)
             if tail and re.search(r"[A-Za-z]", tail.group(1)):
                 label = tail.group(1).strip()
-                pcts = [int(tail.group(2))]
-        if len(pcts) != 1 or not (0 < pcts[0] <= 100):
-            return None
-        return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label.strip()))
+                pcts = [float(tail.group(2))]
+        if len(pcts) == 1 and 0 < pcts[0] <= 100 and not pts:
+            return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label.strip())), "%"
+        if len(pts) == 1 and pts[0] > 0 and not pcts:
+            return label, pts[0], bool(_TOTAL_LABEL.fullmatch(label.strip())), "pts"
+        return None
     words = re.findall(r"[A-Za-z]+", stripped)
     if len(words) > 8 or (words and words[0].casefold() in _PROSE_OPENERS):
         return None
     if _PLAIN_WEIGHT_ROW.match(stripped):
-        pcts = [int(value) for value in PERCENT_RE.findall(stripped)]
+        pcts = [float(value) for value in PERCENT_RE.findall(stripped)]
         if len(pcts) == 1 and 0 < pcts[0] <= 100:
             label = PERCENT_RE.sub("", stripped).strip(" -–—:.")
-            return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label))
+            return label, pcts[0], bool(_TOTAL_LABEL.fullmatch(label)), "%"
+        pts = [float(value) for value in _POINTS_RE.findall(stripped)]
+        if len(pts) == 1 and pts[0] > 0:
+            label = _POINTS_RE.sub("", stripped).strip(" -–—:.")
+            return label, pts[0], bool(_TOTAL_LABEL.fullmatch(label)), "pts"
     return None
 
 
-def _tabular_weights_block(brief: str) -> str:
-    """Standalone tabular weight block without a Section weights heading, summing to 100%."""
+def _tabular_weights_block(brief: str, *, unit_filter: str | None = None) -> str:
+    """Standalone tabular weight block summing to 100% (or point-based breakdown)."""
     if not brief:
         return ""
     lines = brief.splitlines()
@@ -661,8 +573,10 @@ def _tabular_weights_block(brief: str) -> str:
         if not _is_weight_table_header(lines[index]):
             index += 1
             continue
+        allow_bare = _header_uses_points(lines[index])
         taken: list[str] = [lines[index].strip()]
-        weights: list[int] = []
+        weights: list[float] = []
+        units: set[str] = set()
         saw_blank = False
         pending = ""
         pos = index + 1
@@ -685,13 +599,14 @@ def _tabular_weights_block(brief: str) -> str:
             if cells and all(set(cell) <= set("-: ") for cell in cells):
                 pos += 1
                 continue
-            row = _tabular_weight_row(stripped)
+            row = _tabular_weight_row(stripped, allow_bare_points=allow_bare)
             if row is not None:
-                _label, pct, is_total = row
+                _label, value, is_total, unit = row
                 if is_total:
                     pos += 1
                     break
-                weights.append(pct)
+                weights.append(value)
+                units.add(unit)
                 taken.append(f"{pending} {stripped}".strip() if pending else stripped)
                 pending = ""
                 saw_blank = False
@@ -703,8 +618,13 @@ def _tabular_weights_block(brief: str) -> str:
                 break
             pending = stripped
             pos += 1
-        if len(weights) >= 2 and sum(weights) == 100:
-            return "\n".join(taken).strip()
+        if len(weights) >= 2 and len(units) == 1:
+            unit = next(iter(units))
+            if unit_filter is None or unit == unit_filter:
+                if unit == "%" and abs(sum(weights) - 100.0) <= 0.01:
+                    return "\n".join(taken).strip()
+                if unit == "pts" and sum(weights) > 0:
+                    return "\n".join(taken).strip()
         index = max(index + 1, pos)
     return ""
 
@@ -788,9 +708,9 @@ def question_gap_line(essay_id: str, question: object) -> str:
     return QUESTION_NAMED_ONE
 
 
-def _scheme_percentages(essay_id: str) -> list[int]:
+def _scheme_percentages(essay_id: str) -> list[float]:
     """Percentages printed on the module's mark scheme, in reading order."""
-    return [int(value) for value in PERCENT_RE.findall(_scheme_source(essay_id))]
+    return [float(value) for value in PERCENT_RE.findall(_scheme_source(essay_id))]
 
 
 def _scheme_source(essay_id: str) -> str:
@@ -857,31 +777,35 @@ def _brief_text(essay_id: str) -> str:
 
 
 def _scheme_file(essay_id: str) -> str:
-    folder = essay_dir(module_code(essay_id))
-    if folder.is_symlink() or not folder.is_dir():
-        return ""
-    try:
-        ws_root = workspace_root().resolve()
-        folder_resolved = folder.resolve()
-    except OSError:
-        return ""
-    if not folder_resolved.is_relative_to(ws_root):
-        return ""
-    chunks: list[str] = []
-    for name in _SCHEME_NAMES:
-        path = folder / name
-        if path.is_symlink():
+    for folder in candidate_brief_folders(essay_id):
+        if folder.is_symlink() or not folder.is_dir():
             continue
-        try:
-            if not path.resolve().is_relative_to(folder_resolved):
+        chunks: list[str] = []
+        for name in _SCHEME_NAMES:
+            path = folder / name
+            if not safe_folder_and_file(folder, path):
                 continue
-        except OSError:
-            continue
-        if path.is_file() and path.stat().st_size > 0:
-            text = _read(path, essay_id).strip()
-            if text:
-                chunks.append(text)
-    return "\n".join(chunks).strip()
+            if path.is_file() and path.stat().st_size > 0:
+                text = _read(path, essay_id).strip()
+                if text:
+                    chunks.append(text)
+        if chunks:
+            return "\n".join(chunks).strip()
+    return ""
+
+
+def _continues_block_after_blank(next_line: str, opens: Callable[[str], bool] | None) -> bool:
+    if not next_line:
+        return False
+    if CONTINUATION_HEAD.match(next_line):
+        return True
+    if next_line.startswith("#") or PLAIN_SECTION_STOP.match(next_line):
+        return False
+    if next_line.startswith("|"):
+        return True
+    if opens is not None and opens(next_line):
+        return True
+    return False
 
 
 def _block_after(
@@ -891,44 +815,59 @@ def _block_after(
     skip_blank: bool = False,
     opens: Callable[[str], bool] | None = None,
 ) -> str:
-    """Lines under one heading, up to a blank line or the next heading.
-
-    The heading pattern names its label in group 1 and any text after the
-    label in group 2. An empty heading ends the block at once, so a heading
-    with no content is not filled from later prose or from a labelled field.
-    With ``skip_blank``, a blank line between the heading and its first
-    content line is skipped, so a heading followed by a table is captured.
-    With ``opens``, the block's first content line must pass that test, so a
-    heading set off from a labelled field or ordinary prose captures nothing.
-    Once content has started, a blank line or a new heading ends the block.
-    The brief file is only read.
-    """
+    """Lines under one heading, continuing across multi-page breaks and skipping pointer lines."""
     if not brief:
         return ""
-    taken: list[str] = []
-    capture = False
-    for line in brief.splitlines():
-        match = head.match(line.strip())
-        if match:
-            capture = True
-            rest = match.group(2).strip()
-            if rest:
-                taken.append(rest)
+    lines = brief.splitlines()
+    index = 0
+    while index < len(lines):
+        match = head.match(lines[index].strip())
+        if not match:
+            index += 1
             continue
-        if not capture:
+        rest = match.group(2).strip()
+        if rest and opens is not None and not opens(rest):
+            index += 1
             continue
-        if not line.strip():
-            if taken:
+        taken: list[str] = [rest] if rest else []
+        pos = index + 1
+        while pos < len(lines):
+            stripped = lines[pos].strip()
+            if not stripped:
+                if taken:
+                    next_nonempty = next((ln.strip() for ln in lines[pos + 1 :] if ln.strip()), "")
+                    if skip_blank and _continues_block_after_blank(next_nonempty, opens):
+                        pos += 1
+                        continue
+                    break
+                if skip_blank:
+                    pos += 1
+                    continue
                 break
-            if skip_blank:
-                continue
-            break
-        if line.startswith("#"):
-            break
-        if not taken and opens is not None and not opens(line.strip()):
-            break
-        taken.append(line.strip())
-    return "\n".join(taken).strip()
+            if stripped.startswith("#"):
+                if taken and CONTINUATION_HEAD.match(stripped):
+                    pos += 1
+                    continue
+                break
+            if taken and not stripped.startswith("|") and PLAIN_SECTION_STOP.match(stripped):
+                break
+            if not taken and opens is not None and not opens(stripped):
+                break
+            taken.append(stripped)
+            pos += 1
+        result = "\n".join(taken).strip()
+        if result:
+            return result
+        index = max(index + 1, pos)
+    return ""
+
+
+def _points_weights_block(brief: str) -> str:
+    """Point-weighted marking breakdown (in points or marks) when no percentage weights exist."""
+    block = _weights_block(brief)
+    if block and _POINTS_RE.search(block) and not PERCENT_RE.search(block):
+        return block
+    return _tabular_weights_block(brief, unit_filter="pts")
 
 
 def _opens_scheme(line: str) -> bool:
@@ -1073,24 +1012,28 @@ def top_column_quote(scheme: str, label: str) -> str:
     return f"{printed}. " + "; ".join(cells)
 
 
+def _clean_label_text(text: str) -> str:
+    return unmarked_labels(text.replace("\u00a0", " ").replace("\u202f", " "))
+
+
 def _format_of(text: str) -> str | None:
     if not text:
         return None
-    plain = unmarked_labels(text)
-    genre = genre_from_brief_text(text)
-    if genre == "diary":
-        return "reflective diary"
-    if genre:
-        genre_match = _GENRE_FORMAT_LINE.search(plain)
-        if genre_match:
-            if _line_is_ambiguous_format(genre_match.group(0)):
-                return None
-            return _kind_name(genre_match.group("kind"))
-        return genre
+    plain = _clean_label_text(text)
     for match in _FORMAT_LINE.finditer(plain):
         if _line_is_ambiguous_format(match.group(0)):
             continue
         return _kind_name(match.group("kind"))
+    genre_match = _GENRE_FORMAT_LINE.search(plain)
+    if genre_match:
+        if _line_is_ambiguous_format(genre_match.group(0)):
+            return None
+        return _kind_name(genre_match.group("kind"))
+    genre = genre_from_brief_text(text)
+    if genre == "diary":
+        return "reflective diary"
+    if genre:
+        return genre
     return None
 
 
@@ -1114,7 +1057,9 @@ def labelled_format(essay_id: str) -> str | None:
 
 def _kind_name(raw: str) -> str:
     name = re.sub(r"\s+", " ", raw).strip().casefold()
-    if name.endswith(("diary", "journal")):
+    if name.endswith(("diary", "journal")) or (
+        name.endswith(("log", "portfolio")) and ("reflective" in name or "learning" in name)
+    ):
         return "reflective diary"
     if name.endswith("report"):
         return "report"
@@ -1127,13 +1072,14 @@ _SENTENCE_SCAN_WINDOW = 500
 
 
 def _sentence_start(text: str, at: int) -> int:
-    """Start of the sentence that contains this position (bounded backward scan)."""
+    """Start of the clause or sentence that contains this position (bounded backward scan)."""
     end = min(at, len(text))
     floor = max(0, end - _SENTENCE_SCAN_WINDOW)
     best = max(
         text.rfind(".", floor, end),
         text.rfind("!", floor, end),
         text.rfind("?", floor, end),
+        text.rfind(";", floor, end),
         text.rfind("\n", floor, end),
     )
     return best + 1 if best >= floor else floor
@@ -1157,7 +1103,7 @@ def _format_cue(text: str) -> str | None:
     """
     if not text or not text.strip():
         return None
-    body = _brief_without_scheme(unmarked_labels(text))
+    body = _brief_without_scheme(_clean_label_text(text))
     if not body.strip():
         return None
     kinds: set[str] = set()
@@ -1193,7 +1139,7 @@ def _question_cue(text: str) -> str | None:
     """
     if not text or not text.strip():
         return None
-    body = _brief_without_scheme(unmarked_labels(text))
+    body = _brief_without_scheme(_clean_label_text(text))
     skip_mode: str | None = None
     skip_seen_body = False
     for line in body.splitlines():
@@ -1239,21 +1185,36 @@ def _brief_without_scheme(brief: str) -> str:
     for index, line in enumerate(raw_lines):
         if bounds is not None and bounds[0] <= index < bounds[1]:
             continue
-        if _SCHEME_HEAD.match(line.strip()):
+        stripped = line.strip()
+        head_match = _SCHEME_HEAD.match(stripped)
+        if head_match:
+            rest = head_match.group(2).strip()
+            if rest and not _opens_scheme(rest):
+                lines.append(line)
+                continue
             skip = True
-            saw_scheme_body = False
+            saw_scheme_body = bool(rest)
             continue
         if skip:
-            if not line.strip():
-                if saw_scheme_body:
-                    skip = False
-                    continue
+            if not stripped:
                 next_nonempty = next(
                     (ln.strip() for ln in raw_lines[index + 1 :] if ln.strip()), ""
                 )
-                if _opens_scheme(next_nonempty):
+                if _continues_block_after_blank(next_nonempty, _opens_scheme):
+                    continue
+                if not saw_scheme_body and _opens_scheme(next_nonempty):
                     continue
                 skip = False
+                continue
+            if stripped.startswith("#"):
+                if CONTINUATION_HEAD.match(stripped):
+                    continue
+                skip = False
+                lines.append(line)
+                continue
+            if not stripped.startswith("|") and PLAIN_SECTION_STOP.match(stripped):
+                skip = False
+                lines.append(line)
                 continue
             saw_scheme_body = True
             continue
@@ -1377,7 +1338,7 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
     if not text:
         return None
 
-    labeled = unmarked_labels(text)
+    labeled = _clean_label_text(text)
     lines = labeled.splitlines()
     for group in (
         tuple(
@@ -1433,7 +1394,21 @@ def numeric_band(label: str) -> tuple[float, str] | None:
         left, right = right, left
     if right > 100 or right <= left:
         return None
+    if left <= 1 and right == 100:
+        return None
     return (float(right), compact)
+
+
+def _highest_au_abbrev_band(text: str) -> str | None:
+    best: str | None = None
+    best_score = -1.0
+    for line in text.splitlines():
+        for cell in au_abbrev_bands_in_line(line):
+            score = AU_ABBREV_BAND_RANKS[cell]
+            if score > best_score:
+                best_score = score
+                best = cell
+    return best
 
 
 def _highest_band(text: str) -> str | None:
@@ -1448,7 +1423,12 @@ def _highest_band(text: str) -> str | None:
         window = text[match.start() : match.end() + 40]
         numbers = BAND_RANGE.search(window)
         if numbers:
-            score = float(max(int(numbers.group(1)), int(numbers.group(2))))
+            parsed_win = numeric_band(numbers.group(0))
+            score = (
+                parsed_win[0]
+                if parsed_win is not None
+                else float(BAND_RANK.get(label.casefold(), -1))
+            )
         else:
             score = float(BAND_RANK.get(label.casefold(), -1))
         if score > best_score:
@@ -1468,22 +1448,21 @@ def _highest_band(text: str) -> str | None:
             best_score = score
             best_label = re.sub(r"\s+", " ", match.group("label")).strip()
     if best_label is None:
-        uk_ranks = {
-            "first class": 84.0,
-            "first": 80.0,
-            "1st": 80.0,
-            "2:1": 65.0,
-            "2:2": 55.0,
-            "3rd": 45.0,
-            "pass": 50.0,
-            "fail": 0.0,
-        }
         for match in _TABLE_UK_BAND.finditer(text):
             label = re.sub(r"\s+", " ", match.group("label")).strip()
-            score = uk_ranks.get(label.casefold(), -1.0)
+            score = float(BAND_RANK.get(label.casefold(), -1))
             if score > best_score:
                 best_score = score
                 best_label = label
+    if best_label is None:
+        for line in text.splitlines():
+            for label in canonical_named_bands_in_line(line):
+                score = float(BAND_RANK.get(label.casefold(), -1))
+                if score > best_score:
+                    best_score = score
+                    best_label = label
+    if best_label is None:
+        return _highest_au_abbrev_band(text)
     return best_label
 
 
@@ -1497,7 +1476,7 @@ def covers_words(text: str, words: list[str]) -> bool:
 
 
 def mark_scheme_text(essay_id: str) -> str:
-    """Mark scheme file, a scheme section, or a table extracted in memory from the brief."""
+    """Mark scheme file, a scheme section, a marking table, or a point-based breakdown."""
     filed = _scheme_file(essay_id)
     if filed:
         return filed
@@ -1505,7 +1484,10 @@ def mark_scheme_text(essay_id: str) -> str:
     inline = _scheme_in_brief(brief)
     if inline:
         return inline
-    return marking_table_span(brief)
+    table = marking_table_span(brief)
+    if table:
+        return table
+    return _points_weights_block(brief)
 
 
 def assignment_requirements(essay_id: str) -> dict[str, Any]:
@@ -1821,332 +1803,9 @@ def store_brief_answer(
     return ("cleared", "cleared")
 
 
-def _ordinal_edition(num_str: str) -> str:
-    num = int(num_str)
-    if 10 <= (num % 100) <= 20:
-        return f"{num}th"
-    suffix = {1: "st", 2: "nd", 3: "rd"}.get(num % 10, "th")
-    return f"{num}{suffix}"
-
-
-def _canonical_style_label(raw: str) -> str:
-    cleaned = re.sub(r"\s+", " ", raw).strip()
-    base = re.split(r"[\s-]+", cleaned, maxsplit=1)[0].casefold()
-    base_alpha = re.sub(r"\d+$", "", base)
-    canon = _CANONICAL_STYLE.get(base_alpha, cleaned)
-    ed = re.search(r"\b((?:[1-9]|1\d)(?:st|nd|rd|th)?)\b", cleaned, re.IGNORECASE)
-    if ed and base_alpha in {"apa", "mla", "mhra", "turabian", "oscola"}:
-        ed_tok = ed.group(1).lower()
-        if ed_tok.isdigit():
-            ed_tok = _ordinal_edition(ed_tok)
-        return f"{canon} {ed_tok}"
-    return canon
-
-
-def filter_non_reference_brief_lines(text: str) -> list[str]:
-    """Strip reference/reading-list sections and individual reference lines before style scan."""
-    kept: list[str] = []
-    in_ignored_section = False
-    for raw_line in text.splitlines():
-        stripped = raw_line.strip()
-        if not stripped:
-            continue
-        if _IGNORED_REF_SECTION_HEADING.match(stripped) is not None:
-            in_ignored_section = True
-            continue
-        if in_ignored_section:
-            if (
-                _REF_LINE_LABEL.match(stripped) is not None
-                or _RESUME_BRIEF_SECTION_HEADING.match(stripped) is not None
-            ) and not is_reference_line(stripped):
-                in_ignored_section = False
-                kept.append(raw_line)
-            continue
-        if is_reference_line(stripped):
-            continue
-        kept.append(raw_line)
-    return kept
-
-
-def _has_au_edu_domain(text: str) -> bool:
-    if "edu.au" not in text.casefold():
-        return False
-    for match in _AU_EDU_DOMAIN_CUE.finditer(text):
-        host = match.group(0).casefold()
-        if not any(host == excl or host.endswith("." + excl) for excl in _EXCLUDED_AU_EDU_DOMAINS):
-            return True
-    return False
-
-
-def _has_uk_hk_domain(text: str) -> bool:
-    low = text.casefold()
-    if "ac.uk" not in low and "edu.hk" not in low:
-        return False
-    return _UK_HK_DOMAIN_CUE.search(text) is not None
-
-
-def _sentence_has_au_uni_cue(
-    sentence: str,
-    *,
-    is_ref_label: bool,
-    is_inst_meta_label: bool,
-    is_cover_header_line: bool,
-    has_ref_rubric_ctx: bool = False,
-) -> bool:
-    has_domain = _has_au_edu_domain(sentence)
-    has_name = _AU_UNI_NAME_CUE.search(sentence) is not None
-    if not has_domain and not has_name:
-        return False
-    if is_ref_label or is_inst_meta_label or has_ref_rubric_ctx:
-        return True
-    return is_cover_header_line
-
-
-def _sentence_has_uk_hk_uni_cue(
-    sentence: str,
-    *,
-    is_ref_label: bool,
-    is_inst_meta_label: bool,
-    is_cover_header_line: bool,
-    has_ref_rubric_ctx: bool = False,
-) -> bool:
-    has_domain = _has_uk_hk_domain(sentence)
-    has_name = _UK_HK_UNI_CUE.search(sentence) is not None
-    if not has_domain and not has_name:
-        return False
-    if is_ref_label or is_inst_meta_label or has_ref_rubric_ctx:
-        return True
-    return is_cover_header_line
-
-
-def detect_referencing_styles(text: str) -> dict[str, Any]:
-    """Return structured referencing-style detection for a brief or mark scheme.
-
-    Preserves HBR/school/university, reading-list, unified negation, city-name,
-    dual-region UK/HK+AU, and IEEE-standard guards while detecting all three
-    supported styles (``harvard_ctr``, ``harvard_au``, and ``apa7``), mixed-style
-    choices, APA edition mismatches (e.g. ``APA 6th``), and unsupported styles.
-    """
-    default_result: dict[str, Any] = {
-        "detected_styles": [],
-        "supported_styles": [],
-        "supported_style_options": [],
-        "choice_required": False,
-        "unsupported_styles": [],
-        "edition_mismatch": None,
-        "recommended_style": "harvard_ctr",
-        "recommended_display_name": style_display_name("harvard_ctr"),
-    }
-    if not isinstance(text, str) or not text.strip():
-        return default_result
-
-    detected: list[str] = []
-    supported: list[str] = []
-    unsupported: list[str] = []
-    seen_detected: set[str] = set()
-    seen_unsupported_bases: set[str] = set()
-    edition_mismatch: str | None = None
-
-    def _add_detected(label: str) -> None:
-        if label not in seen_detected:
-            seen_detected.add(label)
-            detected.append(label)
-
-    def _add_supported(style_id: str) -> None:
-        if style_id not in supported:
-            supported.append(style_id)
-        _add_detected(style_id)
-
-    def _record_non_harvard(raw_label: str) -> None:
-        nonlocal edition_mismatch
-        label = _canonical_style_label(raw_label)
-        base = label.split(" ", 1)[0].casefold()
-        if base == "apa":
-            ed_match = _APA_EDITION_NUM_RE.fullmatch(label)
-            if ed_match is not None and ed_match.group(1) != "7":
-                if edition_mismatch is None:
-                    edition_mismatch = label
-                _add_detected(label)
-                if "apa7" not in supported:
-                    supported.append("apa7")
-                return
-            _add_supported("apa7")
-            return
-        if base not in seen_unsupported_bases:
-            seen_unsupported_bases.add(base)
-            unsupported.append(label)
-            _add_detected(label)
-
-    ordered_events: list[tuple[str, str]] = []
-    has_explicit_ctr = False
-    has_explicit_au = False
-    has_bare_harvard = False
-    has_au_uni_cue = False
-    has_uk_hk_uni_cue = False
-
-    for line_idx, line in enumerate(filter_non_reference_brief_lines(text)):
-        stripped_line = line.strip()
-        is_ref_label = _REF_LINE_LABEL.match(stripped_line) is not None
-        line_has_prose_guard = _PROSE_TOPIC_GUARD.search(stripped_line) is not None
-        is_inst_meta_label = (
-            not line_has_prose_guard and _INSTITUTION_META_LABEL.match(stripped_line) is not None
-        )
-        line_words = stripped_line.split()
-        is_cover_header_line = (
-            not line_has_prose_guard
-            and len(stripped_line) <= 95
-            and (
-                _COVER_HEADER_CUE.search(stripped_line) is not None
-                or (
-                    line_idx < 10
-                    and len(line_words) <= 7
-                    and not stripped_line.endswith((".", "?", "!"))
-                )
-            )
-        )
-        for sentence in _SENTENCE_BREAK.split(line):
-            if not sentence.strip():
-                continue
-            cleaned_harvard = _HARVARD_NON_REF.sub(" ", sentence)
-            has_ref_rubric_ctx = (
-                is_ref_label or _AU_REF_RUBRIC_CONTEXT.search(cleaned_harvard) is not None
-            )
-            if not line_has_prose_guard or has_ref_rubric_ctx:
-                if not has_au_uni_cue and _sentence_has_au_uni_cue(
-                    sentence,
-                    is_ref_label=is_ref_label,
-                    is_inst_meta_label=is_inst_meta_label,
-                    is_cover_header_line=is_cover_header_line,
-                    has_ref_rubric_ctx=has_ref_rubric_ctx,
-                ):
-                    has_au_uni_cue = True
-                if not has_uk_hk_uni_cue and _sentence_has_uk_hk_uni_cue(
-                    sentence,
-                    is_ref_label=is_ref_label,
-                    is_inst_meta_label=is_inst_meta_label,
-                    is_cover_header_line=is_cover_header_line,
-                    has_ref_rubric_ctx=has_ref_rubric_ctx,
-                ):
-                    has_uk_hk_uni_cue = True
-
-            events: list[tuple[int, str, str]] = []
-            for h_match in _HARVARD_PHRASE.finditer(cleaned_harvard):
-                start, end = h_match.start(), h_match.end()
-                prefix = cleaned_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
-                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(
-                    cleaned_harvard, end
-                ):
-                    continue
-                if h_match.group("explicit_ctr") is not None:
-                    has_explicit_ctr = True
-                    events.append((start, "harvard", "explicit_ctr"))
-                elif h_match.group("explicit_au") is not None:
-                    has_explicit_au = True
-                    events.append((start, "harvard", "explicit_au"))
-                else:
-                    has_bare_harvard = True
-                    events.append((start, "harvard", "bare"))
-
-            for match in _UNAMBIGUOUS_STYLE.finditer(sentence):
-                start, end = match.start(), match.end()
-                prefix = sentence[max(0, start - _STYLE_PREFIX_WINDOW) : start]
-                if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(sentence, end):
-                    continue
-                raw = (
-                    match.group("apa_ed")
-                    or match.group("mla_ed")
-                    or match.group("oscola")
-                    or match.group("named")
-                )
-                if raw:
-                    events.append((start, "other", raw))
-
-            if is_ref_label or _REF_CONTEXT_CUE.search(sentence):
-                for match in _CONTEXT_STYLE.finditer(sentence):
-                    start, end = match.start(), match.end()
-                    prefix = sentence[max(0, start - _STYLE_PREFIX_WINDOW) : start]
-                    if _STYLE_NEGATION.search(prefix) or _STYLE_TRAILING_NEGATION.match(
-                        sentence, end
-                    ):
-                        continue
-                    style_raw = match.group("style")
-                    base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
-                    if base in _CONTEXT_VERB_STYLES:
-                        if sentence.startswith(("'s", "’s"), end):
-                            continue
-                        if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
-                            continue
-                    events.append((start, "other", style_raw))
-
-            events.sort(key=lambda item: item[0])
-            for _pos, kind, payload in events:
-                ordered_events.append((kind, payload))
-
-    if has_explicit_ctr:
-        resolved_harvard: str | None = "harvard_ctr"
-    elif has_explicit_au:
-        resolved_harvard = "harvard_au"
-    elif has_bare_harvard:
-        resolved_harvard = (
-            "harvard_au" if (has_au_uni_cue and not has_uk_hk_uni_cue) else "harvard_ctr"
-        )
-    else:
-        resolved_harvard = None
-
-    for kind, payload in ordered_events:
-        if kind == "harvard":
-            if resolved_harvard is not None:
-                _add_supported(resolved_harvard)
-        else:
-            _record_non_harvard(payload)
-
-    choice_required = len(supported) >= 2
-    recommended = supported[0] if supported else "harvard_ctr"
-    return {
-        "detected_styles": detected,
-        "supported_styles": supported,
-        "supported_style_options": [
-            {"style_id": sid, "display_name": style_display_name(sid)} for sid in supported
-        ],
-        "choice_required": choice_required,
-        "unsupported_styles": unsupported,
-        "edition_mismatch": edition_mismatch,
-        "recommended_style": recommended,
-        "recommended_display_name": style_display_name(recommended),
-    }
-
-
-def _referencing_style_notice_from_detection(detection: dict[str, Any]) -> str | None:
-    edition_mismatch = detection.get("edition_mismatch")
-    unsupported = detection.get("unsupported_styles") or []
-    supported = detection.get("supported_styles") or []
-    harvard_ctr_name = style_display_name("harvard_ctr")
-    harvard_au_name = style_display_name("harvard_au")
-    apa7_name = style_display_name("apa7")
-
-    if edition_mismatch and not unsupported:
-        return (
-            f"This brief asks for {edition_mismatch} referencing. "
-            f"Essay Writer formats APA references in {apa7_name}; "
-            "check whether APA 7th Edition is acceptable for your module."
-        )
-    if unsupported and not supported:
-        styles_label = " / ".join(unsupported)
-        return (
-            f"This brief asks for {styles_label} referencing. "
-            f"Essay Writer formats in-text citations and the reference list in "
-            f"{harvard_ctr_name}, {harvard_au_name}, or {apa7_name}; "
-            "check whether one of them is acceptable or plan to convert the references after export."
-        )
-    if edition_mismatch and unsupported:
-        styles_label = " / ".join([edition_mismatch, *unsupported])
-        return (
-            f"This brief asks for {styles_label} referencing. "
-            f"Essay Writer formats in-text citations and the reference list in "
-            f"{harvard_ctr_name}, {harvard_au_name}, or {apa7_name}; "
-            "check whether one of them is acceptable or plan to convert the references after export."
-        )
-    return None
+_EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
+    r"(?im)^[ \t]*+(?:\|[ \t]*+)?(?:word[ \t]++(?:count|limit)|length)[ \t]*+(?::|\|)"
+)
 
 
 def _brief_text_in_work_folder(essay_id: str) -> str:
@@ -2174,7 +1833,20 @@ def _brief_text_in_work_folder(essay_id: str) -> str:
         }:
             continue
         if not any(
-            token in name_low for token in ("brief", "rubric", "scheme", "assessment", "assignment")
+            token in name_low
+            for token in (
+                "brief",
+                "rubric",
+                "scheme",
+                "assessment",
+                "assignment",
+                "coursework",
+                "syllabus",
+                "handbook",
+                "prompt",
+                "task",
+                "spec",
+            )
         ):
             continue
         try:
@@ -2198,21 +1870,10 @@ def detect_brief_referencing_styles(essay_id: str, *, extra_text: str = "") -> d
     ]
     combined = "\n".join(part for part in parts if part)
     detection = detect_referencing_styles(combined)
-    notice = _referencing_style_notice_from_detection(detection)
+    notice = referencing_style_notice_from_detection(detection)
     if notice:
         detection["notice"] = notice
     return detection
-
-
-def referencing_style_notice(text: str) -> str | None:
-    """Non-blocking advisory for unsupported referencing styles or APA edition mismatches.
-
-    Returns None when the brief asks for Harvard (Cite Them Right, UK), Harvard
-    (Australian / UNSW), or APA 7th Edition (or allows choosing between them), is
-    silent on referencing style, or only mentions city or technical terms outside a
-    referencing instruction.
-    """
-    return _referencing_style_notice_from_detection(detect_referencing_styles(text))
 
 
 def read_assignment(essay_id: str) -> dict[str, Any]:
@@ -2296,8 +1957,14 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
     exclude_cites = citations_excluded_from_text(scheme)
     if exclude_cites is None:
         exclude_cites = citations_excluded_from_text(brief_body or brief)
+    brief_band = word_band_from_brief_text(brief_body or brief)
     scheme_band = word_band_from_brief_text(scheme)
-    word_band = dict(scheme_band) if scheme_band else word_band_from_brief_text(brief_body or brief)
+    if brief_band and not (scheme_band and _EXPLICIT_SCHEME_WORD_LIMIT.search(scheme)):
+        word_band = dict(brief_band)
+    elif scheme_band:
+        word_band = dict(scheme_band)
+    else:
+        word_band = {}
     if word_band:
         if isinstance(exclude_cites, bool):
             word_band["exclude_in_text_citations"] = exclude_cites
@@ -2338,11 +2005,12 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
             brief_body=brief_body,
             brief=brief,
             table_span=marking_table_span(brief) if brief_body else "",
+            scheme=scheme,
         )
     combined_ref_text = "\n".join(part for part in (brief, scheme) if part)
     style_detection = detect_referencing_styles(combined_ref_text)
     record["referencing_style_detection"] = style_detection
-    style_notice = _referencing_style_notice_from_detection(style_detection)
+    style_notice = referencing_style_notice_from_detection(style_detection)
     if style_notice:
         record["referencing_style_notice"] = style_notice
     return record
