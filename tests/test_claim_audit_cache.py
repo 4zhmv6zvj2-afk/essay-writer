@@ -151,16 +151,19 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     assert archive_path.is_file()
     with zipfile.ZipFile(archive_path) as zf:
         assert all(".decision-audit-cache" not in name for name in zf.namelist())
+        assert all(".decision-audit-provenance" not in name for name in zf.namelist())
 
     snap_res = snapshot_after_stage_save("URB9100-1", "1", "plan")
     assert snap_res.get("ok") is True or snap_res.get("snapshot_id")
     backup_files = [p.name for p in (workspace / "Essay-writer" / "URB9100" / "backups").rglob("*")]
     assert audit_cache.AUDIT_CACHE_FILENAME not in backup_files
+    assert audit_cache.PROVENANCE_RUNS_FILENAME not in backup_files
 
     bundle_res = support_bundle()
     if bundle_res.get("ok") is True and bundle_res.get("path"):
         with zipfile.ZipFile(bundle_res["path"]) as zf:
             assert all(".decision-audit-cache" not in name for name in zf.namelist())
+            assert all(".decision-audit-provenance" not in name for name in zf.namelist())
 
     for idx in range(audit_cache.MAX_PLAN_CACHE_ENTRIES + 4):
         audit_cache._cache_store(
@@ -844,6 +847,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
 
     posted_batches: list[list[dict[str, Any]]] = []
     write_calls = {"lock": 0, "replace": 0}
+    prov_write_calls = {"lock": 0, "replace": 0}
     read_calls = {"n": 0}
     real_lock = durable.file_lock
     real_replace = durable.replace_secret_text
@@ -854,11 +858,19 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
         return real_read_disk(d)
 
     def count_lock(*args: Any, **kwargs: Any) -> Any:
-        write_calls["lock"] += 1
+        target_name = Path(args[0]).name if args else ""
+        if target_name == audit_cache.PROVENANCE_RUNS_LOCK_FILENAME:
+            prov_write_calls["lock"] += 1
+        else:
+            write_calls["lock"] += 1
         return real_lock(*args, **kwargs)
 
     def count_replace(*args: Any, **kwargs: Any) -> Any:
-        write_calls["replace"] += 1
+        target_name = Path(args[0]).name if args else ""
+        if target_name == audit_cache.PROVENANCE_RUNS_FILENAME:
+            prov_write_calls["replace"] += 1
+        else:
+            write_calls["replace"] += 1
         return real_replace(*args, **kwargs)
 
     def fake_post(_url: str, **kwargs: Any) -> safe_url.Response:
@@ -889,12 +901,15 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     assert len(posted_batches) == 6
     assert sum(len(b) for b in posted_batches) == 30
     assert write_calls == {"lock": 1, "replace": 1}
+    assert prov_write_calls == {"lock": 1, "replace": 1}
     assert read_calls["n"] == 2
 
     audit_cache.reset_audit_cache_for_tests()
     posted_batches.clear()
     write_calls["lock"] = 0
     write_calls["replace"] = 0
+    prov_write_calls["lock"] = 0
+    prov_write_calls["replace"] = 0
     old_units = list(manuscript.sections[0].paragraphs[0])
     old_units[-1] = SentenceUnit(
         sentence_id=old_units[-1].sentence_id,
@@ -929,6 +944,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     assert len(posted_batches[0]) == 1
     assert "Revised corridor observation number 30" in posted_batches[0][0]["sentence"]
     assert write_calls == {"lock": 1, "replace": 1}
+    assert prov_write_calls == {"lock": 1, "replace": 1}
 
 
 def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
@@ -2028,3 +2044,316 @@ def test_legacy_extrapolatory_cached_verdict_reads_as_overclaims(tmp_path: Path)
         expected_primary_provider="typesafe",
     )
     assert map_hit == {"s1": "overclaims", "s2": "supported"}
+
+
+def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
+    tmp_path: Path,
+) -> None:
+    from decision_model.runtime import DecisionFallbackTracker
+
+    cache_dir = tmp_path / "prov_cache"
+    cache_dir.mkdir(mode=0o700)
+    assert audit_cache.summarize_decision_audit_provenance(cache_dir) is None
+    assert audit_cache.summarize_decision_audit_provenance(None) is None
+
+    legacy_doc = {
+        "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
+        "namespaces": {
+            "plan": {
+                "entries": {
+                    "kp1": {
+                        "audit_kind": "plan",
+                        "resolved_provider": "openrouter",
+                        "resolved_model": "microsoft/microsoft-decision-1.1",
+                        "prompt_version": "plan_audit_v4",
+                        "verdicts": {"c1::S1": "supports_claim"},
+                    }
+                },
+                "order": ["kp1"],
+            },
+            "claim": {
+                "entries": {
+                    "kc1": {
+                        "audit_kind": "claim",
+                        "resolved_provider": "typesafe",
+                        "resolved_model": "jev-1.16.0",
+                        "prompt_version": "claim_audit_v5",
+                        "verdict": "supported",
+                    }
+                },
+                "order": ["kc1"],
+            },
+            "claim_multimodal": {
+                "entries": {
+                    "km1": {
+                        "audit_kind": "claim_multimodal",
+                        "resolved_provider": "google_ai_studio",
+                        "resolved_model": "gemini-decision-2",
+                        "prompt_version": "claim_multimodal_audit_v4",
+                        "verdict": "supported",
+                    }
+                },
+                "order": ["km1"],
+            },
+        },
+    }
+    cache_file = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
+    cache_file.write_text(json.dumps(legacy_doc), encoding="utf-8")
+
+    legacy_summary = audit_cache.summarize_decision_audit_provenance(cache_dir)
+    assert legacy_summary == {
+        "lanes": {
+            "plan_audit": [
+                {
+                    "provider": "openrouter",
+                    "model": "microsoft/microsoft-decision-1.1",
+                    "prompt_version": "plan_audit_v4",
+                }
+            ],
+            "claim_audit_text": [
+                {
+                    "provider": "typesafe",
+                    "model": "jev-1.16.0",
+                    "prompt_version": "claim_audit_v5",
+                }
+            ],
+            "claim_audit_visual": [
+                {
+                    "provider": "gemini",
+                    "model": "gemini-decision-2",
+                    "prompt_version": "claim_multimodal_audit_v4",
+                }
+            ],
+        }
+    }
+
+    tracker_no_hop = DecisionFallbackTracker()
+    tracker_no_hop.record_failure("google_ai_studio", "rate_limited")
+    assert audit_cache.fallback_hops_from_tracker(tracker_no_hop) == []
+
+    tracker_backup = DecisionFallbackTracker()
+    tracker_backup.record_failure("google_ai_studio", "rate_limited")
+    tracker_backup.record_success("typesafe")
+    hops = audit_cache.fallback_hops_from_tracker(tracker_backup)
+    assert hops == [
+        {
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "typesafe",
+            "fallback_to_local": False,
+        }
+    ]
+
+    audit_cache.record_decision_provenance_run(
+        cache_dir,
+        stage="discovery_rerank",
+        providers_used=[
+            {"provider": "google_ai_studio", "model": "gemini-decision-2"},
+            {"provider": "google_ai_studio", "model": "gemini-decision-2"},
+        ],
+        fallback_hops=hops,
+    )
+    audit_cache.record_decision_provenance_run(
+        cache_dir,
+        stage="discovery_rerank",
+        providers_used=[{"provider": "gemini", "model": "gemini-decision-2"}],
+        fallback_hops=hops,
+    )
+    audit_cache.record_decision_provenance_run(
+        cache_dir,
+        stage="invalid_stage",
+        providers_used=[{"provider": "gemini", "model": "gemini-decision-2"}],
+    )
+    audit_cache.record_decision_provenance_run(cache_dir, stage="plan_audit")
+    audit_cache.record_decision_provenance_run(None, stage="plan_audit", fallback_hops=hops)
+
+    prov_file = cache_dir / audit_cache.PROVENANCE_RUNS_FILENAME
+    assert prov_file.is_file()
+    assert (prov_file.stat().st_mode & 0o777) == 0o600
+    assert "provenance_runs" not in json.loads(cache_file.read_text(encoding="utf-8"))
+    summary = audit_cache.summarize_decision_audit_provenance(cache_dir)
+    assert summary is not None
+    assert summary["lanes"]["discovery_rerank"] == [
+        {"provider": "gemini", "model": "gemini-decision-2"}
+    ]
+    assert summary["lanes"]["claim_audit_text"] == [
+        {
+            "provider": "typesafe",
+            "model": "jev-1.16.0",
+            "prompt_version": "claim_audit_v5",
+        }
+    ]
+    assert summary["fallback_hops"] == [
+        {
+            "stage": "discovery_rerank",
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "typesafe",
+            "fallback_to_local": False,
+        }
+    ]
+    _no_floats_anywhere(summary)
+
+    for idx in range(audit_cache.MAX_PROVENANCE_RUNS + 5):
+        audit_cache.record_decision_provenance_run(
+            cache_dir,
+            stage="plan_audit",
+            providers_used=[{"provider": "openrouter", "model": f"vendor/model-{idx}"}],
+        )
+    raw_after = json.loads(prov_file.read_text(encoding="utf-8"))
+    assert raw_after["schema_version"] == audit_cache.PROVENANCE_RUNS_SCHEMA_VERSION
+    assert len(raw_after["provenance_runs"]) == audit_cache.MAX_PROVENANCE_RUNS
+    assert raw_after["provenance_runs"][0]["providers_used"][0]["model"] == "vendor/model-5"
+    assert (
+        json.loads(cache_file.read_text(encoding="utf-8"))["namespaces"]["claim"]["entries"]["kc1"][
+            "verdict"
+        ]
+        == "supported"
+    )
+
+
+def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
+    tmp_path: Path,
+) -> None:
+    archived_dir = tmp_path / "archived"
+    archived_dir.mkdir(mode=0o700)
+    audit_cache.record_decision_provenance_run(
+        archived_dir,
+        stage="claim_audit_text",
+        providers_used=[{"provider": "typesafe", "model": "jev-1.16.0"}],
+        is_archived=True,
+    )
+    assert not (archived_dir / audit_cache.PROVENANCE_RUNS_FILENAME).exists()
+
+    sym_dir = tmp_path / "sym"
+    sym_dir.mkdir(mode=0o700)
+    outside = tmp_path / "outside.json"
+    outside.write_text("{}", encoding="utf-8")
+    (sym_dir / audit_cache.PROVENANCE_RUNS_FILENAME).symlink_to(outside)
+    audit_cache.record_decision_provenance_run(
+        sym_dir,
+        stage="claim_audit_text",
+        providers_used=[{"provider": "typesafe", "model": "jev-1.16.0"}],
+    )
+    assert audit_cache.summarize_decision_audit_provenance(sym_dir) is None
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+    sec_dir = tmp_path / "sec"
+    sec_dir.mkdir(mode=0o700)
+    fake_secret = "sk-or-v1-abc123def456ghi789jkl012mno345"
+    audit_cache.record_decision_provenance_run(
+        sec_dir,
+        stage="claim_audit_text",
+        providers_used=[
+            {
+                "provider": "openrouter",
+                "model": f"vendor/{fake_secret}",
+                "prompt_version": "student@example.org",
+            }
+        ],
+        fallback_hops=[
+            {
+                "failed_provider": "gemini",
+                "outcome": "timeout",
+                "backup_used": "openrouter",
+                "fallback_to_local": False,
+            }
+        ],
+    )
+    audit_cache.record_decision_provenance_run(
+        sec_dir,
+        stage="claim_audit_text",
+        fallback_hops=[
+            {
+                "failed_provider": "gemini",
+                "outcome": "rate_limited",
+                "backup_used": "openrouter",
+                "fallback_to_local": False,
+                "score": 0.5,
+            }
+        ],
+    )
+    raw_sec = (sec_dir / audit_cache.PROVENANCE_RUNS_FILENAME).read_text(encoding="utf-8")
+    assert fake_secret not in raw_sec
+    assert "student@example.org" not in raw_sec
+    assert "0.5" not in raw_sec
+
+    audit_cache.cache_store(
+        sec_dir,
+        "URB9999-1",
+        "k_joint",
+        audit_kind="claim",
+        resolved_provider="typesafe",
+        resolved_model="jev-1.16.0",
+        verdicts={"s1": "supported"},
+        provider_preference="typesafe",
+        expected_primary_provider="typesafe",
+    )
+    joint_summary = audit_cache.summarize_decision_audit_provenance(sec_dir)
+    assert joint_summary is not None
+    assert joint_summary["lanes"]["claim_audit_text"] == [
+        {"provider": "openrouter", "model": "vendor/[redacted]", "prompt_version": "[redacted]"},
+        {"provider": "typesafe", "model": "jev-1.16.0"},
+    ]
+
+    bad_item_dir = tmp_path / "bad_item"
+    bad_item_dir.mkdir(mode=0o700)
+    bad_cache_doc = {
+        "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
+        "namespaces": {
+            "plan": {"entries": {}, "order": []},
+            "claim": {
+                "entries": {
+                    "k_ok": {
+                        "audit_kind": "claim",
+                        "resolved_provider": "typesafe",
+                        "resolved_model": "jev-1.16.0",
+                        "verdict": "supported",
+                    }
+                },
+                "order": ["k_ok"],
+            },
+            "claim_multimodal": {"entries": {}, "order": []},
+        },
+    }
+    bad_prov_doc = {
+        "schema_version": audit_cache.PROVENANCE_RUNS_SCHEMA_VERSION,
+        "provenance_runs": [
+            "not-a-dict",
+            {"stage": "bogus", "providers_used": [{"provider": "typesafe", "model": "jev"}]},
+            {
+                "stage": "plan_audit",
+                "providers_used": [{"provider": "openrouter", "model": "liquid/d1.3-ultra"}],
+                "fallback_hops": [
+                    {
+                        "failed_provider": "gemini",
+                        "outcome": "rate_limited",
+                        "backup_used": None,
+                        "fallback_to_local": 1,
+                    }
+                ],
+            },
+        ],
+    }
+    (bad_item_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text(
+        json.dumps(bad_cache_doc), encoding="utf-8"
+    )
+    (bad_item_dir / audit_cache.PROVENANCE_RUNS_FILENAME).write_text(
+        json.dumps(bad_prov_doc), encoding="utf-8"
+    )
+    bad_summary = audit_cache.summarize_decision_audit_provenance(bad_item_dir)
+    assert bad_summary == {
+        "lanes": {
+            "plan_audit": [{"provider": "openrouter", "model": "liquid/d1.3-ultra"}],
+            "claim_audit_text": [{"provider": "typesafe", "model": "jev-1.16.0"}],
+        }
+    }
+
+    float_dir = tmp_path / "float_top"
+    float_dir.mkdir(mode=0o700)
+    bad_prov_float = dict(bad_prov_doc)
+    bad_prov_float["unexpected_float"] = 0.25
+    (float_dir / audit_cache.PROVENANCE_RUNS_FILENAME).write_text(
+        json.dumps(bad_prov_float), encoding="utf-8"
+    )
+    assert audit_cache.summarize_decision_audit_provenance(float_dir) is None

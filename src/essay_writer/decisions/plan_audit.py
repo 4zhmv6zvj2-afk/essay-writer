@@ -689,9 +689,31 @@ def audit_plan_evidence(
         hint = fallback_tracker.build_hint()
         if hint is not None:
             fallback_out.update(hint)
+    fallback_hops = audit_cache.fallback_hops_from_tracker(fallback_tracker)
+    archived = audit_cache.is_archived_dir(resolved_dir, essay_id)
     if evaluated is None:
+        if fallback_hops:
+            audit_cache.record_decision_provenance_run(
+                resolved_dir,
+                stage="plan_audit",
+                fallback_hops=fallback_hops,
+                is_archived=archived,
+            )
         return None
     answers, provider_name, model_name = evaluated
+    audit_cache.record_decision_provenance_run(
+        resolved_dir,
+        stage="plan_audit",
+        providers_used=[
+            {
+                "provider": provider_name,
+                "model": model_name,
+                "prompt_version": PLAN_AUDIT_PROMPT_VERSION,
+            }
+        ],
+        fallback_hops=fallback_hops,
+        is_archived=archived,
+    )
 
     sentinel_flag = decision_client.evaluate_sentinel_answer(
         answers.get(decision_client.SENTINEL_QUESTION_ID)

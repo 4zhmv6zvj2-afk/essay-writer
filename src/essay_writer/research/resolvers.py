@@ -2247,6 +2247,7 @@ def check_two_registry_existence(
             "confirmed_registries": [],
             "two_of_three_confirmed": False,
             "retracted_by_registry": False,
+            "retracted_registries": [],
             "offline_skipped": True,
             "requests_made": 0,
             "errors": [],
@@ -2269,6 +2270,7 @@ def check_two_registry_existence(
             "confirmed_registries": [],
             "two_of_three_confirmed": False,
             "retracted_by_registry": False,
+            "retracted_registries": [],
             "offline_skipped": False,
             "requests_made": 0,
             "errors": [],
@@ -2342,7 +2344,19 @@ def check_two_registry_existence(
     two_of_three_confirmed = len(confirmed_sorted) >= 2
 
     if retracted_by_registry:
-        badge = f"Flagged as retracted in {' + '.join(retracted_sorted)} — do not cite"
+        if retracted_sorted == ["OpenAlex"] and "Crossref" in confirmed_sorted:
+            badge = (
+                "Flagged as retracted in OpenAlex (Crossref found no retraction notice) — "
+                "do not cite unless you verify on the publisher page whether it is a formal "
+                "retraction or a correction / expression of concern"
+            )
+        elif retracted_sorted == ["OpenAlex"]:
+            badge = (
+                "Flagged as retracted in OpenAlex — do not cite (verify on the publisher page "
+                "whether it is a formal retraction or a correction / expression of concern)"
+            )
+        else:
+            badge = f"Flagged as retracted in {' + '.join(retracted_sorted)} — do not cite"
     elif two_of_three_confirmed:
         badge = f"Confirmed in {' + '.join(confirmed_sorted)}"
     elif len(confirmed_sorted) == 1:
@@ -2355,6 +2369,7 @@ def check_two_registry_existence(
         "confirmed_registries": confirmed_sorted,
         "two_of_three_confirmed": two_of_three_confirmed,
         "retracted_by_registry": retracted_by_registry,
+        "retracted_registries": retracted_sorted,
         "offline_skipped": False,
         "requests_made": requests_made,
         "errors": errors,

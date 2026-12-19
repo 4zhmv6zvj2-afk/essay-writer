@@ -1607,3 +1607,69 @@ def test_plan_verdict_distribution_wins_over_disagreeing_choice() -> None:
         )
         == "supports_claim"
     )
+
+
+def test_plan_audit_records_provenance_run_and_fallback_hops(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.parse
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("PlanProv"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("PlanProv"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    contract, catalog, graph, texts = _build_minimal_plan_fixture(tmp_path)
+    cache_dir = tmp_path / "plan_prov_cache"
+    cache_dir.mkdir(mode=0o700)
+
+    def _fake_open(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": "rate limited"}, status=429)
+        return _resp(
+            {
+                "answers": {
+                    "p01": {
+                        "choice": "supports_claim",
+                        "probabilities": {"supports_claim": 0.90, "partial_or_weak": 0.10},
+                    },
+                    "p02": {
+                        "choice": "partial_or_weak",
+                        "probabilities": {"partial_or_weak": 0.85, "supports_claim": 0.15},
+                    },
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_open)
+    verdicts = plan_audit.audit_plan_evidence(
+        "URB9101-1",
+        graph,
+        contract=contract,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=cache_dir,
+        is_live=lambda: True,
+    )
+    assert verdicts is not None
+    summary = audit_cache.summarize_decision_audit_provenance(cache_dir)
+    assert summary is not None
+    assert summary["lanes"]["plan_audit"] == [
+        {
+            "provider": "openrouter",
+            "model": decision_client.DEFAULT_OPENROUTER_MODEL,
+            "prompt_version": audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+        }
+    ]
+    assert summary["fallback_hops"] == [
+        {
+            "stage": "plan_audit",
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "openrouter",
+            "fallback_to_local": False,
+        }
+    ]

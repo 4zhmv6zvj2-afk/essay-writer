@@ -2,7 +2,7 @@
 
 **Companion Methodology Doc:** [How Essay Writer Checks Your Work (Verification Methodology)](verification-methodology.md) *(single source of truth for the plain-English check labels)*  
 **Setup Guide:** [Decision Reranker Setup Guide](decision-reranker-setup.md)  
-**Shipped Prompt Versions (v0.16):** `rerank_v1` (with `pXX_counter`), `plan_audit_v4`, `claim_audit_v5` (Text Lane 4-label + `_rev`), `claim_multimodal_audit_v4` (Visual Lane 3-label + `_rev`; see §4.5 `MuSciClaims`), and `sentinel_v2`  
+**Shipped Prompt Versions (v0.16):** `rerank_v1` (with `pXX_counter`), `plan_audit_v4`, `claim_audit_v5` (Text Lane 4-label + `_rev`), `claim_multimodal_audit_v4` (Visual Lane **beta / experimental**, 3-label + `_rev`; see §4.5 `MuSciClaims`), and `sentinel_v2`  
 **Baseline Suite:** Frozen `v0.15` (`339`-item apples-to-apples, plus `gemini-decision-2` paired `n = 80`) alongside the expanded multi-dataset suite and targeted v0.16 prompt checks
 
 > [!NOTE]
@@ -93,6 +93,8 @@ $$\text{PPV}(\pi) = \frac{\pi \cdot \text{Recall}}{\pi \cdot \text{Recall} + (1 
 During Phase 2 literature discovery, **No Decision AI** uses the built-in deterministic lexical ranker (`lex`), which shares keywords with off-topic papers (`33.3%` R@1 / `0.551` NDCG@5 on `LitSearch` BM25 hard negatives; `56.0%` R@1 / `0.780` NDCG@5 on `title_only`). Optional Stage 1 `rerank_v1` blends semantic fit and support scores with `lex` and adds the advisory-only `pXX_counter` badge.
 
 ### 2.1 `LitSearch` BM25 Hard Negatives & `title_only` Rescue (`n = 600` / `200`)
+
+*Domain scope note: `LitSearch` is ML/NLP-heavy, so humanities and law abstracts may see a smaller reranking lift (see §7 item 5).*
 
 **Chart 1 — BM25 Hard Negatives (`Fit NDCG@5` vs. No AI, higher is better):**
 
@@ -303,7 +305,7 @@ xychart-beta
 
 **Legend:** `SUP` = `SUPPORTED`, `PARTIAL` = `PARTIALLY_SUPPORTED`, `UNSUP` = `UNSUPPORTED`, `Sel` = selective accuracy on non-abstained items, `OR` = combined contradiction/reversal trigger.
 
-### 4.5 Visual Lane (Figures): `MuSciClaims` (`CC-BY-4.0`, `n = 90` Balanced Subset)
+### 4.5 Visual Lane (**Beta / experimental**, Figures): `MuSciClaims` (`CC-BY-4.0`, `n = 90` Balanced Subset)
 
 **Dataset scope:** Balanced `90`-item subset (`30` `SUPPORT`, `30` `CONTRADICT`, `30` `NEUTRAL`; `30` biology / `30` chemistry / `30` physics; `70` unique PNG figures) sampled from the `1,515`-item raw `MuSciClaims` test set.
 
@@ -360,7 +362,7 @@ Even paid Google Cloud billing accounts encountered `global` Preview Dynamic Sha
 - **4-label (`n = 18` balanced rows — `6` each):** `14/18` (`77.8%`) exact accuracy (`8/12` = `66.7%` on `SUPPORT` + `CONTRADICT`): `6/6` `NEUTRAL` → `not_addressed`, `5/6` `SUPPORT` → `supported` (plus `1` `contradicted`), `3/6` `CONTRADICT` → `contradicted` (plus `2` `not_addressed` and `1` `supported`). On the strictly paired `n = 15` 3-label vs. 4-label overlap (`5` each), 4-label routes `5/5` `NEUTRAL` → `not_addressed` (vs. `4` `extrapolatory` + `1` `contradicted` on 3-label) and scores `8/10` (`80.0%`) vs. `7/10` (`70.0%`) on `SUPPORT` + `CONTRADICT`.
 - **Provider overlap (`n = 18`, directional only):** `google_cloud/gemini-decision-2` 4-label **`14/18` (`77.8%`)** vs. `typesafe/jev-1.16.0` 4-label (experimental Images) **`13/18` (`72.2%`)**. This overlap remains too small to compare providers decisively.
 
-**Production Visual Lane status:** The Visual Lane *prompt* (`claim_multimodal_audit_v4`) intentionally remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains. At runtime, the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
+**Production Visual Lane status (**beta / experimental**):** The Visual Lane *prompt* (`claim_multimodal_audit_v4`) intentionally remains 3-label (`supported`, `extrapolatory`, `contradicted`) + `_rev` until fuller Gemini multimodal coverage confirms 4-label gains. At runtime, the shared reducer (`reduce_claim_grounding_answer`) normalises `extrapolatory` → `overclaims` and may emit `uncertain` (abstention).
 
 ### 4.6 Frozen `v0.15` Claim Slices (`SciFact` `n = 60` & `AttrEval` `n = 90`, plus Google `n = 80` Hard Slice)
 

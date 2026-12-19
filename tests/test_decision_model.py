@@ -1603,3 +1603,38 @@ def test_oauth_token_cache_single_flight_and_token_checked_invalidate() -> None:
     )
     assert after_evict is not None and after_evict[2] is False
     assert post_count == 3
+
+
+def test_fallback_tracker_snapshot_defensive_and_allowlisted() -> None:
+    tracker = DecisionFallbackTracker()
+    assert tracker.snapshot() == {
+        "failures": [],
+        "success_providers": [],
+        "fell_back_to_local": False,
+    }
+
+    tracker.record_failure("google_ai_studio", "rate_limited")
+    tracker.record_failure("google_ai_studio", "rate_limited")
+    tracker.record_failure("google_ai_studio", "ok")
+    tracker.record_failure("google_ai_studio", "fallback_local")
+    tracker.record_failure("unknown_provider", "timeout")
+    tracker.record_failure("typesafe", "unknown_outcome")
+    tracker.record_success("typesafe")
+    tracker.record_success("typesafe")
+    tracker.record_success("unknown_provider")
+    tracker.record_local_fallback()
+
+    snap = tracker.snapshot()
+    assert snap == {
+        "failures": [{"provider": "google_ai_studio", "outcome": "rate_limited"}],
+        "success_providers": ["typesafe"],
+        "fell_back_to_local": True,
+    }
+
+    snap["failures"].append({"provider": "openrouter", "outcome": "timeout"})
+    snap["success_providers"].append("openrouter")
+    assert tracker.snapshot() == {
+        "failures": [{"provider": "google_ai_studio", "outcome": "rate_limited"}],
+        "success_providers": ["typesafe"],
+        "fell_back_to_local": True,
+    }

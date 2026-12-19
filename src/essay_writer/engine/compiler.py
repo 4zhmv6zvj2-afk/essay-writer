@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from essay_writer.decisions.audit_cache import summarize_decision_audit_provenance
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
@@ -486,6 +487,7 @@ def _build_provenance_payload(
     gate_report: GateReport,
     provenance_events: Sequence[dict[str, Any]],
     compiled_at: str,
+    decision_ai_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     opened_sources = (
         [
@@ -503,7 +505,7 @@ def _build_provenance_payload(
         if evidence is not None
         else []
     )
-    return {
+    payload: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "sequence_id": sequence_id,
         "ir_sha256": manuscript.ir_sha256,
@@ -526,6 +528,9 @@ def _build_provenance_payload(
             event for event in provenance_events if event.get("event_type") != "gate_blockers"
         ],
     }
+    if decision_ai_audit is not None:
+        payload["decision_ai_audit"] = decision_ai_audit
+    return payload
 
 
 @dataclass(frozen=True)
@@ -909,6 +914,7 @@ def compile_deliverables(
     )
 
     provenance_events = active_store.list_provenance()
+    decision_ai_audit = summarize_decision_audit_provenance(active_store.db_path.parent)
     provenance_payload = _build_provenance_payload(
         sequence_id=active_store.essay_id,
         manuscript=manuscript,
@@ -919,6 +925,7 @@ def compile_deliverables(
         gate_report=gate_report,
         provenance_events=provenance_events,
         compiled_at=compiled_at,
+        decision_ai_audit=decision_ai_audit,
     )
     provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
     replace_text(provenance_path, provenance_text)

@@ -2117,3 +2117,83 @@ def test_rerank_contrastive_criteria_counter_evidence_budget_and_invariance(
     assert dec_meta["offers_counter_evidence"] is True
     assert dec_meta["advisory_badge"] == "Offers counter-evidence / limitations"
     _no_floats_anywhere(card)
+
+
+def test_rerank_provenance_out_and_search_card_recording(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import urllib.parse
+
+    from essay_writer.decisions import audit_cache, rerank
+    from essay_writer.research import search as search_mod
+    from essay_writer.workspace.paths import work_dir
+    from tests.helpers import setup_workspace
+
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id = "URB9103-1"
+    seq_dir = work_dir(seq_id)
+    seq_dir.mkdir(parents=True, exist_ok=True)
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_RERANK", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", "AIzaSyFakeRerankKey1234567890123456789")
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts_live_fakeRerankKey1234567890123456")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "auto")
+
+    ctx = RelevanceContext(question="How does congestion pricing affect bus reliability?")
+    card: dict[str, Any] = {
+        "openalex": {
+            "hits": [
+                {
+                    "title": "Congestion pricing bus reliability study",
+                    "abstract": "Empirical study of urban congestion pricing and bus reliability. "
+                    * 5,
+                    "doi": "10.1000/rerank-prov",
+                }
+            ]
+        }
+    }
+
+    def _fake_open(url: str, **_kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname or ""
+        if host == "generativelanguage.googleapis.com":
+            return _resp({"error": "busy"}, status=429)
+        return _resp(
+            {
+                "answers": {
+                    "p01_fit": {"probability": 0.90},
+                    "p01_support": {"probability": 0.85},
+                    "p01_type": {
+                        "choice": "empirical_study",
+                        "probabilities": {
+                            "empirical_study": 0.90,
+                            "review_or_meta_analysis": 0.05,
+                            "policy_or_theoretical": 0.03,
+                            "other_or_unclear_type": 0.02,
+                        },
+                    },
+                    "p01_counter": {"probability": 0.10},
+                    "prompt_injection_detected": {"probability": 0.01},
+                }
+            }
+        )
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_open)
+    monkeypatch.setattr(search_mod, "resolver_mode", lambda: "live")
+    search_mod._apply_decision_rerank_to_card(card, ctx, essay_id=seq_id)
+
+    summary = audit_cache.summarize_decision_audit_provenance(seq_dir)
+    assert summary is not None
+    assert summary["lanes"]["discovery_rerank"] == [
+        {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}
+    ]
+    assert summary["fallback_hops"] == [
+        {
+            "stage": "discovery_rerank",
+            "failed_provider": "gemini",
+            "outcome": "rate_limited",
+            "backup_used": "typesafe",
+            "fallback_to_local": False,
+        }
+    ]

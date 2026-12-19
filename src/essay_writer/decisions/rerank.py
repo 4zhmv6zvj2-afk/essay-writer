@@ -9,7 +9,7 @@ from typing import Any, Final
 
 from decision_model import scrub_local_paths
 from decision_model.providers import parse_probabilities
-from essay_writer.decisions import adapter
+from essay_writer.decisions import adapter, audit_cache
 from essay_writer.diagnostics import operator_event, redaction
 from essay_writer.domain.source_relevance import (
     VALID_STUDY_TYPES,
@@ -316,6 +316,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
     sentinel_out: dict[str, bool] | None = None,
     fallback_out: dict[str, Any] | None = None,
     fallback_tracker: adapter.DecisionFallbackTracker | None = None,
+    provenance_out: dict[str, Any] | None = None,
 ) -> list[tuple[CandidateT, QualitativeDecision]] | None:
     """Optionally rerank candidates via Decisions API, returning qualitative-only outcomes or None."""
     if not candidates or not adapter.rerank_opted_in():
@@ -346,11 +347,25 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         fallback_tracker if fallback_tracker is not None else adapter.DecisionFallbackTracker()
     )
 
+    resolved_provider: str | None = None
+    resolved_model: str | None = None
+
     def _emit_fallback_out() -> None:
         if fallback_out is not None and fallback_tracker is None:
             hint = tracker.build_hint()
             if hint is not None:
                 fallback_out.update(hint)
+
+    def _emit_provenance_out() -> None:
+        if provenance_out is None:
+            return
+        providers_used: list[dict[str, str]] = []
+        if resolved_provider and resolved_model:
+            providers_used.append({"provider": resolved_provider, "model": resolved_model})
+        hops = audit_cache.fallback_hops_from_tracker(tracker)
+        if providers_used or hops:
+            provenance_out["providers_used"] = providers_used
+            provenance_out["fallback_hops"] = hops
 
     providers, session_excluded = adapter.partition_session_excluded_providers(
         configured,
@@ -360,6 +375,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         if session_excluded:
             tracker.record_local_fallback()
             _emit_fallback_out()
+            _emit_provenance_out()
         return None
 
     bounded_max = max(1, min(int(max_items), adapter.MAX_GOOGLE_BATCH_PAPERS))
@@ -418,7 +434,8 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
             allow_partial=True,
         )
         if res is not None:
-            answers = res[0]
+            answers, resolved_model = res
+            resolved_provider = provider
             tracker.record_success(provider)
             active_prefix_map = prefix_to_index
             break
@@ -437,6 +454,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
             elapsed_ms=_elapsed_ms(started),
         )
         _emit_fallback_out()
+        _emit_provenance_out()
         return None
 
     sentinel_flag = adapter.evaluate_sentinel_answer(answers.get(adapter.SENTINEL_QUESTION_ID))
@@ -467,9 +485,11 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
             elapsed_ms=_elapsed_ms(started),
         )
         _emit_fallback_out()
+        _emit_provenance_out()
         return None
 
     _emit_fallback_out()
+    _emit_provenance_out()
     return apply_decision_verdicts(
         candidates,
         verdicts_by_index,

@@ -1042,3 +1042,94 @@ def test_save_verified_evidence_parallelizes_and_deduplicates_registry_checks(
     assert [rec.source_id for rec in inline_res.catalog.records] == ["S1", "S4"]
     assert inline_res.provenance_badges_by_id["S1"]["two_of_three_confirmed"] is True
     assert inline_res.provenance_badges_by_id["S4"]["two_of_three_confirmed"] is True
+
+
+def test_two_registry_openalex_only_vs_corroborated_retraction_wording(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+
+    def _run_case(
+        *,
+        crossref_body: dict[str, Any] | None,
+        crossref_status: int = 200,
+        openalex_retracted: bool,
+        crossref_retracted: bool = False,
+        s2_found: bool = False,
+    ) -> dict[str, Any]:
+        def _fake_open(url: str, **kwargs: Any) -> safe_url.Response:
+            host = urllib.parse.urlsplit(url).hostname
+            if host == "api.crossref.org":
+                if crossref_body is None:
+                    return _fake_response({"message": "not found"}, status=crossref_status)
+                msg = dict(crossref_body)
+                if crossref_retracted:
+                    msg["updated-by"] = [{"type": "retraction"}]
+                return _fake_response({"message": msg})
+            if host == "api.openalex.org":
+                return _fake_response(
+                    {
+                        "id": "https://openalex.org/W999",
+                        "title": "Sample Study",
+                        "publication_year": 2023,
+                        "is_retracted": openalex_retracted,
+                    }
+                )
+            if host == "api.semanticscholar.org":
+                if s2_found:
+                    return _fake_response(
+                        {
+                            "paperId": "s2-1",
+                            "title": "Sample Study",
+                            "year": 2023,
+                            "isRetracted": False,
+                        }
+                    )
+                return _fake_response({"error": "not found"}, status=404)
+            raise AssertionError(f"Unexpected host: {host}")
+
+        monkeypatch.setattr(safe_url, "open_url", _fake_open)
+        return resolvers.check_two_registry_existence(
+            doi="10.1000/retraction-case",
+            title="Sample Study",
+            year=2023,
+        )
+
+    oa_only_cr_confirmed = _run_case(
+        crossref_body={"title": ["Sample Study"], "issued": {"date-parts": [[2023]]}},
+        openalex_retracted=True,
+        crossref_retracted=False,
+    )
+    assert oa_only_cr_confirmed["retracted_by_registry"] is True
+    assert oa_only_cr_confirmed["retracted_registries"] == ["OpenAlex"]
+    assert oa_only_cr_confirmed["badge"] == (
+        "Flagged as retracted in OpenAlex (Crossref found no retraction notice) — "
+        "do not cite unless you verify on the publisher page whether it is a formal "
+        "retraction or a correction / expression of concern"
+    )
+
+    oa_only_no_cr = _run_case(
+        crossref_body=None,
+        crossref_status=404,
+        openalex_retracted=True,
+        s2_found=True,
+    )
+    assert oa_only_no_cr["retracted_by_registry"] is True
+    assert oa_only_no_cr["retracted_registries"] == ["OpenAlex"]
+    assert oa_only_no_cr["badge"] == (
+        "Flagged as retracted in OpenAlex — do not cite (verify on the publisher page "
+        "whether it is a formal retraction or a correction / expression of concern)"
+    )
+
+    corroborated = _run_case(
+        crossref_body={"title": ["Sample Study"], "issued": {"date-parts": [[2023]]}},
+        openalex_retracted=True,
+        crossref_retracted=True,
+    )
+    assert corroborated["retracted_by_registry"] is True
+    assert corroborated["retracted_registries"] == ["Crossref", "OpenAlex"]
+    assert corroborated["badge"] == "Flagged as retracted in Crossref + OpenAlex — do not cite"
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
+    offline = resolvers.check_two_registry_existence(doi="10.1000/retraction-case")
+    assert offline["retracted_registries"] == []

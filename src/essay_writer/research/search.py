@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.assignment_gate import confirmed_question
+from essay_writer.decisions.audit_cache import is_archived_dir, record_decision_provenance_run
 from essay_writer.decisions.rerank import rerank_search_candidates
 from essay_writer.diagnostics import redaction as debug_log
 from essay_writer.diagnostics.incident import note
@@ -2156,6 +2157,8 @@ def _decision_hit_key(hit: dict[str, Any]) -> str:
 def _apply_decision_rerank_to_card(
     card: dict[str, Any],
     relevance_context: RelevanceContext | None,
+    *,
+    essay_id: str | None = None,
 ) -> None:
     if relevance_context is None or resolver_mode() != "live":
         return
@@ -2164,6 +2167,7 @@ def _apply_decision_rerank_to_card(
         return
     sentinel_out: dict[str, bool] = {}
     fallback_out: dict[str, Any] = {}
+    provenance_out: dict[str, Any] = {}
     reranked = rerank_search_candidates(
         hits,
         relevance_context,
@@ -2173,7 +2177,20 @@ def _apply_decision_rerank_to_card(
         is_live=lambda: resolver_mode() == "live",
         sentinel_out=sentinel_out,
         fallback_out=fallback_out,
+        provenance_out=provenance_out,
     )
+    if essay_id and provenance_out:
+        try:
+            target_dir = work_dir(essay_id)
+            record_decision_provenance_run(
+                target_dir,
+                stage="discovery_rerank",
+                providers_used=provenance_out.get("providers_used") or (),
+                fallback_hops=provenance_out.get("fallback_hops") or (),
+                is_archived=is_archived_dir(target_dir, essay_id),
+            )
+        except (OSError, ValueError):
+            pass
     if sentinel_out.get("prompt_injection_detected") is True:
         card["untrusted_source_warning"] = True
     if fallback_out:
@@ -2339,7 +2356,7 @@ def essay_dig(
             oa_hits = oa_block.get("hits") if isinstance(oa_block, dict) else None
             if isinstance(oa_hits, list) and oa_hits:
                 backfill_missing_abstracts(oa_hits, max_lookups=5)
-        _apply_decision_rerank_to_card(card, relevance_context)
+        _apply_decision_rerank_to_card(card, relevance_context, essay_id=essay_id)
         body = _dig_reply(essay_id, query, step, card)
         _attach_relevance_summary(body, card, relevance_context)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)

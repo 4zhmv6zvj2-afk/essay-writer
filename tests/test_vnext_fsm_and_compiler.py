@@ -964,3 +964,107 @@ def test_compile_refuses_gate_blockers_even_if_verdict_was_recorded(
     store.approve_draft_for_compile(actor="student")
     compiled = compile_deliverables(seq_id, word_count_acknowledged=True)
     assert compiled.docx_path.is_file()
+
+
+def test_compile_provenance_includes_decision_ai_audit_only_when_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.decisions import audit_cache
+
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_no_ai, _folder_no_ai = _make_sequence(root, module="URB7018", number=1)
+    store_no_ai = SequenceStore(seq_no_ai)
+    store_no_ai.save_contract(_sample_contract(min_words=10, required_headings=("Introduction",)))
+    store_no_ai.save_evidence(_sample_evidence())
+    store_no_ai.save_claim_graph(_sample_claim_graph())
+    store_no_ai.approve_plan(actor="student")
+    skip_micro_writing_sheet(store_no_ai)
+    commit_section(
+        store_no_ai,
+        "sec-intro",
+        "Introduction",
+        "Urban road charges cut peak traffic quickly [@S1, p. 12].",
+        title="No Decision AI Compile",
+    )
+    record_review_verdict(
+        seq_no_ai,
+        build_review_verdict(inspect_for_review(seq_no_ai), passed=True),
+    )
+    store_no_ai.approve_draft_for_compile(actor="student")
+    compiled_no_ai = compile_deliverables(seq_no_ai)
+    prov_no_ai = json.loads(compiled_no_ai.provenance_path.read_text(encoding="utf-8"))
+    assert "decision_ai_audit" not in prov_no_ai
+    public_events_no_ai = [
+        ev for ev in store_no_ai.list_provenance() if ev["event_type"] != "gate_blockers"
+    ]
+    assert prov_no_ai["provenance_events"] == public_events_no_ai
+    assert prov_no_ai["provenance_events"][-1]["event_type"] == "compiled"
+
+    seq_ai, folder_ai = _make_sequence(root, module="URB7019", number=1)
+    store_ai = SequenceStore(seq_ai)
+    store_ai.save_contract(_sample_contract(min_words=10, required_headings=("Introduction",)))
+    store_ai.save_evidence(_sample_evidence())
+    store_ai.save_claim_graph(_sample_claim_graph())
+    store_ai.approve_plan(actor="student")
+    skip_micro_writing_sheet(store_ai)
+    commit_section(
+        store_ai,
+        "sec-intro",
+        "Introduction",
+        "Urban road charges cut peak traffic quickly [@S1, p. 12].",
+        title="Decision AI Provenance Compile",
+    )
+    record_review_verdict(
+        seq_ai,
+        build_review_verdict(inspect_for_review(seq_ai), passed=True),
+    )
+    store_ai.approve_draft_for_compile(actor="student")
+    audit_cache.record_decision_provenance_run(
+        folder_ai,
+        stage="claim_audit_text",
+        providers_used=[
+            {
+                "provider": "typesafe",
+                "model": "jev-1.16.0",
+                "prompt_version": audit_cache.CLAIM_AUDIT_PROMPT_VERSION,
+            }
+        ],
+        fallback_hops=[
+            {
+                "failed_provider": "gemini",
+                "outcome": "rate_limited",
+                "backup_used": "typesafe",
+                "fallback_to_local": False,
+            }
+        ],
+    )
+    compiled_ai = compile_deliverables(seq_ai)
+    prov_ai = json.loads(compiled_ai.provenance_path.read_text(encoding="utf-8"))
+    assert prov_ai["decision_ai_audit"] == {
+        "lanes": {
+            "claim_audit_text": [
+                {
+                    "provider": "typesafe",
+                    "model": "jev-1.16.0",
+                    "prompt_version": audit_cache.CLAIM_AUDIT_PROMPT_VERSION,
+                }
+            ]
+        },
+        "fallback_hops": [
+            {
+                "stage": "claim_audit_text",
+                "failed_provider": "gemini",
+                "outcome": "rate_limited",
+                "backup_used": "typesafe",
+                "fallback_to_local": False,
+            }
+        ],
+    }
+    public_events_ai = [
+        ev for ev in store_ai.list_provenance() if ev["event_type"] != "gate_blockers"
+    ]
+    assert prov_ai["provenance_events"] == public_events_ai
+    assert prov_ai["provenance_events"][-1]["event_type"] == "compiled"
+    findings_text = _docx_all_text(compiled_ai.findings_path)
+    assert "jev-1.16.0" not in findings_text
+    assert "gemini-decision-2" not in findings_text
