@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Final, Literal
 
 from camp_cite.model import (
@@ -38,10 +38,6 @@ from camp_cite.styles._parse_common import (
     strip_doi_and_urls_common,
     tag_parsed_provenance,
 )
-
-# ---------------------------------------------------------------------------
-# Linear-time Harvard CTR Reference Patterns
-# ---------------------------------------------------------------------------
 
 _ACCESSED_RE: Final[re.Pattern[str]] = re.compile(
     r"\(\s*+Accessed\s*+:\s*+([^()]{1,60})\s*+\)\.?",
@@ -94,6 +90,40 @@ _REPORT_NUM_RE: Final[re.Pattern[str]] = re.compile(
 _PLACE_PUBLISHER_RE: Final[re.Pattern[str]] = re.compile(
     r"^([A-Z][A-Za-z.\s,'-]{1,45})\s*+:\s++([A-Za-z0-9][^:]{1,90})$",
 )
+_NEWS_CUES: Final[tuple[str, ...]] = (
+    "guardian",
+    "times",
+    "economist",
+    "telegraph",
+    "post",
+    "news",
+    "bbc",
+    "reuters",
+    "herald",
+    "observer",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _HarvardBody:
+    pub_date: PartialDate
+    source_type: SourceType = SourceType.OTHER
+    title: str = ""
+    container_title: str = ""
+    volume: str = ""
+    issue: str = ""
+    pages: str = ""
+    article_number: str = ""
+    edition: str = ""
+    publisher: str = ""
+    publisher_place: str = ""
+    institution: str = ""
+    genre: str = ""
+    report_number: str = ""
+    archive: str = ""
+    translators: tuple[Contributor, ...] = ()
+    authors: tuple[Contributor, ...] = ()
+    editors: tuple[Contributor, ...] = ()
 
 
 def parse_citations(text: str) -> tuple[ParseCandidate, ...]:
@@ -138,6 +168,389 @@ def _split_place_publisher(segment: str) -> tuple[str, str]:
     return (place, pub)
 
 
+def _strip_harvard_tails(
+    after_date: str,
+) -> tuple[str, PartialDate | None, str, str, str, bool]:
+    accessed_date: PartialDate | None = None
+    acc_m = _ACCESSED_RE.search(after_date)
+    if acc_m is not None:
+        accessed_date = parse_accessed_date(acc_m.group(1))
+        after_date = (after_date[: acc_m.start()] + " " + after_date[acc_m.end() :]).strip()
+
+    doi = ""
+    url = ""
+    arxiv_id = ""
+    avail_m = _AVAILABLE_AT_RE.search(after_date)
+    if avail_m is not None:
+        locator_str = avail_m.group(1).strip().rstrip(".")
+        doi, url, arxiv_id = extract_doi_or_url(locator_str)
+        after_date = after_date[: avail_m.start()].strip(" .")
+    else:
+        after_date, doi, url, arxiv_id, _notes = strip_doi_and_urls_common(after_date)
+
+    is_preprint_tag = _PREPRINT_TAG_RE.search(after_date) is not None
+    if is_preprint_tag:
+        after_date = _PREPRINT_TAG_RE.sub("", after_date).strip()
+
+    return (after_date, accessed_date, doi, url, arxiv_id, is_preprint_tag)
+
+
+def _parse_harvard_author_slot(
+    author_slot: str,
+) -> tuple[tuple[Contributor, ...], tuple[Contributor, ...], bool, bool, list[str]]:
+    if not author_slot:
+        return ((), (), False, False, [])
+    contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
+    warnings = list(a_warns)
+    if is_ed:
+        return ((), contribs, is_ed, has_et_al, warnings)
+    return (contribs, (), is_ed, has_et_al, warnings)
+
+
+def _parse_harvard_chapter_body(
+    title: str,
+    chap_m: re.Match[str],
+    *,
+    authors: tuple[Contributor, ...],
+    pub_date: PartialDate,
+) -> _HarvardBody:
+    editors = parse_natural_editors(chap_m.group(1))
+    chap_body = chap_m.group(2).strip()
+    pages = ""
+    p_m = _TRAILING_PAGES_RE.search(chap_body)
+    if p_m is not None:
+        pages = p_m.group(1).strip()
+        chap_body = chap_body[: p_m.start()].strip(" .,")
+
+    container_title = ""
+    volume = ""
+    edition = ""
+    publisher = ""
+    publisher_place = ""
+    translators: tuple[Contributor, ...] = ()
+
+    sents = split_reference_sentences(chap_body)
+    if sents:
+        book_head = sents[0]
+        v_m = _TRAILING_VOL_ONLY_RE.search(book_head)
+        if v_m is not None:
+            volume = v_m.group(1)
+            book_head = book_head[: v_m.start()].strip(" ,")
+        container_title = book_head
+        for seg in sents[1:]:
+            ed_m = _EDITION_RE.fullmatch(seg)
+            tr_m = _TRANSLATED_BY_RE.fullmatch(seg)
+            if ed_m is not None:
+                edition = ed_m.group(1)
+            elif tr_m is not None:
+                translators = tuple(
+                    replace(c, role="translator") for c in parse_natural_editors(tr_m.group(1))
+                )
+            else:
+                pl, pb = _split_place_publisher(seg)
+                if pl:
+                    publisher_place = pl
+                    publisher = pb
+                elif pb and not publisher:
+                    publisher = pb
+
+    return _HarvardBody(
+        pub_date=pub_date,
+        source_type=SourceType.BOOK_CHAPTER,
+        title=title,
+        container_title=container_title,
+        volume=volume,
+        pages=pages,
+        edition=edition,
+        publisher=publisher,
+        publisher_place=publisher_place,
+        translators=translators,
+        authors=authors,
+        editors=editors,
+    )
+
+
+def _strip_harvard_volume_issue(text: str) -> tuple[str, str, str]:
+    vi_m = _TRAILING_VOL_ISSUE_RE.search(text)
+    if vi_m is not None:
+        return (text[: vi_m.start()].strip(" .,"), vi_m.group(1).strip(), vi_m.group(2).strip())
+    v_m = _TRAILING_VOL_ONLY_RE.search(text)
+    if v_m is not None:
+        return (text[: v_m.start()].strip(" .,"), v_m.group(1).strip(), "")
+    i_m = _TRAILING_ISSUE_ONLY_RE.search(text)
+    if i_m is not None:
+        return (text[: i_m.start()].strip(" .,"), "", i_m.group(1).strip())
+    return (text, "", "")
+
+
+def _strip_harvard_trailing_day_month(text: str, pub_date: PartialDate) -> tuple[str, PartialDate]:
+    if "," in text:
+        left_c, right_c = text.rsplit(",", 1)
+        candidate = right_c.strip()
+        remaining = left_c.strip(" .,")
+    else:
+        candidate = text.strip()
+        remaining = ""
+    dm_m = _DAY_MONTH_UK_RE.fullmatch(candidate)
+    if dm_m is None:
+        return (text, pub_date)
+    dy = int(dm_m.group(1))
+    mo = _MONTH_MAP.get(dm_m.group(2).casefold())
+    if mo is not None and 1 <= dy <= 31:
+        return (remaining, replace(pub_date, month=mo, day=dy))
+    return (text, pub_date)
+
+
+def _classify_harvard_quoted_type(
+    container_title: str,
+    *,
+    pub_date: PartialDate,
+    is_preprint_tag: bool,
+    volume: str,
+    issue: str,
+    article_number: str,
+    doi: str,
+    url: str,
+    arxiv_id: str,
+) -> tuple[SourceType, str, str]:
+    if is_preprint_tag or is_preprint_url_or_repo(url, container_title) or arxiv_id:
+        return (SourceType.PREPRINT, "", container_title or ("arXiv" if arxiv_id else ""))
+    if volume or issue or article_number or doi:
+        return (SourceType.JOURNAL_ARTICLE, container_title, "")
+    if pub_date.month is not None or (
+        container_title and any(cue in container_title.casefold() for cue in _NEWS_CUES)
+    ):
+        return (SourceType.NEWS_ARTICLE, container_title, "")
+    if container_title:
+        return (SourceType.JOURNAL_ARTICLE, container_title, "")
+    if url:
+        return (SourceType.WEBPAGE, container_title, "")
+    return (SourceType.OTHER, container_title, "")
+
+
+def _parse_harvard_quoted_work(
+    quoted_title: tuple[str, str],
+    *,
+    authors: tuple[Contributor, ...],
+    editors: tuple[Contributor, ...],
+    pub_date: PartialDate,
+    is_preprint_tag: bool,
+    doi: str,
+    url: str,
+    arxiv_id: str,
+) -> _HarvardBody:
+    title = quoted_title[0]
+    rest = quoted_title[1].strip(" .,")
+    chap_m = _CHAPTER_IN_RE.match(rest) if rest else None
+    if chap_m is not None:
+        return _parse_harvard_chapter_body(title, chap_m, authors=authors, pub_date=pub_date)
+
+    working_rest = rest
+    pages = ""
+    p_m = _TRAILING_PAGES_RE.search(working_rest)
+    if p_m is not None:
+        pages = p_m.group(1).strip()
+        working_rest = working_rest[: p_m.start()].strip(" .,")
+
+    article_number = ""
+    art_m = _TRAILING_ARTICLE_RE.search(working_rest)
+    if art_m is not None:
+        article_number = art_m.group(1).strip()
+        working_rest = working_rest[: art_m.start()].strip(" .,")
+
+    working_rest, volume, issue = _strip_harvard_volume_issue(working_rest)
+    working_rest, pub_date = _strip_harvard_trailing_day_month(working_rest, pub_date)
+    container_title = working_rest.strip(" .,")
+
+    if (
+        not container_title
+        and len(authors) == 1
+        and authors[0].is_organisation
+        and (pub_date.month is not None or volume or issue or pages)
+    ):
+        container_title = authors[0].literal or authors[0].family
+        authors = ()
+
+    source_type, container_title, archive = _classify_harvard_quoted_type(
+        container_title,
+        pub_date=pub_date,
+        is_preprint_tag=is_preprint_tag,
+        volume=volume,
+        issue=issue,
+        article_number=article_number,
+        doi=doi,
+        url=url,
+        arxiv_id=arxiv_id,
+    )
+    return _HarvardBody(
+        pub_date=pub_date,
+        source_type=source_type,
+        title=title,
+        container_title=container_title,
+        volume=volume,
+        issue=issue,
+        pages=pages,
+        article_number=article_number,
+        archive=archive,
+        authors=authors,
+        editors=editors,
+    )
+
+
+def _is_harvard_anon_title_first(
+    author_slot: str,
+    sents: list[str],
+    *,
+    is_ed: bool,
+    has_et_al: bool,
+) -> bool:
+    first_seg = sents[0].strip()
+    first_is_pub_meta = (
+        _EDITION_RE.fullmatch(first_seg) is not None
+        or _TRANSLATED_BY_RE.fullmatch(first_seg) is not None
+        or (len(sents) == 1 and bool(_split_place_publisher(first_seg)[0]))
+    )
+    return (
+        bool(author_slot)
+        and not is_ed
+        and not has_et_al
+        and "," not in author_slot
+        and author_slot.casefold() not in KNOWN_ORGANISATIONS
+        and (
+            not is_organisation_name(author_slot)
+            or author_slot.casefold().startswith(("the ", "a ", "an "))
+        )
+        and first_is_pub_meta
+    )
+
+
+def _classify_harvard_standalone_type(
+    source_type: SourceType,
+    *,
+    is_preprint_tag: bool,
+    url: str,
+    doi: str,
+    arxiv_id: str,
+    publisher: str,
+    publisher_place: str,
+    edition: str,
+    report_number: str,
+    accessed_date: PartialDate | None,
+) -> tuple[SourceType, str, str, str]:
+    if source_type != SourceType.OTHER:
+        return (source_type, publisher, "", "")
+    if is_preprint_tag or is_preprint_url_or_repo(url, publisher) or arxiv_id:
+        return (SourceType.PREPRINT, "", publisher, "")
+    if url and not doi and not publisher_place and not edition and not report_number:
+        return (SourceType.WEBPAGE, "", "", publisher)
+    if publisher_place or publisher or edition:
+        return (SourceType.BOOK, publisher, "", "")
+    if accessed_date is not None:
+        return (SourceType.WEBPAGE, publisher, "", "")
+    return (SourceType.BOOK, publisher, "", "")
+
+
+def _parse_harvard_standalone_work(
+    after_date: str,
+    *,
+    author_slot: str,
+    authors: tuple[Contributor, ...],
+    editors: tuple[Contributor, ...],
+    pub_date: PartialDate,
+    is_ed: bool,
+    has_et_al: bool,
+    is_preprint_tag: bool,
+    doi: str,
+    url: str,
+    arxiv_id: str,
+    accessed_date: PartialDate | None,
+) -> _HarvardBody | None:
+    sents = split_reference_sentences(after_date)
+    if not sents:
+        return None
+
+    if _is_harvard_anon_title_first(author_slot, sents, is_ed=is_ed, has_et_al=has_et_al):
+        authors = ()
+        editors = ()
+        title = author_slot
+        meta_sents = sents
+    else:
+        title = sents[0].strip()
+        meta_sents = sents[1:]
+
+    source_type: SourceType = SourceType.OTHER
+    edition = ""
+    publisher = ""
+    publisher_place = ""
+    institution = ""
+    genre = ""
+    report_number = ""
+    translators: tuple[Contributor, ...] = ()
+
+    for seg in meta_sents:
+        seg_clean = seg.strip()
+        if not seg_clean:
+            continue
+        ed_m = _EDITION_RE.fullmatch(seg_clean)
+        if ed_m is not None:
+            edition = ed_m.group(1)
+            continue
+        tr_m = _TRANSLATED_BY_RE.fullmatch(seg_clean)
+        if tr_m is not None:
+            translators = tuple(
+                replace(c, role="translator") for c in parse_natural_editors(tr_m.group(1))
+            )
+            continue
+        if _THESIS_GENRE_RE.fullmatch(seg_clean) is not None:
+            genre = seg_clean.rstrip(".")
+            source_type = SourceType.THESIS
+            continue
+        rep_m = _REPORT_NUM_RE.fullmatch(seg_clean)
+        if rep_m is not None:
+            genre = rep_m.group(1).strip()
+            report_number = rep_m.group(2).strip()
+            source_type = SourceType.REPORT
+            continue
+        pl, pb = _split_place_publisher(seg_clean)
+        if pl:
+            publisher_place = pl
+            publisher = pb
+            continue
+        if source_type == SourceType.THESIS and not institution:
+            institution = seg_clean
+        elif not publisher:
+            publisher = seg_clean
+
+    source_type, publisher, archive, container_title = _classify_harvard_standalone_type(
+        source_type,
+        is_preprint_tag=is_preprint_tag,
+        url=url,
+        doi=doi,
+        arxiv_id=arxiv_id,
+        publisher=publisher,
+        publisher_place=publisher_place,
+        edition=edition,
+        report_number=report_number,
+        accessed_date=accessed_date,
+    )
+    return _HarvardBody(
+        pub_date=pub_date,
+        source_type=source_type,
+        title=title,
+        container_title=container_title,
+        edition=edition,
+        publisher=publisher,
+        publisher_place=publisher_place,
+        institution=institution,
+        genre=genre,
+        report_number=report_number,
+        archive=archive,
+        translators=translators,
+        authors=authors,
+        editors=editors,
+    )
+
+
 def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate:
     line = " ".join(raw_line.strip().split())
     if not line or len(line) < 10 or has_placeholder_brackets(line):
@@ -156,320 +569,86 @@ def _parse_single_harvard_reference(raw_line: str, index: int) -> ParseCandidate
         date_m.group(1),
         date_m.group(2) or "",
     )
+    after_date, accessed_date, doi, url, arxiv_id, is_preprint_tag = _strip_harvard_tails(
+        after_date
+    )
+    authors, editors, is_ed, has_et_al, warnings = _parse_harvard_author_slot(author_slot)
 
-    warnings: list[str] = []
-    # Extract (Accessed: ...)
-    accessed_date: PartialDate | None = None
-    acc_m = _ACCESSED_RE.search(after_date)
-    if acc_m is not None:
-        accessed_date = parse_accessed_date(acc_m.group(1))
-        after_date = (after_date[: acc_m.start()] + " " + after_date[acc_m.end() :]).strip()
-
-    # Extract Available at: <doi or url>
-    doi = ""
-    url = ""
-    arxiv_id = ""
-    avail_m = _AVAILABLE_AT_RE.search(after_date)
-    if avail_m is not None:
-        locator_str = avail_m.group(1).strip().rstrip(".")
-        doi, url, arxiv_id = extract_doi_or_url(locator_str)
-        after_date = after_date[: avail_m.start()].strip(" .")
-    else:
-        after_date, doi, url, arxiv_id, _notes = strip_doi_and_urls_common(after_date)
-
-    # Detect [Preprint] tag
-    is_preprint_tag = _PREPRINT_TAG_RE.search(after_date) is not None
-    if is_preprint_tag:
-        after_date = _PREPRINT_TAG_RE.sub("", after_date).strip()
-
-    # Parse author slot
-    authors: tuple[Contributor, ...] = ()
-    editors: tuple[Contributor, ...] = ()
-    is_ed = False
-    has_et_al = False
-    if author_slot:
-        contribs, is_ed, has_et_al, a_warns = parse_reference_author_slot(author_slot)
-        warnings.extend(a_warns)
-        if is_ed:
-            editors = contribs
-        else:
-            authors = contribs
-
-    source_type: SourceType = SourceType.OTHER
-    title = ""
-    container_title = ""
-    volume = ""
-    issue = ""
-    pages = ""
-    article_number = ""
-    edition = ""
-    publisher = ""
-    publisher_place = ""
-    institution = ""
-    genre = ""
-    report_number = ""
-    archive = ""
-    translators: tuple[Contributor, ...] = ()
-
-    # Case A: Single-quoted title -> article, chapter, news, or preprint in repo
     quoted_title = _extract_single_quoted_title(after_date)
     if quoted_title is not None:
-        title = quoted_title[0]
-        rest = quoted_title[1].strip(" .,")
-
-        chap_m = _CHAPTER_IN_RE.match(rest) if rest else None
-        if chap_m is not None:
-            source_type = SourceType.BOOK_CHAPTER
-            editors = parse_natural_editors(chap_m.group(1))
-            chap_body = chap_m.group(2).strip()
-            p_m = _TRAILING_PAGES_RE.search(chap_body)
-            if p_m is not None:
-                pages = p_m.group(1).strip()
-                chap_body = chap_body[: p_m.start()].strip(" .,")
-            sents = split_reference_sentences(chap_body)
-            if sents:
-                book_head = sents[0]
-                v_m = _TRAILING_VOL_ONLY_RE.search(book_head)
-                if v_m is not None:
-                    volume = v_m.group(1)
-                    book_head = book_head[: v_m.start()].strip(" ,")
-                container_title = book_head
-                for seg in sents[1:]:
-                    ed_m = _EDITION_RE.fullmatch(seg)
-                    tr_m = _TRANSLATED_BY_RE.fullmatch(seg)
-                    if ed_m is not None:
-                        edition = ed_m.group(1)
-                    elif tr_m is not None:
-                        translators = tuple(
-                            replace(c, role="translator")
-                            for c in parse_natural_editors(tr_m.group(1))
-                        )
-                    else:
-                        pl, pb = _split_place_publisher(seg)
-                        if pl:
-                            publisher_place = pl
-                            publisher = pb
-                        elif pb and not publisher:
-                            publisher = pb
-        else:
-            # Strip trailing pages, article number, volume(issue), or day-month
-            working_rest = rest
-            p_m = _TRAILING_PAGES_RE.search(working_rest)
-            if p_m is not None:
-                pages = p_m.group(1).strip()
-                working_rest = working_rest[: p_m.start()].strip(" .,")
-
-            art_m = _TRAILING_ARTICLE_RE.search(working_rest)
-            if art_m is not None:
-                article_number = art_m.group(1).strip()
-                working_rest = working_rest[: art_m.start()].strip(" .,")
-
-            vi_m = _TRAILING_VOL_ISSUE_RE.search(working_rest)
-            if vi_m is not None:
-                volume = vi_m.group(1).strip()
-                issue = vi_m.group(2).strip()
-                working_rest = working_rest[: vi_m.start()].strip(" .,")
-            else:
-                v_m = _TRAILING_VOL_ONLY_RE.search(working_rest)
-                if v_m is not None:
-                    volume = v_m.group(1).strip()
-                    working_rest = working_rest[: v_m.start()].strip(" .,")
-                else:
-                    i_m = _TRAILING_ISSUE_ONLY_RE.search(working_rest)
-                    if i_m is not None:
-                        issue = i_m.group(1).strip()
-                        working_rest = working_rest[: i_m.start()].strip(" .,")
-
-            # Check trailing day-month (e.g. "The Guardian, 14 May" or "14 May")
-            if "," in working_rest:
-                left_c, right_c = working_rest.rsplit(",", 1)
-                dm_m = _DAY_MONTH_UK_RE.fullmatch(right_c.strip())
-                if dm_m is not None:
-                    dy = int(dm_m.group(1))
-                    mo = _MONTH_MAP.get(dm_m.group(2).casefold())
-                    if mo is not None and 1 <= dy <= 31:
-                        pub_date = replace(pub_date, month=mo, day=dy)
-                        working_rest = left_c.strip(" .,")
-            else:
-                dm_m = _DAY_MONTH_UK_RE.fullmatch(working_rest.strip())
-                if dm_m is not None:
-                    dy = int(dm_m.group(1))
-                    mo = _MONTH_MAP.get(dm_m.group(2).casefold())
-                    if mo is not None and 1 <= dy <= 31:
-                        pub_date = replace(pub_date, month=mo, day=dy)
-                        working_rest = ""
-
-            container_title = working_rest.strip(" .,")
-            # Anonymous periodical: "The Economist (2023) 'Traffic trends', 14 May, p. 12."
-            if (
-                not container_title
-                and len(authors) == 1
-                and authors[0].is_organisation
-                and (pub_date.month is not None or volume or issue or pages)
-            ):
-                container_title = authors[0].literal or authors[0].family
-                authors = ()
-
-            if is_preprint_tag or is_preprint_url_or_repo(url, container_title) or arxiv_id:
-                source_type = SourceType.PREPRINT
-                archive = container_title or ("arXiv" if arxiv_id else "")
-                container_title = ""
-            elif volume or issue or article_number or doi:
-                source_type = SourceType.JOURNAL_ARTICLE
-            elif pub_date.month is not None or (
-                container_title
-                and any(
-                    cue in container_title.casefold()
-                    for cue in (
-                        "guardian",
-                        "times",
-                        "economist",
-                        "telegraph",
-                        "post",
-                        "news",
-                        "bbc",
-                        "reuters",
-                        "herald",
-                        "observer",
-                    )
-                )
-            ):
-                source_type = SourceType.NEWS_ARTICLE
-            elif container_title:
-                source_type = SourceType.JOURNAL_ARTICLE
-            elif url:
-                source_type = SourceType.WEBPAGE
-            else:
-                source_type = SourceType.OTHER
+        body: _HarvardBody | None = _parse_harvard_quoted_work(
+            quoted_title,
+            authors=authors,
+            editors=editors,
+            pub_date=pub_date,
+            is_preprint_tag=is_preprint_tag,
+            doi=doi,
+            url=url,
+            arxiv_id=arxiv_id,
+        )
     else:
-        # Case B: Standalone title (Book, Report, Thesis, Webpage, Preprint)
-        sents = split_reference_sentences(after_date)
-        if not sents:
-            return make_unparsed_reference(raw_line)
-
-        # Detect anonymous title-first standalone books, e.g.
-        # "Essays on ethics (2021). Cambridge: Cambridge University Press."
-        first_seg = sents[0].strip()
-        first_is_pub_meta = (
-            _EDITION_RE.fullmatch(first_seg) is not None
-            or _TRANSLATED_BY_RE.fullmatch(first_seg) is not None
-            or (len(sents) == 1 and bool(_split_place_publisher(first_seg)[0]))
+        body = _parse_harvard_standalone_work(
+            after_date,
+            author_slot=author_slot,
+            authors=authors,
+            editors=editors,
+            pub_date=pub_date,
+            is_ed=is_ed,
+            has_et_al=has_et_al,
+            is_preprint_tag=is_preprint_tag,
+            doi=doi,
+            url=url,
+            arxiv_id=arxiv_id,
+            accessed_date=accessed_date,
         )
-        is_anon_title_first = (
-            bool(author_slot)
-            and not is_ed
-            and not has_et_al
-            and "," not in author_slot
-            and author_slot.casefold() not in KNOWN_ORGANISATIONS
-            and (
-                not is_organisation_name(author_slot)
-                or author_slot.casefold().startswith(("the ", "a ", "an "))
-            )
-            and first_is_pub_meta
-        )
-        if is_anon_title_first:
-            authors = ()
-            editors = ()
-            title = author_slot
-            meta_sents = sents
-        else:
-            title = first_seg
-            meta_sents = sents[1:]
+    if body is None:
+        return make_unparsed_reference(raw_line)
 
-        for seg in meta_sents:
-            seg_clean = seg.strip()
-            if not seg_clean:
-                continue
-            ed_m = _EDITION_RE.fullmatch(seg_clean)
-            if ed_m is not None:
-                edition = ed_m.group(1)
-                continue
-            tr_m = _TRANSLATED_BY_RE.fullmatch(seg_clean)
-            if tr_m is not None:
-                translators = tuple(
-                    replace(c, role="translator") for c in parse_natural_editors(tr_m.group(1))
-                )
-                continue
-            th_m = _THESIS_GENRE_RE.fullmatch(seg_clean)
-            if th_m is not None:
-                genre = seg_clean.rstrip(".")
-                source_type = SourceType.THESIS
-                continue
-            rep_m = _REPORT_NUM_RE.fullmatch(seg_clean)
-            if rep_m is not None:
-                genre = rep_m.group(1).strip()
-                report_number = rep_m.group(2).strip()
-                source_type = SourceType.REPORT
-                continue
-            pl, pb = _split_place_publisher(seg_clean)
-            if pl:
-                publisher_place = pl
-                publisher = pb
-                continue
-            if source_type == SourceType.THESIS and not institution:
-                institution = seg_clean
-            elif not publisher:
-                publisher = seg_clean
-
-        if source_type == SourceType.OTHER:
-            if is_preprint_tag or is_preprint_url_or_repo(url, publisher) or arxiv_id:
-                source_type = SourceType.PREPRINT
-                if publisher and not archive:
-                    archive = publisher
-                    publisher = ""
-            elif url and not doi and not publisher_place and not edition and not report_number:
-                source_type = SourceType.WEBPAGE
-                if publisher and not container_title:
-                    container_title = publisher
-                    publisher = ""
-            elif publisher_place or publisher or edition:
-                source_type = SourceType.BOOK
-            elif accessed_date is not None:
-                source_type = SourceType.WEBPAGE
-            else:
-                source_type = SourceType.BOOK
-
-    if not title or (
-        not authors and not editors and not container_title and not (publisher or publisher_place)
+    if not body.title or (
+        not body.authors
+        and not body.editors
+        and not body.container_title
+        and not (body.publisher or body.publisher_place)
     ):
         return make_unparsed_reference(raw_line)
 
     card = SourceCard(
         source_id=f"R{index + 1}",
-        source_type=source_type,
-        authors=authors,
-        editors=editors,
-        translators=translators,
+        source_type=body.source_type,
+        authors=body.authors,
+        editors=body.editors,
+        translators=body.translators,
         has_et_al=has_et_al,
-        published_date=pub_date,
+        published_date=body.pub_date,
         accessed_date=accessed_date,
-        title=title,
-        container_title=container_title,
-        volume=volume,
-        issue=issue,
-        pages=pages,
-        article_number=article_number,
-        edition=edition,
-        publisher=publisher,
-        publisher_place=publisher_place,
-        institution=institution,
-        genre=genre,
-        report_number=report_number,
-        archive=archive,
+        title=body.title,
+        container_title=body.container_title,
+        volume=body.volume,
+        issue=body.issue,
+        pages=body.pages,
+        article_number=body.article_number,
+        edition=body.edition,
+        publisher=body.publisher,
+        publisher_place=body.publisher_place,
+        institution=body.institution,
+        genre=body.genre,
+        report_number=body.report_number,
+        archive=body.archive,
         doi=doi,
         url=url,
         arxiv_id=arxiv_id,
     )
     card = tag_parsed_provenance(card)
     conf: Literal["high", "medium", "low"] = (
-        "medium" if (warnings or source_type == SourceType.OTHER) else "high"
+        "medium" if (warnings or body.source_type == SourceType.OTHER) else "high"
     )
+    raw_stripped = raw_line.strip()
     return ParseCandidate(
-        raw_text=raw_line.strip(),
+        raw_text=raw_stripped,
         kind="reference",
         confidence=conf,
         start=0,
-        end=len(raw_line.strip()),
+        end=len(raw_stripped),
         card=card,
         warnings=tuple(warnings),
         extra={"year_suffix": year_suffix, "year_norm": year_norm},
