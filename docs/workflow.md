@@ -52,7 +52,7 @@ Every new essay moves through five deterministic phases tracked inside one `sequ
 
 - New essays write exclusively to `sequence.db` plus ordinary visible student files (briefs, downloaded PDFs, `writing-sheet.docx`, and compiled Word deliverables). Never creates legacy `state.json`, `draft.json`, `sources.json`, `tracking/stage.json`, or `.drafts/`.
 - Time-unlimited `pending_tx` previews survive multi-day breaks or sudden app restarts and resume cleanly in a fresh chat via `essay_project(action="resume")`. If the underlying draft changes before confirmation, confirming a stale preview refuses cleanly (`tx-stale`).
-- Pre-update older-format folders without `sequence.db` appear in `essay_project(action="list")` as **Previous version (read-only)** and are never mutated (`legacy-format-readonly`): students can finish editing existing Word drafts in Microsoft Word or start a fresh essay using the same brief and PDFs.
+- Directories without `sequence.db` are ignored by project discovery and left untouched on disk.
 
 ## Hard evidence & citation rules
 

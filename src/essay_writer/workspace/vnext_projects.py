@@ -19,7 +19,7 @@ from essay_writer.install.mac_handoff import (
     recommended_mac_handoff_dir,
     sequence_mac_candidates,
 )
-from essay_writer.store.sequence_db import SequenceStore, is_legacy_readonly_folder
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.student_voice import say, speak
 from essay_writer.word.docx_primitives import (
     replace_sequence_token as _replace_token,
@@ -830,14 +830,6 @@ def vnext_upload_unassigned(
         return _decline("essay-id", err, next="Give a valid module code and try again.")
     if is_archived(mod):
         return _decline("archived", f"{mod} is archived.", next=f"Unarchive {mod} first.")
-    if is_legacy_readonly_folder(essay_dir(mod)) or any(
-        is_legacy_readonly_folder(sequence_dir(mod, num)) for num in sequence_numbers(mod)
-    ):
-        return _decline(
-            "legacy-format-readonly",
-            f"{mod} was created in a previous version of Essay Writer and is kept read-only.",
-            next="Start a fresh essay in the new format before uploading.",
-        )
     for num in sequence_numbers(mod):
         try:
             ro_cand = SequenceStore.open_readonly(sequence_id(mod, num))

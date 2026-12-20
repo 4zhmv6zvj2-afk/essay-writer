@@ -54,7 +54,7 @@ When a run starts, offer three choices before any leftover module. The continue 
 - **B — continue.** Only a sequence this student names (`essay_project(action="resume")`). Do not continue a leftover sequence, including a leftover `MOD1004AA-2`, unless they name it.
 - **C — roll forward.** Ask first (`essay_project(action="clone")`). They name the parent sequence to copy. The new id is the module's last sequence number plus one.
 
-`essay_project(action="list", view="continue")` lists active current (`sequence.db`) essays alongside any older-format folders marked **Previous version (read-only)**. If no sequence is there, ask whether to start a new one.
+`essay_project(action="list", view="continue")` lists active current (`sequence.db`) essays. If no sequence is there, ask whether to start a new one.
 
 Setup notes in `FIRST-RUN.txt` and internal phase checklists stay out of student chat. Do not recite install steps. Student chat is the helper prose for this assignment.
 

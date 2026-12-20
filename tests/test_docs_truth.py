@@ -384,7 +384,6 @@ def test_workflow_7_tool_table_and_mid_status_stay_synced() -> None:
     for rel in ("tools/doc_templates/workflow.md", "docs/workflow.md"):
         wf = _read(rel)
         assert "sequence.db" in wf, rel
-        assert "legacy-format-readonly" in wf, rel
 
     generated_wf = _read("docs/workflow.md")
     for tool_name in (*WRITER_TOOL_NAMES, *REVIEWER_TOOL_NAMES):

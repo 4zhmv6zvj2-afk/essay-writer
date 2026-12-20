@@ -94,7 +94,6 @@ The live 8-tool MCP surface (`server_vnext.py` and per-tool handlers under `src/
 - `evidence-source-in-use` (`engine/research_ops.py`, `mcp/tool_research.py`, also recorded via `diagnostics_incident.note(..., disposition="refuse")` above) — Source cannot be pruned while cited by the argument plan or saved draft; remove or replace citations first.
 - `reviewer-seat-required` (`mcp/server_vnext.py`) — `essay_review` was called on the writer server; run independent review on the isolated `--reviewer` connection.
 - `writer-seat-only` (`mcp/server_vnext.py`) — A writer tool was called on the reviewer server; switch back to the writer connection.
-- `legacy-format-readonly` (`mcp/common.py`) — Pre-update folder has no `sequence.db` and stays strictly read-only; edit existing Word files in Word or start a fresh essay from the same brief and PDFs.
 - `version-archived-readonly` (`engine/compiler.py`, `mcp/common.py`, `mcp/transactions.py`, also recorded via `diagnostics_incident.note(..., disposition="refuse")` above) — Completed compiled version is archived read-only; upload an edited Word file or clone a new version to make changes.
 - `module-archived` (`mcp/common.py`) — Target module is manually archived; confirm reopening or unarchive it before mutating.
 - `invalid-roll-forward-stage` (`mcp/common.py`, also recorded via `diagnostics_incident.note(..., disposition="refuse")` above) — Roll-forward refused Stage 5 / Compile / Complete / Archive or an unknown stage; choose Stage 4 (default) or Stages 1–3.

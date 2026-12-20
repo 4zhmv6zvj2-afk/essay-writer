@@ -26,7 +26,6 @@ from essay_writer import __version__
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
-    is_legacy_readonly_folder,
     is_version_archived_readonly,
     sanitize_imported_sequence_db,
     validate_sequence_db_bytes,
@@ -408,8 +407,6 @@ def _validate_export_preconditions(
     seq_root: Path,
     target_zip: Path,
     draft_root: Path,
-    *,
-    reject_legacy_versions: bool,
 ) -> tuple[list[tuple[str, Path]], dict[str, Any] | None]:
     sym_err = _refuse_symlink_paths(
         essay_dir(essay_id),
@@ -438,12 +435,6 @@ def _validate_export_preconditions(
                 f"Cannot export {arcname!r}: {arc_err}",
                 next="Rename that file or folder to remove leading/trailing spaces or invalid characters, then export again.",
             )
-    if reject_legacy_versions and is_legacy_readonly_folder(seq_root):
-        return [], refuse(
-            "handoff",
-            f"{essay_id} was created in a previous version of Essay Writer and is kept read-only.",
-            next="Start a new essay sequence if you want to work on and export it.",
-        )
     if len(collected) > MAX_ARCHIVE_FILES:
         return [], refuse(
             "handoff",
@@ -456,8 +447,6 @@ def _validate_export_preconditions(
 def _export_sequence(
     step: str | None,
     essay_id: str | None,
-    *,
-    reject_legacy_versions: bool = True,
 ) -> dict[str, Any]:
     phase = phase_refusal(step)
     if phase is not None:
@@ -492,7 +481,6 @@ def _export_sequence(
         seq_root,
         target_zip,
         draft_root,
-        reject_legacy_versions=reject_legacy_versions,
     )
     if pre_err is not None:
         return pre_err
@@ -1231,8 +1219,6 @@ def _write_shared_import_files(
 def _import_sequence(
     step: str | None,
     archive_path: str | None,
-    *,
-    reject_legacy_versions: bool = True,
 ) -> dict[str, Any]:
     phase = phase_refusal(step)
     if phase is not None:
@@ -1272,19 +1258,6 @@ def _import_sequence(
             "handoff",
             f"{module} is archived. Unarchive it before importing.",
             next=f"Unarchive {module}, then try importing again.",
-        )
-
-    has_vnext_db = any(arcname.casefold() == f"sequence/{SEQUENCE_DB_NAME}" for arcname in entries)
-    if is_legacy_readonly_folder(mod_dir) or (
-        (reject_legacy_versions or has_vnext_db)
-        and any(
-            is_legacy_readonly_folder(sequence_dir(module, num)) for num in sequence_numbers(module)
-        )
-    ):
-        return refuse(
-            "handoff",
-            f"{module} was created in a previous version of Essay Writer and is kept read-only.",
-            next="Choose a new module code or try importing into a fresh essay.",
         )
 
     existing = sequence_numbers(module)
@@ -1455,12 +1428,10 @@ def essay_handoff(
     step: str | None = None,
     essay_id: str | None = None,
     archive_path: str | None = None,
-    *,
-    reject_legacy_versions: bool = True,
 ) -> dict[str, Any]:
     """Confirm-gated export or import of one portable sequence handoff zip."""
     if action == "export":
-        return _export_sequence(step, essay_id, reject_legacy_versions=reject_legacy_versions)
+        return _export_sequence(step, essay_id)
     if action == "import":
         if (isinstance(essay_id, str) and essay_id.strip()) or (
             essay_id is not None and not isinstance(essay_id, str)
@@ -1470,7 +1441,7 @@ def essay_handoff(
                 "Do not pass a sequence when importing a handoff archive.",
                 next="Import with the handoff zip path only.",
             )
-        return _import_sequence(step, archive_path, reject_legacy_versions=reject_legacy_versions)
+        return _import_sequence(step, archive_path)
     return refuse(
         "handoff",
         "action must be export or import.",

@@ -34,7 +34,6 @@ from essay_writer.engine.roll_forward import (
 from essay_writer.mcp.common import (
     format_roll_forward_summary,
     format_student_error,
-    legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_str,
@@ -331,17 +330,6 @@ def _resolve_module_delete_tx(
 
     internal_preview_fp = pending.payload.get("internal_preview_fp")
     if decision == "confirm":
-        legacy_refused = legacy_readonly_refusal(
-            tool,
-            action,
-            None,
-            raw_args,
-            check_module_versions=essay_id,
-        )
-        if legacy_refused is not None:
-            delete_module_delete_action(cleaned_tx)
-            cleanup_delete_preview_ledger(internal_preview_fp)
-            return legacy_refused
         archived_refused = version_archived_refusal(
             tool,
             action,

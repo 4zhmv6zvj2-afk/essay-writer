@@ -25,7 +25,6 @@ from essay_writer.engine.fsm import (
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.mcp.common import (
     coerce_bool,
-    legacy_readonly_refusal,
     make_result,
     optional_str,
     parse_visuals,
@@ -649,9 +648,6 @@ def handle_draft(
     """Handle all ``essay_draft`` actions."""
     action = require_str(args, "action")
     seq_id = require_str(args, "essay_id", "an essay ID")
-    refused = legacy_readonly_refusal("essay_draft", action, seq_id, args)
-    if refused is not None:
-        return refused
     if action in {"confirm_action", "discard_action"}:
         tx_id_opt = optional_str(args, "tx_id")
         if tx_id_opt is None:

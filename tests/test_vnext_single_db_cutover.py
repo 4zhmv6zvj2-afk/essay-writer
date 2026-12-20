@@ -7,9 +7,9 @@ Verifies:
 3. Pure single-database + ordinary visible files across the full vNext lifecycle
    (zero legacy ``state.json``, ``draft.json``, ``sources.json``, ``tracking/stage.json``,
    or ``.drafts/`` created in the essay folder).
-4. Strict read-only safety for pre-update old-format folders (discovered as
-   ``Previous version (read-only)`` in ``essay_project(action="list")`` and refused with
-   ``legacy-format-readonly`` with zero file mutation across all vNext tools).
+4. Non-DB folders (even with leftover ``state.json`` or ``.drafts/``) are cleanly
+   ignored by ``discover_projects_readonly()`` and ``essay_project(action="list")``,
+   skipped safely by ``essay_project(action="create")``, and left untouched on disk.
 5. Plain-English pre-update student notice in ``essay_system(action="update")``.
 6. Native ``sequence.db`` backup create/list/restore with SHA-256 verification and
    ``pending_tx`` confirmation.
@@ -20,7 +20,6 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 from helpers import setup_workspace
@@ -495,209 +494,62 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_readonly_folder_discovery_and_strict_non_mutating_refusals(
+def test_non_db_folders_are_ignored_untouched_and_skipped_on_create(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from essay_writer.engine.ui_sources import discover_projects_readonly
+
     setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
-    # Seed one pre-update legacy folder (URB8020-1) and one current vNext folder (URB8021-1).
-    legacy_id = "URB8020-1"
-    legacy_folder = sequence_dir("URB8020", 1)
-    legacy_folder.mkdir(parents=True, exist_ok=True)
-    (legacy_folder / "state.json").write_text(
-        json.dumps({"essay_id": legacy_id, "saved_pack": {"title": "Old Draft"}}),
+    # Seed non-DB folders with stale state.json / .drafts/ and a current sequence.db essay.
+    stale_id = "URB8020-1"
+    stale_folder = sequence_dir("URB8020", 1)
+    stale_folder.mkdir(parents=True, exist_ok=True)
+    (stale_folder / "state.json").write_text(
+        json.dumps({"essay_id": stale_id, "saved_pack": {"title": "Old Draft"}}),
         encoding="utf-8",
     )
-    (legacy_folder / "sources.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
-    (legacy_folder / "URB8020-draft.docx").write_bytes(b"PK\x03\x04old-word-draft")
-    (legacy_folder / "paper.pdf").write_bytes(_make_minimal_pdf("Original untouched PDF text."))
-    before_hashes = _snapshot_tree_hashes(legacy_folder)
+    (stale_folder / "sources.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
+    (stale_folder / "URB8020-draft.docx").write_bytes(b"PK\x03\x04old-word-draft")
+    (stale_folder / "paper.pdf").write_bytes(_make_minimal_pdf("Original untouched PDF text."))
+    before_hashes = _snapshot_tree_hashes(stale_folder)
 
-    assert sequence_db_mod.is_legacy_readonly_folder(legacy_folder) is True
+    drafts_only_mod = essay_dir("URB8022")
+    (drafts_only_mod / ".drafts").mkdir(parents=True, exist_ok=True)
+    (drafts_only_mod / ".drafts" / "old.json").write_text("{}", encoding="utf-8")
+    before_drafts_hashes = _snapshot_tree_hashes(drafts_only_mod)
 
-    # Create a current vNext essay alongside it.
     res_new = dispatch_writer_tool("essay_project", {"action": "create", "module": "URB8021"})
     assert res_new.is_error is False
     current_id = res_new.structured_content["essay_id"]  # type: ignore[index]
-    assert sequence_db_mod.is_legacy_readonly_folder(work_dir(current_id)) is False
 
-    # essay_project(action="list") reports both with clear current vs Previous version (read-only) labels.
+    # essay_project(action="list") and discover_projects_readonly() list only real sequence.db essays.
     res_list = dispatch_writer_tool("essay_project", {"action": "list"})
     assert res_list.is_error is False, res_list
     assert res_list.structured_content is not None
-    projects = res_list.structured_content["projects"]
-    by_id = {row["essay_id"]: row for row in projects}
-    assert legacy_id in by_id
-    assert by_id[legacy_id]["format"] == "previous_version_readonly"
-    assert by_id[legacy_id]["status_label"] == "Previous version (read-only)"
-    assert by_id[legacy_id]["read_only"] is True
+    by_id = {row["essay_id"]: row for row in res_list.structured_content["projects"]}
+    assert stale_id not in by_id
+    assert "URB8022" not in by_id
     assert current_id in by_id
     assert by_id[current_id]["format"] == "current"
     assert by_id[current_id]["read_only"] is False
 
-    # Every vNext operation targeting the legacy folder refuses with legacy-format-readonly.
-    writer_calls: list[tuple[str, dict[str, Any]]] = [
-        ("essay_project", {"action": "resume", "essay_id": legacy_id}),
-        (
-            "essay_intake",
-            {
-                "action": "save_contract",
-                "essay_id": legacy_id,
-                "question": "Attempt overwrite",
-            },
-        ),
-        (
-            "essay_intake",
-            {"action": "upload_file", "essay_id": legacy_id, "name": "brief.md"},
-        ),
-        (
-            "essay_research",
-            {
-                "action": "save_evidence",
-                "essay_id": legacy_id,
-                "records": [{"source_id": "S1", "title": "Paper", "locator": "paper.pdf"}],
-            },
-        ),
-        (
-            "essay_draft",
-            {
-                "action": "commit_section",
-                "essay_id": legacy_id,
-                "section_id": "sec-1",
-                "heading": "Intro",
-                "body_markdown": "Should not touch legacy folder.",
-            },
-        ),
-        ("essay_compile", {"action": "compile", "essay_id": legacy_id}),
-        ("essay_system", {"action": "backups", "essay_id": legacy_id, "mode": "list"}),
-    ]
-    for tool_name, payload in writer_calls:
-        res = dispatch_writer_tool(tool_name, payload)
-        assert res.is_error is True, (tool_name, payload, res)
-        assert res.structured_content is not None
-        assert res.structured_content["ok"] is False
-        assert res.structured_content["error_code"] == "legacy-format-readonly"
-        assert res.structured_content["next_step"]
-        assert "previous version" in res.structured_content["summary"].casefold()
+    ui_ids = {p.option.essay_id for p in discover_projects_readonly()}
+    assert stale_id not in ui_ids
+    assert "URB8022" not in ui_ids
+    assert current_id in ui_ids
 
-    res_rev = dispatch_reviewer_tool("essay_review", {"action": "inspect", "essay_id": legacy_id})
-    assert res_rev.is_error is True
-    assert res_rev.structured_content is not None
-    assert res_rev.structured_content["error_code"] == "legacy-format-readonly"
-    assert res_rev.structured_content["next_step"]
+    # essay_project(action="create") skips leftover numbered directory 1 via sequence_numbers().
+    res_skip = dispatch_writer_tool("essay_project", {"action": "create", "module": "URB8020"})
+    assert res_skip.is_error is False, res_skip
+    assert res_skip.structured_content is not None
+    assert res_skip.structured_content["essay_id"] == "URB8020-2"
+    assert (sequence_dir("URB8020", 2) / SEQUENCE_DB_NAME).is_file()
 
-    # Guarantee zero files in the legacy folder were created, modified, or deleted!
-    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
-    assert _snapshot_tree_hashes(legacy_folder) == before_hashes
-
-    # Check all legacy artifact triggers independently: draft.json, tracking/stage.json, .drafts/
-    for idx, setup_artifact in enumerate(
-        (
-            lambda p: (p / "draft.json").write_text("{}", encoding="utf-8"),
-            lambda p: (
-                (p / "tracking").mkdir(parents=True, exist_ok=True),
-                (p / "tracking" / "stage.json").write_text("{}", encoding="utf-8"),
-            ),
-            lambda p: (p / ".drafts").mkdir(parents=True, exist_ok=True),
-        ),
-        start=2,
-    ):
-        cand = essay_dir("URB8020") / "versions" / str(idx)
-        cand.mkdir(parents=True, exist_ok=True)
-        assert sequence_db_mod.is_legacy_readonly_folder(cand) is False
-        setup_artifact(cand)
-        assert sequence_db_mod.is_legacy_readonly_folder(cand) is True
-
-
-def test_legacy_readonly_protection_cannot_be_bypassed_via_db_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Passing db_path=<legacy_folder>/sequence.db must still refuse with legacy-format-readonly
-    and leave zero sequence.db or .sequence.db.lock files in the legacy folder."""
-    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
-
-    legacy_id = "URB8022-1"
-    legacy_folder = sequence_dir("URB8022", 1)
-    legacy_folder.mkdir(parents=True, exist_ok=True)
-    (legacy_folder / "state.json").write_text(
-        json.dumps({"essay_id": legacy_id, "saved_pack": {"title": "Pre-Update Essay"}}),
-        encoding="utf-8",
-    )
-    (legacy_folder / "paper.pdf").write_bytes(_make_minimal_pdf("Untouched legacy PDF."))
-    before_hashes = _snapshot_tree_hashes(legacy_folder)
-    explicit_db = str(legacy_folder / SEQUENCE_DB_NAME)
-
-    res_contract = dispatch_writer_tool(
-        "essay_intake",
-        {
-            "action": "save_contract",
-            "essay_id": legacy_id,
-            "question": "Should be refused even with explicit db_path.",
-            "db_path": explicit_db,
-        },
-    )
-    assert res_contract.is_error is True
-    assert res_contract.structured_content is not None
-    assert res_contract.structured_content["ok"] is False
-    assert res_contract.structured_content["error_code"] == "legacy-format-readonly"
-
-    res_commit = dispatch_writer_tool(
-        "essay_draft",
-        {
-            "action": "commit_section",
-            "essay_id": legacy_id,
-            "section_id": "sec-1",
-            "heading": "Introduction",
-            "body_markdown": "Should never create sequence.db inside legacy folder.",
-            "db_path": explicit_db,
-        },
-    )
-    assert res_commit.is_error is True
-    assert res_commit.structured_content is not None
-    assert res_commit.structured_content["ok"] is False
-    assert res_commit.structured_content["error_code"] == "legacy-format-readonly"
-
-    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
-    assert not (legacy_folder / ".sequence.db.lock").exists()
-    assert _snapshot_tree_hashes(legacy_folder) == before_hashes
-
-
-def test_legacy_readonly_protection_blocks_mutating_project_actions(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Mutating essay_project actions (delete, clone, export, import) targeting a legacy folder
-    must refuse with legacy-format-readonly and never create sequence.db or .sequence.db.lock."""
-    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
-
-    legacy_id = "URB8023-1"
-    legacy_folder = sequence_dir("URB8023", 1)
-    legacy_folder.mkdir(parents=True, exist_ok=True)
-    (legacy_folder / "draft.json").write_text(
-        json.dumps({"title": "Pre-Update Draft", "sections": []}),
-        encoding="utf-8",
-    )
-    before_hashes = _snapshot_tree_hashes(legacy_folder)
-
-    project_calls: list[dict[str, Any]] = [
-        {"action": "delete", "module": "URB8023", "essay_id": legacy_id},
-        {"action": "delete", "module": "URB8023", "version": legacy_id},
-        {"action": "delete", "module": "URB8023", "essay_id": legacy_id, "confirm": True},
-        {"action": "delete", "module": "URB8023"},
-        {"action": "clone", "module": "URB8023", "parent": legacy_id},
-        {"action": "export", "essay_id": legacy_id},
-        {"action": "import", "essay_id": legacy_id, "archive_path": "bundle.zip"},
-    ]
-    for payload in project_calls:
-        res = dispatch_writer_tool("essay_project", payload)
-        assert res.is_error is True, (payload, res)
-        assert res.structured_content is not None
-        assert res.structured_content["ok"] is False
-        assert res.structured_content["error_code"] == "legacy-format-readonly"
-        assert res.structured_content["next_step"]
-
-    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
-    assert not (legacy_folder / ".sequence.db.lock").exists()
-    assert _snapshot_tree_hashes(legacy_folder) == before_hashes
+    # Non-DB folders remain byte-for-byte untouched with no sequence.db created inside them.
+    assert not (stale_folder / SEQUENCE_DB_NAME).exists()
+    assert _snapshot_tree_hashes(stale_folder) == before_hashes
+    assert _snapshot_tree_hashes(drafts_only_mod) == before_drafts_hashes
 
 
 # ---------------------------------------------------------------------------

@@ -75,7 +75,7 @@ def test_backup_and_restore_refuse_legacy_archived_and_symlinks(
 ) -> None:
     import pytest
 
-    # 1. Legacy 0.9.x folder refused untouched on create_sequence_backup
+    # 1. Folder without sequence.db raises FileNotFoundError and stays untouched on create_sequence_backup
     legacy_seq = open_sequence()
     legacy_dir = work_dir(legacy_seq)
     (legacy_dir / "state.json").write_text('{"essay_id": "MOD1004AA-1"}\n', encoding="utf-8")
@@ -84,7 +84,7 @@ def test_backup_and_restore_refuse_legacy_archived_and_symlinks(
         for p in legacy_dir.rglob("*")
         if p.is_file()
     }
-    with pytest.raises(PermissionError):
+    with pytest.raises(FileNotFoundError):
         create_sequence_backup(legacy_seq)
     after = {
         p.relative_to(legacy_dir).as_posix(): p.read_bytes()

@@ -13,7 +13,6 @@ from essay_writer.engine.fsm import compute_phase, resume_status
 from essay_writer.mcp.common import (
     handle_roll_forward_request,
     legacy_next_step,
-    legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_str,
@@ -31,7 +30,6 @@ from essay_writer.mcp.confirm_mw import (
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
 )
 from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.paths import (
@@ -61,7 +59,7 @@ def _discover_projects(
     view: str = "continue",
     module: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Discover both current single-database essays and read-only pre-update legacy folders."""
+    """Discover current single-database essays."""
     essay_root = workspace_root() / SETUP_DIRNAME
     if essay_root.is_symlink() or not essay_root.is_dir():
         return []
@@ -79,7 +77,6 @@ def _discover_projects(
         if view != "all" and archived != want_archived:
             continue
 
-        found_versions = False
         versions_dir = mod_dir / "versions"
         if versions_dir.is_dir() and not versions_dir.is_symlink():
             numbered: list[tuple[int, Path]] = []
@@ -129,39 +126,6 @@ def _discover_projects(
                     projects.append(entry)
                     seen_ids.add(seq_id)
                     seen_realpaths.add(resolved_child)
-                    found_versions = True
-                elif is_legacy_readonly_folder(child):
-                    projects.append(
-                        {
-                            "essay_id": seq_id,
-                            "module": mod_dir.name,
-                            "format": "previous_version_readonly",
-                            "status_label": "Previous version (read-only)",
-                            "read_only": True,
-                            "phase": None,
-                            "title": "",
-                        }
-                    )
-                    seen_ids.add(seq_id)
-                    seen_realpaths.add(resolved_child)
-                    found_versions = True
-
-        if not found_versions and is_legacy_readonly_folder(mod_dir):
-            resolved_mod = mod_dir.resolve()
-            if mod_dir.name not in seen_ids and resolved_mod not in seen_realpaths:
-                projects.append(
-                    {
-                        "essay_id": mod_dir.name,
-                        "module": mod_dir.name,
-                        "format": "previous_version_readonly",
-                        "status_label": "Previous version (read-only)",
-                        "read_only": True,
-                        "phase": None,
-                        "title": "",
-                    }
-                )
-                seen_ids.add(mod_dir.name)
-                seen_realpaths.add(resolved_mod)
 
     return projects
 
@@ -239,16 +203,6 @@ def _action_create(ctx: _ProjectContext) -> types.CallToolResult:
         seq_num = (max(existing_nums) + 1) if existing_nums else 1
     seq_id = f"{module_arg}-{seq_num}"
     folder = sequence_dir(module_arg, seq_num)
-    refused = legacy_readonly_refusal(
-        "essay_project",
-        ctx.action,
-        seq_id,
-        ctx.args,
-        extra_ids=(module_arg,),
-        check_module_versions=module_arg,
-    )
-    if refused is not None:
-        return refused
     archived_refused = version_archived_refusal("essay_project", ctx.action, seq_id, ctx.args)
     if archived_refused is not None:
         return archived_refused
@@ -278,9 +232,6 @@ def _action_create(ctx: _ProjectContext) -> types.CallToolResult:
 
 def _action_resume(ctx: _ProjectContext) -> types.CallToolResult:
     seq_id = require_str(ctx.args, "essay_id", "an essay ID")
-    refused = legacy_readonly_refusal("essay_project", ctx.action, seq_id, ctx.args)
-    if refused is not None:
-        return refused
     store = store_for(seq_id, ctx.args, read_only=True)
     snapshot = ctx.resume_status_fn(store)
     return make_result(
@@ -319,16 +270,6 @@ def _action_clone(ctx: _ProjectContext) -> types.CallToolResult:
 
 def _action_archive(ctx: _ProjectContext) -> types.CallToolResult:
     archive_module = require_str(ctx.args, "module", "a module code")
-    refused = legacy_readonly_refusal(
-        "essay_project",
-        ctx.action,
-        ctx.essay_id or archive_module,
-        ctx.args,
-        extra_ids=(archive_module,),
-        check_module_versions=archive_module,
-    )
-    if refused is not None:
-        return refused
     res = archive_module_direct(archive_module)
     ok = res.get("ok") is True
     return make_result(
@@ -346,16 +287,6 @@ def _action_archive(ctx: _ProjectContext) -> types.CallToolResult:
 
 def _action_unarchive(ctx: _ProjectContext) -> types.CallToolResult:
     unarchive_module = require_str(ctx.args, "module", "a module code")
-    refused = legacy_readonly_refusal(
-        "essay_project",
-        ctx.action,
-        ctx.essay_id or unarchive_module,
-        ctx.args,
-        extra_ids=(unarchive_module,),
-        check_module_versions=unarchive_module,
-    )
-    if refused is not None:
-        return refused
     res = unarchive_module_direct(unarchive_module)
     ok = res.get("ok") is True
     return make_result(
@@ -402,16 +333,6 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
         )
     target_seq_id = norm_version or norm_essay_id
     effective_version = target_seq_id
-    refused = legacy_readonly_refusal(
-        "essay_project",
-        ctx.action,
-        target_seq_id,
-        ctx.args,
-        extra_ids=(norm_version, delete_module),
-        check_module_versions=None if target_seq_id else delete_module,
-    )
-    if refused is not None:
-        return refused
     archived_refused = version_archived_refusal(
         "essay_project",
         ctx.action,
@@ -515,9 +436,6 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
 
 
 def _action_handoff(ctx: _ProjectContext) -> types.CallToolResult:
-    refused = legacy_readonly_refusal("essay_project", ctx.action, ctx.essay_id, ctx.args)
-    if refused is not None:
-        return refused
     if ctx.action == "export":
         archived_refused = version_archived_refusal(
             "essay_project", ctx.action, ctx.essay_id, ctx.args
@@ -526,21 +444,11 @@ def _action_handoff(ctx: _ProjectContext) -> types.CallToolResult:
             return archived_refused
     archive_path = optional_str(ctx.args, "archive_path")
     res = run_two_step_action(
-        lambda step, _fp: (
-            ctx.essay_handoff_fn(
-                action=ctx.action,
-                step=step,
-                essay_id=ctx.essay_id,
-                archive_path=archive_path,
-                reject_legacy_versions=True,
-            )
-            if ctx.essay_handoff_fn is essay_handoff
-            else ctx.essay_handoff_fn(
-                action=ctx.action,
-                step=step,
-                essay_id=ctx.essay_id,
-                archive_path=archive_path,
-            )
+        lambda step, _fp: ctx.essay_handoff_fn(
+            action=ctx.action,
+            step=step,
+            essay_id=ctx.essay_id,
+            archive_path=archive_path,
         ),
         requested_step=optional_str(ctx.args, "step"),
         auto_save=False,
