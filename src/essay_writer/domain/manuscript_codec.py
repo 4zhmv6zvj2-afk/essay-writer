@@ -172,9 +172,9 @@ def is_non_page_locator(text: str) -> bool:
 _CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；]")
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\[([^\[\]@]*+@S[1-9][0-9]*+[^\[\]]*+)\]"
-    r"|［([^［］\[\]@]*+@S[1-9][0-9]*+[^［］\[\]]*+)］"
-    r"|【([^【】\[\]@]*+@S[1-9][0-9]*+[^【】\[\]]*+)】"
-    r"|（([^（）\[\]［］【】@]*+@S[1-9][0-9]*+[^（）\[\]［］【】]*+)）"
+    r"|［([^［］\[\]【】（）@]*+@S[1-9][0-9]*+[^［］\[\]【】（）]*+)］"
+    r"|【([^［］\[\]【】（）@]*+@S[1-9][0-9]*+[^［］\[\]【】（）]*+)】"
+    r"|（([^［］\[\]【】（）@]*+@S[1-9][0-9]*+[^［］\[\]【】（）]*+)）"
 )
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
     rf"@S([1-9][0-9]*)(?:[,，]\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
@@ -699,10 +699,17 @@ def _is_cjk_bracket_cite_inner(inner: str) -> bool:
     parts = [part.strip() for part in _CITE_SEMI_RE.split(inner) if part.strip()]
     if not parts:
         return False
-    return all(
-        _CITE_ITEM_RE.fullmatch(part) is not None or _parse_secondary_part(part) is not None
-        for part in parts
-    )
+    for part in parts:
+        item_match = _CITE_ITEM_RE.fullmatch(part)
+        if item_match is not None:
+            valid, _page = _resolve_cite_item_page(item_match)
+            if valid:
+                continue
+            return False
+        if _parse_secondary_part(part) is not None:
+            continue
+        return False
+    return True
 
 
 def _is_cite_bracket_match(match: re.Match[str]) -> bool:

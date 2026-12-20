@@ -22,9 +22,9 @@ from essay_writer.domain.manuscript_codec import (
 
 _PAGE_SPAN_PAT = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
 _ITEM = re.compile(
-    rf"@S([1-9]\d*)(?:,\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
+    rf"@S([1-9][0-9]*)(?:,\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
 )
-_NARRATIVE_MARKER = re.compile(r"@S([1-9]\d*)")
+_NARRATIVE_MARKER = re.compile(r"@S([1-9][0-9]*)")
 _CITED_IN_SEP = re.compile(r",\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE)
 _SECONDARY_ET_AL_TAIL = re.compile(r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE)
 _SECONDARY_NAME_TOKEN = re.compile(
@@ -604,7 +604,7 @@ _REF_QUICK_GATE_RE = re.compile(
 
 
 def parse_markers(text: str) -> MarkerScan:
-    """Parse strict 1-based `@S([1-9]\\d*)` citation markers into spans and broken tokens."""
+    """Parse strict 1-based `@S([1-9][0-9]*)` citation markers into spans and broken tokens."""
     raw_text: object = text
     if not isinstance(raw_text, str):
         return MarkerScan(text="", spans=(), broken=())

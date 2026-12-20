@@ -98,7 +98,7 @@ _VALID_TICKET_STATUSES: Final[frozenset[str]] = frozenset(
     {"open", "resolved", "accepted_as_is", "dismissed"}
 )
 
-SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d*\Z")
+SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9][0-9]*\Z")
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
 _CHART_NUMBER_BODY_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\Z|\A\.\d+\Z"

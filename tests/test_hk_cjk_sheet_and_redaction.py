@@ -10,8 +10,9 @@ from docx import Document
 
 from decision_model.scrubber import REDACTED as SCRUBBER_REDACTED
 from decision_model.scrubber import DefaultTextScrubber
+from essay_writer.citations.writer_markers import marker_ids, parse_markers
 from essay_writer.diagnostics import redaction as diag_redaction
-from essay_writer.domain.ir import CoverSpec, StudentSeedNote
+from essay_writer.domain.ir import SOURCE_ID_RE, CoverSpec, StudentSeedNote
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     replace_citation_markers_with_slots,
@@ -168,13 +169,44 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
         ("研究（見［@S1, p. 12］）指出。", "12", "研究（見 ）指出。", "研究（見[src01]）指出。"),
         ("（如 [@S1] 所述）", None, "（如 所述）", "（如 [src01] 所述）"),
         ("【見 [@S1, p. 12]】", "12", "【見 】", "【見 [src01]】"),
+        ("研究【見（@S1, p. 12）】指出。", "12", "研究【見 】指出。", "研究【見[src01]】指出。"),
+        ("研究［見（@S1, p. 12）］指出。", "12", "研究［見 ］指出。", "研究［見[src01]］指出。"),
+        ("研究【見［@S1, p. 12］】指出。", "12", "研究【見 】指出。", "研究【見[src01]】指出。"),
+        ("研究［見【@S1, p. 12】］指出。", "12", "研究［見 ］指出。", "研究［見[src01]］指出。"),
     ):
         nested_anchors = extract_citation_anchors(nested)
         assert len(nested_anchors) == 1
         assert nested_anchors[0].source_id == "S1"
         assert nested_anchors[0].page == expected_page
         assert strip_citation_markers(nested) == expected_stripped
-        assert replace_citation_markers_with_slots(nested, {"S1": "src01"}) == expected_slotted
+        assert (
+            replace_citation_markers_with_slots(nested, {"S1": "src01"}, mark_secondary=True)
+            == expected_slotted
+        )
+        assert split_sentences(nested) == [nested]
+
+    nested_secondary = "【見 ［Bloggs, 1995, cited in @S1, p. 12］】"
+    sec_anchors = extract_citation_anchors(nested_secondary)
+    assert len(sec_anchors) == 1
+    assert sec_anchors[0].source_id == "S1"
+    assert sec_anchors[0].page == "12"
+    assert sec_anchors[0].primary_author == "Bloggs"
+    assert sec_anchors[0].primary_year == "1995"
+    assert strip_citation_markers(nested_secondary) == "【見 】"
+    sec_slotted = replace_citation_markers_with_slots(
+        nested_secondary, {"S1": "src01"}, mark_secondary=True
+    )
+    assert sec_slotted == "【見 [secondary via src01]】"
+    assert "Bloggs" not in sec_slotted
+    assert "1995" not in sec_slotted
+    assert "12" not in sec_slotted
+
+    invalid_paren_range = "研究指出（@S1, p. 12-15）。"
+    assert strip_citation_markers(invalid_paren_range) == "研究指出（ , p. 12-15）。"
+    assert (
+        replace_citation_markers_with_slots(invalid_paren_range, {"S1": "src01"})
+        == "研究指出（[src01], p. 12-15）。"
+    )
 
     for claim_wrap, expected_stripped, expected_slotted in (
         (
@@ -200,6 +232,9 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
         fw_anchors = extract_citation_anchors(fw_id)
         assert all(anchor.source_id != "S1１" for anchor in fw_anchors)
         assert all(anchor.source_id.isascii() for anchor in fw_anchors)
+    assert "S1１" not in parse_markers("Claim @S1１.").ids
+    assert "S1１" not in marker_ids("x @S1１")
+    assert SOURCE_ID_RE.match("S1１") is None
 
 
 @pytest.mark.parametrize(
@@ -272,6 +307,12 @@ def test_cjk_and_unicode_bullets_matched(bullet: str) -> None:
 )
 def test_non_bullets_not_misclassified_by_bullet_regex(non_bullet: str) -> None:
     assert BULLET_PREFIX_RE.match(non_bullet) is None
+
+
+def test_fullwidth_decimals_do_not_force_bullet_classification() -> None:
+    assert classify_student_seed("1．5 percent growth helps workers.") != "bullet"
+    assert classify_student_seed("１．５ percent growth helps workers.") != "bullet"
+    assert classify_student_seed("１．５％的增長") == "bullet"
 
 
 def test_apply_micro_writing_sheet_all_cjk_preserves_sample_excerpts_and_hashes(
