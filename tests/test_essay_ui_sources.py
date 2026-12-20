@@ -1342,25 +1342,37 @@ def test_sources_html_bundle_static_invariants() -> None:
         assert token in html, f"Missing required token in sources.html: {token}"
 
     # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
-    # Proof pairing tokens must be present in the compiled bundle.
+    # Plain-English proof checklist tokens must be present in the compiled bundle.
     for token in (
         "usage-pair",
         "usage-backing",
-        "Not yet reviewed",
+        "Not reviewed yet",
         "From paper",
         "draft_citations",
         "verify-pill-btn",
         "verify-proof-wrap",
         "proof-panel",
         "proof-panel-card",
+        "proof-checklist",
         "data-pinned",
         "decision_ai_audit",
-        "Claim text audit",
-        "PDF visual audit",
+        "Checked against your latest draft",
+        "Needs fixing",
+        "Double-checked against text & PDF pages",
+        "Ready to export",
+        "Supported",
         "aria-expanded",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
-    assert "Reviewed · supported" in html or r"Reviewed \xB7 supported" in html
+    for jargon in (
+        "sealed review",
+        "support flags",
+        "Essay-level provenance",
+        "Local heuristic fallback",
+        "Ready to compile",
+        "unexpected sources payload",
+    ):
+        assert jargon not in html, f"Engineering jargon leaked into sources.html: {jargon}"
     assert "ref-box" not in html, (
         "Always-visible .ref-box should be replaced by Full citation toggle"
     )

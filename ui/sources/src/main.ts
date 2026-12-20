@@ -135,13 +135,67 @@ const ToggleAuxPaneResultSchema = z
   .passthrough();
 
 const PHASE_LABELS: Record<string, string> = {
-  INGEST_CONTRACT: "Brief intake",
+  INGEST_CONTRACT: "Essay brief",
   EVIDENCE_GRAPH: "Research & plan",
   MICRO_SHEET_AND_DRAFTING: "Drafting",
   VERIFY_AND_REVISE: "Review & revise",
-  COMPILE: "Ready to compile",
+  COMPILE: "Ready to export",
   COMPLETE: "Complete",
 };
+
+const MOVE_LABELS: Record<string, string> = {
+  argument: "Argument",
+  synthesis: "Synthesis",
+  counter_evidence: "Counter-evidence",
+  method_critique: "Method critique",
+  case_analysis: "Case analysis",
+};
+
+function formatMove(move: string): string {
+  const key = move.trim();
+  if (!key) {
+    return "";
+  }
+  if (Object.prototype.hasOwnProperty.call(MOVE_LABELS, key)) {
+    return MOVE_LABELS[key];
+  }
+  const spaced = key.replace(/[_-]+/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+function prettifySectionId(sectionId: string): string {
+  const cleaned = sectionId.trim().replace(/[_-]+/g, " ");
+  if (!cleaned) {
+    return "";
+  }
+  return cleaned
+    .split(/\s+/)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
+function sectionHeadingForNote(card: SourceCardView, sectionId: string): string {
+  const target = sectionId.trim();
+  if (!target) {
+    return "";
+  }
+  for (const sec of card.draft_sections) {
+    if (sec.section_id === target && sec.heading.trim()) {
+      return sec.heading.trim();
+    }
+  }
+  for (const cit of card.draft_citations) {
+    if (cit.section_id === target && cit.section_heading.trim()) {
+      return cit.section_heading.trim();
+    }
+  }
+  for (const claim of card.planned_claims) {
+    if (claim.section_id === target && claim.section_heading.trim()) {
+      return claim.section_heading.trim();
+    }
+  }
+  return prettifySectionId(target);
+}
 
 const STATUS_LABELS: Record<SourceStatus, string> = {
   cited: "Cited",
@@ -482,13 +536,6 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
   };
 }
 
-const AUDIT_STAGE_LABELS: Record<string, string> = {
-  claim_audit_text: "Claim text audit",
-  claim_audit_visual: "PDF visual audit",
-  plan_audit: "Plan audit",
-  discovery_rerank: "Discovery rerank",
-};
-
 function createVerifyChevron(): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -513,25 +560,45 @@ function buildVerificationTooltip(
   payload: SourcesViewPayload,
 ): string {
   const status = card.verification_status;
-  const hasClaimAudit = Boolean(
-    payload.decision_ai_audit?.lanes.some(
-      (lane) => lane.stage === "claim_audit_text" || lane.stage === "claim_audit_visual",
-    ),
-  );
-  const auditTail = hasClaimAudit ? " · Decision AI claim audit ran" : "";
+  const hasDoubleCheck = Boolean(payload.decision_ai_audit?.lanes.length);
+  const tail = hasDoubleCheck ? ", double-checked" : "";
   if (status === "reviewed_supported") {
-    return `Matches sealed Phase 4 review${auditTail} — click for proof`;
+    return `Supported by your latest check${tail}. Hover or select for details.`;
   }
   if (status === "review_no_flags") {
-    return `No support flags on @${card.source_id}${auditTail} — click for proof`;
+    return `No issues found for @${card.source_id}${tail}. Hover or select for details.`;
   }
   if (status === "review_flagged") {
-    return `Support flag recorded on @${card.source_id} — click for proof`;
+    return `Check the wording for @${card.source_id}. Hover or select for details.`;
   }
   if (status === "review_outdated") {
-    return "Draft edited since last Phase 4 review — click for proof";
+    return "Your draft changed since the last check. Hover or select for details.";
   }
-  return "Not yet reviewed in Phase 4 — click for details";
+  return "Not reviewed yet. Hover or select for details.";
+}
+
+function summarizeExtraCheck(payload: SourcesViewPayload): string | null {
+  const lanes = payload.decision_ai_audit?.lanes;
+  if (!lanes || lanes.length === 0) {
+    return null;
+  }
+  const stages = new Set(lanes.map((lane) => lane.stage));
+  const hasText = stages.has("claim_audit_text");
+  const hasVisual = stages.has("claim_audit_visual");
+  const hasPlan = stages.has("plan_audit");
+  if (hasText && hasVisual) {
+    return "Double-checked against text & PDF pages";
+  }
+  if (hasText) {
+    return "Double-checked against paper text";
+  }
+  if (hasVisual) {
+    return "Double-checked against PDF pages";
+  }
+  if (hasPlan) {
+    return "Double-checked against essay plan";
+  }
+  return "Extra source check ran";
 }
 
 function buildProofPanel(
@@ -542,120 +609,68 @@ function buildProofPanel(
   const panel = el("div", "proof-panel");
   panel.id = panelId;
   panel.setAttribute("role", "region");
-  panel.setAttribute("aria-label", `Verification proof for @${card.source_id}`);
+  panel.setAttribute("aria-label", `Check summary for @${card.source_id}`);
   const innerCard = el("div", "proof-panel-card");
-  const dl = el("dl", "proof-list");
+  const list = el("ul", "proof-checklist");
 
-  const addRow = (term: string, valueNode: Node | string): void => {
-    dl.appendChild(el("dt", "proof-term", term));
-    const dd = el("dd", "proof-detail");
-    if (typeof valueNode === "string") {
-      dd.textContent = valueNode;
-    } else {
-      dd.appendChild(valueNode);
-    }
-    dl.appendChild(dd);
+  const addItem = (kind: "ok" | "warn" | "danger" | "neutral", text: string): void => {
+    const li = el("li", "proof-check-item");
+    const glyph =
+      kind === "ok" ? "✓" : kind === "neutral" ? "•" : "!";
+    const icon = el("span", `proof-icon proof-icon-${kind}`, glyph);
+    icon.setAttribute("aria-hidden", "true");
+    li.appendChild(icon);
+    li.appendChild(el("span", "proof-check-text", text));
+    list.appendChild(li);
   };
 
-  // 1. Draft & review
-  const draftMetaParts: string[] = [];
-  if (payload.manuscript_revision !== null) {
-    draftMetaParts.push(`rev ${payload.manuscript_revision}`);
-  }
-  if (payload.manuscript_sha_short) {
-    draftMetaParts.push(payload.manuscript_sha_short);
-  }
-  if (payload.review_passed === null) {
-    const suffix =
-      draftMetaParts.length > 0 ? ` (draft ${draftMetaParts.join(" · ")})` : "";
-    addRow("Draft & review", `No Phase 4 review sealed yet${suffix}`);
-  } else if (payload.review_is_current) {
-    const suffix = draftMetaParts.length > 0 ? ` (${draftMetaParts.join(" · ")})` : "";
-    addRow("Draft & review", `Current draft matches sealed review${suffix}`);
-  } else {
-    const shaSuffix =
-      payload.manuscript_sha_short && payload.review_sha_short
-        ? ` (draft ${payload.manuscript_sha_short} vs review ${payload.review_sha_short})`
-        : "";
-    addRow("Draft & review", `Draft edited since last review${shaSuffix}`);
-  }
-
-  // 2. Claim support
+  // 1. Flagged wording issues (first when present)
   const noteCount = card.review_notes.length;
-  if (noteCount === 0) {
-    addRow("Claim support", `0 support flags on @${card.source_id}`);
-  } else {
-    const blockerCount = card.review_notes.filter((n) => n.severity === "blocker").length;
-    if (blockerCount > 0 && blockerCount === noteCount) {
-      addRow(
-        "Claim support",
-        `${blockerCount} blocker flag${blockerCount === 1 ? "" : "s"} on @${card.source_id} (see note${blockerCount === 1 ? "" : "s"} below)`,
-      );
-    } else if (blockerCount > 0) {
-      addRow(
-        "Claim support",
-        `${noteCount} support flags (${blockerCount} blocker) on @${card.source_id} (see notes below)`,
-      );
-    } else {
-      addRow(
-        "Claim support",
-        `${noteCount} support flag${noteCount === 1 ? "" : "s"} on @${card.source_id} (see note${noteCount === 1 ? "" : "s"} below)`,
-      );
-    }
+  if (noteCount > 0) {
+    const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
+    addItem(
+      hasBlocker ? "danger" : "warn",
+      `${noteCount} wording issue${noteCount === 1 ? "" : "s"} to check below`,
+    );
   }
 
-  // 3. Local PDF
+  // 2. Review / draft status line
+  if (payload.review_passed === null) {
+    addItem("neutral", "Not reviewed yet");
+  } else if (!payload.review_is_current) {
+    addItem("warn", "Draft changed since last check");
+  } else {
+    addItem("ok", "Checked against your latest draft");
+  }
+
+  // 3. Clean result line (only when current and no issues on this source)
+  if (payload.review_is_current && noteCount === 0) {
+    addItem("ok", "No issues found");
+  }
+
+  // 4. PDF line
   const pagesTail =
     card.printed_pages.length > 0 ? ` (pp. ${card.printed_pages.join(", ")})` : "";
   const excerptLabel = `${card.quotes.length} excerpt${card.quotes.length === 1 ? "" : "s"}`;
   if (card.missing_pdf) {
-    addRow("Local PDF", "Local PDF file missing on disk");
+    addItem("warn", "PDF file missing");
   } else if (card.pdf_file_uri) {
-    addRow("Local PDF", `Verified PDF on disk · ${excerptLabel}${pagesTail}`);
-  } else {
-    addRow("Local PDF", `${card.quotes.length} verified excerpt${card.quotes.length === 1 ? "" : "s"} saved${pagesTail}`);
+    if (card.quotes.length > 0 || card.printed_pages.length > 0) {
+      addItem("ok", `PDF matched · ${excerptLabel}${pagesTail}`);
+    } else {
+      addItem("ok", "PDF matched");
+    }
+  } else if (card.quotes.length > 0) {
+    addItem("ok", `${excerptLabel} saved${pagesTail}`);
   }
 
-  // 4. Decision AI audit
-  const audit = payload.decision_ai_audit;
-  if (audit && audit.lanes.length > 0) {
-    const auditWrap = el("div", "proof-audit-wrap");
-    const laneList = el("ul", "proof-lane-list");
-    for (const lane of audit.lanes) {
-      const stageLabel = Object.prototype.hasOwnProperty.call(AUDIT_STAGE_LABELS, lane.stage)
-        ? AUDIT_STAGE_LABELS[lane.stage]
-        : lane.stage;
-      laneList.appendChild(
-        el("li", undefined, `${stageLabel}: ${lane.model} (${lane.provider})`),
-      );
-    }
-    auditWrap.appendChild(laneList);
-    if (audit.fallback_to_local_count > 0) {
-      const n = audit.fallback_to_local_count;
-      auditWrap.appendChild(
-        el(
-          "div",
-          "proof-subnote",
-          `Local heuristic fallback used on ${n} check${n === 1 ? "" : "s"}.`,
-        ),
-      );
-    }
-    auditWrap.appendChild(
-      el(
-        "div",
-        "proof-subnote",
-        "Essay-level provenance (no numeric scores); sentence-level backing is shown below.",
-      ),
-    );
-    addRow("Decision AI audit", auditWrap);
-  } else {
-    addRow(
-      "Decision AI audit",
-      "Not run on this essay (verified via Phase 4 review and local PDF checks).",
-    );
+  // 5. Extra AI check line (omitted completely when null/empty)
+  const extraCheck = summarizeExtraCheck(payload);
+  if (extraCheck) {
+    addItem("ok", extraCheck);
   }
 
-  innerCard.appendChild(dl);
+  innerCard.appendChild(list);
   panel.appendChild(innerCard);
   return panel;
 }
@@ -685,13 +700,13 @@ function buildVerificationControl(
     return null;
   }
   let toneClass = "pill-unused";
-  let label = "Not yet reviewed";
+  let label = "Not reviewed yet";
   if (status === "reviewed_supported") {
     toneClass = "pill-cited";
-    label = "Reviewed · supported";
+    label = "Supported";
   } else if (status === "review_no_flags") {
     toneClass = "pill-no-flags";
-    label = "No flags in review";
+    label = "No issues found";
   } else if (status === "review_flagged") {
     const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
     toneClass = hasBlocker ? "pill-danger" : "pill-warning";
@@ -760,7 +775,7 @@ function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
     kickerParts.push(sectionLabel);
   }
   if (claim.rhetorical_move) {
-    kickerParts.push(claim.rhetorical_move);
+    kickerParts.push(formatMove(claim.rhetorical_move));
   }
   if (claim.page) {
     kickerParts.push(`p. ${claim.page}`);
@@ -894,7 +909,7 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
   if (projects.length === 0) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = payload ? "No essay projects" : "Loading projects…";
+    opt.textContent = payload ? "No essays found yet." : "Loading essays…";
     projectSelect.appendChild(opt);
     projectSelect.title = "";
     projectSelect.disabled = true;
@@ -1046,7 +1061,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
           ToggleAuxPaneResultSchema,
         );
         if (result.isError) {
-          setNotice("Could not open this PDF in a side pane tab on this view.");
+          setNotice("Could not open this PDF here.");
         } else {
           setNotice(null);
         }
@@ -1054,10 +1069,10 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         const code = isRecord(err) ? err.code : undefined;
         if (code === -32601) {
           canOpenPdfPane = false;
-          setNotice("This host does not support opening local PDFs in a side pane tab.");
+          setNotice("Opening PDFs directly isn’t supported in this view.");
           render();
         } else {
-          setNotice("Could not open this PDF in a side pane tab.");
+          setNotice("Could not open this PDF here.");
         }
       } finally {
         openBtn.disabled = false;
@@ -1093,7 +1108,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
           askBtn.textContent = "Ask about this source";
         }, 1500);
       } catch {
-        setNotice("Could not attach this source to the next chat message.", "error");
+        setNotice("Could not attach this source to chat.", "error");
       } finally {
         askBtn.disabled = false;
       }
@@ -1212,12 +1227,14 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         el(
           "span",
           note.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
-          note.severity === "blocker" ? "Review blocker" : "Review note",
+          note.severity === "blocker" ? "Needs fixing" : "Suggestion",
         ),
       );
       if (note.section_id) {
-        const loc = note.sentence_id ? `${note.section_id} · ${note.sentence_id}` : note.section_id;
-        header.appendChild(el("span", "bullet-meta", loc));
+        const sectionLabel = sectionHeadingForNote(card, note.section_id);
+        if (sectionLabel) {
+          header.appendChild(el("span", "bullet-meta", sectionLabel));
+        }
       }
       if (!payload.review_is_current) {
         header.appendChild(el("span", "bullet-meta", "Outdated review"));
@@ -1230,13 +1247,13 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         callout.appendChild(p);
       };
       if (note.essay_claim) {
-        addNoteLine("Draft claim:", note.essay_claim);
+        addNoteLine("Your draft:", note.essay_claim);
       }
       if (note.source_says) {
-        addNoteLine("Source says:", note.source_says);
+        addNoteLine("Paper says:", note.source_says);
       }
       if (note.suggested_fix) {
-        addNoteLine("Suggested fix:", note.suggested_fix);
+        addNoteLine("Suggested edit:", note.suggested_fix);
       }
       usageBlock.appendChild(callout);
     }
@@ -1298,7 +1315,7 @@ function render(): void {
   contentEl.textContent = "";
   if (!currentPayload) {
     contentEl.appendChild(
-      el("div", "empty-state", isLoading ? "Loading sources…" : "Waiting for essay sources…"),
+      el("div", "empty-state", isLoading ? "Loading sources…" : "Waiting for your essay sources…"),
     );
     return;
   }
@@ -1364,7 +1381,7 @@ async function fetchSourcesState(essayId?: string): Promise<void> {
       return;
     }
     if (result.isError) {
-      setNotice("Could not refresh sources for this essay.", "error");
+      setNotice("Could not load your sources right now. Try refreshing.", "error");
       return;
     }
     const parsed = parsePayload(result.structuredContent);
@@ -1372,13 +1389,13 @@ async function fetchSourcesState(essayId?: string): Promise<void> {
       currentPayload = parsed;
       setNotice(null);
     } else {
-      setNotice("The server returned an unexpected sources payload.", "error");
+      setNotice("Could not load your sources right now. Try refreshing.", "error");
     }
   } catch {
     if (mySeq !== requestSeq) {
       return;
     }
-    setNotice("Could not reach the essay server to refresh sources.", "error");
+    setNotice("Could not load your sources right now. Try refreshing.", "error");
   } finally {
     if (mySeq === requestSeq) {
       isLoading = false;
@@ -1481,7 +1498,7 @@ async function start(): Promise<void> {
       await fetchSourcesState();
     }
   } catch {
-    setNotice("Could not connect to the host frame.", "error");
+    setNotice("Could not load your sources. Try refreshing.", "error");
     render();
   }
 }
