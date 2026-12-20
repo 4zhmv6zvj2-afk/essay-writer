@@ -138,7 +138,7 @@ _DEFAULT_SAMPLE_CEILING: tuple[str, ...] = (
 
 # All compiled regexes use non-overlapping character classes to stay linear-time.
 _EMAIL_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,8}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])"
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,8}\.[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
 _UNIX_PATH_RE = re.compile(
     r"(?<!\w)(?:~|/(?:Users|home|private|Volumes|workspace|var|tmp|opt|etc))(?:/[^\s,;)\]>\"'/]+)+",

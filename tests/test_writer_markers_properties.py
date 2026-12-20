@@ -28,7 +28,7 @@ _KNOWN_SOURCES: tuple[dict[str, str], ...] = (
     {"short_id": "S3", "author": "Ngugi, T.", "year": "2014"},
 )
 
-_SHORT_ID_RE = re.compile(r"^S[1-9]\d*$")
+_SHORT_ID_RE = re.compile(r"^S[1-9][0-9]*$")
 
 _YEAR = st.integers(min_value=1700, max_value=2035)
 
