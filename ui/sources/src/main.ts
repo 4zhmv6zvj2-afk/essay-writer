@@ -449,11 +449,13 @@ function sanitizeSingleLine(text: string, maxLen: number): string {
       code <= 0x1f ||
       code === 0x7f ||
       (code >= 0x80 && code <= 0x9f) ||
+      code === 0x00ad ||
       code === 0x061c ||
-      code === 0x200e ||
-      code === 0x200f ||
+      (code >= 0x200b && code <= 0x200f) ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
+      code === 0x2060 ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0xfeff
     ) {
       continue;
     } else {

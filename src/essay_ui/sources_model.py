@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol
 
 from essay_ui.activity_model import ActivityViewPayload
+from essay_ui.activity_text import strip_control_and_bidi as _strip_control_and_bidi
 
 SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
 
@@ -67,15 +68,8 @@ _UI_LANGUAGE_CANONICAL: Final[dict[str, str]] = {
 def _normalize_sources_ui_language(raw: object) -> str:
     if not isinstance(raw, str) or len(raw) > 256:
         return "en"
-    cleaned = "".join(
-        ch
-        for ch in raw
-        if ord(ch) > 0x1F
-        and ord(ch) != 0x7F
-        and not (0x80 <= ord(ch) <= 0x9F)
-        and ch not in _BIDI_CONTROL_CHARS
-    )
-    return _UI_LANGUAGE_CANONICAL.get(cleaned.strip().lower(), "en")
+    cleaned = _strip_control_and_bidi(raw).strip().lower()
+    return _UI_LANGUAGE_CANONICAL.get(cleaned, "en")
 
 
 class SupportsToDict(Protocol):
@@ -467,7 +461,7 @@ def _validate_pdf_file_uri(raw: object) -> str | None:
     segments = decoded.split("/")
     if any(seg == ".." or seg.startswith(".") for seg in segments if seg):
         return None
-    filename = segments[-1].strip()
+    filename = segments[-1]
     if not filename or filename.lower() == ".pdf" or not filename.lower().endswith(".pdf"):
         return None
     return raw

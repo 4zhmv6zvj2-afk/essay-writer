@@ -327,6 +327,7 @@ def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
         "file:///%2fhost/a.pdf",
         "file:///tmp/.ssh/a.pdf",
         "file:///tmp/.hidden.pdf",
+        "file:///tmp/a.pdf ",
     ]
     records = [
         {"source_id": f"S{idx}", "title": f"Paper {idx}", "authors": ["Alice"], "year": "2024"}
@@ -439,6 +440,7 @@ def test_build_sources_view_ui_language_normalization() -> None:
         ("zh-CN", "zh-CN"),
         ("zh-cn", "zh-CN"),
         ("\x85zh-HK\x9f", "zh-HK"),
+        ("zh\t-HK", "en"),
         ("zh-HK" + " " * 252, "en"),
         ("fr", "en"),
         ("", "en"),
@@ -1499,6 +1501,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "BEGIN UNTRUSTED SOURCE DATA",
         "END UNTRUSTED SOURCE DATA",
         "[redacted-fence]",
+        "a===173||a===1564||a>=8203&&a<=8207||a>=8234&&a<=8238||a===8288||a>=8294&&a<=8297||a===65279",
         "hasOwnProperty",
         "Full citation",
         "select-wrap",

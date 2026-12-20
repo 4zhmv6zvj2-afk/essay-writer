@@ -10,6 +10,7 @@ back to reading prose. Ordinary dates such as `(1922)` never block.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -676,6 +677,51 @@ class _BracketIndex:
         self.unclosed_idx: dict[str, int] = {opener: 0 for opener in self.unclosed_opens}
         self.last_at = -1
         self.cjk_paren_cite_cache: dict[int, bool] = {}
+        self._cited_in_spans: tuple[tuple[int, int], ...] | None = None
+        self._cited_in_starts: tuple[int, ...] = ()
+        self._locator_spans: tuple[tuple[int, int], ...] | None = None
+        self._locator_starts: tuple[int, ...] = ()
+        self._ws_start = -1
+        self._ws_end = -1
+
+    def _starts_with_marker_after_ws(
+        self, text: str, start: int, end: int, *, monotonic: bool
+    ) -> bool:
+        if monotonic and self._ws_start <= start < self._ws_end:
+            pos = self._ws_end
+        else:
+            limit = len(text) if monotonic else end
+            pos = start
+            while pos < limit and text[pos].isspace():
+                pos += 1
+            if monotonic:
+                self._ws_start = start
+                self._ws_end = pos
+        return pos < end and text.startswith("@S", pos, end)
+
+    def looks_like_cjk_paren_citation(
+        self,
+        text: str,
+        start: int,
+        end: int,
+        *,
+        monotonic: bool = True,
+    ) -> bool:
+        if self._starts_with_marker_after_ws(text, start, end, monotonic=monotonic):
+            return True
+        if self._cited_in_spans is None:
+            spans = tuple(m.span() for m in _CITED_IN_RE.finditer(text))
+            self._cited_in_spans = spans
+            self._cited_in_starts = tuple(s for s, _ in spans)
+        cited_idx = bisect_left(self._cited_in_starts, start)
+        if cited_idx < len(self._cited_in_spans) and self._cited_in_spans[cited_idx][1] <= end:
+            return True
+        if self._locator_spans is None:
+            spans = tuple(m.span() for m in _PAREN_CITE_LOCATOR_RE.finditer(text))
+            self._locator_spans = spans
+            self._locator_starts = tuple(s for s, _ in spans)
+        loc_idx = bisect_left(self._locator_starts, start)
+        return loc_idx < len(self._locator_spans) and self._locator_spans[loc_idx][1] <= end
 
     def _advance(self, at: int) -> None:
         if at == self.last_at:
@@ -717,8 +763,8 @@ class _BracketIndex:
                     if p_inner >= inner_start and closers[p_inner] < outer_end:
                         cached = self.cjk_paren_cite_cache.get(p_inner)
                         if cached is None:
-                            cached = _looks_like_cjk_paren_citation(
-                                text[p_inner + 1 : closers[p_inner]]
+                            cached = self.looks_like_cjk_paren_citation(
+                                text, p_inner + 1, closers[p_inner], monotonic=False
                             )
                             self.cjk_paren_cite_cache[p_inner] = cached
                         if cached:
@@ -740,15 +786,6 @@ class _BracketIndex:
                     if u_idx < u_len and unclosed[u_idx] < at:
                         return True
         return False
-
-
-def _looks_like_cjk_paren_citation(inner: str) -> bool:
-    stripped = inner.lstrip()
-    if stripped.startswith("@S"):
-        return True
-    if _CITED_IN_RE.search(stripped) is not None:
-        return True
-    return _PAREN_CITE_LOCATOR_RE.search(stripped) is not None
 
 
 def parse_markers(text: str) -> MarkerScan:
@@ -844,14 +881,17 @@ def parse_markers(text: str) -> MarkerScan:
         ):
             index = inner_start
             continue
-        inner = text[inner_start:inner_end]
-        chunk = text[bracket:chunk_end]
         if end < 0:
-            if opener != "（" or _looks_like_cjk_paren_citation(inner):
-                broken.append(chunk)
+            if opener != "（" or (
+                bracket_index is not None
+                and bracket_index.looks_like_cjk_paren_citation(text, inner_start, inner_end)
+            ):
+                broken.append(text[bracket:chunk_end])
                 break
             index = inner_start
             continue
+        inner = text[inner_start:inner_end]
+        chunk = text[bracket:chunk_end]
         parsed_anchors = parse_cjk_bracket_citation(inner, raw_marker=chunk)
         if parsed_anchors is not None:
             cjk_items = tuple(
@@ -866,7 +906,10 @@ def parse_markers(text: str) -> MarkerScan:
             spans.append(MarkerSpan(bracket, chunk_end, "parenthetical", cjk_items, chunk))
             index = chunk_end
             continue
-        if opener != "（" or _looks_like_cjk_paren_citation(inner):
+        if opener != "（" or (
+            bracket_index is not None
+            and bracket_index.looks_like_cjk_paren_citation(text, inner_start, inner_end)
+        ):
             broken.append(chunk)
             index = chunk_end
             continue

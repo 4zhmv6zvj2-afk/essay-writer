@@ -131,6 +131,7 @@ def test_build_activity_view_empty_and_early_states() -> None:
     assert build_activity_view(ui_language="zh-HK").ui_language == "zh-HK"
     assert build_activity_view(ui_language="zh-CN").ui_language == "zh-CN"
     assert build_activity_view(ui_language="\x85zh-HK\x9f").ui_language == "zh-HK"
+    assert build_activity_view(ui_language="zh\t-HK").ui_language == "en"
     assert build_activity_view(ui_language="zh-HK" + " " * 252).ui_language == "en"
     assert build_activity_view(ui_language="fr").ui_language == "en"
     assert [r.role_id for r in empty.roles] == ["you", "writer", "fact_check", "reviewer"]
