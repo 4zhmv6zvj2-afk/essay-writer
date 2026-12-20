@@ -4472,29 +4472,6 @@ def printed_pages_by_id(
     return ()
 
 
-def page_printed_for_id(
-    short_id: str,
-    page: str,
-    sources: Sequence[Mapping[str, Any]],
-    essay_id: str | None = None,
-    *,
-    opened_pages: Mapping[str, Sequence[object]] | None = None,
-) -> bool:
-    """True when ``page`` is printed in the opened file for ``short_id``."""
-    if not isinstance(page, str) or not page.strip():
-        return False
-    token = re.sub(r"\s+", "", page)
-    source = source_by_short_id(short_id, sources)
-    printed = printed_pages_by_id(short_id, sources, essay_id, opened_pages=opened_pages)
-    if printed is None:
-        return False
-    if printed and page_span_printed(token, printed):
-        return True
-    if not printed and source is not None and lookup_page_covers(dict(source), token):
-        return True
-    return False
-
-
 _MAX_PRINTED_SPAN_PAGES = 500
 
 

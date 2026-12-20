@@ -46,15 +46,6 @@ TOOL = "essay_setup"
 SHELL_GROK_BUILD = "grok_build"
 
 
-def persisted_shell() -> str:
-    """File-work program later tools read.
-
-    Setup always uses Grok Build; any legacy saved setup record is left as it
-    is on disk while using Grok Build.
-    """
-    return SHELL_GROK_BUILD
-
-
 def mid_office() -> str:
     """Operator name for the file-work host."""
     return "Grok Build"

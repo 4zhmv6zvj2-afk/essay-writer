@@ -41,11 +41,6 @@ def strip_leading_article(text: str) -> str:
     return _LEADING_ARTICLE.sub("", text.strip(), count=1)
 
 
-def is_group_author(contributor: Contributor) -> bool:
-    """True when ``contributor`` represents an organisation or corporate author."""
-    return bool(contributor.is_organisation)
-
-
 def group_display_name(contributor: Contributor) -> str:
     """Organisation display name for the UNSW author slot."""
     return clean_str(contributor.literal) or clean_str(contributor.family)

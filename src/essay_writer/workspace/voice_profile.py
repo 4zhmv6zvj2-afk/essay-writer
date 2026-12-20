@@ -999,20 +999,6 @@ def scrub_voice_sample(text: str) -> str:
     return _neutralize_fence_markers(_scrub_prose(text))
 
 
-def voice_profile_sample_excerpts(profile: Mapping[str, Any] | None) -> list[str]:
-    """Return cleaned, fence-neutralized student style excerpts from a profile."""
-    if profile is None or not isinstance(profile, Mapping):
-        return []
-    raw_excerpts = profile.get("excerpts")
-    if not isinstance(raw_excerpts, Sequence) or isinstance(raw_excerpts, (str, bytes)):
-        return []
-    try:
-        excerpts = _clean_excerpts(raw_excerpts)
-    except ValueError:
-        return []
-    return [_neutralize_fence_markers(item) for item in excerpts]
-
-
 def render_voice_ceiling_block(
     profile: Mapping[str, Any] | None,
     *,

@@ -10,7 +10,7 @@ from typing import Any
 
 from essay_writer.brief.programme import PAID_RESOLVERS
 from essay_writer.citations.cite_open import read_gathered_text
-from essay_writer.workspace.durable import read_json, write_json
+from essay_writer.workspace.durable import read_json
 from essay_writer.workspace.paths import BRIEF_NAMES, essay_dir, work_dir
 
 _SLOT = "student-held file"
@@ -110,19 +110,3 @@ def database_view(essay_id: str) -> dict[str, Any]:
         "slot": _SLOT,
         "path_stored": False,
     }
-
-
-def remember_databases(essay_id: str, held_file: object = None) -> dict[str, Any]:
-    """Store brief names and a file name. Never a student directory path."""
-    current = _load(essay_id) or {}
-    names = names_from_brief(_brief_text(essay_id))
-    if not names and isinstance(current.get("names"), list):
-        names = [item for item in current["names"] if isinstance(item, str) and item.strip()]
-    held = held_filename(held_file)
-    if not held:
-        held = held_filename(current.get("held_file"))
-    if not names and not held:
-        return database_view(essay_id)
-    payload = {"names": names, "held_file": held, "slot": _SLOT, "path_stored": False}
-    write_json(_slot_path(essay_id), payload, mkdir=True)
-    return database_view(essay_id)

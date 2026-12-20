@@ -375,15 +375,6 @@ def _install_commands() -> list[list[str]]:
     ]
 
 
-def _file_sha256(path: Path) -> str:
-    """SHA-256 of a file, read in chunks so a large zip stays off the heap."""
-    digest = hashlib.sha256()
-    with Path(path).open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _copy_and_sha256(source: Path, dest: Path) -> str:
     """Copy a file once while computing its SHA-256 to avoid TOCTOU races."""
     digest = hashlib.sha256()

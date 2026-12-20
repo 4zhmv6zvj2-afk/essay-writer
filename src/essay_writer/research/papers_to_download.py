@@ -101,22 +101,6 @@ def _stems(text: str) -> set[str]:
     return found
 
 
-def work_is_relevant(work: dict[str, Any], question: str, plan: str) -> bool:
-    """True when the title bears on both the question and the plan.
-
-    Being on the saved sources is not relevance.
-    """
-    title = work.get("title")
-    if not isinstance(title, str) or not title.strip():
-        return False
-    if not question.strip() or not plan.strip():
-        return False
-    title_words = _stems(title)
-    if not title_words:
-        return False
-    return bool(title_words & _stems(question)) and bool(title_words & _stems(plan))
-
-
 def _inner(source: dict[str, Any]) -> str:
     stored = source.get("in_text")
     if not isinstance(stored, str):
@@ -127,31 +111,9 @@ def _inner(source: dict[str, Any]) -> str:
     return text
 
 
-def _id_match(token: str, source: dict[str, Any]) -> bool:
-    ident = source.get("id")
-    if not isinstance(ident, str) or not ident.strip():
-        return False
-    return fold_name(token).casefold() == fold_name(ident).casefold()
-
-
 def _short_match(token: str, source: dict[str, Any]) -> bool:
     inner = _inner(source)
     return bool(inner and fold_name(inner).casefold() == fold_name(token).casefold())
-
-
-def works_for_token(token: str, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Works named by this token.
-
-    A source id names that work. A short form names a work only when one
-    stored work uses it. A shared short form does not choose one work.
-    """
-    by_id = [source for source in sources if _id_match(token, source)]
-    if by_id:
-        return by_id[:1] if len(by_id) == 1 else []
-    short = [source for source in sources if _short_match(token, source)]
-    if len(short) == 1:
-        return short
-    return []
 
 
 def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:
@@ -201,18 +163,6 @@ def supports_argument(work: dict[str, Any], question: str, plan: str) -> bool:
     if not argument:
         argument = plan_stems
     return bool(title_stems & argument)
-
-
-def _work_id(work: dict[str, Any]) -> str:
-    ident = stable_source_id(work)
-    if ident:
-        return ident
-    title = _title(work).casefold()
-    url_value = work.get("url")
-    url = url_value if isinstance(url_value, str) else ""
-    doi_value = work.get("doi")
-    doi = doi_value if isinstance(doi_value, str) else ""
-    return "row:" + title + "|" + doi.casefold().strip() + "|" + url.strip()
 
 
 def _question_text(essay_id: str) -> str:

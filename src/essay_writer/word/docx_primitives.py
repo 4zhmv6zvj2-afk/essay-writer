@@ -380,11 +380,6 @@ def heading_parts(text: str) -> tuple[int, str]:
     return min(len(match.group(1)), 3), match.group(2).strip()
 
 
-def docx_temp(path: Path) -> Path:
-    """The one temporary name for a Word file that is still being written."""
-    return Path(path).with_suffix(".docx.tmp")
-
-
 _STALE_STYLES_WITH_EFFECTS_REL = (
     "http://schemas.microsoft.com/office/2007/relationships/stylesWithEffects"
 )

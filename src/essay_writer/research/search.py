@@ -860,15 +860,6 @@ def _load_prior_abstract_files(essay_id: str) -> list[dict[str, Any]]:
     return load_prior_abstract_files(essay_id)
 
 
-def _save_openalex_abstracts(
-    essay_id: str,
-    card: dict[str, Any],
-    pdf_dois: set[str],
-) -> list[dict[str, Any]]:
-    """Older name for the abstract save. OpenAlex and Consensus share it."""
-    return _save_lookup_abstracts(essay_id, card, pdf_dois)
-
-
 def _http_url(value: object) -> str | None:
     if not isinstance(value, str):
         return None

@@ -109,13 +109,6 @@ class WordTitle:
     text: str
 
 
-def prose_of(value: object) -> str:
-    """The sentence a ``StripReport`` carries, or the string itself."""
-    if isinstance(value, StripReport):
-        return value.text
-    return value if isinstance(value, str) else ""
-
-
 def parse_confirmed_question(
     value: object,
     *,

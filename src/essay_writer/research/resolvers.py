@@ -20,7 +20,6 @@ from typing import Any, Final
 
 from decision_model import DecisionFallbackTracker
 from essay_writer import __version__
-from essay_writer.brief.programme import FREE_RESOLVERS, PAID_RESOLVERS
 from essay_writer.decisions.rerank import rerank_search_candidates
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.source_relevance import (
@@ -163,20 +162,6 @@ def openalex_api_key() -> str | None:
     if raw:
         return raw
     return setup_store.read_setup_secret("OPENALEX_API_KEY")
-
-
-def _paid_name(text: str) -> str | None:
-    lowered = text.casefold()
-    for name in PAID_RESOLVERS:
-        if name in lowered:
-            return name
-    return None
-
-
-def refuse_paid_resolver(name: object) -> str | None:
-    if not isinstance(name, str) or not name.strip():
-        return None
-    return _paid_name(name)
 
 
 def _normalize_title(title: str) -> str:
@@ -743,10 +728,6 @@ def field_provenance(source: dict[str, Any]) -> dict[str, str]:
     return mapping
 
 
-def allowed_free_resolver(name: str) -> bool:
-    return name.strip().casefold() in FREE_RESOLVERS
-
-
 _OPENALEX_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.openalex.org"})
 _SNOWBALL_MAX_SEEDS: Final[int] = 3
 _SNOWBALL_MAX_REQUESTS: Final[int] = 7
@@ -1072,20 +1053,6 @@ def _snowball_work_record_with_abstract(
         ),
     }
     return record, abstract_full
-
-
-def _snowball_work_record(
-    work: Mapping[str, Any],
-    *,
-    extra_secrets: Sequence[str] = (),
-    co_citation_count: int = 0,
-) -> dict[str, Any] | None:
-    built = _snowball_work_record_with_abstract(
-        work,
-        extra_secrets=extra_secrets,
-        co_citation_count=co_citation_count,
-    )
-    return built[0] if built is not None else None
 
 
 def _snowball_dedupe_key(work: Mapping[str, Any], record: Mapping[str, Any]) -> str:

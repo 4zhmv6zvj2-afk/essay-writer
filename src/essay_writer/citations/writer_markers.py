@@ -1101,16 +1101,6 @@ def _advance_clause_start(text: str, clause_start: int, scan_from: int, end: int
     return start
 
 
-def _clause_before_year(line_prefix: str) -> str:
-    """Return the current clause immediately before a bracketed year.
-
-    Sentence-ending punctuation splits clauses, while initials (`T.`, `T.W.`,
-    `T.-W.`) and citation/title abbreviations (`et al.`, `Dr.`) stay intact.
-    """
-    start = _advance_clause_start(line_prefix, 0, 0, len(line_prefix))
-    return line_prefix[start:]
-
-
 def _strip_possessive(text: str) -> str:
     return re.sub(r"(?:['\u2019]s|['\u2019])\Z", "", text.strip())
 
@@ -1536,15 +1526,6 @@ def _check_writer_pack(
                             if issue is not None:
                                 return issue
     return None
-
-
-def marker_issue_next(code: str, *, action: str, target: str = "the draft") -> str:
-    """Tailored plain-English next-step instruction matching a MarkerIssue code."""
-    if code == "references-from-model":
-        return f"Remove any reference list or reference lines from {target}, then {action}."
-    if code == "source-marker":
-        return f"Fix the source markers in {target} using valid saved source IDs, then {action}."
-    return f"Replace any bare citations in {target} with valid saved-source markers, then {action}."
 
 
 def check_writer(

@@ -193,11 +193,6 @@ def debug_log_wipe_speech(text: str) -> bool:
     return bool(_DEBUG_WIPE_SPEECH.fullmatch(token))
 
 
-def wipe_debug_log_file() -> bool:
-    """Remove debug.log when it exists. Prefer wipe_operator_log_files for FO wipe."""
-    return wipe_operator_log_files().get(LOG_FILENAME, False)
-
-
 def _tool_count() -> int:
     return len(diagnostics_health.VNEXT_HEALTH_DOORS)
 
