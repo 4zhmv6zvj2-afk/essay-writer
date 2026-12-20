@@ -78,7 +78,7 @@ _NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
 _COVER_KEY_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-]+")
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9-])"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
 _ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"

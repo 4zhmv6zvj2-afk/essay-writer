@@ -11,7 +11,7 @@ from docx import Document
 from decision_model.scrubber import REDACTED as SCRUBBER_REDACTED
 from decision_model.scrubber import DefaultTextScrubber
 from essay_writer.diagnostics import redaction as diag_redaction
-from essay_writer.domain.ir import StudentSeedNote
+from essay_writer.domain.ir import CoverSpec, StudentSeedNote
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     replace_citation_markers_with_slots,
@@ -29,9 +29,9 @@ from essay_writer.domain.stylometry_cleaning import (
     scrub_excerpt,
 )
 from essay_writer.engine.fsm import apply_micro_writing_sheet
-from essay_writer.engine.gates import _EMAIL_RE as GATES_EMAIL_RE
+from essay_writer.engine.gates import blocked_cover_field_keys
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.word.writing_sheet_extract import _DRAFT_LABEL_RE, extract_writing_sheet
+from essay_writer.word.writing_sheet_extract import extract_writing_sheet
 
 
 def _new_store(tmp_path: Path, name: str, essay_id: str) -> SequenceStore:
@@ -41,29 +41,31 @@ def _new_store(tmp_path: Path, name: str, essay_id: str) -> SequenceStore:
 
 
 @pytest.mark.parametrize(
-    ("text", "email"),
+    ("prefix", "local_email", "suffix", "expected_tail"),
     [
-        ("聯絡student@example.com查詢", "student@example.com"),
-        ("a@example.com香港", "a@example.com"),
-        ("聯絡alice@example.org查詢詳情", "alice@example.org"),
+        ("聯絡", "student@example.com", "查詢", "查詢"),
+        ("", "a@example.com", "香港", "香港"),
+        ("聯絡", "alice@example.org", "查詢詳情", "查詢詳情"),
+        ("聯絡", "student@example.com", "-查詢", "-查詢"),
+        ("", "alice@example.com", "-HK", "-HK"),
+        ("", "alice@example.com", "--urgent", "--urgent"),
+        ("", "alice@example.com", "-", "-"),
+        ("", "alice@example.com", "-foo.bar", ""),
     ],
 )
-def test_cjk_adjacent_email_redaction_and_anonymity_gate(text: str, email: str) -> None:
-    excerpt = scrub_excerpt(text)
-    assert email not in excerpt
-    assert "[redacted-email]" in excerpt
+def test_cjk_and_hyphen_adjacent_email_redaction_and_anonymity_gate(
+    prefix: str,
+    local_email: str,
+    suffix: str,
+    expected_tail: str,
+) -> None:
+    text = f"{prefix}{local_email}{suffix}"
+    assert scrub_excerpt(text) == f"{prefix}[redacted-email]{expected_tail}"
+    assert diag_redaction.scrub(text) == f"{prefix}{diag_redaction.REDACTED}{expected_tail}"
+    assert DefaultTextScrubber().scrub(text) == f"{prefix}{SCRUBBER_REDACTED}{expected_tail}"
 
-    scrubbed = diag_redaction.scrub(text)
-    assert email not in scrubbed
-    assert diag_redaction.REDACTED in scrubbed
-
-    dm_scrubbed = DefaultTextScrubber().scrub(text)
-    assert email not in dm_scrubbed
-    assert SCRUBBER_REDACTED in dm_scrubbed
-
-    match = GATES_EMAIL_RE.search(text)
-    assert match is not None
-    assert match.group(0) == email
+    cover = CoverSpec(required_fields=(), anonymous_marking=True, field_values=(("Note", text),))
+    assert blocked_cover_field_keys(cover) == ["Note"]
 
 
 @pytest.mark.parametrize(
@@ -161,6 +163,44 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
         "Next.",
     ]
 
+    for nested, expected_page, expected_stripped, expected_slotted in (
+        ("研究（見 [@S1, p. 12]）指出。", "12", "研究（見 ）指出。", "研究（見 [src01]）指出。"),
+        ("研究（見［@S1, p. 12］）指出。", "12", "研究（見 ）指出。", "研究（見[src01]）指出。"),
+        ("（如 [@S1] 所述）", None, "（如 所述）", "（如 [src01] 所述）"),
+        ("【見 [@S1, p. 12]】", "12", "【見 】", "【見 [src01]】"),
+    ):
+        nested_anchors = extract_citation_anchors(nested)
+        assert len(nested_anchors) == 1
+        assert nested_anchors[0].source_id == "S1"
+        assert nested_anchors[0].page == expected_page
+        assert strip_citation_markers(nested) == expected_stripped
+        assert replace_citation_markers_with_slots(nested, {"S1": "src01"}) == expected_slotted
+
+    for claim_wrap, expected_stripped, expected_slotted in (
+        (
+            "【fabricated claim 99% @S1】",
+            "【fabricated claim 99% 】",
+            "【fabricated claim 99% [src01]】",
+        ),
+        (
+            "［fabricated claim 99% @S1］",
+            "［fabricated claim 99% ］",
+            "［fabricated claim 99% [src01]］",
+        ),
+    ):
+        claim_anchors = extract_citation_anchors(claim_wrap)
+        assert len(claim_anchors) == 1
+        assert claim_anchors[0].source_id == "S1"
+        assert claim_anchors[0].page is None
+        assert claim_anchors[0].raw_marker == "@S1"
+        assert strip_citation_markers(claim_wrap) == expected_stripped
+        assert replace_citation_markers_with_slots(claim_wrap, {"S1": "src01"}) == expected_slotted
+
+    for fw_id in ("Claim @S1１.", "Claim ［@S1１］."):
+        fw_anchors = extract_citation_anchors(fw_id)
+        assert all(anchor.source_id != "S1１" for anchor in fw_anchors)
+        assert all(anchor.source_id.isascii() for anchor in fw_anchors)
+
 
 @pytest.mark.parametrize(
     "draft_line",
@@ -171,18 +211,21 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
     ],
 )
 def test_writing_sheet_extract_accepts_unicode_colons(draft_line: str) -> None:
-    assert _DRAFT_LABEL_RE.match(draft_line.splitlines()[0]) is not None
-
     doc = Document()
     doc.add_heading("Introduction", level=1)
     doc.add_paragraph("[Section guide]")
-    doc.add_paragraph("Explain the main policy issue.")
+    doc.add_paragraph("Background： this is normal guide prose.")
+    doc.add_paragraph("Note﹕ not a draft label.")
     doc.add_paragraph(draft_line)
+    doc.add_paragraph("Summary： additional student prose.")
     buf = io.BytesIO()
     doc.save(buf)
 
     extracted = extract_writing_sheet(buf.getvalue())
-    assert extracted["sections"][0]["paragraphs"] == ["香港樓價太高"]
+    assert extracted["sections"][0]["paragraphs"] == [
+        "香港樓價太高",
+        "Summary： additional student prose.",
+    ]
 
 
 @pytest.mark.parametrize(

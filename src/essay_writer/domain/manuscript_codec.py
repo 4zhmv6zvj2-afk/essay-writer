@@ -168,21 +168,21 @@ def is_non_page_locator(text: str) -> bool:
 
 
 # Full-width/CJK citation brackets support bilingual notes and pre-normalization;
-# citations/writer_markers.py enforces strict ASCII [@S#] markers in final English manuscripts.
+# citations/writer_markers.py checks ASCII `[` brackets on drafted English manuscripts.
 _CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；]")
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]"
-    r"|［([^［］@]*+@S[1-9]\d*+[^［］]*+)］"
-    r"|【([^【】@]*+@S[1-9]\d*+[^【】]*+)】"
-    r"|（([^（）@]*+@S[1-9]\d*+[^（）]*+)）"
+    r"\[([^\[\]@]*+@S[1-9][0-9]*+[^\[\]]*+)\]"
+    r"|［([^［］\[\]@]*+@S[1-9][0-9]*+[^［］\[\]]*+)］"
+    r"|【([^【】\[\]@]*+@S[1-9][0-9]*+[^【】\[\]]*+)】"
+    r"|（([^（）\[\]［］【】@]*+@S[1-9][0-9]*+[^（）\[\]［］【】]*+)）"
 )
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
-    rf"@S([1-9]\d*)(?:[,，]\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
+    rf"@S([1-9][0-9]*)(?:[,，]\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
     rf"|{_CJK_PAGE_PAT}"
     rf"|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9０-９])))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A@S([1-9]\d*)(?:[,，]\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})"
+    rf"\A@S([1-9][0-9]*)(?:[,，]\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})"
     rf"|{_CJK_PAGE_PAT}"
     rf"|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
 )
@@ -206,7 +206,7 @@ _SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
 _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
     "and & of for the in on to at by with de del della da di du dos das la le les des los las van von der den 't wa bin".split()
 )
-_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9]\d*)")
+_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9][0-9]*)")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
@@ -695,7 +695,7 @@ def _bracket_match_inner(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or ""
 
 
-def _is_fullwidth_paren_cite_inner(inner: str) -> bool:
+def _is_cjk_bracket_cite_inner(inner: str) -> bool:
     parts = [part.strip() for part in _CITE_SEMI_RE.split(inner) if part.strip()]
     if not parts:
         return False
@@ -706,9 +706,9 @@ def _is_fullwidth_paren_cite_inner(inner: str) -> bool:
 
 
 def _is_cite_bracket_match(match: re.Match[str]) -> bool:
-    fw_paren_inner = match.group(4)
-    if fw_paren_inner is not None:
-        return _is_fullwidth_paren_cite_inner(fw_paren_inner)
+    cjk_inner = match.group(2) or match.group(3) or match.group(4)
+    if cjk_inner is not None:
+        return _is_cjk_bracket_cite_inner(cjk_inner)
     return True
 
 

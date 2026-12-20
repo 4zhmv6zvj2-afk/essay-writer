@@ -17,7 +17,7 @@ _ENUM_NUMERAL_PAT: Final[str] = (
 CJK_RE: Final[re.Pattern[str]] = re.compile(rf"[{_CJK_CHAR_CLASS}]")
 INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”')
 EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9-])"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
 BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?:"

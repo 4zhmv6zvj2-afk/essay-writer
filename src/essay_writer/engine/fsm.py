@@ -1255,6 +1255,46 @@ def next_section_slice(
     )
 
 
+def _anchor_bullets_only_profile(
+    raw_sheet_profile: StylometricProfile,
+    anchor: StylometricProfile,
+) -> StylometricProfile:
+    """Floor zeroed or undersized bullet-only Writing Sheet metrics to the active baseline."""
+    return StylometricProfile(
+        mode="writing_sheet",
+        sample_hashes=raw_sheet_profile.sample_hashes,
+        sentence_len_mean=max(raw_sheet_profile.sentence_len_mean, anchor.sentence_len_mean),
+        sentence_len_std=max(raw_sheet_profile.sentence_len_std, anchor.sentence_len_std),
+        clause_depth_mean=max(raw_sheet_profile.clause_depth_mean, anchor.clause_depth_mean),
+        nominalization_rate=(
+            raw_sheet_profile.nominalization_rate
+            if raw_sheet_profile.nominalization_rate > 0.0
+            else anchor.nominalization_rate
+        ),
+        discourse_marker_rate=(
+            raw_sheet_profile.discourse_marker_rate
+            if raw_sheet_profile.discourse_marker_rate > 0.0
+            else anchor.discourse_marker_rate
+        ),
+        passive_voice_ratio=(
+            raw_sheet_profile.passive_voice_ratio
+            if raw_sheet_profile.passive_voice_ratio > 0.0
+            else anchor.passive_voice_ratio
+        ),
+        integral_citation_ratio=(
+            raw_sheet_profile.integral_citation_ratio
+            if raw_sheet_profile.integral_citation_ratio > 0.0
+            else anchor.integral_citation_ratio
+        ),
+        long_word_rate=(
+            raw_sheet_profile.long_word_rate
+            if raw_sheet_profile.long_word_rate > 0.0
+            else anchor.long_word_rate
+        ),
+        scrubbed_excerpts=raw_sheet_profile.scrubbed_excerpts,
+    )
+
+
 def apply_micro_writing_sheet(
     store: SequenceStore,
     seed_notes: Sequence[StudentSeedNote],
@@ -1336,43 +1376,7 @@ def apply_micro_writing_sheet(
         )
         if bullets_only:
             anchor = base_for_blend if base_for_blend is not None else standard_profile()
-            sheet_profile = StylometricProfile(
-                mode="writing_sheet",
-                sample_hashes=raw_sheet_profile.sample_hashes,
-                sentence_len_mean=max(
-                    raw_sheet_profile.sentence_len_mean, anchor.sentence_len_mean
-                ),
-                sentence_len_std=max(raw_sheet_profile.sentence_len_std, anchor.sentence_len_std),
-                clause_depth_mean=max(
-                    raw_sheet_profile.clause_depth_mean, anchor.clause_depth_mean
-                ),
-                nominalization_rate=(
-                    raw_sheet_profile.nominalization_rate
-                    if raw_sheet_profile.nominalization_rate > 0.0
-                    else anchor.nominalization_rate
-                ),
-                discourse_marker_rate=(
-                    raw_sheet_profile.discourse_marker_rate
-                    if raw_sheet_profile.discourse_marker_rate > 0.0
-                    else anchor.discourse_marker_rate
-                ),
-                passive_voice_ratio=(
-                    raw_sheet_profile.passive_voice_ratio
-                    if raw_sheet_profile.passive_voice_ratio > 0.0
-                    else anchor.passive_voice_ratio
-                ),
-                integral_citation_ratio=(
-                    raw_sheet_profile.integral_citation_ratio
-                    if raw_sheet_profile.integral_citation_ratio > 0.0
-                    else anchor.integral_citation_ratio
-                ),
-                long_word_rate=(
-                    raw_sheet_profile.long_word_rate
-                    if raw_sheet_profile.long_word_rate > 0.0
-                    else anchor.long_word_rate
-                ),
-                scrubbed_excerpts=raw_sheet_profile.scrubbed_excerpts,
-            )
+            sheet_profile = _anchor_bullets_only_profile(raw_sheet_profile, anchor)
         else:
             sheet_profile = raw_sheet_profile
 
