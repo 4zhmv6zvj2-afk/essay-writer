@@ -34,9 +34,29 @@ For manual or offline install notes, see [docs/antigravity-setup.md](docs/antigr
 
 If you use **DeepSeek Harness**, attach the local plugin bundle with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). It mounts `essay_writer` and `essay_reviewer` over stdio, writes zero secrets to disk, and shares `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
 
-### Linux (or other MCP hosts)
+### Other standard MCP hosts (macOS & Linux)
 
-Download a verified release archive and run `./bootstrap.sh` (or, from a git checkout, `uv sync --extra dev`), then attach the `essay-writer` and `essay-writer --reviewer` stdio servers to your MCP host. Native Windows is not supported. To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
+Download a verified release archive and run `./bootstrap.sh` (or, from a git checkout, `uv sync --extra dev`), then point your MCP host at the absolute `.venv/bin/essay-writer` binary for both the writer server and the isolated `--reviewer` server:
+
+```json
+{
+  "mcpServers": {
+    "essay-writer": {
+      "command": "/path/to/essay-writer/.venv/bin/essay-writer",
+      "args": []
+    },
+    "essay-reviewer": {
+      "command": "/path/to/essay-writer/.venv/bin/essay-writer",
+      "args": ["--reviewer"]
+    }
+  }
+}
+```
+
+- **Directly verified hosts:** Antigravity App (macOS, `2026-07-28`), Grok Bot (`2025-11-25`), DeepSeek Harness / `dsh` (`2026-07-28`).
+- **Standard MCP (`stdio`, `2025-11-25` floor + `2026-07-28`):** Compatible with other local stdio MCP clients (e.g. Claude Desktop, Claude Code, Codex CLI, Cherry Studio, Cursor, LM Studio).
+
+Native Windows is not supported. To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
 
 ## What you get
 
@@ -203,7 +223,7 @@ Dependency files: `uv.lock` is the developer lockfile, `requirements-ci.txt` pin
 
 From 0.9.19 onward, each GitHub release ships the wheel, the source distribution (`.tar.gz`), `SHA256SUMS`, a `.sigstore.json` bundle for each of those three files, and `provenance.intoto.jsonl`. (Releases 0.9.15 through 0.9.18 shipped only the wheel, sdist, and `SHA256SUMS` without signatures or attestations.)
 
-Download all `0.16.6` release files into one directory (`essay_writer-0.16.6-py3-none-any.whl`, `essay_writer-0.16.6.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
+Download all `0.17.0` release files into one directory (`essay_writer-0.17.0-py3-none-any.whl`, `essay_writer-0.17.0.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
 
 ```bash
 # 1. Verify SHA-256 checksums
@@ -211,16 +231,16 @@ shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # 2. Verify Sigstore signatures against the release workflow identity on main
 cosign verify-blob \
-  --bundle essay_writer-0.16.6-py3-none-any.whl.sigstore.json \
+  --bundle essay_writer-0.17.0-py3-none-any.whl.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.16.6-py3-none-any.whl
+  essay_writer-0.17.0-py3-none-any.whl
 
 cosign verify-blob \
-  --bundle essay_writer-0.16.6.tar.gz.sigstore.json \
+  --bundle essay_writer-0.17.0.tar.gz.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.16.6.tar.gz
+  essay_writer-0.17.0.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
@@ -229,11 +249,11 @@ cosign verify-blob \
   SHA256SUMS
 
 # 3. Verify GitHub build provenance attestations
-gh attestation verify essay_writer-0.16.6-py3-none-any.whl \
+gh attestation verify essay_writer-0.17.0-py3-none-any.whl \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
-gh attestation verify essay_writer-0.16.6.tar.gz \
+gh attestation verify essay_writer-0.17.0.tar.gz \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
@@ -242,7 +262,7 @@ gh attestation verify essay_writer-0.16.6.tar.gz \
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:
 
 ```bash
-git checkout v0.16.6
+git checkout v0.17.0
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild

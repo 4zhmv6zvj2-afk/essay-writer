@@ -1,6 +1,6 @@
 # Architecture
 
-Essay Writer is a model-assisted, confirm-gated academic essay workflow served over MCP. Chat front ends (**Antigravity App** on macOS and **Essay Bot** on Grok Bot) call the 8-tool MCP surface (7 writer tools — 6 essay workflow tools plus standalone `camp_cite` — and 1 isolated reviewer tool), while the package owns the 5-phase state machine, single-file `sequence.db` persistence, opened-PDF verification, deterministic gates, independent review sealing, portable sequence handoff, and Word output.
+Essay Writer is a model-assisted, confirm-gated academic essay workflow served over MCP. Chat front ends (**Antigravity App** on macOS, **DeepSeek Harness** (`dsh`), **Essay Bot** on Grok Bot, and other standard stdio MCP clients) call the 8-tool MCP surface (7 writer tools — 6 essay workflow tools plus standalone `camp_cite` — and 1 isolated reviewer tool), while the package owns the 5-phase state machine, single-file `sequence.db` persistence, opened-PDF verification, deterministic gates, independent review sealing, portable sequence handoff, and Word output.
 
 ## Layout
 
