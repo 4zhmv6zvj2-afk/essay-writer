@@ -10,6 +10,16 @@ from typing import Any, Final, Literal, Protocol
 SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
 
 SourceStatus = Literal["cited", "planned", "unused"]
+SourceVerificationStatus = Literal[
+    "reviewed_supported",
+    "review_no_flags",
+    "review_flagged",
+    "review_outdated",
+    "unreviewed",
+]
+
+MAX_DRAFT_CITATIONS_PER_SOURCE: Final[int] = 12
+MAX_DRAFT_CITATION_CHARS: Final[int] = 400
 
 _SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d{0,9})\Z")
 _MARKER_RE: Final[re.Pattern[str]] = re.compile(r"@(S[1-9]\d*)(?![0-9A-Za-z_])")
@@ -105,6 +115,26 @@ class SourceUsageSection:
 
 
 @dataclass(frozen=True)
+class SourceDraftCitation:
+    section_id: str
+    section_heading: str
+    sentence_id: str | None
+    text: str
+    page: str | None
+    kind: Literal["sentence", "visual"] = "sentence"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "section_id": self.section_id,
+            "section_heading": self.section_heading,
+            "sentence_id": self.sentence_id,
+            "text": self.text,
+            "page": self.page,
+            "kind": self.kind,
+        }
+
+
+@dataclass(frozen=True)
 class SourceReviewNote:
     section_id: str
     sentence_id: str | None
@@ -145,6 +175,8 @@ class SourceCardView:
     review_notes: tuple[SourceReviewNote, ...]
     quotes: tuple[str, ...]
     printed_pages: tuple[str, ...]
+    draft_citations: tuple[SourceDraftCitation, ...] = ()
+    verification_status: SourceVerificationStatus | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -167,6 +199,8 @@ class SourceCardView:
             "review_notes": [n.to_dict() for n in self.review_notes],
             "quotes": list(self.quotes),
             "printed_pages": list(self.printed_pages),
+            "draft_citations": [c.to_dict() for c in self.draft_citations],
+            "verification_status": self.verification_status,
         }
 
 
@@ -381,15 +415,27 @@ def _coerce_project(
     )
 
 
+def _bound_citation_text(raw: str) -> str:
+    collapsed = " ".join(raw.split())
+    if len(collapsed) > MAX_DRAFT_CITATION_CHARS:
+        return f"{collapsed[: MAX_DRAFT_CITATION_CHARS - 1]}…"
+    return collapsed
+
+
 def _collect_draft_usage(
     manuscript_map: Mapping[str, Any] | None,
-) -> tuple[dict[str, tuple[SourceUsageSection, ...]], dict[str, str]]:
+) -> tuple[
+    dict[str, tuple[SourceUsageSection, ...]],
+    dict[str, str],
+    dict[str, tuple[SourceDraftCitation, ...]],
+]:
     if manuscript_map is None:
-        return {}, {}
+        return {}, {}, {}
 
     section_headings: dict[str, str] = {}
-    # source_id -> section_id -> [heading, pages_list, pages_seen, count]
+    # source_id -> section_id -> (heading, pages_list, pages_seen, counter)
     per_source: dict[str, dict[str, tuple[str, list[str], set[str], list[int]]]] = {}
+    citations_by_source: dict[str, list[SourceDraftCitation]] = {}
 
     def _record(source_id: str, sec_id: str, heading: str, page: str | None) -> None:
         sec_map = per_source.setdefault(source_id, {})
@@ -406,6 +452,37 @@ def _collect_draft_usage(
             seen.add(page)
             pages.append(page)
 
+    def _append_citation(
+        source_id: str,
+        sec_id: str,
+        heading: str,
+        sentence_id: str | None,
+        text: str,
+        pages: list[str],
+        kind: Literal["sentence", "visual"],
+    ) -> None:
+        if not text:
+            return
+        bucket = citations_by_source.setdefault(source_id, [])
+        if len(bucket) >= MAX_DRAFT_CITATIONS_PER_SOURCE:
+            return
+        joined_pages = ", ".join(pages) if pages else None
+        bucket.append(
+            SourceDraftCitation(
+                section_id=sec_id,
+                section_heading=heading,
+                sentence_id=sentence_id,
+                text=text,
+                page=joined_pages,
+                kind=kind,
+            )
+        )
+
+    def _record_page_order(pages_by_sid: dict[str, list[str]], sid: str, page: str | None) -> None:
+        sid_pages = pages_by_sid.setdefault(sid, [])
+        if page is not None and page not in sid_pages:
+            sid_pages.append(page)
+
     for raw_sec in _as_seq(manuscript_map.get("sections")):
         sec = _as_mapping(raw_sec)
         if sec is None:
@@ -421,44 +498,67 @@ def _collect_draft_usage(
                 if unit is None:
                     continue
                 locked_ids: set[str] = set()
+                unit_pages_by_sid: dict[str, list[str]] = {}
                 for raw_anchor in _as_seq(unit.get("locked_citations")):
                     anchor = _as_mapping(raw_anchor)
                     if anchor is None:
                         continue
                     sid = _str(anchor.get("source_id")).strip()
                     if sid:
+                        page = _opt_str(anchor.get("page"))
                         locked_ids.add(sid)
-                        _record(sid, sec_id, heading, _opt_str(anchor.get("page")))
+                        _record(sid, sec_id, heading, page)
+                        _record_page_order(unit_pages_by_sid, sid, page)
                 text = _str(unit.get("text"))
                 for match in _MARKER_RE.finditer(text):
                     sid = match.group(1)
                     if sid not in locked_ids:
                         _record(sid, sec_id, heading, None)
+                        _record_page_order(unit_pages_by_sid, sid, None)
+                cleaned_text = _bound_citation_text(text)
+                if cleaned_text:
+                    unit_id = _opt_str(unit.get("sentence_id"))
+                    for sid, sid_pages in unit_pages_by_sid.items():
+                        _append_citation(
+                            sid, sec_id, heading, unit_id, cleaned_text, sid_pages, "sentence"
+                        )
 
         for raw_visual in _as_seq(sec.get("visuals")):
             visual = _as_mapping(raw_visual)
             if visual is None:
                 continue
             label_ids: set[str] = set()
+            visual_pages_by_sid: dict[str, list[str]] = {}
             for raw_anchor in _as_seq(visual.get("label_citations")):
                 anchor = _as_mapping(raw_anchor)
                 if anchor is None:
                     continue
                 sid = _str(anchor.get("source_id")).strip()
                 if sid:
+                    page = _opt_str(anchor.get("page"))
                     label_ids.add(sid)
-                    _record(sid, sec_id, heading, _opt_str(anchor.get("page")))
-            visual_text = " ".join(
-                (
-                    _str(visual.get("label")),
-                    _str(visual.get("caption")),
-                    _str(visual.get("source_note")),
-                )
-            )
+                    _record(sid, sec_id, heading, page)
+                    _record_page_order(visual_pages_by_sid, sid, page)
+            caption = _str(visual.get("caption"))
+            label = _str(visual.get("label"))
+            source_note = _str(visual.get("source_note"))
+            visual_text = " ".join((label, caption, source_note))
             for match in _MARKER_RE.finditer(visual_text):
                 sid = match.group(1)
                 if sid not in label_ids:
                     _record(sid, sec_id, heading, None)
+                    _record_page_order(visual_pages_by_sid, sid, None)
+            chosen_raw = next(
+                (part for part in (caption, label, source_note) if part.strip()),
+                "",
+            )
+            cleaned_visual = _bound_citation_text(chosen_raw)
+            if cleaned_visual:
+                visual_id = _opt_str(visual.get("visual_id"))
+                for sid, sid_pages in visual_pages_by_sid.items():
+                    _append_citation(
+                        sid, sec_id, heading, visual_id, cleaned_visual, sid_pages, "visual"
+                    )
 
     result: dict[str, tuple[SourceUsageSection, ...]] = {}
     for sid, sec_map in per_source.items():
@@ -471,7 +571,28 @@ def _collect_draft_usage(
             )
             for sec_id, (heading, pages, _seen, counter) in sec_map.items()
         )
-    return result, section_headings
+    citations_tuple_map = {sid: tuple(items) for sid, items in citations_by_source.items()}
+    return result, section_headings, citations_tuple_map
+
+
+def _compute_verification_status(
+    *,
+    status: SourceStatus,
+    review_notes: tuple[SourceReviewNote, ...],
+    review_passed: bool | None,
+    review_is_current: bool,
+) -> SourceVerificationStatus | None:
+    if review_notes:
+        return "review_flagged"
+    if status != "cited":
+        return None
+    if review_passed is None:
+        return "unreviewed"
+    if not review_is_current:
+        return "review_outdated"
+    if review_passed:
+        return "reviewed_supported"
+    return "review_no_flags"
 
 
 def _collect_planned_claims(
@@ -600,7 +721,7 @@ def build_sources_view(
     )
     review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
 
-    draft_by_id, section_headings = _collect_draft_usage(manuscript_map)
+    draft_by_id, section_headings, draft_citations_by_id = _collect_draft_usage(manuscript_map)
     planned_by_id = _collect_planned_claims(claim_graph_map, section_headings)
     review_by_id = _collect_review_notes(verdict_map)
 
@@ -624,12 +745,20 @@ def build_sources_view(
         year = _str(rec.get("year")).strip()
         draft_sections = draft_by_id.get(sid, ())
         planned_claims = planned_by_id.get(sid, ())
+        review_notes = review_by_id.get(sid, ())
+        draft_citations = draft_citations_by_id.get(sid, ())
         if draft_sections:
             status: SourceStatus = "cited"
         elif planned_claims:
             status = "planned"
         else:
             status = "unused"
+        verification_status = _compute_verification_status(
+            status=status,
+            review_notes=review_notes,
+            review_passed=review_passed,
+            review_is_current=review_is_current,
+        )
         is_missing = sid in missing_set
         pdf_uri = None if is_missing else _validate_pdf_file_uri(uris_map.get(sid))
         cards.append(
@@ -650,9 +779,11 @@ def build_sources_view(
                 key_findings=_str_tuple(rec.get("key_findings")),
                 planned_claims=planned_claims,
                 draft_sections=draft_sections,
-                review_notes=review_by_id.get(sid, ()),
+                review_notes=review_notes,
                 quotes=_str_tuple(rec.get("quotes")),
                 printed_pages=_str_tuple(rec.get("printed_pages")),
+                draft_citations=draft_citations,
+                verification_status=verification_status,
             )
         )
 

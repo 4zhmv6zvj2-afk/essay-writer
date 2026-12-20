@@ -6,6 +6,12 @@ import {
 import { z } from "zod";
 
 type SourceStatus = "cited" | "planned" | "unused";
+type SourceVerificationStatus =
+  | "reviewed_supported"
+  | "review_no_flags"
+  | "review_flagged"
+  | "review_outdated"
+  | "unreviewed";
 type FilterKey = "all" | SourceStatus;
 
 interface EssayProjectOption {
@@ -35,6 +41,15 @@ interface SourceUsageSection {
   citation_count: number;
 }
 
+interface SourceDraftCitation {
+  section_id: string;
+  section_heading: string;
+  sentence_id: string | null;
+  text: string;
+  page: string | null;
+  kind: "sentence" | "visual";
+}
+
 interface SourceReviewNote {
   section_id: string;
   sentence_id: string | null;
@@ -61,7 +76,9 @@ interface SourceCardView {
   key_findings: string[];
   planned_claims: SourceUsageClaim[];
   draft_sections: SourceUsageSection[];
+  draft_citations: SourceDraftCitation[];
   review_notes: SourceReviewNote[];
+  verification_status: SourceVerificationStatus | null;
   quotes: string[];
   printed_pages: string[];
 }
@@ -299,6 +316,29 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
         }))
       : [];
 
+    const draft_citations: SourceDraftCitation[] = Array.isArray(entry.draft_citations)
+      ? entry.draft_citations
+          .filter((c): c is Record<string, unknown> => isRecord(c) && typeof c.text === "string")
+          .map((c) => ({
+            section_id: asString(c.section_id),
+            section_heading: asString(c.section_heading),
+            sentence_id: asOptString(c.sentence_id),
+            text: asString(c.text),
+            page: asOptString(c.page),
+            kind: c.kind === "visual" ? "visual" : "sentence",
+          }))
+      : [];
+
+    const verStatusRaw = entry.verification_status;
+    const verification_status: SourceVerificationStatus | null =
+      verStatusRaw === "reviewed_supported" ||
+      verStatusRaw === "review_no_flags" ||
+      verStatusRaw === "review_flagged" ||
+      verStatusRaw === "review_outdated" ||
+      verStatusRaw === "unreviewed"
+        ? verStatusRaw
+        : null;
+
     const review_notes: SourceReviewNote[] = Array.isArray(entry.review_notes)
       ? entry.review_notes.filter(isRecord).map((n) => ({
           section_id: asString(n.section_id),
@@ -327,7 +367,9 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       key_findings: asStringArray(entry.key_findings),
       planned_claims,
       draft_sections,
+      draft_citations,
       review_notes,
+      verification_status,
       quotes: asStringArray(entry.quotes),
       printed_pages: asStringArray(entry.printed_pages),
     });
@@ -374,6 +416,120 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     sources,
     empty_reason: asOptString(candidate.empty_reason),
   };
+}
+
+function pagesMatch(citPage: string | null, claimPage: string | null): boolean {
+  if (!citPage || !claimPage) {
+    return false;
+  }
+  const target = claimPage.trim();
+  if (!target) {
+    return false;
+  }
+  return citPage
+    .split(",")
+    .map((p) => p.trim())
+    .includes(target);
+}
+
+function matchPlannedClaim(
+  cit: SourceDraftCitation,
+  plannedClaims: SourceUsageClaim[],
+): SourceUsageClaim | null {
+  const withQuote = plannedClaims.filter((c) => c.quote_or_fact.trim().length > 0);
+  if (withQuote.length === 0) {
+    return null;
+  }
+  const inSection = withQuote.filter((c) => c.section_id && c.section_id === cit.section_id);
+  if (cit.page) {
+    const exactPage = inSection.filter((c) => pagesMatch(cit.page, c.page));
+    if (exactPage.length > 0) {
+      return exactPage[0];
+    }
+  }
+  if (inSection.length === 1) {
+    return inSection[0];
+  }
+  if (inSection.length === 0 && cit.page) {
+    const byPage = withQuote.filter((c) => pagesMatch(cit.page, c.page));
+    if (byPage.length === 1) {
+      return byPage[0];
+    }
+  }
+  return null;
+}
+
+function buildVerificationPill(card: SourceCardView): HTMLElement | null {
+  const status = card.verification_status;
+  if (!status) {
+    return null;
+  }
+  if (status === "reviewed_supported") {
+    return el("span", "pill pill-cited", "Reviewed · supported");
+  }
+  if (status === "review_no_flags") {
+    return el("span", "pill pill-no-flags", "No flags in review");
+  }
+  if (status === "review_flagged") {
+    const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
+    return el("span", hasBlocker ? "pill pill-danger" : "pill pill-warning", "Check claim");
+  }
+  if (status === "review_outdated") {
+    return el("span", "pill pill-warning", "Review outdated");
+  }
+  return el("span", "pill pill-unused", "Not yet reviewed");
+}
+
+function buildDraftProofPair(
+  cit: SourceDraftCitation,
+  matched: SourceUsageClaim | null,
+): HTMLElement {
+  const pair = el("div", "usage-pair");
+  const sectionLabel = cit.section_heading || cit.section_id || "Section";
+  const kickerParts = [`In your essay · ${sectionLabel}`];
+  if (cit.page) {
+    kickerParts.push(`p. ${cit.page}`);
+  }
+  if (cit.kind === "visual") {
+    kickerParts.push("Visual");
+  }
+  pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
+  pair.appendChild(el("p", "usage-essay-text", cit.text));
+  if (matched && matched.quote_or_fact.trim()) {
+    const backing = el("p", "usage-backing");
+    const label = matched.page ? `From paper (p. ${matched.page}): ` : "From paper: ";
+    backing.appendChild(el("strong", "usage-backing-label", label));
+    backing.appendChild(document.createTextNode(`“${matched.quote_or_fact.trim()}”`));
+    pair.appendChild(backing);
+  }
+  return pair;
+}
+
+function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
+  const pair = el("div", "usage-pair");
+  const kickerParts: string[] = [];
+  const sectionLabel = claim.section_heading || claim.section_id;
+  if (sectionLabel) {
+    kickerParts.push(sectionLabel);
+  }
+  if (claim.rhetorical_move) {
+    kickerParts.push(claim.rhetorical_move);
+  }
+  if (claim.page) {
+    kickerParts.push(`p. ${claim.page}`);
+  }
+  if (kickerParts.length > 0) {
+    pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
+  }
+  pair.appendChild(el("p", "usage-essay-text", claim.claim_text));
+  if (claim.quote_or_fact.trim()) {
+    const backing = el("p", "usage-backing");
+    const label = claim.page ? `From paper (p. ${claim.page}): ` : "From paper: ";
+    backing.appendChild(el("strong", "usage-backing-label", label));
+    backing.appendChild(document.createTextNode(`“${claim.quote_or_fact.trim()}”`));
+    pair.appendChild(backing);
+  }
+  return pair;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -456,7 +612,18 @@ function buildAskContextText(card: SourceCardView): string {
       }
     }
   }
-  if (card.draft_sections.length > 0) {
+  if (card.draft_citations.length > 0) {
+    bodyLines.push("Draft citations:");
+    for (const cit of card.draft_citations.slice(0, 2)) {
+      const label = sanitizeSingleLine(cit.section_heading || cit.section_id, 120);
+      const page = cit.page ? ` (p. ${sanitizeSingleLine(cit.page, 40)})` : "";
+      const kind = cit.kind === "visual" ? " [visual]" : "";
+      const snippet = sanitizeSingleLine(cit.text, 300);
+      if (snippet) {
+        bodyLines.push(`- ${label}${page}${kind}: ${snippet}`);
+      }
+    }
+  } else if (card.draft_sections.length > 0) {
     bodyLines.push("Cited in sections:");
     for (const sec of card.draft_sections) {
       const label = sanitizeSingleLine(sec.heading || sec.section_id, 200);
@@ -703,14 +870,63 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   }
 
   const hasUsage =
+    card.draft_citations.length > 0 ||
     card.draft_sections.length > 0 ||
     card.planned_claims.length > 0 ||
     card.review_notes.length > 0;
   if (hasUsage) {
     const usageBlock = el("div", "section-block");
-    usageBlock.appendChild(el("h4", "section-label", "Used in your essay"));
+    const headerRow = el("div", "section-header-row");
+    headerRow.appendChild(el("h4", "section-label", "Used in your essay"));
+    const verPill = buildVerificationPill(card);
+    if (verPill) {
+      headerRow.appendChild(verPill);
+    }
+    usageBlock.appendChild(headerRow);
 
-    if (card.draft_sections.length > 0 || card.planned_claims.length > 0) {
+    if (card.draft_citations.length > 0) {
+      const pairsWrap = el("div", "usage-pairs");
+      const visibleCount = 3;
+      const visible = card.draft_citations.slice(0, visibleCount);
+      const rest = card.draft_citations.slice(visibleCount);
+      for (const cit of visible) {
+        pairsWrap.appendChild(
+          buildDraftProofPair(cit, matchPlannedClaim(cit, card.planned_claims)),
+        );
+      }
+      if (rest.length > 0) {
+        const moreDetails = el("details", "disclosure-inline");
+        moreDetails.appendChild(
+          el(
+            "summary",
+            "details-summary",
+            `Show ${rest.length} more draft citation${rest.length === 1 ? "" : "s"}`,
+          ),
+        );
+        const moreWrap = el("div", "usage-pairs disclosure-inline-body");
+        for (const cit of rest) {
+          moreWrap.appendChild(
+            buildDraftProofPair(cit, matchPlannedClaim(cit, card.planned_claims)),
+          );
+        }
+        moreDetails.appendChild(moreWrap);
+        pairsWrap.appendChild(moreDetails);
+      }
+      usageBlock.appendChild(pairsWrap);
+
+      const draftedSectionIds = new Set(card.draft_citations.map((c) => c.section_id));
+      const remainingPlanned = card.planned_claims.filter(
+        (claim) => !draftedSectionIds.has(claim.section_id),
+      );
+      if (remainingPlanned.length > 0) {
+        usageBlock.appendChild(el("div", "usage-sublabel", "Planned"));
+        const plannedWrap = el("div", "usage-pairs");
+        for (const claim of remainingPlanned) {
+          plannedWrap.appendChild(buildPlannedProofPair(claim));
+        }
+        usageBlock.appendChild(plannedWrap);
+      }
+    } else if (card.draft_sections.length > 0) {
       const list = el("ul", "bullet-list");
       for (const sec of card.draft_sections) {
         const li = document.createElement("li");
@@ -726,26 +942,21 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         }
         list.appendChild(li);
       }
-      for (const claim of card.planned_claims) {
-        const li = document.createElement("li");
-        li.appendChild(el("span", "claim-text", claim.claim_text));
-        const metaParts: string[] = [];
-        const sectionLabel = claim.section_heading || claim.section_id;
-        if (sectionLabel) {
-          metaParts.push(sectionLabel);
-        }
-        if (claim.rhetorical_move) {
-          metaParts.push(claim.rhetorical_move);
-        }
-        if (claim.page) {
-          metaParts.push(`p. ${claim.page}`);
-        }
-        if (metaParts.length > 0) {
-          li.appendChild(el("span", "claim-meta", metaParts.join(" · ")));
-        }
-        list.appendChild(li);
-      }
       usageBlock.appendChild(list);
+      if (card.planned_claims.length > 0) {
+        usageBlock.appendChild(el("div", "usage-sublabel", "Planned"));
+        const plannedWrap = el("div", "usage-pairs");
+        for (const claim of card.planned_claims) {
+          plannedWrap.appendChild(buildPlannedProofPair(claim));
+        }
+        usageBlock.appendChild(plannedWrap);
+      }
+    } else if (card.planned_claims.length > 0) {
+      const plannedWrap = el("div", "usage-pairs");
+      for (const claim of card.planned_claims) {
+        plannedWrap.appendChild(buildPlannedProofPair(claim));
+      }
+      usageBlock.appendChild(plannedWrap);
     }
 
     for (const note of card.review_notes) {

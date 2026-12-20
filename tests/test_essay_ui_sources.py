@@ -591,6 +591,289 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: "   "}).lower()
 
 
+def _assert_no_floats(value: Any, path: str = "$") -> None:
+    if isinstance(value, float):
+        raise AssertionError(f"Unexpected float at {path}: {value!r}")
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _assert_no_floats(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            _assert_no_floats(item, f"{path}[{i}]")
+
+
+def test_build_sources_view_extracts_draft_citations_with_bounds() -> None:
+    from essay_ui import SourceDraftCitation, build_sources_view
+
+    long_sentence = "Word   " * 80 + "[@S1, p. 12]."
+    many_sentences = [
+        {
+            "sentence_id": f"m{i}",
+            "text": f"Sentence {i} citing @S2.",
+            "origin": "assistant",
+            "locked_citations": [{"source_id": "S2", "page": str(i), "raw_marker": "@S2"}],
+        }
+        for i in range(1, 16)
+    ]
+
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": "S1", "title": "One", "authors": ["Smith, A."], "year": "2024"},
+                {"source_id": "S2", "title": "Two", "authors": ["Jones, B."], "year": "2023"},
+                {"source_id": "S3", "title": "Three", "authors": ["Lee, C."], "year": "2022"},
+            ]
+        },
+        manuscript={
+            "title": "Proof Pairing",
+            "ir_sha256": "a" * 64,
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Analysis",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "s1",
+                                "text": "  Multi-page   claim\nwith spaces [@S1, p. 4; @S1, p. 7; @S1, p. 4].  ",
+                                "origin": "assistant",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "4", "raw_marker": "@S1"},
+                                    {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                    {"source_id": "S1", "page": "4", "raw_marker": "@S1"},
+                                ],
+                            },
+                            {
+                                "sentence_id": "s2",
+                                "text": "Fallback marker @S3 without locked anchor.",
+                                "origin": "assistant",
+                                "locked_citations": [],
+                            },
+                            {
+                                "sentence_id": "s3",
+                                "text": long_sentence,
+                                "origin": "assistant",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "12", "raw_marker": "@S1"}
+                                ],
+                            },
+                            *many_sentences,
+                        ]
+                    ],
+                    "visuals": [
+                        {
+                            "visual_id": "fig-1",
+                            "kind": "figure",
+                            "label": "Figure label [@S1]",
+                            "label_citations": [
+                                {"source_id": "S1", "page": "9", "raw_marker": "@S1"}
+                            ],
+                            "caption": "Preferred caption text.",
+                            "source_note": "Fallback source note.",
+                        },
+                        {
+                            "visual_id": "tbl-1",
+                            "kind": "table",
+                            "label": "Table label with @S3.",
+                            "label_citations": [],
+                            "caption": "   ",
+                            "source_note": "Source note fallback.",
+                        },
+                        {
+                            "visual_id": "tbl-2",
+                            "kind": "table",
+                            "label": "",
+                            "label_citations": [
+                                {"source_id": "S3", "page": "15", "raw_marker": "@S3"}
+                            ],
+                            "caption": "",
+                            "source_note": "Only source note.",
+                        },
+                    ],
+                }
+            ],
+        },
+        active_essay_id="MOD1001-1",
+    )
+
+    by_id = {c.source_id: c for c in payload.sources}
+
+    s1_cits = by_id["S1"].draft_citations
+    assert len(s1_cits) == 3
+    assert isinstance(s1_cits[0], SourceDraftCitation)
+    assert s1_cits[0].section_id == "sec-1"
+    assert s1_cits[0].section_heading == "Analysis"
+    assert s1_cits[0].sentence_id == "s1"
+    assert s1_cits[0].page == "4, 7"
+    assert s1_cits[0].kind == "sentence"
+    assert s1_cits[0].text == "Multi-page claim with spaces [@S1, p. 4; @S1, p. 7; @S1, p. 4]."
+
+    # Long text collapsed and capped at 400 chars ending with ellipsis.
+    assert len(s1_cits[1].text) == 400
+    assert s1_cits[1].text.endswith("…")
+    assert "  " not in s1_cits[1].text
+
+    # Visual prefers caption over label and source_note.
+    assert s1_cits[2].kind == "visual"
+    assert s1_cits[2].sentence_id == "fig-1"
+    assert s1_cits[2].page == "9"
+    assert s1_cits[2].text == "Preferred caption text."
+
+    # Capped at 12 draft citations per source.
+    assert len(by_id["S2"].draft_citations) == 12
+    assert by_id["S2"].draft_citations[0].sentence_id == "m1"
+    assert by_id["S2"].draft_citations[-1].sentence_id == "m12"
+
+    # Fallback raw @S3 markers in sentence and visuals.
+    s3_cits = by_id["S3"].draft_citations
+    assert [c.kind for c in s3_cits] == ["sentence", "visual", "visual"]
+    assert s3_cits[0].page is None
+    assert s3_cits[1].text == "Table label with @S3."
+    assert s3_cits[2].text == "Only source note."
+    assert s3_cits[2].page == "15"
+
+    # Zero floats anywhere in serialized payload.
+    _assert_no_floats(payload.to_dict())
+
+
+def test_build_sources_view_verification_statuses_all_states() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "Cited clean", "authors": ["A"], "year": "2024"},
+            {"source_id": "S2", "title": "Cited flagged", "authors": ["B"], "year": "2024"},
+            {"source_id": "S3", "title": "Planned only", "authors": ["C"], "year": "2024"},
+            {"source_id": "S4", "title": "Unused", "authors": ["D"], "year": "2024"},
+        ]
+    }
+    claim_graph = {
+        "thesis_or_purpose": "Test",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Planned claim",
+                "rhetorical_move": "argument",
+                "evidence_refs": [{"source_id": "S3", "page": "2", "quote_or_fact": "Fact"}],
+            }
+        ],
+    }
+    manuscript = {
+        "title": "Test",
+        "ir_sha256": "a" * 64,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "Body",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s1",
+                            "text": "Claim one @S1 and two @S2.",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "1", "raw_marker": "@S1"},
+                                {"source_id": "S2", "page": "2", "raw_marker": "@S2"},
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            }
+        ],
+    }
+    flag_note = {
+        "section_id": "sec-1",
+        "sentence_id": "s1",
+        "source_id": "S2",
+        "essay_claim": "Overstated claim",
+        "source_says": "Modest effect",
+        "suggested_fix": "Hedge claim",
+        "severity": "advisory",
+    }
+
+    # 1. No review verdict yet -> unreviewed for cited, None for planned/unused
+    p_unrev = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict=None,
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_unrev.sources}
+    assert by_id["S1"].verification_status == "unreviewed"
+    assert by_id["S2"].verification_status == "unreviewed"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 2. Outdated verdict -> review_outdated for cited clean, review_flagged for flagged
+    p_outdated = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "b" * 64,
+            "passed": True,
+            "claim_support_notes": [flag_note],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_outdated.sources}
+    assert by_id["S1"].verification_status == "review_outdated"
+    assert by_id["S2"].verification_status == "review_flagged"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 3. Current passing verdict -> reviewed_supported for cited clean
+    p_pass = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={"ir_sha256": "a" * 64, "passed": True, "claim_support_notes": []},
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_pass.sources}
+    assert by_id["S1"].verification_status == "reviewed_supported"
+    assert by_id["S2"].verification_status == "reviewed_supported"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 4. Current failing verdict with note on S2 only -> S1 review_no_flags, S2 review_flagged
+    p_fail = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "a" * 64,
+            "passed": False,
+            "claim_support_notes": [flag_note],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_fail.sources}
+    assert by_id["S1"].verification_status == "review_no_flags"
+    assert by_id["S2"].verification_status == "review_flagged"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 5. Review note on a non-cited source still yields review_flagged
+    p_noncited_note = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "a" * 64,
+            "passed": False,
+            "claim_support_notes": [{**flag_note, "source_id": "S3"}],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_noncited_note.sources}
+    assert by_id["S3"].verification_status == "review_flagged"
+    _assert_no_floats(p_noncited_note.to_dict())
+
+
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
 
@@ -655,6 +938,16 @@ def test_sources_html_bundle_static_invariants() -> None:
         assert token in html, f"Missing required token in sources.html: {token}"
 
     # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
+    # Proof pairing tokens must be present in the compiled bundle.
+    for token in (
+        "usage-pair",
+        "usage-backing",
+        "Not yet reviewed",
+        "From paper",
+        "draft_citations",
+    ):
+        assert token in html, f"Missing required token in sources.html: {token}"
+    assert "Reviewed · supported" in html or r"Reviewed \xB7 supported" in html
     assert "ref-box" not in html, (
         "Always-visible .ref-box should be replaced by Full citation toggle"
     )

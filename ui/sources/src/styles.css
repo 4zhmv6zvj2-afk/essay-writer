@@ -183,6 +183,12 @@ body {
   border-color: transparent;
 }
 
+.pill-no-flags {
+  background: var(--ui-bg-secondary);
+  color: var(--ui-text-success);
+  border-color: var(--ui-border-secondary);
+}
+
 .pill-planned {
   background: var(--ui-bg-info);
   color: var(--ui-text-info);
@@ -421,7 +427,74 @@ body {
 .section-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+
+.section-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+
+.usage-pairs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.usage-pair {
+  border-left: 2px solid var(--ui-border-primary);
+  padding-left: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.usage-kicker {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--ui-text-tertiary);
+}
+
+.usage-essay-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ui-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.usage-backing {
+  margin: 1px 0 0;
+  padding-left: 8px;
+  font-size: 12.25px;
+  line-height: 1.48;
+  color: var(--ui-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.usage-backing-label {
+  font-weight: 600;
+  color: var(--ui-text-secondary);
+}
+
+.usage-sublabel {
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--ui-text-tertiary);
+}
+
+.disclosure-inline {
+  padding-top: 2px;
+}
+
+.disclosure-inline-body {
+  margin-top: 8px;
 }
 
 .section-label {
