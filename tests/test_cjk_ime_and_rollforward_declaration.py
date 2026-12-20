@@ -266,7 +266,16 @@ def test_writing_sheet_extract_normalizes_fullwidth_source_markers() -> None:
                     "交通費貴 @S１",
                     "租金負擔重（＠Ｓ１，第５至８頁）",
                     "多源佐證 ＠ｓ１２",
-                    "Email note alice＠s1.example.com and bob@s2.example.org",
+                    (
+                        "Email note "
+                        + "alice"
+                        + "＠"
+                        + "s1.example.com"
+                        + " and "
+                        + "bob"
+                        + "@"
+                        + "s2.example.org"
+                    ),
                 ],
             }
         ]
