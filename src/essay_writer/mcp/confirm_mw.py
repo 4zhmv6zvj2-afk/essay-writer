@@ -23,6 +23,14 @@ from typing import Any, Final, Literal
 from mcp import types
 
 from essay_writer.domain.ir import PendingAction, content_sha256
+from essay_writer.mcp.popup_copy import (
+    checkpoint_popup_copy,
+    default_module_label,
+    generic_empty_message,
+    generic_popup_copy,
+    reopen_module_popup_copy,
+    roll_forward_popup_copy,
+)
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
 from essay_writer.workspace.paths import (
@@ -35,6 +43,11 @@ from essay_writer.workspace.paths import (
     sequence_numbers,
     uploads_dir,
     workspace_root,
+)
+from essay_writer.workspace.ui_language import (
+    UiLanguage,
+    load_ui_language,
+    normalize_ui_language,
 )
 
 MIN_PROTOCOL_VERSION: Final[str] = "2025-11-25"
@@ -309,77 +322,10 @@ def supports_elicitation(client_capabilities: Mapping[str, Any] | None) -> bool:
     return False
 
 
-@dataclass(frozen=True)
-class _CheckpointPopupCopy:
-    header: str
-    decision_title: str
-    decision_description: str
-    option_titles: tuple[str, str]
-    note_description: str
-
-
-_CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
-    "approve_plan": _CheckpointPopupCopy(
-        header="Checkpoint 1 — Approve Essay Plan",
-        decision_title="Plan approval",
-        decision_description=(
-            "Approve this essay plan to unlock drafting, or decline to make changes first."
-        ),
-        option_titles=("Approve plan and start drafting", "Not yet — request changes"),
-        note_description="Optional feedback or requested changes to the plan.",
-    ),
-    "writing_sheet_skip": _CheckpointPopupCopy(
-        header="Checkpoint 3 — Micro Writing Sheet",
-        decision_title="Writing style sheet",
-        decision_description=(
-            "Skip the short Micro Writing Sheet and start drafting now, or cancel to fill one out first."
-        ),
-        option_titles=(
-            "Skip writing sheet and start drafting",
-            "Cancel — fill writing sheet first",
-        ),
-        note_description="Optional reason or voice preference.",
-    ),
-    "approve_draft": _CheckpointPopupCopy(
-        header="Checkpoint 4 — Final Draft Approval",
-        decision_title="Final draft approval",
-        decision_description=(
-            "Approve this reviewed draft to create your final Word file, or decline to request revisions."
-        ),
-        option_titles=("Approve final draft for Word export", "Not yet — request revisions"),
-        note_description="Optional revision note if you want changes first.",
-    ),
-    "delete_project": _CheckpointPopupCopy(
-        header="Delete Essay",
-        decision_title="Delete confirmation",
-        decision_description="Permanently delete this essay project, or cancel to keep it.",
-        option_titles=("Permanently delete essay", "Cancel — keep essay"),
-        note_description="Optional note.",
-    ),
-    "delete_module": _CheckpointPopupCopy(
-        header="Delete Module",
-        decision_title="Delete module confirmation",
-        decision_description=(
-            "Permanently delete this entire module and all its unarchived versions, "
-            "or cancel to keep it."
-        ),
-        option_titles=("Permanently delete module", "Cancel — keep module"),
-        note_description="Optional note.",
-    ),
-    "restore_backup": _CheckpointPopupCopy(
-        header="Restore Backup Snapshot",
-        decision_title="Restore confirmation",
-        decision_description=(
-            "Restore this saved backup snapshot and overwrite your current draft state, "
-            "or cancel to keep your current draft."
-        ),
-        option_titles=(
-            "Restore backup (overwrite current draft)",
-            "Cancel — keep current draft",
-        ),
-        note_description="Optional note.",
-    ),
-}
+def _resolve_popup_language(ui_language: str | None) -> UiLanguage:
+    if ui_language is None:
+        return load_ui_language()
+    return normalize_ui_language(ui_language, strict=False)
 
 
 def _workspace_pending_dir(dirname: str) -> Path:
@@ -930,11 +876,16 @@ def _validate_decision_schema(decision: Mapping[str, Any]) -> None:
             raise ValueError("Elicitation oneOf entries require a non-empty title string.")
 
 
-def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequestFormParams:
+def build_elicitation_form_params(
+    pending: PendingAction,
+    *,
+    ui_language: str | None = None,
+) -> types.ElicitRequestFormParams:
     """Build and validate MCP Form-mode ``ElicitRequestFormParams`` using ``oneOf`` titles."""
     if not isinstance(pending, PendingAction):
         raise TypeError(f"pending must be PendingAction, got {type(pending).__name__}")
 
+    lang = _resolve_popup_language(ui_language)
     preview_excerpt = pending.diff_preview.strip()
     if len(preview_excerpt) > 600:
         preview_excerpt = preview_excerpt[:597].rstrip() + "..."
@@ -945,94 +896,21 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
         from_docx = bool(pending.payload.get("from_docx"))
         fresh_start = pending.payload.get("fresh_start") is True
         parent_archived = bool(pending.payload.get("parent_archived", True))
-        if fresh_start:
-            raw_target = pending.payload.get("target_stage")
-            target_stage = 1 if (not isinstance(raw_target, bool) and raw_target == 1) else 2
-            header = f"Start Version {child_num} (Fresh start)"
-            if target_stage == 1:
-                lead = (
-                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                    f"I'll start Version {child_num} fresh from Stage 1 (Brief and voice), keeping your "
-                    "research files and provenance while clearing the old plan and draft — or type "
-                    "Stage 2 (Evidence and plan) in Other stage."
-                    if parent_archived
-                    else f"Version {parent_num} stays untouched. I'll start Version {child_num} fresh "
-                    "from Stage 1 (Brief and voice), keeping your research files and provenance while "
-                    "clearing the old plan and draft — or type Stage 2 (Evidence and plan) in Other stage."
-                )
-                confirm_title = "Stage 1 — Brief and voice (fresh start)"
-                decision_desc = (
-                    f"Start Version {child_num} fresh from Stage 1 (Brief and voice) to update your "
-                    "brief or voice profile while keeping research files and provenance, "
-                    f"or cancel to keep Version {parent_num} as it is."
-                )
-                other_desc = (
-                    "Optional: leave blank for Stage 1 (brief and voice), or type Stage 2 "
-                    "(Evidence and plan). Stages 3–5 are not available for a fresh start."
-                )
-            else:
-                lead = (
-                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                    f"I'll start Version {child_num} fresh from Stage 2 (Evidence and plan), keeping your "
-                    "brief, voice profile, research files, and provenance while clearing the old plan and "
-                    "draft — or type Stage 1 (brief and voice) in Other stage to change those too."
-                    if parent_archived
-                    else f"Version {parent_num} stays untouched. I'll start Version {child_num} fresh "
-                    "from Stage 2 (Evidence and plan), keeping your brief, voice profile, research files, "
-                    "and provenance while clearing the old plan and draft — or type Stage 1 (brief and "
-                    "voice) in Other stage to change those too."
-                )
-                confirm_title = "Stage 2 — Evidence and plan (Recommended)"
-                decision_desc = (
-                    f"Start Version {child_num} fresh from Stage 2 (Evidence and plan), keeping your "
-                    "brief, voice profile, research files, and provenance while clearing the old plan "
-                    f"and draft, or cancel to keep Version {parent_num} as it is."
-                )
-                other_desc = (
-                    "Optional: leave blank for Stage 2 (Evidence and plan), or type Stage 1 "
-                    "(brief and voice) if you also want to change the brief or voice profile. "
-                    "Stages 3–5 are not available for a fresh start."
-                )
-        else:
-            if from_docx and parent_archived:
-                lead = (
-                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                    f"I'll start Version {child_num} from your edited Word file — choose Stage 4 to check "
-                    "and review your edits, or type Stage 1 (brief), Stage 2 (sources and plan), or "
-                    "Stage 3 (drafting) in Other stage."
-                )
-            elif from_docx:
-                lead = (
-                    f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
-                    "edited Word file — choose Stage 4 to check and review your edits, or type Stage 1 "
-                    "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
-                )
-            elif parent_archived:
-                lead = (
-                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                    f"I'll start Version {child_num} from your saved essay — choose Stage 4 to check and "
-                    "revise your draft, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 "
-                    "(drafting) in Other stage."
-                )
-            else:
-                lead = (
-                    f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
-                    "saved essay — choose Stage 4 to check and revise your draft, or type Stage 1 "
-                    "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
-                )
-            header = f"Start Version {child_num}"
-            confirm_title = "Stage 4 — Verify and revise (Recommended)"
-            decision_desc = (
-                "Choose Stage 4 (Verify and revise) to check and review your edits, "
-                f"or cancel to keep Version {parent_num} as it is."
-            )
-            other_desc = (
-                "Optional: leave blank for Stage 4, or type Stage 1 (brief), "
-                "Stage 2 (sources and plan), or Stage 3 (drafting). "
-                "Stage 5 (final Word export) is not allowed until edits are checked."
-            )
+        raw_target = pending.payload.get("target_stage")
+        target_stage = 1 if (not isinstance(raw_target, bool) and raw_target == 1) else 2
+        rf_copy = roll_forward_popup_copy(
+            lang=lang,
+            parent_num=parent_num,
+            child_num=child_num,
+            from_docx=from_docx,
+            fresh_start=fresh_start,
+            parent_archived=parent_archived,
+            target_stage=target_stage,
+        )
         message = (
-            f"{header}\n\n{lead}\n\n{preview_excerpt}" if preview_excerpt else f"{header}\n\n{lead}"
+            f"{rf_copy.header}\n\n{rf_copy.lead}\n\n{preview_excerpt}"
+            if preview_excerpt
+            else f"{rf_copy.header}\n\n{rf_copy.lead}"
         )
         raw_params: dict[str, Any] = {
             "mode": "form",
@@ -1041,39 +919,36 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
                 "type": "object",
                 "properties": {
                     "decision": _titled_decision_schema(
-                        title="Starting stage",
-                        description=decision_desc,
-                        confirm_title=confirm_title,
-                        discard_title=f"Cancel — keep Version {parent_num} as it is",
+                        title=rf_copy.decision_title,
+                        description=rf_copy.decision_description,
+                        confirm_title=rf_copy.confirm_title,
+                        discard_title=rf_copy.discard_title,
                     ),
                     "other_stage": {
                         "type": "string",
-                        "title": "Other stage (optional)",
-                        "description": other_desc,
+                        "title": rf_copy.other_stage_title,
+                        "description": rf_copy.other_stage_description,
                     },
                 },
                 "required": ["decision"],
             },
         }
     elif pending.action == "reopen_module_roll_forward":
-        module = str(pending.payload.get("module") or "this module")
+        module = str(pending.payload.get("module") or default_module_label(lang))
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
         fresh_start = pending.payload.get("fresh_start") is True
-        other_desc = (
-            "Optional: leave blank to keep the selected stage "
-            "(Stage 1 or Stage 2; brief and voice stay as-is on Stage 2), "
-            "or type Stage 1 if you also want to change the brief or voice. "
-            "Stages 3–5 are not available for a fresh start."
-            if fresh_start
-            else "Optional: leave blank for the selected stage (default Stage 4), "
-            "or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
+        reopen_copy = reopen_module_popup_copy(
+            lang=lang,
+            module=module,
+            parent_num=parent_num,
+            child_num=child_num,
+            fresh_start=fresh_start,
         )
-        header = f"Reopen Archived Module — {module}"
         message = (
-            f"{header}\n\n{pending.summary}\n\n{preview_excerpt}"
+            f"{reopen_copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
             if preview_excerpt
-            else f"{header}\n\n{pending.summary}"
+            else f"{reopen_copy.header}\n\n{pending.summary}"
         )
         raw_params = {
             "mode": "form",
@@ -1082,46 +957,38 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
                 "type": "object",
                 "properties": {
                     "decision": _titled_decision_schema(
-                        title="Reopen archived module",
-                        description=(
-                            f"Reopen {module} and start Version {child_num} while keeping "
-                            f"Version {parent_num} permanently archived, or cancel to leave both untouched."
-                        ),
-                        confirm_title=f"Reopen {module} and start Version {child_num} (Recommended)",
-                        discard_title=f"Cancel — keep {module} and Version {parent_num} archived",
+                        title=reopen_copy.decision_title,
+                        description=reopen_copy.decision_description,
+                        confirm_title=reopen_copy.confirm_title,
+                        discard_title=reopen_copy.discard_title,
                     ),
                     "other_stage": {
                         "type": "string",
-                        "title": "Other stage (optional)",
-                        "description": other_desc,
+                        "title": reopen_copy.other_stage_title,
+                        "description": reopen_copy.other_stage_description,
                     },
                 },
                 "required": ["decision"],
             },
         }
     else:
-        copy = _CHECKPOINT_POPUP_COPY.get(pending.action)
+        copy = checkpoint_popup_copy(pending.action, lang)
         if copy is not None:
             message = (
                 f"{copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
                 if preview_excerpt
                 else f"{copy.header}\n\n{pending.summary}"
             )
-            decision_title = copy.decision_title
-            decision_description = copy.decision_description
-            confirm_title, discard_title = copy.option_titles
-            note_description = copy.note_description
+            selected = copy
         else:
             message = (
                 f"{pending.summary}\n\n{preview_excerpt}"
                 if preview_excerpt
-                else f"Confirm this update: {pending.summary}"
+                else generic_empty_message(pending.summary, lang)
             )
-            decision_title = "Decision"
-            decision_description = "Choose whether to save this change or discard the preview."
-            confirm_title, discard_title = ("Confirm and save", "Discard preview")
-            note_description = "Optional note or brief edit instruction."
+            selected = generic_popup_copy(lang)
 
+        confirm_title, discard_title = selected.option_titles
         raw_params = {
             "mode": "form",
             "message": message,
@@ -1129,15 +996,15 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
                 "type": "object",
                 "properties": {
                     "decision": _titled_decision_schema(
-                        title=decision_title,
-                        description=decision_description,
+                        title=selected.decision_title,
+                        description=selected.decision_description,
                         confirm_title=confirm_title,
                         discard_title=discard_title,
                     ),
                     "note": {
                         "type": "string",
-                        "title": "Optional note",
-                        "description": note_description,
+                        "title": selected.note_title,
+                        "description": selected.note_description,
                     },
                 },
                 "required": ["decision"],
@@ -1149,21 +1016,29 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
     return types.ElicitRequestFormParams.model_validate(raw_params)
 
 
-def build_mrtr_input_required(pending: PendingAction) -> types.InputRequiredResult:
+def build_mrtr_input_required(
+    pending: PendingAction,
+    *,
+    ui_language: str | None = None,
+) -> types.InputRequiredResult:
     """Build an MCP ``2026-07-28`` MRTR ``InputRequiredResult`` for a staged ``PendingAction``."""
     return types.InputRequiredResult(
         request_state=pending.tx_id,
         input_requests={
             MRTR_CONFIRM_INPUT_KEY: types.ElicitRequest(
-                params=build_elicitation_form_params(pending),
+                params=build_elicitation_form_params(pending, ui_language=ui_language),
             ),
         },
     )
 
 
-def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
+def build_elicitation_request(
+    pending: PendingAction,
+    *,
+    ui_language: str | None = None,
+) -> dict[str, Any]:
     """Build an MCP ``elicitation/create`` Form-mode request with structured chat fallback."""
-    form_params = build_elicitation_form_params(pending)
+    form_params = build_elicitation_form_params(pending, ui_language=ui_language)
     return {
         "method": "elicitation/create",
         "params": form_params.model_dump(by_alias=True, exclude_none=True),
@@ -1181,9 +1056,11 @@ def build_elicitation_request(pending: PendingAction) -> dict[str, Any]:
 def build_confirmation_prompt(
     pending: PendingAction,
     client_capabilities: Mapping[str, Any] | None = None,
+    *,
+    ui_language: str | None = None,
 ) -> dict[str, Any]:
     """Return an elicitation payload when supported, or a clean chat fallback otherwise."""
-    request = build_elicitation_request(pending)
+    request = build_elicitation_request(pending, ui_language=ui_language)
     if supports_elicitation(client_capabilities):
         return {
             "mode": "elicitation",
@@ -1257,6 +1134,7 @@ async def attempt_form_elicitation(
     session: Any | None,
     client_capabilities: Mapping[str, Any] | None = None,
     related_request_id: Any | None = None,
+    ui_language: str | None = None,
 ) -> ElicitationOutcome:
     """Invoke ``session.elicit_form`` when supported by the host; return fallback outcome otherwise.
 
@@ -1269,7 +1147,7 @@ async def attempt_form_elicitation(
     if not callable(elicit_fn):
         return ElicitationOutcome(attempted=False, decision=None, fallback_reason="no_session")
 
-    request = build_elicitation_request(pending)
+    request = build_elicitation_request(pending, ui_language=ui_language)
     params = request["params"]
     try:
         response = await elicit_fn(

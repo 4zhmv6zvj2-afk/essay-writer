@@ -63,6 +63,11 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
+from essay_writer.workspace.ui_language import (
+    UiLanguage,
+    load_ui_language,
+    save_ui_language,
+)
 
 _SENSITIVE_KEY_TOKENS: Final[frozenset[str]] = frozenset(
     {
@@ -290,6 +295,7 @@ def _action_health(ctx: _SystemContext) -> types.CallToolResult:
         ctx.client_capabilities
     )
     health_res["mcp_form_elicitation"] = supports_elicitation(ctx.client_capabilities)
+    health_res["ui_language"] = load_ui_language()
     alive = health_res.get("alive") is True
     summary = (
         "Essay Writer is healthy and ready to use."
@@ -675,6 +681,27 @@ def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
     )
 
 
+_LANGUAGE_SAVED_SUMMARIES: Final[dict[UiLanguage, str]] = {
+    "en": "Saved popup and interface language: English (en).",
+    "zh-HK": "已儲存介面及彈窗語言：繁體中文（zh-HK）。作文 Word 檔案會繼續使用學術英文。",
+    "yue": "已經幫你記低介面同彈窗語言：香港廣東話（yue）。作文 Word 檔會繼續用學術英文。",
+    "zh-CN": "已保存界面及弹窗语言：简体中文（zh-CN）。论文 Word 文件将继续使用学术英文。",
+}
+
+
+def _action_set_language(ctx: _SystemContext) -> types.CallToolResult:
+    raw = require_str(ctx.args, "ui_language", "a language (en, zh-HK, yue, or zh-CN)")
+    lang = save_ui_language(raw)
+    return make_result(
+        tool="essay_system",
+        action=ctx.action,
+        ok=True,
+        summary=_LANGUAGE_SAVED_SUMMARIES[lang],
+        essay_id=ctx.essay_id,
+        data={"ui_language": lang},
+    )
+
+
 _ACTION_HANDLERS: Final[dict[str, Callable[[_SystemContext], types.CallToolResult]]] = {
     "health": _action_health,
     "setup": _action_setup,
@@ -682,6 +709,7 @@ _ACTION_HANDLERS: Final[dict[str, Callable[[_SystemContext], types.CallToolResul
     "backups": _action_backups,
     "support_bundle": _action_support_bundle,
     "copy_to_documents": _action_copy_to_documents,
+    "set_language": _action_set_language,
 }
 
 
@@ -706,7 +734,7 @@ def handle_system(
             error_code="unknown-action",
             summary=(
                 "Choose a system action: health, setup, update, backups, "
-                "support_bundle, or copy_to_documents."
+                "support_bundle, copy_to_documents, or set_language."
             ),
             essay_id=essay_id,
         )
