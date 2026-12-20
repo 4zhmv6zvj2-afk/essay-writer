@@ -1718,7 +1718,7 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
     assert (ESSAY_UI_PACKAGE / "assets" / "sources.html").is_file()
 
     graph = _essay_ui_import_graph()
-    for required in ("__init__", "sources_model", "resources"):
+    for required in ("__init__", "sources_model", "activity_model", "resources"):
         assert required in graph.modules
 
     self_imports = sorted(edge for edge in graph.load_edges if edge[0] == edge[1])
@@ -1750,7 +1750,10 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
                     forbidden_leaks.append((rel, kind, root))
                 elif root != ESSAY_UI_NAME and root not in sys.stdlib_module_names:
                     non_stdlib_leaks.append((rel, kind, root))
-                if rel == "sources_model.py" and root in _ESSAY_UI_MODEL_FORBIDDEN_IO:
+                if (
+                    rel in ("sources_model.py", "activity_model.py")
+                    and root in _ESSAY_UI_MODEL_FORBIDDEN_IO
+                ):
                     model_io_leaks.append((kind, root))
     assert forbidden_leaks == []
     assert non_stdlib_leaks == []

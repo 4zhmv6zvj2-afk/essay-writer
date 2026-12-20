@@ -298,6 +298,56 @@ def test_sequence_store_readonly_enforces_sqlite_level_write_refusal(
             conn.execute("DELETE FROM manuscript_revisions")
 
 
+def test_sequence_store_list_review_verdicts_chronological_and_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, folder = _make_sequence_folder(root)
+    store = SequenceStore(seq_id)
+
+    # Missing database returns empty list without creating files.
+    assert store.list_review_verdicts() == []
+    assert not (folder / SEQUENCE_DB_NAME).exists()
+
+    # Initialized DB with zero verdicts returns empty list.
+    store.initialize()
+    assert store.list_review_verdicts() == []
+
+    ms_v1 = store.save_manuscript(_sample_manuscript(seq_id, revision=1))
+    ms_v2 = store.save_manuscript(_sample_manuscript(seq_id, revision=2))
+    v1 = ReviewVerdict(
+        ir_sha256=ms_v1.ir_sha256,
+        passed=False,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        created_at="2026-01-01T10:00:00+00:00",
+        examiner_summary="First pass requested revisions.",
+    )
+    v2 = ReviewVerdict(
+        ir_sha256=ms_v2.ir_sha256,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        created_at="2026-01-01T11:00:00+00:00",
+        examiner_summary="Second pass approved.",
+    )
+    store.save_review_verdict(v1)
+    store.save_review_verdict(v2)
+
+    assert store.list_review_verdicts() == [v1, v2]
+    assert store.load_latest_review_verdict() == v2
+
+    # Strictly read-only handle reads chronological history with zero sidecars or byte delta.
+    db_path = folder / SEQUENCE_DB_NAME
+    before_bytes = db_path.read_bytes()
+    ro_store = SequenceStore.open_readonly(seq_id)
+    assert ro_store.list_review_verdicts() == [v1, v2]
+    assert db_path.read_bytes() == before_bytes
+    assert sorted(p.name for p in folder.glob("sequence.db*")) == [SEQUENCE_DB_NAME]
+
+
 def test_sequence_store_refuses_repo_writes_and_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

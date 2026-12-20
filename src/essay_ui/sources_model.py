@@ -7,6 +7,8 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol
 
+from essay_ui.activity_model import ActivityViewPayload
+
 SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
 
 SourceStatus = Literal["cited", "planned", "unused"]
@@ -319,6 +321,7 @@ class SourcesViewPayload:
     manuscript_sha_short: str = ""
     review_sha_short: str = ""
     decision_ai_audit: DecisionAuditSummary | None = None
+    activity: ActivityViewPayload | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -342,6 +345,7 @@ class SourcesViewPayload:
             "decision_ai_audit": (
                 self.decision_ai_audit.to_dict() if self.decision_ai_audit is not None else None
             ),
+            "activity": self.activity.to_dict() if self.activity is not None else None,
         }
 
 
@@ -995,6 +999,7 @@ def build_sources_view(
     read_only: bool = False,
     decision_ai_audit: DecisionAuditSummary | Mapping[str, Any] | None = None,
     decision_verdicts_by_id: Mapping[str, SourceDecisionVerdicts | Mapping[str, Any]] | None = None,
+    activity: ActivityViewPayload | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -1169,4 +1174,5 @@ def build_sources_view(
         manuscript_sha_short=manuscript_sha_short,
         review_sha_short=review_sha_short,
         decision_ai_audit=audit_summary,
+        activity=activity,
     )

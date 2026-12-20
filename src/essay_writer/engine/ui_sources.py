@@ -7,11 +7,19 @@ and every PDF URI is verified through ``engine.evidence_verify.resolve_verified_
 
 from __future__ import annotations
 
+import os
+import stat
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from essay_ui import EssayProjectOption, SourcesViewPayload, build_sources_view
+from essay_ui import (
+    EssayProjectOption,
+    SourcesViewPayload,
+    build_activity_view,
+    build_sources_view,
+)
 from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     style_display_name,
@@ -43,10 +51,37 @@ from essay_writer.workspace.paths import (
     refuse_absolute_symlink_chain,
     workspace_root,
 )
+from essay_writer.workspace.ui_language import load_ui_language
 
 _DEFAULT_STYLE = "harvard_ctr"
 MAX_UI_PROJECTS = 100
 MAX_UI_SOURCES = 500
+MAX_ACTIVITY_PROVENANCE_EVENTS = 200
+MAX_ACTIVITY_REVISIONS = 40
+MAX_ACTIVITY_VERDICTS = 40
+_OOXML_ZIP_MAGIC = b"PK\x03\x04"
+_STUDENT_DELIVERABLE_KEYS: tuple[tuple[str, str], ...] = (
+    ("docx_path", "Final essay (.docx)"),
+    ("findings_path", "Review findings (.docx)"),
+    ("comments_path", "Comments copy (.docx)"),
+    ("track_changes_path", "Tracked changes (.docx)"),
+)
+_BIDI_CONTROL_CHARS: frozenset[str] = frozenset(
+    {
+        "\u061c",
+        "\u200e",
+        "\u200f",
+        "\u202a",
+        "\u202b",
+        "\u202c",
+        "\u202d",
+        "\u202e",
+        "\u2066",
+        "\u2067",
+        "\u2068",
+        "\u2069",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -393,6 +428,117 @@ def _resolve_sources_pdfs(
     return pdf_uris, missing_ids
 
 
+def _has_control_or_bidi(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
+            return True
+    return False
+
+
+def _resolve_verified_deliverables(
+    seq_dir: Path,
+    raw_deliverables: Mapping[str, str],
+) -> list[dict[str, str | None]]:
+    """Return student-facing ``.docx`` deliverables with strictly confined ``file_uri`` or ``None``."""
+    seq_abs = seq_dir if seq_dir.is_absolute() else Path(os.path.abspath(seq_dir))
+    seq_dir_ok = False
+    seq_resolved: Path | None = None
+    try:
+        refuse_absolute_symlink_chain(seq_abs)
+        if not seq_abs.is_symlink() and seq_abs.is_dir():
+            seq_resolved = seq_abs.resolve()
+            seq_dir_ok = True
+    except OSError:
+        seq_dir_ok = False
+
+    out: list[dict[str, str | None]] = []
+    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+
+    for key, label in _STUDENT_DELIVERABLE_KEYS:
+        raw = raw_deliverables.get(key)
+        if not isinstance(raw, str):
+            continue
+        cleaned = raw.strip()
+        if not cleaned or _has_control_or_bidi(cleaned):
+            continue
+        normalized_parts = cleaned.replace("\\", "/").split("/")
+        if any(part == ".." for part in normalized_parts):
+            continue
+        basename = normalized_parts[-1].strip()
+        if not basename or basename.lower() == ".docx" or not basename.lower().endswith(".docx"):
+            continue
+
+        file_uri: str | None = None
+        if seq_dir_ok and seq_resolved is not None:
+            try:
+                raw_path = Path(cleaned)
+                abs_path = (
+                    raw_path
+                    if raw_path.is_absolute()
+                    else Path(os.path.abspath(seq_abs / raw_path))
+                )
+                refuse_absolute_symlink_chain(abs_path)
+                if not abs_path.is_symlink():
+                    # Check every component under seq_abs before resolving.
+                    cur = abs_path
+                    if cur.is_relative_to(seq_abs):
+                        rel_parts = cur.relative_to(seq_abs).parts
+                        walk = seq_abs
+                        symlink_hit = False
+                        for part in rel_parts:
+                            walk = walk / part
+                            if walk.is_symlink():
+                                symlink_hit = True
+                                break
+                        if not symlink_hit:
+                            resolved = abs_path.resolve()
+                            if (
+                                resolved.is_relative_to(seq_resolved)
+                                and resolved.suffix.lower() == ".docx"
+                                and resolved.name.lower() != ".docx"
+                            ):
+                                fd = os.open(resolved, open_flags)
+                                try:
+                                    st = os.fstat(fd)
+                                    if stat.S_ISREG(st.st_mode) and st.st_size > 0:
+                                        head = os.read(fd, 4)
+                                        if head == _OOXML_ZIP_MAGIC:
+                                            file_uri = resolved.as_uri()
+                                finally:
+                                    os.close(fd)
+            except (OSError, ValueError):
+                file_uri = None
+
+        out.append(
+            {
+                "key": key,
+                "label": label,
+                "filename": basename,
+                "file_uri": file_uri,
+            }
+        )
+    return out
+
+
+@dataclass(frozen=True)
+class _SelectedSnapshot:
+    contract: AssignmentContract | None
+    evidence: EvidenceCatalog | None
+    claim_graph: ClaimGraph | None
+    manuscript: ManuscriptIR | None
+    verdict: ReviewVerdict | None
+    phase: str
+    version_archived: bool
+    provenance_events: list[dict[str, Any]]
+    revisions: list[dict[str, Any]]
+    review_verdicts: list[ReviewVerdict]
+    plan_approved: bool
+    draft_approved: bool
+    is_compiled: bool
+    raw_deliverables: dict[str, str]
+
+
 def _empty_state(
     *,
     projects: list[_DiscoveredProject],
@@ -402,10 +548,12 @@ def _empty_state(
     summary: str | None = None,
 ) -> SourcesViewState:
     project_options = tuple(p.option for p in projects)
+    empty_activity = build_activity_view(ui_language=load_ui_language())
     base_payload = build_sources_view(
         projects=project_options,
         active_essay_id=active_essay_id,
         read_only=read_only,
+        activity=empty_activity,
     )
     payload_dict = base_payload.to_dict()
     if empty_reason is not None:
@@ -425,6 +573,7 @@ def _empty_state(
             counts=base_payload.counts,
             sources=base_payload.sources,
             empty_reason=empty_reason,
+            activity=empty_activity,
         )
     else:
         payload = base_payload
@@ -443,30 +592,69 @@ def _empty_state(
 def _read_selected_snapshot(
     seq_id: str,
     db_file: Path,
-) -> tuple[
-    AssignmentContract | None,
-    EvidenceCatalog | None,
-    ClaimGraph | None,
-    ManuscriptIR | None,
-    ReviewVerdict | None,
-    str,
-    bool,
-]:
+) -> _SelectedSnapshot:
     if db_file.is_symlink():
         raise OSError("sequence.db cannot be a symlink.")
     refuse_absolute_symlink_chain(db_file)
     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
-    return run_readonly_safe(
-        lambda: (
-            ro_store.load_contract(),
-            ro_store.load_evidence(),
-            ro_store.load_claim_graph(),
-            ro_store.load_latest_manuscript(),
-            ro_store.load_latest_review_verdict(),
-            compute_phase(ro_store).value,
-            ro_store.is_version_archived(),
+
+    def _read() -> _SelectedSnapshot:
+        contract = ro_store.load_contract()
+        evidence = ro_store.load_evidence()
+        claim_graph = ro_store.load_claim_graph()
+        manuscript = ro_store.load_latest_manuscript()
+        verdict = ro_store.load_latest_review_verdict()
+        phase = compute_phase(ro_store).value
+        version_archived = ro_store.is_version_archived()
+        provenance_events = ro_store.list_provenance()[-MAX_ACTIVITY_PROVENANCE_EVENTS:]
+        rev_rows = ro_store.list_manuscript_revisions()[-MAX_ACTIVITY_REVISIONS:]
+        revisions: list[dict[str, Any]] = []
+        for rev_num, rev_sha, rev_ts in rev_rows:
+            rev_ms = ro_store.load_manuscript_revision(rev_num)
+            if rev_ms is not None:
+                rev_dict = rev_ms.to_dict()
+                rev_dict["created_at"] = rev_ts
+                revisions.append(rev_dict)
+            else:
+                revisions.append(
+                    {
+                        "revision": rev_num,
+                        "ir_sha256": rev_sha,
+                        "created_at": rev_ts,
+                        "sections": [],
+                        "student_revision_log": [],
+                    }
+                )
+        review_verdicts = ro_store.list_review_verdicts()[-MAX_ACTIVITY_VERDICTS:]
+        plan_approved = ro_store.is_plan_approved()
+        if manuscript is not None:
+            draft_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+            is_compiled = ro_store.is_compiled_for(manuscript.ir_sha256)
+            raw_deliverables = (
+                ro_store.load_compiled_deliverables(manuscript.ir_sha256) if is_compiled else {}
+            )
+        else:
+            draft_approved = False
+            is_compiled = False
+            raw_deliverables = {}
+        return _SelectedSnapshot(
+            contract=contract,
+            evidence=evidence,
+            claim_graph=claim_graph,
+            manuscript=manuscript,
+            verdict=verdict,
+            phase=phase,
+            version_archived=version_archived,
+            provenance_events=provenance_events,
+            revisions=revisions,
+            review_verdicts=review_verdicts,
+            plan_approved=plan_approved,
+            draft_approved=draft_approved,
+            is_compiled=is_compiled,
+            raw_deliverables=raw_deliverables,
         )
-    )
+
+    return run_readonly_safe(_read)
 
 
 def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
@@ -500,15 +688,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
 
     seq_id = selected.option.essay_id
     try:
-        (
-            contract,
-            evidence,
-            claim_graph,
-            manuscript,
-            verdict,
-            phase,
-            version_archived,
-        ) = _read_selected_snapshot(seq_id, selected.db_file)
+        snapshot = _read_selected_snapshot(seq_id, selected.db_file)
     except (OSError, ValueError):
         reason = f"Could not read saved data for {seq_id}."
         return _empty_state(
@@ -518,6 +698,14 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
             empty_reason=reason,
             summary=reason,
         )
+
+    contract = snapshot.contract
+    evidence = snapshot.evidence
+    claim_graph = snapshot.claim_graph
+    manuscript = snapshot.manuscript
+    verdict = snapshot.verdict
+    phase = snapshot.phase
+    version_archived = snapshot.version_archived
 
     raw_style = (
         contract.referencing_style.strip()
@@ -549,6 +737,23 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
             )
         except (OSError, ValueError):
             decision_verdicts = None
+    verified_deliverables = (
+        _resolve_verified_deliverables(selected.db_file.parent, snapshot.raw_deliverables)
+        if snapshot.is_compiled
+        else []
+    )
+    activity = build_activity_view(
+        phase=phase,
+        latest_ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
+        revisions=snapshot.revisions,
+        review_verdicts=[rv.to_dict() for rv in snapshot.review_verdicts],
+        provenance_events=snapshot.provenance_events,
+        plan_approved=snapshot.plan_approved,
+        draft_approved=snapshot.draft_approved,
+        is_compiled=snapshot.is_compiled,
+        deliverables=verified_deliverables,
+        ui_language=load_ui_language(),
+    )
     payload = build_sources_view(
         contract=contract,
         evidence=capped_evidence,
@@ -566,6 +771,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         read_only=bool(selected.is_effectively_archived or version_archived),
         decision_ai_audit=decision_ai_audit,
         decision_verdicts_by_id=decision_verdicts,
+        activity=activity,
     )
     source_count = payload.counts.total
     summary = (

@@ -1,0 +1,569 @@
+"""Unit tests for the pure zero-I/O Progress & Review activity view-model."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+import pytest
+
+_BANNED_TERMS = (
+    "ir_sha256",
+    "sequence.db",
+    "?mode=ro",
+    "read-only DB",
+    "pending_tx",
+    "MCP",
+    "stdio",
+    "RevisionTicket",
+    "ClaimSupportNote",
+    "ManuscriptIR",
+    "provenance",
+    "actor",
+    "assistant",
+)
+
+_HEX_MIXED_RE = re.compile(
+    r"(?<![0-9A-Za-z])(?=[0-9a-fA-F]{8,}(?![0-9A-Za-z]))"
+    r"(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{8,}(?![0-9A-Za-z])"
+)
+_HEX_LONG_RE = re.compile(r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])")
+
+
+def _assert_no_floats(value: Any, path: str = "$") -> None:
+    if isinstance(value, float):
+        raise AssertionError(f"Unexpected float at {path}: {value!r}")
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _assert_no_floats(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            _assert_no_floats(item, f"{path}[{idx}]")
+
+
+def _iter_strings(value: Any, path: str = "$") -> list[tuple[str, str]]:
+    out: list[tuple[str, str]] = []
+    if isinstance(value, str):
+        out.append((path, value))
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            out.extend(_iter_strings(v, f"{path}.{k}"))
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            out.extend(_iter_strings(item, f"{path}[{idx}]"))
+    return out
+
+
+def _assert_no_jargon_or_hashes(payload_dict: dict[str, Any]) -> None:
+    for path, text in _iter_strings(payload_dict):
+        if path.endswith(".file_uri"):
+            continue
+        lower = text.lower()
+        for term in _BANNED_TERMS:
+            if term in ("actor", "assistant", "MCP", "stdio", "provenance"):
+                assert not re.search(rf"\b{re.escape(term)}\b", text, re.IGNORECASE), (
+                    f"Banned term {term!r} leaked at {path}: {text!r}"
+                )
+            else:
+                assert term.lower() not in lower, f"Banned term {term!r} leaked at {path}: {text!r}"
+        assert not _HEX_LONG_RE.search(text), f"Long hex hash leaked at {path}: {text!r}"
+        assert not _HEX_MIXED_RE.search(text), f"Hex hash leaked at {path}: {text!r}"
+        for ch in text:
+            code = ord(ch)
+            assert code > 0x1F and code != 0x7F and not (0x80 <= code <= 0x9F), (
+                f"Control char leaked at {path}: {text!r}"
+            )
+            assert ch not in {
+                "\u061c",
+                "\u200e",
+                "\u200f",
+                "\u202a",
+                "\u202b",
+                "\u202c",
+                "\u202d",
+                "\u202e",
+                "\u2066",
+                "\u2067",
+                "\u2068",
+                "\u2069",
+            }, f"BiDi char leaked at {path}: {text!r}"
+
+
+def _sample_section(section_id: str, heading: str, text: str) -> dict[str, Any]:
+    return {
+        "section_id": section_id,
+        "heading": heading,
+        "heading_locked_by_outline": True,
+        "paragraphs": [
+            [
+                {
+                    "sentence_id": f"{section_id}-s1",
+                    "text": text,
+                    "origin": "assistant",
+                    "locked_citations": [],
+                }
+            ]
+        ],
+        "visuals": [],
+    }
+
+
+def test_build_activity_view_empty_and_early_states() -> None:
+    from essay_ui import build_activity_view
+
+    empty = build_activity_view()
+    empty_dict = empty.to_dict()
+    assert empty.schema_version == 1
+    assert empty.ui_language == "en"
+    assert [r.role_id for r in empty.roles] == ["you", "writer", "fact_check", "reviewer"]
+    assert [e.edge_id for e in empty.flow_edges] == [
+        "you_to_writer",
+        "writer_to_fact_check",
+        "fact_check_to_reviewer",
+        "reviewer_to_writer",
+        "reviewer_to_final",
+    ]
+    assert empty.events == ()
+    assert empty.empty_reason is not None
+    assert empty.latest_draft_number is None
+    assert empty.review_round_count == 0
+    assert empty.readiness.is_ready is False
+    _assert_no_floats(empty_dict)
+    _assert_no_jargon_or_hashes(empty_dict)
+    assert json.loads(json.dumps(empty_dict)) == empty_dict
+
+    planned = build_activity_view(
+        phase="EVIDENCE_GRAPH",
+        plan_approved=True,
+        provenance_events=[
+            {
+                "event_type": "plan_approved",
+                "actor": "student",
+                "summary": "Student approved the plan",
+                "details": {"plan_approved_sha256": "1a2b3c4d5e6f7890" * 4},
+                "created_at": "2026-01-01T09:00:00+00:00",
+            },
+            {
+                "event_type": "pending_tx_saved",
+                "actor": "system",
+                "summary": "Saved pending_tx tx123",
+                "details": {},
+                "created_at": "2026-01-01T09:01:00+00:00",
+            },
+            {
+                "event_type": "profile_saved",
+                "actor": "system",
+                "summary": "Saved profile",
+                "details": {},
+                "created_at": "2026-01-01T09:02:00+00:00",
+            },
+            {
+                "event_type": "version_archived",
+                "actor": "system",
+                "summary": "Archived",
+                "details": {},
+                "created_at": "2026-01-01T09:03:00+00:00",
+            },
+        ],
+    )
+    assert len(planned.events) == 1
+    assert planned.events[0].title == "You approved the essay plan"
+    assert planned.events[0].sender_role == "you"
+    assert planned.events[0].recipient_role == "writer"
+    edges = {e.edge_id: e for e in planned.flow_edges}
+    assert edges["you_to_writer"].active is True
+    assert edges["you_to_writer"].label == "Plan approved"
+    _assert_no_floats(planned.to_dict())
+    _assert_no_jargon_or_hashes(planned.to_dict())
+
+
+def test_build_activity_view_full_multi_round_lifecycle() -> None:
+    from essay_ui import build_activity_view
+
+    sha_v1 = "1111aaaa" * 8
+    sha_v2 = "2222bbbb" * 8
+
+    revisions = [
+        {
+            "revision": 1,
+            "ir_sha256": sha_v1,
+            "created_at": "2026-01-02T10:00:00+00:00",
+            "sections": [
+                _sample_section("sec-1", "Introduction", "Initial intro text."),
+                _sample_section("sec-2", "Analysis", "Initial analysis text."),
+            ],
+            "student_revision_log": [],
+        },
+        {
+            "revision": 2,
+            "ir_sha256": sha_v2,
+            "created_at": "2026-01-02T12:00:00+00:00",
+            "sections": [
+                _sample_section("sec-1", "Introduction", "Initial intro text."),
+                _sample_section("sec-2", "Analysis", "Expanded analysis with counter-evidence."),
+            ],
+            "student_revision_log": [],
+        },
+    ]
+
+    verdicts = [
+        {
+            "ir_sha256": sha_v1,
+            "passed": False,
+            "created_at": "2026-01-02T11:00:00+00:00",
+            "examiner_summary": "Needs stronger counter-evidence in Analysis.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical analysis",
+                    "weight_percent": 40.5,
+                    "top_band_description": "Strong synthesis.",
+                }
+            ],
+            "revision_tickets": [
+                {
+                    "ticket_id": "T1",
+                    "section_id": "sec-2",
+                    "sentence_id": "sec-2-s1",
+                    "reason": "Add counter-evidence to balance the claim.",
+                    "excerpt": "Initial analysis text.",
+                    "suggested_action": "Include a contrasting study.",
+                    "status": "open",
+                }
+            ],
+            "craft_findings": [
+                {
+                    "code": "citation-overclaim",
+                    "severity": "blocker",
+                    "gate_group": "citation",
+                    "message": "Tone down universal claim in Introduction.",
+                    "section_id": "sec-1",
+                    "sentence_id": "sec-1-s1",
+                    "excerpt": "Initial intro text.",
+                    "remediation": "Narrow the claim to urban districts.",
+                }
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": "sec-2",
+                    "sentence_id": "sec-2-s1",
+                    "source_id": "S1",
+                    "essay_claim": "Policy eliminates all delays.",
+                    "source_says": "Delays fell by twelve percent during peak hours.",
+                    "suggested_fix": "State the twelve percent reduction.",
+                    "severity": "blocker",
+                }
+            ],
+        },
+        {
+            "ir_sha256": sha_v2,
+            "passed": True,
+            "created_at": "2026-01-02T13:00:00+00:00",
+            "examiner_summary": "Clear, balanced, and grounded in verified PDFs.",
+            "rubric_rows": [
+                {
+                    "criterion": "Critical analysis",
+                    "weight_percent": 40.5,
+                    "top_band_description": "Strong synthesis.",
+                }
+            ],
+            "revision_tickets": [],
+            "craft_findings": [],
+            "claim_support_notes": [
+                {
+                    "section_id": "sec-2",
+                    "sentence_id": "sec-2-s1",
+                    "source_id": "S1",
+                    "essay_claim": "Delays fell by twelve percent.",
+                    "source_says": "Peak congestion dropped by twelve percent.",
+                    "suggested_fix": "",
+                    "severity": "advisory",
+                }
+            ],
+        },
+    ]
+
+    prov = [
+        {
+            "event_type": "plan_approved",
+            "actor": "student",
+            "summary": "Student approved the essay plan",
+            "details": {},
+            "created_at": "2026-01-02T09:00:00+00:00",
+        },
+        {
+            "event_type": "manuscript_saved",
+            "actor": "assistant",
+            "summary": "Saved revision 1",
+            "details": {"revision": 1, "ir_sha256": sha_v1},
+            "created_at": "2026-01-02T10:00:00+00:00",
+        },
+        {
+            "event_type": "gate_blockers",
+            "actor": "system",
+            "summary": "1 gate blocker(s) on revision 1",
+            "details": {
+                "revision": 1,
+                "ir_sha256": sha_v1,
+                "blocker_codes": ["citation-quote-not-in-source"],
+                "blocker_code_counts": {"citation-quote-not-in-source": 1},
+            },
+            "created_at": "2026-01-02T10:15:00+00:00",
+        },
+        {
+            "event_type": "review_verdict_saved",
+            "actor": "reviewer",
+            "summary": "Recorded review verdict (FAIL)",
+            "details": {"ir_sha256": sha_v1, "passed": False},
+            "created_at": "2026-01-02T11:00:00+00:00",
+        },
+        {
+            "event_type": "manuscript_saved",
+            "actor": "assistant",
+            "summary": "Saved revision 2",
+            "details": {"revision": 2, "ir_sha256": sha_v2},
+            "created_at": "2026-01-02T12:00:00+00:00",
+        },
+        {
+            "event_type": "review_verdict_saved",
+            "actor": "reviewer",
+            "summary": "Recorded review verdict (PASS)",
+            "details": {"ir_sha256": sha_v2, "passed": True},
+            "created_at": "2026-01-02T13:00:00+00:00",
+        },
+        {
+            "event_type": "draft_approved_for_compile",
+            "actor": "student",
+            "summary": "Student approved final draft",
+            "details": {"ir_sha256": sha_v2, "revision": 2},
+            "created_at": "2026-01-02T14:00:00+00:00",
+        },
+        {
+            "event_type": "compiled",
+            "actor": "system",
+            "summary": "Compiled final deliverables for URB7010-1",
+            "details": {"ir_sha256": sha_v2, "docx_file": "URB7010-1-final.docx"},
+            "created_at": "2026-01-02T14:30:00+00:00",
+        },
+    ]
+
+    payload = build_activity_view(
+        phase="COMPLETE",
+        latest_ir_sha256=sha_v2,
+        revisions=revisions,
+        review_verdicts=verdicts,
+        provenance_events=prov,
+        plan_approved=True,
+        draft_approved=True,
+        is_compiled=True,
+        deliverables=[
+            {
+                "key": "docx_path",
+                "label": "Final essay (.docx)",
+                "filename": "URB7010-1-final.docx",
+                "file_uri": "file:///Users/student/Essays/URB7010-1-final.docx",
+            }
+        ],
+    )
+
+    data = payload.to_dict()
+    _assert_no_floats(data)
+    _assert_no_jargon_or_hashes(data)
+
+    assert payload.latest_draft_number == 2
+    assert payload.review_round_count == 2
+    assert payload.readiness.is_ready is True
+    assert payload.readiness.deliverables[0].filename == "URB7010-1-final.docx"
+    assert (
+        payload.readiness.deliverables[0].file_uri
+        == "file:///Users/student/Essays/URB7010-1-final.docx"
+    )
+
+    draft_events = [e for e in payload.events if e.kind == "draft_saved"]
+    assert draft_events[0].title == "Draft 1 saved"
+    assert draft_events[1].title == "Draft 2 saved — updated Analysis"
+    assert draft_events[1].updated_sections == ("Analysis",)
+
+    # Fact Check issues translated to plain English (no raw hyphenated code)
+    fc_issues = [e for e in payload.events if e.kind == "fact_check_issues"]
+    assert len(fc_issues) == 1
+    assert "citation-quote-not-in-source" not in " ".join(fc_issues[0].fact_check_items)
+    assert fc_issues[0].fact_check_items
+
+    # Synthesized Fact Check passed step for reviewed Draft 2 (no unresolved blockers)
+    fc_passed = [e for e in payload.events if e.kind == "fact_check_passed"]
+    assert len(fc_passed) >= 1
+    assert fc_passed[0].sender_role == "fact_check"
+    assert fc_passed[0].recipient_role == "reviewer"
+
+    # Round 1 is outdated, asks for 2 changes (1 ticket + 1 uncovered blocker craft finding)
+    rounds = [e for e in payload.events if e.kind == "review_round"]
+    assert len(rounds) == 2
+    r1, r2 = rounds
+    assert r1.review_round == 1
+    assert r1.draft_is_current is False
+    assert r1.draft_match_label == "Updated since this check"
+    assert r1.sender_role == "reviewer"
+    assert r1.recipient_role == "writer"
+    assert len(r1.requested_changes) == 2
+    assert r1.requested_changes[0].section_label == "Analysis"
+    assert r1.requested_changes[1].section_label == "Introduction"
+    assert r1.claim_checks[0].status_label == "Needs revision"
+
+    # Round 2 is current and approved
+    assert r2.review_round == 2
+    assert r2.draft_is_current is True
+    assert r2.draft_match_label == "Checked against your latest draft ✓"
+    assert r2.sender_role == "reviewer"
+    assert r2.recipient_role == "final"
+    assert r2.status_label == "Approved ✓"
+    assert r2.claim_checks[0].status_label == "Supported"
+
+    edges = {e.edge_id: e for e in payload.flow_edges}
+    assert edges["you_to_writer"].active is True
+    assert edges["writer_to_fact_check"].active is True
+    assert edges["writer_to_fact_check"].label == "Draft 2"
+    assert edges["fact_check_to_reviewer"].active is True
+    assert edges["fact_check_to_reviewer"].label == "Facts checked ✓"
+    assert edges["reviewer_to_writer"].active is True
+    assert edges["reviewer_to_writer"].label == "2 changes requested"
+    assert edges["reviewer_to_final"].active is True
+    assert edges["reviewer_to_final"].label == "Final Word ready ✓"
+
+
+def test_build_activity_view_sanitizes_jargon_and_hashes_from_dirty_inputs() -> None:
+    from essay_ui import build_activity_view
+
+    dirty_sha = "deadbeef12345678" * 4
+    dirty_text = (
+        "Check ir_sha256 deadbeef12345678 in sequence.db (?mode=ro, read-only DB) "
+        "pending_tx_saved via MCP stdio RevisionTicket ClaimSupportNote ManuscriptIR "
+        "provenance actor assistant \u202e\x07 "
+        "with a3f19b2c and " + "abcdef0123456789" * 2
+    )
+    payload = build_activity_view(
+        phase="VERIFY_AND_REVISE",
+        latest_ir_sha256=dirty_sha,
+        revisions=[
+            {
+                "revision": 1,
+                "ir_sha256": dirty_sha,
+                "sections": [_sample_section("sec-1", "Summary", "Text")],
+            }
+        ],
+        review_verdicts=[
+            {
+                "ir_sha256": dirty_sha,
+                "passed": False,
+                "examiner_summary": dirty_text,
+                "revision_tickets": [
+                    {
+                        "ticket_id": "T1",
+                        "section_id": "sec-1",
+                        "reason": dirty_text,
+                        "excerpt": "Excerpt " + dirty_text,
+                        "suggested_action": "Fix " + dirty_text,
+                        "status": "open",
+                    }
+                ],
+                "craft_findings": [],
+                "claim_support_notes": [
+                    {
+                        "section_id": "sec-1",
+                        "source_id": "S1",
+                        "essay_claim": dirty_text,
+                        "source_says": dirty_text,
+                        "suggested_fix": dirty_text,
+                        "severity": "blocker",
+                    }
+                ],
+            }
+        ],
+        provenance_events=[
+            {
+                "event_type": "plan_approved",
+                "actor": "student",
+                "summary": dirty_text,
+                "details": {},
+                "created_at": "2026-01-03T10:00:00+00:00",
+            },
+            {
+                "event_type": "manuscript_saved",
+                "actor": "assistant",
+                "summary": dirty_text,
+                "details": {"revision": 1, "ir_sha256": dirty_sha},
+                "created_at": "2026-01-03T10:05:00+00:00",
+            },
+        ],
+        deliverables=[
+            {
+                "key": "docx_path",
+                "label": "Final essay (.docx)",
+                "filename": "URB7010-1-final.docx",
+                "file_uri": "file:///Users/student/URB7010-1-final.docx",
+            }
+        ],
+        is_compiled=True,
+    )
+
+    data = payload.to_dict()
+    _assert_no_floats(data)
+    _assert_no_jargon_or_hashes(data)
+    # Normal words & .docx filename remain intact.
+    assert payload.readiness.deliverables[0].filename == "URB7010-1-final.docx"
+    # "factor" must not be mangled when scrubbing standalone "actor".
+    clean = build_activity_view(
+        review_verdicts=[
+            {
+                "ir_sha256": "a" * 64,
+                "passed": True,
+                "examiner_summary": "A key factor in this contractor study.",
+                "revision_tickets": [],
+                "craft_findings": [],
+                "claim_support_notes": [],
+            }
+        ]
+    )
+    round_ev = next(e for e in clean.events if e.kind == "review_round")
+    assert round_ev.examiner_summary == "A key factor in this contractor study."
+
+
+@pytest.mark.parametrize(
+    "bad_uri",
+    [
+        "https://example.com/essay.docx",
+        "javascript:alert(1)",
+        "file:///Users/student/a.docx\nfile:///evil",
+        "file:///Users/student/a.docx\x00.docx",
+        "file://",
+        "file://attacker.example/share/a.docx",
+        "file://localhost/tmp/a.docx",
+        "file:///",
+        "file:///a/../b.docx",
+        "file:///a/%2e%2e/b.docx",
+        "file:///a/%00.docx",
+        "file:///a/%ZZ.docx",
+        "file:///Users/student/a.pdf",
+        "file:///Users/student/a\x7f.docx",
+        "file:///Users/student/a\u202e.docx",
+        "file:///Users/student/a.docx?x=1",
+        "file:///Users/student/a.docx#top",
+        "file:///Users/student/.docx",
+        "file:///Users/student/a\\b.docx",
+    ],
+)
+def test_build_activity_view_rejects_invalid_docx_file_uris(bad_uri: str) -> None:
+    from essay_ui import build_activity_view
+
+    payload = build_activity_view(
+        is_compiled=True,
+        deliverables=[
+            {
+                "key": "docx_path",
+                "label": "Final essay (.docx)",
+                "filename": "URB7010-1-final.docx",
+                "file_uri": bad_uri,
+            }
+        ],
+    )
+    assert payload.readiness.deliverables[0].file_uri is None

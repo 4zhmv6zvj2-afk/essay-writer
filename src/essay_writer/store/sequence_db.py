@@ -1351,6 +1351,18 @@ class SequenceStore:
                 return None
             return ReviewVerdict.from_dict(json.loads(row[0]))
 
+    def list_review_verdicts(self) -> list[ReviewVerdict]:
+        with self._read_conn() as conn:
+            if conn is None:
+                return []
+            rows = conn.execute(
+                """
+                SELECT payload_json FROM review_verdicts
+                ORDER BY id ASC
+                """
+            ).fetchall()
+            return [ReviewVerdict.from_dict(json.loads(row[0])) for row in rows]
+
     def load_passing_verdict_for(self, ir_sha256: str) -> ReviewVerdict | None:
         if not isinstance(ir_sha256, str) or not ir_sha256.strip():
             return None

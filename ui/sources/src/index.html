@@ -9,7 +9,7 @@
   <body>
     <div id="app" class="app-shell">
       <header class="toolbar">
-        <div class="toolbar-inner">
+        <div id="toolbar-inner" class="toolbar-inner">
           <div class="toolbar-top">
             <div class="select-wrap">
               <label for="project-select" class="sr-only">Essay project</label>
@@ -19,6 +19,28 @@
               </svg>
             </div>
             <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+          </div>
+          <div id="tab-row" class="tab-row" role="tablist" aria-label="Essay companion views">
+            <button
+              id="tab-sources"
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="true"
+              aria-controls="content"
+            >
+              Citations &amp; Sources
+            </button>
+            <button
+              id="tab-progress"
+              type="button"
+              class="tab-btn"
+              role="tab"
+              aria-selected="false"
+              aria-controls="content"
+            >
+              Progress &amp; Review
+            </button>
           </div>
           <nav id="filter-row" class="filter-row" aria-label="Filter sources by status"></nav>
         </div>
