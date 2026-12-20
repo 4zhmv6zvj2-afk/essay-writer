@@ -224,6 +224,11 @@ _SENTENCE_HAS_REF_STYLE_CTX = re.compile(
     r"|格式|體例|体例|引用|引文|參考文獻|参考文献)"
 )
 _HARVARD_CN_SHORT_VERB = re.compile(r"(?:改用|轉用|转用|用)\s*+$")
+_HARVARD_BARE_CN_ANY_CUE = re.compile(
+    rf"(?i)(?:{_LB}(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|in|with){_RB}"
+    r"|格式|體例|体例|風格|风格|引用|引文|參考|参考|書目|书目|標準|标准"
+    r"|使用|採用|采用|遵循|依照|按照|跟從|跟从|用)"
+)
 _REF_CONTEXT_CUE = re.compile(
     rf"(?i)(?:{_LB}(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
     rf"in-text|reference\s+list|style\s+guide|footnotes?){_RB}"
@@ -633,12 +638,17 @@ def _scan_sentence_style_events(
     has_explicit_ctr = False
     has_explicit_au = False
     has_ref_style_ctx: bool | None = None
+    has_bare_cn_cue: bool | None = None
     events: list[tuple[int, str, str]] = []
 
     for h_match in _HARVARD_PHRASE.finditer(scan_harvard):
         start, end = h_match.start(), h_match.end()
         if h_match.group("bare_cn") is not None:
             if not is_ref_label:
+                if has_bare_cn_cue is None:
+                    has_bare_cn_cue = _HARVARD_BARE_CN_ANY_CUE.search(scan_harvard) is not None
+                if not has_bare_cn_cue:
+                    continue
                 prefix = scan_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
                 has_adjacent_suffix = (
                     _HARVARD_CN_SUFFIX_ADJACENT.match(scan_harvard, end) is not None

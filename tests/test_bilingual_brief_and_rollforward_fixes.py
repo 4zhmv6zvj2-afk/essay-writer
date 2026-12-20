@@ -710,3 +710,61 @@ def test_reset_for_roll_forward_rejects_zero_leading_zero_and_unicode_partial_di
         bad_store = SequenceStore("HKB2010-2", db_path=bad_db)
         with pytest.raises(ValueError, match=r"\.N\.partial"):
             bad_store.reset_for_roll_forward("HKB2010-2", target_stage=2, parent_id=v1_id)
+
+
+def test_referencing_detect_bare_cn_fastpath_and_cue_parity() -> None:
+    started = time.process_time()
+    repeated = detect_referencing_styles("哈佛" * 10000)
+    assert repeated["detected_styles"] == []
+    assert time.process_time() - started < 0.5
+
+    for non_style in (
+        "哈佛大學研究指出現象。",
+        "哈佛" * 50,
+    ):
+        assert detect_referencing_styles(non_style)["detected_styles"] == [], non_style
+
+    for text in (
+        # Suffix-adjacent cues
+        "哈佛格式",
+        "哈佛體例",
+        "哈佛体例",
+        "哈佛風格",
+        "哈佛风格",
+        "哈佛引用",
+        "哈佛引文",
+        "哈佛參考文獻",
+        "哈佛参考文献",
+        "哈佛標準",
+        "哈佛标准",
+        # Label-before cues
+        "引用：哈佛",
+        "參考：哈佛",
+        "参考：哈佛",
+        "書目：哈佛",
+        "书目：哈佛",
+        # English verb cues
+        "use 哈佛",
+        "using 哈佛",
+        "follow 哈佛",
+        "adopt 哈佛",
+        "per 哈佛",
+        "referenced in 哈佛",
+        "cited with 哈佛",
+        # Chinese verb cues
+        "使用哈佛",
+        "採用哈佛",
+        "采用哈佛",
+        "遵循哈佛",
+        "依照哈佛",
+        "按照哈佛",
+        "跟從哈佛",
+        "跟从哈佛",
+        # Short verb cues with sentence ref-style context
+        "不接受APA格式，改用哈佛。",
+        "不接受APA格式，轉用哈佛。",
+        "不接受APA格式，转用哈佛。",
+        "不接受APA格式，用哈佛。",
+    ):
+        res = detect_referencing_styles(text)
+        assert res["detected_styles"] == ["harvard_ctr"], (text, res)
