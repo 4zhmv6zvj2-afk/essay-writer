@@ -45,7 +45,6 @@ from essay_writer.domain.ir import (
 from essay_writer.store.sequence_db_recovery import (
     SEQUENCE_DB_NAME,
     has_sqlite_sidecars,
-    is_legacy_readonly_folder_for,
     is_sqlite_database_bytes,
     open_readonly_recovered_connection,
     read_meta_value_readonly_safe,
@@ -68,8 +67,6 @@ from essay_writer.store.sequence_db_recovery import (
 from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
-    STAGE_POINTER_REL,
-    STATE_FILENAME,
     sequence_number,
     work_dir,
     workspace_root,
@@ -356,14 +353,6 @@ def _compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) 
 def sequence_db_path(essay_id: str) -> Path:
     """Return ``work_dir(essay_id) / 'sequence.db'``."""
     return work_dir(essay_id) / SEQUENCE_DB_NAME
-
-
-def is_legacy_readonly_folder(folder: Path) -> bool:
-    """Return True when ``folder`` holds a pre-update legacy essay (without ``sequence.db``)."""
-    return is_legacy_readonly_folder_for(
-        folder,
-        legacy_rel_files=(STATE_FILENAME, DRAFT_JSON_NAME, SOURCES_NAME, STAGE_POINTER_REL),
-    )
 
 
 def _disable_sqlite_triggers(conn: sqlite3.Connection) -> None:
@@ -665,10 +654,6 @@ class SequenceStore:
     def _refuse_readonly_target(
         self, *, allow_archived: bool = False, ignore_corrupt: bool = False
     ) -> None:
-        if is_legacy_readonly_folder(self._db_path.parent):
-            raise PermissionError(
-                "This folder was created in a previous version of Essay Writer and is read-only."
-            )
         if not allow_archived and self._db_path.is_file():
             if self._is_archived_readonly_safe(ignore_corrupt=ignore_corrupt):
                 raise PermissionError("This completed essay version is archived and read-only.")
@@ -680,10 +665,6 @@ class SequenceStore:
         self._refuse_readonly_target(allow_archived=_allow_archived_reset)
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
-            if is_legacy_readonly_folder(self._db_path.parent):
-                raise PermissionError(
-                    "This folder was created in a previous version of Essay Writer and is read-only."
-                )
             conn = sqlite3.connect(str(self._db_path), timeout=5.0, isolation_level=None)
             try:
                 _configure_write_pragmas(conn)
@@ -790,10 +771,6 @@ class SequenceStore:
         self._refuse_readonly_target()
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
-            if is_legacy_readonly_folder(self._db_path.parent):
-                raise PermissionError(
-                    "This folder was created in a previous version of Essay Writer and is read-only."
-                )
             conn = sqlite3.connect(str(self._db_path), timeout=5.0, isolation_level=None)
             try:
                 _configure_write_pragmas(conn)

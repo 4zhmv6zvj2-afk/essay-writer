@@ -4,10 +4,9 @@ Covers:
 1. Bare ``server.main([])`` launches ``run_vnext_writer_stdio``;
    ``server.main(["--reviewer"])`` launches ``run_vnext_reviewer_stdio``;
    ``--vnext``, ``--vnext --reviewer``, and ``--reviewer --vnext`` remain accepted aliases.
-2. ``essay_project(action="archive" | "unarchive")`` refuses pre-update
-   legacy folders with ``legacy-format-readonly`` (byte-for-byte unchanged, no
-   ``archived.json``, no ``.drafts/``, no ``sequence.db``), and archives/unarchives
-   current vNext modules cleanly with zero ``.drafts/`` created.
+2. ``essay_project(action="archive" | "unarchive")`` archives/unarchives current
+   vNext modules cleanly with zero ``.drafts/`` created, even when a leftover
+   ``.drafts/`` directory exists alongside ``sequence.db``.
 3. ``essay_system(action="backups", mode="restore")`` never allows
    instant-overwrite via ``confirm=True`` or ``step="save"`` — it always verifies
    the snapshot and stages a SHA-256-bound ``pending_tx`` (or confirms via live
@@ -20,7 +19,6 @@ Covers:
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -55,7 +53,6 @@ from essay_writer.mcp.server_vnext import (
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
 )
 from essay_writer.workspace.paths import (
     archived_path,
@@ -187,62 +184,6 @@ def test_bare_server_main_and_reviewer_default_to_vnext_with_aliases(
 # ---------------------------------------------------------------------------
 # 2. Archive/unarchive legacy guard + zero .drafts/ on vNext
 # ---------------------------------------------------------------------------
-
-
-def test_archive_and_unarchive_refuse_legacy_modules_and_leave_files_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Archiving or unarchiving a pre-update legacy module returns legacy-format-readonly,
-    creates no archived.json / .drafts/ / sequence.db, and leaves the module byte-for-byte intact."""
-    setup_workspace(tmp_path, monkeypatch)
-
-    # Case A: Active legacy module (versions/1/state.json, no sequence.db, no archived.json).
-    legacy_mod_a = "URB8101"
-    legacy_v1 = sequence_dir(legacy_mod_a, 1)
-    legacy_v1.mkdir(parents=True, exist_ok=True)
-    (legacy_v1 / "state.json").write_text(
-        json.dumps({"essay_id": f"{legacy_mod_a}-1", "stage": "open"}),
-        encoding="utf-8",
-    )
-    mod_a_root = essay_dir(legacy_mod_a)
-    before_a = _snapshot_tree_hashes(mod_a_root)
-
-    res_arch = dispatch_writer_tool("essay_project", {"action": "archive", "module": legacy_mod_a})
-    assert res_arch.is_error is True
-    assert res_arch.structured_content is not None
-    assert res_arch.structured_content["ok"] is False
-    assert res_arch.structured_content["error_code"] == "legacy-format-readonly"
-    assert not archived_path(legacy_mod_a).exists()
-    assert not (mod_a_root / ".drafts").exists()
-    assert not (legacy_v1 / SEQUENCE_DB_NAME).exists()
-    assert _snapshot_tree_hashes(mod_a_root) == before_a
-
-    # Case B: Already-archived legacy module (archived.json + versions/1/draft.json, no sequence.db).
-    legacy_mod_b = "URB8102"
-    legacy_b_v1 = sequence_dir(legacy_mod_b, 1)
-    legacy_b_v1.mkdir(parents=True, exist_ok=True)
-    (legacy_b_v1 / "draft.json").write_text(
-        json.dumps({"title": "Older Essay", "sections": []}),
-        encoding="utf-8",
-    )
-    archived_path(legacy_mod_b).write_text(
-        json.dumps({"module": legacy_mod_b, "versions": [f"{legacy_mod_b}-1"]}) + "\n",
-        encoding="utf-8",
-    )
-    mod_b_root = essay_dir(legacy_mod_b)
-    before_b = _snapshot_tree_hashes(mod_b_root)
-
-    res_unarch = dispatch_writer_tool(
-        "essay_project", {"action": "unarchive", "module": legacy_mod_b}
-    )
-    assert res_unarch.is_error is True
-    assert res_unarch.structured_content is not None
-    assert res_unarch.structured_content["ok"] is False
-    assert res_unarch.structured_content["error_code"] == "legacy-format-readonly"
-    assert archived_path(legacy_mod_b).is_file()
-    assert not (mod_b_root / ".drafts").exists()
-    assert not (legacy_b_v1 / SEQUENCE_DB_NAME).exists()
-    assert _snapshot_tree_hashes(mod_b_root) == before_b
 
 
 def test_archive_and_unarchive_vnext_module_creates_zero_drafts_files(
@@ -552,11 +493,11 @@ def test_stage_preview_commit_section_rejected_before_stop1_and_stop3_with_zero_
     assert len(store.list_pending_tx()) == 1
 
 
-def test_archive_unarchive_allows_vnext_module_with_leftover_root_drafts_but_refuses_mixed_and_legacy(
+def test_archive_unarchive_allows_vnext_module_with_leftover_root_drafts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A current vNext module root with a leftover .drafts/ dir archives/unarchives cleanly
-    while leaving sequence.db byte-identical; mixed and pure-legacy modules stay strictly read-only."""
+    while leaving sequence.db byte-identical."""
     setup_workspace(tmp_path, monkeypatch)
 
     # Case 1: Current vNext module with leftover root .drafts/essay_project_archive/consumed.json
@@ -587,47 +528,6 @@ def test_archive_unarchive_allows_vnext_module_with_leftover_root_drafts_but_ref
     assert res_unarch.structured_content["ok"] is True
     assert not archived_path(mod_current).exists()
     assert seq_db_file.read_bytes() == db_bytes_before
-
-    # Case 2: Mixed module (versions/1/sequence.db + legacy versions/2/draft.json + root .drafts/)
-    mod_mixed = "URB8107"
-    assert (
-        dispatch_writer_tool("essay_project", {"action": "create", "module": mod_mixed}).is_error
-        is False
-    )
-    mixed_v2 = sequence_dir(mod_mixed, 2)
-    mixed_v2.mkdir(parents=True, exist_ok=True)
-    (mixed_v2 / "draft.json").write_text(
-        '{"title": "Older draft", "sections": []}\n', encoding="utf-8"
-    )
-    mixed_drafts = essay_dir(mod_mixed) / ".drafts" / "essay_project_archive"
-    mixed_drafts.mkdir(parents=True, exist_ok=True)
-    (mixed_drafts / "consumed.json").write_text('{"module": "URB8107"}\n', encoding="utf-8")
-    mixed_before = _snapshot_tree_hashes(essay_dir(mod_mixed))
-
-    res_mixed_arch = dispatch_writer_tool(
-        "essay_project", {"action": "archive", "module": mod_mixed}
-    )
-    assert res_mixed_arch.is_error is True
-    assert res_mixed_arch.structured_content is not None
-    assert res_mixed_arch.structured_content["error_code"] == "legacy-format-readonly"
-    assert _snapshot_tree_hashes(essay_dir(mod_mixed)) == mixed_before
-
-    # Case 3: Pure legacy module root with only .drafts/ (no versions/*/sequence.db)
-    mod_pure_legacy = "URB8108"
-    legacy_root = essay_dir(mod_pure_legacy)
-    (legacy_root / ".drafts" / "essay_project_archive").mkdir(parents=True, exist_ok=True)
-    (legacy_root / ".drafts" / "essay_project_archive" / "consumed.json").write_text(
-        '{"module": "URB8108"}\n', encoding="utf-8"
-    )
-    legacy_before = _snapshot_tree_hashes(legacy_root)
-
-    res_pure_arch = dispatch_writer_tool(
-        "essay_project", {"action": "archive", "module": mod_pure_legacy}
-    )
-    assert res_pure_arch.is_error is True
-    assert res_pure_arch.structured_content is not None
-    assert res_pure_arch.structured_content["error_code"] == "legacy-format-readonly"
-    assert _snapshot_tree_hashes(legacy_root) == legacy_before
 
 
 def test_commit_section_and_stage_preview_rejected_on_fresh_sequence_without_contract_or_claim_graph(
@@ -714,100 +614,12 @@ def test_commit_section_and_stage_preview_rejected_on_fresh_sequence_without_con
     assert store.load_latest_manuscript() is None
 
 
-@pytest.mark.parametrize(
-    ("module", "rel_path", "payload"),
-    [
-        ("URB8110", "draft.json", '{"title": "Legacy Root Draft", "sections": []}\n'),
-        ("URB8111", "state.json", '{"essay_id": "URB8111", "stage": "open"}\n'),
-        ("URB8112", "sources.json", '{"sources": []}\n'),
-        ("URB8113", "tracking/stage.json", '{"current": "3", "saved": ["1", "2"]}\n'),
-    ],
-)
-def test_root_legacy_files_alongside_vnext_db_and_drafts_remain_readonly(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    module: str,
-    rel_path: str,
-    payload: str,
-) -> None:
-    """Direct root legacy files alongside versions/1/sequence.db and leftover .drafts/
-    still refuse archive with legacy-format-readonly, keep sequence.db byte-identical,
-    and write no archived.json."""
-    setup_workspace(tmp_path, monkeypatch)
-
-    res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": module})
-    assert res_create.is_error is False, res_create
-    mod_root = essay_dir(module)
-    seq_db_file = work_dir(f"{module}-1") / SEQUENCE_DB_NAME
-    assert seq_db_file.is_file()
-    db_bytes_before = seq_db_file.read_bytes()
-
-    leftover = mod_root / ".drafts" / "essay_project_archive"
-    leftover.mkdir(parents=True, exist_ok=True)
-    (leftover / "consumed.json").write_text(f'{{"module": "{module}"}}\n', encoding="utf-8")
-
-    legacy_file = mod_root / rel_path
-    legacy_file.parent.mkdir(parents=True, exist_ok=True)
-    legacy_file.write_text(payload, encoding="utf-8")
-
-    assert is_legacy_readonly_folder(mod_root) is True
-
-    res_arch = dispatch_writer_tool("essay_project", {"action": "archive", "module": module})
-    assert res_arch.is_error is True
-    assert res_arch.structured_content is not None
-    assert res_arch.structured_content["ok"] is False
-    assert res_arch.structured_content["error_code"] == "legacy-format-readonly"
-    assert not archived_path(module).exists()
-    assert seq_db_file.read_bytes() == db_bytes_before
-
-
-def test_legacy_readonly_symlink_safety_never_trusts_or_writes_through_symlinks(
+def test_archive_never_writes_through_symlinked_artifacts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Symlinked versions/ or versions/1 alongside root .drafts/ stays legacy-format-readonly
-    with outside targets untouched; symlinked .drafts, draft.json, and tracking are never
-    written through."""
+    """Symlinked .drafts, draft.json, and tracking are never written through during archive."""
     setup_workspace(tmp_path, monkeypatch)
 
-    # Prepare an outside real vNext sequence.db that an attacker might point a symlink at.
-    outside_root = tmp_path / "outside-vnext"
-    outside_v1 = outside_root / "versions" / "1"
-    outside_v1.mkdir(parents=True, exist_ok=True)
-    outside_store = SequenceStore("URB8199-1", db_path=outside_v1 / SEQUENCE_DB_NAME)
-    outside_store.initialize()
-    outside_db = outside_v1 / SEQUENCE_DB_NAME
-    outside_db_bytes = outside_db.read_bytes()
-
-    # Case 1: Symlinked versions/ directory alongside root .drafts/ -> stays legacy-readonly.
-    mod_sym_versions = "URB8114"
-    root_1 = essay_dir(mod_sym_versions)
-    (root_1 / ".drafts").mkdir(parents=True, exist_ok=True)
-    (root_1 / "versions").symlink_to(outside_root / "versions")
-    assert is_legacy_readonly_folder(root_1) is True
-
-    res_1 = dispatch_writer_tool("essay_project", {"action": "archive", "module": mod_sym_versions})
-    assert res_1.is_error is True
-    assert res_1.structured_content is not None
-    assert res_1.structured_content["error_code"] == "legacy-format-readonly"
-    assert not archived_path(mod_sym_versions).exists()
-    assert outside_db.read_bytes() == outside_db_bytes
-
-    # Case 2: Symlinked versions/1 alongside root .drafts/ -> stays legacy-readonly.
-    mod_sym_v1 = "URB8115"
-    root_2 = essay_dir(mod_sym_v1)
-    (root_2 / ".drafts").mkdir(parents=True, exist_ok=True)
-    (root_2 / "versions").mkdir(parents=True, exist_ok=True)
-    (root_2 / "versions" / "1").symlink_to(outside_v1)
-    assert is_legacy_readonly_folder(root_2) is True
-
-    res_2 = dispatch_writer_tool("essay_project", {"action": "archive", "module": mod_sym_v1})
-    assert res_2.is_error is True
-    assert res_2.structured_content is not None
-    assert res_2.structured_content["error_code"] == "legacy-format-readonly"
-    assert not archived_path(mod_sym_v1).exists()
-    assert outside_db.read_bytes() == outside_db_bytes
-
-    # Case 3: Symlinked .drafts, draft.json, and tracking are never written through.
     outside_trap = tmp_path / "outside-trap"
     outside_trap.mkdir(parents=True, exist_ok=True)
     outside_draft_file = outside_trap / "draft.json"
@@ -836,8 +648,6 @@ def test_legacy_readonly_symlink_safety_never_trusts_or_writes_through_symlinks(
     (root_3 / "draft.json").symlink_to(outside_draft_file)
     (root_3 / "tracking").symlink_to(outside_tracking)
 
-    # Metadata check does not follow symlinks or mutate targets.
-    assert is_legacy_readonly_folder(root_3) is False
     res_3 = dispatch_writer_tool(
         "essay_project", {"action": "archive", "module": mod_sym_artifacts}
     )

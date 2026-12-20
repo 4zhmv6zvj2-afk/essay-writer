@@ -41,7 +41,6 @@ from essay_writer.mcp.common import (
     coerce_bool,
     default_next_step_for_code,
     legacy_next_step,
-    legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_str,
@@ -836,9 +835,6 @@ def handle_research(
         )
     action = require_str(args, "action")
     seq_id = require_str(args, "essay_id", "an essay ID")
-    refused = legacy_readonly_refusal("essay_research", action, seq_id, args)
-    if refused is not None:
-        return refused
     if action in _ARCHIVED_GUARDED_ACTIONS:
         archived_refused = version_archived_refusal("essay_research", action, seq_id, args)
         if archived_refused is not None:

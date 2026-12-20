@@ -19,7 +19,6 @@ from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import OS_ROOT_SYMLINK_NAMES
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
-_LEGACY_DRAFTS_DIRNAME: Final[str] = ".drafts"
 SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 SQLITE_MIN_BYTES: Final[int] = 100
 SQLITE_SIDECAR_SUFFIXES: Final[tuple[str, ...]] = ("-journal", "-wal", "-shm")
@@ -356,44 +355,6 @@ def snapshot_consistent_db_bytes(
         if not is_sqlite_database_bytes(raw) or is_wal_mode_sqlite_bytes(raw):
             return None
         return raw
-
-
-def is_legacy_readonly_folder_for(folder: Path, *, legacy_rel_files: Sequence[str]) -> bool:
-    """Return True when ``folder`` holds a pre-update legacy essay (without ``sequence.db``)."""
-    target = Path(folder)
-    if target.is_symlink() or not target.is_dir():
-        return False
-    db_file = target / SEQUENCE_DB_NAME
-    if db_file.exists() or db_file.is_symlink():
-        return False
-    for rel in legacy_rel_files:
-        candidate = target / rel
-        if candidate.parent != target and candidate.parent.is_symlink():
-            continue
-        if candidate.is_file() and not candidate.is_symlink():
-            return True
-    drafts_dir = target / _LEGACY_DRAFTS_DIRNAME
-    if not (drafts_dir.is_dir() and not drafts_dir.is_symlink()):
-        return False
-    versions_dir = target / "versions"
-    if versions_dir.is_dir() and not versions_dir.is_symlink():
-        has_current_db = False
-        for child in versions_dir.iterdir():
-            if (
-                child.is_symlink()
-                or not child.is_dir()
-                or not child.name.isdigit()
-                or int(child.name) < 1
-            ):
-                continue
-            child_db = child / SEQUENCE_DB_NAME
-            if child_db.is_file() and not child_db.is_symlink():
-                has_current_db = True
-            elif is_legacy_readonly_folder_for(child, legacy_rel_files=legacy_rel_files):
-                return True
-        if has_current_db:
-            return False
-    return True
 
 
 def sanitize_imported_db_conn(

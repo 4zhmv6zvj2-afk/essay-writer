@@ -62,7 +62,6 @@ from essay_writer.mcp.server_vnext import (
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.durable import repo_root, repo_save_refused
 from essay_writer.workspace.paths import (
-    essay_dir,
     sequence_dir,
     unassigned_dir,
     uploads_dir,
@@ -445,19 +444,10 @@ def test_research_draft_and_backups_refuse_external_db_path(
         restore_sequence_backup(seq_id, "snap-1", db_path=outside_db)
 
 
-def test_sequence_store_write_tx_blocks_legacy_readonly_and_archived_versions(
+def test_sequence_store_write_tx_blocks_archived_versions_and_traversal(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_ws(tmp_path, monkeypatch)
-
-    # Legacy read-only folder (has state.json, no sequence.db)
-    legacy_folder = sequence_dir("SEC1004", 1)
-    legacy_folder.mkdir(parents=True, exist_ok=True)
-    (legacy_folder / "state.json").write_text('{"stage": "1"}\n', encoding="utf-8")
-    with pytest.raises(PermissionError):
-        SequenceStore("SEC1004-1").initialize()
-    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
-    assert not (legacy_folder / ".sequence.db.lock").exists()
 
     # Archived version DB refuses further writes in _write_tx
     seq_id, folder, store = _seed_reviewable_essay("SEC1005", 1, approve_draft=True)
@@ -545,19 +535,8 @@ def test_upload_file_blocks_secrets_dotfiles_symlinks_volumes_cross_essay_and_si
     )
     assert res_big.is_error is True
 
-    # Module-only upload_file refuses legacy read-only and archived-version modules
-    legacy_mod_dir = essay_dir("SEC2003")
-    legacy_mod_dir.mkdir(parents=True, exist_ok=True)
-    (legacy_mod_dir / "state.json").write_text('{"stage": "1"}\n', encoding="utf-8")
+    # Module-only upload_file refuses archived-version modules
     (unassigned_dir() / "loose.txt").write_text("hello", encoding="utf-8")
-    res_leg = dispatch_writer_tool(
-        "essay_intake",
-        {"action": "upload_file", "module": "SEC2003", "name": "loose.txt"},
-    )
-    assert res_leg.is_error is True
-    assert res_leg.structured_content is not None
-    assert res_leg.structured_content["error_code"] == "legacy-format-readonly"
-
     arch_id, _arch_folder, arch_store = _seed_reviewable_essay("SEC2004", 1, approve_draft=True)
     compile_deliverables(arch_id, store=arch_store)
     res_arch = dispatch_writer_tool(
@@ -965,7 +944,7 @@ def test_post_approval_contract_and_evidence_mutations_invalidate_approval(
         compile_deliverables(seq_id2, store=store2)
 
 
-def test_handoff_import_rejects_whitespace_names_and_legacy_readonly_folders(
+def test_handoff_import_rejects_whitespace_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_ws(tmp_path, monkeypatch)
@@ -984,34 +963,11 @@ def test_handoff_import_rejects_whitespace_names_and_legacy_readonly_folders(
         res = essay_handoff("import", step="preview", archive_path=str(zpath))
         assert res["ok"] is False, f"Expected whitespace rejection for {bad_arcname!r}"
 
-    # Legacy read-only module cannot be mutated via handoff import
-    legacy_mod = essay_dir("SEC3031")
-    legacy_mod.mkdir(parents=True, exist_ok=True)
-    (legacy_mod / "state.json").write_text('{"stage": "1"}\n', encoding="utf-8")
-    valid_zip = _make_handoff_zip(
-        tmp_path / "legacy-target.zip",
-        module="SEC3031",
-        seq_num=1,
-        members={"sequence/notes.txt": b"hi"},
-    )
-    res_leg = essay_handoff("import", step="preview", archive_path=str(valid_zip))
-    assert res_leg["ok"] is False
-    assert not (legacy_mod / "versions").exists()
 
-
-def test_project_create_legacy_export_archived_and_delete_staging(
+def test_project_export_archived_and_delete_staging(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_ws(tmp_path, monkeypatch)
-
-    # create on legacy .drafts/-only module must refuse and never create versions/1/sequence.db
-    legacy_mod = essay_dir("SEC3040")
-    (legacy_mod / ".drafts").mkdir(parents=True, exist_ok=True)
-    res_create = dispatch_writer_tool("essay_project", {"action": "create", "module": "SEC3040"})
-    assert res_create.is_error is True
-    assert res_create.structured_content is not None
-    assert res_create.structured_content["error_code"] == "legacy-format-readonly"
-    assert not (legacy_mod / "versions").exists()
 
     # export on archived version must refuse and leave archived folder untouched
     arch_id, arch_folder, arch_store = _seed_reviewable_essay("SEC3041", 1, approve_draft=True)
@@ -1337,7 +1293,7 @@ def test_antigravity_1click_stops_preserved_on_chat_only_host(
     assert res_s4.structured_content["data"]["draft_approved_for_compile"] is True
 
 
-def test_review_followups_quarantine_nested_bundle_and_direct_handoff_legacy(
+def test_review_followups_quarantine_and_nested_archived_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Regression coverage for Check 2 review catches: output/ quarantine, tampered deliverables,
@@ -1451,7 +1407,7 @@ def test_review_followups_quarantine_nested_bundle_and_direct_handoff_legacy(
     assert tampered_c["quarantine"]["skipped"] is True
     assert cleared_calls == []
 
-    # 2. support_bundle refuses nested output_path inside BOTH archived and legacy version folders
+    # 2. support_bundle refuses nested output_path inside archived version folders
     nested_arch = comp_folder / "nested" / "deep" / "support.zip"
     res_nested_arch = dispatch_writer_tool(
         "essay_system",
@@ -1459,25 +1415,3 @@ def test_review_followups_quarantine_nested_bundle_and_direct_handoff_legacy(
     )
     assert res_nested_arch.is_error is True
     assert not nested_arch.exists()
-
-    legacy_v1 = sequence_dir("SEC4004", 1)
-    legacy_v1.mkdir(parents=True, exist_ok=True)
-    (legacy_v1 / "state.json").write_text('{"stage": "1"}\n', encoding="utf-8")
-    nested_leg = legacy_v1 / "nested" / "support.zip"
-    res_nested_leg = dispatch_writer_tool(
-        "essay_system",
-        {"action": "support_bundle", "output_path": str(nested_leg)},
-    )
-    assert res_nested_leg.is_error is True
-    assert not nested_leg.exists()
-
-    # 3. Direct essay_handoff("import", ...) refuses importing into a legacy versions/1/state.json-only module!
-    direct_leg_zip = _make_handoff_zip(
-        tmp_path / "direct-legacy-version.zip",
-        module="SEC4004",
-        seq_num=1,
-        members={"sequence/notes.txt": b"should-refuse"},
-    )
-    res_direct_leg = essay_handoff("import", step="preview", archive_path=str(direct_leg_zip))
-    assert res_direct_leg["ok"] is False
-    assert not sequence_dir("SEC4004", 2).exists()

@@ -26,7 +26,6 @@ from essay_writer.engine.reviewer import (
 )
 from essay_writer.mcp.common import (
     confine_db_path_for_sequence,
-    legacy_readonly_refusal,
     make_result,
     optional_db_path,
     parse_rubric_row,
@@ -212,9 +211,6 @@ def handle_review(args: Mapping[str, Any]) -> types.CallToolResult:
     """Handle all ``essay_review`` actions on the isolated reviewer seat (read-only manuscript inspection; verdict-only writes)."""
     action = require_str(args, "action")
     seq_id = require_str(args, "essay_id", "an essay ID")
-    refused = legacy_readonly_refusal("essay_review", action, seq_id, args)
-    if refused is not None:
-        return refused
     db_path = confine_db_path_for_sequence(seq_id, optional_db_path(args))
 
     if action == "inspect":

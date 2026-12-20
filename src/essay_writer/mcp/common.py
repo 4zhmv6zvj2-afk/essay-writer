@@ -41,19 +41,15 @@ from essay_writer.mcp.popup_copy import (
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
     sequence_db_path,
 )
 from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.paths import (
-    essay_dir,
     essay_id_error,
     is_archived,
     module_code,
     refuse_absolute_symlink_chain,
-    sequence_dir,
     sequence_numbers,
-    work_dir,
 )
 from essay_writer.workspace.ui_language import load_ui_language, normalize_ui_language
 
@@ -142,10 +138,6 @@ def default_next_step_for_code(error_code: str | None) -> str:
         "io-error": "Check that the file is not locked in another app and folder permissions allow saving, then try again.",
         "tx-stale": "Generate a fresh preview against the latest draft before confirming.",
         "tx-missing": "Create a new preview first, then confirm or discard it.",
-        "legacy-format-readonly": (
-            "You can finish editing your existing Word drafts directly in Microsoft Word, or start "
-            "a fresh essay in the new format using those same brief and PDF files."
-        ),
         "version-archived-readonly": (
             "Upload your edited Word file or start a new version to make changes."
         ),
@@ -473,74 +465,6 @@ def run_two_step_action(
     return dict(call_fn("save", fp))
 
 
-def legacy_readonly_refusal(
-    tool: str,
-    action: str,
-    essay_id: str | None,
-    args: Mapping[str, Any],
-    *,
-    extra_ids: Sequence[str | None] = (),
-    check_module_versions: str | None = None,
-) -> types.CallToolResult | None:
-    """Refuse vNext operations on pre-update legacy folders without mutating a single file."""
-    matched_label: str | None = None
-    db_path = optional_db_path(args)
-    if db_path is not None and is_legacy_readonly_folder(db_path.parent):
-        matched_label = essay_id or db_path.parent.name
-
-    if matched_label is None:
-        for candidate_id in (essay_id, *extra_ids):
-            if not isinstance(candidate_id, str) or not candidate_id.strip():
-                continue
-            cleaned = candidate_id.strip()
-            try:
-                folder = work_dir(cleaned)
-            except ValueError:
-                continue
-            if is_legacy_readonly_folder(folder):
-                matched_label = cleaned
-                break
-
-    if (
-        matched_label is None
-        and isinstance(check_module_versions, str)
-        and check_module_versions.strip()
-    ):
-        mod = check_module_versions.strip()
-        if essay_id_error(mod) is None:
-            if is_legacy_readonly_folder(essay_dir(mod)):
-                matched_label = mod
-            else:
-                for num in sequence_numbers(mod):
-                    seq_folder = sequence_dir(mod, num)
-                    if is_legacy_readonly_folder(seq_folder):
-                        matched_label = f"{mod}-{num}"
-                        break
-
-    if matched_label is None:
-        return None
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=False,
-        error_code="legacy-format-readonly",
-        essay_id=essay_id or matched_label,
-        summary=(
-            f"{matched_label} was created in a previous version of Essay Writer and is kept read-only "
-            "so nothing in it is altered. Your PDFs and Word drafts remain safely untouched in its folder."
-        ),
-        next_step=(
-            "You can finish editing those Word drafts directly in Microsoft Word, or start a fresh "
-            "essay in the new format using the same brief and PDF files."
-        ),
-        data={
-            "read_only": True,
-            "format": "previous_version_readonly",
-            "status_label": "Previous version (read-only)",
-        },
-    )
-
-
 def version_archived_refusal(
     tool: str,
     action: str,
@@ -825,16 +749,6 @@ def handle_roll_forward_request(
         args,
         require_module=require_module,
     )
-
-    refused = legacy_readonly_refusal(
-        tool,
-        action,
-        parent_id,
-        args,
-        extra_ids=(parent_id, mod),
-    )
-    if refused is not None:
-        return refused
 
     try:
         plan = prepare_roll_forward_plan(

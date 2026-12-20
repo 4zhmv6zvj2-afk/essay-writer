@@ -29,7 +29,6 @@ from essay_writer.mcp.common import (
     coerce_bool,
     confine_db_path_for_sequence,
     legacy_next_step,
-    legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_db_path,
@@ -50,7 +49,6 @@ from essay_writer.mcp.schemas import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
 )
 from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.paths import (
@@ -422,9 +420,6 @@ def _action_update(ctx: _SystemContext) -> types.CallToolResult:
 
 def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
     seq_id = require_str(ctx.args, "essay_id", "an essay ID")
-    refused = legacy_readonly_refusal("essay_system", ctx.action, seq_id, ctx.args)
-    if refused is not None:
-        return refused
     mode = optional_str(ctx.args, "mode") or "list"
     if mode == "create":
         archived_refused = version_archived_refusal("essay_system", ctx.action, seq_id, ctx.args)
@@ -545,10 +540,6 @@ def _action_support_bundle(ctx: _SystemContext) -> types.CallToolResult:
             raise ValueError("Support bundles must be saved as a .zip file inside your workspace.")
         cur_ancestor = dest_resolved.parent
         while True:
-            if is_legacy_readonly_folder(cur_ancestor):
-                raise ValueError(
-                    "Cannot write a support bundle into a read-only previous-version folder."
-                )
             ancestor_db = cur_ancestor / SEQUENCE_DB_NAME
             if ancestor_db.is_file() and not ancestor_db.is_symlink():
                 try:

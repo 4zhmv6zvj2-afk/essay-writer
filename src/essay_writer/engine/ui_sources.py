@@ -43,7 +43,6 @@ from essay_writer.engine.evidence_verify import resolve_verified_pdf_uri
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
     run_readonly_safe,
 )
 from essay_writer.workspace.paths import (
@@ -108,8 +107,7 @@ class DiscoveredProject:
     is_current: bool
     is_effectively_archived: bool
     mtime_ns: int
-    db_file: Path | None
-    is_legacy: bool
+    db_file: Path
 
 
 _DiscoveredProject = DiscoveredProject
@@ -202,8 +200,7 @@ class _CandidateEntry:
     mod_archived: bool
     is_current: bool
     mtime_ns: int
-    db_file: Path | None
-    is_legacy: bool
+    db_file: Path
 
 
 def discover_projects_readonly() -> list[DiscoveredProject]:
@@ -228,7 +225,6 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
         if mod_dir.is_symlink() or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
             continue
         mod_archived = is_archived(mod_dir.name, folder=mod_dir)
-        found_versions = False
 
         versions_dir = mod_dir / "versions"
         if versions_dir.is_dir() and not versions_dir.is_symlink():
@@ -270,47 +266,10 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
                             is_current=True,
                             mtime_ns=mtime_ns,
                             db_file=db_file,
-                            is_legacy=False,
                         )
                     )
                     seen_ids.add(seq_id)
                     seen_realpaths.add(resolved_child)
-                    found_versions = True
-                elif is_legacy_readonly_folder(child):
-                    candidates.append(
-                        _CandidateEntry(
-                            seq_id=seq_id,
-                            module=mod_dir.name,
-                            mod_archived=True,
-                            is_current=False,
-                            mtime_ns=0,
-                            db_file=None,
-                            is_legacy=True,
-                        )
-                    )
-                    seen_ids.add(seq_id)
-                    seen_realpaths.add(resolved_child)
-                    found_versions = True
-
-        if not found_versions and is_legacy_readonly_folder(mod_dir):
-            try:
-                resolved_mod = mod_dir.resolve()
-            except OSError:
-                continue
-            if mod_dir.name not in seen_ids and resolved_mod not in seen_realpaths:
-                candidates.append(
-                    _CandidateEntry(
-                        seq_id=mod_dir.name,
-                        module=mod_dir.name,
-                        mod_archived=True,
-                        is_current=False,
-                        mtime_ns=0,
-                        db_file=None,
-                        is_legacy=True,
-                    )
-                )
-                seen_ids.add(mod_dir.name)
-                seen_realpaths.add(resolved_mod)
 
     candidates.sort(
         key=lambda item: (
@@ -324,27 +283,6 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
     for cand in candidates:
         if len(found) >= MAX_UI_PROJECTS:
             break
-        if cand.is_legacy or cand.db_file is None:
-            option = EssayProjectOption(
-                essay_id=cand.seq_id,
-                module=cand.module,
-                title="",
-                phase="",
-                version_archived=False,
-                status_label="Previous version (read-only)",
-                read_only=True,
-            )
-            found.append(
-                _DiscoveredProject(
-                    option=option,
-                    is_current=False,
-                    is_effectively_archived=True,
-                    mtime_ns=0,
-                    db_file=None,
-                    is_legacy=True,
-                )
-            )
-            continue
 
         ro_store = SequenceStore.open_readonly(cand.seq_id, db_path=cand.db_file)
         try:
@@ -388,7 +326,6 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
                 is_effectively_archived=effectively_archived,
                 mtime_ns=cand.mtime_ns,
                 db_file=cand.db_file,
-                is_legacy=False,
             )
         )
 
@@ -405,7 +342,7 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
 
 
 def pick_default_project(projects: list[DiscoveredProject]) -> DiscoveredProject | None:
-    candidates = [p for p in projects if p.is_current and p.db_file is not None]
+    candidates = [p for p in projects if p.is_current]
     if not candidates:
         return None
     candidates.sort(
@@ -984,18 +921,9 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
                 empty_reason=f"No readable essay project found for {req_id}.",
                 summary=f"No readable essay project found for {req_id}.",
             )
-        if selected.is_legacy or selected.db_file is None:
-            reason = "This project uses a previous version format and is read-only."
-            return _empty_state(
-                projects=projects,
-                active_essay_id=req_id,
-                read_only=True,
-                empty_reason=reason,
-                summary=f"{req_id} uses a previous version format and is read-only.",
-            )
     else:
         selected = _pick_default_project(projects)
-        if selected is None or selected.db_file is None:
+        if selected is None:
             return _empty_state(projects=projects)
 
     seq_id = selected.option.essay_id

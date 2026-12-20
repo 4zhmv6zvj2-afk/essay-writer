@@ -53,7 +53,6 @@ from essay_writer.engine.ui_sources import (
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
     run_readonly_safe,
 )
 from essay_writer.workspace.paths import (
@@ -390,17 +389,9 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
                 empty_reason=f"No readable essay project found for {req_id}.",
                 summary=f"No readable essay project found for {req_id}.",
             )
-        if selected.is_legacy or selected.db_file is None:
-            reason = "This project uses a previous version format and is read-only."
-            return _empty_writing_sheet_state(
-                active_essay_id=req_id,
-                read_only=True,
-                empty_reason=reason,
-                summary=f"{req_id} uses a previous version format and is read-only.",
-            )
     else:
         selected = pick_default_project(projects)
-        if selected is None or selected.db_file is None:
+        if selected is None:
             return _empty_writing_sheet_state(
                 empty_reason="No essay projects found yet.",
                 summary="No essay projects found yet.",
@@ -607,14 +598,6 @@ def _validate_writable_essay(
             "invalid-input",
             "This essay database path cannot be a symlink.",
             "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        )
-
-    if is_legacy_readonly_folder(seq_folder):
-        raise WritingSheetActionError(
-            "legacy-format-readonly",
-            "This project uses a previous version format and is read-only.",
-            "Create a new essay version to edit your Writing Sheet.",
             essay_id=cleaned,
         )
 

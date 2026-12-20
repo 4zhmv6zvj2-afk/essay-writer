@@ -131,13 +131,9 @@ def test_sequence_handoff_exports_rubric_meta_databases_and_remaps_cleanly(
     save_state(seq1, state)
 
     # Export
-    exp_prev = sequence_handoff.essay_handoff(
-        "export", "preview", essay_id=seq1, reject_legacy_versions=False
-    )
+    exp_prev = sequence_handoff.essay_handoff("export", "preview", essay_id=seq1)
     assert exp_prev["ok"] is True, exp_prev
-    exp_save = sequence_handoff.essay_handoff(
-        "export", "save", essay_id=seq1, reject_legacy_versions=False
-    )
+    exp_save = sequence_handoff.essay_handoff("export", "save", essay_id=seq1)
     assert exp_save["ok"] is True, exp_save
 
     zip_path = seq1_dir / "output" / exp_save["filename"]
@@ -152,9 +148,7 @@ def test_sequence_handoff_exports_rubric_meta_databases_and_remaps_cleanly(
     external_zip = tmp_path / "handoff-copy.zip"
     external_zip.write_bytes(zip_path.read_bytes())
 
-    imp_prev = sequence_handoff.essay_handoff(
-        "import", "preview", archive_path=str(external_zip), reject_legacy_versions=False
-    )
+    imp_prev = sequence_handoff.essay_handoff("import", "preview", archive_path=str(external_zip))
     assert imp_prev["ok"] is True, imp_prev
     assert imp_prev["remapped"] is True
     assert imp_prev["target_essay_id"] == f"{MODULE}-2"
@@ -162,9 +156,7 @@ def test_sequence_handoff_exports_rubric_meta_databases_and_remaps_cleanly(
     assert not (workspace / "Essay-writer" / f"handoff-import-{MODULE}").exists()
     assert (workspace / "Essay-writer" / ".handoff-drafts" / MODULE).is_dir()
 
-    imp_save = sequence_handoff.essay_handoff(
-        "import", "save", archive_path=str(external_zip), reject_legacy_versions=False
-    )
+    imp_save = sequence_handoff.essay_handoff("import", "save", archive_path=str(external_zip))
     assert imp_save["ok"] is True, imp_save
     assert imp_save["essay_id"] == f"{MODULE}-2"
     assert not (workspace / "Essay-writer" / f"handoff-import-{MODULE}").exists()
@@ -211,9 +203,7 @@ def test_sequence_handoff_import_prevalidates_shared_entries_before_publish(
     zip_path = tmp_path / "handoff.zip"
     zip_path.write_bytes((work_dir(seq1) / "output" / exp_save["filename"]).read_bytes())
 
-    imp_prev = sequence_handoff.essay_handoff(
-        "import", "preview", archive_path=str(zip_path), reject_legacy_versions=False
-    )
+    imp_prev = sequence_handoff.essay_handoff("import", "preview", archive_path=str(zip_path))
     assert imp_prev["ok"] is True
 
     real_confine = sequence_handoff.confine
@@ -224,9 +214,7 @@ def test_sequence_handoff_import_prevalidates_shared_entries_before_publish(
         return real_confine(base, rel)
 
     monkeypatch.setattr(sequence_handoff, "confine", fail_on_module_root)
-    blocked = sequence_handoff.essay_handoff(
-        "import", "save", archive_path=str(zip_path), reject_legacy_versions=False
-    )
+    blocked = sequence_handoff.essay_handoff("import", "save", archive_path=str(zip_path))
     assert blocked["ok"] is False
     assert blocked["refused"] == "handoff"
     # Transactional: versions/2 must NOT have been published!

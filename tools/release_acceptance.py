@@ -560,20 +560,14 @@ def check_upgrade(fixtures: Path) -> None:
 
     listed = dispatch_writer_tool("essay_project", {"action": "list"})
     if listed.is_error or not listed.structured_content:
-        fail(f"legacy list failed: {listed}")
+        fail(f"project list failed: {listed}")
     projects = listed.structured_content.get("projects") or []
     legacy_row = next((p for p in projects if p.get("essay_id") == legacy_seq), None)
-    if legacy_row is None or legacy_row.get("read_only") is not True:
-        fail(f"legacy folder not reported read-only: {projects}")
-
-    refused = dispatch_writer_tool("essay_project", {"action": "resume", "essay_id": legacy_seq})
-    if not refused.is_error or not refused.structured_content:
-        fail(f"legacy folder was not refused as read-only: {refused}")
-    if refused.structured_content.get("error_code") != "legacy-format-readonly":
-        fail(f"unexpected legacy error_code: {refused.structured_content}")
+    if legacy_row is not None:
+        fail(f"non-DB folder should be ignored by essay_project list: {projects}")
     if (work_dir(legacy_seq) / "state.json").read_bytes() != before_state:
-        fail("legacy folder state.json was mutated!")
-    ok("0.9.19 legacy fixture reported read-only and preserved untouched")
+        fail("non-DB folder state.json was mutated!")
+    ok("non-DB folder ignored by essay_project list and left untouched on disk")
 
 
 def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
