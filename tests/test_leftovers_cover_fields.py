@@ -15,9 +15,9 @@ from helpers import open_sequence, pack
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
     assignment_silence_gaps,
-    section_plan_for,
+    cover_field_rows,
+    cover_lines_from_field_rows,
     study_defaults_allowed,
-    title_page_cover_lines,
 )
 from essay_writer.brief.brief_checks import (
     BRIEF_GENRE,
@@ -26,6 +26,7 @@ from essay_writer.brief.brief_checks import (
     word_rules_for,
 )
 from essay_writer.brief.cover_spec import title_page_spec
+from essay_writer.brief.diary import section_word_plan
 from essay_writer.word.render import render_word
 from essay_writer.workspace.paths import essay_dir
 
@@ -74,7 +75,8 @@ def test_essay_cover_prints_custom_field_in_word_bytes(workspace):
         "tables": [],
         "sources": [],
     }
-    joined = "\n".join(title_page_cover_lines(seq, body, report))
+    rows = cover_field_rows(seq, body, report, essay=False)
+    joined = "\n".join(cover_lines_from_field_rows(seq, body, rows))
     assert "Teaching partner" not in joined
     assert "Awarding university" not in joined
     assert "Undergraduate programme" not in joined
@@ -112,7 +114,7 @@ def test_ac4_silent_mar_names_gaps_without_study_table_fill(workspace):
         assert study_defaults_allowed(seq) is False
         assert genre_for(seq, {}) == {}
         assert word_rules_for(seq, {}) == {}
-        assert section_plan_for(seq)["sections"] == []
+        assert section_word_plan(_silent_brief(module), names=[], part_count=0)["sections"] == []
         assert module in BRIEF_GENRE
         assert BRIEF_GENRE[module].get("genre")
         if module in BRIEF_WORD_RULES:

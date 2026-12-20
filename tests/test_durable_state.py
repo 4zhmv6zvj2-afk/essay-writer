@@ -198,22 +198,6 @@ def test_a_failed_mac_copy_keeps_the_previous_deliverable(tmp_path, monkeypatch)
     assert list(mac.glob(".essay.docx.*.tmp")) == []
 
 
-def test_a_failed_brief_rollback_does_not_leave_a_partial_file(tmp_path, monkeypatch):
-    from essay_writer.brief.assignment_gate import _rollback_brief_meta
-
-    path = tmp_path / "answer.json"
-    path.write_bytes(b'{"brief_sha256": "bad"}\n')
-    kept = b'{"brief_sha256": "kept"}\n'
-
-    def boom(src, dst):
-        raise OSError("replace failed")
-
-    monkeypatch.setattr(os, "replace", boom)
-    _rollback_brief_meta(path, kept)
-    assert not path.exists()
-    assert list(tmp_path.glob(".answer.json.*.tmp")) == []
-
-
 def test_update_state_holds_state_lock_and_preserves_sibling_keys(workspace, monkeypatch):
     from contextlib import contextmanager
 

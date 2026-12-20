@@ -14,7 +14,7 @@ from helpers import make_standard_pdf, setup_workspace
 from mcp import types
 
 import essay_writer.mcp.server_vnext as server_vnext
-from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
+from essay_writer.diagnostics.pack_backup import create_sequence_backup
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -895,7 +895,7 @@ def test_wrapped_vnext_actions_have_no_legacy_preview_fingerprint_confirm_traps(
             sections=(sec1,),
         )
     )
-    snap = snapshot_after_stage_save(created_id, "5", "Saved revision 1")
+    snap = create_sequence_backup(created_id, reason="saved-rev1")
     snap_id = snap["snapshot_id"]
 
     sec2 = parse_section_markdown("sec-1", "Introduction", "Newer revision two [@S1].")

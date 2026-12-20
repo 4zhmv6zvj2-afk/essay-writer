@@ -10,7 +10,6 @@ from essay_writer.brief.assignment_gate import (
     _format_cue,
     _format_of,
     read_assignment,
-    store_brief_answer,
 )
 from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.workspace.paths import essay_dir
@@ -312,21 +311,3 @@ def test_allowed_format_accepts_modified_student_answers(raw: str, expected: str
 )
 def test_allowed_format_rejects_unknown_and_garbage_strings(bad_answer: object) -> None:
     assert _allowed_format(bad_answer) is None, bad_answer
-
-
-def test_store_brief_answer_canonicalizes_modified_format_answers(workspace) -> None:
-    silent = "Module: URB7015\nQuestion: Evaluate metropolitan freight policy.\n"
-    seq = _plant("URB7015", silent)
-    assert read_assignment(seq)["format"] is None
-
-    outcome = store_brief_answer(seq, "Academic Report", None)
-    assert outcome == ("stored", None)
-    assert read_assignment(seq)["format"] == "report"
-
-    outcome_journal = store_brief_answer(seq, "Reflective Journal", None)
-    assert outcome_journal == ("stored", None)
-    assert read_assignment(seq)["format"] == "reflective diary"
-
-    outcome_bad = store_brief_answer(seq, "annual report", None)
-    assert outcome_bad == ("ignored", None)
-    assert read_assignment(seq)["format"] == "reflective diary"

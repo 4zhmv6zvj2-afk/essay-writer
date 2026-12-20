@@ -9,7 +9,6 @@ from helpers import pack
 from essay_writer.brief.assignment_gate import (
     cover_field_rows,
     cover_lines_from_field_rows,
-    title_page_cover_lines,
 )
 from essay_writer.brief.cover_spec import assignment_on_cover, gate_tip_cover_title
 
@@ -73,6 +72,8 @@ def test_diary_cover_uses_brief_title_when_pack_carries_gate_tip(workspace, monk
     assert ASSIGNMENT in lines
     assert not any(gate_tip_cover_title(line) for line in lines)
     assert lines.count(ASSIGNMENT) == 1
-    diary = title_page_cover_lines(SEQ, saved, report)
+    diary = cover_lines_from_field_rows(
+        SEQ, saved, cover_field_rows(SEQ, saved, report, essay=False)
+    )
     assert ASSIGNMENT in diary
     assert not any(gate_tip_cover_title(line) for line in diary)

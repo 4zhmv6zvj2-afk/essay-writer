@@ -724,27 +724,6 @@ def note_events(
         return
 
 
-def note_stage10_sha(essay_id: str) -> None:
-    found = _essay_id(essay_id.strip() if isinstance(essay_id, str) else "")
-    if not found:
-        return
-    try:
-        digest = _sequence_sha(found)
-        if not digest:
-            return
-        emit(
-            {
-                "t": "",
-                "tool": "essay_stage",
-                "essay_id": found,
-                "stage": "10",
-                "sha256": digest,
-            }
-        )
-    except Exception:
-        return
-
-
 def handoff_outcome(result: dict[str, object] | None) -> str:
     """copy_only when a handoff copied existing files. rebuilt when it wrote them. refused otherwise."""
     if not isinstance(result, dict):

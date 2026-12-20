@@ -252,7 +252,6 @@ def test_model_contract_constants_have_a_test() -> None:
         path.read_text(encoding="utf-8") for path in (ROOT / "tests").glob("test_*.py")
     )
     assert "MISSING_QUESTION" in tests
-    assert "VERDICT_SHAPE" in tests
 
 
 def test_a_fallback_is_recorded_with_debug_off(workspace, monkeypatch) -> None:

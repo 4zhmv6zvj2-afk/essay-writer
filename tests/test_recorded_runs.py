@@ -12,7 +12,8 @@ from pathlib import Path
 import pytest
 from docx import Document
 
-from essay_writer.brief.assignment_gate import blocked_identity_keys
+from essay_writer.brief.assignment_gate import read_assignment
+from essay_writer.brief.cover_spec import blocked_identity_keys_from_record
 from essay_writer.brief.programme import STUDENT_KEYS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -224,7 +225,7 @@ def test_identity_check_passes(brief: str) -> None:
         if path.name == "pack.json":
             essay_id = data.get("essay_id")
             if isinstance(essay_id, str) and essay_id.strip():
-                assert blocked_identity_keys(essay_id, data) == []
+                assert blocked_identity_keys_from_record(read_assignment(essay_id), data) == []
 
 
 @pytest.mark.parametrize("brief", BRIEFS)

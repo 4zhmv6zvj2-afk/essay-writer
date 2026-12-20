@@ -7,10 +7,6 @@ The where column is a file name. The test owns the codes.
 
 | code | student copy | disposition | next step | where |
 | --- | --- | --- | --- | --- |
-| no-brief | (built at the tool) | refuse | Add the assignment brief, then answer the format or the question. | brief/assignment_gate.py |
-| answer | (built at the tool) | refuse | The brief is unchanged. This stage was not saved. | brief/assignment_gate.py |
-| named-parts | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
-| brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
 | saved-sources | (built at the tool) | refuse | The reason sentence names the next step. | saved_sources.py |
 | saved-sources | That source is not in the saved sources. Nothing was written. | refuse | Add that source to the saved sources, then try this step again. | saved_sources.py |
 | saved-sources | That saved-sources entry has no research note to point at. Nothing was written. | refuse | The reason sentence names the next step. | saved_sources.py |
@@ -37,10 +33,6 @@ The where column is a file name. The test owns the codes.
 | files | that file is not in this essay | refuse | The reason sentence names the next step. | files.py |
 | cross-essay | (built at the tool) | refuse | Name a PDF file from this essay. | files.py |
 | invented | Do not invent a student folder path. | refuse | Name a folder you chose. I will not invent one. | files.py |
-| snapshot-corrupt | (built at the tool) | refuse | The reason sentence names the next step. | pack_backup.py |
-| snapshot-missing | (built at the tool) | refuse | The reason sentence names the next step. | pack_backup.py |
-| essay-id | (built at the tool) | refuse | The reason sentence names the next step. | pack_backup.py |
-| snapshot-missing | Name the snapshot to restore. Nothing was written. | refuse | The reason sentence names the next step. | pack_backup.py |
 | misses | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | research.py |
 | topic | (built at the tool) | refuse | The reason sentence names the next step. | research.py |

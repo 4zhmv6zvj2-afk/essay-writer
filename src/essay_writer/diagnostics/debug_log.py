@@ -18,7 +18,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from essay_writer.brief.cover_spec import cover_stored_title, real_title
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import operator_event, redaction
 from essay_writer.diagnostics import vnext_health as diagnostics_health
@@ -71,34 +70,6 @@ _KV_PACK = re.compile(r"\bpack_path=(\S+)")
 _JSON_PACK = re.compile(r'"pack_path"\s*:\s*"([^"]+)"')
 _PROSE_PACK = re.compile(r"Pack path ([^.]+)\.")
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-
-
-def _body(result: Any) -> dict[str, Any] | None:
-    if isinstance(result, dict):
-        return result
-    if isinstance(result, list):
-        for item in result:
-            if isinstance(item, dict):
-                return item
-    return None
-
-
-def call_essay_id(
-    arguments: dict[str, Any] | None = None,
-    result: Any = None,
-) -> str | None:
-    """Sequence id for per-essay operator logs. None keeps the short install log."""
-    args = arguments if isinstance(arguments, dict) else {}
-    for key in ("essay_id", "version_id"):
-        found = valid_log_essay_id(args.get(key))
-        if found:
-            return found
-    body = _body(result)
-    if isinstance(body, dict):
-        return valid_log_essay_id(body.get("essay_id")) or valid_log_essay_id(
-            body.get("version_id")
-        )
-    return None
 
 
 def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
@@ -534,17 +505,6 @@ def support_bundle() -> dict[str, Any]:
     )
 
 
-def pack_log_title(pack: dict[str, Any]) -> str:
-    """Cover-facing title for operator logs. Draft is not logged as the title."""
-    text = cover_stored_title(pack.get("assessment")) or cover_stored_title(pack.get("title"))
-    return text or "empty"
-
-
-def pack_log_assessment(pack: dict[str, Any]) -> str:
-    text = real_title(pack.get("assessment"))
-    return text or "empty"
-
-
 def log_word_step(
     step: str,
     essay_id: str,
@@ -592,11 +552,6 @@ def log_word_step(
         operator_event.emit(event)
     except Exception:
         return
-
-
-def note_product_trace(event: str, essay_id: str, **fields: Any) -> None:
-    """Operator-only trace for Word and stage paths. Never raises into the door."""
-    log_word_step(event, essay_id, **fields)
 
 
 def _short_cli_line(text: str, limit: int = 160) -> str:
