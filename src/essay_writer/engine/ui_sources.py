@@ -7,6 +7,8 @@ and every PDF URI is verified through ``engine.evidence_verify.resolve_verified_
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import stat
 from collections.abc import Mapping
@@ -28,6 +30,7 @@ from essay_writer.decisions.provenance_store import (
     summarize_decision_audit_provenance,
     summarize_decision_source_verdicts,
 )
+from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -60,6 +63,8 @@ MAX_ACTIVITY_PROVENANCE_EVENTS = 200
 MAX_ACTIVITY_REVISIONS = 40
 MAX_ACTIVITY_VERDICTS = 40
 _OOXML_ZIP_MAGIC = b"PK\x03\x04"
+_MAX_DELIVERABLE_BYTES = 100 * 1024 * 1024
+_READ_CHUNK_BYTES = 65536
 _STUDENT_DELIVERABLE_KEYS: tuple[tuple[str, str], ...] = (
     ("docx_path", "Final essay (.docx)"),
     ("findings_path", "Review findings (.docx)"),
@@ -436,11 +441,60 @@ def _has_control_or_bidi(text: str) -> bool:
     return False
 
 
+def _open_confined_regular_fd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
+    """Walk ``rel_parts`` from ``seq_abs`` with ``O_DIRECTORY | O_NOFOLLOW`` and open the leaf."""
+    if not rel_parts or any(not p or p in (".", "..") or p.startswith(".") for p in rel_parts):
+        return None
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    leaf_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        dfd = os.open(seq_abs, dir_flags)
+    except OSError:
+        return None
+    try:
+        for segment in rel_parts[:-1]:
+            next_fd = os.open(segment, dir_flags, dir_fd=dfd)
+            os.close(dfd)
+            dfd = next_fd
+        return os.open(rel_parts[-1], leaf_flags, dir_fd=dfd)
+    except OSError:
+        return None
+    finally:
+        os.close(dfd)
+
+
+def _hash_and_check_zip_fd(fd: int, expected_sha256: str) -> bool:
+    """Verify non-empty regular file, OOXML ZIP magic, and SHA-256 directly on an open fd."""
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > _MAX_DELIVERABLE_BYTES:
+            return False
+        hasher = hashlib.sha256()
+        total = 0
+        head = b""
+        while True:
+            chunk = os.read(fd, _READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            if len(head) < 4:
+                head += chunk[: 4 - len(head)]
+            total += len(chunk)
+            if total > _MAX_DELIVERABLE_BYTES:
+                return False
+            hasher.update(chunk)
+        if total <= 0 or head != _OOXML_ZIP_MAGIC:
+            return False
+        return hmac.compare_digest(hasher.hexdigest().lower(), expected_sha256.lower())
+    except OSError:
+        return False
+
+
 def _resolve_verified_deliverables(
     seq_dir: Path,
     raw_deliverables: Mapping[str, str],
+    expected_hashes: Mapping[str, str] | None = None,
 ) -> list[dict[str, str | None]]:
-    """Return student-facing ``.docx`` deliverables with strictly confined ``file_uri`` or ``None``."""
+    """Return student-facing ``.docx`` deliverables with verified ``file_uri`` or ``None``."""
     seq_abs = seq_dir if seq_dir.is_absolute() else Path(os.path.abspath(seq_dir))
     seq_dir_ok = False
     seq_resolved: Path | None = None
@@ -452,8 +506,8 @@ def _resolve_verified_deliverables(
     except OSError:
         seq_dir_ok = False
 
+    hashes_map = expected_hashes or {}
     out: list[dict[str, str | None]] = []
-    open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
 
     for key, label in _STUDENT_DELIVERABLE_KEYS:
         raw = raw_deliverables.get(key)
@@ -462,15 +516,16 @@ def _resolve_verified_deliverables(
         cleaned = raw.strip()
         if not cleaned or _has_control_or_bidi(cleaned):
             continue
-        normalized_parts = cleaned.replace("\\", "/").split("/")
-        if any(part == ".." for part in normalized_parts):
+        normalized_parts = [p for p in cleaned.replace("\\", "/").split("/") if p]
+        if not normalized_parts or any(p == ".." or p.startswith(".") for p in normalized_parts):
             continue
-        basename = normalized_parts[-1].strip()
+        basename = normalized_parts[-1]
         if not basename or basename.lower() == ".docx" or not basename.lower().endswith(".docx"):
             continue
 
         file_uri: str | None = None
-        if seq_dir_ok and seq_resolved is not None:
+        expected_sha = hashes_map.get(basename, "").strip().lower()
+        if seq_dir_ok and seq_resolved is not None and len(expected_sha) == 64:
             try:
                 raw_path = Path(cleaned)
                 abs_path = (
@@ -478,35 +533,17 @@ def _resolve_verified_deliverables(
                     if raw_path.is_absolute()
                     else Path(os.path.abspath(seq_abs / raw_path))
                 )
-                refuse_absolute_symlink_chain(abs_path)
-                if not abs_path.is_symlink():
-                    # Check every component under seq_abs before resolving.
-                    cur = abs_path
-                    if cur.is_relative_to(seq_abs):
-                        rel_parts = cur.relative_to(seq_abs).parts
-                        walk = seq_abs
-                        symlink_hit = False
-                        for part in rel_parts:
-                            walk = walk / part
-                            if walk.is_symlink():
-                                symlink_hit = True
-                                break
-                        if not symlink_hit:
-                            resolved = abs_path.resolve()
-                            if (
-                                resolved.is_relative_to(seq_resolved)
-                                and resolved.suffix.lower() == ".docx"
-                                and resolved.name.lower() != ".docx"
-                            ):
-                                fd = os.open(resolved, open_flags)
-                                try:
-                                    st = os.fstat(fd)
-                                    if stat.S_ISREG(st.st_mode) and st.st_size > 0:
-                                        head = os.read(fd, 4)
-                                        if head == _OOXML_ZIP_MAGIC:
-                                            file_uri = resolved.as_uri()
-                                finally:
-                                    os.close(fd)
+                if abs_path.is_relative_to(seq_abs):
+                    rel_parts = abs_path.relative_to(seq_abs).parts
+                    fd = _open_confined_regular_fd(seq_abs, rel_parts)
+                    if fd is not None:
+                        try:
+                            if _hash_and_check_zip_fd(fd, expected_sha):
+                                candidate = seq_resolved.joinpath(*rel_parts)
+                                if candidate.is_relative_to(seq_resolved):
+                                    file_uri = candidate.as_uri()
+                        finally:
+                            os.close(fd)
             except (OSError, ValueError):
                 file_uri = None
 
@@ -518,6 +555,91 @@ def _resolve_verified_deliverables(
                 "file_uri": file_uri,
             }
         )
+    return out
+
+
+def _scrub_text(value: Any) -> Any:
+    return scrub(value) if isinstance(value, str) else value
+
+
+def _scrub_provenance_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for ev in events:
+        item = dict(ev)
+        item["summary"] = _scrub_text(item.get("summary", ""))
+        raw_details = item.get("details")
+        if isinstance(raw_details, Mapping):
+            details = dict(raw_details)
+            if isinstance(details.get("section_id"), str):
+                details["section_id"] = scrub(details["section_id"])
+            item["details"] = details
+        cleaned.append(item)
+    return cleaned
+
+
+def _scrub_revision_dicts(revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    cleaned: list[dict[str, Any]] = []
+    for rev in revisions:
+        item = dict(rev)
+        if isinstance(item.get("title"), str):
+            item["title"] = scrub(item["title"])
+        sections_out: list[dict[str, Any]] = []
+        for raw_sec in item.get("sections", ()):
+            if not isinstance(raw_sec, Mapping):
+                continue
+            sec = dict(raw_sec)
+            if isinstance(sec.get("heading"), str):
+                sec["heading"] = scrub(sec["heading"])
+            sections_out.append(sec)
+        item["sections"] = sections_out
+        diffs_out: list[dict[str, Any]] = []
+        for raw_diff in item.get("student_revision_log", ()):
+            if not isinstance(raw_diff, Mapping):
+                continue
+            diff = dict(raw_diff)
+            if isinstance(diff.get("summary"), str):
+                diff["summary"] = scrub(diff["summary"])
+            diffs_out.append(diff)
+        item["student_revision_log"] = diffs_out
+        cleaned.append(item)
+    return cleaned
+
+
+def _scrub_verdict_dict(verdict: dict[str, Any]) -> dict[str, Any]:
+    out = dict(verdict)
+    out["examiner_summary"] = _scrub_text(out.get("examiner_summary", ""))
+    tickets_out: list[dict[str, Any]] = []
+    for raw in out.get("revision_tickets", ()):
+        if not isinstance(raw, Mapping):
+            continue
+        t = dict(raw)
+        for field in ("reason", "excerpt", "suggested_action", "student_response"):
+            if isinstance(t.get(field), str):
+                t[field] = scrub(t[field])
+        tickets_out.append(t)
+    out["revision_tickets"] = tickets_out
+
+    findings_out: list[dict[str, Any]] = []
+    for raw in out.get("craft_findings", ()):
+        if not isinstance(raw, Mapping):
+            continue
+        f = dict(raw)
+        for field in ("message", "excerpt", "remediation"):
+            if isinstance(f.get(field), str):
+                f[field] = scrub(f[field])
+        findings_out.append(f)
+    out["craft_findings"] = findings_out
+
+    notes_out: list[dict[str, Any]] = []
+    for raw in out.get("claim_support_notes", ()):
+        if not isinstance(raw, Mapping):
+            continue
+        n = dict(raw)
+        for field in ("essay_claim", "source_says", "suggested_fix"):
+            if isinstance(n.get(field), str):
+                n[field] = scrub(n[field])
+        notes_out.append(n)
+    out["claim_support_notes"] = notes_out
     return out
 
 
@@ -537,6 +659,7 @@ class _SelectedSnapshot:
     draft_approved: bool
     is_compiled: bool
     raw_deliverables: dict[str, str]
+    deliverable_hashes: dict[str, str]
 
 
 def _empty_state(
@@ -606,8 +729,8 @@ def _read_selected_snapshot(
         verdict = ro_store.load_latest_review_verdict()
         phase = compute_phase(ro_store).value
         version_archived = ro_store.is_version_archived()
-        provenance_events = ro_store.list_provenance()[-MAX_ACTIVITY_PROVENANCE_EVENTS:]
-        rev_rows = ro_store.list_manuscript_revisions()[-MAX_ACTIVITY_REVISIONS:]
+        provenance_events = ro_store.list_provenance_tail(MAX_ACTIVITY_PROVENANCE_EVENTS)
+        rev_rows = ro_store.list_manuscript_revisions(tail_limit=MAX_ACTIVITY_REVISIONS)
         revisions: list[dict[str, Any]] = []
         for rev_num, rev_sha, rev_ts in rev_rows:
             rev_ms = ro_store.load_manuscript_revision(rev_num)
@@ -625,7 +748,7 @@ def _read_selected_snapshot(
                         "student_revision_log": [],
                     }
                 )
-        review_verdicts = ro_store.list_review_verdicts()[-MAX_ACTIVITY_VERDICTS:]
+        review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
         plan_approved = ro_store.is_plan_approved()
         if manuscript is not None:
             draft_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
@@ -633,10 +756,16 @@ def _read_selected_snapshot(
             raw_deliverables = (
                 ro_store.load_compiled_deliverables(manuscript.ir_sha256) if is_compiled else {}
             )
+            deliverable_hashes = (
+                ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
+                if is_compiled
+                else {}
+            )
         else:
             draft_approved = False
             is_compiled = False
             raw_deliverables = {}
+            deliverable_hashes = {}
         return _SelectedSnapshot(
             contract=contract,
             evidence=evidence,
@@ -652,6 +781,7 @@ def _read_selected_snapshot(
             draft_approved=draft_approved,
             is_compiled=is_compiled,
             raw_deliverables=raw_deliverables,
+            deliverable_hashes=deliverable_hashes,
         )
 
     return run_readonly_safe(_read)
@@ -738,16 +868,20 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         except (OSError, ValueError):
             decision_verdicts = None
     verified_deliverables = (
-        _resolve_verified_deliverables(selected.db_file.parent, snapshot.raw_deliverables)
+        _resolve_verified_deliverables(
+            selected.db_file.parent,
+            snapshot.raw_deliverables,
+            expected_hashes=snapshot.deliverable_hashes,
+        )
         if snapshot.is_compiled
         else []
     )
     activity = build_activity_view(
         phase=phase,
         latest_ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
-        revisions=snapshot.revisions,
-        review_verdicts=[rv.to_dict() for rv in snapshot.review_verdicts],
-        provenance_events=snapshot.provenance_events,
+        revisions=_scrub_revision_dicts(snapshot.revisions),
+        review_verdicts=[_scrub_verdict_dict(rv.to_dict()) for rv in snapshot.review_verdicts],
+        provenance_events=_scrub_provenance_events(snapshot.provenance_events),
         plan_approved=snapshot.plan_approved,
         draft_approved=snapshot.draft_approved,
         is_compiled=snapshot.is_compiled,

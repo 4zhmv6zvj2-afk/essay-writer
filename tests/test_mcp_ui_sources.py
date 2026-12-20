@@ -976,16 +976,38 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
     )
     store.approve_draft_for_compile(ms2.ir_sha256)
 
-    # Valid OOXML zip-magic final Word file + bad deliverables.
+    # Valid OOXML zip-magic final Word file + bad/tampered/hidden/symlinked deliverables.
+    import hashlib
+
+    final_bytes = b"PK\x03\x04fake-ooxml-content"
     final_docx = seq_folder / "ACT8001-1-final.docx"
-    final_docx.write_bytes(b"PK\x03\x04fake-ooxml-content")
+    final_docx.write_bytes(final_bytes)
+    final_sha = hashlib.sha256(final_bytes).hexdigest()
+
+    tampered_docx = seq_folder / "ACT8001-1-tampered.docx"
+    tampered_docx.write_bytes(b"PK\x03\x04tampered-content")
+    wrong_sha = "f" * 64
+
     fake_docx = seq_folder / "ACT8001-1-findings.docx"
     fake_docx.write_text("<html>not a zip</html>", encoding="utf-8")
+    fake_sha = hashlib.sha256(fake_docx.read_bytes()).hexdigest()
+
     outside_secret = tmp_path / "secret-out" / "target.docx"
     outside_secret.parent.mkdir(parents=True, exist_ok=True)
     outside_secret.write_bytes(b"PK\x03\x04secret-docx")
+    outside_sha = hashlib.sha256(outside_secret.read_bytes()).hexdigest()
+
     sym_docx = seq_folder / "ACT8001-1-comments.docx"
     sym_docx.symlink_to(outside_secret)
+
+    hidden_dir = seq_folder / ".hidden"
+    hidden_dir.mkdir()
+    hidden_docx = hidden_dir / "secret.docx"
+    hidden_docx.write_bytes(final_bytes)
+
+    linked_dir = seq_folder / "linked_out"
+    linked_dir.symlink_to(outside_secret.parent)
+
     prov_json = seq_folder / "ACT8001-1-provenance.json"
     prov_json.write_text("{}", encoding="utf-8")
 
@@ -995,9 +1017,26 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
             "docx_path": str(final_docx),
             "findings_path": str(fake_docx),
             "comments_path": str(sym_docx),
-            "track_changes_path": str(outside_secret),
+            "track_changes_path": str(tampered_docx),
             "provenance_path": str(prov_json),
         },
+        deliverable_hashes={
+            final_docx.name: final_sha,
+            fake_docx.name: fake_sha,
+            sym_docx.name: outside_sha,
+            tampered_docx.name: wrong_sha,
+        },
+    )
+
+    # Record untrusted text containing host path, email, and API token to verify redaction.
+    store.append_provenance(
+        "tutor_comments_imported",
+        actor="student",
+        summary=(
+            "From /Users/student/private/notes.docx by alice@example.com "
+            "with sk_test_1234567890abcdef"
+        ),
+        details={"comment_count": 1},
     )
 
     db_path = seq_folder / SEQUENCE_DB_NAME
@@ -1032,9 +1071,9 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
 
     serialized = json.dumps(activity)
     assert "secret-out" not in serialized
-    assert delivs["track_changes_path"]["file_uri"] is None
-    assert delivs["comments_path"]["file_uri"] is None
-    assert delivs["findings_path"]["file_uri"] is None
+    assert "alice@example.com" not in serialized
+    assert "sk_test_1234567890abcdef" not in serialized
+    assert "/Users/student/private" not in serialized
     for d in activity["readiness"]["deliverables"]:
         assert str(tmp_path) not in d["filename"]
         assert str(tmp_path) not in d["label"]
@@ -1047,7 +1086,7 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
     assert rounds[1]["draft_is_current"] is True
     assert rounds[1]["draft_match_label"] == "Checked against your latest draft ✓"
 
-    # Direct bypass probes on _resolve_verified_deliverables.
+    # Direct bypass probes on _resolve_verified_deliverables (escape, NUL, hidden, symlink dir, missing hash).
     probed = _resolve_verified_deliverables(
         seq_folder,
         {
@@ -1056,8 +1095,27 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
             "comments_path": str(prov_json),
             "provenance_path": str(final_docx),
         },
+        expected_hashes={final_docx.name: final_sha},
     )
     assert probed == []
+
+    probed_hidden_and_linked = _resolve_verified_deliverables(
+        seq_folder,
+        {
+            "docx_path": ".hidden/secret.docx",
+            "findings_path": "linked_out/target.docx",
+            "comments_path": str(final_docx),
+        },
+        expected_hashes={
+            "secret.docx": final_sha,
+            "target.docx": outside_sha,
+            # comments_path intentionally missing from expected_hashes -> fail closed
+        },
+    )
+    by_key = {item["key"]: item for item in probed_hidden_and_linked}
+    assert "docx_path" not in by_key
+    assert by_key["findings_path"]["file_uri"] is None
+    assert by_key["comments_path"]["file_uri"] is None
 
     # Empty / missing workspace still attaches a valid float-free activity payload.
     empty_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "MISS9999-1"})

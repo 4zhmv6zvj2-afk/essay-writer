@@ -319,6 +319,7 @@ let activeFilter: FilterKey = "all";
 let flowSelection: FlowSelection | null = null;
 let selectedEventId: string | null = null;
 let selectedForEssayId: string | null = null;
+let pendingFocusKey: string | null = null;
 let requestSeq = 0;
 let isLoading = false;
 let canOpenPdfPane = true;
@@ -424,7 +425,7 @@ function validConfinedFileUri(value: unknown, ext: ".pdf" | ".docx"): string | n
   if (typeof value !== "string" || !value.startsWith("file:///")) {
     return null;
   }
-  if (value.includes("\\") || value.includes("?") || value.includes("#")) {
+  if (value.includes("\\") || value.includes("?") || value.includes("#") || value.includes("%25")) {
     return null;
   }
   if (hasForbiddenControlOrBidi(value)) {
@@ -436,14 +437,19 @@ function validConfinedFileUri(value: unknown, ext: ".pdf" | ".docx"): string | n
   } catch {
     return null;
   }
-  if (!decoded.startsWith("/") || decoded.includes("\\") || hasForbiddenControlOrBidi(decoded)) {
+  if (
+    !decoded.startsWith("/") ||
+    decoded.startsWith("//") ||
+    decoded.includes("\\") ||
+    hasForbiddenControlOrBidi(decoded)
+  ) {
     return null;
   }
   const segments = decoded.split("/");
-  if (segments.some((seg) => seg === "..")) {
+  if (segments.some((seg) => seg === ".." || (seg.length > 0 && seg.startsWith(".")))) {
     return null;
   }
-  const filename = segments[segments.length - 1].trim();
+  const filename = segments[segments.length - 1];
   const lower = filename.toLowerCase();
   if (!filename || lower === ext || !lower.endsWith(ext)) {
     return null;
@@ -1645,9 +1651,14 @@ function ensureFlowSelection(essayId: string | null, activity: ActivityViewPaylo
   return flowSelection;
 }
 
-function selectFlow(next: FlowSelection, eventId: string | null = null): void {
+function selectFlow(
+  next: FlowSelection,
+  eventId: string | null = null,
+  focusKey: string | null = null,
+): void {
   flowSelection = next;
   selectedEventId = eventId;
+  pendingFocusKey = focusKey;
   render();
 }
 
@@ -1692,10 +1703,10 @@ function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVG
   };
 
   for (const edge of edges) {
-    const d = paths[edge.edge_id];
-    if (!d) {
+    if (!Object.prototype.hasOwnProperty.call(paths, edge.edge_id)) {
       continue;
     }
+    const d = paths[edge.edge_id];
     const isSelected = selection.kind === "edge" && selection.id === edge.edge_id;
     const isLoop = edge.edge_id === "reviewer_to_writer";
     const classes = ["flow-edge-path"];
@@ -1740,10 +1751,10 @@ function buildFlowGraph(
     reviewer_to_writer: { left: 470, top: 201 },
   };
   for (const edge of activity.flow_edges) {
-    const pos = edgePositions[edge.edge_id];
-    if (!pos) {
+    if (!Object.prototype.hasOwnProperty.call(edgePositions, edge.edge_id)) {
       continue;
     }
+    const pos = edgePositions[edge.edge_id];
     const isSelected = selection.kind === "edge" && selection.id === edge.edge_id;
     const classes = ["flow-edge-pill"];
     if (edge.tone !== "neutral") {
@@ -1752,9 +1763,11 @@ function buildFlowGraph(
     if (isSelected) {
       classes.push("flow-edge-pill-selected");
     }
+    const focusKey = `edge:${edge.edge_id}`;
     const pill = el("button", classes.join(" "), edge.label || edge.edge_id);
     pill.type = "button";
     pill.dataset.edgeId = edge.edge_id;
+    pill.dataset.focusKey = focusKey;
     pill.style.left = `${pos.left}px`;
     pill.style.top = `${pos.top}px`;
     pill.setAttribute("aria-pressed", String(isSelected));
@@ -1765,7 +1778,7 @@ function buildFlowGraph(
     pill.addEventListener("click", () => {
       const defaultEv =
         edge.event_ids.length > 0 ? edge.event_ids[edge.event_ids.length - 1] : null;
-      selectFlow({ kind: "edge", id: edge.edge_id }, defaultEv);
+      selectFlow({ kind: "edge", id: edge.edge_id }, defaultEv, focusKey);
     });
     canvas.appendChild(pill);
   }
@@ -1838,9 +1851,11 @@ function buildFlowGraph(
     if (isSelected) {
       classes.push("flow-node-selected");
     }
+    const focusKey = `node:${node.id}`;
     const card = el("button", classes.join(" "));
     card.type = "button";
     card.dataset.nodeId = node.id;
+    card.dataset.focusKey = focusKey;
     card.style.left = `${node.left}px`;
     card.setAttribute("aria-pressed", String(isSelected));
 
@@ -1859,7 +1874,7 @@ function buildFlowGraph(
     card.appendChild(el("span", badgeClasses.join(" "), node.badge));
 
     card.addEventListener("click", () => {
-      selectFlow({ kind: "node", id: node.id }, null);
+      selectFlow({ kind: "node", id: node.id }, null, focusKey);
     });
     canvas.appendChild(card);
   }
@@ -1882,6 +1897,7 @@ function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement
       const uri = item.file_uri;
       const btn = el("button", "btn btn-compact", "Open Word file");
       btn.type = "button";
+      btn.setAttribute("aria-label", `Open Word file ${item.filename}`);
       btn.addEventListener("click", async () => {
         btn.disabled = true;
         try {
@@ -2182,17 +2198,22 @@ function buildSelectedDetailPanel(
       selector.setAttribute("aria-label", "Review rounds");
       for (const r of rounds) {
         const count = r.requested_changes.length;
+        const focusKey = `round:${r.event_id}`;
         const shortLabel =
-          r.tone === "ok"
-            ? `${r.round_label} (Approved ✓)`
-            : count > 0
-              ? `${r.round_label} (${count} change${count === 1 ? "" : "s"})`
-              : `${r.round_label} (Changes needed)`;
+          r.status_label === "Approved (earlier draft)"
+            ? `${r.round_label} (Approved earlier draft)`
+            : r.tone === "ok"
+              ? `${r.round_label} (Approved ✓)`
+              : count > 0
+                ? `${r.round_label} (${count} change${count === 1 ? "" : "s"})`
+                : `${r.round_label} (Changes needed)`;
         const btn = el("button", "round-pill", shortLabel);
         btn.type = "button";
+        btn.dataset.focusKey = focusKey;
         btn.setAttribute("aria-pressed", String(r.event_id === activeEvent.event_id));
         btn.addEventListener("click", () => {
           selectedEventId = r.event_id;
+          pendingFocusKey = focusKey;
           render();
         });
         selector.appendChild(btn);
@@ -2222,12 +2243,15 @@ function buildSelectedDetailPanel(
     stepBar.setAttribute("aria-label", "Steps");
     const active = ordered.find((ev) => ev.event_id === selectedEventId) ?? ordered[0];
     for (const ev of ordered) {
+      const focusKey = `step:${ev.event_id}`;
       const label = ev.status_label || ev.title;
       const btn = el("button", "round-pill", label);
       btn.type = "button";
+      btn.dataset.focusKey = focusKey;
       btn.setAttribute("aria-pressed", String(ev.event_id === active.event_id));
       btn.addEventListener("click", () => {
         selectedEventId = ev.event_id;
+        pendingFocusKey = focusKey;
         render();
       });
       stepBar.appendChild(btn);
@@ -2268,10 +2292,26 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
   return wrap;
 }
 
+function restorePendingFocus(): void {
+  if (!pendingFocusKey) {
+    return;
+  }
+  const key = pendingFocusKey;
+  pendingFocusKey = null;
+  const nodes = contentEl.querySelectorAll<HTMLElement>("[data-focus-key]");
+  for (const node of nodes) {
+    if (node.dataset.focusKey === key) {
+      node.focus();
+      return;
+    }
+  }
+}
+
 function renderTabBar(): void {
   const isProgress = activeTab === "progress";
   tabSourcesBtn.setAttribute("aria-selected", String(!isProgress));
   tabProgressBtn.setAttribute("aria-selected", String(isProgress));
+  contentEl.setAttribute("aria-labelledby", isProgress ? "tab-progress" : "tab-sources");
   filterRow.hidden = isProgress;
   toolbarInner.classList.toggle("toolbar-inner-wide", isProgress);
   contentEl.classList.toggle("content-wide", isProgress);
@@ -2299,6 +2339,7 @@ function render(): void {
             : "Waiting for your essay sources…",
       ),
     );
+    pendingFocusKey = null;
     return;
   }
 
@@ -2309,8 +2350,10 @@ function render(): void {
 
   if (activeTab === "progress") {
     contentEl.appendChild(renderProgressTab(currentPayload));
+    restorePendingFocus();
     return;
   }
+  pendingFocusKey = null;
 
   if (currentPayload.sources.length === 0) {
     contentEl.appendChild(

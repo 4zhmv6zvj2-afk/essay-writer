@@ -1751,7 +1751,7 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
                 elif root != ESSAY_UI_NAME and root not in sys.stdlib_module_names:
                     non_stdlib_leaks.append((rel, kind, root))
                 if (
-                    rel in ("sources_model.py", "activity_model.py")
+                    rel in ("sources_model.py", "activity_model.py", "activity_text.py")
                     and root in _ESSAY_UI_MODEL_FORBIDDEN_IO
                 ):
                     model_io_leaks.append((kind, root))

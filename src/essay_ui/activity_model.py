@@ -6,10 +6,34 @@ a cycle-free DAG with zero filesystem, SQLite, or network imports.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any, Final, Literal
+
+from essay_ui.activity_text import (
+    MAX_TEXT_CHARS as _MAX_TEXT_CHARS,
+)
+from essay_ui.activity_text import (
+    MAX_TITLE_CHARS as _MAX_TITLE_CHARS,
+)
+from essay_ui.activity_text import (
+    humanize_blocker_code as _humanize_blocker_code,
+)
+from essay_ui.activity_text import (
+    prettify_section_id as _prettify_section_id,
+)
+from essay_ui.activity_text import (
+    sanitize_filename as _sanitize_filename,
+)
+from essay_ui.activity_text import (
+    sanitize_student_text as _sanitize_student_text,
+)
+from essay_ui.activity_text import (
+    strip_control_and_bidi as _strip_control_and_bidi,
+)
+from essay_ui.activity_text import (
+    validate_docx_file_uri as _validate_docx_file_uri,
+)
 
 ACTIVITY_VIEW_SCHEMA_VERSION: Final[int] = 1
 
@@ -19,35 +43,14 @@ Tone = Literal["neutral", "info", "ok", "warn", "danger"]
 ChangeSeverity = Literal["blocker", "advisory"]
 ClaimCheckStatus = Literal["Supported", "Needs revision"]
 
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    {
-        "\u061c",
-        "\u200e",
-        "\u200f",
-        "\u202a",
-        "\u202b",
-        "\u202c",
-        "\u202d",
-        "\u202e",
-        "\u2066",
-        "\u2067",
-        "\u2068",
-        "\u2069",
-    }
-)
-_HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
+_MAX_FACT_CHECK_ITEMS: Final[int] = 12
+_MAX_CHANGES: Final[int] = 40
+_MAX_CLAIM_CHECKS: Final[int] = 40
 
+_ROLE_ORDER: Final[tuple[RoleId, ...]] = ("you", "writer", "fact_check", "reviewer")
 _ROLE_META: Final[dict[RoleId, tuple[str, str, str]]] = {
-    "you": (
-        "You",
-        "Your notes & approvals",
-        "Final say · Approves plan & draft",
-    ),
-    "writer": (
-        "Writer",
-        "Researches & drafts your essay",
-        "Drafts essay · Cannot self-approve",
-    ),
+    "you": ("You", "Your notes & approvals", "Final say · Approves plan & draft"),
+    "writer": ("Writer", "Researches & drafts your essay", "Drafts essay · Cannot self-approve"),
     "fact_check": (
         "Fact Check",
         "Checks quotes, page numbers & references against your PDFs (no AI)",
@@ -59,7 +62,6 @@ _ROLE_META: Final[dict[RoleId, tuple[str, str, str]]] = {
         "Separate checker · Cannot edit",
     ),
 }
-_ROLE_ORDER: Final[tuple[RoleId, ...]] = ("you", "writer", "fact_check", "reviewer")
 _NODE_LABELS: Final[dict[FlowNodeId, str]] = {
     "you": "You",
     "writer": "Writer",
@@ -67,14 +69,12 @@ _NODE_LABELS: Final[dict[FlowNodeId, str]] = {
     "reviewer": "Independent Reviewer",
     "final": "Final Word",
 }
-
 _DELIVERABLE_LABELS: Final[dict[str, str]] = {
     "docx_path": "Final essay (.docx)",
     "findings_path": "Review findings (.docx)",
     "comments_path": "Comments copy (.docx)",
     "track_changes_path": "Tracked changes (.docx)",
 }
-
 _IGNORED_EVENTS: Final[frozenset[str]] = frozenset(
     {
         "version_archived",
@@ -86,204 +86,55 @@ _IGNORED_EVENTS: Final[frozenset[str]] = frozenset(
         "writing_sheet_status_updated",
     }
 )
-
-_BLOCKER_CODE_LABELS: Final[dict[str, str]] = {
-    "citation-quote-not-in-source": "A quote does not match the exact wording in the source PDF.",
-    "citation-unquoted-exact": "Exact wording copied from a PDF needs quotation marks.",
-    "citation-page-unverified": "A page number could not be matched to the source PDF.",
-    "citation-unprinted-page": "A cited page number does not match the printed pages in the PDF.",
-    "citation-broken-marker": "A citation marker is incomplete and needs fixing.",
-    "citation-unknown-source": "A citation refers to a source that is not saved for this essay.",
-    "citation-rejected-source": "A citation refers to a source that was removed.",
-    "citation-retracted-source": "A cited study has been retracted and needs replacing.",
-    "citation-number-mismatch": "A number in the draft does not match the source PDF.",
-    "citation-no-evidence-overlap": "A cited sentence needs stronger support from its source.",
-    "citation-off-topic-source": "A cited source does not clearly match the sentence it backs.",
-    "citation-secondary-unverified": "A secondary citation needs checking against its source.",
-    "citation-secondary-overuse": "Too many secondary citations were used; cite original papers.",
-    "citation-references-heading": "Check where the References heading is placed.",
-    "citation-decorative": "A citation looks loosely attached rather than backing the claim.",
-    "contract-word-count-low": "The draft is currently below the target word count.",
-    "contract-word-count-high": "The draft is currently above the target word count.",
-    "contract-missing-heading": "A required section heading is missing.",
-    "contract-locked-heading-empty": "A required section heading is currently empty.",
-    "contract-insufficient-sources": "More verified sources are needed to meet your brief.",
-    "contract-missing-cover-field": "A required cover page detail is missing.",
-    "contract-anonymous-marking-violation": "Personal identifying details need removing for anonymous marking.",
-    "contract-genre-structure": "The section structure needs adjusting to match your brief.",
-    "contract-empty-title": "The essay title is missing.",
-    "contract-empty-sections": "No essay sections have been drafted yet.",
-    "contract-empty-body": "A drafted section has no body text yet.",
-    "contract-invalid-visual-grid": "A table needs consistent columns and rows.",
-    "visual-chart-invalid-data": "A chart has data values that need checking.",
-    "visual-figure-title-mismatch": "A figure title does not match its label or caption.",
-    "visual-not-referenced-in-prose": "A table or figure is not mentioned in the essay text.",
+_SIMPLE_YOU_EVENTS: Final[dict[str, tuple[str, str, str, str, Tone]]] = {
+    "writing_sheet_imported": (
+        "note",
+        "You shared your writing notes",
+        "Your own notes and points were saved for drafting.",
+        "Notes added",
+        "info",
+    ),
+    "writing_sheet_skipped": (
+        "note",
+        "You chose to skip the writing sheet",
+        "Moved straight to drafting with your approved essay plan.",
+        "Skipped",
+        "neutral",
+    ),
+    "tutor_comments_imported": (
+        "note",
+        "You shared tutor feedback",
+        "Tutor comments were saved for the next revision.",
+        "Feedback added",
+        "info",
+    ),
+    "file_uploaded": (
+        "note",
+        "You added a file",
+        "A new file was added to your essay folder.",
+        "File added",
+        "info",
+    ),
+    "rolled_forward": (
+        "roll",
+        "Started a new version from your previous draft",
+        "Created a fresh working version of your essay.",
+        "New version",
+        "info",
+    ),
 }
-
-_MAX_TEXT_CHARS: Final[int] = 600
-_MAX_TITLE_CHARS: Final[int] = 180
-_MAX_FILENAME_CHARS: Final[int] = 160
-_MAX_FACT_CHECK_ITEMS: Final[int] = 12
-_MAX_CHANGES: Final[int] = 40
-_MAX_CLAIM_CHECKS: Final[int] = 40
-
-_BANNED_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
-    re.compile(r"read-only\s+db", re.IGNORECASE),
-    re.compile(r"\?mode=ro", re.IGNORECASE),
-    re.compile(r"sequence\.db", re.IGNORECASE),
-    re.compile(r"pending_tx[a-z0-9_]*", re.IGNORECASE),
-    re.compile(r"[a-z0-9_]*_sha256", re.IGNORECASE),
-    re.compile(r"ir_sha256", re.IGNORECASE),
-    re.compile(r"\bRevisionTicket\b", re.IGNORECASE),
-    re.compile(r"\bClaimSupportNote\b", re.IGNORECASE),
-    re.compile(r"\bManuscriptIR\b", re.IGNORECASE),
-    re.compile(r"\bprovenance\b", re.IGNORECASE),
-    re.compile(r"\bstdio\b", re.IGNORECASE),
-    re.compile(r"\bmcp\b", re.IGNORECASE),
-    re.compile(r"\bactor\b", re.IGNORECASE),
-    re.compile(r"\bassistant\b", re.IGNORECASE),
-)
-_HEX_LONG_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])"
-)
-_HEX_MIXED_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![0-9A-Za-z])(?=[0-9a-fA-F]{8,}(?![0-9A-Za-z]))"
-    r"(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{8,}(?![0-9A-Za-z])"
-)
-_EMPTY_PARENS_RE: Final[re.Pattern[str]] = re.compile(r"\(\s*[,;:\s]*\)")
-_MULTI_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"\s+([,.;:])")
-_WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
-_REDUNDANT_COMMA_RE: Final[re.Pattern[str]] = re.compile(r",\s*,+")
-
-
-def _strip_control_and_bidi(text: str) -> str:
-    out: list[str] = []
-    for ch in text:
-        code = ord(ch)
-        if code in (0x09, 0x0A, 0x0D):
-            out.append(" ")
-        elif code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            continue
-        else:
-            out.append(ch)
-    return "".join(out)
-
-
-def _sanitize_student_text(text: object, *, max_chars: int = _MAX_TEXT_CHARS) -> str:
-    """Return plain-English text free of control/bidi chars, internal tokens, and hex hashes."""
-    if not isinstance(text, str):
-        return ""
-    cleaned = _strip_control_and_bidi(text)
-    if not cleaned.strip():
-        return ""
-    for pat in _BANNED_PATTERNS:
-        cleaned = pat.sub("", cleaned)
-    cleaned = _HEX_LONG_RE.sub("", cleaned)
-    cleaned = _HEX_MIXED_RE.sub("", cleaned)
-    cleaned = _EMPTY_PARENS_RE.sub("", cleaned)
-    cleaned = _REDUNDANT_COMMA_RE.sub(",", cleaned)
-    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()
-    cleaned = _MULTI_PUNCT_RE.sub(r"\1", cleaned)
-    cleaned = cleaned.strip(" ,;:-—–")
-    if len(cleaned) > max_chars:
-        return f"{cleaned[: max_chars - 1].rstrip()}…"
-    return cleaned
-
-
-def _sanitize_filename(raw: object) -> str:
-    if not isinstance(raw, str):
-        return ""
-    cleaned = _strip_control_and_bidi(raw).replace("\\", "/").strip()
-    if not cleaned or ".." in cleaned.split("/"):
-        return ""
-    base = cleaned.rsplit("/", 1)[-1].strip()
-    if not base or not base.lower().endswith(".docx") or base.lower() == ".docx":
-        return ""
-    safe = _sanitize_student_text(base, max_chars=_MAX_FILENAME_CHARS)
-    if not safe or not safe.lower().endswith(".docx") or safe.lower() == ".docx":
-        return ""
-    return safe
-
-
-def _has_forbidden_control_or_bidi(text: str) -> bool:
-    for ch in text:
-        code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            return True
-    return False
-
-
-def _percent_decode_strict(raw_path: str) -> str | None:
-    out = bytearray()
-    i = 0
-    length = len(raw_path)
-    while i < length:
-        ch = raw_path[i]
-        if ch == "%":
-            if i + 2 >= length:
-                return None
-            h1 = raw_path[i + 1]
-            h2 = raw_path[i + 2]
-            if h1 not in _HEX_DIGITS or h2 not in _HEX_DIGITS:
-                return None
-            out.append(int(h1 + h2, 16))
-            i += 3
-        else:
-            if 0xD800 <= ord(ch) <= 0xDFFF:
-                return None
-            try:
-                out.extend(ch.encode("utf-8"))
-            except UnicodeEncodeError:
-                return None
-            i += 1
-    try:
-        return out.decode("utf-8", errors="strict")
-    except UnicodeDecodeError:
-        return None
-
-
-def _validate_docx_file_uri(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    if not raw.startswith("file:///"):
-        return None
-    if "\\" in raw or "?" in raw or "#" in raw:
-        return None
-    if _has_forbidden_control_or_bidi(raw):
-        return None
-    decoded = _percent_decode_strict(raw[7:])
-    if decoded is None:
-        return None
-    if "\\" in decoded or _has_forbidden_control_or_bidi(decoded):
-        return None
-    if not decoded.startswith("/"):
-        return None
-    segments = decoded.split("/")
-    if any(seg == ".." for seg in segments):
-        return None
-    filename = segments[-1].strip()
-    if not filename or filename.lower() == ".docx" or not filename.lower().endswith(".docx"):
-        return None
-    return raw
 
 
 def _as_mapping(value: object) -> Mapping[str, Any] | None:
-    if value is None:
-        return None
     if isinstance(value, Mapping):
         return value
     to_dict = getattr(value, "to_dict", None)
-    if callable(to_dict):
-        mapped = to_dict()
-        if isinstance(mapped, Mapping):
-            return mapped
-    return None
+    mapped = to_dict() if callable(to_dict) else None
+    return mapped if isinstance(mapped, Mapping) else None
 
 
 def _as_seq(value: object) -> Sequence[Any]:
-    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-        return ()
-    return value
+    return () if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) else value
 
 
 def _str(value: object, default: str = "") -> str:
@@ -291,46 +142,24 @@ def _str(value: object, default: str = "") -> str:
 
 
 def _nonneg_int(value: object) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return None
-    return value
-
-
-def _prettify_section_id(section_id: str) -> str:
-    raw = _sanitize_student_text(section_id, max_chars=80)
-    if not raw:
-        return "Draft"
-    spaced = raw.replace("_", " ").replace("-", " ")
-    words = [w for w in spaced.split() if w]
-    if not words:
-        return "Draft"
-    return " ".join(
-        f"Section {w}" if w.isdigit() else w[0].upper() + w[1:] if len(w) > 1 else w.upper()
-        for w in words
-    )
-
-
-def _humanize_blocker_code(code: str) -> str:
-    cleaned = code.strip().lower()
-    if cleaned in _BLOCKER_CODE_LABELS:
-        return _BLOCKER_CODE_LABELS[cleaned]
-    if cleaned.startswith("citation-"):
-        return "A citation or quote check needs attention."
-    if cleaned.startswith("contract-"):
-        return "An assignment brief requirement needs attention."
-    if cleaned.startswith("visual-"):
-        return "A table or figure needs formatting or citation fixes."
-    if cleaned.startswith("preservation-"):
-        return "Check that your own sentences and notes were preserved."
-    if cleaned.startswith("stylometry-"):
-        return "Writing style differs from your saved voice notes."
-    if cleaned.startswith("claim-graph-") or cleaned.startswith("claim_graph-"):
-        return "Check that every argument point links to a verified source."
-    return "An automatic check flagged an item to fix."
+    return value if not isinstance(value, bool) and isinstance(value, int) and value >= 0 else None
 
 
 def _plural_changes(count: int) -> str:
     return "1 change requested" if count == 1 else f"{count} changes requested"
+
+
+def _to_dict(obj: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for f in fields(obj):
+        val = getattr(obj, f.name)
+        if isinstance(val, tuple):
+            out[f.name] = [_to_dict(x) if hasattr(x, "__dataclass_fields__") else x for x in val]
+        elif hasattr(val, "__dataclass_fields__"):
+            out[f.name] = _to_dict(val)
+        else:
+            out[f.name] = val
+    return out
 
 
 @dataclass(frozen=True)
@@ -344,15 +173,7 @@ class ActivityRoleSummary:
     step_count: int
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "role_id": self.role_id,
-            "label": self.label,
-            "description": self.description,
-            "badge": self.badge,
-            "status_label": self.status_label,
-            "tone": self.tone,
-            "step_count": self.step_count,
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -366,15 +187,7 @@ class ActivityFlowEdge:
     event_ids: tuple[str, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "edge_id": self.edge_id,
-            "from_node": self.from_node,
-            "to_node": self.to_node,
-            "label": self.label,
-            "tone": self.tone,
-            "active": self.active,
-            "event_ids": list(self.event_ids),
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -386,13 +199,7 @@ class ActivityRequestedChange:
     severity: ChangeSeverity = "blocker"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "section_label": self.section_label,
-            "reason": self.reason,
-            "excerpt": self.excerpt,
-            "suggested_action": self.suggested_action,
-            "severity": self.severity,
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -406,15 +213,7 @@ class ActivityClaimCheck:
     severity: ChangeSeverity = "advisory"
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "section_label": self.section_label,
-            "source_id": self.source_id,
-            "status_label": self.status_label,
-            "essay_claim": self.essay_claim,
-            "source_says": self.source_says,
-            "suggested_fix": self.suggested_fix,
-            "severity": self.severity,
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -425,12 +224,7 @@ class ActivityDeliverable:
     file_uri: str | None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "key": self.key,
-            "label": self.label,
-            "filename": self.filename,
-            "file_uri": self.file_uri,
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -442,45 +236,23 @@ class ActivityTimelineEvent:
     sender_label: str
     recipient_label: str
     title: str
-    summary: str
-    timestamp: str
-    round_label: str
-    review_round: int | None
-    status_label: str
-    tone: Tone
-    draft_match_label: str
-    draft_is_current: bool
-    updated_sections: tuple[str, ...]
-    examiner_summary: str
-    requested_changes: tuple[ActivityRequestedChange, ...]
-    claim_checks: tuple[ActivityClaimCheck, ...]
-    fact_check_items: tuple[str, ...]
-    deliverables: tuple[ActivityDeliverable, ...]
+    summary: str = ""
+    timestamp: str = ""
+    round_label: str = ""
+    review_round: int | None = None
+    status_label: str = ""
+    tone: Tone = "neutral"
+    draft_match_label: str = ""
+    draft_is_current: bool = False
+    updated_sections: tuple[str, ...] = ()
+    examiner_summary: str = ""
+    requested_changes: tuple[ActivityRequestedChange, ...] = ()
+    claim_checks: tuple[ActivityClaimCheck, ...] = ()
+    fact_check_items: tuple[str, ...] = ()
+    deliverables: tuple[ActivityDeliverable, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "event_id": self.event_id,
-            "kind": self.kind,
-            "sender_role": self.sender_role,
-            "recipient_role": self.recipient_role,
-            "sender_label": self.sender_label,
-            "recipient_label": self.recipient_label,
-            "title": self.title,
-            "summary": self.summary,
-            "timestamp": self.timestamp,
-            "round_label": self.round_label,
-            "review_round": self.review_round,
-            "status_label": self.status_label,
-            "tone": self.tone,
-            "draft_match_label": self.draft_match_label,
-            "draft_is_current": self.draft_is_current,
-            "updated_sections": list(self.updated_sections),
-            "examiner_summary": self.examiner_summary,
-            "requested_changes": [c.to_dict() for c in self.requested_changes],
-            "claim_checks": [c.to_dict() for c in self.claim_checks],
-            "fact_check_items": list(self.fact_check_items),
-            "deliverables": [d.to_dict() for d in self.deliverables],
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -493,14 +265,7 @@ class FinalWordReadiness:
     deliverables: tuple[ActivityDeliverable, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "is_ready": self.is_ready,
-            "headline": self.headline,
-            "detail": self.detail,
-            "status_label": self.status_label,
-            "tone": self.tone,
-            "deliverables": [d.to_dict() for d in self.deliverables],
-        }
+        return _to_dict(self)
 
 
 @dataclass(frozen=True)
@@ -516,205 +281,169 @@ class ActivityViewPayload:
     empty_reason: str | None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": self.schema_version,
-            "ui_language": self.ui_language,
-            "roles": [r.to_dict() for r in self.roles],
-            "flow_edges": [e.to_dict() for e in self.flow_edges],
-            "events": [e.to_dict() for e in self.events],
-            "readiness": self.readiness.to_dict(),
-            "latest_draft_number": self.latest_draft_number,
-            "review_round_count": self.review_round_count,
-            "empty_reason": self.empty_reason,
-        }
+        return _to_dict(self)
+
+
+@dataclass(frozen=True)
+class _RevisionIndex:
+    meta: list[tuple[int, str, str]]
+    rev_by_sha: dict[str, int]
+    section_headings: dict[str, str]
+    updated_by_rev: dict[int, tuple[str, ...]]
+    latest_rev: int | None
+    latest_sha: str
 
 
 def _section_fingerprint(sec: Mapping[str, Any]) -> str:
-    parts: list[str] = [_str(sec.get("heading")).strip()]
+    parts = [_str(sec.get("heading")).strip()]
     for raw_para in _as_seq(sec.get("paragraphs")):
         for raw_unit in _as_seq(raw_para):
-            unit = _as_mapping(raw_unit)
-            if unit is not None:
+            if (unit := _as_mapping(raw_unit)) is not None:
                 parts.append(_str(unit.get("text")).strip())
     for raw_vis in _as_seq(sec.get("visuals")):
-        vis = _as_mapping(raw_vis)
-        if vis is not None:
-            parts.append(_str(vis.get("label")).strip())
-            parts.append(_str(vis.get("caption")).strip())
-            parts.append(_str(vis.get("source_note")).strip())
+        if (vis := _as_mapping(raw_vis)) is not None:
+            parts.extend(_str(vis.get(k)).strip() for k in ("label", "caption", "source_note"))
     return "\n".join(parts)
 
 
-def _index_revisions(
-    revisions: Sequence[Mapping[str, Any] | object],
-) -> tuple[
-    list[tuple[int, str, str]],
-    dict[str, int],
-    dict[str, str],
-    dict[int, tuple[str, ...]],
-    int | None,
-    str,
-]:
-    entries: list[tuple[int, str, str, Mapping[str, Any]]] = []
-    for raw in revisions:
-        m = _as_mapping(raw)
-        if m is None:
-            continue
-        rev = _nonneg_int(m.get("revision"))
-        if rev is None:
-            continue
-        sha = _str(m.get("ir_sha256")).strip()
-        ts = _sanitize_student_text(m.get("created_at"), max_chars=48)
-        entries.append((rev, sha, ts, m))
-    entries.sort(key=lambda item: item[0])
-
-    rev_meta: list[tuple[int, str, str]] = []
+def _index_revisions(revisions: Sequence[Mapping[str, Any] | object]) -> _RevisionIndex:
+    entries = sorted(
+        (
+            (
+                rev,
+                _str(m.get("ir_sha256")).strip(),
+                _sanitize_student_text(m.get("created_at"), max_chars=48),
+                m,
+            )
+            for raw in revisions
+            if (m := _as_mapping(raw)) is not None
+            and (rev := _nonneg_int(m.get("revision"))) is not None
+        ),
+        key=lambda item: item[0],
+    )
+    meta: list[tuple[int, str, str]] = []
     rev_by_sha: dict[str, int] = {}
-    section_headings: dict[str, str] = {}
-    updated_sections: dict[int, tuple[str, ...]] = {}
-    prev_fingerprints: dict[str, str] | None = None
-
+    headings: dict[str, str] = {}
+    updated_by_rev: dict[int, tuple[str, ...]] = {}
+    prev_fp: dict[str, str] | None = None
     for rev, sha, ts, m in entries:
-        rev_meta.append((rev, sha, ts))
+        meta.append((rev, sha, ts))
         if sha:
             rev_by_sha[sha] = rev
-        curr_fingerprints: dict[str, str] = {}
-        curr_order: list[str] = []
+        curr_fp: dict[str, str] = {}
+        order: list[str] = []
         for raw_sec in _as_seq(m.get("sections")):
-            sec = _as_mapping(raw_sec)
-            if sec is None:
+            if (sec := _as_mapping(raw_sec)) is None:
                 continue
             sid = _str(sec.get("section_id")).strip()
             heading = _sanitize_student_text(sec.get("heading"), max_chars=120)
             if sid:
-                curr_order.append(sid)
+                order.append(sid)
                 if heading:
-                    section_headings[sid] = heading
-                curr_fingerprints[sid] = _section_fingerprint(sec)
-
-        changed_labels: list[str] = []
-        if prev_fingerprints is not None:
-            for sid in curr_order:
-                if prev_fingerprints.get(sid) != curr_fingerprints.get(sid):
-                    label = section_headings.get(sid) or _prettify_section_id(sid)
-                    if label and label not in changed_labels:
-                        changed_labels.append(label)
-        if not changed_labels and prev_fingerprints is not None:
-            for raw_diff in _as_seq(m.get("student_revision_log")):
-                diff = _as_mapping(raw_diff)
-                if diff is None:
-                    continue
-                if _nonneg_int(diff.get("revision")) != rev:
-                    continue
-                sid = _str(diff.get("section_id")).strip()
-                if sid:
-                    label = section_headings.get(sid) or _prettify_section_id(sid)
-                    if label and label not in changed_labels:
-                        changed_labels.append(label)
-        updated_sections[rev] = tuple(changed_labels)
-        prev_fingerprints = curr_fingerprints
-
-    latest_rev = rev_meta[-1][0] if rev_meta else None
-    latest_sha = rev_meta[-1][1] if rev_meta else ""
-    return rev_meta, rev_by_sha, section_headings, updated_sections, latest_rev, latest_sha
+                    headings[sid] = heading
+                curr_fp[sid] = _section_fingerprint(sec)
+        changed: list[str] = []
+        if prev_fp is not None:
+            for sid in order:
+                if prev_fp.get(sid) != curr_fp.get(sid):
+                    label = headings.get(sid) or _prettify_section_id(sid)
+                    if label not in changed:
+                        changed.append(label)
+            if not changed:
+                for raw_diff in _as_seq(m.get("student_revision_log")):
+                    diff = _as_mapping(raw_diff)
+                    if diff is not None and _nonneg_int(diff.get("revision")) == rev:
+                        if sid := _str(diff.get("section_id")).strip():
+                            label = headings.get(sid) or _prettify_section_id(sid)
+                            if label not in changed:
+                                changed.append(label)
+        updated_by_rev[rev] = tuple(changed)
+        prev_fp = curr_fp
+    return _RevisionIndex(
+        meta,
+        rev_by_sha,
+        headings,
+        updated_by_rev,
+        meta[-1][0] if meta else None,
+        meta[-1][1] if meta else "",
+    )
 
 
 def _coerce_deliverables(
     raw_deliverables: Sequence[Mapping[str, Any] | object],
 ) -> tuple[ActivityDeliverable, ...]:
     out: list[ActivityDeliverable] = []
-    seen_keys: set[str] = set()
+    seen: set[str] = set()
     for raw in raw_deliverables:
         m = _as_mapping(raw)
-        if m is None:
+        key = _str(m.get("key")).strip() if m is not None else ""
+        filename = _sanitize_filename(m.get("filename")) if m is not None else ""
+        if m is None or key not in _DELIVERABLE_LABELS or key in seen or not filename:
             continue
-        key = _str(m.get("key")).strip()
-        if key not in _DELIVERABLE_LABELS or key in seen_keys:
-            continue
-        filename = _sanitize_filename(m.get("filename"))
-        if not filename:
-            continue
-        file_uri = _validate_docx_file_uri(m.get("file_uri"))
-        seen_keys.add(key)
+        seen.add(key)
         out.append(
             ActivityDeliverable(
-                key=key,
-                label=_DELIVERABLE_LABELS[key],
-                filename=filename,
-                file_uri=file_uri,
+                key, _DELIVERABLE_LABELS[key], filename, _validate_docx_file_uri(m.get("file_uri"))
             )
         )
     return tuple(out)
 
 
-def _extract_section_label(
-    section_id: str,
-    section_headings: Mapping[str, str],
-) -> str:
+def _section_label(section_id: str, headings: Mapping[str, str]) -> str:
     cleaned = section_id.strip()
-    if cleaned and cleaned in section_headings:
-        return section_headings[cleaned]
-    return _prettify_section_id(cleaned)
+    return headings[cleaned] if cleaned in headings else _prettify_section_id(cleaned)
 
 
 def _build_requested_changes(
-    verdict_map: Mapping[str, Any],
-    section_headings: Mapping[str, str],
+    verdict_map: Mapping[str, Any], headings: Mapping[str, str]
 ) -> tuple[ActivityRequestedChange, ...]:
     changes: list[ActivityRequestedChange] = []
-    covered_keys: set[tuple[str, str]] = set()
-
-    for raw_ticket in _as_seq(verdict_map.get("revision_tickets")):
-        ticket = _as_mapping(raw_ticket)
-        if ticket is None:
+    covered: set[tuple[str, str]] = set()
+    for raw in _as_seq(verdict_map.get("revision_tickets")):
+        if (t := _as_mapping(raw)) is None:
             continue
-        sec_id = _str(ticket.get("section_id")).strip()
-        sent_id = _str(ticket.get("sentence_id")).strip()
-        excerpt = _sanitize_student_text(ticket.get("excerpt"), max_chars=260)
-        reason = _sanitize_student_text(ticket.get("reason"), max_chars=360)
-        action = _sanitize_student_text(ticket.get("suggested_action"), max_chars=360)
+        sec_id, sent_id = _str(t.get("section_id")).strip(), _str(t.get("sentence_id")).strip()
+        excerpt = _sanitize_student_text(t.get("excerpt"), max_chars=260)
+        reason = _sanitize_student_text(t.get("reason"), max_chars=360)
+        action = _sanitize_student_text(t.get("suggested_action"), max_chars=360)
         if not reason and not action:
             continue
         changes.append(
             ActivityRequestedChange(
-                section_label=_extract_section_label(sec_id, section_headings),
-                reason=reason or "Please update this part of the draft.",
-                excerpt=excerpt,
-                suggested_action=action,
-                severity="blocker",
+                _section_label(sec_id, headings),
+                reason or "Please update this part of the draft.",
+                excerpt,
+                action,
             )
         )
         if sec_id:
             if sent_id:
-                covered_keys.add((sec_id, sent_id))
+                covered.add((sec_id, sent_id))
             if excerpt:
-                covered_keys.add((sec_id, excerpt.lower()))
+                covered.add((sec_id, excerpt.lower()))
         if len(changes) >= _MAX_CHANGES:
             return tuple(changes)
-
-    for raw_finding in _as_seq(verdict_map.get("craft_findings")):
-        finding = _as_mapping(raw_finding)
-        if finding is None or _str(finding.get("severity")).strip() != "blocker":
+    for raw in _as_seq(verdict_map.get("craft_findings")):
+        f = _as_mapping(raw)
+        if f is None or _str(f.get("severity")).strip() != "blocker":
             continue
-        sec_id = _str(finding.get("section_id")).strip()
-        sent_id = _str(finding.get("sentence_id")).strip()
-        excerpt = _sanitize_student_text(finding.get("excerpt"), max_chars=260)
+        sec_id, sent_id = _str(f.get("section_id")).strip(), _str(f.get("sentence_id")).strip()
+        excerpt = _sanitize_student_text(f.get("excerpt"), max_chars=260)
         if sec_id and (
-            (sent_id and (sec_id, sent_id) in covered_keys)
-            or (excerpt and (sec_id, excerpt.lower()) in covered_keys)
+            (sent_id and (sec_id, sent_id) in covered)
+            or (excerpt and (sec_id, excerpt.lower()) in covered)
         ):
             continue
-        reason = _sanitize_student_text(finding.get("message"), max_chars=360)
-        action = _sanitize_student_text(finding.get("remediation"), max_chars=360)
+        reason = _sanitize_student_text(f.get("message"), max_chars=360)
+        action = _sanitize_student_text(f.get("remediation"), max_chars=360)
         if not reason and not action:
             continue
         changes.append(
             ActivityRequestedChange(
-                section_label=_extract_section_label(sec_id, section_headings),
-                reason=reason or "Please revise this section before final approval.",
-                excerpt=excerpt,
-                suggested_action=action,
-                severity="blocker",
+                _section_label(sec_id, headings),
+                reason or "Please revise this section before final approval.",
+                excerpt,
+                action,
             )
         )
         if len(changes) >= _MAX_CHANGES:
@@ -723,33 +452,26 @@ def _build_requested_changes(
 
 
 def _build_claim_checks(
-    verdict_map: Mapping[str, Any],
-    section_headings: Mapping[str, str],
+    verdict_map: Mapping[str, Any], headings: Mapping[str, str]
 ) -> tuple[ActivityClaimCheck, ...]:
     checks: list[ActivityClaimCheck] = []
-    for raw_note in _as_seq(verdict_map.get("claim_support_notes")):
-        note = _as_mapping(raw_note)
-        if note is None:
+    for raw in _as_seq(verdict_map.get("claim_support_notes")):
+        if (n := _as_mapping(raw)) is None:
             continue
-        sec_id = _str(note.get("section_id")).strip()
-        source_id = _sanitize_student_text(note.get("source_id"), max_chars=24)
-        essay_claim = _sanitize_student_text(note.get("essay_claim"), max_chars=300)
-        source_says = _sanitize_student_text(note.get("source_says"), max_chars=300)
-        suggested_fix = _sanitize_student_text(note.get("suggested_fix"), max_chars=300)
-        raw_sev = _str(note.get("severity")).strip()
-        severity: ChangeSeverity = "blocker" if raw_sev == "blocker" else "advisory"
-        status_label: ClaimCheckStatus = (
-            "Needs revision" if severity == "blocker" or suggested_fix else "Supported"
+        fix = _sanitize_student_text(n.get("suggested_fix"), max_chars=300)
+        sev: ChangeSeverity = (
+            "blocker" if _str(n.get("severity")).strip() == "blocker" else "advisory"
         )
+        status: ClaimCheckStatus = "Needs revision" if sev == "blocker" or fix else "Supported"
         checks.append(
             ActivityClaimCheck(
-                section_label=_extract_section_label(sec_id, section_headings),
-                source_id=source_id,
-                status_label=status_label,
-                essay_claim=essay_claim,
-                source_says=source_says,
-                suggested_fix=suggested_fix,
-                severity=severity,
+                _section_label(_str(n.get("section_id")), headings),
+                _sanitize_student_text(n.get("source_id"), max_chars=24),
+                status,
+                _sanitize_student_text(n.get("essay_claim"), max_chars=300),
+                _sanitize_student_text(n.get("source_says"), max_chars=300),
+                fix,
+                sev,
             )
         )
         if len(checks) >= _MAX_CLAIM_CHECKS:
@@ -758,104 +480,587 @@ def _build_claim_checks(
 
 
 def _build_fact_check_items(details: Mapping[str, Any]) -> tuple[str, ...]:
+    sources: list[object] = list(_as_seq(details.get("blocker_codes")))
+    if (counts := _as_mapping(details.get("blocker_code_counts"))) is not None:
+        sources.extend(counts.keys())
     items: list[str] = []
-    raw_codes = _as_seq(details.get("blocker_codes"))
-    seen: set[str] = set()
-    for code in raw_codes:
+    for code in sources:
         if isinstance(code, str) and code.strip():
             human = _humanize_blocker_code(code)
-            if human not in seen:
-                seen.add(human)
+            if human not in items:
                 items.append(human)
         if len(items) >= _MAX_FACT_CHECK_ITEMS:
-            return tuple(items)
-    raw_counts = _as_mapping(details.get("blocker_code_counts"))
-    if raw_counts is not None:
-        for code in raw_counts:
-            if isinstance(code, str) and code.strip():
-                human = _humanize_blocker_code(code)
-                if human not in seen:
-                    seen.add(human)
-                    items.append(human)
-            if len(items) >= _MAX_FACT_CHECK_ITEMS:
-                break
-    if not items:
-        items.append("Some quotes, page numbers, or brief requirements need checking.")
-    return tuple(items)
+            break
+    return tuple(items) or ("Some quotes, page numbers, or brief requirements need checking.",)
 
 
-def _make_event(
-    *,
-    event_id: str,
-    kind: str,
-    sender_role: RoleId,
-    recipient_role: FlowNodeId,
-    title: str,
-    summary: str = "",
-    timestamp: str = "",
-    round_label: str = "",
-    review_round: int | None = None,
-    status_label: str = "",
-    tone: Tone = "neutral",
-    draft_match_label: str = "",
-    draft_is_current: bool = False,
-    updated_sections: tuple[str, ...] = (),
-    examiner_summary: str = "",
-    requested_changes: tuple[ActivityRequestedChange, ...] = (),
-    claim_checks: tuple[ActivityClaimCheck, ...] = (),
-    fact_check_items: tuple[str, ...] = (),
-    deliverables: tuple[ActivityDeliverable, ...] = (),
-) -> ActivityTimelineEvent:
-    return ActivityTimelineEvent(
-        event_id=event_id,
-        kind=kind,
-        sender_role=sender_role,
-        recipient_role=recipient_role,
-        sender_label=_ROLE_META[sender_role][0],
-        recipient_label=_NODE_LABELS[recipient_role],
-        title=_sanitize_student_text(title, max_chars=_MAX_TITLE_CHARS),
-        summary=_sanitize_student_text(summary, max_chars=_MAX_TEXT_CHARS),
-        timestamp=_sanitize_student_text(timestamp, max_chars=48),
-        round_label=_sanitize_student_text(round_label, max_chars=40),
-        review_round=review_round,
-        status_label=_sanitize_student_text(status_label, max_chars=60),
-        tone=tone,
-        draft_match_label=_sanitize_student_text(draft_match_label, max_chars=80),
-        draft_is_current=bool(draft_is_current),
-        updated_sections=tuple(
-            cleaned
-            for s in updated_sections
-            if (cleaned := _sanitize_student_text(s, max_chars=120))
-        ),
-        examiner_summary=_sanitize_student_text(examiner_summary, max_chars=_MAX_TEXT_CHARS),
-        requested_changes=requested_changes,
-        claim_checks=claim_checks,
-        fact_check_items=tuple(
-            cleaned
-            for item in fact_check_items
-            if (cleaned := _sanitize_student_text(item, max_chars=240))
-        ),
-        deliverables=deliverables,
-    )
-
-
-def _draft_title_and_summary(
-    rev: int,
-    updated_sections: tuple[str, ...],
-) -> tuple[str, str]:
+def _draft_title_and_summary(rev: int, updated_sections: tuple[str, ...]) -> tuple[str, str]:
     if rev <= 1 or not updated_sections:
         return (
             f"Draft {rev} saved",
             "Saved a new version of your essay ready for automatic checks.",
         )
-    if len(updated_sections) <= 3:
-        joined = ", ".join(updated_sections)
-    else:
-        joined = f"{', '.join(updated_sections[:3])} and {len(updated_sections) - 3} more"
+    joined = (
+        ", ".join(updated_sections)
+        if len(updated_sections) <= 3
+        else f"{', '.join(updated_sections[:3])} and {len(updated_sections) - 3} more"
+    )
     return (
         f"Draft {rev} saved — updated {joined}",
         f"Updated {joined} based on the latest review and notes.",
     )
+
+
+class _TimelineAssembler:
+    """Builds chronological plain-English events from revisions, verdicts, and provenance."""
+
+    def __init__(
+        self,
+        rev_index: _RevisionIndex,
+        latest_sha: str,
+        verdict_maps: list[Mapping[str, Any]],
+        deliverables: tuple[ActivityDeliverable, ...],
+    ) -> None:
+        self.rev_index = rev_index
+        self.latest_sha = latest_sha
+        self.verdict_maps = verdict_maps
+        self.deliverables = deliverables
+        self.used_verdicts: set[int] = set()
+        self.events: list[ActivityTimelineEvent] = []
+        self._counter = 0
+        self.review_round_count = 0
+        self.seen_draft_revs: set[int] = set()
+        self.blocker_revs: set[int] = set()
+        self.blocker_shas: set[str] = set()
+        self.passed_fc_revs: set[int] = set()
+        self.saw_plan_approved = False
+        self.saw_draft_approved = False
+        self.saw_final_ready = False
+        self.latest_draft_number = rev_index.latest_rev
+        self.last_revision_seen: int | None = None
+        self.last_verdict_passed: bool | None = None
+        self.last_verdict_is_current = False
+
+    def _emit(
+        self,
+        prefix: str,
+        kind: str,
+        sender: RoleId,
+        recipient: FlowNodeId,
+        title: str,
+        *,
+        prepend: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        self._counter += 1
+        for key, cap in (
+            ("summary", _MAX_TEXT_CHARS),
+            ("examiner_summary", _MAX_TEXT_CHARS),
+            ("timestamp", 48),
+            ("round_label", 40),
+            ("status_label", 60),
+            ("draft_match_label", 80),
+        ):
+            if key in kwargs:
+                kwargs[key] = _sanitize_student_text(kwargs[key], max_chars=cap)
+        if "updated_sections" in kwargs:
+            kwargs["updated_sections"] = tuple(
+                c
+                for s in kwargs["updated_sections"]
+                if (c := _sanitize_student_text(s, max_chars=120))
+            )
+        if "fact_check_items" in kwargs:
+            kwargs["fact_check_items"] = tuple(
+                c
+                for s in kwargs["fact_check_items"]
+                if (c := _sanitize_student_text(s, max_chars=240))
+            )
+        ev = ActivityTimelineEvent(
+            f"{prefix}-{self._counter}",
+            kind,
+            sender,
+            recipient,
+            _ROLE_META[sender][0],
+            _NODE_LABELS[recipient],
+            _sanitize_student_text(title, max_chars=_MAX_TITLE_CHARS),
+            **kwargs,
+        )
+        self.events.insert(0, ev) if prepend else self.events.append(ev)
+
+    def _consume_verdict(self, target_sha: str) -> Mapping[str, Any] | None:
+        if target_sha:
+            for idx, vm in enumerate(self.verdict_maps):
+                if (
+                    idx not in self.used_verdicts
+                    and _str(vm.get("ir_sha256")).strip() == target_sha
+                ):
+                    self.used_verdicts.add(idx)
+                    return vm
+            # Never bind an unmatched SHA (e.g. truncated tail window) to a different verdict.
+            return None
+        for idx, vm in enumerate(self.verdict_maps):
+            if idx not in self.used_verdicts:
+                self.used_verdicts.add(idx)
+                return vm
+        return None
+
+    def append_fact_check_passed(self, rev_num: int | None, timestamp: str) -> None:
+        if rev_num is not None:
+            if rev_num in self.passed_fc_revs:
+                return
+            self.passed_fc_revs.add(rev_num)
+        summary = (
+            f"Automatic checks passed for Draft {rev_num} before Independent Review."
+            if rev_num is not None
+            else "Automatic checks passed before Independent Review."
+        )
+        self._emit(
+            "fc-ok",
+            "fact_check_passed",
+            "fact_check",
+            "reviewer",
+            "Fact Check passed",
+            summary=summary,
+            timestamp=timestamp,
+            status_label="Facts checked ✓",
+            tone="ok",
+            fact_check_items=("Quotes, page numbers, and references matched your saved PDFs.",),
+        )
+
+    def append_verdict(self, vm: Mapping[str, Any], *, fallback_ts: str = "") -> None:
+        verdict_sha = _str(vm.get("ir_sha256")).strip()
+        ts = _sanitize_student_text(vm.get("created_at"), max_chars=48) or fallback_ts
+        verdict_rev = self.rev_index.rev_by_sha.get(verdict_sha) if verdict_sha else None
+        if verdict_rev is None:
+            verdict_rev = self.last_revision_seen
+        has_blocker = (verdict_rev is not None and verdict_rev in self.blocker_revs) or (
+            bool(verdict_sha) and verdict_sha in self.blocker_shas
+        )
+        if not has_blocker:
+            self.append_fact_check_passed(verdict_rev, ts)
+
+        self.review_round_count += 1
+        passed = vm.get("passed") is True
+        is_current = bool(self.latest_sha and verdict_sha and verdict_sha == self.latest_sha)
+        self.last_verdict_passed, self.last_verdict_is_current = passed, is_current
+        changes = _build_requested_changes(vm, self.rev_index.section_headings)
+        checks = _build_claim_checks(vm, self.rev_index.section_headings)
+        summary = _sanitize_student_text(vm.get("examiner_summary"), max_chars=_MAX_TEXT_CHARS) or (
+            "The Independent Reviewer approved this draft with no blocking changes."
+            if passed
+            else "The Independent Reviewer sent feedback for the Writer to address."
+        )
+        round_label = f"Round {self.review_round_count}"
+        if passed:
+            recipient: FlowNodeId = "final"
+            status_label = "Approved ✓" if is_current else "Approved (earlier draft)"
+            tone: Tone = "ok" if is_current else "warn"
+            title = f"{round_label} — {'Independent Reviewer approved your draft' if is_current else 'Approved (earlier draft)'}"
+        else:
+            recipient = "writer"
+            status_label = _plural_changes(len(changes)) if changes else "Changes needed"
+            tone = "warn"
+            title = f"{round_label} — {_plural_changes(len(changes)) if changes else 'Independent Reviewer requested revisions'}"
+        self._emit(
+            "review",
+            "review_round",
+            "reviewer",
+            recipient,
+            title,
+            summary=summary,
+            timestamp=ts,
+            round_label=round_label,
+            review_round=self.review_round_count,
+            status_label=status_label,
+            tone=tone,
+            draft_match_label="Checked against your latest draft ✓"
+            if is_current
+            else "Updated since this check",
+            draft_is_current=is_current,
+            examiner_summary=summary,
+            requested_changes=changes,
+            claim_checks=checks,
+        )
+
+    def _append_draft_event(self, rev_num: int, ts: str) -> None:
+        if rev_num in self.seen_draft_revs:
+            return
+        self.seen_draft_revs.add(rev_num)
+        self.last_revision_seen = rev_num
+        if self.latest_draft_number is None or rev_num > self.latest_draft_number:
+            self.latest_draft_number = rev_num
+        updated = self.rev_index.updated_by_rev.get(rev_num, ())
+        title, summary = _draft_title_and_summary(rev_num, updated)
+        self._emit(
+            "draft",
+            "draft_saved",
+            "writer",
+            "fact_check",
+            title,
+            summary=summary,
+            timestamp=ts,
+            status_label=f"Draft {rev_num}",
+            tone="info",
+            updated_sections=updated,
+        )
+
+    def _emit_final_ready(self, delivs: tuple[ActivityDeliverable, ...], ts: str = "") -> None:
+        self.saw_final_ready = True
+        primary = delivs[0].filename if delivs else ""
+        self._emit(
+            "final",
+            "final_ready",
+            "reviewer",
+            "final",
+            "Final Word file ready",
+            summary=f"{primary} is ready in your essay folder."
+            if primary
+            else "Your final Word file is ready in your essay folder.",
+            timestamp=ts,
+            status_label="Ready ✓",
+            tone="ok",
+            deliverables=delivs,
+        )
+
+    def process_provenance(self, provenance_events: Sequence[Mapping[str, Any] | object]) -> None:
+        for raw_ev in provenance_events:
+            if (ev := _as_mapping(raw_ev)) is None:
+                continue
+            ev_type = _str(ev.get("event_type")).strip()
+            if not ev_type or ev_type in _IGNORED_EVENTS or ev_type.startswith("pending_tx_"):
+                continue
+            details = _as_mapping(ev.get("details")) or {}
+            ts = _sanitize_student_text(ev.get("created_at"), max_chars=48)
+            raw_summary = _sanitize_student_text(ev.get("summary"), max_chars=_MAX_TEXT_CHARS)
+            if ev_type == "plan_approved":
+                self.saw_plan_approved = True
+                self._emit(
+                    "plan",
+                    "plan_approved",
+                    "you",
+                    "writer",
+                    "You approved the essay plan",
+                    summary="You gave the go-ahead for the Writer to start drafting.",
+                    timestamp=ts,
+                    status_label="Plan approved",
+                    tone="ok",
+                )
+            elif ev_type in _SIMPLE_YOU_EVENTS:
+                prefix, title, fallback, status_label, tone = _SIMPLE_YOU_EVENTS[ev_type]
+                self._emit(
+                    prefix,
+                    "rolled_forward" if ev_type == "rolled_forward" else "student_note",
+                    "you",
+                    "writer",
+                    title,
+                    summary=fallback
+                    if ev_type == "writing_sheet_skipped"
+                    else (raw_summary or fallback),
+                    timestamp=ts,
+                    status_label=status_label,
+                    tone=tone,
+                )
+            elif ev_type == "manuscript_saved":
+                rev_num = _nonneg_int(details.get("revision")) or self.rev_index.rev_by_sha.get(
+                    _str(details.get("ir_sha256")).strip()
+                )
+                self._append_draft_event(
+                    rev_num if rev_num is not None else (self.last_revision_seen or 0) + 1, ts
+                )
+            elif ev_type == "gate_blockers":
+                if (rev_num := _nonneg_int(details.get("revision"))) is not None:
+                    self.blocker_revs.add(rev_num)
+                if ev_sha := _str(details.get("ir_sha256")).strip():
+                    self.blocker_shas.add(ev_sha)
+                items = _build_fact_check_items(details)
+                self._emit(
+                    "fc-warn",
+                    "fact_check_issues",
+                    "fact_check",
+                    "writer",
+                    "Fact Check found issues to fix",
+                    summary=f"{len(items)} area{'s' if len(items) != 1 else ''} flagged before Independent Review.",
+                    timestamp=ts,
+                    status_label="Fixes needed",
+                    tone="warn",
+                    fact_check_items=items,
+                )
+            elif ev_type == "review_verdict_saved":
+                if (
+                    vm := self._consume_verdict(_str(details.get("ir_sha256")).strip())
+                ) is not None:
+                    self.append_verdict(vm, fallback_ts=ts)
+            elif ev_type == "draft_approved_for_compile":
+                self.saw_draft_approved = True
+                self._emit(
+                    "approve",
+                    "draft_approved",
+                    "you",
+                    "writer",
+                    "You approved the final draft",
+                    summary="You confirmed this draft is ready to export to Word.",
+                    timestamp=ts,
+                    status_label="Draft approved",
+                    tone="ok",
+                )
+            elif ev_type == "compiled":
+                delivs = self.deliverables
+                if not delivs and (fname := _sanitize_filename(details.get("docx_file"))):
+                    delivs = (
+                        ActivityDeliverable(
+                            "docx_path", _DELIVERABLE_LABELS["docx_path"], fname, None
+                        ),
+                    )
+                self._emit_final_ready(delivs, ts)
+
+    def synthesize_missing(
+        self, *, phase: str, plan_approved: bool, draft_approved: bool, is_compiled: bool
+    ) -> None:
+        # Fill in any revision present in the DB that lacked a matching manuscript_saved event.
+        for rev, _sha, ts in self.rev_index.meta:
+            if rev not in self.seen_draft_revs:
+                self._append_draft_event(rev, ts)
+        for idx, vm in enumerate(self.verdict_maps):
+            if idx not in self.used_verdicts:
+                self.used_verdicts.add(idx)
+                self.append_verdict(vm)
+        if (
+            phase.strip().upper() in ("VERIFY_AND_REVISE", "COMPILE", "COMPLETE")
+            and self.latest_draft_number is not None
+            and self.latest_draft_number not in self.blocker_revs
+            and (not self.latest_sha or self.latest_sha not in self.blocker_shas)
+            and self.latest_draft_number not in self.passed_fc_revs
+            and self.review_round_count == 0
+        ):
+            self.append_fact_check_passed(self.latest_draft_number, "")
+        if plan_approved and not self.saw_plan_approved:
+            self._emit(
+                "plan",
+                "plan_approved",
+                "you",
+                "writer",
+                "You approved the essay plan",
+                prepend=True,
+                summary="You gave the go-ahead for the Writer to start drafting.",
+                status_label="Plan approved",
+                tone="ok",
+            )
+        if draft_approved and not self.saw_draft_approved:
+            self._emit(
+                "approve",
+                "draft_approved",
+                "you",
+                "writer",
+                "You approved the final draft",
+                summary="You confirmed this draft is ready to export to Word.",
+                status_label="Draft approved",
+                tone="ok",
+            )
+        if is_compiled and not self.saw_final_ready:
+            self._emit_final_ready(self.deliverables)
+
+
+def _compute_readiness(
+    *,
+    is_compiled: bool,
+    draft_approved: bool,
+    deliverables: tuple[ActivityDeliverable, ...],
+    latest_draft_number: int | None,
+    review_round_count: int,
+    last_verdict_passed: bool | None,
+    last_verdict_is_current: bool,
+) -> FinalWordReadiness:
+    if is_compiled:
+        primary = deliverables[0].filename if deliverables else ""
+        detail = (
+            f"{primary} is ready to open from your essay folder."
+            if primary
+            else "Your finished Word document has been saved in your essay folder."
+        )
+        return FinalWordReadiness(
+            True, "Your final Word file is ready", detail, "Ready ✓", "ok", deliverables
+        )
+    if draft_approved:
+        return FinalWordReadiness(
+            False,
+            "Ready to build your final Word file",
+            "You approved the final draft. Export it to Word whenever you are ready.",
+            "Ready to export",
+            "info",
+            deliverables,
+        )
+    if last_verdict_passed is True and last_verdict_is_current:
+        return FinalWordReadiness(
+            False,
+            "Waiting for your final approval",
+            "The Independent Reviewer approved your latest draft. Look it over and approve when ready.",
+            "Needs approval",
+            "info",
+            (),
+        )
+    if last_verdict_passed is False and last_verdict_is_current:
+        return FinalWordReadiness(
+            False,
+            "Revisions in progress",
+            "The Independent Reviewer asked for changes before building the final Word file.",
+            "In review",
+            "warn",
+            (),
+        )
+    if review_round_count > 0:
+        return FinalWordReadiness(
+            False,
+            "Earlier review recorded",
+            "A review round is saved; finish checking your latest draft before exporting.",
+            "In review",
+            "warn",
+            (),
+        )
+    if latest_draft_number is not None:
+        return FinalWordReadiness(
+            False,
+            "Draft in progress",
+            "Finish automatic checks and independent review before your Word file is ready.",
+            "Drafting",
+            "neutral",
+            (),
+        )
+    return FinalWordReadiness(
+        False,
+        "Not ready yet",
+        "Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.",
+        "Not started",
+        "neutral",
+        (),
+    )
+
+
+def _build_edges_and_roles(
+    events: list[ActivityTimelineEvent],
+    *,
+    plan_approved: bool,
+    draft_approved: bool,
+    is_compiled: bool,
+    latest_draft_number: int | None,
+    review_round_count: int,
+    last_verdict_passed: bool | None,
+    last_verdict_is_current: bool,
+) -> tuple[tuple[ActivityFlowEdge, ...], tuple[ActivityRoleSummary, ...]]:
+    you_ids = tuple(
+        e.event_id for e in events if e.sender_role == "you" and e.recipient_role == "writer"
+    )
+    draft_ids = tuple(e.event_id for e in events if e.kind == "draft_saved")
+    fc_events = [e for e in events if e.kind in ("fact_check_passed", "fact_check_issues")]
+    fc_ids = tuple(e.event_id for e in fc_events)
+    latest_fc = fc_events[-1] if fc_events else None
+    rw_events = [e for e in events if e.kind == "review_round" and e.recipient_role == "writer"]
+    rw_ids = tuple(e.event_id for e in rw_events)
+    rf_ids = tuple(
+        e.event_id
+        for e in events
+        if (e.kind == "review_round" and e.recipient_role == "final") or e.kind == "final_ready"
+    )
+
+    yw: tuple[str, Tone] = (
+        ("Plan approved", "ok")
+        if plan_approved
+        else (("Notes shared", "info") if you_ids else ("Waiting for plan", "neutral"))
+    )
+    wf: tuple[str, Tone] = (
+        (f"Draft {latest_draft_number}", "info")
+        if latest_draft_number is not None
+        else ("Not drafted yet", "neutral")
+    )
+    fr: tuple[str, Tone] = (
+        ("Fixes needed", "warn")
+        if latest_fc is not None and latest_fc.kind == "fact_check_issues"
+        else (("Facts checked ✓", "ok") if latest_fc is not None else ("Pending", "neutral"))
+    )
+    if rw_events:
+        rw_n = len(rw_events[-1].requested_changes)
+        rw: tuple[str, Tone] = (_plural_changes(rw_n) if rw_n > 0 else "Changes needed", "warn")
+    else:
+        rw = ("No revisions yet", "neutral")
+    if is_compiled:
+        rf: tuple[str, Tone] = ("Final Word ready ✓", "ok")
+    elif last_verdict_passed is True and last_verdict_is_current:
+        rf = ("Approved ✓", "ok")
+    elif last_verdict_passed is False and last_verdict_is_current:
+        rf = ("Needs changes", "warn")
+    else:
+        rf = (
+            ("Review outdated", "warn")
+            if review_round_count > 0
+            else ("Waiting for review", "neutral")
+        )
+
+    edges = (
+        ActivityFlowEdge(
+            "you_to_writer", "you", "writer", yw[0], yw[1], bool(you_ids or plan_approved), you_ids
+        ),
+        ActivityFlowEdge(
+            "writer_to_fact_check",
+            "writer",
+            "fact_check",
+            wf[0],
+            wf[1],
+            bool(draft_ids or latest_draft_number is not None),
+            draft_ids,
+        ),
+        ActivityFlowEdge(
+            "fact_check_to_reviewer", "fact_check", "reviewer", fr[0], fr[1], bool(fc_ids), fc_ids
+        ),
+        ActivityFlowEdge(
+            "reviewer_to_writer", "reviewer", "writer", rw[0], rw[1], bool(rw_ids), rw_ids
+        ),
+        ActivityFlowEdge(
+            "reviewer_to_final",
+            "reviewer",
+            "final",
+            rf[0],
+            rf[1],
+            bool(rf_ids or is_compiled),
+            rf_ids,
+        ),
+    )
+
+    counts: dict[RoleId, int] = {r: 0 for r in _ROLE_ORDER}
+    for ev in events:
+        counts[ev.sender_role] += 1
+
+    # Reflect current approvals only so invalidated historical events never look active.
+    role_status: dict[RoleId, tuple[str, Tone]] = {
+        "you": ("Draft approved", "ok")
+        if draft_approved
+        else (
+            ("Plan approved", "ok")
+            if plan_approved
+            else (("Notes added", "info") if counts["you"] > 0 else ("Ready to approve", "neutral"))
+        ),
+        "writer": (f"Draft {latest_draft_number} saved", "info")
+        if latest_draft_number is not None
+        else ("Waiting for plan", "neutral"),
+        "fact_check": ("Issues found", "warn")
+        if latest_fc is not None and latest_fc.kind == "fact_check_issues"
+        else (
+            ("Facts checked ✓", "ok") if latest_fc is not None else ("Waiting for draft", "neutral")
+        ),
+        "reviewer": ("Approved ✓", "ok")
+        if last_verdict_passed is True and last_verdict_is_current
+        else (
+            ("Sent feedback", "warn")
+            if last_verdict_passed is False and last_verdict_is_current
+            else (
+                ("Earlier review", "warn")
+                if review_round_count > 0
+                else ("Waiting for checks", "neutral")
+            )
+        ),
+    }
+    roles = tuple(
+        ActivityRoleSummary(r, *_ROLE_META[r], *role_status[r], counts[r]) for r in _ROLE_ORDER
+    )
+    return edges, roles
 
 
 def build_activity_view(
@@ -873,681 +1078,59 @@ def build_activity_view(
 ) -> ActivityViewPayload:
     """Build a plain-English, float-free Progress & Review view payload."""
     lang = "en"
-    if isinstance(ui_language, str) and ui_language.strip():
-        cleaned_lang = _strip_control_and_bidi(ui_language).strip().lower()
-        if cleaned_lang in ("en", "zh-hk", "zh-cn"):
-            lang = cleaned_lang
+    if isinstance(ui_language, str) and (
+        cleaned := _strip_control_and_bidi(ui_language).strip().lower()
+    ) in ("en", "zh-hk", "zh-cn"):
+        lang = cleaned
 
-    rev_meta, rev_by_sha, section_headings, updated_by_rev, indexed_latest_rev, indexed_sha = (
-        _index_revisions(revisions)
-    )
-    resolved_latest_sha = _str(latest_ir_sha256).strip() or indexed_sha
+    rev_index = _index_revisions(revisions)
+    resolved_latest_sha = _str(latest_ir_sha256).strip() or rev_index.latest_sha
     verified_deliverables = _coerce_deliverables(deliverables)
+    verdict_maps = [m for raw in review_verdicts if (m := _as_mapping(raw)) is not None]
 
-    verdict_maps: list[Mapping[str, Any]] = [
-        m for raw in review_verdicts if (m := _as_mapping(raw)) is not None
-    ]
-    used_verdict_indices: set[int] = set()
-
-    def _consume_verdict(target_sha: str) -> Mapping[str, Any] | None:
-        if target_sha:
-            for idx, vm in enumerate(verdict_maps):
-                if idx in used_verdict_indices:
-                    continue
-                if _str(vm.get("ir_sha256")).strip() == target_sha:
-                    used_verdict_indices.add(idx)
-                    return vm
-        for idx, vm in enumerate(verdict_maps):
-            if idx in used_verdict_indices:
-                continue
-            used_verdict_indices.add(idx)
-            return vm
-        return None
-
-    events: list[ActivityTimelineEvent] = []
-    event_counter = 0
-    review_round_count = 0
-    seen_draft_revs: set[int] = set()
-    blocker_revs: set[int] = set()
-    blocker_shas: set[str] = set()
-    passed_fc_revs: set[int] = set()
-    saw_plan_approved = False
-    saw_draft_approved = False
-    saw_final_ready = False
-    latest_draft_number = indexed_latest_rev
-    last_revision_seen: int | None = None
-    last_verdict_passed: bool | None = None
-    last_verdict_is_current = False
-
-    def _next_id(prefix: str) -> str:
-        nonlocal event_counter
-        event_counter += 1
-        return f"{prefix}-{event_counter}"
-
-    def _append_fact_check_passed(rev_num: int | None, timestamp: str) -> None:
-        if rev_num is not None and rev_num in passed_fc_revs:
-            return
-        if rev_num is not None:
-            passed_fc_revs.add(rev_num)
-        label = (
-            f"Automatic checks passed for Draft {rev_num} before Independent Review."
-            if rev_num is not None
-            else "Automatic checks passed before Independent Review."
-        )
-        events.append(
-            _make_event(
-                event_id=_next_id("fc-ok"),
-                kind="fact_check_passed",
-                sender_role="fact_check",
-                recipient_role="reviewer",
-                title="Fact Check passed",
-                summary=label,
-                timestamp=timestamp,
-                status_label="Facts checked ✓",
-                tone="ok",
-                fact_check_items=("Quotes, page numbers, and references matched your saved PDFs.",),
-            )
-        )
-
-    def _append_verdict(vm: Mapping[str, Any], *, fallback_ts: str = "") -> None:
-        nonlocal review_round_count, last_verdict_passed, last_verdict_is_current
-        verdict_sha = _str(vm.get("ir_sha256")).strip()
-        ts = _sanitize_student_text(vm.get("created_at"), max_chars=48) or fallback_ts
-        verdict_rev = rev_by_sha.get(verdict_sha) if verdict_sha else None
-        if verdict_rev is None:
-            verdict_rev = last_revision_seen
-
-        # If this reviewed draft has no recorded blockers, show clean Fact Check -> Reviewer step.
-        has_blocker_for_rev = (verdict_rev is not None and verdict_rev in blocker_revs) or (
-            bool(verdict_sha) and verdict_sha in blocker_shas
-        )
-        if not has_blocker_for_rev:
-            _append_fact_check_passed(verdict_rev, ts)
-
-        review_round_count += 1
-        passed = vm.get("passed") is True
-        is_current = bool(
-            resolved_latest_sha and verdict_sha and verdict_sha == resolved_latest_sha
-        )
-        last_verdict_passed = passed
-        last_verdict_is_current = is_current
-
-        match_label = (
-            "Checked against your latest draft ✓" if is_current else "Updated since this check"
-        )
-        requested_changes = _build_requested_changes(vm, section_headings)
-        claim_checks = _build_claim_checks(vm, section_headings)
-        raw_summary = _sanitize_student_text(vm.get("examiner_summary"), max_chars=_MAX_TEXT_CHARS)
-        if not raw_summary:
-            raw_summary = (
-                "The Independent Reviewer approved this draft with no blocking changes."
-                if passed
-                else "The Independent Reviewer sent feedback for the Writer to address."
-            )
-
-        round_label = f"Round {review_round_count}"
-        if passed:
-            sender_role: RoleId = "reviewer"
-            recipient_role: FlowNodeId = "final"
-            status_label = "Approved ✓"
-            tone: Tone = "ok"
-            title = f"{round_label} — Independent Reviewer approved your draft"
-        else:
-            sender_role = "reviewer"
-            recipient_role = "writer"
-            change_count = len(requested_changes)
-            status_label = _plural_changes(change_count) if change_count > 0 else "Changes needed"
-            tone = "warn"
-            title = (
-                f"{round_label} — {_plural_changes(change_count)}"
-                if change_count > 0
-                else f"{round_label} — Independent Reviewer requested revisions"
-            )
-
-        events.append(
-            _make_event(
-                event_id=_next_id("review"),
-                kind="review_round",
-                sender_role=sender_role,
-                recipient_role=recipient_role,
-                title=title,
-                summary=raw_summary,
-                timestamp=ts,
-                round_label=round_label,
-                review_round=review_round_count,
-                status_label=status_label,
-                tone=tone,
-                draft_match_label=match_label,
-                draft_is_current=is_current,
-                examiner_summary=raw_summary,
-                requested_changes=requested_changes,
-                claim_checks=claim_checks,
-            )
-        )
-
-    for raw_ev in provenance_events:
-        ev = _as_mapping(raw_ev)
-        if ev is None:
-            continue
-        ev_type = _str(ev.get("event_type")).strip()
-        if not ev_type or ev_type in _IGNORED_EVENTS or ev_type.startswith("pending_tx_"):
-            continue
-        details = _as_mapping(ev.get("details")) or {}
-        ts = _sanitize_student_text(ev.get("created_at"), max_chars=48)
-        raw_ev_summary = _sanitize_student_text(ev.get("summary"), max_chars=_MAX_TEXT_CHARS)
-
-        if ev_type == "plan_approved":
-            saw_plan_approved = True
-            events.append(
-                _make_event(
-                    event_id=_next_id("plan"),
-                    kind="plan_approved",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="You approved the essay plan",
-                    summary="You gave the go-ahead for the Writer to start drafting.",
-                    timestamp=ts,
-                    status_label="Plan approved",
-                    tone="ok",
-                )
-            )
-        elif ev_type == "writing_sheet_imported":
-            events.append(
-                _make_event(
-                    event_id=_next_id("note"),
-                    kind="student_note",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="You shared your writing notes",
-                    summary=raw_ev_summary or "Your own notes and points were saved for drafting.",
-                    timestamp=ts,
-                    status_label="Notes added",
-                    tone="info",
-                )
-            )
-        elif ev_type == "writing_sheet_skipped":
-            events.append(
-                _make_event(
-                    event_id=_next_id("note"),
-                    kind="student_note",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="You chose to skip the writing sheet",
-                    summary="Moved straight to drafting with your approved essay plan.",
-                    timestamp=ts,
-                    status_label="Skipped",
-                    tone="neutral",
-                )
-            )
-        elif ev_type == "tutor_comments_imported":
-            events.append(
-                _make_event(
-                    event_id=_next_id("note"),
-                    kind="student_note",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="You shared tutor feedback",
-                    summary=raw_ev_summary or "Tutor comments were saved for the next revision.",
-                    timestamp=ts,
-                    status_label="Feedback added",
-                    tone="info",
-                )
-            )
-        elif ev_type == "file_uploaded":
-            events.append(
-                _make_event(
-                    event_id=_next_id("note"),
-                    kind="student_note",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="You added a file",
-                    summary=raw_ev_summary or "A new file was added to your essay folder.",
-                    timestamp=ts,
-                    status_label="File added",
-                    tone="info",
-                )
-            )
-        elif ev_type == "rolled_forward":
-            events.append(
-                _make_event(
-                    event_id=_next_id("roll"),
-                    kind="rolled_forward",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="Started a new version from your previous draft",
-                    summary=raw_ev_summary or "Created a fresh working version of your essay.",
-                    timestamp=ts,
-                    status_label="New version",
-                    tone="info",
-                )
-            )
-        elif ev_type == "manuscript_saved":
-            rev_num = _nonneg_int(details.get("revision"))
-            if rev_num is None:
-                rev_sha = _str(details.get("ir_sha256")).strip()
-                rev_num = rev_by_sha.get(rev_sha)
-            if rev_num is None:
-                rev_num = (last_revision_seen or 0) + 1
-            if rev_num in seen_draft_revs:
-                continue
-            seen_draft_revs.add(rev_num)
-            last_revision_seen = rev_num
-            if latest_draft_number is None or rev_num > latest_draft_number:
-                latest_draft_number = rev_num
-            updated_secs = updated_by_rev.get(rev_num, ())
-            title, summary = _draft_title_and_summary(rev_num, updated_secs)
-            events.append(
-                _make_event(
-                    event_id=_next_id("draft"),
-                    kind="draft_saved",
-                    sender_role="writer",
-                    recipient_role="fact_check",
-                    title=title,
-                    summary=summary,
-                    timestamp=ts,
-                    status_label=f"Draft {rev_num}",
-                    tone="info",
-                    updated_sections=updated_secs,
-                )
-            )
-        elif ev_type == "gate_blockers":
-            rev_num = _nonneg_int(details.get("revision"))
-            ev_sha = _str(details.get("ir_sha256")).strip()
-            if rev_num is not None:
-                blocker_revs.add(rev_num)
-            if ev_sha:
-                blocker_shas.add(ev_sha)
-            items = _build_fact_check_items(details)
-            events.append(
-                _make_event(
-                    event_id=_next_id("fc-warn"),
-                    kind="fact_check_issues",
-                    sender_role="fact_check",
-                    recipient_role="writer",
-                    title="Fact Check found issues to fix",
-                    summary=f"{len(items)} area{'s' if len(items) != 1 else ''} flagged before Independent Review.",
-                    timestamp=ts,
-                    status_label="Fixes needed",
-                    tone="warn",
-                    fact_check_items=items,
-                )
-            )
-        elif ev_type == "review_verdict_saved":
-            target_sha = _str(details.get("ir_sha256")).strip()
-            vm = _consume_verdict(target_sha)
-            if vm is not None:
-                _append_verdict(vm, fallback_ts=ts)
-        elif ev_type == "draft_approved_for_compile":
-            saw_draft_approved = True
-            events.append(
-                _make_event(
-                    event_id=_next_id("approve"),
-                    kind="draft_approved",
-                    sender_role="you",
-                    recipient_role="writer",
-                    title="You approved the final draft",
-                    summary="You confirmed this draft is ready to export to Word.",
-                    timestamp=ts,
-                    status_label="Draft approved",
-                    tone="ok",
-                )
-            )
-        elif ev_type == "compiled":
-            saw_final_ready = True
-            compiled_delivs = verified_deliverables
-            if not compiled_delivs:
-                fallback_name = _sanitize_filename(details.get("docx_file"))
-                if fallback_name:
-                    compiled_delivs = (
-                        ActivityDeliverable(
-                            key="docx_path",
-                            label=_DELIVERABLE_LABELS["docx_path"],
-                            filename=fallback_name,
-                            file_uri=None,
-                        ),
-                    )
-            primary_name = compiled_delivs[0].filename if compiled_delivs else ""
-            summary = (
-                f"{primary_name} is ready in your essay folder."
-                if primary_name
-                else "Your final Word file is ready in your essay folder."
-            )
-            events.append(
-                _make_event(
-                    event_id=_next_id("final"),
-                    kind="final_ready",
-                    sender_role="reviewer",
-                    recipient_role="final",
-                    title="Final Word file ready",
-                    summary=summary,
-                    timestamp=ts,
-                    status_label="Ready ✓",
-                    tone="ok",
-                    deliverables=compiled_delivs,
-                )
-            )
-
-    # Synthesize missing draft events when DB has revisions without provenance logs.
-    if not seen_draft_revs and rev_meta:
-        for rev, _sha, ts in rev_meta:
-            seen_draft_revs.add(rev)
-            last_revision_seen = rev
-            if latest_draft_number is None or rev > latest_draft_number:
-                latest_draft_number = rev
-            updated_secs = updated_by_rev.get(rev, ())
-            title, summary = _draft_title_and_summary(rev, updated_secs)
-            events.append(
-                _make_event(
-                    event_id=_next_id("draft"),
-                    kind="draft_saved",
-                    sender_role="writer",
-                    recipient_role="fact_check",
-                    title=title,
-                    summary=summary,
-                    timestamp=ts,
-                    status_label=f"Draft {rev}",
-                    tone="info",
-                    updated_sections=updated_secs,
-                )
-            )
-
-    # Append any review verdicts not matched to a provenance event.
-    for idx, vm in enumerate(verdict_maps):
-        if idx in used_verdict_indices:
-            continue
-        used_verdict_indices.add(idx)
-        _append_verdict(vm)
-
-    # Synthesize clean Fact Check passed step if essay reached review/compile/complete with no blockers.
-    clean_phase = phase.strip().upper()
-    if (
-        clean_phase in ("VERIFY_AND_REVISE", "COMPILE", "COMPLETE")
-        and latest_draft_number is not None
-        and latest_draft_number not in blocker_revs
-        and (not resolved_latest_sha or resolved_latest_sha not in blocker_shas)
-        and latest_draft_number not in passed_fc_revs
-        and review_round_count == 0
-    ):
-        _append_fact_check_passed(latest_draft_number, "")
-
-    if plan_approved and not saw_plan_approved:
-        events.insert(
-            0,
-            _make_event(
-                event_id=_next_id("plan"),
-                kind="plan_approved",
-                sender_role="you",
-                recipient_role="writer",
-                title="You approved the essay plan",
-                summary="You gave the go-ahead for the Writer to start drafting.",
-                status_label="Plan approved",
-                tone="ok",
-            ),
-        )
-
-    if draft_approved and not saw_draft_approved:
-        events.append(
-            _make_event(
-                event_id=_next_id("approve"),
-                kind="draft_approved",
-                sender_role="you",
-                recipient_role="writer",
-                title="You approved the final draft",
-                summary="You confirmed this draft is ready to export to Word.",
-                status_label="Draft approved",
-                tone="ok",
-            )
-        )
-
-    if is_compiled and not saw_final_ready:
-        primary_name = verified_deliverables[0].filename if verified_deliverables else ""
-        summary = (
-            f"{primary_name} is ready in your essay folder."
-            if primary_name
-            else "Your final Word file is ready in your essay folder."
-        )
-        events.append(
-            _make_event(
-                event_id=_next_id("final"),
-                kind="final_ready",
-                sender_role="reviewer",
-                recipient_role="final",
-                title="Final Word file ready",
-                summary=summary,
-                status_label="Ready ✓",
-                tone="ok",
-                deliverables=verified_deliverables,
-            )
-        )
-
-    # Final Word readiness summary.
-    if is_compiled:
-        primary_name = verified_deliverables[0].filename if verified_deliverables else ""
-        readiness = FinalWordReadiness(
-            is_ready=True,
-            headline="Your final Word file is ready",
-            detail=(
-                f"{primary_name} is ready to open from your essay folder."
-                if primary_name
-                else "Your finished Word document has been saved in your essay folder."
-            ),
-            status_label="Ready ✓",
-            tone="ok",
-            deliverables=verified_deliverables,
-        )
-    elif draft_approved:
-        readiness = FinalWordReadiness(
-            is_ready=False,
-            headline="Ready to build your final Word file",
-            detail="You approved the final draft. Export it to Word whenever you are ready.",
-            status_label="Ready to export",
-            tone="info",
-            deliverables=verified_deliverables,
-        )
-    elif last_verdict_passed is True and last_verdict_is_current:
-        readiness = FinalWordReadiness(
-            is_ready=False,
-            headline="Waiting for your final approval",
-            detail="The Independent Reviewer approved your latest draft. Look it over and approve when ready.",
-            status_label="Needs approval",
-            tone="info",
-            deliverables=(),
-        )
-    elif last_verdict_passed is False and last_verdict_is_current:
-        readiness = FinalWordReadiness(
-            is_ready=False,
-            headline="Revisions in progress",
-            detail="The Independent Reviewer asked for changes before building the final Word file.",
-            status_label="In review",
-            tone="warn",
-            deliverables=(),
-        )
-    elif latest_draft_number is not None:
-        readiness = FinalWordReadiness(
-            is_ready=False,
-            headline="Draft in progress",
-            detail="Finish automatic checks and independent review before your Word file is ready.",
-            status_label="Drafting",
-            tone="neutral",
-            deliverables=(),
-        )
-    else:
-        readiness = FinalWordReadiness(
-            is_ready=False,
-            headline="Not ready yet",
-            detail="Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.",
-            status_label="Not started",
-            tone="neutral",
-            deliverables=(),
-        )
-
-    # 5 horizontal flow edges.
-    you_writer_ids = tuple(
-        e.event_id for e in events if e.sender_role == "you" and e.recipient_role == "writer"
+    assembler = _TimelineAssembler(
+        rev_index, resolved_latest_sha, verdict_maps, verified_deliverables
     )
-    writer_fc_ids = tuple(e.event_id for e in events if e.kind == "draft_saved")
-    fc_rev_ids = tuple(e.event_id for e in events if e.kind == "fact_check_passed")
-    fc_warn_ids = tuple(e.event_id for e in events if e.kind == "fact_check_issues")
-    rev_writer_events = [
-        e for e in events if e.kind == "review_round" and e.recipient_role == "writer"
-    ]
-    rev_writer_ids = tuple(e.event_id for e in rev_writer_events)
-    rev_final_ids = tuple(
-        e.event_id
-        for e in events
-        if (e.kind == "review_round" and e.recipient_role == "final") or e.kind == "final_ready"
+    assembler.process_provenance(provenance_events)
+    assembler.synthesize_missing(
+        phase=phase,
+        plan_approved=plan_approved,
+        draft_approved=draft_approved,
+        is_compiled=is_compiled,
     )
 
-    if plan_approved or saw_plan_approved:
-        yw_label, yw_tone = "Plan approved", "ok"
-    elif you_writer_ids:
-        yw_label, yw_tone = "Notes shared", "info"
-    else:
-        yw_label, yw_tone = "Waiting for plan", "neutral"
-
-    if latest_draft_number is not None:
-        wf_label, wf_tone = f"Draft {latest_draft_number}", "info"
-    else:
-        wf_label, wf_tone = "Not drafted yet", "neutral"
-
-    if fc_rev_ids:
-        fr_label, fr_tone = "Facts checked ✓", "ok"
-    elif fc_warn_ids:
-        fr_label, fr_tone = "Fixes needed", "warn"
-    else:
-        fr_label, fr_tone = "Pending", "neutral"
-
-    if rev_writer_events:
-        latest_feedback = rev_writer_events[-1]
-        rw_count = len(latest_feedback.requested_changes)
-        rw_label = _plural_changes(rw_count) if rw_count > 0 else "Changes needed"
-        rw_tone: Tone = "warn"
-    else:
-        rw_label, rw_tone = "No revisions yet", "neutral"
-
-    if is_compiled:
-        rf_label, rf_tone = "Final Word ready ✓", "ok"
-    elif last_verdict_passed is True and last_verdict_is_current:
-        rf_label, rf_tone = "Approved ✓", "ok"
-    elif last_verdict_passed is False and last_verdict_is_current:
-        rf_label, rf_tone = "Needs changes", "warn"
-    elif review_round_count > 0:
-        rf_label, rf_tone = "Review outdated", "warn"
-    else:
-        rf_label, rf_tone = "Waiting for review", "neutral"
-
-    flow_edges = (
-        ActivityFlowEdge(
-            edge_id="you_to_writer",
-            from_node="you",
-            to_node="writer",
-            label=yw_label,
-            tone=yw_tone,  # type: ignore[arg-type]
-            active=bool(you_writer_ids or plan_approved),
-            event_ids=you_writer_ids,
-        ),
-        ActivityFlowEdge(
-            edge_id="writer_to_fact_check",
-            from_node="writer",
-            to_node="fact_check",
-            label=wf_label,
-            tone=wf_tone,  # type: ignore[arg-type]
-            active=bool(writer_fc_ids or latest_draft_number is not None),
-            event_ids=writer_fc_ids,
-        ),
-        ActivityFlowEdge(
-            edge_id="fact_check_to_reviewer",
-            from_node="fact_check",
-            to_node="reviewer",
-            label=fr_label,
-            tone=fr_tone,  # type: ignore[arg-type]
-            active=bool(fc_rev_ids or fc_warn_ids),
-            event_ids=fc_rev_ids + fc_warn_ids,
-        ),
-        ActivityFlowEdge(
-            edge_id="reviewer_to_writer",
-            from_node="reviewer",
-            to_node="writer",
-            label=rw_label,
-            tone=rw_tone,
-            active=bool(rev_writer_ids),
-            event_ids=rev_writer_ids,
-        ),
-        ActivityFlowEdge(
-            edge_id="reviewer_to_final",
-            from_node="reviewer",
-            to_node="final",
-            label=rf_label,
-            tone=rf_tone,  # type: ignore[arg-type]
-            active=bool(rev_final_ids or is_compiled),
-            event_ids=rev_final_ids,
-        ),
+    readiness = _compute_readiness(
+        is_compiled=is_compiled,
+        draft_approved=draft_approved,
+        deliverables=verified_deliverables,
+        latest_draft_number=assembler.latest_draft_number,
+        review_round_count=assembler.review_round_count,
+        last_verdict_passed=assembler.last_verdict_passed,
+        last_verdict_is_current=assembler.last_verdict_is_current,
     )
-
-    # 4 role cards.
-    counts_by_role: dict[RoleId, int] = {r: 0 for r in _ROLE_ORDER}
-    for e in events:
-        counts_by_role[e.sender_role] += 1
-
-    def _role_status(role: RoleId) -> tuple[str, Tone]:
-        if role == "you":
-            if draft_approved or saw_draft_approved:
-                return "Draft approved", "ok"
-            if plan_approved or saw_plan_approved:
-                return "Plan approved", "ok"
-            if counts_by_role["you"] > 0:
-                return "Notes added", "info"
-            return "Ready to approve", "neutral"
-        if role == "writer":
-            if latest_draft_number is not None:
-                return f"Draft {latest_draft_number} saved", "info"
-            return "Waiting for plan", "neutral"
-        if role == "fact_check":
-            if fc_rev_ids:
-                return "Facts checked ✓", "ok"
-            if fc_warn_ids:
-                return "Issues found", "warn"
-            return "Waiting for draft", "neutral"
-        # reviewer
-        if last_verdict_passed is True and last_verdict_is_current:
-            return "Approved ✓", "ok"
-        if last_verdict_passed is False and last_verdict_is_current:
-            return "Sent feedback", "warn"
-        if review_round_count > 0:
-            return "Earlier review", "warn"
-        return "Waiting for checks", "neutral"
-
-    roles: list[ActivityRoleSummary] = []
-    for role_id in _ROLE_ORDER:
-        label, desc, badge = _ROLE_META[role_id]
-        st_label, st_tone = _role_status(role_id)
-        roles.append(
-            ActivityRoleSummary(
-                role_id=role_id,
-                label=label,
-                description=desc,
-                badge=badge,
-                status_label=st_label,
-                tone=st_tone,
-                step_count=counts_by_role[role_id],
-            )
-        )
-
-    empty_reason: str | None = None
-    if not events:
-        empty_reason = (
-            "No activity saved yet. Approve your essay plan to see drafting, "
-            "automatic checks, and independent review appear here."
-        )
-
+    flow_edges, roles = _build_edges_and_roles(
+        assembler.events,
+        plan_approved=plan_approved,
+        draft_approved=draft_approved,
+        is_compiled=is_compiled,
+        latest_draft_number=assembler.latest_draft_number,
+        review_round_count=assembler.review_round_count,
+        last_verdict_passed=assembler.last_verdict_passed,
+        last_verdict_is_current=assembler.last_verdict_is_current,
+    )
+    empty_reason = (
+        None
+        if assembler.events
+        else "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here."
+    )
     return ActivityViewPayload(
-        schema_version=ACTIVITY_VIEW_SCHEMA_VERSION,
-        ui_language=lang,
-        roles=tuple(roles),
-        flow_edges=flow_edges,
-        events=tuple(events),
-        readiness=readiness,
-        latest_draft_number=latest_draft_number,
-        review_round_count=review_round_count,
-        empty_reason=empty_reason,
+        ACTIVITY_VIEW_SCHEMA_VERSION,
+        lang,
+        roles,
+        flow_edges,
+        tuple(assembler.events),
+        readiness,
+        assembler.latest_draft_number,
+        assembler.review_round_count,
+        empty_reason,
     )

@@ -1484,6 +1484,10 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Open Word file",
         "reviewer_to_writer",
         "reviewer_to_final",
+        'role="tabpanel"',
+        "aria-labelledby",
+        "filter-row[hidden]{display:none}",
+        "data-focus-key",
     ):
         assert token in html, f"Missing required Progress & Review token in sources.html: {token}"
     for jargon in (

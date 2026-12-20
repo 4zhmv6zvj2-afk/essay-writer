@@ -550,6 +550,12 @@ def test_build_activity_view_sanitizes_jargon_and_hashes_from_dirty_inputs() -> 
         "file:///Users/student/a.docx#top",
         "file:///Users/student/.docx",
         "file:///Users/student/a\\b.docx",
+        "file:///Users/student/.hidden/a.docx",
+        "file:///Users/student/sub/.secret.docx",
+        "file:////Users/student/a.docx",
+        "file:///Users/student/a%2520b.docx",
+        "file:///Users/student/a.docx%20",
+        "file:///Users/student/a.docx ",
     ],
 )
 def test_build_activity_view_rejects_invalid_docx_file_uris(bad_uri: str) -> None:
@@ -567,3 +573,245 @@ def test_build_activity_view_rejects_invalid_docx_file_uris(bad_uri: str) -> Non
         ],
     )
     assert payload.readiness.deliverables[0].file_uri is None
+
+
+def test_fact_check_latest_status_and_chronological_edge_ids() -> None:
+    from essay_ui import build_activity_view
+
+    sha1 = "1111aaaa" * 8
+    sha2 = "2222bbbb" * 8
+    payload = build_activity_view(
+        phase="VERIFY_AND_REVISE",
+        latest_ir_sha256=sha2,
+        revisions=[
+            {
+                "revision": 1,
+                "ir_sha256": sha1,
+                "sections": [_sample_section("sec-1", "Intro", "A")],
+            },
+            {
+                "revision": 2,
+                "ir_sha256": sha2,
+                "sections": [_sample_section("sec-1", "Intro", "B")],
+            },
+        ],
+        review_verdicts=[
+            {
+                "ir_sha256": sha1,
+                "passed": True,
+                "created_at": "2026-01-02T10:30:00+00:00",
+                "examiner_summary": "Draft 1 approved.",
+                "revision_tickets": [],
+                "craft_findings": [],
+                "claim_support_notes": [],
+            }
+        ],
+        provenance_events=[
+            {
+                "event_type": "manuscript_saved",
+                "details": {"revision": 1, "ir_sha256": sha1},
+                "created_at": "2026-01-02T10:00:00+00:00",
+            },
+            {
+                "event_type": "review_verdict_saved",
+                "details": {"ir_sha256": sha1, "passed": True},
+                "created_at": "2026-01-02T10:30:00+00:00",
+            },
+            {
+                "event_type": "manuscript_saved",
+                "details": {"revision": 2, "ir_sha256": sha2},
+                "created_at": "2026-01-02T11:00:00+00:00",
+            },
+            {
+                "event_type": "gate_blockers",
+                "details": {
+                    "revision": 2,
+                    "ir_sha256": sha2,
+                    "blocker_codes": ["citation-quote-not-in-source"],
+                },
+                "created_at": "2026-01-02T11:05:00+00:00",
+            },
+        ],
+    )
+    roles = {r.role_id: r for r in payload.roles}
+    edges = {e.edge_id: e for e in payload.flow_edges}
+    assert roles["fact_check"].status_label == "Issues found"
+    assert roles["fact_check"].tone == "warn"
+    assert edges["fact_check_to_reviewer"].label == "Fixes needed"
+    assert edges["fact_check_to_reviewer"].tone == "warn"
+
+    # event_ids must follow strict timeline order so the latest event is last.
+    order = {ev.event_id: idx for idx, ev in enumerate(payload.events)}
+    for edge in payload.flow_edges:
+        positions = [order[eid] for eid in edge.event_ids]
+        assert positions == sorted(positions), edge.edge_id
+    latest_fc_id = edges["fact_check_to_reviewer"].event_ids[-1]
+    latest_fc_ev = next(ev for ev in payload.events if ev.event_id == latest_fc_id)
+    assert latest_fc_ev.kind == "fact_check_issues"
+
+
+def test_stale_historical_approvals_do_not_override_current_flags() -> None:
+    from essay_ui import build_activity_view
+
+    payload = build_activity_view(
+        phase="EVIDENCE_GRAPH",
+        plan_approved=False,
+        draft_approved=False,
+        provenance_events=[
+            {
+                "event_type": "plan_approved",
+                "summary": "Approved earlier plan",
+                "details": {},
+                "created_at": "2026-01-01T09:00:00+00:00",
+            },
+            {
+                "event_type": "draft_approved_for_compile",
+                "summary": "Approved earlier draft",
+                "details": {},
+                "created_at": "2026-01-01T10:00:00+00:00",
+            },
+        ],
+    )
+    roles = {r.role_id: r for r in payload.roles}
+    edges = {e.edge_id: e for e in payload.flow_edges}
+    assert roles["you"].status_label not in ("Plan approved", "Draft approved")
+    assert roles["you"].tone != "ok"
+    assert edges["you_to_writer"].label != "Plan approved"
+    assert edges["you_to_writer"].tone != "ok"
+    # Historical approval events stay visible in the timeline.
+    assert [e.kind for e in payload.events] == ["plan_approved", "draft_approved"]
+
+
+def test_unmatched_verdict_sha_never_consumes_unrelated_verdict() -> None:
+    from essay_ui import build_activity_view
+
+    # Simulate 45 revisions/verdicts truncated to tail (40 verdicts, 40 revisions, 200 events).
+    all_shas = [f"{i:08x}" * 8 for i in range(1, 46)]
+    revisions = [
+        {"revision": i, "ir_sha256": sha, "sections": [_sample_section("sec-1", "Intro", f"v{i}")]}
+        for i, sha in enumerate(all_shas[-40:], start=6)
+    ]
+    verdicts = [
+        {
+            "ir_sha256": sha,
+            "passed": False,
+            "created_at": f"2026-01-02T10:{i:02d}:00+00:00",
+            "examiner_summary": f"Feedback for revision {i}",
+            "revision_tickets": [],
+            "craft_findings": [],
+            "claim_support_notes": [],
+        }
+        for i, sha in enumerate(all_shas[-40:], start=6)
+    ]
+    prov = [
+        {
+            "event_type": "review_verdict_saved",
+            "details": {"ir_sha256": all_shas[0], "passed": False},
+            "created_at": "2026-01-01T00:00:00+00:00",
+        },
+        {
+            "event_type": "review_verdict_saved",
+            "details": {"ir_sha256": all_shas[-1], "passed": False},
+            "created_at": "2026-01-02T11:00:00+00:00",
+        },
+    ]
+    payload = build_activity_view(
+        phase="VERIFY_AND_REVISE",
+        latest_ir_sha256=all_shas[-1],
+        revisions=revisions,
+        review_verdicts=verdicts,
+        provenance_events=prov,
+    )
+    rounds = [e for e in payload.events if e.kind == "review_round"]
+    assert len(rounds) == 40
+    # all_shas[0] (missing from capped tail) must NEVER bind to an unrelated verdict (rev 6),
+    # so no round carries its timestamp and revision 45 remains paired to the current draft.
+    assert all(r.timestamp != "2026-01-01T00:00:00+00:00" for r in rounds)
+    assert any(
+        r.examiner_summary == "Feedback for revision 45" and r.draft_is_current for r in rounds
+    )
+    assert rounds[0].examiner_summary == "Feedback for revision 45"
+    assert rounds[0].draft_is_current is True
+
+
+def test_outdated_pass_mixed_provenance_verdict_only_and_section_label() -> None:
+    from essay_ui import build_activity_view
+    from essay_ui.activity_model import _prettify_section_id
+
+    assert _prettify_section_id("sec-1") == "Section 1"
+    assert _prettify_section_id("sec_12") == "Section 12"
+
+    # Mixed provenance: rev 1 has manuscript_saved, rev 2 does not.
+    sha1 = "aaaa1111" * 8
+    sha2 = "bbbb2222" * 8
+    mixed = build_activity_view(
+        phase="VERIFY_AND_REVISE",
+        latest_ir_sha256=sha2,
+        revisions=[
+            {
+                "revision": 1,
+                "ir_sha256": sha1,
+                "sections": [_sample_section("sec-1", "Intro", "v1")],
+            },
+            {
+                "revision": 2,
+                "ir_sha256": sha2,
+                "sections": [_sample_section("sec-1", "Intro", "v2")],
+            },
+        ],
+        review_verdicts=[
+            {
+                "ir_sha256": sha1,
+                "passed": True,
+                "examiner_summary": "Passed earlier draft.",
+                "revision_tickets": [],
+                "craft_findings": [],
+                "claim_support_notes": [],
+            }
+        ],
+        provenance_events=[
+            {
+                "event_type": "manuscript_saved",
+                "details": {"revision": 1, "ir_sha256": sha1},
+                "created_at": "2026-01-02T10:00:00+00:00",
+            },
+        ],
+    )
+    draft_titles = [e.title for e in mixed.events if e.kind == "draft_saved"]
+    assert any("Draft 1" in t for t in draft_titles)
+    assert any("Draft 2" in t for t in draft_titles)
+    r1 = next(e for e in mixed.events if e.kind == "review_round")
+    assert r1.draft_is_current is False
+    assert r1.status_label == "Approved (earlier draft)"
+
+    # Verdict-only payload (no revisions, no provenance).
+    verdict_only = build_activity_view(
+        review_verdicts=[
+            {
+                "ir_sha256": sha1,
+                "passed": False,
+                "examiner_summary": "Needs work.",
+                "revision_tickets": [],
+                "craft_findings": [],
+                "claim_support_notes": [],
+            }
+        ]
+    )
+    assert verdict_only.readiness.status_label != "Not started"
+
+
+def test_sanitize_student_text_is_linear_on_adversarial_inputs() -> None:
+    import time
+
+    from essay_ui.activity_model import _sanitize_student_text
+
+    evil = ("a" * 50000) + "_sha256" + ("(" + " " * 20000) + "b" * 50000
+    t0 = time.monotonic()
+    out = _sanitize_student_text(evil, max_chars=200)
+    elapsed = time.monotonic() - t0
+    assert elapsed < 0.5
+    assert len(out) <= 200
+    # Normal words containing "_sha256" still get scrubbed safely without ReDoS.
+    assert "ir_sha256" not in _sanitize_student_text("ir_sha256 abc")
+    assert "contract_sha256" not in _sanitize_student_text("contract_sha256 abc")
+    assert "alpha_beta_sha256" not in _sanitize_student_text("alpha_beta_sha256 abc")

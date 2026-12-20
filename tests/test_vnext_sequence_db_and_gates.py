@@ -344,8 +344,64 @@ def test_sequence_store_list_review_verdicts_chronological_and_readonly(
     before_bytes = db_path.read_bytes()
     ro_store = SequenceStore.open_readonly(seq_id)
     assert ro_store.list_review_verdicts() == [v1, v2]
+    assert ro_store.list_review_verdicts(tail_limit=1) == [v2]
+    assert ro_store.list_manuscript_revisions(tail_limit=1)[0][0] == 2
+    # Ascending list_provenance(limit=...) stays ascending from start; tail helper returns newest.
+    first_two = ro_store.list_provenance(limit=2)
+    last_two = ro_store.list_provenance_tail(2)
+    assert len(first_two) == 2 and len(last_two) == 2
+    assert first_two[0]["id"] < first_two[1]["id"]
+    assert last_two[0]["id"] < last_two[1]["id"]
+    assert last_two[-1]["id"] >= first_two[-1]["id"]
     assert db_path.read_bytes() == before_bytes
     assert sorted(p.name for p in folder.glob("sequence.db*")) == [SEQUENCE_DB_NAME]
+
+
+def test_sequence_store_load_compiled_deliverable_hashes_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder = _make_sequence_folder(root)
+    store = SequenceStore(seq_id)
+    ms = store.save_manuscript(_sample_manuscript(seq_id, revision=1))
+
+    # 1. Explicit sha256 map in compiled_deliverables_json.
+    h_docx = "a" * 64
+    h_find = "b" * 64
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={
+            "docx_path": f"{seq_id}-final.docx",
+            "findings_path": f"{seq_id}-findings.docx",
+        },
+        deliverable_hashes={
+            f"{seq_id}-final.docx": h_docx,
+            f"{seq_id}-findings.docx": h_find,
+        },
+    )
+    hashes = store.load_compiled_deliverable_hashes(ms.ir_sha256)
+    assert hashes[f"{seq_id}-final.docx"] == h_docx
+    assert hashes[f"{seq_id}-findings.docx"] == h_find
+
+    # 2. Fallback to latest 'compiled' provenance event when meta lacks hashes.
+    h_prov_docx = "c" * 64
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={"docx_path": f"{seq_id}-final.docx"},
+    )
+    store.append_provenance(
+        "compiled",
+        actor="system",
+        summary="Compiled final",
+        details={
+            "ir_sha256": ms.ir_sha256,
+            "docx_file": f"{seq_id}-final.docx",
+            "docx_sha256": h_prov_docx,
+        },
+    )
+    assert store.load_compiled_deliverable_hashes(ms.ir_sha256)[f"{seq_id}-final.docx"] == (
+        h_prov_docx
+    )
 
 
 def test_sequence_store_refuses_repo_writes_and_symlinks(

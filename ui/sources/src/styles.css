@@ -750,10 +750,12 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* --- Companion view tab bar --- */
-
 .toolbar-inner-wide {
   max-width: 1080px;
+}
+
+.filter-row[hidden] {
+  display: none;
 }
 
 .content-wide {
@@ -802,8 +804,6 @@ body {
   outline-offset: -2px;
   border-radius: 4px;
 }
-
-/* --- Progress & Review flow graph --- */
 
 .progress-shell {
   display: flex;
@@ -1084,8 +1084,6 @@ body {
 [data-theme="dark"] .flow-edge-pill-selected {
   box-shadow: 0 0 0 2.5px rgba(124, 180, 255, 0.3);
 }
-
-/* --- Selected detail panel --- */
 
 .detail-panel {
   background: var(--ui-bg-primary);
