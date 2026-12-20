@@ -1433,16 +1433,24 @@ def test_sources_html_bundle_static_invariants() -> None:
         "proof-checklist",
         "data-pinned",
         "decision_ai_audit",
-        "Checked against your latest draft",
+        "Reviewer (AI): no issues on your latest draft",
+        "Reviewer (AI): draft changed since last review",
+        "Reviewer (AI): not reviewed yet",
         "Needs fixing",
         "Decision model:",
         "goes further than the paper support",
-        "Decision model ran on this essay",
+        "Decision model: ran on an earlier draft",
+        "Decision model: ran on this essay",
         "Ready to export",
         "Supported",
         "aria-expanded",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
+    for old_copy in (
+        "Checked against your latest draft",
+        "Decision model ran on this essay",
+    ):
+        assert old_copy not in html, f"Old passive phrasing leaked into sources.html: {old_copy}"
     for jargon in (
         "sealed review",
         "support flags",
