@@ -325,6 +325,8 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
 
   const statusChipEl = wsEl("span", "ws-status-chip");
   statusChipEl.id = "ws-status-chip";
+  statusChipEl.setAttribute("role", "status");
+  statusChipEl.setAttribute("aria-live", "polite");
   applyStatusChip(statusChipEl, lang, saveState, payload);
   metaBar.appendChild(statusChipEl);
   wrap.appendChild(metaBar);
@@ -373,6 +375,7 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
         const isOpen = activeSid === src.source_id;
         const btn = wsEl("button", "ws-source-chip", src.short_citation);
         btn.type = "button";
+        btn.title = src.short_citation;
         btn.setAttribute("aria-pressed", String(isOpen));
         btn.setAttribute("aria-expanded", String(isOpen));
         btn.addEventListener("click", () => {
@@ -402,6 +405,7 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
     const textarea = wsEl("textarea", "ws-textarea");
     textarea.rows = 3;
     textarea.value = currentText;
+    textarea.dataset.sectionId = pt.section_id;
     textarea.placeholder = t(lang, "ws.placeholder");
     textarea.setAttribute("aria-label", fmtWsNoteAria(lang, pt.heading));
     textarea.disabled = payload.read_only || !payload.can_edit;

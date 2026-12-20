@@ -3,6 +3,7 @@ import {
   fmtDraftAskPrompt,
   fmtDraftExportRequest,
   fmtDraftLocation,
+  fmtDraftMatchesStatus,
   fmtDraftNoteCountBadge,
   fmtDraftParagraphLabel,
   fmtDraftParagraphLocation,
@@ -177,8 +178,43 @@ function draftEl<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+const INVISIBLE_CHARS_RE =
+  /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+
+export function stripInvisibleChars(text: string): string {
+  return text.replace(INVISIBLE_CHARS_RE, "");
+}
+
 export function normalizeSingleLineEdit(text: string): string {
-  return text.replace(/[\r\n\t\u2028\u2029]+/g, " ");
+  return stripInvisibleChars(text).replace(/[\r\n\t\u2028\u2029]+/g, " ");
+}
+
+export function applyNormalizedInputValue(
+  el: HTMLInputElement | HTMLTextAreaElement,
+): string {
+  const raw = el.value;
+  const normalized = normalizeSingleLineEdit(raw);
+  if (normalized !== raw) {
+    const selStart = el.selectionStart;
+    const selEnd = el.selectionEnd;
+    el.value = normalized;
+    if (selStart !== null && selEnd !== null) {
+      const nextStart = Math.min(
+        normalized.length,
+        normalizeSingleLineEdit(raw.slice(0, selStart)).length,
+      );
+      const nextEnd = Math.min(
+        normalized.length,
+        normalizeSingleLineEdit(raw.slice(0, selEnd)).length,
+      );
+      try {
+        el.setSelectionRange(nextStart, nextEnd);
+      } catch {
+        // Some engines restrict setSelectionRange on search inputs.
+      }
+    }
+  }
+  return normalized;
 }
 
 export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
@@ -391,9 +427,11 @@ export function buildDraftModelContextText(
 ): string {
   const safeEssay = essayId ? sanitizeSingleLine(essayId, 64) : "";
   const safeHeading = sanitizeSingleLine(sent.section_heading, 160);
+  const resolvedScope: DraftAskScope =
+    payload && payload.filter_mode !== "section" ? "sentence" : scope;
   const lines: string[] = [];
 
-  if (scope === "paragraph") {
+  if (resolvedScope === "paragraph") {
     const header = safeEssay
       ? `Selected draft paragraph (${safeEssay}, Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}):`
       : `Selected draft paragraph (Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}):`;
@@ -411,7 +449,7 @@ export function buildDraftModelContextText(
     }
     const paraNotes = paraSents.flatMap((s) => s.notes);
     appendNoteLines(lines, paraNotes, 6);
-  } else if (scope === "section") {
+  } else if (resolvedScope === "section") {
     const header = safeEssay
       ? `Selected draft section (${safeEssay}, Section ${sent.section_index}: ${safeHeading}):`
       : `Selected draft section (Section ${sent.section_index}: ${safeHeading}):`;
@@ -549,11 +587,12 @@ export interface DraftRenderCallbacks {
   isSaving: boolean;
   isSending: boolean;
   canSendMessage: boolean;
-  onSelectSection: (sectionId: string) => void;
+  createSelectChevron: () => SVGSVGElement;
+  onSelectSection: (sectionId: string, focusKey?: string) => void;
   onSearchInput: (query: string) => void;
   onToggleFlagged: (flagged: boolean) => void;
   onStageAction: (kind: "review" | "export") => void;
-  onSelectSentence: (sent: DraftSentenceView) => void;
+  onSelectSentence: (sent: DraftSentenceView, fromKeyboard?: boolean) => void;
   onCloseDrawer: () => void;
   onChangeDrawerMode: (mode: DraftDrawerMode) => void;
   onChangeAskScope: (scope: DraftAskScope) => void;
@@ -597,6 +636,7 @@ function renderNoteBox(lang: UiLang, note: DraftSentenceNote): HTMLElement {
 export function renderDraftTab(opts: DraftRenderCallbacks): {
   root: HTMLElement;
   searchInputEl: HTMLInputElement | null;
+  liveStatusText: string;
 } {
   const {
     lang,
@@ -624,12 +664,12 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         isLoading ? t(lang, "draft.loading") : t(lang, "draft.waiting"),
       ),
     );
-    return { root: wrap, searchInputEl: null };
+    return { root: wrap, searchInputEl: null, liveStatusText: "" };
   }
 
   if (payload.sections.length === 0) {
     wrap.appendChild(draftEl("div", "empty-state", t(lang, "draft.empty")));
-    return { root: wrap, searchInputEl: null };
+    return { root: wrap, searchInputEl: null, liveStatusText: "" };
   }
 
   const isFiltered = payload.filter_mode !== "section";
@@ -639,7 +679,6 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
   );
   const currentSec = payload.sections[selectedIdx] ?? payload.sections[0];
 
-  // Top switcher row
   const topBar = draftEl("div", "draft-topbar");
   const navGroup = draftEl("div", "draft-sec-nav");
 
@@ -660,28 +699,31 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
   }
   secSelect.addEventListener("change", () => {
     if (secSelect.value) {
-      opts.onSelectSection(secSelect.value);
+      opts.onSelectSection(secSelect.value, "draft-section-select");
     }
   });
   secSelectWrap.appendChild(secLabel);
   secSelectWrap.appendChild(secSelect);
+  secSelectWrap.appendChild(opts.createSelectChevron());
   navGroup.appendChild(secSelectWrap);
 
   const prevBtn = draftEl("button", "btn btn-secondary draft-nav-btn", t(lang, "draft.prev"));
   prevBtn.type = "button";
+  prevBtn.dataset.focusKey = "draft-nav-prev";
   prevBtn.disabled = isFiltered || selectedIdx <= 0;
   prevBtn.addEventListener("click", () => {
     if (selectedIdx > 0) {
-      opts.onSelectSection(payload.sections[selectedIdx - 1].section_id);
+      opts.onSelectSection(payload.sections[selectedIdx - 1].section_id, "draft-nav-prev");
     }
   });
 
   const nextBtn = draftEl("button", "btn btn-secondary draft-nav-btn", t(lang, "draft.next"));
   nextBtn.type = "button";
+  nextBtn.dataset.focusKey = "draft-nav-next";
   nextBtn.disabled = isFiltered || selectedIdx >= payload.sections.length - 1;
   nextBtn.addEventListener("click", () => {
     if (selectedIdx < payload.sections.length - 1) {
-      opts.onSelectSection(payload.sections[selectedIdx + 1].section_id);
+      opts.onSelectSection(payload.sections[selectedIdx + 1].section_id, "draft-nav-next");
     }
   });
 
@@ -701,7 +743,6 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     wrap.appendChild(draftEl("div", "draft-sec-subtitle", currentSec.heading_subtitle));
   }
 
-  // Filter & Stage Action row
   const actionRow = draftEl("div", "draft-action-row");
   const filterGroup = draftEl("div", "draft-filter-group");
 
@@ -712,8 +753,15 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
   searchInput.placeholder = t(lang, "draft.searchPlaceholder");
   searchInput.setAttribute("aria-label", t(lang, "draft.searchPlaceholder"));
   searchInput.maxLength = 200;
-  searchInput.addEventListener("input", () => {
-    opts.onSearchInput(searchInput.value);
+  searchInput.addEventListener("input", (ev) => {
+    const value =
+      ev instanceof InputEvent && ev.isComposing
+        ? searchInput.value
+        : applyNormalizedInputValue(searchInput);
+    opts.onSearchInput(value);
+  });
+  searchInput.addEventListener("compositionend", () => {
+    applyNormalizedInputValue(searchInput);
   });
   filterGroup.appendChild(searchInput);
 
@@ -722,6 +770,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     const flagCheck = document.createElement("input");
     flagCheck.type = "checkbox";
     flagCheck.checked = flaggedOnly;
+    flagCheck.dataset.focusKey = "draft-flagged-check";
     flagCheck.addEventListener("change", () => {
       opts.onToggleFlagged(flagCheck.checked);
     });
@@ -736,11 +785,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
   actionRow.appendChild(filterGroup);
 
   const statusGroup = draftEl("div", "draft-status-group");
-  if (payload.read_only) {
-    statusGroup.appendChild(
-      draftEl("span", "draft-status-chip draft-status-neutral", t(lang, "badge.readOnly")),
-    );
-  } else if (payload.review_state === "flagged") {
+  if (payload.review_state === "flagged") {
     statusGroup.appendChild(
       draftEl(
         "span",
@@ -748,56 +793,53 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         fmtDraftNoteCountBadge(lang, payload.total_note_count),
       ),
     );
-    const reviewBtn = draftEl(
-      "button",
-      "btn btn-primary draft-stage-btn",
-      t(lang, "draft.runReview"),
-    );
-    reviewBtn.type = "button";
-    reviewBtn.disabled = !canSendMessage || isSending;
-    reviewBtn.addEventListener("click", () => opts.onStageAction("review"));
-    statusGroup.appendChild(reviewBtn);
+    if (!payload.read_only && canSendMessage) {
+      const reviewBtn = draftEl(
+        "button",
+        "btn btn-primary draft-stage-btn",
+        t(lang, "draft.runReview"),
+      );
+      reviewBtn.type = "button";
+      reviewBtn.disabled = isSending;
+      reviewBtn.addEventListener("click", () => opts.onStageAction("review"));
+      statusGroup.appendChild(reviewBtn);
+    }
   } else if (payload.review_state === "clear") {
     statusGroup.appendChild(
       draftEl("span", "draft-status-chip draft-status-ok", t(lang, "draft.reviewClear")),
     );
-    const exportBtn = draftEl(
-      "button",
-      "btn btn-primary draft-stage-btn",
-      t(lang, "draft.approveExport"),
-    );
-    exportBtn.type = "button";
-    exportBtn.disabled = !canSendMessage || isSending;
-    exportBtn.addEventListener("click", () => opts.onStageAction("export"));
-    statusGroup.appendChild(exportBtn);
-  } else {
-    // Unreviewed: intentionally NO status chip at all.
+    if (!payload.read_only && canSendMessage) {
+      const exportBtn = draftEl(
+        "button",
+        "btn btn-primary draft-stage-btn",
+        t(lang, "draft.approveExport"),
+      );
+      exportBtn.type = "button";
+      exportBtn.disabled = isSending;
+      exportBtn.addEventListener("click", () => opts.onStageAction("export"));
+      statusGroup.appendChild(exportBtn);
+    }
+  } else if (!payload.read_only && canSendMessage) {
     const reviewBtn = draftEl(
       "button",
       "btn btn-primary draft-stage-btn",
       t(lang, "draft.runReview"),
     );
     reviewBtn.type = "button";
-    reviewBtn.disabled = !canSendMessage || isSending;
+    reviewBtn.disabled = isSending;
     reviewBtn.addEventListener("click", () => opts.onStageAction("review"));
     statusGroup.appendChild(reviewBtn);
   }
-  actionRow.appendChild(statusGroup);
+  if (statusGroup.childNodes.length > 0) {
+    actionRow.appendChild(statusGroup);
+  }
   wrap.appendChild(actionRow);
 
-  // Screen-reader live status region for filter/result counts.
   const totalShownSentences = payload.paragraphs.reduce(
     (sum, p) => sum + p.sentences.length,
     0,
   );
-  const liveStatus = draftEl(
-    "div",
-    "sr-only",
-    isFiltered ? `${totalShownSentences} matching sentence${totalShownSentences === 1 ? "" : "s"}` : "",
-  );
-  liveStatus.setAttribute("role", "status");
-  liveStatus.setAttribute("aria-live", "polite");
-  wrap.appendChild(liveStatus);
+  const liveStatusText = isFiltered ? fmtDraftMatchesStatus(lang, totalShownSentences) : "";
 
   if (payload.advisories.length > 0) {
     const advBox = draftEl("div", "draft-advisories");
@@ -812,9 +854,10 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     wrap.appendChild(draftEl("div", "draft-truncated", t(lang, "draft.truncated")));
   }
 
-  // Paragraph cards
   const selectedSentence = findSentenceInPayload(payload, selectedKey);
-  const effectiveScope: DraftAskScope = drawerMode === "edit" ? "sentence" : askScope;
+  const effectiveDrawerMode: DraftDrawerMode = canSendMessage ? drawerMode : "edit";
+  const effectiveScope: DraftAskScope =
+    isFiltered || effectiveDrawerMode === "edit" || payload.read_only ? "sentence" : askScope;
   if (payload.paragraphs.length === 0) {
     wrap.appendChild(
       draftEl(
@@ -833,13 +876,10 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         draftEl("span", "draft-para-label", fmtDraftParagraphLabel(lang, para.paragraph_index)),
       );
       if (para.section_id !== prevSectionId) {
-        head.appendChild(
-          draftEl(
-            "span",
-            "draft-para-sec-tag",
-            `${para.section_index}. ${para.section_heading}`,
-          ),
-        );
+        const secTagText = `${para.section_index}. ${para.section_heading}`;
+        const secTag = draftEl("span", "draft-para-sec-tag", secTagText);
+        secTag.title = secTagText;
+        head.appendChild(secTag);
       }
       prevSectionId = para.section_id;
       card.appendChild(head);
@@ -879,7 +919,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           btn.appendChild(flagTag);
         }
 
-        btn.addEventListener("click", () => opts.onSelectSentence(sent));
+        btn.addEventListener("click", (event) => opts.onSelectSentence(sent, event.detail === 0));
         sentList.appendChild(btn);
       }
       card.appendChild(sentList);
@@ -927,13 +967,15 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         span.dataset.sentenceId = sent.sentence_id;
         span.dataset.focusKey = `draft-sent:${sent.section_id}:${sent.sentence_id}`;
         span.setAttribute("aria-pressed", String(isSelected));
+        let flagLabel = "";
         if (isFlagged) {
           span.classList.add("draft-sent-inline-flagged");
           const noteTypes = new Set(sent.notes.map((n) => n.source_kind));
-          span.title =
+          flagLabel =
             noteTypes.has("decision_model") && !noteTypes.has("reviewer")
               ? t(lang, "draft.decisionModelNote")
               : t(lang, "draft.reviewerNote");
+          span.title = flagLabel;
         }
         if (isSelected && effectiveScope === "sentence") {
           span.classList.add(
@@ -941,11 +983,14 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           );
         }
         appendSentenceTextWithCitations(span, sent);
-        span.addEventListener("click", () => opts.onSelectSentence(sent));
+        if (isFlagged && flagLabel) {
+          span.appendChild(draftEl("span", "sr-only", ` (${flagLabel})`));
+        }
+        span.addEventListener("click", () => opts.onSelectSentence(sent, false));
         span.addEventListener("keydown", (event) => {
           if (event.key === "Enter" || event.key === " ") {
             event.preventDefault();
-            opts.onSelectSentence(sent);
+            opts.onSelectSentence(sent, true);
           }
         });
         prose.appendChild(span);
@@ -957,7 +1002,6 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     wrap.appendChild(sectionBody);
   }
 
-  // Sticky bottom Action Drawer
   if (selectedSentence) {
     const drawerHeaderLabel =
       effectiveScope === "paragraph"
@@ -982,11 +1026,12 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     const locWrap = draftEl("div", "draft-drawer-loc-wrap");
     locWrap.appendChild(draftEl("span", "draft-drawer-loc", drawerHeaderLabel));
     if (effectiveScope === "sentence" && selectedSentence.citation_summary) {
+      const citeSep = lang === "en" ? ": " : "：";
       locWrap.appendChild(
         draftEl(
           "span",
           "draft-drawer-cite",
-          `${t(lang, "draft.citationKept")}: ${selectedSentence.citation_summary}`,
+          `${t(lang, "draft.citationKept")}${citeSep}${selectedSentence.citation_summary}`,
         ),
       );
     }
@@ -994,6 +1039,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
 
     const closeBtn = draftEl("button", "draft-drawer-close", "✕");
     closeBtn.type = "button";
+    closeBtn.dataset.focusKey = "draft-drawer-close";
     closeBtn.setAttribute("aria-label", t(lang, "draft.closeDrawer"));
     closeBtn.addEventListener("click", () => opts.onCloseDrawer());
     drawerHead.appendChild(closeBtn);
@@ -1007,158 +1053,183 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
       drawer.appendChild(notesHost);
     }
 
-    const modeBar = draftEl("div", "draft-mode-toggle");
-    modeBar.setAttribute("role", "tablist");
+    if (!payload.read_only) {
+      if (canSendMessage) {
+        const modeBar = draftEl("div", "draft-mode-toggle");
+        modeBar.setAttribute("role", "tablist");
+        modeBar.setAttribute("aria-label", t(lang, "draft.modeLabel"));
 
-    const askModeBtn = draftEl("button", "draft-mode-btn", t(lang, "draft.askAi"));
-    askModeBtn.id = "draft-mode-ask";
-    askModeBtn.type = "button";
-    askModeBtn.dataset.focusKey = "draft-mode-ask";
-    askModeBtn.setAttribute("role", "tab");
-    askModeBtn.setAttribute("aria-selected", String(drawerMode === "ask"));
-    askModeBtn.setAttribute("aria-controls", "draft-drawer-panel");
-    askModeBtn.addEventListener("click", () => opts.onChangeDrawerMode("ask"));
+        const askModeBtn = draftEl("button", "draft-mode-btn", t(lang, "draft.askAi"));
+        askModeBtn.id = "draft-mode-ask";
+        askModeBtn.type = "button";
+        askModeBtn.dataset.focusKey = "draft-mode-ask";
+        askModeBtn.setAttribute("role", "tab");
+        askModeBtn.tabIndex = effectiveDrawerMode === "ask" ? 0 : -1;
+        askModeBtn.setAttribute("aria-selected", String(effectiveDrawerMode === "ask"));
+        askModeBtn.setAttribute("aria-controls", "draft-drawer-panel");
+        askModeBtn.addEventListener("click", () => opts.onChangeDrawerMode("ask"));
 
-    const editModeBtn = draftEl("button", "draft-mode-btn", t(lang, "draft.edit"));
-    editModeBtn.id = "draft-mode-edit";
-    editModeBtn.type = "button";
-    editModeBtn.dataset.focusKey = "draft-mode-edit";
-    editModeBtn.setAttribute("role", "tab");
-    editModeBtn.setAttribute("aria-selected", String(drawerMode === "edit"));
-    editModeBtn.setAttribute("aria-controls", "draft-drawer-panel");
-    editModeBtn.addEventListener("click", () => opts.onChangeDrawerMode("edit"));
+        const editModeBtn = draftEl("button", "draft-mode-btn", t(lang, "draft.edit"));
+        editModeBtn.id = "draft-mode-edit";
+        editModeBtn.type = "button";
+        editModeBtn.dataset.focusKey = "draft-mode-edit";
+        editModeBtn.setAttribute("role", "tab");
+        editModeBtn.tabIndex = effectiveDrawerMode === "edit" ? 0 : -1;
+        editModeBtn.setAttribute("aria-selected", String(effectiveDrawerMode === "edit"));
+        editModeBtn.setAttribute("aria-controls", "draft-drawer-panel");
+        editModeBtn.addEventListener("click", () => opts.onChangeDrawerMode("edit"));
 
-    const handleModeArrow = (event: KeyboardEvent): void => {
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        opts.onChangeDrawerMode(drawerMode === "ask" ? "edit" : "ask");
+        const bindModeKeys = (btn: HTMLButtonElement, ownMode: DraftDrawerMode): void => {
+          btn.addEventListener("keydown", (event) => {
+            let targetMode: DraftDrawerMode | null = null;
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              targetMode = ownMode === "ask" ? "edit" : "ask";
+            } else if (event.key === "Home") {
+              targetMode = "ask";
+            } else if (event.key === "End") {
+              targetMode = "edit";
+            }
+            if (targetMode !== null) {
+              event.preventDefault();
+              if (targetMode !== ownMode) {
+                opts.onChangeDrawerMode(targetMode);
+              }
+            }
+          });
+        };
+        bindModeKeys(askModeBtn, "ask");
+        bindModeKeys(editModeBtn, "edit");
+
+        modeBar.appendChild(askModeBtn);
+        modeBar.appendChild(editModeBtn);
+        drawer.appendChild(modeBar);
       }
-    };
-    askModeBtn.addEventListener("keydown", handleModeArrow);
-    editModeBtn.addEventListener("keydown", handleModeArrow);
 
-    modeBar.appendChild(askModeBtn);
-    modeBar.appendChild(editModeBtn);
-    drawer.appendChild(modeBar);
-
-    const panel = draftEl("div", "draft-drawer-panel");
-    panel.id = "draft-drawer-panel";
-    panel.setAttribute("role", "tabpanel");
-    panel.setAttribute("aria-labelledby", drawerMode === "ask" ? "draft-mode-ask" : "draft-mode-edit");
-
-    if (drawerMode === "ask") {
-      const askBody = draftEl("div", "draft-ask-body");
-      const scopeSelect = draftEl("select", "draft-scope-select");
-      scopeSelect.dataset.focusKey = "draft-scope-select";
-      scopeSelect.setAttribute("aria-label", t(lang, "draft.scopeLabel"));
-      const scopes: Array<{ value: DraftAskScope; labelKey: string }> = [
-        { value: "sentence", labelKey: "draft.scopeSentence" },
-        { value: "paragraph", labelKey: "draft.scopeParagraph" },
-        { value: "section", labelKey: "draft.scopeSection" },
-      ];
-      for (const s of scopes) {
-        const opt = document.createElement("option");
-        opt.value = s.value;
-        opt.textContent = t(lang, s.labelKey);
-        opt.selected = s.value === askScope;
-        scopeSelect.appendChild(opt);
+      const panel = draftEl("div", "draft-drawer-panel");
+      panel.id = "draft-drawer-panel";
+      if (canSendMessage) {
+        panel.setAttribute("role", "tabpanel");
+        panel.setAttribute(
+          "aria-labelledby",
+          effectiveDrawerMode === "ask" ? "draft-mode-ask" : "draft-mode-edit",
+        );
       }
-      scopeSelect.addEventListener("change", () => {
-        const val = scopeSelect.value;
-        if (val === "sentence" || val === "paragraph" || val === "section") {
-          opts.onChangeAskScope(val);
+
+      if (canSendMessage && effectiveDrawerMode === "ask") {
+        const askBody = draftEl("div", "draft-ask-body");
+        if (!isFiltered) {
+          const scopeSelect = draftEl("select", "draft-scope-select");
+          scopeSelect.dataset.focusKey = "draft-scope-select";
+          scopeSelect.setAttribute("aria-label", t(lang, "draft.scopeLabel"));
+          const scopes: Array<{ value: DraftAskScope; labelKey: string }> = [
+            { value: "sentence", labelKey: "draft.scopeSentence" },
+            { value: "paragraph", labelKey: "draft.scopeParagraph" },
+            { value: "section", labelKey: "draft.scopeSection" },
+          ];
+          for (const s of scopes) {
+            const opt = document.createElement("option");
+            opt.value = s.value;
+            opt.textContent = t(lang, s.labelKey);
+            opt.selected = s.value === askScope;
+            scopeSelect.appendChild(opt);
+          }
+          scopeSelect.addEventListener("change", () => {
+            const val = scopeSelect.value;
+            if (val === "sentence" || val === "paragraph" || val === "section") {
+              opts.onChangeAskScope(val);
+            }
+          });
+          askBody.appendChild(scopeSelect);
         }
-      });
 
-      const askInput = draftEl("input", "draft-ask-input");
-      askInput.type = "text";
-      askInput.maxLength = MAX_ASK_INPUT_CHARS;
-      askInput.value = askText;
-      askInput.placeholder = t(lang, "draft.askPlaceholder");
-      askInput.setAttribute("aria-label", t(lang, "draft.askPlaceholder"));
-      askInput.disabled = payload.read_only || !canSendMessage || isSending;
-      askInput.addEventListener("input", () => opts.onAskInput(askInput.value));
-      askInput.addEventListener("keydown", (ev) => {
-        if (
-          ev.key === "Enter" &&
-          !ev.shiftKey &&
-          askInput.value.trim() &&
-          canSendMessage &&
-          !payload.read_only &&
-          !isSending
-        ) {
-          ev.preventDefault();
-          opts.onSendAsk();
-        }
-      });
+        const askInput = draftEl("input", "draft-ask-input");
+        askInput.type = "text";
+        askInput.maxLength = MAX_ASK_INPUT_CHARS;
+        askInput.value = askText;
+        askInput.dataset.focusKey = "draft-ask-input";
+        askInput.placeholder = t(lang, "draft.askPlaceholder");
+        askInput.setAttribute("aria-label", t(lang, "draft.askPlaceholder"));
+        askInput.disabled = isSending;
+        askInput.addEventListener("input", () => opts.onAskInput(askInput.value));
+        askInput.addEventListener("keydown", (ev) => {
+          if (ev.isComposing || ev.keyCode === 229) {
+            return;
+          }
+          if (ev.key === "Enter" && !ev.shiftKey && askInput.value.trim() && !isSending) {
+            ev.preventDefault();
+            opts.onSendAsk();
+          }
+        });
 
-      const sendBtn = draftEl("button", "btn btn-primary", t(lang, "draft.sendToAi"));
-      sendBtn.type = "button";
-      sendBtn.disabled =
-        payload.read_only || !canSendMessage || isSending || askText.trim().length === 0;
-      sendBtn.addEventListener("click", () => opts.onSendAsk());
+        const sendBtn = draftEl("button", "btn btn-primary", t(lang, "draft.sendToAi"));
+        sendBtn.type = "button";
+        sendBtn.disabled = isSending || askText.trim().length === 0;
+        sendBtn.addEventListener("click", () => opts.onSendAsk());
 
-      askInput.addEventListener("input", () => {
-        sendBtn.disabled =
-          payload.read_only || !canSendMessage || isSending || askInput.value.trim().length === 0;
-      });
+        askInput.addEventListener("input", () => {
+          sendBtn.disabled = isSending || askInput.value.trim().length === 0;
+        });
 
-      askBody.appendChild(scopeSelect);
-      askBody.appendChild(askInput);
-      askBody.appendChild(sendBtn);
-      panel.appendChild(askBody);
-    } else {
-      const editBody = draftEl("div", "draft-edit-body");
-      const textarea = draftEl("textarea", "draft-edit-textarea");
-      textarea.rows = 3;
-      textarea.maxLength = MAX_EDIT_CHARS;
-      textarea.value = editText;
-      textarea.dataset.focusKey = "draft-edit-textarea";
-      textarea.disabled = payload.read_only || isSaving;
-      textarea.setAttribute("aria-label", t(lang, "draft.editAria"));
-      textarea.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-        }
-      });
-      textarea.addEventListener("input", () => {
-        const normalized = normalizeSingleLineEdit(textarea.value);
-        if (normalized !== textarea.value) {
-          textarea.value = normalized;
-        }
-        opts.onEditInput(normalized);
-      });
-
-      const editFooter = draftEl("div", "draft-edit-footer");
-      if (editError) {
-        const errEl = draftEl("span", "draft-edit-error", editError);
-        errEl.setAttribute("role", "alert");
-        editFooter.appendChild(errEl);
+        askBody.appendChild(askInput);
+        askBody.appendChild(sendBtn);
+        panel.appendChild(askBody);
       } else {
-        editFooter.appendChild(draftEl("span", "draft-edit-spacer"));
+        const editBody = draftEl("div", "draft-edit-body");
+        const textarea = draftEl("textarea", "draft-edit-textarea");
+        textarea.rows = 3;
+        textarea.maxLength = MAX_EDIT_CHARS;
+        textarea.value = editText;
+        textarea.dataset.focusKey = "draft-edit-textarea";
+        textarea.disabled = isSaving;
+        textarea.setAttribute("aria-label", t(lang, "draft.editAria"));
+        textarea.addEventListener("keydown", (ev) => {
+          if (ev.isComposing || ev.keyCode === 229) {
+            return;
+          }
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+          }
+        });
+        const editFooter = draftEl("div", "draft-edit-footer");
+        if (editError) {
+          const errEl = draftEl("span", "draft-edit-error", editError);
+          errEl.setAttribute("role", "alert");
+          editFooter.appendChild(errEl);
+        } else {
+          editFooter.appendChild(draftEl("span", "draft-edit-spacer"));
+        }
+        const saveBtn = draftEl(
+          "button",
+          "btn btn-primary",
+          isSaving ? t(lang, "draft.saving") : t(lang, "draft.save"),
+        );
+        saveBtn.type = "button";
+        saveBtn.disabled = isSaving || editText.trim().length === 0;
+        saveBtn.addEventListener("click", () => opts.onSaveEdit());
+
+        const syncEditValue = (isComposing: boolean): void => {
+          const value = isComposing ? textarea.value : applyNormalizedInputValue(textarea);
+          opts.onEditInput(value);
+          saveBtn.disabled = isSaving || value.trim().length === 0;
+        };
+        textarea.addEventListener("input", (ev) => {
+          syncEditValue(ev instanceof InputEvent && ev.isComposing);
+        });
+        textarea.addEventListener("compositionend", () => {
+          syncEditValue(false);
+        });
+
+        editFooter.appendChild(saveBtn);
+        editBody.appendChild(textarea);
+        editBody.appendChild(editFooter);
+        panel.appendChild(editBody);
       }
-      const saveBtn = draftEl(
-        "button",
-        "btn btn-primary",
-        isSaving ? t(lang, "draft.saving") : t(lang, "draft.save"),
-      );
-      saveBtn.type = "button";
-      saveBtn.disabled = payload.read_only || isSaving || editText.trim().length === 0;
-      saveBtn.addEventListener("click", () => opts.onSaveEdit());
 
-      textarea.addEventListener("input", () => {
-        saveBtn.disabled = payload.read_only || isSaving || textarea.value.trim().length === 0;
-      });
-
-      editFooter.appendChild(saveBtn);
-      editBody.appendChild(textarea);
-      editBody.appendChild(editFooter);
-      panel.appendChild(editBody);
+      drawer.appendChild(panel);
     }
 
-    drawer.appendChild(panel);
     wrap.appendChild(drawer);
   }
 
-  return { root: wrap, searchInputEl: searchInput };
+  return { root: wrap, searchInputEl: searchInput, liveStatusText };
 }
