@@ -146,9 +146,15 @@ def _beside_mirror_paths(
     if not isinstance(record_data, Mapping):
         return None
     app_raw = record_data.get("app_path") or record_data.get("app")
-    if not isinstance(app_raw, str) or not app_raw.strip():
+    if not isinstance(app_raw, str) or not app_raw.strip() or "\x00" in app_raw:
         return None
-    app_parent = Path(app_raw).expanduser().parent
+    try:
+        app_path = Path(app_raw).expanduser()
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not app_path.is_absolute():
+        return None
+    app_parent = app_path.parent
     beside_record = app_parent / "setup.json"
     if (
         beside_record.is_symlink()
@@ -157,6 +163,14 @@ def _beside_mirror_paths(
     ):
         return None
     return beside_record, app_parent / "setup.secrets.json"
+
+
+def beside_mirror_record_path(
+    record_path: Path, record_data: Mapping[str, Any] | None
+) -> Path | None:
+    """Return the safe existing beside-app ``setup.json`` mirror path, or ``None``."""
+    beside = _beside_mirror_paths(record_path, record_data)
+    return beside[0] if beside is not None else None
 
 
 def update_setup_secrets(

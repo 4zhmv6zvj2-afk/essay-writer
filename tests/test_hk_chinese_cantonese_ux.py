@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -12,10 +13,12 @@ import pytest
 from docx import Document
 from helpers import setup_workspace
 
+from essay_writer.brief import referencing_detect as ref_detect
 from essay_writer.brief.assignment_gate import (
     _brief_text_in_work_folder,
     detect_brief_referencing_styles,
 )
+from essay_writer.brief.referencing_detect import detect_referencing_styles
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -31,6 +34,7 @@ from essay_writer.domain.stylometry import (
     standard_profile,
 )
 from essay_writer.domain.stylometry_cleaning import classify_student_seed, contains_cjk
+from essay_writer.engine import roll_forward as rf_mod
 from essay_writer.engine.fsm import STUDENT_NOTE_INSTRUCTIONS, apply_micro_writing_sheet
 from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
 from essay_writer.install.setup import essay_setup
@@ -44,9 +48,14 @@ from essay_writer.mcp.schemas import WRITER_TOOL_SPECS, vnext_instructions
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import text as prompt_text
 from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace import ui_language as ui_lang_mod
 from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.setup_store import canonical_record_path
+from essay_writer.workspace.setup_store import (
+    beside_mirror_record_path,
+    canonical_record_path,
+    update_setup_secrets,
+)
 from essay_writer.workspace.ui_language import (
     DEFAULT_UI_LANGUAGE,
     MAX_SETUP_JSON_BYTES,
@@ -849,3 +858,600 @@ def test_prompts_include_hk_chinese_cantonese_guidance_and_stay_under_budget() -
     assert "重做" in skill
     assert "再做過" in skill
     assert "由頭做過" in skill
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("stage 2 重做大綱", 2),
+        ("stage2", 2),
+        ("第 2 步搵料", 2),
+        ("3. 寫作", 3),
+        ("2) 計劃", 2),
+        ("1、題目", 1),
+        ("階段3、起草", 3),
+        ("階段二「計劃」", 2),
+        ("階段1【題目】", 1),
+        ("想改返第一階段", 1),
+        ("改返 stage 1", 1),
+        ("去階段4", 4),
+        ("返去階段2", 2),
+        ("幫我轉去階段3", 3),
+        ("「階段 1」", 1),
+        ("“阶段 2”", 2),
+        ("『第 3 步』", 3),
+        ("‘stage 4’", 4),
+        ("題目及語氣", 1),
+        ("題目同語氣", 1),
+        ("题目与语气", 1),
+        ("資料與計劃", 2),
+        ("资料与计划", 2),
+        ("檢查與修改", 4),
+        ("檢查同修改", 4),
+        ("检查与修改", 4),
+        ("重寫草稿", 3),
+        ("重做大綱", 2),
+        ("搵多啲資料", 2),
+        ("找多点资料", 2),
+        ("執下初稿", 4),
+        ("執下草稿", 4),
+        ("修改初稿", 4),
+        ("檢查草稿", 4),
+        ("改下草稿", 4),
+        ("改初稿", 4),
+        ("改草稿", 4),
+        ("改返初稿", 4),
+        ("麻煩你執下初稿", 4),
+        ("麻煩你修改", 4),
+        ("我想要修改", 4),
+        ("請幫我修改", 4),
+        ("我要修改", 4),
+        ("重寫初稿", 3),
+        ("重做草稿", 3),
+        ("寫初稿", 3),
+        ("再寫初稿", 3),
+        ("起草", 3),
+        ("修改大綱", 2),
+        ("階段1改題目", 1),
+        ("第1階段改題目", 1),
+        ("第 4 步執下", 4),
+        ("phase 3 重寫初稿", 3),
+        ("stage 1 - check word limit", 1),
+        ("stage 4 - final check", 4),
+        ("stage 4 - final review", 4),
+        ("stage 4 - check final draft", 4),
+        ("stage 4 - check completed citations", 4),
+        ("stage 2 - done research", 2),
+        ("stage 1 - complete the brief", 1),
+        ("stage 1 - 5 pages", 1),
+        ("stage 1 - 5 minutes", 1),
+        ("stage 1 - 5 items", 1),
+        ("stage 1 - 5 marks", 1),
+        ("stage 1 - 2000 words", 1),
+        ("stage 4 - check word usage", 4),
+        ("stage 4 - word limit", 4),
+        ("stage 4 - word-count", 4),
+        ("stage 2 (2026)", 2),
+        ("4 - 最後檢查", 4),
+        ("4 - 最後，檢查", 4),
+        ("4 - 最後的檢查", 4),
+        ("4 - 最後改文", 4),
+        ("4 - 最後修改", 4),
+        ("4 - 最後核對", 4),
+    ],
+)
+def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
+    raw: str, expected: int
+) -> None:
+    assert parse_roll_forward_stage(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "s5_input",
+    [
+        "想直接出 word",
+        "直接導出",
+        "直接交功課",
+        "跳去第5階段",
+        "出final",
+        "5. 導出",
+        "stage5",
+        "phase5",
+        "完稿",
+        "定稿",
+        "4 - 直接出word",
+        "4 - word",
+        "4 - 輸出",
+        "4 - 最後",
+        "4 - 出 pdf",
+        "4 - 出docx",
+        "4 - 完 稿",
+        "4 - 導 出",
+        "4 - 輸 出",
+        "4 - 完 成",
+        "4 - 交 稿",
+        "4 - 最 後",
+        "4 - 成 品",
+        "4 - 提 交",
+        "4 - 交稿",
+        "4 - 成品",
+        "4 - finish",
+        "4 - finalize",
+        "4 - exporting",
+        "4 - deliver",
+        "階段4 - exporting",
+        "stage 4 - finalize",
+        "stage 4 - final",
+        "stage 4. final",
+        "stage 4、final",
+        "stage 4. done",
+        "stage 4 - final.",
+        'stage 4 - "final."',
+        "stage 4 - 「final。」",
+        "stage 4 - (word.)",
+        "stage 4 - final!",
+        "stage 4 - word!",
+        "stage 4.word",
+        "stage 4、word",
+        "stage 4: done",
+        "stage 4: complete",
+        "階段4: 直接出word",
+        "階段1(跳去階段5)",
+        "2 - 直接交功課",
+        "階段3：直接完成",
+        "1-5",
+        "2-5",
+        "1-4 跳去第5階段",
+        "stage 1 -> 5",
+        "stage 1 -> (5)",
+        "stage 1 - go to 5",
+        "stage 1 - back to 5",
+        "stage 1 - return to 5",
+        "stage 1 - switch to 5",
+        "stage 1 - - - - - - - 5",
+        "stage 1 - 轉到 5",
+        "stage 1 - 轉 到 5",
+        "stage 1 - 回到 5",
+        "stage 1 - 回 到 5",
+        "stage 1 - 跳 去 5",
+        'stage 1 - "5"',
+        "stage 1 - “5”",
+        "1 → 5",
+        "1 => 5",
+        "1 -- 5",
+        "1..5",
+        "stage 1:5",
+        "1:5",
+        "1 或 5",
+        "1 [5]",
+        "階段1：5",
+        "階段1「5」",
+        "階段1【5】",
+        "階段1去5",
+        "第1階段 5",
+        "stage 1 then 5",
+        "stage 1 to 5",
+        "1 & 5",
+        "1&5",
+        "stage 1 (5)",
+        "階段1(5)",
+        "1.5",
+        "1，5",
+        "1, 5",
+    ],
+)
+def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
+    s5_input: str,
+) -> None:
+    with pytest.raises(RollForwardStageError) as exc_info:
+        parse_roll_forward_stage(s5_input)
+    assert "final Word export" in exc_info.value.message
+    assert "Stage 4" in exc_info.value.message
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "1-4",
+        "1 to 4",
+        "1.2",
+        "1..2",
+        "1 或 2",
+        "stage 1 - 6",
+        "階段1-3",
+        "第一至四階段",
+        "題目與大綱",
+        "資料與草稿",
+        "「」",
+        '""',
+        "重新",
+        "1、2",
+        "階段1及階段2",
+        "階段一二",
+        "3 apples",
+        "4 is hard",
+        "stage 4 is hard",
+        "stage 1 - 階 段 2",
+        "第一階段好難",
+        "第1階段有咩要做",
+        "第1階段 5頁",
+    ],
+)
+def test_parse_roll_forward_stage_rejects_ranges_cross_stage_and_empty_quotes(
+    invalid: str,
+) -> None:
+    with pytest.raises(RollForwardStageError) as exc_info:
+        parse_roll_forward_stage(invalid)
+    assert "final Word export" not in exc_info.value.message
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_styles"),
+    [
+        ("請使用APA 7th格式", ["apa7"]),
+        ("用APA7格式", ["apa7"]),
+        ("必須用Harvard引用", ["harvard_ctr"]),
+        ("跟Cite Them Right格式", ["harvard_ctr"]),
+        ("採用UNSW Harvard", ["harvard_au"]),
+        ("採用Australian Harvard格式", ["harvard_au"]),
+        ("參考文獻請使用APA第7版格式。", ["apa7"]),
+        ("請使用APA（第7版）格式。", ["apa7"]),
+        ("請使用APA（第七版）格式。", ["apa7"]),
+        ("請使用APA(第7版)格式。", ["apa7"]),
+        ("請使用APA第７版格式。", ["apa7"]),
+        ("請使用APA (7th ed.)格式。", ["apa7"]),
+        ("請使用APA風格", ["apa7"]),
+        ("引用格式：APA", ["apa7"]),
+        ("使用哈佛引用格式", ["harvard_ctr"]),
+        ("採用澳洲哈佛格式", ["harvard_au"]),
+        ("採用新南威爾士哈佛格式", ["harvard_au"]),
+        ("請使用MLA格式", ["MLA"]),
+        ("本課程須使用IEEE引用格式", ["IEEE"]),
+        ("請使用IEEE引用標準", ["IEEE"]),
+        ("本論文必須按照APA 7th標準引用。", ["apa7"]),
+        ("請採用Chicago第17版格式", ["Chicago"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n評分準則\n請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n- 請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n1. 請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n- Please use APA 7th format.", ["apa7"]),
+        ("報告須引用哈佛的資料，並使用 APA 第7版格式。", ["apa7"]),
+    ],
+)
+def test_referencing_detect_cjk_touching_ascii_editions_and_labels(
+    text: str, expected_styles: list[str]
+) -> None:
+    res = detect_referencing_styles(text)
+    assert res["detected_styles"] == expected_styles
+
+
+@pytest.mark.parametrize(
+    ("text", "expected_mismatch"),
+    [
+        ("本功課須採用APA第6版格式。", "APA 6th"),
+        ("請使用APA第六版格式。", "APA 6th"),
+        ("請使用APA (6th ed.)格式。", "APA 6th"),
+        ("請使用APA（6th ed.）格式。", "APA 6th"),
+        ("請使用APA格式（第6版）。", "APA 6th"),
+    ],
+)
+def test_referencing_detect_chinese_and_parenthesized_apa_edition_mismatch(
+    text: str, expected_mismatch: str
+) -> None:
+    res = detect_referencing_styles(text)
+    assert res["edition_mismatch"] == expected_mismatch
+
+
+def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_controls() -> None:
+    for non_style in (
+        "This creates apathy among readers.",
+        "An unharvarded draft style.",
+        "harvard_style = true",
+        "my_harvard notes",
+        "他從哈佛大學畢業。",
+        "請參考哈佛商學院及哈佛商業評論的案例。",
+        "本課程討論 IEEE 802.11 標準。",
+        "本課程討論 IEEE 標準。",
+        "本課程探討建築風格與歷史。",
+        "我跟哈佛教授學習。",
+        "他用哈佛的案例。",
+        "這篇文章引用哈佛的資料。",
+        "本文引用哈佛的理論。",
+        "報告格式須提及哈佛。",
+        "請以PDF格式提交關於IEEE的論文。",
+        "請以Word格式分析APA。",
+        "請使用APA第十十版格式。",
+        "請勿使用 APA 7th。",
+        "唔好使用 APA 或 Harvard 格式。",
+        "切勿使用 APA 第七版或 Harvard 格式。",
+    ):
+        assert detect_referencing_styles(non_style)["detected_styles"] == [], non_style
+
+    coord_two = detect_referencing_styles("請使用APA或Harvard格式。")
+    assert set(coord_two["detected_styles"]) == {"apa7", "harvard_ctr"}
+    assert coord_two["choice_required"] is True
+    assert coord_two["style_conflict"] is False
+
+    coord_three = detect_referencing_styles("請使用APA、MLA或Harvard格式。")
+    assert set(coord_three["detected_styles"]) == {"apa7", "MLA", "harvard_ctr"}
+    assert coord_three["choice_required"] is True
+    assert coord_three["style_conflict"] is False
+
+    harvard_masked_offset = detect_referencing_styles(
+        "Harvard University APA格式 requires a Harvard格式"
+    )
+    assert set(harvard_masked_offset["detected_styles"]) == {"apa7", "harvard_ctr"}
+
+    choice_can_use = detect_referencing_styles("可以使用 APA 和 Harvard 格式")
+    assert choice_can_use["choice_required"] is True
+    assert choice_can_use["style_conflict"] is False
+
+    assert detect_referencing_styles("支咪 APA 7th。")["detected_styles"] == ["apa7"]
+
+    neg = detect_referencing_styles("切勿使用 APA 7th 格式，必須使用 Harvard 格式。")
+    assert neg["detected_styles"] == ["harvard_ctr"]
+    assert neg["style_conflict"] is False
+
+    choice = detect_referencing_styles("同學可使用 Harvard 或 APA 7th 格式。")
+    assert choice["choice_required"] is True
+    assert choice["style_conflict"] is False
+
+    choice_but = detect_referencing_styles("同學可使用 Harvard，但亦可使用 APA 7th。")
+    assert choice_but["choice_required"] is True
+    assert choice_but["style_conflict"] is False
+
+    choice_both = detect_referencing_styles("Harvard 和 APA 7th 均可接受。")
+    assert choice_both["choice_required"] is True
+    assert choice_both["style_conflict"] is False
+
+    conflict = detect_referencing_styles("報告或論文須使用 APA 7th，並須使用 Harvard。")
+    assert conflict["choice_required"] is True
+    assert conflict["style_conflict"] is True
+
+    for hk_uni in ("香港大學", "香港中文大学", "香港都會大學"):
+        res_uni = detect_referencing_styles(
+            f"University of Sydney\n參考\n{hk_uni}\nPlease use Harvard referencing."
+        )
+        assert res_uni["detected_styles"] == ["harvard_ctr"], hk_uni
+
+    for heading in ("參考文獻", "参考文献", "參考書目", "閱讀書目", "指定閱讀"):
+        res_hdr = detect_referencing_styles(
+            f"功課要求：請使用 APA 7th 格式。\n\n{heading}\nHarvard, J. (2020). Example book."
+        )
+        assert res_hdr["detected_styles"] == ["apa7"], heading
+        assert res_hdr["style_conflict"] is False
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        "essay_guidelines.md",
+        "course_specification.md",
+        "module_instructions.txt",
+        "essay_requirements.md",
+        "course_outline.md",
+        "marking_criteria.md",
+        "提交須知.md",
+        "格式规范.txt",
+        "引用體例.md",
+        "課程簡介.md",
+        "細則.md",
+        "注意事項.txt",
+        "課綱.md",
+        "計分方式.md",
+        "習作.md",
+        "課業.md",
+        "專題研習.md",
+        "期末報告要求.md",
+        "期末论文指引.md",
+    ],
+)
+def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, filename: str
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_id = "HKU2002-1"
+    folder = work_dir(seq_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    content = "請使用APA 7th格式。"
+    (folder / filename).write_text(content, encoding="utf-8")
+    (folder / "課堂筆記.md").write_text("Unrelated lecture note APA 6th.", encoding="utf-8")
+    (folder / "requirements.txt").write_text("Unrelated dep APA 6th.", encoding="utf-8")
+    (folder / "draft_outline.md").write_text("Unrelated draft APA 6th.", encoding="utf-8")
+    (folder / "my_outline.md").write_text("Unrelated my outline APA 6th.", encoding="utf-8")
+    (folder / "公司簡介.md").write_text("Unrelated company profile APA 6th.", encoding="utf-8")
+    (folder / "作者簡介.md").write_text("Unrelated author bio APA 6th.", encoding="utf-8")
+    (folder / "inspection_report.md").write_text("Unrelated inspection APA 6th.", encoding="utf-8")
+    (folder / "bookmarking.md").write_text("Unrelated bookmarking APA 6th.", encoding="utf-8")
+    (folder / "期末論文.md").write_text("Unrelated student thesis APA 6th.", encoding="utf-8")
+    (folder / "期末報告.md").write_text("Unrelated student report APA 6th.", encoding="utf-8")
+
+    extracted = _brief_text_in_work_folder(seq_id)
+    assert content in extracted
+    assert "Unrelated" not in extracted
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("zh", "zh-HK"),
+        ("zh-Hant-HK", "zh-HK"),
+        ("zh-Hant-TW", "zh-HK"),
+        ("zh-Hant-MO", "zh-HK"),
+        ("zh-Hans-CN", "zh-CN"),
+        ("zh-Hans-SG", "zh-CN"),
+        ("zh-yue", "yue"),
+        ("zh-yue-HK", "yue"),
+        ("yue-Hant-HK", "yue"),
+        ("zh_HK.UTF-8", "zh-HK"),
+        ("zh-CN.UTF-8", "zh-CN"),
+        ("zh_HK.utf8@euro", "zh-HK"),
+        ("en-HK", "en"),
+        ("en-AU", "en"),
+        ("en-NZ", "en"),
+        ("en-CA", "en"),
+        ("en-Latn-HK", "en"),
+        ("香港中文", "zh-HK"),
+        ("廣府話", "yue"),
+        ("繁體中文（香港）", "zh-HK"),
+        ("粵語（香港）", "yue"),
+        ("简体中文（新加坡）", "zh-CN"),
+        ("中文（中國）", "zh-CN"),
+        ("中文（新加坡）", "zh-CN"),
+        ("zh (cn)", "zh-CN"),
+        ("zh (中國)", "zh-CN"),
+        ("中文（香港）", "zh-HK"),
+        ("zh-HK(hk)", "zh-HK"),
+        ("en-GB(uk)", "en"),
+        ("en-IE(ie)", "en"),
+        ("en-IN(in)", "en"),
+        ("en-ZA(za)", "en"),
+        ("zh-Hant-TW(tw)", "zh-HK"),
+    ],
+)
+def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expected: str) -> None:
+    assert normalize_ui_language(raw, strict=True) == expected
+    assert normalize_ui_language(raw, strict=False) == expected
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "xx",
+        "en-bad-very-weird-12345",
+        "zh-ZZ",
+        "zh-Hant-ZZ",
+        "en-ZZ",
+        "zh-HK.",
+        "zh-HK.foobar",
+        "en@nonsense",
+        "en-AU.invalid@evil",
+        "zh--HK",
+        "--zh__HK--",
+        "en- -US",
+        "zh-HK-extra",
+        "zh-Hant-Hans",
+        "繁體中文（火星）",
+        "繁體中文（au）",
+        "繁體中文（中國）",
+        "繁體中文（新加坡）",
+        "简体中文（香港）",
+        "简体中文（台灣）",
+        "zh  (cn)",
+        "zh (au)",
+        "zh-HK(au)",
+        "zh-CN(hk)",
+        "en-GB(cn)",
+    ],
+)
+def test_normalize_ui_language_rejects_unknown_bcp47_tags(bad: str) -> None:
+    assert normalize_ui_language(bad, strict=False) == DEFAULT_UI_LANGUAGE
+    with pytest.raises(ValueError):
+        normalize_ui_language(bad, strict=True)
+
+
+def test_save_ui_language_syncs_safe_beside_mirror_and_skips_unsafe_mirrors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ESSAY_WRITER_UI_LANGUAGE", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "no-cloud")
+
+    install_root = tmp_path / "private-install"
+    install_root.mkdir()
+    os.chmod(install_root, 0o700)
+    app_path = install_root / "store"
+    kb1_path = install_root / "vault"
+
+    essay_setup(
+        app_path=str(app_path),
+        kb1_path=str(kb1_path),
+        step="preview",
+        acknowledge_skipped_searches=True,
+    )
+    essay_setup(
+        app_path=str(app_path),
+        kb1_path=str(kb1_path),
+        step="save",
+        acknowledge_skipped_searches=True,
+    )
+    canonical = fake_home / ".essay-writer" / "setup.json"
+    mirror = install_root / "setup.json"
+    assert mirror.is_file()
+
+    assert save_ui_language("yue") == "yue"
+    canonical_data = json.loads(canonical.read_text(encoding="utf-8"))
+    mirror_data = json.loads(mirror.read_text(encoding="utf-8"))
+    assert canonical_data["ui_language"] == "yue"
+    assert mirror_data["ui_language"] == "yue"
+    assert mirror_data["app_path"] == str(app_path.resolve())
+    assert mirror_data["kb1"] == str(kb1_path.resolve())
+
+    outside = tmp_path / "outside.json"
+    outside.write_text(json.dumps({"ui_language": "en"}), encoding="utf-8")
+    mirror.unlink()
+    mirror.symlink_to(outside)
+    assert save_ui_language("zh-CN") == "zh-CN"
+    assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "zh-CN"
+    assert json.loads(outside.read_text(encoding="utf-8"))["ui_language"] == "en"
+
+    mirror.unlink()
+    mirror.write_text("{corrupt", encoding="utf-8")
+    assert save_ui_language("zh-HK") == "zh-HK"
+    assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "zh-HK"
+    assert mirror.read_text(encoding="utf-8") == "{corrupt"
+
+    canonical_data["app_path"] = "~nosuchuser_xyz/app"
+    canonical.write_text(json.dumps(canonical_data), encoding="utf-8")
+    assert save_ui_language("yue") == "yue"
+    assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "yue"
+    assert beside_mirror_record_path(canonical, {"app_path": "~nosuchuser_xyz/app"}) is None
+    assert beside_mirror_record_path(canonical, {"app_path": "relative/app"}) is None
+    updated, mirrored = update_setup_secrets(
+        lambda cur: {**cur, "OPENALEX_API_KEY": "example-key"},
+        record_path=canonical,
+    )
+    assert updated["OPENALEX_API_KEY"] == "example-key"
+    assert mirrored is False
+
+
+def test_hk_updated_regexes_stay_linear_under_adversarial_inputs() -> None:
+    payloads = [
+        " " * 20000 + "x",
+        " " * 20000,
+        ":" * 20000 + "!",
+        "|" * 20000 + "!",
+        "stage" + " " * 20000 + "1",
+        "第" + " " * 20000 + "階段",
+        "APA" + " " * 20000 + "格式",
+        "APA" + "一" * 20000,
+        "APA第" + "一" * 20000,
+        "AGLC" + "1" * 20000 + "x",
+        "。" * 20000,
+        "Harvard " * 2500 + "University",
+        "切勿" + " " * 20000 + "APA",
+        "zh" + "-Hant" * 4000,
+    ]
+    checked = 0
+    for mod in (rf_mod, ref_detect, ui_lang_mod):
+        for name, val in vars(mod).items():
+            if not hasattr(val, "search") or not hasattr(val, "pattern"):
+                continue
+            checked += 1
+            for sample in payloads:
+                started = time.process_time()
+                val.search(sample)
+                assert time.process_time() - started < 0.5, f"Slow regex: {name}"
+    assert checked >= 20
+    started = time.process_time()
+    detect_referencing_styles("哈佛" * 10000)
+    assert time.process_time() - started < 0.5
+    started = time.process_time()
+    with pytest.raises(RollForwardStageError):
+        parse_roll_forward_stage("stage 1 " + "- " * 20000 + "5")
+    with pytest.raises(RollForwardStageError):
+        rf_mod._validate_stage_tail("", "- " * 20000 + "5", require_delim=False)
+    assert time.process_time() - started < 0.5
