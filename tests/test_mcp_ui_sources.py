@@ -543,33 +543,95 @@ def test_ui_sources_state_merge_ranking_readonly_and_errors(
         assert bad_res.structured_content["summary"] == "Use a valid essay ID such as URB7010-1."
 
 
-def test_discovery_skips_compute_phase_for_non_selected_essays(
+def test_ui_sources_uses_fast_db_phase_and_single_readonly_connection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.engine import ui_sources
+    import sqlite3
+
+    from essay_writer.engine import fsm, ui_sources
 
     ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     _seed_rich_essay(ws, "AAA1001-1")
     _seed_rich_essay(ws, "BBB1002-1")
     _seed_rich_essay(ws, "CCC1003-1")
 
-    calls: list[str] = []
-    real_compute_phase = ui_sources.compute_phase
+    assert not hasattr(ui_sources, "compute_phase")
 
-    def _counting_compute_phase(store: Any, **kwargs: Any) -> Any:
-        calls.append(store.essay_id)
+    fsm_calls: list[str] = []
+    real_compute_phase = fsm.compute_phase
+
+    def _forbid_compute_phase(store: Any, **kwargs: Any) -> Any:
+        fsm_calls.append(store.essay_id)
         return real_compute_phase(store, **kwargs)
 
-    monkeypatch.setattr(ui_sources, "compute_phase", _counting_compute_phase)
+    monkeypatch.setattr(fsm, "compute_phase", _forbid_compute_phase)
+
+    fast_calls: list[str] = []
+    real_fast_phase = ui_sources._fast_db_phase
+
+    def _counting_fast_phase(ro_store: Any, **kwargs: Any) -> str:
+        fast_calls.append(ro_store.essay_id)
+        return real_fast_phase(ro_store, **kwargs)
+
+    monkeypatch.setattr(ui_sources, "_fast_db_phase", _counting_fast_phase)
 
     summary = ui_sources.build_sources_entrypoint_summary()
     assert summary["project_count"] == 3
-    assert len(calls) == 0
+    assert fsm_calls == []
 
+    # Full state load must never call fsm.compute_phase (no Stage 4 PDF scan on refresh).
     state = ui_sources.load_sources_view_state()
     assert state.project_count == 3
-    assert len(calls) == 1
-    assert calls[0] == state.active_essay_id
+    assert fsm_calls == []
+    assert state.active_essay_id is not None
+    assert state.active_essay_id in fast_calls
+
+    # Selected-project snapshot must open at most one SQLite connection.
+    db_file = (
+        sequence_dir(
+            *state.active_essay_id.split("-")[0:1], int(state.active_essay_id.split("-")[1])
+        )
+        / SEQUENCE_DB_NAME
+    )
+    connect_calls: list[str] = []
+    real_connect = sqlite3.connect
+
+    def _counting_connect(database: Any, *args: Any, **kwargs: Any) -> Any:
+        connect_calls.append(str(database))
+        return real_connect(database, *args, **kwargs)
+
+    monkeypatch.setattr(sqlite3, "connect", _counting_connect)
+    snapshot = ui_sources._read_selected_snapshot(state.active_essay_id, db_file)
+    assert snapshot.contract is not None
+    assert len(connect_calls) == 1
+    assert "?mode=ro" in connect_calls[0]
+
+    # _readonly_snapshot must refuse writable stores.
+    writable_store = SequenceStore(state.active_essay_id, db_path=db_file)
+    with pytest.raises(ValueError):
+        with writable_store._readonly_snapshot():
+            pass
+
+
+def test_ui_sources_state_includes_ui_language(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    _seed_rich_essay(ws, "LNG1001-1")
+
+    for raw, expected_sources, expected_activity in (
+        ("en", "en", "en"),
+        ("zh-HK", "zh-HK", "zh-hk"),
+        ("yue", "zh-HK", "zh-hk"),
+        ("zh-CN", "zh-CN", "zh-cn"),
+    ):
+        monkeypatch.setenv("ESSAY_WRITER_UI_LANGUAGE", raw)
+        res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "LNG1001-1"})
+        assert res.is_error is False
+        assert res.structured_content is not None
+        data = res.structured_content["data"]
+        assert data["ui_language"] == expected_sources
+        assert data["activity"]["ui_language"] == expected_activity
 
 
 def test_ui_sources_state_handles_corrupt_db_gracefully(

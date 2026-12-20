@@ -224,6 +224,7 @@ def test_build_sources_view_classifies_statuses_and_counts() -> None:
     )
 
     assert payload.schema_version == 1
+    assert payload.ui_language == "en"
     assert payload.active_essay_id == "URB7010-1"
     assert payload.essay_title == "Urban Climate Interventions"
     assert payload.essay_question == "How can cities reduce heat and emissions?"
@@ -421,6 +422,25 @@ def test_build_sources_view_empty_states() -> None:
     assert active_empty.empty_reason is not None
 
 
+def test_build_sources_view_ui_language_normalization() -> None:
+    from essay_ui import build_sources_view
+
+    for raw, expected in (
+        ("en", "en"),
+        ("zh-HK", "zh-HK"),
+        ("zh-hk", "zh-HK"),
+        ("yue", "zh-HK"),
+        (" YUE\u202e ", "zh-HK"),
+        ("zh-CN", "zh-CN"),
+        ("zh-cn", "zh-CN"),
+        ("fr", "en"),
+        ("", "en"),
+    ):
+        payload = build_sources_view(ui_language=raw)
+        assert payload.ui_language == expected
+        assert payload.to_dict()["ui_language"] == expected
+
+
 def test_build_sources_view_sorts_source_ids_numerically() -> None:
     from essay_ui import build_sources_view
 
@@ -589,6 +609,45 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
     # Empty and whitespace-only env vars fall back to bundled asset
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: ""}).lower()
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: "   "}).lower()
+
+
+def test_load_sources_html_override_rejects_foreign_uid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_ui import UI_SOURCES_ENV_VAR, load_sources_html
+
+    base = tmp_path / "uid_check"
+    base.mkdir()
+    html_file = base / "sources.html"
+    html_file.write_text("<!doctype html><html><body>OK</body></html>", encoding="utf-8")
+
+    real_fstat = os.fstat
+
+    def _foreign_fstat(fd: int) -> os.stat_result:
+        st = real_fstat(fd)
+        return os.stat_result(
+            (
+                st.st_mode,
+                st.st_ino,
+                st.st_dev,
+                st.st_nlink,
+                st.st_uid + 1,
+                st.st_gid,
+                st.st_size,
+                st.st_atime,
+                st.st_mtime,
+                st.st_ctime,
+            )
+        )
+
+    if hasattr(os, "getuid"):
+        monkeypatch.setattr(os, "fstat", _foreign_fstat)
+        with pytest.raises(ValueError) as exc_info:
+            load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_file)})
+        assert UI_SOURCES_ENV_VAR in str(exc_info.value)
+        assert str(base) not in str(exc_info.value)
+    else:
+        assert "OK" in load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_file)})
 
 
 def _assert_no_floats(value: Any, path: str = "$") -> None:
@@ -1397,6 +1456,12 @@ def test_sources_html_bundle_static_invariants() -> None:
     raw = ASSETS_HTML.read_bytes()
     assert 0 < len(raw) <= MAX_UI_HTML_BYTES
     html = raw.decode("utf-8", errors="strict")
+    # esbuild escapes non-ASCII characters as \uXXXX by default; decode for string checks.
+    html_decoded = re.sub(
+        r"\\u([0-9a-fA-F]{4})",
+        lambda m: chr(int(m.group(1), 16)),
+        html,
+    )
 
     # Required MCP App hooks, protocol strings, layout structure, and hardening guards
     for token in (
@@ -1416,7 +1481,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "max-width:760px",
         "Cited in draft",
     ):
-        assert token in html, f"Missing required token in sources.html: {token}"
+        assert token in html_decoded, f"Missing required token in sources.html: {token}"
 
     # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
     # Plain-English proof checklist tokens must be present in the compiled bundle.
@@ -1442,30 +1507,59 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Draft changed since the last Reviewer (AI) review.",
         "Reviewer (AI): not reviewed yet. Hover or select for details.",
         "Needs fixing",
-        "Decision model:",
-        "goes further than the paper support",
-        "Decision model: ran on an earlier draft",
-        "Decision model: ran on this essay",
+        "Second AI check",
+        "Second AI check:",
+        "goes further than the paper supports",
+        "with second AI check",
+        "AI review passed",
+        "AI review notes",
         "Ready to export",
         "Supported",
         "aria-expanded",
+        "document.documentElement.lang",
+        "zh-HK",
+        "zh-CN",
+        "第二次 AI 覆核",
+        "第二次 AI 复核",
+        "引用與文獻",
+        "引用与文献",
+        "進度與審閱",
+        "进度与审阅",
+        "資料查核",
+        "资料核查",
+        "獨立審閱",
+        "独立审阅",
+        "匯出 Word 檔",
+        "导出 Word 文件",
+        "AI 審閱通過",
+        "AI 审阅通过",
+        "AI 審閱備註",
+        "AI 审阅备注",
     ):
-        assert token in html, f"Missing required token in sources.html: {token}"
+        assert token in html_decoded, f"Missing required token in sources.html: {token}"
     assert re.search(
         r"Reviewer \(AI\): \$\{[A-Za-z_$][A-Za-z0-9_$]*\} wording issue"
         r"\$\{[A-Za-z_$][A-Za-z0-9_$]*===1\?\"\":\"s\"\} to check below",
         html,
     ), "Missing Reviewer (AI) wording-issue attribution template in sources.html"
     for old_copy in (
-        "Checked against your latest draft",
+        "Checked against your latest draft.",
+        "Decision model:",
         "Decision model ran on this essay",
+        "Decision model: ran on an earlier draft",
+        "Decision model: ran on this essay",
+        "than the paper support`",
+        'than the paper support"',
+        "PDF checks plus Decision AI",
         "Supported by your latest check",
         "No issues found for @",
         "Check the wording for @",
         "Your draft changed since the last check.",
         "Not reviewed yet. Hover or select for details.",
     ):
-        assert old_copy not in html, f"Old passive phrasing leaked into sources.html: {old_copy}"
+        assert old_copy not in html, (
+            f"Old passive/overclaimed phrasing leaked into sources.html: {old_copy}"
+        )
     # Progress & Review tab, interactive flow graph, and bottom detail panel tokens
     for token in (
         'role="tablist"',
@@ -1488,7 +1582,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "aria-labelledby",
         "filter-row[hidden]{display:none}",
         "data-focus-key",
-        "PDF checks plus Decision AI",
+        "PDF checks plus second AI check",
         "PDF & citations",
         "Source ranking",
         "Plan check",
@@ -1532,7 +1626,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         )
     # Check our own UI source files strictly (the bundled @modelcontextprotocol/ext-apps SDK
     # includes its own "[MCP Apps]" console warnings and role schema literal "assistant").
-    for ui_src in ("index.html", "main.ts", "styles.css"):
+    for ui_src in ("index.html", "main.ts", "i18n.ts", "styles.css"):
         src_text = (REPO / "ui" / "sources" / "src" / ui_src).read_text(encoding="utf-8")
         for ui_jargon in (
             "ir_sha256",
@@ -1562,6 +1656,19 @@ def test_sources_html_bundle_static_invariants() -> None:
         assert '"Rules"' not in src_text and "'Rules'" not in src_text, (
             f"Banned label 'Rules' leaked into ui/sources/src/{ui_src}"
         )
+    main_ts = (REPO / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
+    assert "manualSwitchSeq" in main_ts and "selectedEssayId" in main_ts
+    assert (
+        "decision_ai_audit?.lanes"
+        not in main_ts.split("function buildProofPanel")[0].split(
+            "function buildVerificationTooltip"
+        )[-1]
+    )
+    assert "decision_ai_audit && payload.decision_ai_audit.lanes" not in main_ts
+    assert "Checked against your latest draft" not in main_ts
+    assert '"Decision model"' not in main_ts and "'Decision model'" not in main_ts
+    assert '"Decision AI"' not in main_ts and "'Decision AI'" not in main_ts
+    assert "Review passed" not in main_ts and "Review notes" not in main_ts
     assert "ref-box" not in html, (
         "Always-visible .ref-box should be replaced by Full citation toggle"
     )
