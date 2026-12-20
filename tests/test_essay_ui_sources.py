@@ -297,56 +297,76 @@ def test_build_sources_view_classifies_statuses_and_counts() -> None:
 def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
     from essay_ui import build_sources_view
 
+    bad_uris = [
+        "https://example.com/paper.pdf",
+        "javascript:alert(1)",
+        "file:///Users/student/a.pdf\nfile:///evil",
+        "file:///Users/student/a.pdf\x00.pdf",
+        "file://",
+        "file://attacker.example/share/a.pdf",
+        "file://localhost/tmp/a.pdf",
+        "file://\\\\attacker\\share\\a.pdf",
+        "file:///",
+        "file:///a/../b.pdf",
+        "file:///a/%2e%2e/b.pdf",
+        "file:///a/%00.pdf",
+        "file:///a/%ZZ.pdf",
+        "file:///Users/student/setup.secrets.json",
+        "file:///Users/student/a\x7f.pdf",
+        "file:///Users/student/a\u0085.pdf",
+        "file:///Users/student/a\u009b.pdf",
+        "file:///Users/student/a\u202e.pdf",
+        "file:///Users/student/a.pdf?x=1",
+        "file:///Users/student/a.pdf#page=1",
+        "file:///Users/student/.pdf",
+        "file:///Users/student/a\\b.pdf",
+    ]
+    records = [
+        {"source_id": f"S{idx}", "title": f"Paper {idx}", "authors": ["Alice"], "year": "2024"}
+        for idx in range(1, len(bad_uris) + 2)
+    ]
+    uri_map = {f"S{idx}": uri for idx, uri in enumerate(bad_uris, start=1)}
+    valid_id = f"S{len(bad_uris) + 1}"
+    valid_uri = "file:///Users/student/My%20Paper.pdf"
+    uri_map[valid_id] = valid_uri
+
     payload = build_sources_view(
-        evidence={
-            "records": [
-                {
-                    "source_id": "S1",
-                    "title": "Paper A",
-                    "authors": ["Alice"],
-                    "year": "2020",
-                },
-                {
-                    "source_id": "S2",
-                    "title": "Paper B",
-                    "authors": ["Bob"],
-                    "year": "2021",
-                },
-                {
-                    "source_id": "S3",
-                    "title": "Paper C",
-                    "authors": ["Carol"],
-                    "year": "2022",
-                },
-                {
-                    "source_id": "S4",
-                    "title": "Paper D",
-                    "authors": ["Dave"],
-                    "year": "2023",
-                },
-                {
-                    "source_id": "S5",
-                    "title": "Paper E",
-                    "authors": ["Eve"],
-                    "year": "2024",
-                },
-            ]
-        },
+        evidence={"records": records},
         manuscript={"title": "Test", "ir_sha256": "a" * 64, "sections": []},
         review_verdict={"ir_sha256": "b" * 64, "passed": True, "claim_support_notes": []},
-        pdf_file_uris_by_id={
-            "S1": "https://example.com/paper.pdf",
-            "S2": "javascript:alert(1)",
-            "S3": "file:///Users/student/a.pdf\nfile:///evil",
-            "S4": "file:///Users/student/a.pdf\x00.exe",
-            "S5": "file://",
-        },
+        pdf_file_uris_by_id=uri_map,
         active_essay_id="MOD1001-1",
     )
     assert payload.review_passed is True
     assert payload.review_is_current is False
-    for card in payload.sources:
-        assert card.pdf_file_uri is None
+    by_id = {card.source_id: card for card in payload.sources}
+    for idx in range(1, len(bad_uris) + 1):
+        assert by_id[f"S{idx}"].pdf_file_uri is None, (
+            f"Expected rejection for {bad_uris[idx - 1]!r}"
+        )
+    assert by_id[valid_id].pdf_file_uri == valid_uri
+
+
+def test_build_sources_view_rejects_str_missing_pdf_ids_and_bounds_source_id_int() -> None:
+    from essay_ui import build_sources_view
+
+    with pytest.raises(TypeError):
+        build_sources_view(missing_pdf_ids="S1")
+
+    with pytest.raises(TypeError):
+        build_sources_view(missing_pdf_ids=b"S1")
+
+    huge_id = "S" + "9" * 5000
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": huge_id, "title": "Huge", "authors": ["A"], "year": "2024"},
+                {"source_id": "S2", "title": "Two", "authors": ["B"], "year": "2024"},
+            ]
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert [c.source_id for c in payload.sources] == ["S2", huge_id]
 
 
 def test_build_sources_view_review_current_false_when_either_sha_missing() -> None:
@@ -478,11 +498,13 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
         with pytest.raises(ValueError):
             load_sources_html(env={UI_SOURCES_ENV_VAR: bad})
 
-    # Symlink target file
+    # Symlink target file (error must not leak symlink name or host path)
     sym_file = base / "link.html"
     os.symlink(real_html, sym_file)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as sym_exc:
         resolve_sources_html_override(str(sym_file))
+    assert str(base) not in str(sym_exc.value)
+    assert "link.html" not in str(sym_exc.value)
     with pytest.raises(ValueError):
         load_sources_html(env={UI_SOURCES_ENV_VAR: str(sym_file)})
 
@@ -493,20 +515,54 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
     nested_html.write_text("<html></html>", encoding="utf-8")
     sym_dir = base / "sym_dir"
     os.symlink(real_dir, sym_dir)
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as sym_dir_exc:
         resolve_sources_html_override(str(sym_dir / "sources.html"))
+    assert str(base) not in str(sym_dir_exc.value)
+    assert "sym_dir" not in str(sym_dir_exc.value)
     with pytest.raises(ValueError):
         load_sources_html(env={UI_SOURCES_ENV_VAR: str(sym_dir / "sources.html")})
 
-    # Missing file
-    with pytest.raises(ValueError):
-        load_sources_html(env={UI_SOURCES_ENV_VAR: str(base / "missing.html")})
+    # Non-root symlink named tmp/var/etc must still be rejected
+    for os_name in ("tmp", "var", "etc"):
+        non_root_link = base / os_name
+        os.symlink(real_dir, non_root_link)
+        with pytest.raises(ValueError):
+            resolve_sources_html_override(str(non_root_link / "sources.html"))
+        with pytest.raises(ValueError):
+            load_sources_html(env={UI_SOURCES_ENV_VAR: str(non_root_link / "sources.html")})
 
-    # Directory ending in .html
+    # Missing file (error must not leak host path)
+    missing_path = base / "missing.html"
+    with pytest.raises(ValueError) as missing_exc:
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(missing_path)})
+    assert str(base) not in str(missing_exc.value)
+    assert "missing.html" not in str(missing_exc.value)
+
+    # Trailing slash directory ending in .html/
     dir_html = base / "dir.html"
     dir_html.mkdir()
     with pytest.raises(ValueError):
+        resolve_sources_html_override(f"{dir_html}/")
+    with pytest.raises(ValueError):
         load_sources_html(env={UI_SOURCES_ENV_VAR: str(dir_html)})
+
+    # FIFO named pipe must be rejected without blocking
+    if hasattr(os, "mkfifo"):
+        fifo_path = base / "pipe.html"
+        os.mkfifo(fifo_path)
+        with pytest.raises(ValueError):
+            load_sources_html(env={UI_SOURCES_ENV_VAR: str(fifo_path)})
+
+    # Exact MAX_UI_HTML_BYTES boundary succeeds
+    exact_html = base / "exact.html"
+    exact_prefix = b"<!doctype html>"
+    exact_body = exact_prefix + (b" " * (MAX_UI_HTML_BYTES - len(exact_prefix)))
+    assert len(exact_body) == MAX_UI_HTML_BYTES
+    exact_html.write_bytes(exact_body)
+    assert (
+        len(load_sources_html(env={UI_SOURCES_ENV_VAR: str(exact_html)}).encode("utf-8"))
+        == MAX_UI_HTML_BYTES
+    )
 
     # Empty file
     empty_html = base / "empty.html"
@@ -529,7 +585,8 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         load_sources_html(env={UI_SOURCES_ENV_VAR: str(big_html)})
 
-    # Blank env var falls back to bundled asset
+    # Empty and whitespace-only env vars fall back to bundled asset
+    assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: ""}).lower()
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: "   "}).lower()
 
 
@@ -541,17 +598,20 @@ def test_sources_html_bundle_static_invariants() -> None:
     assert 0 < len(raw) <= MAX_UI_HTML_BYTES
     html = raw.decode("utf-8", errors="strict")
 
-    # Required MCP App hooks & protocol strings
+    # Required MCP App hooks, protocol strings, and hardening guards
     for token in (
         "com.google.antigravity/toggle-aux-pane",
         "updateModelContext",
         "essay_ui_sources_state",
         "--color-background-primary",
         "--color-text-primary",
+        "BEGIN UNTRUSTED SOURCE DATA",
+        "END UNTRUSTED SOURCE DATA",
+        "hasOwnProperty",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
 
-    # Forbidden generative_ui, external CDN, browser storage, innerHTML, and sourcemap patterns
+    # Forbidden generative_ui, external CDN, browser storage, dangerous sinks, and sourcemap patterns
     for forbidden in (
         "<agent-embed",
         "--card",
@@ -567,8 +627,36 @@ def test_sources_html_bundle_static_invariants() -> None:
         "document.cookie",
         "sourceMappingURL",
         ".innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "createContextualFragment",
+        "eval(",
+        "fetch(",
+        "XMLHttpRequest",
+        "sendBeacon",
+        "window.open",
+        "location.href",
+        "javascript:",
+        "data:text/html",
+        "srcdoc",
     ):
         assert forbidden not in html, f"Forbidden token found in sources.html: {forbidden}"
+
+    # Exactly one </style and </script tag, zero CSS url(, and zero HTML comment openers inside <script>
+    lower_html = html.lower()
+    assert lower_html.count("</style") == 1
+    assert lower_html.count("</script") == 1
+    style_start = lower_html.find("<style>")
+    style_end = lower_html.find("</style>")
+    assert style_start != -1 and style_end > style_start
+    style_body = lower_html[style_start + len("<style>") : style_end]
+    assert "url(" not in style_body
+    script_start = lower_html.find("<script>")
+    script_end = lower_html.rfind("</script>")
+    assert script_start != -1 and script_end > script_start
+    script_body = html[script_start + len("<script>") : script_end]
+    assert "<!--" not in script_body
 
     # Zero external script/link/img URLs
     assert not re.search(r"""<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["']https?:""", html, re.I)

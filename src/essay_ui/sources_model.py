@@ -11,8 +11,25 @@ SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
 
 SourceStatus = Literal["cited", "planned", "unused"]
 
-_SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d*)\Z")
+_SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d{0,9})\Z")
 _MARKER_RE: Final[re.Pattern[str]] = re.compile(r"@(S[1-9]\d*)(?![0-9A-Za-z_])")
+_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
+    {
+        "\u061c",
+        "\u200e",
+        "\u200f",
+        "\u202a",
+        "\u202b",
+        "\u202c",
+        "\u202d",
+        "\u202e",
+        "\u2066",
+        "\u2067",
+        "\u2068",
+        "\u2069",
+    }
+)
+_HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 
 _STYLE_LABELS: Final[dict[str, str]] = {
     "harvard_ctr": "Harvard (Cite Them Right)",
@@ -249,14 +266,59 @@ def _str_tuple(value: object) -> tuple[str, ...]:
     return tuple(out)
 
 
+def _has_forbidden_control_or_bidi(text: str) -> bool:
+    for ch in text:
+        code = ord(ch)
+        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
+            return True
+    return False
+
+
+def _percent_decode_strict(raw_path: str) -> str | None:
+    out = bytearray()
+    i = 0
+    length = len(raw_path)
+    while i < length:
+        ch = raw_path[i]
+        if ch == "%":
+            if i + 2 >= length:
+                return None
+            h1 = raw_path[i + 1]
+            h2 = raw_path[i + 2]
+            if h1 not in _HEX_DIGITS or h2 not in _HEX_DIGITS:
+                return None
+            out.append(int(h1 + h2, 16))
+            i += 3
+        else:
+            out.extend(ch.encode("utf-8"))
+            i += 1
+    try:
+        return out.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+
+
 def _validate_pdf_file_uri(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
-    if not raw.startswith("file://"):
+    if not raw.startswith("file:///"):
         return None
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+    if "\\" in raw or "?" in raw or "#" in raw:
         return None
-    if not raw[7:].strip():
+    if _has_forbidden_control_or_bidi(raw):
+        return None
+    decoded = _percent_decode_strict(raw[7:])
+    if decoded is None:
+        return None
+    if "\\" in decoded or _has_forbidden_control_or_bidi(decoded):
+        return None
+    if not decoded.startswith("/"):
+        return None
+    segments = decoded.split("/")
+    if any(seg == ".." for seg in segments):
+        return None
+    filename = segments[-1].strip()
+    if not filename or filename.lower() == ".pdf" or not filename.lower().endswith(".pdf"):
         return None
     return raw
 
@@ -536,6 +598,9 @@ def build_sources_view(
     draft_by_id, section_headings = _collect_draft_usage(manuscript_map)
     planned_by_id = _collect_planned_claims(claim_graph_map, section_headings)
     review_by_id = _collect_review_notes(verdict_map)
+
+    if isinstance(missing_pdf_ids, (str, bytes)):
+        raise TypeError("missing_pdf_ids must be a collection of source ID strings, not str/bytes")
 
     refs_map = formatted_references_by_id or {}
     uris_map = pdf_file_uris_by_id or {}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import stat
 from collections.abc import Mapping
@@ -19,6 +20,12 @@ _ALLOWED_HTML_SUFFIXES: Final[frozenset[str]] = frozenset({".html", ".htm"})
 _READ_CHUNK_BYTES: Final[int] = 64 * 1024
 
 
+def _os_error_reason(exc: OSError) -> str:
+    if isinstance(exc.errno, int):
+        return os.strerror(exc.errno)
+    return "OS error"
+
+
 def _refuse_symlink_chain(path: Path) -> None:
     cur = path
     while True:
@@ -28,9 +35,7 @@ def _refuse_symlink_chain(path: Path) -> None:
             and cur.name in OS_ROOT_SYMLINK_NAMES
         )
         if cur.is_symlink() and not is_os_root_link:
-            raise ValueError(
-                f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink ({cur.name or str(cur)})"
-            )
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink")
         if cur.parent == cur:
             break
         cur = cur.parent
@@ -45,6 +50,8 @@ def resolve_sources_html_override(raw_path: str) -> Path:
     candidate = raw_path.strip()
     if not candidate:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot be empty")
+    if candidate.endswith("/"):
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a file, not a directory")
     if "~" in candidate:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must not use '~' expansion")
     path = Path(candidate)
@@ -58,6 +65,73 @@ def resolve_sources_html_override(raw_path: str) -> Path:
     return path
 
 
+def _step_dir_nofollow(parent_fd: int, segment: str, *, allow_os_root_link: bool) -> int:
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        return os.open(segment, dir_flags, dir_fd=parent_fd)
+    except OSError as exc:
+        if allow_os_root_link and exc.errno == errno.ELOOP and segment in OS_ROOT_SYMLINK_NAMES:
+            try:
+                target = os.readlink(segment, dir_fd=parent_fd)
+            except OSError as read_exc:
+                raise ValueError(
+                    f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(read_exc)})"
+                ) from read_exc
+            rel_target = target.lstrip("/")
+            parts = [p for p in rel_target.split("/") if p]
+            if not parts or any(p in (".", "..") for p in parts):
+                raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink") from exc
+            cur_fd = os.dup(parent_fd)
+            try:
+                for sub in parts:
+                    next_fd = os.open(sub, dir_flags, dir_fd=cur_fd)
+                    os.close(cur_fd)
+                    cur_fd = next_fd
+                return cur_fd
+            except OSError as sub_exc:
+                os.close(cur_fd)
+                raise ValueError(
+                    f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(sub_exc)})"
+                ) from sub_exc
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink") from exc
+        raise ValueError(
+            f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+        ) from exc
+
+
+def _open_override_fd(path: Path) -> int:
+    parts = [p for p in path.parts if p and p != "/"]
+    if not parts:
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a regular file")
+    dir_parts = parts[:-1]
+    leaf = parts[-1]
+    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    try:
+        dfd = os.open("/", dir_flags)
+    except OSError as exc:
+        raise ValueError(
+            f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+        ) from exc
+
+    try:
+        for idx, segment in enumerate(dir_parts):
+            next_fd = _step_dir_nofollow(dfd, segment, allow_os_root_link=(idx == 0))
+            os.close(dfd)
+            dfd = next_fd
+        leaf_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        try:
+            return os.open(leaf, leaf_flags, dir_fd=dfd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink") from exc
+            raise ValueError(
+                f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+            ) from exc
+    finally:
+        os.close(dfd)
+
+
 def _decode_bounded_html(raw: bytes, label: str) -> str:
     if not raw:
         raise ValueError(f"{label} is empty")
@@ -66,15 +140,11 @@ def _decode_bounded_html(raw: bytes, label: str) -> str:
     try:
         return raw.decode("utf-8", errors="strict")
     except UnicodeDecodeError as exc:
-        raise ValueError(f"{label} is not valid UTF-8: {exc}") from exc
+        raise ValueError(f"{label} is not valid UTF-8") from exc
 
 
 def _read_override_html(path: Path) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
-    try:
-        fd = os.open(path, flags)
-    except OSError as exc:
-        raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot be opened safely: {exc}") from exc
+    fd = _open_override_fd(path)
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
@@ -92,7 +162,9 @@ def _read_override_html(path: Path) -> str:
             chunks.append(chunk)
             remaining -= len(chunk)
     except OSError as exc:
-        raise ValueError(f"{UI_SOURCES_ENV_VAR} could not be read: {exc}") from exc
+        raise ValueError(
+            f"{UI_SOURCES_ENV_VAR} could not be read ({_os_error_reason(exc)})"
+        ) from exc
     finally:
         os.close(fd)
     return _decode_bounded_html(b"".join(chunks), UI_SOURCES_ENV_VAR)
@@ -102,7 +174,7 @@ def load_sources_html(*, env: Mapping[str, str] | None = None) -> str:
     """Return the Sources & Citations MCP App HTML document.
 
     Reads ``ESSAY_WRITER_UI_SOURCES_HTML`` when set (strictly validated with
-    no-symlink/no-TOCTOU bounded reads), otherwise returns the packaged
+    dir-fd no-symlink/no-TOCTOU bounded reads), otherwise returns the packaged
     ``essay_ui/assets/sources.html`` bundle.
     """
     source_env = os.environ if env is None else env
