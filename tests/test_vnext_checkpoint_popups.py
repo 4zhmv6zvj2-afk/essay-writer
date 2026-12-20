@@ -323,6 +323,14 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
             "Optional note.",
         ),
         (
+            "delete_module",
+            "Delete Module",
+            "Delete module confirmation",
+            "Permanently delete this entire module and all its unarchived versions, or cancel to keep it.",
+            ["Permanently delete module", "Cancel — keep module"],
+            "Optional note.",
+        ),
+        (
             "restore_backup",
             "Restore Backup Snapshot",
             "Restore confirmation",
@@ -1016,6 +1024,7 @@ def test_elicitation_schemas_match_v2025_and_v2026_titled_enum_and_forbid_enum_n
         "approve_draft",
         "commit_section",
         "delete_project",
+        "delete_module",
         "restore_backup",
     )
     for action in all_actions:

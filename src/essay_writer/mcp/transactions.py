@@ -45,19 +45,23 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import (
     ConfirmDecision,
+    delete_module_delete_action,
     delete_roll_forward_action,
+    load_module_delete_action,
     load_roll_forward_action,
+    module_delete_snapshot_sha256,
+    resolve_module_delete_action,
     resolve_pending_action,
     resolve_roll_forward_action,
 )
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.paths import essay_id_error, sequence_numbers
+from essay_writer.workspace.paths import essay_id_error, sequence_number, sequence_numbers
 from essay_writer.workspace.vnext_projects import (
     normalize_version_target,
     vnext_project_delete,
 )
 
-StagedTxKind = Literal["auto", "pending_tx", "roll_forward"]
+StagedTxKind = Literal["auto", "pending_tx", "roll_forward", "module_delete"]
 
 _PASSTHROUGH_STAGED_KEYS: tuple[str, ...] = (
     "source_disagreements",
@@ -271,6 +275,126 @@ def execute_confirmed_payload(
         )
         return {"result": restore_res}
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
+
+
+def _resolve_module_delete_tx(
+    *,
+    tool: str,
+    action: str,
+    essay_id: str,
+    tx_id: str,
+    decision: ConfirmDecision,
+    raw_args: Mapping[str, Any],
+    elicitation_resolved: bool,
+    essay_project_delete_fn: Callable[..., Mapping[str, Any]],
+) -> types.CallToolResult:
+    cleaned_tx = tx_id.strip() if isinstance(tx_id, str) else ""
+    try:
+        pending = load_module_delete_action(cleaned_tx) if cleaned_tx else None
+    except Exception as exc:
+        code, message, next_step = format_student_error(exc)
+        return make_result(
+            tool=tool,
+            action=action,
+            ok=False,
+            error_code=code,
+            summary=message,
+            next_step=next_step,
+            essay_id=essay_id,
+        )
+
+    if pending is None or str(pending.payload.get("module") or "") != essay_id:
+        return make_result(
+            tool=tool,
+            action=action,
+            ok=False,
+            error_code="tx-missing",
+            summary="That preview is no longer waiting. Preview the delete request again to continue.",
+            essay_id=essay_id,
+        )
+
+    if decision == "confirm":
+        archived_refused = version_archived_refusal(
+            tool,
+            action,
+            None,
+            raw_args,
+            check_essay_id=False,
+            check_module_versions=essay_id,
+        )
+        if archived_refused is not None:
+            delete_module_delete_action(cleaned_tx)
+            return archived_refused
+
+    def _on_confirm(payload: dict[str, Any]) -> dict[str, Any]:
+        module = str(payload["module"])
+        where = payload.get("where") if isinstance(payload.get("where"), str) else None
+        local_paths = payload.get("localPaths")
+        local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
+        del_res = run_two_step_action(
+            lambda step, fp: essay_project_delete_fn(
+                module=module,
+                step=step,
+                where=where,
+                localPaths=local_paths_arg,
+                version=None,
+                previewFingerprint=fp,
+            ),
+            requested_step="save",
+            auto_save=True,
+        )
+        if del_res.get("ok") is not True:
+            raise ValueError(legacy_summary(del_res, "", "Could not complete that delete request."))
+        return {"result": del_res}
+
+    try:
+        md_resolution = resolve_module_delete_action(
+            cleaned_tx,
+            expected_module=essay_id,
+            current_snapshot_sha256=module_delete_snapshot_sha256(essay_id),
+            decision=decision,
+            on_confirm=_on_confirm,
+        )
+    except Exception as exc:
+        code, message, next_step = format_student_error(exc)
+        return make_result(
+            tool=tool,
+            action=action,
+            ok=False,
+            error_code=code,
+            summary=message,
+            next_step=next_step,
+            essay_id=essay_id,
+        )
+
+    ok = md_resolution.status in {"confirmed", "discarded"}
+    res_data: dict[str, Any] = {
+        "staged": False,
+        "decision": decision,
+        "resolution": md_resolution.to_dict(),
+        "cancelled": md_resolution.status == "discarded",
+    }
+    if elicitation_resolved:
+        res_data["elicitation_resolved"] = True
+    if md_resolution.status == "confirmed" and isinstance(md_resolution.result, Mapping):
+        raw_res = md_resolution.result.get("result")
+        if isinstance(raw_res, Mapping):
+            res_data["result"] = dict(raw_res)
+            summary_text = legacy_summary(raw_res, f"Deleted {essay_id}.", f"Deleted {essay_id}.")
+        else:
+            summary_text = md_resolution.message
+    else:
+        summary_text = md_resolution.message
+
+    return make_result(
+        tool=tool,
+        action=action,
+        ok=ok,
+        error_code=None if ok else f"tx-{md_resolution.status}",
+        summary=summary_text,
+        essay_id=essay_id,
+        data=res_data,
+    )
 
 
 def _resolve_roll_forward_tx(
@@ -528,18 +652,30 @@ def resolve_staged_tx(
     if archived_db_refused is not None:
         return archived_db_refused
 
-    resolved_kind: Literal["pending_tx", "roll_forward"]
+    resolved_kind: Literal["pending_tx", "roll_forward", "module_delete"]
     if tx_kind == "auto":
         cleaned_tx = tx_id.strip() if isinstance(tx_id, str) else ""
         is_db_pending = False
         if cleaned_tx:
-            ro_check = store_for(essay_id, raw_args, read_only=True)
-            if (
-                ro_check.exists()
-                and not ro_check.is_version_archived()
-                and ro_check.load_pending_tx(cleaned_tx) is not None
-            ):
-                is_db_pending = True
+            try:
+                ro_check = store_for(essay_id, raw_args, read_only=True)
+                if (
+                    ro_check.exists()
+                    and not ro_check.is_version_archived()
+                    and ro_check.load_pending_tx(cleaned_tx) is not None
+                ):
+                    is_db_pending = True
+            except ValueError as exc:
+                code, message, next_step = format_student_error(exc)
+                return make_result(
+                    tool=tool,
+                    action=action,
+                    ok=False,
+                    error_code=code,
+                    summary=message,
+                    next_step=next_step,
+                    essay_id=essay_id,
+                )
         rf_pending = None
         if cleaned_tx and not is_db_pending:
             try:
@@ -558,9 +694,48 @@ def resolve_staged_tx(
         if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
             resolved_kind = "roll_forward"
         else:
-            resolved_kind = "pending_tx"
+            md_pending = None
+            if cleaned_tx and not is_db_pending:
+                try:
+                    md_pending = load_module_delete_action(cleaned_tx)
+                except Exception as exc:
+                    code, message, next_step = format_student_error(exc)
+                    return make_result(
+                        tool=tool,
+                        action=action,
+                        ok=False,
+                        error_code=code,
+                        summary=message,
+                        next_step=next_step,
+                        essay_id=essay_id,
+                    )
+            if md_pending is not None:
+                resolved_kind = "module_delete"
+            elif not is_db_pending and sequence_number(essay_id) is None:
+                return make_result(
+                    tool=tool,
+                    action=action,
+                    ok=False,
+                    error_code="tx-missing",
+                    summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+                    essay_id=essay_id,
+                )
+            else:
+                resolved_kind = "pending_tx"
     else:
         resolved_kind = tx_kind
+
+    if resolved_kind == "module_delete":
+        return _resolve_module_delete_tx(
+            tool=tool,
+            action=action,
+            essay_id=essay_id,
+            tx_id=tx_id,
+            decision=decision,
+            raw_args=raw_args,
+            elicitation_resolved=elicitation_resolved,
+            essay_project_delete_fn=delete_fn,
+        )
 
     if resolved_kind == "roll_forward":
         return _resolve_roll_forward_tx(

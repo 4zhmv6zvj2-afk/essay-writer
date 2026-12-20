@@ -223,7 +223,6 @@ def _action_search(ctx: _ResearchContext) -> types.CallToolResult:
             backfill_abstracts=backfill_abstracts,
         ),
         requested_step=optional_str(ctx.args, "step"),
-        preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
         auto_save=True,
     )
     ok = res.get("ok") is True
@@ -307,7 +306,6 @@ def _action_summarize(ctx: _ResearchContext) -> types.CallToolResult:
             previewFingerprint=fp,
         ),
         requested_step=optional_str(ctx.args, "step"),
-        preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
         auto_save=True,
     )
     ok = res.get("ok") is True
@@ -340,7 +338,6 @@ def _action_critical_review(ctx: _ResearchContext) -> types.CallToolResult:
             previewFingerprint=fp,
         ),
         requested_step=optional_str(ctx.args, "step"),
-        preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
         auto_save=True,
     )
     ok = res.get("ok") is True

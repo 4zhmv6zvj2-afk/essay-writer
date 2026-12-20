@@ -1117,3 +1117,349 @@ def test_backslash_separators_cannot_bypass_intra_workspace_symlink_refusal(
     )
     assert res_up_dir.is_error is True
     assert not (work_dir(seq_id) / "stolen.docx").exists()
+
+
+def test_whole_module_delete_elicitation_mrtr_and_chat_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whole-module essay_project(action='delete') works identically across 2025-11-25 Form Elicitation,
+    2026-07-28 MRTR InputRequiredResult, and chat fallback confirm_action / discard_action."""
+    import json
+
+    import mcp_types._v2026_07_28 as v26
+    from mcp.shared.memory import create_client_server_memory_streams
+    from mcp.shared.message import SessionMessage
+    from mcp.types import JSONRPCRequest, JSONRPCResponse
+
+    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY, load_module_delete_action
+    from essay_writer.mcp.server_vnext import build_vnext_writer_server
+    from essay_writer.workspace.paths import essay_dir
+
+    _setup_ws(tmp_path, monkeypatch)
+    caps = {"elicitation": {"form": {}}}
+    meta_elicit = {
+        types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
+        types.CLIENT_CAPABILITIES_META_KEY: caps,
+    }
+
+    # Seed separate modules for each confirmation path.
+    _seed_sequence("PR6101", 1)
+    _seed_sequence("PR6102", 1)
+    _seed_sequence("PR6103", 1)
+    _seed_sequence("PR6104", 1)
+    _seed_sequence("PR6105", 1)
+    _seed_sequence("PR6106", 1)
+
+    async def _rpc_mrtr(req_params: dict[str, Any]) -> dict[str, Any]:
+        srv = build_vnext_writer_server()
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            c_read, c_write = client_streams
+            s_read, s_write = server_streams
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    srv.run,
+                    s_read,
+                    s_write,
+                    srv.create_initialization_options(),
+                )
+                await c_write.send(
+                    SessionMessage(
+                        message=JSONRPCRequest(
+                            jsonrpc="2.0",
+                            id=1,
+                            method="tools/call",
+                            params=req_params,
+                        )
+                    )
+                )
+                reply = await c_read.receive()
+                assert isinstance(reply, SessionMessage)
+                root_msg = reply.message
+                assert isinstance(root_msg, JSONRPCResponse), f"Unexpected: {root_msg}"
+                tg.cancel_scope.cancel()
+                return dict(root_msg.result)
+
+    async def _run() -> None:
+        # 1. 2025-11-25 Form Elicitation: decline keeps module untouched and cleans pending tx.
+        res_el_decl = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "delete", "module": "PR6101"},
+            client_capabilities=caps,
+            session=_FakeElicitSession(
+                response=types.ElicitResult(action="decline"),
+            ),
+        )
+        assert res_el_decl.is_error is False
+        assert res_el_decl.structured_content is not None
+        assert res_el_decl.structured_content["data"]["cancelled"] is True
+        assert essay_dir("PR6101").is_dir()
+        assert not (workspace_root() / ".pending-module-delete").exists() or not any(
+            (workspace_root() / ".pending-module-delete").iterdir()
+        )
+
+        # 2. 2025-11-25 Form Elicitation: accept+confirm deletes module and cleans pending tx.
+        el_session_ok = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"}),
+        )
+        res_el_ok = await dispatch_writer_tool_async(
+            "essay_project",
+            {"action": "delete", "module": "PR6102", "previewFingerprint": "ignored-legacy"},
+            client_capabilities=caps,
+            session=el_session_ok,
+        )
+        assert res_el_ok.is_error is False
+        assert res_el_ok.structured_content is not None
+        assert res_el_ok.structured_content["data"]["elicitation_resolved"] is True
+        assert "previewFingerprint" not in json.dumps(res_el_ok.structured_content)
+        assert not essay_dir("PR6102").exists()
+        assert len(el_session_ok.calls) == 1
+        assert "Delete Module" in el_session_ok.calls[0]["message"]
+
+        # 3. 2026-07-28 MRTR: InputRequiredResult -> discard keeps module; confirm deletes module.
+        rt1_disc = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "module": "PR6103"},
+            }
+        )
+        assert rt1_disc["resultType"] == "input_required"
+        tx_mrtr_disc = rt1_disc["requestState"]
+        assert isinstance(tx_mrtr_disc, str) and tx_mrtr_disc.startswith("tx-")
+        elicit_req = rt1_disc["inputRequests"][MRTR_CONFIRM_INPUT_KEY]
+        v26.ElicitRequestFormParams.model_validate(elicit_req["params"])
+        decision_schema = elicit_req["params"]["requestedSchema"]["properties"]["decision"]
+        v26.TitledSingleSelectEnumSchema.model_validate(decision_schema)
+        assert "enum" not in decision_schema and "enumNames" not in decision_schema
+
+        # Wrong-module MRTR resumption MUST refuse without deleting PR6103 or its pending tx.
+        wrong_mod_mrtr = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "module": "PR6104"},
+                "requestState": tx_mrtr_disc,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "confirm"}}
+                },
+            }
+        )
+        assert wrong_mod_mrtr["isError"] is True
+        assert wrong_mod_mrtr["structuredContent"]["error_code"] == "tx-missing"
+        assert essay_dir("PR6103").is_dir()
+        assert essay_dir("PR6104").is_dir()
+        assert load_module_delete_action(tx_mrtr_disc) is not None
+
+        rt2_disc = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "module": "PR6103"},
+                "requestState": tx_mrtr_disc,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "discard"}}
+                },
+            }
+        )
+        assert rt2_disc["isError"] is False
+        assert rt2_disc["structuredContent"]["data"]["cancelled"] is True
+        assert essay_dir("PR6103").is_dir()
+        assert load_module_delete_action(tx_mrtr_disc) is None
+
+        rt1_ok = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "module": "PR6104"},
+            }
+        )
+        assert rt1_ok["resultType"] == "input_required"
+        tx_mrtr_ok = rt1_ok["requestState"]
+        rt2_ok = await _rpc_mrtr(
+            {
+                "_meta": meta_elicit,
+                "name": "essay_project",
+                "arguments": {"action": "delete", "module": "PR6104"},
+                "requestState": tx_mrtr_ok,
+                "inputResponses": {
+                    MRTR_CONFIRM_INPUT_KEY: {"action": "accept", "content": {"decision": "confirm"}}
+                },
+            }
+        )
+        assert rt2_ok["isError"] is False
+        assert not essay_dir("PR6104").exists()
+        assert load_module_delete_action(tx_mrtr_ok) is None
+
+        # 4. Chat fallback: stage -> confirm_action / discard_action with essay_id=<module>.
+        # Even passing confirm=True + previewFingerprint MUST still stage first!
+        stage_disc = dispatch_writer_tool(
+            "essay_project",
+            {
+                "action": "delete",
+                "module": "PR6105",
+                "confirm": True,
+                "step": "save",
+                "previewFingerprint": "forged-legacy-fp",
+            },
+        )
+        assert stage_disc.is_error is False
+        assert stage_disc.structured_content is not None
+        assert stage_disc.structured_content["essay_id"] == "PR6105"
+        assert stage_disc.structured_content["data"]["staged"] is True
+        assert "previewFingerprint" not in json.dumps(stage_disc.structured_content)
+        tx_ch_disc = stage_disc.structured_content["data"]["tx_id"]
+        assert essay_dir("PR6105").is_dir()
+
+        # Confirming with the wrong essay_id refuses and preserves pending tx & module.
+        wrong_ch = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": "PR6106", "tx_id": tx_ch_disc},
+        )
+        assert wrong_ch.is_error is True
+        assert wrong_ch.structured_content is not None
+        assert wrong_ch.structured_content["error_code"] == "tx-missing"
+        assert essay_dir("PR6105").is_dir()
+        assert essay_dir("PR6106").is_dir()
+        assert not (essay_dir("PR6105") / "sequence.db").exists()
+        assert not (essay_dir("PR6106") / "sequence.db").exists()
+        assert load_module_delete_action(tx_ch_disc) is not None
+
+        res_ch_disc = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "discard_action", "essay_id": "PR6105", "tx_id": tx_ch_disc},
+        )
+        assert res_ch_disc.is_error is False
+        assert res_ch_disc.structured_content is not None
+        assert res_ch_disc.structured_content["data"]["cancelled"] is True
+        assert essay_dir("PR6105").is_dir()
+        assert not (essay_dir("PR6105") / "sequence.db").exists()
+        assert load_module_delete_action(tx_ch_disc) is None
+
+        # Chat fallback confirm deletes PR6106 without creating a bogus top-level sequence.db.
+        stage_ok = dispatch_writer_tool(
+            "essay_project",
+            {"action": "delete", "module": "PR6106"},
+        )
+        assert stage_ok.is_error is False
+        assert stage_ok.structured_content is not None
+        tx_ch_ok = stage_ok.structured_content["data"]["tx_id"]
+        res_ch_ok = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": "PR6106", "tx_id": tx_ch_ok},
+        )
+        assert res_ch_ok.is_error is False
+        assert not essay_dir("PR6106").exists()
+        assert load_module_delete_action(tx_ch_ok) is None
+
+        # Replaying already-consumed tx_id returns tx-missing without creating any bogus folder.
+        replay = dispatch_writer_tool(
+            "essay_draft",
+            {"action": "confirm_action", "essay_id": "PR6106", "tx_id": tx_ch_ok},
+        )
+        assert replay.is_error is True
+        assert replay.structured_content is not None
+        assert replay.structured_content["error_code"] == "tx-missing"
+        assert not essay_dir("PR6106").exists()
+
+    anyio.run(_run)
+
+
+def test_whole_module_delete_security_and_refusal_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Archived-version refusal (before & after staging), stale module change, symlinked pending dir,
+    and path traversal in module/tx_id all refuse safely with zero unintended deletions."""
+    from essay_writer.mcp.confirm_mw import load_module_delete_action
+    from essay_writer.workspace.paths import essay_dir
+
+    ws, _home = _setup_ws(tmp_path, monkeypatch)
+
+    # 1. Archived version inside module refuses BEFORE staging.
+    _seed_sequence("PR6201", 1, compile_and_archive=True)
+    res_arch_before = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "PR6201"},
+    )
+    assert res_arch_before.is_error is True
+    assert res_arch_before.structured_content is not None
+    assert res_arch_before.structured_content["error_code"] == "version-archived-readonly"
+    assert essay_dir("PR6201").is_dir()
+
+    # 2. Version archived BETWEEN preview and confirm refuses with version-archived-readonly
+    #    and cleans up the pending tx without deleting the module!
+    _v1_id, _f1, s1, _ = _seed_sequence("PR6202", 1)
+    stage_arch = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "PR6202"},
+    )
+    assert stage_arch.is_error is False
+    assert stage_arch.structured_content is not None
+    tx_arch = stage_arch.structured_content["data"]["tx_id"]
+    ms = s1.load_latest_manuscript()
+    s1.mark_version_archived(ms.ir_sha256 if ms is not None else ("a" * 64), actor="student")
+    res_arch_after = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6202", "tx_id": tx_arch},
+    )
+    assert res_arch_after.is_error is True
+    assert res_arch_after.structured_content is not None
+    assert res_arch_after.structured_content["error_code"] == "version-archived-readonly"
+    assert essay_dir("PR6202").is_dir()
+    assert load_module_delete_action(tx_arch) is None
+
+    # 3. New version created BETWEEN preview and confirm invalidates pending tx as tx-stale.
+    _seed_sequence("PR6203", 1)
+    stage_stale = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "PR6203"},
+    )
+    assert stage_stale.is_error is False
+    assert stage_stale.structured_content is not None
+    tx_stale = stage_stale.structured_content["data"]["tx_id"]
+    _seed_sequence("PR6203", 2)
+    res_stale = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6203", "tx_id": tx_stale},
+    )
+    assert res_stale.is_error is True
+    assert res_stale.structured_content is not None
+    assert res_stale.structured_content["error_code"] == "tx-stale"
+    assert essay_dir("PR6203").is_dir()
+    assert load_module_delete_action(tx_stale) is None
+
+    # 4. Path traversal in module or tx_id refuses safely without creating bogus dirs.
+    for bad_mod in ("../PR6203", "PR6203/..", "PR6203\\sub", "PR6203-1"):
+        res_bad = dispatch_writer_tool(
+            "essay_project",
+            {"action": "delete", "module": bad_mod},
+        )
+        assert res_bad.is_error is True, bad_mod
+    res_bad_tx = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6203", "tx_id": "../../etc/passwd"},
+    )
+    assert res_bad_tx.is_error is True
+    assert res_bad_tx.structured_content is not None
+    assert res_bad_tx.structured_content["error_code"] == "tx-missing"
+
+    # 5. Symlinked .pending-module-delete directory refuses with symlink-refused and writes nothing outside!
+    outside = tmp_path / "outside-md-pending"
+    outside.mkdir(parents=True, exist_ok=True)
+    pending_dir = ws / ".pending-module-delete"
+    pending_dir.symlink_to(outside)
+    res_sym_stage = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "PR6203"},
+    )
+    assert res_sym_stage.is_error is True
+    assert res_sym_stage.structured_content is not None
+    assert res_sym_stage.structured_content["error_code"] == "symlink-refused"
+    assert list(outside.iterdir()) == []
+    res_sym_confirm = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6203", "tx_id": "tx-0123456789abcdef"},
+    )
+    assert res_sym_confirm.is_error is True
+    assert res_sym_confirm.structured_content is not None
+    assert res_sym_confirm.structured_content["error_code"] == "symlink-refused"
+    assert essay_dir("PR6203").is_dir()

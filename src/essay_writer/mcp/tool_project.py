@@ -11,7 +11,6 @@ from mcp import types
 
 from essay_writer.engine.fsm import compute_phase, resume_status
 from essay_writer.mcp.common import (
-    coerce_bool,
     handle_roll_forward_request,
     legacy_next_step,
     legacy_readonly_refusal,
@@ -23,7 +22,12 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
-from essay_writer.mcp.confirm_mw import build_confirmation_prompt, stage_pending_action
+from essay_writer.mcp.confirm_mw import (
+    build_confirmation_prompt,
+    module_delete_snapshot_sha256,
+    stage_module_delete_action,
+    stage_pending_action,
+)
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
@@ -417,40 +421,6 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
     )
     if archived_refused is not None:
         return archived_refused
-    requested_step = optional_str(ctx.args, "step")
-    preview_fp = optional_str(ctx.args, "previewFingerprint")
-    confirmed_module_delete = (
-        target_seq_id is None
-        and (coerce_bool(ctx.args.get("confirm"), default=False) or requested_step == "save")
-        and preview_fp is not None
-    )
-
-    if confirmed_module_delete:
-        res = dict(
-            ctx.essay_project_delete_fn(
-                module=delete_module,
-                step="save",
-                where=where,
-                localPaths=local_paths_arg,
-                version=None,
-                previewFingerprint=preview_fp,
-            )
-        )
-        ok = res.get("ok") is True
-        return make_result(
-            tool="essay_project",
-            action=ctx.action,
-            ok=ok,
-            error_code=None if ok else "delete-confirm-failed",
-            summary=legacy_summary(
-                res,
-                f"Deleted {delete_module}.",
-                "Could not delete that item.",
-            ),
-            next_step=legacy_next_step(res, "Preview the delete request first, then confirm."),
-            essay_id=None,
-            data={"result": res},
-        )
 
     preview = ctx.essay_project_delete_fn(
         module=delete_module,
@@ -503,18 +473,28 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
             data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
         )
 
+    pending = stage_module_delete_action(
+        module=delete_module,
+        summary=f"Delete module {delete_module}",
+        diff_preview=diff_summary,
+        base_ir_sha256=module_delete_snapshot_sha256(delete_module),
+        payload={
+            "kind": "delete_module",
+            "module": delete_module,
+            "where": where,
+            "localPaths": local_paths_arg,
+        },
+    )
+    prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
     return make_result(
         tool="essay_project",
         action=ctx.action,
         ok=True,
         summary=(
-            f"Ready to delete {delete_module}. Confirm explicitly before permanently removing it."
+            f"Ready to delete {delete_module}. Confirm to permanently remove it, or discard to keep it."
         ),
-        data={
-            "needs_confirmation": True,
-            "preview_summary": diff_summary,
-            "previewFingerprint": optional_str(preview, "previewFingerprint"),
-        },
+        essay_id=delete_module,
+        data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
     )
 
 
