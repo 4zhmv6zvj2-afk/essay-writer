@@ -34,6 +34,7 @@ from essay_writer.engine.roll_forward import (
 from essay_writer.mcp.common import (
     format_roll_forward_summary,
     format_student_error,
+    legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_str,
@@ -45,6 +46,7 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import (
     ConfirmDecision,
+    cleanup_delete_preview_ledger,
     delete_module_delete_action,
     delete_roll_forward_action,
     load_module_delete_action,
@@ -277,6 +279,20 @@ def execute_confirmed_payload(
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
 
 
+def _scrub_module_delete_resolution(resolution: Mapping[str, Any]) -> dict[str, Any]:
+    out = dict(resolution)
+    action_data = out.get("action")
+    if isinstance(action_data, Mapping):
+        clean_action = dict(action_data)
+        payload = clean_action.get("payload")
+        if isinstance(payload, Mapping):
+            clean_action["payload"] = {
+                k: v for k, v in payload.items() if k != "internal_preview_fp"
+            }
+        out["action"] = clean_action
+    return out
+
+
 def _resolve_module_delete_tx(
     *,
     tool: str,
@@ -313,7 +329,19 @@ def _resolve_module_delete_tx(
             essay_id=essay_id,
         )
 
+    internal_preview_fp = pending.payload.get("internal_preview_fp")
     if decision == "confirm":
+        legacy_refused = legacy_readonly_refusal(
+            tool,
+            action,
+            None,
+            raw_args,
+            check_module_versions=essay_id,
+        )
+        if legacy_refused is not None:
+            delete_module_delete_action(cleaned_tx)
+            cleanup_delete_preview_ledger(internal_preview_fp)
+            return legacy_refused
         archived_refused = version_archived_refusal(
             tool,
             action,
@@ -324,34 +352,62 @@ def _resolve_module_delete_tx(
         )
         if archived_refused is not None:
             delete_module_delete_action(cleaned_tx)
+            cleanup_delete_preview_ledger(internal_preview_fp)
             return archived_refused
+
+    bound_local_raw = pending.payload.get("local_files")
+    bound_local_files = (
+        [str(p) for p in bound_local_raw if isinstance(p, str)]
+        if isinstance(bound_local_raw, (list, tuple))
+        else []
+    )
 
     def _on_confirm(payload: dict[str, Any]) -> dict[str, Any]:
         module = str(payload["module"])
         where = payload.get("where") if isinstance(payload.get("where"), str) else None
         local_paths = payload.get("localPaths")
-        local_paths_arg = local_paths if isinstance(local_paths, (list, str)) else None
-        del_res = run_two_step_action(
-            lambda step, fp: essay_project_delete_fn(
+        local_paths_arg: list[str] | str | None
+        if isinstance(local_paths, (list, tuple)):
+            local_paths_arg = [str(p) for p in local_paths if isinstance(p, str)]
+        elif isinstance(local_paths, str):
+            local_paths_arg = local_paths
+        else:
+            local_paths_arg = None
+        effective_local_paths = (
+            bound_local_files
+            if bound_local_files and where in {"local", "both"}
+            else local_paths_arg
+        )
+        fp = (
+            payload["internal_preview_fp"]
+            if isinstance(payload.get("internal_preview_fp"), str)
+            and payload["internal_preview_fp"].strip()
+            else None
+        )
+        del_res = dict(
+            essay_project_delete_fn(
                 module=module,
-                step=step,
+                step="save",
                 where=where,
-                localPaths=local_paths_arg,
+                localPaths=effective_local_paths,
                 version=None,
                 previewFingerprint=fp,
-            ),
-            requested_step="save",
-            auto_save=True,
+            )
         )
         if del_res.get("ok") is not True:
             raise ValueError(legacy_summary(del_res, "", "Could not complete that delete request."))
         return {"result": del_res}
 
     try:
+        current_snapshot = (
+            module_delete_snapshot_sha256(essay_id, local_files=bound_local_files or None)
+            if decision == "confirm"
+            else ""
+        )
         md_resolution = resolve_module_delete_action(
             cleaned_tx,
             expected_module=essay_id,
-            current_snapshot_sha256=module_delete_snapshot_sha256(essay_id),
+            current_snapshot_sha256=current_snapshot,
             decision=decision,
             on_confirm=_on_confirm,
         )
@@ -371,7 +427,7 @@ def _resolve_module_delete_tx(
     res_data: dict[str, Any] = {
         "staged": False,
         "decision": decision,
-        "resolution": md_resolution.to_dict(),
+        "resolution": _scrub_module_delete_resolution(md_resolution.to_dict()),
         "cancelled": md_resolution.status == "discarded",
     }
     if elicitation_resolved:

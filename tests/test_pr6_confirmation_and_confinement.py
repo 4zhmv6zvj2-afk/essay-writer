@@ -1463,3 +1463,241 @@ def test_whole_module_delete_security_and_refusal_guards(
     assert res_sym_confirm.structured_content is not None
     assert res_sym_confirm.structured_content["error_code"] == "symlink-refused"
     assert essay_dir("PR6203").is_dir()
+
+
+def test_whole_module_delete_rematch1_binding_legacy_and_atomic_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rematch 1 regressions: strict preview-to-delete binding (no auto_save bypass),
+    complete snapshot (uploads, sequence.db bytes, local_files), ledger cleanup on discard/stale,
+    legacy-format-readonly re-check on confirm, and atomic claim under concurrent confirms."""
+    import json
+    import threading
+
+    from essay_writer.mcp import server_vnext
+    from essay_writer.mcp.confirm_mw import (
+        load_module_delete_action,
+        module_delete_snapshot_sha256,
+        resolve_module_delete_action,
+    )
+    from essay_writer.workspace.paths import essay_dir, uploads_dir
+
+    ws, _home = _setup_ws(tmp_path, monkeypatch)
+    ledger_dir = ws / ".pending-delete"
+
+    def _ledger_files() -> list[Path]:
+        if not ledger_dir.is_dir():
+            return []
+        return sorted(p for p in ledger_dir.iterdir() if p.is_file())
+
+    # 1. Adding a file under uploads/<module>/ after preview invalidates tx (tx-stale)
+    #    and cleans up both .pending-module-delete and .pending-delete ledgers!
+    _seed_sequence("PR6210", 1)
+    st_up = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6210"})
+    assert st_up.is_error is False and st_up.structured_content is not None
+    tx_up = st_up.structured_content["data"]["tx_id"]
+    assert "internal_preview_fp" not in json.dumps(st_up.structured_content)
+    assert "previewFingerprint" not in json.dumps(st_up.structured_content)
+    pending_up = load_module_delete_action(tx_up)
+    assert pending_up is not None
+    fp_up = pending_up.payload.get("internal_preview_fp")
+    assert isinstance(fp_up, str) and len(fp_up) == 32
+    assert (ledger_dir / f"{fp_up}.json").is_file()
+
+    up_file = uploads_dir("PR6210") / "new-source.pdf"
+    up_file.parent.mkdir(parents=True, exist_ok=True)
+    up_file.write_bytes(b"%PDF-1.4 new")
+
+    res_up_stale = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6210", "tx_id": tx_up},
+    )
+    assert res_up_stale.is_error is True and res_up_stale.structured_content is not None
+    assert res_up_stale.structured_content["error_code"] == "tx-stale"
+    assert "internal_preview_fp" not in json.dumps(res_up_stale.structured_content)
+    assert up_file.is_file()
+    assert essay_dir("PR6210").is_dir()
+    assert load_module_delete_action(tx_up) is None
+    assert not (ledger_dir / f"{fp_up}.json").exists()
+
+    # 2. Modifying sequence.db without changing ir_sha256 (when no manuscript exists)
+    #    invalidates tx (tx-stale) and cleans up ledger!
+    seq_no_ms = SequenceStore("PR6215-1")
+    seq_no_ms.initialize()
+    assert seq_no_ms.load_latest_manuscript() is None
+    st_db = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6215"})
+    assert st_db.is_error is False and st_db.structured_content is not None
+    tx_db = st_db.structured_content["data"]["tx_id"]
+    pending_db = load_module_delete_action(tx_db)
+    assert pending_db is not None
+    fp_db = pending_db.payload.get("internal_preview_fp")
+    assert isinstance(fp_db, str) and (ledger_dir / f"{fp_db}.json").is_file()
+
+    seq_no_ms.set_meta("custom_note", "changed after preview")
+    res_db_stale = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6215", "tx_id": tx_db},
+    )
+    assert res_db_stale.is_error is True and res_db_stale.structured_content is not None
+    assert res_db_stale.structured_content["error_code"] == "tx-stale"
+    assert essay_dir("PR6215").is_dir()
+    assert load_module_delete_action(tx_db) is None
+    assert not (ledger_dir / f"{fp_db}.json").exists()
+
+    # 3. Confirm calls step="save" directly with the bound previewFingerprint (NO step="preview" re-run),
+    #    and never leaks internal_preview_fp on the MCP wire!
+    _seed_sequence("PR6212", 1)
+    recorded_steps: list[tuple[str | None, str | None]] = []
+    real_delete = server_vnext.essay_project_delete
+
+    def _spy_delete(**kw: Any) -> dict[str, Any]:
+        recorded_steps.append((kw.get("step"), kw.get("previewFingerprint")))
+        return dict(real_delete(**kw))
+
+    monkeypatch.setattr(server_vnext, "essay_project_delete", _spy_delete)
+    st_spy = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6212"})
+    assert st_spy.is_error is False and st_spy.structured_content is not None
+    tx_spy = st_spy.structured_content["data"]["tx_id"]
+    assert recorded_steps == [("preview", None)]
+    recorded_steps.clear()
+    res_spy_ok = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6212", "tx_id": tx_spy},
+    )
+    assert res_spy_ok.is_error is False and res_spy_ok.structured_content is not None
+    assert len(recorded_steps) == 1
+    assert recorded_steps[0][0] == "save"
+    assert isinstance(recorded_steps[0][1], str) and len(recorded_steps[0][1]) == 32
+    assert "internal_preview_fp" not in json.dumps(res_spy_ok.structured_content)
+    assert "previewFingerprint" not in json.dumps(res_spy_ok.structured_content)
+    assert not essay_dir("PR6212").exists()
+    monkeypatch.setattr(server_vnext, "essay_project_delete", real_delete)
+
+    # 4. Discard cleans up the paired .pending-delete/<fp>.json ledger too.
+    _seed_sequence("PR6216", 1)
+    st_disc = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6216"})
+    assert st_disc.is_error is False and st_disc.structured_content is not None
+    tx_disc = st_disc.structured_content["data"]["tx_id"]
+    pending_disc = load_module_delete_action(tx_disc)
+    assert pending_disc is not None
+    fp_disc = pending_disc.payload.get("internal_preview_fp")
+    assert isinstance(fp_disc, str) and (ledger_dir / f"{fp_disc}.json").is_file()
+    res_disc = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "discard_action", "essay_id": "PR6216", "tx_id": tx_disc},
+    )
+    assert res_disc.is_error is False
+    assert essay_dir("PR6216").is_dir()
+    assert not (ledger_dir / f"{fp_disc}.json").exists()
+
+    # 5. Legacy-format-readonly re-check on confirm: introducing a legacy folder under the module
+    #    between preview and confirm MUST refuse with legacy-format-readonly and clean up both tx & ledger!
+    _seed_sequence("PR6213", 1)
+    st_leg = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6213"})
+    assert st_leg.is_error is False and st_leg.structured_content is not None
+    tx_leg = st_leg.structured_content["data"]["tx_id"]
+    pending_leg = load_module_delete_action(tx_leg)
+    assert pending_leg is not None
+    fp_leg = pending_leg.payload.get("internal_preview_fp")
+    assert isinstance(fp_leg, str) and (ledger_dir / f"{fp_leg}.json").is_file()
+    legacy_ver_dir = sequence_dir("PR6213", 2)
+    legacy_ver_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_ver_dir / "state.json").write_text('{"stage": "brief"}\n', encoding="utf-8")
+
+    res_leg = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6213", "tx_id": tx_leg},
+    )
+    assert res_leg.is_error is True and res_leg.structured_content is not None
+    assert res_leg.structured_content["error_code"] == "legacy-format-readonly"
+    assert essay_dir("PR6213").is_dir()
+    assert legacy_ver_dir.is_dir()
+    assert load_module_delete_action(tx_leg) is None
+    assert not (ledger_dir / f"{fp_leg}.json").exists()
+
+    # 6. Atomic claim: concurrent confirms invoke on_confirm strictly once.
+    _seed_sequence("PR6214", 1)
+    st_race = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6214"})
+    assert st_race.is_error is False and st_race.structured_content is not None
+    tx_race = st_race.structured_content["data"]["tx_id"]
+    snap_race = module_delete_snapshot_sha256("PR6214")
+    barrier = threading.Barrier(2)
+    statuses: list[str] = []
+    calls_lock = threading.Lock()
+    on_confirm_calls = 0
+
+    def _worker() -> None:
+        nonlocal on_confirm_calls
+
+        def _on_confirm(_payload: dict[str, Any]) -> dict[str, Any]:
+            nonlocal on_confirm_calls
+            with calls_lock:
+                on_confirm_calls += 1
+            return {"ok": True}
+
+        barrier.wait()
+        res = resolve_module_delete_action(
+            tx_race,
+            expected_module="PR6214",
+            current_snapshot_sha256=snap_race,
+            decision="confirm",
+            on_confirm=_on_confirm,
+        )
+        with calls_lock:
+            statuses.append(res.status)
+
+    t1 = threading.Thread(target=_worker)
+    t2 = threading.Thread(target=_worker)
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+    assert sorted(statuses) == ["confirmed", "missing"]
+    assert on_confirm_calls == 1
+    assert load_module_delete_action(tx_race) is None
+    assert _ledger_files() == []
+
+    # 7. Bound local_files: modifying a previewed local deliverable refuses with tx-stale;
+    #    a new local deliverable added after preview is never deleted on confirm.
+    _seed_sequence("PR6217", 1)
+    docs_mod = _home / "Documents" / "Essay Bot" / "PR6217" / "PR6217-1"
+    docs_mod.mkdir(parents=True, exist_ok=True)
+    deliv_1 = docs_mod / "draft1.docx"
+    deliv_1.write_bytes(b"v1-docx")
+    deliv_2 = docs_mod / "draft2.docx"
+    st_loc = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "PR6217", "where": "both", "localPaths": [str(deliv_1)]},
+    )
+    assert st_loc.is_error is False and st_loc.structured_content is not None
+    tx_loc = st_loc.structured_content["data"]["tx_id"]
+    pending_loc = load_module_delete_action(tx_loc)
+    assert pending_loc is not None
+    assert list(pending_loc.payload.get("local_files") or ()) == [str(deliv_1)]
+    fp_loc = pending_loc.payload.get("internal_preview_fp")
+    deliv_1.write_bytes(b"v2-modified-docx")
+    res_loc_stale = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6217", "tx_id": tx_loc},
+    )
+    assert res_loc_stale.is_error is True and res_loc_stale.structured_content is not None
+    assert res_loc_stale.structured_content["error_code"] == "tx-stale"
+    assert deliv_1.is_file()
+    assert not (ledger_dir / f"{fp_loc}.json").exists()
+
+    # Re-preview, add deliv_2 after preview -> confirm removes only deliv_1, leaves deliv_2!
+    st_loc2 = dispatch_writer_tool(
+        "essay_project",
+        {"action": "delete", "module": "PR6217", "where": "both", "localPaths": [str(deliv_1)]},
+    )
+    assert st_loc2.is_error is False and st_loc2.structured_content is not None
+    tx_loc2 = st_loc2.structured_content["data"]["tx_id"]
+    deliv_2.write_bytes(b"new-after-preview")
+    res_loc2 = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": "PR6217", "tx_id": tx_loc2},
+    )
+    assert res_loc2.is_error is False
+    assert not deliv_1.exists()
+    assert deliv_2.is_file()
+    assert _ledger_files() == []

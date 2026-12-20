@@ -473,17 +473,33 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
             data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
         )
 
+    raw_local_files = preview.get("local_files")
+    preview_local_files = (
+        [str(p) for p in raw_local_files if isinstance(p, str)]
+        if isinstance(raw_local_files, list)
+        else []
+    )
+    internal_preview_fp = optional_str(preview, "previewFingerprint")
+    mod_payload: dict[str, Any] = {
+        "kind": "delete_module",
+        "module": delete_module,
+        "where": where,
+        "localPaths": local_paths_arg,
+    }
+    if preview_local_files:
+        mod_payload["local_files"] = preview_local_files
+    if internal_preview_fp is not None:
+        mod_payload["internal_preview_fp"] = internal_preview_fp
+
     pending = stage_module_delete_action(
         module=delete_module,
         summary=f"Delete module {delete_module}",
         diff_preview=diff_summary,
-        base_ir_sha256=module_delete_snapshot_sha256(delete_module),
-        payload={
-            "kind": "delete_module",
-            "module": delete_module,
-            "where": where,
-            "localPaths": local_paths_arg,
-        },
+        base_ir_sha256=module_delete_snapshot_sha256(
+            delete_module,
+            local_files=preview_local_files or None,
+        ),
+        payload=mod_payload,
     )
     prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
     return make_result(
