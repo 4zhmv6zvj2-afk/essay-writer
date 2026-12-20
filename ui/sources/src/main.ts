@@ -35,6 +35,19 @@ import {
   t,
 } from "./i18n";
 import {
+  type DraftAskScope,
+  type DraftDrawerMode,
+  type DraftSentenceView,
+  type DraftViewPayload,
+  buildDraftAskMessage,
+  buildDraftExportMessage,
+  buildDraftModelContextText,
+  buildDraftReviewMessage,
+  findSentenceInPayload,
+  parseDraftPayload,
+  renderDraftTab,
+} from "./draft";
+import {
   type SaveChipState,
   type WritingSheetViewPayload,
   applyStatusChip,
@@ -50,7 +63,7 @@ type SourceVerificationStatus =
   | "review_outdated"
   | "unreviewed";
 type FilterKey = "all" | SourceStatus;
-type TabKey = "progress" | "sources" | "writing_sheet";
+type TabKey = "progress" | "sources" | "writing_sheet" | "draft";
 type FlowNodeId = "you" | "writer" | "fact_check" | "reviewer" | "final";
 type ActivityTone = "neutral" | "info" | "ok" | "warn" | "danger";
 
@@ -396,6 +409,23 @@ const wsDraftNotes = new Map<string, string>();
 const wsOpenExcerptByPoint = new Map<string, string | null>();
 const WS_AUTOSAVE_DEBOUNCE_MS = 1200;
 
+let draftPayload: DraftViewPayload | null = null;
+let draftEssayId: string | null = null;
+let draftSectionId: string | null = null;
+let draftFlaggedOnly = false;
+let draftQuery = "";
+let draftSearchTimer: number | null = null;
+let draftLoading = false;
+let draftSaving = false;
+let draftLoadSeq = 0;
+let draftSelectedKey: { sectionId: string; sentenceId: string } | null = null;
+let draftDrawerMode: DraftDrawerMode = "ask";
+let draftAskScope: DraftAskScope = "sentence";
+let draftAskText = "";
+let draftEditText = "";
+let draftEditError: string | null = null;
+const DRAFT_SEARCH_DEBOUNCE_MS = 300;
+
 const projectSelectLabel = document.querySelector(
   'label[for="project-select"]',
 ) as HTMLLabelElement | null;
@@ -407,6 +437,7 @@ const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
 const tabSourcesBtn = document.getElementById("tab-sources") as HTMLButtonElement;
 const tabProgressBtn = document.getElementById("tab-progress") as HTMLButtonElement;
 const tabWritingSheetBtn = document.getElementById("tab-writing-sheet") as HTMLButtonElement;
+const tabDraftBtn = document.getElementById("tab-draft") as HTMLButtonElement;
 const filterRow = document.getElementById("filter-row") as HTMLElement;
 const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
 const contentEl = document.getElementById("content") as HTMLElement;
@@ -2890,12 +2921,20 @@ function renderTabBar(): void {
   const isProgress = activeTab === "progress";
   const isSources = activeTab === "sources";
   const isWritingSheet = activeTab === "writing_sheet";
+  const isDraft = activeTab === "draft";
   tabProgressBtn.setAttribute("aria-selected", String(isProgress));
   tabSourcesBtn.setAttribute("aria-selected", String(isSources));
   tabWritingSheetBtn.setAttribute("aria-selected", String(isWritingSheet));
+  tabDraftBtn.setAttribute("aria-selected", String(isDraft));
   contentEl.setAttribute(
     "aria-labelledby",
-    isProgress ? "tab-progress" : isSources ? "tab-sources" : "tab-writing-sheet",
+    isProgress
+      ? "tab-progress"
+      : isSources
+        ? "tab-sources"
+        : isWritingSheet
+          ? "tab-writing-sheet"
+          : "tab-draft",
   );
   filterRow.hidden = !isSources;
   toolbarInner.classList.toggle("toolbar-inner-wide", isProgress);
@@ -2917,6 +2956,7 @@ function applyChromeI18n(): void {
   tabProgressBtn.textContent = t(currentLang, "toolbar.tabProgress");
   tabSourcesBtn.textContent = t(currentLang, "toolbar.tabSources");
   tabWritingSheetBtn.textContent = t(currentLang, "toolbar.tabWritingSheet");
+  tabDraftBtn.textContent = t(currentLang, "toolbar.tabDraft");
   filterRow.setAttribute("aria-label", t(currentLang, "toolbar.filterLabel"));
 }
 
@@ -3200,15 +3240,367 @@ async function runWsSaveAndDraft(): Promise<void> {
   }
 }
 
+function cancelDraftSearch(): void {
+  if (draftSearchTimer !== null) {
+    window.clearTimeout(draftSearchTimer);
+    draftSearchTimer = null;
+  }
+}
+
+async function clearDraftModelContext(): Promise<void> {
+  if (!canUpdateModelContext) {
+    return;
+  }
+  try {
+    await app.updateModelContext({ content: [] });
+  } catch {
+    // Ignore silently when host rejects empty context clear.
+  }
+}
+
+async function syncDraftModelContext(sent: DraftSentenceView): Promise<void> {
+  if (!canUpdateModelContext) {
+    return;
+  }
+  try {
+    await app.updateModelContext({
+      content: [
+        {
+          type: "text",
+          text: buildDraftModelContextText(sent, draftEssayId),
+          _meta: {
+            "com.google.antigravity/ui": {
+              label: sanitizeSingleLine(
+                `S${sent.section_index} P${sent.paragraph_index} #${sent.sentence_index}`,
+                MAX_ASK_LABEL_CHARS,
+              ),
+            },
+          },
+        },
+      ],
+    });
+  } catch {
+    // Silent background sync only.
+  }
+}
+
+function resetDraftForEssaySwitch(): void {
+  cancelDraftSearch();
+  draftLoadSeq += 1;
+  draftPayload = null;
+  draftEssayId = null;
+  draftSectionId = null;
+  draftFlaggedOnly = false;
+  draftQuery = "";
+  draftLoading = false;
+  draftSaving = false;
+  draftSelectedKey = null;
+  draftDrawerMode = "ask";
+  draftAskScope = "sentence";
+  draftAskText = "";
+  draftEditText = "";
+  draftEditError = null;
+  void clearDraftModelContext();
+}
+
+async function fetchDraftState(
+  essayId?: string,
+  options: { sectionId?: string | null; flaggedOnly?: boolean; query?: string } = {},
+): Promise<void> {
+  const mySeq = ++draftLoadSeq;
+  draftLoading = true;
+  refreshBtn.disabled = true;
+  try {
+    const args: Record<string, unknown> = {};
+    if (essayId) {
+      args.essay_id = essayId;
+    }
+    const reqSection = options.sectionId !== undefined ? options.sectionId : draftSectionId;
+    if (reqSection) {
+      args.section_id = reqSection;
+    }
+    const reqFlagged = options.flaggedOnly !== undefined ? options.flaggedOnly : draftFlaggedOnly;
+    if (reqFlagged) {
+      args.flagged_only = true;
+    }
+    const reqQuery = options.query !== undefined ? options.query : draftQuery;
+    if (reqQuery.trim()) {
+      args.query = reqQuery.trim();
+    }
+    const result = await app.callServerTool({
+      name: "essay_ui_draft_state",
+      arguments: args,
+    });
+    if (mySeq !== draftLoadSeq) {
+      return;
+    }
+    if (result.isError) {
+      setNotice(t(currentLang, "draft.loadError"), "error");
+      return;
+    }
+    const parsed = parseDraftPayload(result.structuredContent);
+    if (!parsed) {
+      setNotice(t(currentLang, "draft.loadError"), "error");
+      return;
+    }
+    const essayChanged = draftEssayId !== parsed.active_essay_id;
+    draftPayload = parsed;
+    draftEssayId = parsed.active_essay_id;
+    draftSectionId = parsed.selected_section_id;
+    if (essayChanged) {
+      draftSelectedKey = null;
+      draftAskText = "";
+      draftEditText = "";
+      draftEditError = null;
+      void clearDraftModelContext();
+    } else if (draftSelectedKey && !findSentenceInPayload(parsed, draftSelectedKey)) {
+      draftSelectedKey = null;
+      draftEditError = null;
+      void clearDraftModelContext();
+    }
+    if (parsed.total_note_count === 0 && draftFlaggedOnly) {
+      draftFlaggedOnly = false;
+    }
+    setNotice(null);
+  } catch {
+    if (mySeq !== draftLoadSeq) {
+      return;
+    }
+    setNotice(t(currentLang, "draft.loadError"), "error");
+  } finally {
+    if (mySeq === draftLoadSeq) {
+      draftLoading = false;
+      refreshBtn.disabled = isLoading || wsLoading || draftLoading;
+      if (activeTab === "draft") {
+        render();
+      }
+    }
+  }
+}
+
+async function runDraftSaveEdit(): Promise<void> {
+  if (!draftPayload || !draftPayload.active_essay_id || !draftSelectedKey || draftSaving || draftPayload.read_only) {
+    return;
+  }
+  const trimmed = draftEditText.trim();
+  if (!trimmed) {
+    return;
+  }
+  draftSaving = true;
+  draftEditError = null;
+  render();
+  try {
+    const targetEssayId = draftPayload.active_essay_id;
+    const result = await app.callServerTool({
+      name: "essay_ui_draft_edit_sentence",
+      arguments: {
+        essay_id: targetEssayId,
+        section_id: draftSelectedKey.sectionId,
+        sentence_id: draftSelectedKey.sentenceId,
+        expected_version: draftPayload.draft_version,
+        text: trimmed,
+      },
+    });
+    const rawStructured = isRecord(result.structuredContent) ? result.structuredContent : null;
+    if (result.isError || (rawStructured && rawStructured.ok === false)) {
+      const code = rawStructured ? asString(rawStructured.error_code) : "";
+      const summary = rawStructured ? asString(rawStructured.summary) : "";
+      if (code === "stale-draft") {
+        draftEditError = t(currentLang, "draft.staleRefreshed");
+        await fetchDraftState(targetEssayId);
+        return;
+      }
+      draftEditError = summary || t(currentLang, "draft.saveError");
+      return;
+    }
+    const parsed = parseDraftPayload(result.structuredContent);
+    if (parsed) {
+      draftPayload = parsed;
+      draftEssayId = parsed.active_essay_id;
+      draftSectionId = parsed.selected_section_id;
+      const updatedSent = findSentenceInPayload(parsed, draftSelectedKey);
+      if (updatedSent) {
+        draftEditText = updatedSent.prose_text;
+        void syncDraftModelContext(updatedSent);
+      }
+      draftEditError = null;
+      void fetchSourcesState(targetEssayId);
+    } else {
+      await fetchDraftState(targetEssayId);
+    }
+  } catch {
+    draftEditError = t(currentLang, "draft.saveError");
+  } finally {
+    draftSaving = false;
+    if (activeTab === "draft") {
+      render();
+    }
+  }
+}
+
+async function runDraftSendAsk(): Promise<void> {
+  if (!draftPayload || !draftPayload.active_essay_id || !draftSelectedKey || !canSendMessage || draftPayload.read_only) {
+    return;
+  }
+  const sent = findSentenceInPayload(draftPayload, draftSelectedKey);
+  const instruction = draftAskText.trim();
+  if (!sent || !instruction) {
+    return;
+  }
+  try {
+    await app.sendMessage({
+      role: "user",
+      content: [
+        {
+          type: "text",
+          text: buildDraftAskMessage(currentLang, draftPayload.active_essay_id, sent, draftAskScope, instruction),
+        },
+      ],
+    });
+    draftAskText = "";
+    render();
+  } catch {
+    setNotice(t(currentLang, "draft.saveError"), "error");
+  }
+}
+
+async function runDraftStageAction(kind: "review" | "export"): Promise<void> {
+  if (!draftPayload || !draftPayload.active_essay_id || !canSendMessage || draftPayload.read_only) {
+    return;
+  }
+  const message =
+    kind === "review"
+      ? buildDraftReviewMessage(currentLang, draftPayload.active_essay_id)
+      : buildDraftExportMessage(currentLang, draftPayload.active_essay_id);
+  try {
+    await app.sendMessage({
+      role: "user",
+      content: [{ type: "text", text: message }],
+    });
+  } catch {
+    setNotice(t(currentLang, "draft.loadError"), "error");
+  }
+}
+
 function render(): void {
   applyChromeI18n();
   renderProjectSelect(currentPayload);
   renderTabBar();
   renderFilterRow(currentPayload);
-  refreshBtn.disabled = isLoading || wsLoading;
+  refreshBtn.disabled = isLoading || wsLoading || draftLoading;
+
+  const prevActive = document.activeElement;
+  const restoreDraftSearch =
+    activeTab === "draft" &&
+    prevActive instanceof HTMLInputElement &&
+    prevActive.id === "draft-search-input";
+  const prevSelStart = restoreDraftSearch ? prevActive.selectionStart : null;
+  const prevSelEnd = restoreDraftSearch ? prevActive.selectionEnd : null;
 
   contentEl.textContent = "";
   wsStatusChipEl = null;
+
+  if (activeTab === "draft") {
+    pendingFocusKey = null;
+    if (currentPayload) {
+      const essayHeader = renderEssayHeader(currentPayload);
+      if (essayHeader) {
+        contentEl.appendChild(essayHeader);
+      }
+    }
+    const { root, searchInputEl } = renderDraftTab({
+      lang: currentLang,
+      payload: draftPayload,
+      selectedKey: draftSelectedKey,
+      drawerMode: draftDrawerMode,
+      askScope: draftAskScope,
+      askText: draftAskText,
+      editText: draftEditText,
+      editError: draftEditError,
+      searchInputValue: draftQuery,
+      flaggedOnly: draftFlaggedOnly,
+      isLoading: draftLoading,
+      isSaving: draftSaving,
+      canSendMessage,
+      onSelectSection: (sectionId) => {
+        draftSectionId = sectionId;
+        draftSelectedKey = null;
+        draftEditError = null;
+        void clearDraftModelContext();
+        const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+        void fetchDraftState(targetEssay, { sectionId, flaggedOnly: draftFlaggedOnly, query: draftQuery });
+      },
+      onSearchInput: (query) => {
+        draftQuery = query;
+        cancelDraftSearch();
+        const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+        draftSearchTimer = window.setTimeout(() => {
+          draftSearchTimer = null;
+          void fetchDraftState(targetEssay, { query: draftQuery, flaggedOnly: draftFlaggedOnly });
+        }, DRAFT_SEARCH_DEBOUNCE_MS);
+      },
+      onToggleFlagged: (flagged) => {
+        draftFlaggedOnly = flagged;
+        const targetEssay = selectedEssayId ?? draftEssayId ?? currentPayload?.active_essay_id ?? undefined;
+        void fetchDraftState(targetEssay, { flaggedOnly: flagged, query: draftQuery });
+      },
+      onStageAction: (kind) => {
+        void runDraftStageAction(kind);
+      },
+      onSelectSentence: (sent) => {
+        draftSelectedKey = { sectionId: sent.section_id, sentenceId: sent.sentence_id };
+        draftEditText = sent.prose_text;
+        draftEditError = null;
+        void syncDraftModelContext(sent);
+        render();
+      },
+      onCloseDrawer: () => {
+        draftSelectedKey = null;
+        draftEditError = null;
+        void clearDraftModelContext();
+        render();
+      },
+      onChangeDrawerMode: (mode) => {
+        draftDrawerMode = mode;
+        draftEditError = null;
+        if (mode === "edit" && draftSelectedKey) {
+          const sent = findSentenceInPayload(draftPayload, draftSelectedKey);
+          if (sent) {
+            draftEditText = sent.prose_text;
+          }
+        }
+        render();
+      },
+      onChangeAskScope: (scope) => {
+        draftAskScope = scope;
+        render();
+      },
+      onAskInput: (text) => {
+        draftAskText = text;
+      },
+      onSendAsk: () => {
+        void runDraftSendAsk();
+      },
+      onEditInput: (text) => {
+        draftEditText = text;
+      },
+      onSaveEdit: () => {
+        void runDraftSaveEdit();
+      },
+    });
+    contentEl.appendChild(root);
+    if (restoreDraftSearch && searchInputEl) {
+      searchInputEl.focus();
+      if (prevSelStart !== null && prevSelEnd !== null) {
+        try {
+          searchInputEl.setSelectionRange(prevSelStart, prevSelEnd);
+        } catch {
+          // Some browsers restrict setSelectionRange on search inputs.
+        }
+      }
+    }
+    return;
+  }
 
   if (activeTab === "writing_sheet") {
     pendingFocusKey = null;
@@ -3404,9 +3796,12 @@ projectSelect.addEventListener("change", () => {
     flowSelection = null;
     selectedEventId = null;
     resetWsForEssaySwitch();
+    resetDraftForEssaySwitch();
     void fetchSourcesState(selected, { isManualSwitch: true });
     if (activeTab === "writing_sheet") {
       void fetchWritingSheetState(selected);
+    } else if (activeTab === "draft") {
+      void fetchDraftState(selected);
     }
   }
 });
@@ -3437,10 +3832,23 @@ tabWritingSheetBtn.addEventListener("click", () => {
   }
 });
 
+tabDraftBtn.addEventListener("click", () => {
+  if (activeTab !== "draft") {
+    activeTab = "draft";
+    const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+    if (!draftPayload || draftEssayId !== (targetEssay ?? null)) {
+      void fetchDraftState(targetEssay);
+    } else {
+      render();
+    }
+  }
+});
+
 const tabOrder: ReadonlyArray<{ key: TabKey; btn: HTMLButtonElement }> = [
   { key: "progress", btn: tabProgressBtn },
   { key: "sources", btn: tabSourcesBtn },
   { key: "writing_sheet", btn: tabWritingSheetBtn },
+  { key: "draft", btn: tabDraftBtn },
 ];
 
 for (const entry of tabOrder) {
@@ -3458,6 +3866,13 @@ for (const entry of tabOrder) {
         } else {
           render();
         }
+      } else if (activeTab === "draft") {
+        const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+        if (!draftPayload || draftEssayId !== (targetEssay ?? null)) {
+          void fetchDraftState(targetEssay);
+        } else {
+          render();
+        }
       } else {
         render();
       }
@@ -3471,6 +3886,8 @@ refreshBtn.addEventListener("click", () => {
   void fetchSourcesState(targetEssay);
   if (activeTab === "writing_sheet") {
     void fetchWritingSheetState(targetEssay);
+  } else if (activeTab === "draft") {
+    void fetchDraftState(targetEssay);
   }
 });
 
@@ -3504,9 +3921,12 @@ app.ontoolresult = (result) => {
     const structured = isRecord(result.structuredContent) ? result.structuredContent : null;
     const hinted = (structured ? asOptString(structured.essay_id) : null) ?? pendingEssayId;
     pendingEssayId = undefined;
-    void fetchSourcesState(
-      hinted ?? selectedEssayId ?? currentPayload?.active_essay_id ?? undefined,
-    );
+    const targetEssay =
+      hinted ?? selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+    void fetchSourcesState(targetEssay);
+    if (activeTab === "draft") {
+      void fetchDraftState(targetEssay);
+    }
   }
 };
 

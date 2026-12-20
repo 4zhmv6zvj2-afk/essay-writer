@@ -23,6 +23,8 @@ WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (
 WRITER_APP_TOOL_NAMES: Final[tuple[str, ...]] = (
     "essay_ui_sources_state",
     "essay_ui_writing_sheet",
+    "essay_ui_draft_state",
+    "essay_ui_draft_edit_sentence",
 )
 
 ALL_WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (*WRITER_TOOL_NAMES, *WRITER_APP_TOOL_NAMES)
@@ -822,6 +824,70 @@ WRITER_APP_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "reason": {"type": "string", "maxLength": 500},
             },
             "required": ["action"],
+            "additionalProperties": False,
+        },
+        output_schema=base_output_schema(),
+        _meta={"ui": {"visibility": ["app"]}},
+    ),
+    types.Tool(
+        name="essay_ui_draft_state",
+        title="Draft Tab State",
+        description="Read-only on-demand section loader for the Draft companion view.",
+        annotations=types.ToolAnnotations(
+            title="Draft Tab State",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "essay_id": {"type": "string", "maxLength": 128},
+                "section_id": {"type": "string", "maxLength": 128},
+                "flagged_only": {"type": "boolean"},
+                "query": {"type": "string", "maxLength": 200},
+            },
+            "additionalProperties": False,
+        },
+        output_schema=base_output_schema(),
+        _meta={"ui": {"visibility": ["app"]}},
+    ),
+    types.Tool(
+        name="essay_ui_draft_edit_sentence",
+        title="Edit Draft Sentence",
+        description="Save a single student sentence edit with locked citations preserved.",
+        annotations=types.ToolAnnotations(
+            title="Edit Draft Sentence",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "essay_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "section_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "sentence_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "expected_ir_sha256": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                },
+                "expected_version": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                },
+                "text": {"type": "string", "minLength": 1, "maxLength": 4000},
+            },
+            "required": [
+                "essay_id",
+                "section_id",
+                "sentence_id",
+                "text",
+            ],
             "additionalProperties": False,
         },
         output_schema=base_output_schema(),

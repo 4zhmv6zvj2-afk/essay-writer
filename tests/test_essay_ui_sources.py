@@ -1669,7 +1669,14 @@ def test_sources_html_bundle_static_invariants() -> None:
         )
     # Check our own UI source files strictly (the bundled @modelcontextprotocol/ext-apps SDK
     # includes its own "[MCP Apps]" console warnings and role schema literal "assistant").
-    for ui_src in ("index.html", "main.ts", "i18n.ts", "styles.css", "writing_sheet.ts"):
+    for ui_src in (
+        "index.html",
+        "main.ts",
+        "i18n.ts",
+        "styles.css",
+        "writing_sheet.ts",
+        "draft.ts",
+    ):
         src_text = (REPO / "ui" / "sources" / "src" / ui_src).read_text(encoding="utf-8")
         for ui_jargon in (
             "ir_sha256",

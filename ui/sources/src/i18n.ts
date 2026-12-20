@@ -61,6 +61,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "toolbar.tabProgress": ["Progress & Review", "進度與審閱", "进度与审阅"],
   "toolbar.tabSources": ["Citations & Sources", "引用與文獻", "引用与文献"],
   "toolbar.tabWritingSheet": ["Writing Sheet", "寫作表", "写作表"],
+  "toolbar.tabDraft": ["Draft", "草稿", "草稿"],
   "toolbar.filterLabel": ["Filter sources by status", "按狀態篩選文獻", "按状态筛选文献"],
   "toolbar.noEssays": ["No essays found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
   "toolbar.loadingEssays": ["Loading essays…", "正在載入論文…", "正在加载论文…"],
@@ -332,6 +333,39 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "先確認論文大綱，即可解鎖引導式寫作表。",
     "先批准论文大纲，即可解锁引导式写作表。",
   ],
+
+  "draft.loading": ["Loading draft…", "正在載入草稿…", "正在加载草稿…"],
+  "draft.waiting": ["Open an essay project to view its draft.", "請先開啟論文項目以檢視草稿。", "请先打开论文项目以查看草稿。"],
+  "draft.empty": ["No drafted sections exist yet.", "尚未有已撰寫的章節。", "尚未有已撰写的章节。"],
+  "draft.sectionEmpty": ["No sentences in this section yet.", "此章節暫無句子。", "此章节暂无句子。"],
+  "draft.noMatches": ["No matching sentences found.", "找不到符合條件的句子。", "找不到符合条件的句子。"],
+  "draft.truncated": ["Showing the first 120 matching sentences.", "只顯示首 120 個符合條件的句子。", "只显示前 120 个符合条件的句子。"],
+  "draft.sectionLabel": ["Draft section", "草稿章節", "草稿章节"],
+  "draft.prev": ["Prev", "上一節", "上一节"],
+  "draft.next": ["Next", "下一節", "下一节"],
+  "draft.searchPlaceholder": ["Find in draft", "在草稿中搜尋", "在草稿中搜索"],
+  "draft.flaggedOnly": ["Flagged only", "只看有備註", "仅看有备注"],
+  "draft.runReview": ["Run AI Review", "運行 AI 審閱", "运行 AI 审阅"],
+  "draft.approveExport": ["Approve & Export Word", "確認並匯出 Word", "确认并导出 Word"],
+  "draft.reviewClear": ["AI review clear", "AI 審閱無誤", "AI 审阅无误"],
+  "draft.reviewerNote": ["Reviewer (AI) note", "審閱員 (AI) 備註", "审阅员 (AI) 备注"],
+  "draft.decisionModelNote": ["Decision Model note", "決策模型備註", "决策模型备注"],
+  "draft.citationKept": ["Citation kept", "已保留引用", "已保留引用"],
+  "draft.closeDrawer": ["Close sentence panel", "關閉句子面板", "关闭句子面板"],
+  "draft.askAi": ["Ask AI", "問 AI", "问 AI"],
+  "draft.edit": ["Edit", "編輯", "编辑"],
+  "draft.scopeLabel": ["Edit scope", "修改範圍", "修改范围"],
+  "draft.scopeSentence": ["This sentence", "這一句", "这一句"],
+  "draft.scopeParagraph": ["This paragraph", "這一段", "这一段"],
+  "draft.scopeSection": ["Whole section", "整個章節", "整个章节"],
+  "draft.askPlaceholder": ["Tell AI how to update this...", "告訴 AI 想怎樣修改…", "告诉 AI 想怎样修改…"],
+  "draft.sendToAi": ["Send to AI", "傳送給 AI", "发送给 AI"],
+  "draft.editAria": ["Edit sentence text", "編輯句子內容", "编辑句子内容"],
+  "draft.save": ["Save", "儲存", "保存"],
+  "draft.saving": ["Saving…", "儲存中…", "保存中…"],
+  "draft.loadError": ["Could not load draft right now.", "暫時無法載入草稿。", "暂时无法加载草稿。"],
+  "draft.saveError": ["Could not save your sentence edit.", "無法儲存你的修改。", "无法保存你的修改。"],
+  "draft.staleRefreshed": ["The draft changed elsewhere. Showing the latest version.", "草稿已在別處更新，已重新載入最新版本。", "草稿已在别处更新，已重新加载最新版本。"],
 };
 
 export function t(lang: UiLang, key: string): string {
@@ -1304,4 +1338,100 @@ export function fmtWsNoteAria(lang: UiLang, heading: string): string {
 export function fmtWsHandoffMessage(lang: UiLang, kind: "saved" | "skipped", essayId: string): string {
   const key = kind === "saved" ? "ws.handoffSavedMsg" : "ws.handoffSkippedMsg";
   return t(lang, key).replace("{id}", essayId);
+}
+
+export function fmtDraftWordRatio(lang: UiLang, sectionWords: number, totalWords: number): string {
+  const sFmt = sectionWords.toLocaleString("en-US");
+  const tFmt = totalWords.toLocaleString("en-US");
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `${sFmt} / ${tFmt} 字`;
+  }
+  return `${sFmt} / ${tFmt} words`;
+}
+
+export function fmtDraftParagraphLabel(lang: UiLang, paragraphIndex: number): string {
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `第 ${paragraphIndex} 段`;
+  }
+  return `Paragraph ${paragraphIndex}`;
+}
+
+export function fmtDraftLocation(
+  lang: UiLang,
+  sectionIndex: number,
+  paragraphIndex: number,
+  sentenceIndex: number,
+): string {
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `第 ${sectionIndex} 節 · 第 ${paragraphIndex} 段 · 第 ${sentenceIndex} 句`;
+  }
+  return `Section ${sectionIndex} · P${paragraphIndex} · Sentence ${sentenceIndex}`;
+}
+
+export function fmtDraftNoteCountBadge(lang: UiLang, count: number): string {
+  if (lang === "zh-HK") {
+    return `${count} 項審閱員 (AI) / 決策模型備註`;
+  }
+  if (lang === "zh-CN") {
+    return `${count} 项审阅员 (AI) / 决策模型备注`;
+  }
+  return `${count} Reviewer (AI) / Decision Model note${count === 1 ? "" : "s"}`;
+}
+
+export function fmtDraftAskPrompt(
+  lang: UiLang,
+  essayId: string,
+  sectionIndex: number,
+  sectionHeading: string,
+  paragraphIndex: number,
+  sentenceIndex: number,
+  scope: "sentence" | "paragraph" | "section",
+  instruction: string,
+): string {
+  const clean = instruction.trim();
+  if (lang === "zh-HK") {
+    const target =
+      scope === "sentence"
+        ? `第 ${sectionIndex} 節（${sectionHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        : scope === "paragraph"
+          ? `第 ${sectionIndex} 節（${sectionHeading}）第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 節（${sectionHeading}）整節`;
+    return `請更新論文 ${essayId} 的${target}：${clean}（請保留原有引用）。`;
+  }
+  if (lang === "zh-CN") {
+    const target =
+      scope === "sentence"
+        ? `第 ${sectionIndex} 节（${sectionHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        : scope === "paragraph"
+          ? `第 ${sectionIndex} 节（${sectionHeading}）第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 节（${sectionHeading}）整节`;
+    return `请更新论文 ${essayId} 的${target}：${clean}（请保留原有引用）。`;
+  }
+  const target =
+    scope === "sentence"
+      ? `Section ${sectionIndex} (${sectionHeading}), Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
+      : scope === "paragraph"
+        ? `Section ${sectionIndex} (${sectionHeading}), Paragraph ${paragraphIndex}`
+        : `Section ${sectionIndex} (${sectionHeading})`;
+  return `In essay ${essayId}, please update ${target}: ${clean} Keep the existing citations intact.`;
+}
+
+export function fmtDraftReviewRequest(lang: UiLang, essayId: string): string {
+  if (lang === "zh-HK") {
+    return `請為論文 ${essayId} 運行獨立 AI 審閱。`;
+  }
+  if (lang === "zh-CN") {
+    return `请为论文 ${essayId} 运行独立 AI 审阅。`;
+  }
+  return `Please run the independent AI review on essay ${essayId}.`;
+}
+
+export function fmtDraftExportRequest(lang: UiLang, essayId: string): string {
+  if (lang === "zh-HK") {
+    return `審閱已完成，請準備論文 ${essayId} 的確認並匯出 Word 檔。`;
+  }
+  if (lang === "zh-CN") {
+    return `审阅已完成，请准备论文 ${essayId} 的确认并导出 Word 文件。`;
+  }
+  return `The AI review is clear. Please open the final approval prompt for essay ${essayId} and export the Word deliverables.`;
 }

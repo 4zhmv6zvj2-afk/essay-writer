@@ -1722,6 +1722,7 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
         "__init__",
         "sources_model",
         "activity_model",
+        "draft_model",
         "writing_sheet_model",
         "resources",
     ):
@@ -1762,6 +1763,7 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
                         "sources_model.py",
                         "activity_model.py",
                         "activity_text.py",
+                        "draft_model.py",
                         "writing_sheet_model.py",
                     )
                     and root in _ESSAY_UI_MODEL_FORBIDDEN_IO
