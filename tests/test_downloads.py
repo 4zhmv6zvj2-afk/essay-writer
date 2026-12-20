@@ -10,6 +10,7 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, is_typeddict
+from urllib.parse import urlsplit
 
 import pytest
 from docx import Document
@@ -256,7 +257,7 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
     fetches: list[str] = []
 
     def fake_json(url, headers=None):
-        if "api.openalex.org" in url:
+        if urlsplit(url).hostname == "api.openalex.org":
             return {
                 "results": [
                     {
@@ -273,7 +274,7 @@ def test_dig_confirm_saves_only_real_pdfs_and_lists_the_html_page(workspace, mon
                     },
                 ]
             }
-        if "api.unpaywall.org" in url:
+        if urlsplit(url).hostname == "api.unpaywall.org":
             if "html" in url:
                 return {"best_oa_location": {"url_for_pdf": HTML_URL, "url": HTML_URL}}
             if "good" in url:

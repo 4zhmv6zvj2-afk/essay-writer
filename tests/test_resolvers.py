@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import json
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence, source, write_upload
@@ -143,7 +144,7 @@ def test_live_lookup_sends_the_gathered_year_and_author(monkeypatch):
         author="LeCun, Y.",
     )
     assert record is None
-    crossref = next(url for url in seen if "api.crossref.org" in url)
+    crossref = next(url for url in seen if urlsplit(url).hostname == "api.crossref.org")
     assert "LeCun" in crossref
     assert "2015" in crossref
     assert "type%3Ajournal-article" in crossref or "type:journal-article" in crossref
@@ -188,7 +189,7 @@ def test_lookup_chain_does_not_keep_an_openalex_doi_crossref_rejected(monkeypatc
     monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda name: None)
 
     def fake(url: str):
-        if "api.crossref.org" in url:
+        if urlsplit(url).hostname == "api.crossref.org":
             return {
                 "message": {
                     "items": [
@@ -201,7 +202,7 @@ def test_lookup_chain_does_not_keep_an_openalex_doi_crossref_rejected(monkeypatc
                     ]
                 }
             }
-        if "api.openalex.org" in url:
+        if urlsplit(url).hostname == "api.openalex.org":
             return {
                 "results": [
                     {
