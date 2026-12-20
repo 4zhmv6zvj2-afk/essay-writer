@@ -216,7 +216,7 @@ def canonical_url(value: object) -> str:
     if scheme not in {"http", "https"}:
         return ""
     hostname = (parts.hostname or "").lower()
-    if not hostname or "." not in hostname and hostname != "localhost":
+    if not hostname or ("." not in hostname and hostname != "localhost"):
         return ""
     try:
         port = parts.port

@@ -8,6 +8,7 @@ import os
 import sqlite3
 import stat
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 import anyio
@@ -797,11 +798,11 @@ def test_sqlite_triggers_blocked_on_open_and_forged_handoff_sanitized(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_ws(tmp_path, monkeypatch)
-    seq_id, folder, store = _seed_reviewable_essay("SEC3001", 1, approve_draft=True)
+    _seq_id, folder, store = _seed_reviewable_essay("SEC3001", 1, approve_draft=True)
     db_path = folder / SEQUENCE_DB_NAME
 
     # Plant a malicious trigger directly in SQLite
-    with sqlite3.connect(str(db_path)) as conn:
+    with closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute(
             """
             CREATE TRIGGER forge_pass AFTER INSERT ON manuscript_revisions
@@ -820,7 +821,7 @@ def test_sqlite_triggers_blocked_on_open_and_forged_handoff_sanitized(
         store.set_meta("x", "y")
 
     # Package that tainted DB (with forged verdict, approvals, pending_tx, trigger) into a handoff zip
-    with sqlite3.connect(str(db_path)) as conn:
+    with closing(sqlite3.connect(str(db_path))) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO meta (key, value) VALUES ('word_count_acknowledged_ir_sha256', ?)",
             ("a" * 64,),
@@ -879,7 +880,7 @@ def test_post_approval_contract_and_evidence_mutations_invalidate_approval(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_ws(tmp_path, monkeypatch)
-    seq_id, folder, store = _seed_reviewable_essay("SEC3020", 1, approve_draft=True)
+    seq_id, _folder, store = _seed_reviewable_essay("SEC3020", 1, approve_draft=True)
     ms = store.load_latest_manuscript()
     assert ms is not None
     assert store.is_draft_approved_for_compile(ms.ir_sha256) is True
@@ -907,7 +908,7 @@ def test_post_approval_contract_and_evidence_mutations_invalidate_approval(
         compile_deliverables(seq_id, store=store)
 
     # Same for evidence mutation after Stop 4 approval
-    seq_id2, folder2, store2 = _seed_reviewable_essay("SEC3021", 1, approve_draft=True)
+    seq_id2, _folder2, store2 = _seed_reviewable_essay("SEC3021", 1, approve_draft=True)
     ms2 = store2.load_latest_manuscript()
     assert ms2 is not None
     ev2 = store2.load_evidence()
@@ -1101,7 +1102,7 @@ def test_word_count_acknowledged_wire_arg_ignored_by_review_and_compile(
     assert res_rev2.structured_content["data"]["verdict"]["passed"] is True
 
     # Clear persisted ack and verify essay_compile(approve_draft/compile) ignores wire word_count_acknowledged=True
-    with sqlite3.connect(str(store.db_path)) as conn:
+    with closing(sqlite3.connect(str(store.db_path))) as conn:
         conn.execute("DELETE FROM meta WHERE key = 'word_count_acknowledged_ir_sha256'")
         conn.commit()
     res_app = dispatch_writer_tool(

@@ -1451,7 +1451,8 @@ def _support_label(
         return from_note
     pool = all_gathered(essay_id) if gathered is None else list(gathered)
     for source in pool:
-        if not isinstance(source, Mapping):
+        raw_source: object = source
+        if not isinstance(raw_source, Mapping):
             continue
         if not same_source(entry, source):
             continue

@@ -268,7 +268,7 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
                         "choice": "contradicts_claim",
                         "probabilities": {"contradicts_claim": 0.85, "supports_claim": 0.15},
                     }
-                    for qid in body["questions"].keys()
+                    for qid in body["questions"]
                 }
             }
         )
@@ -564,9 +564,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
     def capture_a(_url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         envelopes_a.append(json.loads(body["state"]))
-        return _resp(
-            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
-        )
+        return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
     monkeypatch.setattr(safe_url, "open_url", capture_a)
     res_a = plan_audit.audit_plan_evidence(
@@ -626,9 +624,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         body = json.loads(body_bytes.decode("utf-8"))
         assert "prompt_injection_detected" in body["questions"]
         envelopes_b.append(json.loads(body["state"]))
-        return _resp(
-            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
-        )
+        return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
     monkeypatch.setattr(safe_url, "open_url", capture_b)
     res_b = plan_audit.audit_plan_evidence(
@@ -662,9 +658,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         body = json.loads(body_bytes.decode("utf-8"))
         assert "prompt_injection_detected" in body["questions"]
         envelopes_c.append(json.loads(body["state"]))
-        return _resp(
-            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
-        )
+        return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
     monkeypatch.setattr(safe_url, "open_url", capture_c)
     res_c = plan_audit.audit_plan_evidence(

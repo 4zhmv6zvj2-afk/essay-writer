@@ -289,7 +289,7 @@ def test_quote_appears_in_text_line_numbered_preprint_positive_and_negative() ->
 def test_post_compile_complete_phase_on_resume_and_invalidation_on_edit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seq_id, folder, store = _seed_approved_reviewed_sequence(tmp_path, monkeypatch)
+    seq_id, _folder, store = _seed_approved_reviewed_sequence(tmp_path, monkeypatch)
 
     ctx = inspect_for_review(seq_id)
     verdict = build_review_verdict(ctx, passed=True)
@@ -394,7 +394,7 @@ def test_post_compile_complete_phase_on_resume_and_invalidation_on_edit(
 def test_record_verdict_preserves_plain_text_craft_findings_and_rubric_assessments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seq_id, folder, store = _seed_approved_reviewed_sequence(
+    seq_id, _folder, store = _seed_approved_reviewed_sequence(
         tmp_path, monkeypatch, module="URB9021"
     )
 

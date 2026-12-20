@@ -5,6 +5,7 @@ import os
 import zlib
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from docx import Document
@@ -261,7 +262,7 @@ def test_pdf_read_chop_keeps_bytes_on_machine(workspace, monkeypatch):
 
     class _StubResponse:
         status = 200
-        headers = {"Content-Type": "application/pdf"}
+        headers: ClassVar[dict[str, str]] = {"Content-Type": "application/pdf"}
 
         def __enter__(self):
             return self

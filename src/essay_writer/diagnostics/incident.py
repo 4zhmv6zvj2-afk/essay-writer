@@ -543,7 +543,8 @@ def _sequence(arguments: dict[str, Any]) -> str:
 
 def _kept_sequence(value: str) -> str:
 
-    if not isinstance(value, str):
+    raw_value: object = value
+    if not isinstance(raw_value, str):
         return ""
     text = value.strip()
     if len(text) <= _MAX_SEQUENCE_LEN and (SEQUENCE_ID.fullmatch(text) or ESSAY_ID.fullmatch(text)):

@@ -284,7 +284,8 @@ def _normalize_tutor_comments(
     comments: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
     """Validate, cap, and normalize tutor comment checklist entries for ``meta`` storage."""
-    if isinstance(comments, (str, bytes)) or not isinstance(comments, Sequence):
+    raw_comments: object = comments
+    if isinstance(raw_comments, (str, bytes)) or not isinstance(raw_comments, Sequence):
         raise TypeError("comments must be a sequence of mappings")
     normalized: list[dict[str, Any]] = []
     for raw in comments:

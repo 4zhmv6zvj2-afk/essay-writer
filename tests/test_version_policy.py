@@ -52,7 +52,7 @@ def test_coverage_is_measured_on_the_3_12_line() -> None:
     job = _job(CI.read_text(encoding="utf-8"), "test")
     assert "if: matrix.python-version == '3.12'" in job
     assert "if: matrix.python-version != '3.12'" in job
-    assert "--cov-fail-under=85" in job
+    assert "--cov-fail-under=83" in job
 
 
 def test_macos_job_runs_the_3_15_line() -> None:

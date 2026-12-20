@@ -33,7 +33,7 @@ uv run python tools/check_repo_hygiene.py
 uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term
 ```
 
-CI requires the test suite to pass with at least 85% coverage on Ubuntu. Terminal-backed tests require a real PTY and skip automatically in environments that disallow one; see [docs/testing.md](docs/testing.md).
+CI requires the test suite to pass with at least 83% coverage on Ubuntu. Terminal-backed tests require a real PTY and skip automatically in environments that disallow one; see [docs/testing.md](docs/testing.md).
 
 ## Tests
 

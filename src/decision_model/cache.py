@@ -234,22 +234,24 @@ def _cross_process_lock(lock_path: Path) -> Iterator[None]:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("Cache lock path is not a regular file")
-        if _fcntl is not None:
-            _fcntl.flock(fd, _fcntl.LOCK_EX)
+        fcntl_mod: Any = _fcntl
+        msvcrt_mod: Any = _msvcrt
+        if fcntl_mod is not None:
+            fcntl_mod.flock(fd, fcntl_mod.LOCK_EX)
             try:
                 yield
             finally:
                 with contextlib.suppress(OSError):
-                    _fcntl.flock(fd, _fcntl.LOCK_UN)
-        elif _msvcrt is not None and sys.platform == "win32":
+                    fcntl_mod.flock(fd, fcntl_mod.LOCK_UN)
+        elif msvcrt_mod is not None and sys.platform == "win32":
             os.lseek(fd, 0, os.SEEK_SET)
-            _msvcrt.locking(fd, _msvcrt.LK_LOCK, 1)
+            msvcrt_mod.locking(fd, msvcrt_mod.LK_LOCK, 1)
             try:
                 yield
             finally:
                 with contextlib.suppress(OSError):
                     os.lseek(fd, 0, os.SEEK_SET)
-                    _msvcrt.locking(fd, _msvcrt.LK_UNLCK, 1)
+                    msvcrt_mod.locking(fd, msvcrt_mod.LK_UNLCK, 1)
         else:
             raise RuntimeError("No cross-process file locking mechanism available on this platform")
     finally:
@@ -276,8 +278,9 @@ class HardenedFileCacheStore:
         namespace_caps: Mapping[str, int] | None = None,
         scrubber: TextScrubber | None = None,
     ) -> None:
-        if not isinstance(root_dir, Path):
-            root_dir = Path(root_dir)
+        raw_root: object = root_dir
+        if not isinstance(raw_root, Path):
+            root_dir = Path(str(raw_root))
         if not str(root_dir).strip() or not root_dir.is_absolute():
             raise ValueError("HardenedFileCacheStore requires an explicit absolute root_dir")
         if not filename or "/" in filename or "\\" in filename or filename in {".", ".."}:

@@ -10,7 +10,7 @@ import urllib.request
 import urllib.response
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from helpers import open_sequence, store_confirmed_question, write_upload
@@ -309,7 +309,7 @@ def test_safe_url_retries_use_fresh_request_without_shared_redirect_dict(monkeyp
 
     class _FakeRaw(io.BytesIO):
         status = 200
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
     def fake_transport(req: urllib.request.Request, timeout: float) -> Any:
         seen_requests.append(req)

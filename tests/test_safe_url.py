@@ -17,7 +17,7 @@ import ssl
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -706,7 +706,7 @@ def test_safe_url_read_deadline_and_http_exception_handling(
 
     class _DripStream:
         status = 200
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
         def read(self, _size: int) -> bytes:
             return b"a"
@@ -733,7 +733,7 @@ def test_safe_url_read_deadline_and_http_exception_handling(
 
         class _ChunkedOk:
             status = 200
-            headers = {"Content-Type": "application/json"}
+            headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
             def __init__(self) -> None:
                 self._sent = False
@@ -1152,7 +1152,7 @@ def test_deadline_seconds_caps_budgets_and_gave_up_exposes_status(
 
     class _DripStream:
         status = 200
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
         def read(self, _size: int) -> bytes:
             return b"a"
@@ -1224,7 +1224,7 @@ def test_open_url_enforces_end_to_end_monotonic_deadline_across_connect_read_and
 
     class _SlowChunks:
         status = 200
-        headers: dict[str, str] = {}
+        headers: ClassVar[dict[str, str]] = {}
 
         def __init__(self) -> None:
             self._n = 0

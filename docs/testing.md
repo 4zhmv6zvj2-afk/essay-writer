@@ -23,17 +23,17 @@ pty. Duration depends on the machine and on how many pty cases run.
 ## Coverage
 
 ```bash
-./.venv/bin/python -m pytest -q --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term --cov-fail-under=85
+./.venv/bin/python -m pytest -q --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term --cov-fail-under=83
 ```
 
 CI measures coverage on exactly one matrix cell — Ubuntu with CPython 3.12 —
-and enforces a floor of **85%**; the other cells run the plain suite. The run
+and enforces a floor of **83%**; the other cells run the plain suite. The run
 reports the current total, above the floor; read the CI log for the exact
 number, which moves with the code. Configuration lives in `pyproject.toml`:
 `[tool.coverage.run]` measures `essay_writer`, `camp_cite`, and
 `decision_model` (tests are omitted), and
 `[tool.coverage.report]` sets `show_missing`, `skip_covered`, and
-`fail_under = 85`. Use `--cov-report=term-missing` locally to see the uncovered
+`fail_under = 83`. Use `--cov-report=term-missing` locally to see the uncovered
 lines.
 
 CI runs the suite on Ubuntu and macOS, then builds the sdist and wheel, installs

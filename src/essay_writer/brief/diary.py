@@ -253,7 +253,8 @@ def entry_count(text: str) -> int | None:
     named = named_entries(text)
     if named:
         return len(named)
-    if not isinstance(text, str):
+    raw_text: object = text
+    if not isinstance(raw_text, str):
         return None
     match = _ENTRY_COUNT.search(text)
     if match is None:

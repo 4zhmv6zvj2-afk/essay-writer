@@ -754,9 +754,10 @@ def normalize_term(word: str) -> str:
     Runs in strictly O(L) linear time with no aggressive ``-tion``/``-ic`` stemming
     so distinct terms such as ``policy`` and ``police`` are never conflated.
     """
-    if not isinstance(word, str):
+    raw_word: object = word
+    if not isinstance(raw_word, str):
         return ""
-    w = unicodedata.normalize("NFC", word).translate(_BIDI_AND_CONTROL_TRANS).strip().casefold()
+    w = unicodedata.normalize("NFC", raw_word).translate(_BIDI_AND_CONTROL_TRANS).strip().casefold()
     if not w:
         return ""
     if w.endswith(("'s", "\u2019s")):
@@ -1414,7 +1415,8 @@ def apply_decision_verdicts[CandidateT: Mapping[str, Any]](
     doi_verdicts: dict[str, DecisionVerdict] = {}
     title_verdicts: dict[str, list[tuple[str, DecisionVerdict]]] = {}
     for v_idx, raw_dv in verdicts_by_index.items():
-        if not isinstance(raw_dv, DecisionVerdict):
+        dv_obj: object = raw_dv
+        if not isinstance(dv_obj, DecisionVerdict):
             continue
         if isinstance(v_idx, bool) or not isinstance(v_idx, int):
             continue
@@ -1679,7 +1681,8 @@ def rank_snowball_candidates(
     # Tuple layout: (candidate_copy, verdict, co_citation_count, score, capped_cites, first_idx)
     entries: list[tuple[dict[str, Any], RelevanceVerdict, int, float, int, int]] = []
     for idx, cand in enumerate(candidates):
-        if not isinstance(cand, Mapping):
+        raw_cand: object = cand
+        if not isinstance(raw_cand, Mapping):
             continue
         eval_cand = _candidate_with_effective_abstract(cand)
         verdict, score, _band_cites = _evaluate_candidate(eval_cand, effective_ctx, profile)
@@ -1724,7 +1727,8 @@ def find_uncovered_terms(
     profile = _prepare_context_profile(context)
     covered: set[str] = set()
     for hit in hits:
-        if not isinstance(hit, Mapping):
+        raw_hit: object = hit
+        if not isinstance(raw_hit, Mapping):
             continue
         verdict, _score, _cites = _evaluate_candidate_honoring_decision(hit, context, profile)
         if verdict.band == "off_topic":

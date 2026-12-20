@@ -251,7 +251,8 @@ class SourceCard:
     extra: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:
-        if not isinstance(self.descriptors, tuple):
+        raw_descriptors: object = self.descriptors
+        if not isinstance(raw_descriptors, tuple):
             object.__setattr__(self, "descriptors", tuple(self.descriptors))
         object.__setattr__(self, "field_provenance", _freeze_mapping(self.field_provenance))
         object.__setattr__(self, "extra", _freeze_mapping(self.extra))

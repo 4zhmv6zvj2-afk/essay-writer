@@ -830,9 +830,7 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
     def fake_plan_post(_url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         plan_envelopes.append(json.loads(body["state"]))
-        return _resp(
-            {"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"].keys()}}
-        )
+        return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
     monkeypatch.setattr(safe_url, "open_url", fake_plan_post)
     plan_res = plan_audit.audit_plan_evidence(

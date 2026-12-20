@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import stat
 import time
+import warnings
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -311,9 +312,9 @@ def test_docx_primitives_rejects_missing_malformed_xxe_oversized_traversal_and_s
             zout.writestr("../escape.xml", b"<x/>")
     traversal_docx = tmp_path / "traversal.docx"
     traversal_docx.write_bytes(traversal_buf.getvalue())
-    with pytest.raises(ValueError, match="traversal|unsafe"):
+    with pytest.raises(ValueError, match=r"traversal|unsafe"):
         validate_docx_archive(traversal_docx)
-    with pytest.raises(ValueError, match="traversal|unsafe"):
+    with pytest.raises(ValueError, match=r"traversal|unsafe"):
         extract_docx_comments(traversal_docx)
 
     # ZIP symlink entry -> refused by validate_docx_archive & extract_docx_comments
@@ -752,10 +753,12 @@ def test_archive_security_hardening_symlink_ancestor_doctype_dups_and_ratio(
             for item in zin.infolist():
                 zout.writestr(item, zin.read(item.filename))
             zout.writestr("word/comments.xml", b"<w:comments/>")
-            zout.writestr(dup_name, b"<w:comments/>")
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+                zout.writestr(dup_name, b"<w:comments/>")
         dup_docx = tmp_path / f"dup-{dup_name.replace('/', '_').replace('.', '_')}.docx"
         dup_docx.write_bytes(dup_buf.getvalue())
-        with pytest.raises(ValueError, match="duplicate|unsafe"):
+        with pytest.raises(ValueError, match=r"duplicate|unsafe"):
             validate_docx_archive(dup_docx)
 
     # Trailing-space .xml, .vml, and trailing-slash XML/rels entries carrying DOCTYPE/ENTITY are rejected,
@@ -775,7 +778,7 @@ def test_archive_security_hardening_symlink_ancestor_doctype_dups_and_ratio(
                 part_name,
                 b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY x "y">]><root/>',
             )
-        with pytest.raises(ValueError, match="disallowed XML|unsafe"):
+        with pytest.raises(ValueError, match=r"disallowed XML|unsafe"):
             validate_docx_archive(bad_part_buf.getvalue())
 
     dir_ok_buf = io.BytesIO()

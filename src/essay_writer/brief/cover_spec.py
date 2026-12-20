@@ -815,7 +815,8 @@ def stored_cover_title(pack: dict[str, Any], report: dict[str, Any]) -> str:
     not a stored title. Nothing is invented.
     """
     for source in (pack, report):
-        if not isinstance(source, dict):
+        raw_source: object = source
+        if not isinstance(raw_source, dict):
             continue
         found = cover_stored_title(source.get("title"))
         if found:
@@ -909,7 +910,8 @@ def title_page_spec(text: str) -> dict[str, Any]:
 
 def scrub_title_page_labels(spec: dict[str, Any], brief: str = "") -> dict[str, Any]:
     """Drop mark-scheme crumbs from stored title-page labels. Real fields stay."""
-    if not isinstance(spec, dict):
+    raw_spec: object = spec
+    if not isinstance(raw_spec, dict):
         return spec
     raw = spec.get("labels")
     if not isinstance(raw, list) or not raw:
@@ -958,7 +960,8 @@ def assignment_on_cover(
     Nothing is invented.
     """
     for key in ("assessment", "title"):
-        if not isinstance(pack, dict):
+        raw_pack: object = pack
+        if not isinstance(raw_pack, dict):
             break
         found = cover_stored_title(pack.get(key))
         if found:
@@ -966,7 +969,8 @@ def assignment_on_cover(
     found = cover_stored_title(report.get("title"))
     if found:
         return found
-    if not isinstance(brief, str):
+    raw_brief: object = brief
+    if not isinstance(raw_brief, str):
         return ""
     match = _ASSIGNMENT_LINE.search(brief)
     if match is not None:

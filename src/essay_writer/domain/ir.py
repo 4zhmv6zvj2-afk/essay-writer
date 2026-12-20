@@ -112,7 +112,8 @@ MAX_CHART_TEXT_CHARS: Final[int] = 256
 
 def parse_chart_numeric_cell(value: str) -> float | None:
     """Parse a chart numeric cell (plain decimals, commas, currency, or trailing %) to a finite float."""
-    if not isinstance(value, str):
+    raw_value: object = value
+    if not isinstance(raw_value, str):
         return None
     raw = value.strip()
     if not raw or len(raw) > 64:
@@ -769,17 +770,17 @@ class EvidenceRecord(_IRModel):
         _require_str(self.conference_location, "conference_location", allow_empty=True)
         _require_str(self.conference_date, "conference_date", allow_empty=True)
         other_pairs: list[tuple[str, str]] = []
-        if isinstance(self.other_contributors, (str, bytes)) or not isinstance(
-            self.other_contributors, Sequence
-        ):
+        raw_other: object = self.other_contributors
+        if isinstance(raw_other, (str, bytes)) or not isinstance(raw_other, Sequence):
             raise TypeError(
                 f"other_contributors must be a sequence of (name, role) pairs, got {type(self.other_contributors).__name__}"
             )
-        for idx, entry in enumerate(self.other_contributors):
-            if isinstance(entry, Mapping):
-                c_name = _require_str(entry.get("name", ""), f"other_contributors[{idx}].name")
+        for idx, entry in enumerate(raw_other):
+            raw_entry: object = entry
+            if isinstance(raw_entry, Mapping):
+                c_name = _require_str(raw_entry.get("name", ""), f"other_contributors[{idx}].name")
                 c_role = _require_str(
-                    entry.get("role", "contributor"), f"other_contributors[{idx}].role"
+                    raw_entry.get("role", "contributor"), f"other_contributors[{idx}].role"
                 )
                 other_pairs.append((c_name, c_role))
             elif (
@@ -1251,7 +1252,8 @@ class VisualBlock(_IRModel):
         _require_str(self.label, "label")
         cites = _require_typed_tuple(self.label_citations, CitationAnchor, "label_citations")
         headers = _require_str_tuple(self.headers, "headers", allow_empty_items=True)
-        if isinstance(self.rows, (str, bytes)) or not isinstance(self.rows, Sequence):
+        raw_rows: object = self.rows
+        if isinstance(raw_rows, (str, bytes)) or not isinstance(raw_rows, Sequence):
             raise TypeError(f"rows must be a sequence of rows, got {type(self.rows).__name__}")
         clean_rows: list[tuple[str, ...]] = []
         expected_cols = len(headers) if headers else None
@@ -1339,7 +1341,8 @@ class SectionIR(_IRModel):
         _require_str(self.section_id, "section_id")
         _require_str(self.heading, "heading", allow_empty=True)
         _require_bool(self.heading_locked_by_outline, "heading_locked_by_outline")
-        if isinstance(self.paragraphs, (str, bytes)) or not isinstance(self.paragraphs, Sequence):
+        raw_paragraphs: object = self.paragraphs
+        if isinstance(raw_paragraphs, (str, bytes)) or not isinstance(raw_paragraphs, Sequence):
             raise TypeError(
                 f"paragraphs must be a sequence of paragraphs, got {type(self.paragraphs).__name__}"
             )

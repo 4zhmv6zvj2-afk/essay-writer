@@ -10,7 +10,9 @@ from typing import Final
 
 from decision_model.cache import sha256_canonical
 from decision_model.types import (
-    DEFAULT_SENTINEL_PROMPT_VERSION,
+    DEFAULT_SENTINEL_PROMPT_VERSION as DEFAULT_SENTINEL_PROMPT_VERSION,
+)
+from decision_model.types import (
     DecisionAnswer,
     DecisionQuestion,
 )

@@ -27,12 +27,14 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.domain.stylometry_cleaning import (
     WORD_RE,
-    classify_student_seed,
     clean_prose_for_metrics,
     extract_prose_blocks_for_calibration,
     is_nominalization,
     scrub_excerpt,
     tokenize_words,
+)
+from essay_writer.domain.stylometry_cleaning import (
+    classify_student_seed as classify_student_seed,
 )
 
 _WORD_RE = WORD_RE

@@ -230,7 +230,6 @@ def fetch_url(url: str) -> tuple[int, str | None, bytes]:
         ValueError,
     ):
         return 0, None, b""
-    return 0, None, b""
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -1118,7 +1117,8 @@ def leftover_addresses(
 
     if extra_candidates:
         for item in extra_candidates:
-            if not isinstance(item, Mapping):
+            raw_item: object = item
+            if not isinstance(raw_item, Mapping):
                 continue
             if is_retracted_in_index(item, retracted_dois, retracted_titles):
                 continue

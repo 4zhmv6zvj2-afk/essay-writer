@@ -401,7 +401,8 @@ def as_record(record: SourceRecord | Mapping[str, Any]) -> SourceRecord:
     """The record view of a stored mapping. A record is returned as itself."""
     if isinstance(record, SourceRecord):
         return record
-    if not isinstance(record, Mapping):
+    raw_record: object = record
+    if not isinstance(raw_record, Mapping):
         return SourceRecord()
     return SourceRecord(
         source_id=text(record.get("source_id")),
@@ -436,8 +437,9 @@ def _mapping(record: SourceRecord | Mapping[str, Any]) -> Mapping[str, Any]:
         if record.fields:
             data["field_sources"] = dict(record.fields)
         return data
-    if isinstance(record, Mapping):
-        return record
+    raw_record: object = record
+    if isinstance(raw_record, Mapping):
+        return raw_record
     return {}
 
 
@@ -1225,10 +1227,7 @@ def structured_authors(value: object) -> list[dict[str, Any]]:
 
 def _lookup_has_structured(value: object) -> bool:
     items = value if isinstance(value, list) else [value]
-    for item in items:
-        if isinstance(item, dict) and _structured_name(item):
-            return True
-    return False
+    return any(isinstance(item, dict) and _structured_name(item) for item in items)
 
 
 def _authors_ready(value: object) -> bool:
@@ -1277,7 +1276,8 @@ def assign_short_ids(
     used: set[int] = set()
     numbers: list[int | None] = []
     for entry in entries:
-        if not isinstance(entry, dict):
+        raw_entry: object = entry
+        if not isinstance(raw_entry, dict):
             continue
         copied = dict(entry)
         number = short_id_number(copied.get("short_id"))

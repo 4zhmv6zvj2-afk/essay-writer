@@ -257,7 +257,7 @@ def _is_already_sentence_case(
     for idx, chunk in enumerate(chunks):
         if not chunk or chunk.isspace():
             continue
-        lead, word_core, trail = _split_affixes(chunk)
+        _lead, word_core, trail = _split_affixes(chunk)
         if not cap_next and idx not in protected_indices:
             subparts = _HYPHEN_SPLIT.split(chunk)
             dash_protected = _dash_letter_range_sub_indices(subparts)
@@ -596,7 +596,9 @@ def to_title_case(
             _l, word_core, trail = _split_affixes(chunk)
             if word_core:
                 prev_core = word_core
-            cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+            cap_next = (bool(trail) and any(ch in ":?!" for ch in trail)) or chunk.endswith(
+                "\u2014"
+            )
             continue
         subparts = _HYPHEN_SPLIT.split(chunk)
         dash_protected = _dash_letter_range_sub_indices(subparts)
@@ -638,7 +640,7 @@ def to_title_case(
         _l, word_core, trail = _split_affixes(chunk)
         if word_core:
             prev_core = word_core
-        cap_next = bool(trail) and any(ch in ":?!" for ch in trail) or chunk.endswith("\u2014")
+        cap_next = (bool(trail) and any(ch in ":?!" for ch in trail)) or chunk.endswith("\u2014")
     return "".join(out)
 
 

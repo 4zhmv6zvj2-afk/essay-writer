@@ -1259,7 +1259,8 @@ def apply_micro_writing_sheet(
     actor: str = "student",
 ) -> tuple[StylometricProfile, ManuscriptIR]:
     """Import Micro Writing Sheet notes, calibrate/blend the live Voice Anchor, and persist atomically."""
-    if isinstance(seed_notes, (str, bytes)) or not isinstance(seed_notes, Sequence):
+    raw_seed_notes: object = seed_notes
+    if isinstance(raw_seed_notes, (str, bytes)) or not isinstance(raw_seed_notes, Sequence):
         raise TypeError("seed_notes must be a sequence of StudentSeedNote")
     if not seed_notes:
         raise ValueError("seed_notes must contain at least one StudentSeedNote")

@@ -605,7 +605,8 @@ _REF_QUICK_GATE_RE = re.compile(
 
 def parse_markers(text: str) -> MarkerScan:
     """Parse strict 1-based `@S([1-9]\\d*)` citation markers into spans and broken tokens."""
-    if not isinstance(text, str):
+    raw_text: object = text
+    if not isinstance(raw_text, str):
         return MarkerScan(text="", spans=(), broken=())
     if "@S" not in text:
         return MarkerScan(text=text, spans=(), broken=())
@@ -1552,7 +1553,6 @@ def check_writer(
             require_known_ids=require_known_ids,
             forbid_author_year=forbid_author_year,
         )
-    return None
 
 
 def check_writer_text(

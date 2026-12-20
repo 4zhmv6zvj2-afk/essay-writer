@@ -640,10 +640,11 @@ def evaluate_decisions_with_meta(
     solo_429_retry_delay_seconds: float = 0.0,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate structured questions and return ``(answers, provider_name, model_name)`` or ``None``."""
-    if opt_in_gate == "audit":
+    raw_gate: object = opt_in_gate
+    if raw_gate == "audit":
         if not decision_audit_opted_in():
             return None
-    elif opt_in_gate == "rerank":
+    elif raw_gate == "rerank":
         if not rerank_opted_in():
             return None
     else:
@@ -689,10 +690,11 @@ def evaluate_multimodal_decisions_with_meta(
     solo_429_retry_delay_seconds: float = 0.0,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate Gemini-only multimodal Decisions API questions and return ``(answers, provider, model)``."""
-    if opt_in_gate == "audit":
+    raw_gate: object = opt_in_gate
+    if raw_gate == "audit":
         if not decision_audit_opted_in():
             return None
-    elif opt_in_gate == "rerank":
+    elif raw_gate == "rerank":
         if not rerank_opted_in():
             return None
     else:

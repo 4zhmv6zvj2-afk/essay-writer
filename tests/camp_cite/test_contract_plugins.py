@@ -169,10 +169,9 @@ class _FakeNotePlugin(BaseStylePlugin):
         seen_first_note: dict[str, int] = {}
         cluster_state: dict[str, dict[str, object]] = {}
         prev_sid: str | None = None
-        note_num = 0
-
-        for cluster in sorted(clusters, key=lambda c: c.position_index):
-            note_num += 1
+        for note_num, cluster in enumerate(
+            sorted(clusters, key=lambda c: c.position_index), start=1
+        ):
             if len(cluster.items) != 1:
                 raise ValueError("Fake note plugin handles single-item clusters.")
             item = cluster.items[0]

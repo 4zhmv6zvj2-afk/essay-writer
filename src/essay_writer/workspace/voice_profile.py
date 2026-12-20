@@ -1384,7 +1384,10 @@ def _voice_profile_save(
 
     if clean_mode == "sample":
         if sample_paths is not None:
-            if isinstance(sample_paths, (str, bytes)) or not isinstance(sample_paths, Sequence):
+            raw_sample_paths: object = sample_paths
+            if isinstance(raw_sample_paths, (str, bytes)) or not isinstance(
+                raw_sample_paths, Sequence
+            ):
                 return refuse(
                     "voice-profile",
                     "sample_paths must be a list of file paths.",
@@ -1418,7 +1421,8 @@ def _voice_profile_save(
                 derived_labels.append(validated.name)
 
         if sample_text is not None:
-            if not isinstance(sample_text, str):
+            raw_sample_text: object = sample_text
+            if not isinstance(raw_sample_text, str):
                 return refuse(
                     "voice-profile",
                     "sample_text must be plain text.",

@@ -315,7 +315,8 @@ def crossref_lookup(
     wanted_author = _name_key(surname) if surname else ""
     if fetch is not None:
         payload = fetch(query)
-        if not isinstance(payload, Mapping):
+        raw_payload: object = payload
+        if not isinstance(raw_payload, Mapping):
             return None
         message = payload.get("message")
         raw_items = message.get("items") if isinstance(message, Mapping) else None
@@ -1284,7 +1285,8 @@ def openalex_snowball(
     remaining_seed_slots = _SNOWBALL_MAX_SEEDS - len(cleaned_seeds)
     if remaining_seed_slots > 0 and seed_titles:
         for item in seed_titles:
-            if not isinstance(item, Mapping):
+            raw_item: object = item
+            if not isinstance(raw_item, Mapping):
                 continue
             raw_title = item.get("title")
             if not isinstance(raw_title, str) or not raw_title.strip():
@@ -2119,7 +2121,10 @@ def _backfill_fetch_one(
         json.JSONDecodeError,
         ValueError,
     ) as exc:
-        return None, _is_rate_limit_signal(None, exc)
+        rate_limited = _is_rate_limit_signal(None, exc)
+        if isinstance(exc, urllib.error.HTTPError):
+            exc.close()
+        return None, rate_limited
     if isinstance(raw, tuple) and len(raw) == 2:
         raw_payload, raw_err = raw
         rate_limited = _is_rate_limit_signal(raw_err)

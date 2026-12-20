@@ -6,7 +6,7 @@ import json
 import stat
 import urllib.parse
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -1792,7 +1792,7 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     assert null_string_at_calls == 0
 
     class _FakeFileWrite:
-        _fields_ = [("WriteBlock", lambda fn: fn)]
+        _fields_: ClassVar[list[tuple[str, Any]]] = [("WriteBlock", lambda fn: fn)]
         version: int = 0
         WriteBlock: Any = None
 

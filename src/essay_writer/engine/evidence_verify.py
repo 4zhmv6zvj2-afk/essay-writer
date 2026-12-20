@@ -863,7 +863,8 @@ def check_downloaded_pdfs(
 
     missing_papers: list[dict[str, Any]] = []
     for paper in candidate_papers:
-        if not isinstance(paper, Mapping):
+        raw_paper: object = paper
+        if not isinstance(raw_paper, Mapping):
             continue
         if _paper_matches_downloaded(paper, downloaded_files):
             continue

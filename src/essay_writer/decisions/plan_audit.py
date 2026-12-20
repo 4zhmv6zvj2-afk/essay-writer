@@ -117,10 +117,11 @@ _PLAN_NON_CONTRA_TIE_ORDER: Final[tuple[str, ...]] = (
 def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | None:
     """Apply high-confidence contradiction floor and distribution-wins rule for a zero-float label."""
     norm_choice: str | None
-    if isinstance(ans.choice, str):
-        mapped_choice = LEGACY_PLAN_LABEL_ALIASES.get(ans.choice, ans.choice)
+    raw_choice: object = ans.choice
+    if isinstance(raw_choice, str):
+        mapped_choice = LEGACY_PLAN_LABEL_ALIASES.get(raw_choice, raw_choice)
         norm_choice = mapped_choice if mapped_choice in PLAN_VERDICT_LABELS else None
-    elif ans.choice is None:
+    elif raw_choice is None:
         norm_choice = None
     else:
         return None
@@ -130,10 +131,11 @@ def _resolve_plan_verdict_label(ans: decision_client.DecisionAnswer) -> str | No
         candidate: dict[str, float] = {}
         is_valid = True
         for k, v in probs.items():
-            if not isinstance(k, str):
+            raw_k: object = k
+            if not isinstance(raw_k, str):
                 is_valid = False
                 break
-            canon_k = LEGACY_PLAN_LABEL_ALIASES.get(k, k)
+            canon_k = LEGACY_PLAN_LABEL_ALIASES.get(raw_k, raw_k)
             if (
                 canon_k not in PLAN_VERDICT_LABELS
                 or canon_k in candidate
