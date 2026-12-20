@@ -1031,23 +1031,6 @@ def custom_cover_value(label: str, pack: dict[str, Any]) -> str | None:
     return None
 
 
-def blank_field_labels(spec: dict[str, Any], brief: str = "") -> list[str]:
-    """Cover labels for asked fields that are not known keys. The value stays blank.
-
-    Labels already stored on the assignment record are filtered again, so a
-    mark-scheme crumb cached from an earlier read is not printed.
-    """
-    values = stated_cover_values(brief) if isinstance(brief, str) and brief.strip() else []
-    lines: list[str] = []
-    for label in spec.get("labels") or []:
-        if not isinstance(label, str):
-            continue
-        text = label.strip().rstrip(":").strip()
-        if text and cover_label_kept(text, values):
-            lines.append(f"{text}:")
-    return lines
-
-
 def _cover_line_present(lines: list[str], text: str) -> bool:
     """True when an exact cover line or the same assignment title is already printed."""
     wanted = text.strip()

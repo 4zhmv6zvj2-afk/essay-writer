@@ -28,8 +28,6 @@ _DAMAGED = "This photo is damaged, so I can't read any words from it."
 _NOT_PHOTO = "This file isn't a photo I can read. Use a PNG, JPEG, GIF, or WEBP picture."
 _TOO_BIG = "This photo is too large to read."
 _SYMLINK = "That photo can't be read because it's a link."
-_NO_WORDS = "I couldn't read any words in this photo, so I didn't file it."
-_NOT_TEXT = "The words from the photo have to be text."
 _TOO_LONG = "Those words are too long to file with the module."
 _NO_SAVED = "this photo has no saved words yet"
 
@@ -46,11 +44,6 @@ _REASON = {"empty": _EMPTY, "damaged": _DAMAGED, "not": _NOT_PHOTO, "too_big": _
 
 def is_image_suffix(suffix: str) -> bool:
     return suffix.lower() in _MEDIA
-
-
-def is_photo_name(name: str) -> bool:
-    suffix = Path(name).suffix.lower()
-    return suffix in _MEDIA or suffix in _UNSUPPORTED
 
 
 def photo_words_path(image: Path) -> Path:
@@ -73,20 +66,6 @@ def saved_photo_words(path: Path) -> str:
     if not text.strip():
         raise ValueError(_NO_SAVED)
     return text
-
-
-def clean_reading(reading: object) -> tuple[str | None, str | None]:
-    """Return (words, error). Missing words are (None, None), not an error."""
-    if reading is None:
-        return None, None
-    if not isinstance(reading, str):
-        return None, _NOT_TEXT
-    text = reading.strip()
-    if not text:
-        return None, _NO_WORDS
-    if len(text) > MAX_READING_CHARS:
-        return None, _TOO_LONG
-    return text, None
 
 
 def photo_problem(path: Path) -> str | None:

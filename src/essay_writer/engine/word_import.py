@@ -614,11 +614,6 @@ def _single_author_forms(raw_author: str) -> tuple[str, list[str]]:
     return family, list(dict.fromkeys(forms))
 
 
-def _author_surname_from_entry(raw_author: str) -> str:
-    primary, _ = _single_author_forms(raw_author)
-    return primary
-
-
 def _author_variants_for_record(rec: EvidenceRecord, rendered_author: str) -> set[str]:
     variants: set[str] = set()
     if rendered_author.strip():

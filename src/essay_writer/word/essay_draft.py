@@ -209,16 +209,6 @@ def _output(essay_id: str) -> Path:
     return work_dir(essay_id) / "output"
 
 
-def _md_name(paper_id: str) -> str:
-    cleaned = _MD_NAME.sub("-", paper_id).strip(".-") or "paper"
-    return f"{cleaned}.md"
-
-
-def _docx_name(paper_id: str) -> str:
-    cleaned = _MD_NAME.sub("-", paper_id).strip(".-") or "paper"
-    return f"{cleaned}.docx"
-
-
 def _unique_zip_name(stem: str, suffix: str, taken: set[str]) -> str:
     name = f"{stem}{suffix}"
     if name not in taken:
@@ -779,14 +769,6 @@ def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
                 row[key] = value
         found.append(row)
     return found
-
-
-def real_4a_bibliography(essay_id: str) -> bool:
-    """True when annotated bibliography has an annotation and at least one gathered source."""
-    annotation = _output(essay_id) / ANNOTATION_NAME
-    if not annotation.is_file() or annotation.stat().st_size == 0:
-        return False
-    return bool(bibliography_sources(essay_id))
 
 
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
@@ -1452,22 +1434,6 @@ def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
         if isinstance(ident, str) and isinstance(note, str):
             notes[ident] = note
     return notes
-
-
-def deliver_bibliography(essay_id: str) -> dict[str, object] | None:
-    """Write the annotated bibliography pack from sources already stored. None when the list is empty."""
-    sources = bibliography_sources(essay_id)
-    if not sources:
-        return None
-    return ship_4a(essay_id, sources, annotation_notes(sources))
-
-
-def deliver_critical_reviews(essay_id: str) -> dict[str, object] | None:
-    """Write the critical review zip from sources already stored. None when the list is empty."""
-    sources = bibliography_sources(essay_id)
-    if not sources:
-        return None
-    return ship_4b(essay_id, sources, None)
 
 
 def deliver_saved_sources(essay_id: str) -> bool:

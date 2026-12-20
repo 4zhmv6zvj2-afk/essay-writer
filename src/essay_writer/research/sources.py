@@ -308,11 +308,6 @@ def doi_matches_text_bounded(raw_doi: object, raw_text: object) -> bool:
     return re.search(pattern, haystack) is not None
 
 
-def family_token(author: str) -> str:
-    """The text before a comma, stripped, for a rejected-name comparison."""
-    return text(author).split(",", 1)[0].strip()
-
-
 def author_text(record: Mapping[str, Any]) -> str:
     """Joined author string. A list of names uses ``and`` between them."""
     authors = record.get("authors")
@@ -836,21 +831,6 @@ def token_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
     return False
 
 
-def display_surname(words: list[str]) -> str:
-    """Family-name word with leading/trailing initials and generational suffixes removed."""
-    kept = list(words)
-    had_leading_initials = False
-    while kept and _is_initial(kept[0]):
-        kept = kept[1:]
-        had_leading_initials = True
-    while kept and (_is_initial(kept[-1]) or (len(kept) > 1 and is_generational_suffix(kept[-1]))):
-        kept = kept[:-1]
-    if not kept:
-        return ""
-    start = surname_start_index(kept, has_leading_given=had_leading_initials)
-    return " ".join(kept[start:]).rstrip(".")
-
-
 def author_groups(author: str) -> list[list[str]]:
     """Co-authors as words. The author's own hyphen character is kept."""
     raw = " ".join(author.split())
@@ -1105,26 +1085,6 @@ def _is_personal_given_segment(segment: str) -> bool:
     return bool(tokens) and (
         _is_initials_only(core) or all(_is_personal_given_token(tok) for tok in tokens)
     )
-
-
-def _parse_person(value: str) -> dict[str, str] | None:
-    """One person or corporate author. A comma stores family, then given."""
-    raw = value.strip()
-    if not raw:
-        return None
-    if "," in raw:
-        family, given = raw.split(",", 1)
-        person: dict[str, str] = {}
-        if family.strip():
-            person["family"] = family.strip()
-        if given.strip():
-            given_core, inline_suffix = split_given_suffix(given.strip())
-            if given_core:
-                person["given"] = given_core
-            if inline_suffix:
-                person["suffix"] = inline_suffix
-        return person or None
-    return _parse_single_author(raw)
 
 
 def _parse_comma_chunk(chunk: str) -> list[dict[str, str]]:

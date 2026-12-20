@@ -15,7 +15,6 @@ from essay_writer.diagnostics.debug_log import (
 from essay_writer.diagnostics.operator_event import debug_tail
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
 from essay_writer.mcp.server_vnext import (
-    WRITER_TOOL_NAMES,
     build_vnext_reviewer_server,
     build_vnext_writer_server,
     run_vnext_reviewer_stdio,
@@ -50,11 +49,6 @@ def build_vnext_server() -> Any:
 def build_vnext_review_server() -> Any:
     """Build the 1-tool isolated reviewer MCP server (read-only inspection, verdict-only writes)."""
     return build_vnext_reviewer_server()
-
-
-def tool_names() -> list[str]:
-    """Names of the writer MCP tools exposed by default."""
-    return list(WRITER_TOOL_NAMES)
 
 
 def first_run_request(args: list[str]) -> bool:

@@ -1457,14 +1457,6 @@ def extract_narrative_author_span(
     return (first_start, base_author, poss_suffix)
 
 
-def _extract_narrative_author_span(text: str, paren_start: int) -> tuple[int, str] | None:
-    """Backward-compatible wrapper returning ``(author_start, base_author_text)``."""
-    found = extract_narrative_author_span(text, paren_start)
-    if found is None:
-        return None
-    return (found[0], found[1])
-
-
 def _parse_single_parenthetical_segment(
     raw_seg: str,
     *,

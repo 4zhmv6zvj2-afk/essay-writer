@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import re
 from functools import cache
 from importlib.resources import files
-from typing import Any
 
 _ROOT = files("essay_writer.prompts")
 
@@ -54,11 +52,6 @@ def text(relative: str, key: str) -> str:
 def bullets(relative: str, key: str) -> tuple[str, ...]:
     body = sections(relative)[key]
     return tuple(line[2:] for line in body.splitlines() if line.startswith("- "))
-
-
-@cache
-def json_data(relative: str) -> Any:
-    return json.loads(_text(relative))
 
 
 _TOKEN = re.compile(r"\{\{(confirm|status|chat|install):([a-z0-9_]+)\}\}")

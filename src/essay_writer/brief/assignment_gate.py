@@ -56,7 +56,6 @@ from essay_writer.brief.cover_spec import (
     blocked_identity_keys_from_record,
     cover_field_rows_from_resolved,
     cover_lines_from_record,
-    ensure_house_cover_lines_from_resolved,
     layout_spec,
     missing_cover_fields_from_resolved,
     resolve_cover_spec_from_record,
@@ -1046,17 +1045,6 @@ def _labelled_choice(scheme_format: str | None, brief_format: str | None) -> str
     return scheme_format or brief_format
 
 
-def labelled_format(essay_id: str) -> str | None:
-    """Format named by a Genre or Format label. An obvious cue is not a label.
-
-    The mark scheme's label wins when it differs from the brief's label.
-    This returns that label only. It does not read a cue or a stored answer.
-    """
-    brief = _brief_text(essay_id)
-    scheme = mark_scheme_text(essay_id)
-    return _labelled_choice(_format_of(scheme), _format_of(_brief_without_scheme(brief)))
-
-
 def _kind_name(raw: str) -> str:
     name = re.sub(r"\s+", " ", raw).strip().casefold()
     if name.endswith(("diary", "journal")) or (
@@ -1368,15 +1356,6 @@ def _question_of(text: str, *, cues: bool = True) -> str | None:
     if not cues:
         return None
     return _question_cue(text)
-
-
-def gate_content_words(text: str) -> list[str]:
-    """The shared extractor with this gate's vocabulary, in first-seen order.
-
-    Kept as a named binding because independent review imports this helper. The
-    implementation is textutil.content_words; this module does not tokenize.
-    """
-    return content_words(text, stopwords=_STOP, ordered=True)
 
 
 def numeric_band(label: str) -> tuple[float, str] | None:
@@ -2185,33 +2164,6 @@ def document_word_band(essay_id: str) -> dict[str, Any]:
     return dict(band) if isinstance(band, dict) else {}
 
 
-def accept_draft(essay_id: str, text: str) -> dict[str, Any] | None:
-    """Refuse a draft that misses the assignment requirements. Daily use returns None."""
-    report = assignment_gate(essay_id, text, seat="writer")
-    if report.get("ok") is True:
-        return None
-    return refuse(
-        "assignment-gate",
-        str(report.get("reason") or ""),
-        next=str(report.get("next") or "Fix the assignment issues noted above, then try again."),
-        assignment=report,
-    )
-
-
-def opening_card_lines(essay_id: str, stage: str) -> list[str]:
-    """Part names and the top band a next-stage Confirm note has to carry."""
-    record = read_assignment(essay_id)
-    lines: list[str] = []
-    if stage in CONTRACT_STAGES:
-        for name in record.get("named_entries") or []:
-            if isinstance(name, str) and name.strip():
-                lines.append(name.strip())
-    band = record.get("highest_band")
-    if isinstance(band, str) and band.strip():
-        lines.append(band.strip())
-    return lines
-
-
 def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, Any] | None:
     """Refuse an unmapped type, and Entry N when the brief named the parts."""
     record = read_assignment(essay_id)
@@ -2399,19 +2351,6 @@ def cover_lines_from_field_rows(
         _brief_io.module_brief_text(essay_id),
         pack,
         rows,
-    )
-
-
-def ensure_house_cover_lines(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-    lines: list[str],
-) -> list[str]:
-    """Module or sequence id, assignment title, and report word count when the brief stayed silent."""
-    return ensure_house_cover_lines_from_resolved(
-        resolve_cover_spec(essay_id, pack, report),
-        lines,
     )
 
 

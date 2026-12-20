@@ -320,13 +320,6 @@ def _note_read(code: str, *, disposition: str) -> None:
     note(code, severity=severity, disposition=disposition, tool="read", step="fetch")
 
 
-def _pause(clock: Clock, attempt: int) -> None:
-    """Bounded backoff. The jitter comes from the clock, so a fake clock stays put."""
-    base = 0.05 * (2**attempt)
-    jitter = clock.now() % 0.01
-    clock.sleep(base + jitter)
-
-
 def _retryable(exc: BaseException) -> bool:
     """True for a timeout, a DNS error, or a dropped connection. A refusal is not."""
     if isinstance(exc, (Refused, ssl.SSLCertVerificationError)):

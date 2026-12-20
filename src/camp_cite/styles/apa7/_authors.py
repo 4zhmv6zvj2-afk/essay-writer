@@ -26,11 +26,6 @@ def strip_leading_article(text: str) -> str:
     return _LEADING_ARTICLE.sub("", text.strip(), count=1)
 
 
-def is_group_author(contributor: Contributor) -> bool:
-    """True when ``contributor`` represents an organisation or corporate author."""
-    return bool(contributor.is_organisation)
-
-
 def apa_sort_text(text: str) -> str:
     """Fold text for APA alphabetical sorting, disregarding apostrophes (``'`` / ``’``)."""
     return fold_sort_text(text).replace("'", "").replace("\u2019", "")

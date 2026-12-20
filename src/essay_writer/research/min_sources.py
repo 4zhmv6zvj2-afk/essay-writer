@@ -326,11 +326,6 @@ def draft_block(essay_id: str) -> str | None:
     return draft_block_reason(essay_id)
 
 
-def gate_block(essay_id: str) -> str | None:
-    """The pack gate uses the same wait. A finished short gather does not fail."""
-    return draft_block(essay_id)
-
-
 def exhaustion_sentence(essay_id: str) -> str:
     """The found-count sentence. Empty when the gather is not in that case."""
     gather = load_gather(essay_id)

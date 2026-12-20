@@ -52,7 +52,6 @@ from essay_writer.research.sources import (
     safe_source_record_stem,
     same_source,
     short_form,
-    stable_source_id,
     stored_authors,
     stored_for_part,
     structured_authors,
@@ -129,12 +128,6 @@ def sources_path(essay_id: str) -> Path:
 def sources_path_in(folder: Path) -> Path:
     """Path to sources.json inside a sequence or staging folder."""
     return Path(folder) / SOURCES_NAME
-
-
-def has_sources_file(folder: Path) -> bool:
-    """True when ``folder`` holds a regular sources.json file."""
-    path = sources_path_in(folder)
-    return path.is_file() and not path.is_symlink()
 
 
 def read_sources_entries(folder: Path) -> list[dict[str, Any]]:
@@ -1215,13 +1208,6 @@ def stored_entries(essay_id: str) -> list[dict[str, Any]]:
     return list(_raw(essay_id).get("entries") or [])
 
 
-def matching_entry(essay_id: str, source: dict[str, Any]) -> dict[str, Any] | None:
-    """The stored entry for this source, or None when the list does not have it yet."""
-    if not isinstance(source, dict):
-        return None
-    return _match(stored_entries(essay_id), source)
-
-
 def note_file(entry: dict[str, Any] | None, essay_id: str | None = None) -> Path | None:
     """The research note a stored entry points at."""
     if not isinstance(entry, dict):
@@ -1309,16 +1295,6 @@ def uncovered_notes(essay_id: str) -> list[str]:
         if _text(entry.get("note"))
     }
     return [path.name for path in note_files(essay_id) if path.name not in listed]
-
-
-def unfinished_stage_reason(essay_id: str) -> str | None:
-    """Critical review is unfinished while a gathered note has no list entry."""
-    if uncovered_notes(essay_id):
-        return (
-            "A gathered research note is not on the citation list. "
-            "This step is not finished until every note is listed."
-        )
-    return None
 
 
 def first_write_block(essay_id: str) -> dict[str, Any] | None:
@@ -1478,36 +1454,6 @@ def reference_entries_for_token(essay_id: str, token: str) -> list[dict[str, Any
     return [entry for entry in rows if _wording_matches(folded, entry)]
 
 
-def match_token(essay_id: str, token: str) -> dict[str, Any] | None:
-    """The one list entry for this token. None when the token is not one work.
-
-    Look-up uses the source id. A short form is used only when it is stored
-    for a single work. A shared short form does not return the first work.
-    """
-    hits = reference_entries_for_token(essay_id, token)
-    if len(hits) == 1:
-        return hits[0]
-    return None
-
-
-def entry_for_short_id(essay_id: str, short_id: str) -> dict[str, Any] | None:
-    """The one usable list entry matching this short id (e.g. 'S1'), or None."""
-    target = short_id.strip() if isinstance(short_id, str) else ""
-    if not target:
-        return None
-    rows = _usable(essay_id)
-    if not rows:
-        return None
-    hits = [entry for entry in rows if _text(entry.get("short_id")) == target]
-    return hits[0] if len(hits) == 1 else None
-
-
-def match_source(essay_id: str, source: dict[str, Any]) -> dict[str, Any] | None:
-    if not list_written(essay_id):
-        return None
-    return _match(load_citation_list(essay_id)["entries"], source)
-
-
 def stored_in_text(essay_id: str, source: dict[str, Any]) -> str | None:
     """The short citation stored for this source. None when the list does not list it."""
     if not list_written(essay_id):
@@ -1582,28 +1528,6 @@ def stored_reference_lines(
 def reviewer_sources(essay_id: str) -> list[dict[str, Any]] | None:
     """The same entries the writer uses. None when the list has not been written."""
     return usable_sources(essay_id)
-
-
-def research_note_for(essay_id: str, source_id: str, *, seat: str) -> dict[str, Any]:
-    """Read the note an entry points at. The writer and the reviewer do not create one."""
-    del seat
-    presented = load_citation_list(essay_id)
-    found = None
-    for entry in presented["entries"]:
-        if _text(entry.get("source_id")) == source_id.strip():
-            found = entry
-            break
-    if found is None:
-        return {"found": False, "text": "", "gap": "", "invented": False}
-    path = _resolve_note(_text(found.get("note")), essay_id) if _text(found.get("note")) else None
-    return {
-        "found": True,
-        "text": _read_note(path),
-        "gap": _text(found.get("gap")),
-        "conflict": _text(found.get("conflict")),
-        "usable": found.get("usable") is True,
-        "invented": False,
-    }
 
 
 def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
@@ -1917,11 +1841,6 @@ def writer_sources_lines(
     ]
 
 
-def writer_sources_text(essay_id: str) -> str:
-    """Multiline saved-sources block for the writing model, or empty when none exist."""
-    return "\n".join(writer_sources_lines(essay_id))
-
-
 def saved_source_id(essay_id: str, locator: str) -> str:
     """The id already stored for this file, or empty when this is the first sight."""
     raw = _source_text(locator).replace("\\", "/")
@@ -1951,16 +1870,6 @@ def saved_source_id(essay_id: str, locator: str) -> str:
         if ident:
             return ident
     return ""
-
-
-def source_ids_for(records: list[dict[str, Any]]) -> list[str]:
-    """One stable id per record, in the same order as ``records``.
-
-    Reordering the records does not change the id of a paper. Two papers
-    that are not the same work do not receive one id. The same work keeps
-    one id, including when it is listed twice.
-    """
-    return [stable_source_id(record) for record in records]
 
 
 def _norm_lookup_text(value: str) -> str:

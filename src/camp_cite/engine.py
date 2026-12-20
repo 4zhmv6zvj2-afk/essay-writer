@@ -463,10 +463,6 @@ def _is_truthy_flag(value: object) -> bool:
     return False
 
 
-def _resolve_source_type(raw_type: str) -> SourceType:
-    return normalize_source_type(raw_type)
-
-
 def _looks_like_doi_string(raw: str) -> bool:
     text = raw.strip()
     low = text.casefold()
@@ -1013,16 +1009,6 @@ def _extract_citations_from_paragraph(
                     )
                 )
     return found
-
-
-def _extract_trailing_narrative_author(segment: str) -> str:
-    """Pull the trailing author/org phrase immediately before ``(Year)``."""
-    trimmed = segment.strip()
-    if not trimmed:
-        return ""
-    synthetic = f"{trimmed} (2020)"
-    found = extract_narrative_author_span(synthetic, len(trimmed) + 1)
-    return found[1] if found is not None else ""
 
 
 def _extract_legal_ref_slot_and_year(raw: str) -> tuple[str, str, tuple[str, ...]]:
