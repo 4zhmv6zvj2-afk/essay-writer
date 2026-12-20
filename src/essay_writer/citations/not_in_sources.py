@@ -459,7 +459,8 @@ def gather_source(
         if written_list:
             folded_loc = locator_key.casefold()
             for entry in raw_saved_entries(essay_id):
-                if not isinstance(entry, dict):
+                raw_entry: object = entry
+                if not isinstance(raw_entry, dict):
                     continue
                 ent_loc = str(entry.get("locator") or "").strip().replace("\\", "/")
                 if ent_loc.casefold() == folded_loc and canon_entry is None:

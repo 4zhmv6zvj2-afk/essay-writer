@@ -322,7 +322,7 @@ def test_open_pdf_downloads_use_only_the_shortlist(workspace, monkeypatch):
 def test_the_manual_list_uses_only_the_shortlist(workspace, monkeypatch):
     """AC-4a-rel-3: The student download list contains only the shortlist."""
     seq = open_sequence()
-    _saved, _calls, choice = _gather(seq, monkeypatch)
+    _saved, _calls, _choice = _gather(seq, monkeypatch)
     listed = _docx(work_dir(seq) / "output" / "download-list.docx")
     assert "10.1000/case24" in listed
     assert "10.1000/case01" not in listed

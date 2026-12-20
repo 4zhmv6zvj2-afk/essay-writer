@@ -22,7 +22,8 @@ _DARWIN_LIB: Any = None
 def _darwin_libsystem() -> Any | None:
     """Return macOS libSystem configured for nofollow xattr calls, or None off darwin."""
     global _DARWIN_LIB
-    if sys.platform != "darwin":
+    platform_name: str = sys.platform
+    if platform_name != "darwin":
         return None
     if _DARWIN_LIB is None:
         lib = ctypes.CDLL("/usr/lib/libSystem.B.dylib", use_errno=True)

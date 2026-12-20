@@ -118,7 +118,7 @@ def refuse(code: str, reason: str, *, next: str, **extra: Any) -> dict[str, Any]
 
 
 def phase_refusal(phase: object) -> dict[str, Any] | None:
-    if phase == PREVIEW or phase == SAVE:
+    if phase in (PREVIEW, SAVE):
         return None
     if phase is None:
         return refuse(

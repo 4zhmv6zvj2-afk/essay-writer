@@ -1021,10 +1021,10 @@ def _compute_classification_metrics(
             "f1": f1,
         }
         if weights is None:
-            entry["support"] = int(round(support))
-            entry["tp"] = int(round(tp))
-            entry["fp"] = int(round(fp))
-            entry["fn"] = int(round(fn))
+            entry["support"] = round(support)
+            entry["tp"] = round(tp)
+            entry["fp"] = round(fp)
+            entry["fn"] = round(fn)
         else:
             entry["weighted_support"] = support
             entry["ppv"] = precision

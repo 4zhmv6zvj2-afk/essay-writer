@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import os
 import time
+import warnings
 import zipfile
 from pathlib import Path
 
@@ -1157,7 +1158,9 @@ def test_docx_security_relative_tmp_symlink_duplicates_and_xml_parts(
                 zout.writestr(info, b'<!DOCTYPE foo [<!ENTITY x "y">]><x/>')
             else:
                 zout.writestr(info, zin.read(info.filename))
-        zout.writestr("word/document.xml", clean_doc)
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+            zout.writestr("word/document.xml", clean_doc)
     with pytest.raises(DocxRefusalError):
         read_docx(dup_zip)
 

@@ -430,7 +430,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         contract_sha256=contract.brief_sha256,
         evidence_sha256=catalog.catalog_sha256,
     )
-    claim_sid = [u.sentence_id for p in sec.paragraphs for u in p][0]
+    claim_sid = next(u.sentence_id for p in sec.paragraphs for u in p)
 
     mm_pdf = seq_dir / "sources" / "chart-lowtext.pdf"
     mm_pdf.write_bytes(make_standard_pdf([["10", "Figure 1"]]))
@@ -459,7 +459,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
         contract_sha256=contract.brief_sha256,
         evidence_sha256=mm_catalog.catalog_sha256,
     )
-    mm_sid = [u.sentence_id for p in mm_sec.paragraphs for u in p][0]
+    mm_sid = next(u.sentence_id for p in mm_sec.paragraphs for u in p)
     mm_pdf_paths = {"S1": mm_pdf}
     mm_idx_maps = {"S1": {"10": (0, 8)}}
 

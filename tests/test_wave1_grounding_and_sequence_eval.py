@@ -259,7 +259,7 @@ def test_single_pass_evaluation_across_all_six_former_double_gate_paths(
 def test_compute_phase_reuses_evaluation_and_reads_live_store_flags_with_zero_cross_call_caching(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seq_id, folder, store = _seed_sequence(
+    _seq_id, folder, store = _seed_sequence(
         tmp_path, monkeypatch, module="WAV1011", review_pass=True
     )
     evaluation = evaluate_sequence(store)

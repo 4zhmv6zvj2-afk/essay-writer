@@ -521,7 +521,7 @@ def _matches_failure(source: dict[str, Any], row: dict[str, Any]) -> bool:
         stem = slug(Path(locator.replace("\\", "/")).stem)
         url = slug(row.get("url"))
         title = slug(row.get("title"))
-        if len(stem) >= TOKEN_MIN and (stem == url or stem == title or (url and stem in url)):
+        if len(stem) >= TOKEN_MIN and (stem in (url, title) or (url and stem in url)):
             return True
     return False
 
@@ -814,7 +814,8 @@ def ship_annotation_issues(
     texts = _gathered_texts(essay_id, sources)
     issues: list[dict[str, str]] = []
     for source in sources:
-        if not isinstance(source, dict):
+        raw_source: object = source
+        if not isinstance(raw_source, dict):
             continue
         ident = source.get("id")
         prose, explicit = _supplied_note(source, notes)
@@ -1142,7 +1143,8 @@ def _append_citations(
     style = essay_referencing_style(essay_id)
     styled_entries: list[tuple[tuple[tuple[str, bool], ...], str]] = []
     for paper in papers:
-        if not isinstance(paper, Mapping):
+        raw_paper: object = paper
+        if not isinstance(raw_paper, Mapping):
             continue
         cited = _with_pdf_year(essay_id, dict(paper))
         _text, runs = format_reference_for_style(cited, referencing_style=style)
@@ -1266,7 +1268,8 @@ def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
     """Annotation text already stored on each source. Nothing is written."""
     notes: dict[str, str] = {}
     for source in sources:
-        if not isinstance(source, dict):
+        raw_source: object = source
+        if not isinstance(raw_source, dict):
             continue
         ident = source.get("id")
         note = source.get("annotation")

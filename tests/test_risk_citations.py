@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 from datetime import UTC, datetime
+from typing import ClassVar
 
 from docx import Document
 from helpers import ESSAY, open_sequence, unquoted_exact, write_upload
@@ -56,7 +57,7 @@ def _plant(seq: str, name: str, **source: object) -> None:
 
 class _Handle:
     status = 200
-    headers = {"Content-Type": "application/json"}
+    headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
     def __init__(self, payload: bytes) -> None:
         self._payload = payload

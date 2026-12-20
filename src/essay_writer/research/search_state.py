@@ -444,7 +444,8 @@ def verified_doi_lookup_field(
                     return found
     allowed, _digests = research_index(load_state(essay_id))
     for prior in allowed.values():
-        if not isinstance(prior, dict):
+        raw_prior: object = prior
+        if not isinstance(raw_prior, dict):
             continue
         if canonical_doi(prior.get("doi")) != target:
             continue

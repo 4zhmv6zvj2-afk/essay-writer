@@ -300,7 +300,7 @@ def test_post_sanitization_citation_markers_and_retracted_render_span() -> None:
             }
         ],
     }
-    with pytest.raises(ValueError, match="sanitization|retracted|marker"):
+    with pytest.raises(ValueError, match=r"sanitization|retracted|marker"):
         render.render_word(smuggled_body, sources_ok, {})
 
     smuggled_heading = {
@@ -312,7 +312,7 @@ def test_post_sanitization_citation_markers_and_retracted_render_span() -> None:
             }
         ],
     }
-    with pytest.raises(ValueError, match="sanitization|retracted|marker"):
+    with pytest.raises(ValueError, match=r"sanitization|retracted|marker"):
         render.render_word(smuggled_heading, sources_ok, {})
 
     smuggled_table = {
@@ -326,7 +326,7 @@ def test_post_sanitization_citation_markers_and_retracted_render_span() -> None:
             }
         ],
     }
-    with pytest.raises(ValueError, match="sanitization|retracted|marker"):
+    with pytest.raises(ValueError, match=r"sanitization|retracted|marker"):
         render.render_word(smuggled_table, sources_ok, {})
 
     # Retracted source refused directly by render_word and _PreparedRender.render_span.

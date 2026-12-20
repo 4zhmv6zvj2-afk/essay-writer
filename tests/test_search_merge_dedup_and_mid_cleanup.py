@@ -9,7 +9,7 @@ import json
 import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 from urllib.parse import parse_qs, urlparse
 
 import pytest
@@ -512,7 +512,7 @@ def test_safe_url_429_quota_cap_does_not_retry_and_preserves_ordinary_429_retrie
 
     class _Raw429:
         status = 429
-        headers = {"Content-Type": "application/json"}
+        headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
         def __init__(self, body: bytes) -> None:
             self._buf = io.BytesIO(body)
@@ -630,7 +630,7 @@ def test_consensus_quota_cap_429_redacts_secrets_and_short_circuits_remaining_sl
 
             class _OkRaw:
                 status = 200
-                headers = {"Content-Type": "application/json"}
+                headers: ClassVar[dict[str, str]] = {"Content-Type": "application/json"}
 
                 def __init__(self, data: bytes) -> None:
                     self._buf = io.BytesIO(data)

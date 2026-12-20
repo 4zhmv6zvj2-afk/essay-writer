@@ -782,7 +782,8 @@ def ensure_grok(
         report = installer()
     else:
         report = _run_grok_installer(expected_sha256)
-    if not isinstance(report, dict):
+    raw_report: object = report
+    if not isinstance(raw_report, dict):
         report = {"returncode": 1}
     binary = _setup.grokbuild_binary()
     version = _setup.grokbuild_version(binary) if binary else None
@@ -812,7 +813,7 @@ def ensure_grok(
 
 
 def install_uploaded_copy(
-    upload: Path | None = None,
+    upload: Path | str | None = None,
     *,
     dest: Path | None = None,
     reviewer: bool = True,

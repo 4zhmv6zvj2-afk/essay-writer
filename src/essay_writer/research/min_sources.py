@@ -163,7 +163,8 @@ def is_gap(record: dict[str, Any]) -> bool:
 def countable_upload(essay_id: str, raw: dict[str, Any]) -> dict[str, Any] | None:
     """A student file that would be kept and can be cited. The brief is not one."""
 
-    if not isinstance(raw, dict):
+    raw_entry: object = raw
+    if not isinstance(raw_entry, dict):
         return None
     origin = raw.get("origin")
     if origin in {"sample", "samples", "reference-list", "brief"}:
@@ -574,10 +575,7 @@ def _span_is_word_or_percent(sentence: str, start: int, end: int) -> bool:
     for match in _WORD_RANGE.finditer(sentence):
         if match.span(1) == (start, end) or match.span(2) == (start, end):
             return True
-    for match in _PERCENT.finditer(sentence):
-        if match.span(1) == (start, end):
-            return True
-    return False
+    return any(match.span(1) == (start, end) for match in _PERCENT.finditer(sentence))
 
 
 def _wordish(sentence: str) -> bool:

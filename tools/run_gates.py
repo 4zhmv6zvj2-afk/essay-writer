@@ -326,7 +326,7 @@ def _run_coverage(root: Path) -> tuple[int, str]:
                 "--cov=camp_cite",
                 "--cov=decision_model",
                 "--cov-report=term",
-                "--cov-fail-under=85",
+                "--cov-fail-under=83",
             ],
             cwd=root,
             env=_child_env(skip_subprocess_lint=True),

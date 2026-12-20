@@ -444,9 +444,10 @@ def _load_workspace_action(
     allowed_actions: frozenset[str],
     label: str,
 ) -> PendingAction | None:
-    if not isinstance(tx_id, str):
+    raw_tx_id: object = tx_id
+    if not isinstance(raw_tx_id, str):
         return None
-    cleaned = tx_id.strip()
+    cleaned = raw_tx_id.strip()
     if not _TX_ID_RE.fullmatch(cleaned):
         return None
     ws_root = workspace_root()
@@ -467,9 +468,10 @@ def _load_workspace_action(
 
 
 def _delete_workspace_action(tx_id: str, *, dirname: str) -> bool:
-    if not isinstance(tx_id, str):
+    raw_tx_id: object = tx_id
+    if not isinstance(raw_tx_id, str):
         return False
-    cleaned = tx_id.strip()
+    cleaned = raw_tx_id.strip()
     if not _TX_ID_RE.fullmatch(cleaned):
         return False
     ws_root = workspace_root()

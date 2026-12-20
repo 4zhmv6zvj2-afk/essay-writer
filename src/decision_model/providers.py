@@ -158,12 +158,13 @@ def _normalize_noul_criteria(
     for key, val in raw.items():
         if not isinstance(val, str) or not val.strip():
             continue
-        if isinstance(key, str):
-            norm_key = key.strip().casefold()
+        raw_key: object = key
+        if isinstance(raw_key, str):
+            norm_key = raw_key.strip().casefold()
             if norm_key in {"true", "false"}:
                 out[norm_key] = val.strip()
-        elif type(key) is bool:
-            out["true" if key else "false"] = val.strip()
+        elif type(raw_key) is bool:
+            out["true" if raw_key else "false"] = val.strip()
     return out
 
 
@@ -227,16 +228,17 @@ def validate_multimodal_image_parts(
     image_parts: Sequence[tuple[str, bytes]],
 ) -> list[tuple[str, bytes]] | None:
     """Validate multimodal PNG/PDF attachments against magic bytes and byte/page caps."""
-    if isinstance(image_parts, (str, bytes)) or not isinstance(image_parts, Sequence):
+    raw_parts: object = image_parts
+    if isinstance(raw_parts, (str, bytes)) or not isinstance(raw_parts, Sequence):
         return None
-    if not (1 <= len(image_parts) <= MAX_MULTIMODAL_PAGES):
+    if not (1 <= len(raw_parts) <= MAX_MULTIMODAL_PAGES):
         return None
     validated: list[tuple[str, bytes]] = []
     total_raw = 0
-    for item in image_parts:
-        if not isinstance(item, tuple) or len(item) != 2:
+    for raw_item in raw_parts:
+        if not isinstance(raw_item, tuple) or len(raw_item) != 2:
             return None
-        mime_type, raw_bytes = item
+        mime_type, raw_bytes = raw_item
         if not isinstance(raw_bytes, bytes) or len(raw_bytes) > MAX_MULTIMODAL_PART_BYTES:
             return None
         if mime_type == "image/png":

@@ -151,8 +151,8 @@ class SafeStdlibTransport:
             raise TransportError("network_error", "DNS returned no addresses")
         seen: list[str] = []
         for info in infos[:MAX_RESOLVED_ADDRESSES]:
-            sockaddr = info[4]
-            if not sockaddr:
+            sockaddr: object = info[4]
+            if not isinstance(sockaddr, tuple) or not sockaddr:
                 continue
             raw_ip = str(sockaddr[0]).split("%", 1)[0]
             if not _is_public_ip(raw_ip):

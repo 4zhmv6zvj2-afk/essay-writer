@@ -203,7 +203,7 @@ uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
-uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term # CI floor 85%
+uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term # CI floor 83%
 ```
 
 Reference docs for contributors:

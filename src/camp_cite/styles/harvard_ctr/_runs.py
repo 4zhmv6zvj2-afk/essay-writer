@@ -179,7 +179,8 @@ def _runs_for_known_source(
     chosen = ""
     score = -1
     for source in sources:
-        if not isinstance(source, Mapping):
+        raw_source: object = source
+        if not isinstance(raw_source, Mapping):
             continue
         title = str(source.get("title") or "").strip()
         raw_container = str(source.get("container") or "").strip()
@@ -530,7 +531,8 @@ def style_reference_line(
             return hit
     else:
         for source in sources:
-            if not isinstance(source, Mapping):
+            raw_source: object = source
+            if not isinstance(raw_source, Mapping):
                 continue
             styled = format_reference(source)
             if styled.text == cleaned:

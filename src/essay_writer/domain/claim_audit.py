@@ -303,9 +303,10 @@ def extract_source_author_surnames(
     out: list[str] = []
     seen_folded: set[str] = set()
     for raw in authors:
-        if not isinstance(raw, str):
+        raw_author: object = raw
+        if not isinstance(raw_author, str):
             continue
-        cleaned = " ".join(raw.split()).strip()
+        cleaned = " ".join(raw_author.split()).strip()
         if not cleaned:
             continue
         cleaned = _AUTHOR_ET_AL_TAIL_RE.sub("", cleaned).strip().rstrip(",").strip()

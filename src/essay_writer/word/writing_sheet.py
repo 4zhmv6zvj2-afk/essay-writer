@@ -125,7 +125,6 @@ def recommended_point_count(target_words: int | str | None) -> int | None:
         if parsed <= 0:
             return None
         return recommended_writing_sheet_points(parsed)
-    return None
 
 
 def _clean_text(value: object) -> str:
@@ -636,7 +635,8 @@ def _resolve_import_source(
             next="Create the writing sheet first or attach your saved writing-sheet.docx, then try importing again.",
         )
 
-    if not isinstance(source_path, str):
+    raw_source_path: object = source_path
+    if not isinstance(raw_source_path, str):
         return None, refuse(
             "writing-sheet",
             "Send source_path as a file path.",

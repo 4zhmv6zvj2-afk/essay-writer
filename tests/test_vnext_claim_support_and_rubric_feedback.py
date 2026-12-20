@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -1263,7 +1264,7 @@ def test_legacy_review_verdict_json_backward_compatibility_and_invariants(
         "reviewer_seat": "reviewer",
         "created_at": "2026-06-01T00:00:00+00:00",
     }
-    with sqlite3.connect(store.db_path) as conn:
+    with closing(sqlite3.connect(store.db_path)) as conn:
         conn.execute(
             "INSERT INTO review_verdicts (ir_sha256, passed, payload_json, created_at) VALUES (?, ?, ?, ?)",
             (latest_ms.ir_sha256, 1, json.dumps(legacy_payload), "2026-06-01T00:00:00+00:00"),

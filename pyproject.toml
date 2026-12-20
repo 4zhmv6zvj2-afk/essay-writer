@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# The coverage floor lives in [tool.coverage.report] (fail_under = 85); CI
+# The coverage floor lives in [tool.coverage.report] (fail_under = 83); CI
 # enforces it on the ubuntu 3.12 cell.
 dev = [
   "pytest>=9.2.0",
@@ -82,6 +82,8 @@ decision_model = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = ["error"]
 markers = [
   "contract: fast repo-wide policy and invariant checks",
 ]
@@ -91,7 +93,11 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "S", "RUF100"]
+select = [
+  "E", "F", "I", "UP", "B", "S",
+  "RUF006", "RUF012", "RUF013", "RUF015", "RUF019", "RUF021", "RUF043", "RUF046", "RUF059", "RUF100",
+  "SIM109", "SIM110", "SIM113", "SIM118",
+]
 # S603/S606/S607: subprocess calls use fixed argv with shell=False.
 ignore = ["E501", "S603", "S606", "S607"]
 
@@ -123,14 +129,37 @@ ignore_missing_imports = true
 check_untyped_defs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = [
+  "essay_writer.domain.*",
+  "decision_model.*",
+  "camp_cite.*",
+]
+# Expand --strict explicitly: mypy 2.4.1 applies `strict = true` globally
+# even inside [[tool.mypy.overrides]].
+disallow_any_generics = true
+disallow_subclassing_any = true
+disallow_untyped_calls = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_untyped_decorators = true
+warn_return_any = true
+no_implicit_reexport = true
+strict_equality = true
+extra_checks = true
 
 [tool.coverage.run]
 source = ["essay_writer", "camp_cite", "decision_model"]
 omit = ["tests/*"]
+branch = true
 # PEP 669 sys.monitoring is built into Python 3.12+ and preserves line counts with lower overhead.
 core = "sysmon"
+# Python 3.12-3.13 sys.monitoring cannot measure branches and falls back to ctrace.
+disable_warnings = ["no-sysmon"]
 
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-fail_under = 85
+fail_under = 83

@@ -732,7 +732,8 @@ def documents_root(override: Path | None = None) -> Path | None:
         return Path(text).expanduser()
     if os.environ.get("ESSAY_WRITER_ROOT"):
         return None
-    if sys.platform != "darwin":
+    platform_name: str = sys.platform
+    if platform_name != "darwin":
         return None
     folder = Path.home() / "Documents"
     if folder.is_dir():

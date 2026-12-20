@@ -297,7 +297,8 @@ def _annotation_issues(notes: dict[str, str]) -> list[dict[str, str]]:
     seen: dict[str, str] = {}
     issues: list[dict[str, str]] = []
     for source_id, note in notes.items():
-        if not isinstance(note, str):
+        raw_note: object = note
+        if not isinstance(raw_note, str):
             continue
         key = _flat_text(note)
         if not key:
@@ -466,7 +467,8 @@ def _door_options(
         )
     else:
         excluded = [item.strip() for item in exclude_section_ids]
-    if industry is not None and not isinstance(industry, dict):
+    raw_industry: object = industry
+    if raw_industry is not None and not isinstance(raw_industry, dict):
         return None, refuse(
             "industry",
             "Industry was not sent in a form I can read. It is not evidence.",

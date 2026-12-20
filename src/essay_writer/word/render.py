@@ -579,7 +579,8 @@ def _single_visual_text_chunks(visual: Mapping[str, Any]) -> list[str]:
 def _visual_text_chunks(visuals: Sequence[Mapping[str, Any]]) -> list[str]:
     chunks: list[str] = []
     for visual in visuals:
-        if not isinstance(visual, Mapping):
+        raw_visual: object = visual
+        if not isinstance(raw_visual, Mapping):
             continue
         chunks.extend(_single_visual_text_chunks(visual))
     return chunks
@@ -1306,7 +1307,7 @@ def _render_references_section(
         line_spacing = float(bib_layout.line_spacing)
 
     heading_align_raw = str(
-        ref_layout.get("heading_alignment") or bib_layout.heading_alignment or "left"
+        ref_layout.get("heading_alignment") or bib_layout.heading_alignment
     ).casefold()
     if heading_align_raw == "center":
         heading_align = WD_ALIGN_PARAGRAPH.CENTER
@@ -1695,7 +1696,8 @@ _SAFE_CITATION_PAGE_RE = re.compile(
 
 def sanitize_citation_page(raw_page: str) -> str | None:
     """Validate and normalize a Word CITATION ``\\p`` locator, returning None if unsafe."""
-    if not isinstance(raw_page, str):
+    raw_page_val: object = raw_page
+    if not isinstance(raw_page_val, str):
         return None
     if len(raw_page) > _MAX_CITATION_PAGE_LEN:
         return None

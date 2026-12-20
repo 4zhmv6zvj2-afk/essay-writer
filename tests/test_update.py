@@ -218,9 +218,9 @@ def test_download_refuses_a_non_github_asset_host(monkeypatch, tmp_path):
         return update.safe_url.Response(200, {}, b"archive")
 
     monkeypatch.setattr(update.safe_url, "open_url", fake)
-    with pytest.raises(update.UpdateError, match="evil.example"):
+    with pytest.raises(update.UpdateError, match=r"evil\.example"):
         update._download("https://evil.example/essay_writer-9.9.9.tar.gz", tmp_path / "asset")
-    with pytest.raises(update.UpdateError, match="github.com"):
+    with pytest.raises(update.UpdateError, match=r"github\.com"):
         update._download("http://github.com/owner/repo/archive.tar.gz", tmp_path / "asset")
     assert seen == []
 
@@ -418,6 +418,8 @@ def test_a_second_update_is_refused_and_the_lock_is_released(monkeypatch, tmp_pa
     finally:
         if holder.stdin is not None:
             holder.stdin.close()
+        if holder.stdout is not None:
+            holder.stdout.close()
         holder.wait(timeout=5)
     assert blocked["ok"] is False
     assert blocked["reason"] == "another update is already running"

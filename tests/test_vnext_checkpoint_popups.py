@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import anyio
 import pytest
@@ -1324,7 +1324,7 @@ def test_mrtr_2026_07_28_live_server_round_trips_and_guards(
             session = sentinel_sess
             protocol_version = "2026-07-28"
             request_id = "req-mrtr-1"
-            meta = {
+            meta: ClassVar[dict[str, Any]] = {
                 types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
                 types.CLIENT_CAPABILITIES_META_KEY: {"elicitation": {"form": {}}},
             }
@@ -1353,7 +1353,7 @@ def test_mrtr_2026_07_28_live_server_round_trips_and_guards(
             session = sentinel_sess
             protocol_version = "2026-07-28"
             request_id = "req-mrtr-2"
-            meta = {
+            meta: ClassVar[dict[str, Any]] = {
                 types.PROTOCOL_VERSION_META_KEY: "2026-07-28",
                 types.CLIENT_CAPABILITIES_META_KEY: {},
             }

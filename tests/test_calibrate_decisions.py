@@ -810,8 +810,8 @@ def test_pr_c_eval_only_buckets_order_invariance_and_risk_histogram() -> None:
 
     # Option-order invariance check (supported first vs contradicted first)
     sup_first, con_first = mod.order_swapped_claim_criteria()
-    assert list(sup_first.keys())[0] == "supported"
-    assert list(con_first.keys())[0] == "contradicted"
+    assert next(iter(sup_first)) == "supported"
+    assert next(iter(con_first)) == "contradicted"
     assert (
         set(sup_first.keys())
         == set(con_first.keys())

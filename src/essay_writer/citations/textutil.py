@@ -588,7 +588,8 @@ def content_words(
     The assignment gate reads its ask with ordered=True. The body-cite gate
     reads claim words with ordered=False, where repeats do not matter.
     """
-    if not isinstance(text, str):
+    raw_text: object = text
+    if not isinstance(raw_text, str):
         return []
     found: list[str] = []
     seen: set[str] = set()

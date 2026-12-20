@@ -614,7 +614,8 @@ def record_read_gaps(folder: Path, gaps: list[dict[str, Any]]) -> Path | None:
         merged: list[dict[str, Any]] = []
         seen: set[tuple[object, ...]] = set()
         for item in [*_load_gaps(path), *gaps]:
-            if not isinstance(item, dict):
+            raw_item: object = item
+            if not isinstance(raw_item, dict):
                 continue
             key = _gap_key(item)
             if key in seen:

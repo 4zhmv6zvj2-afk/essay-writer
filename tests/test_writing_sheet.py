@@ -497,7 +497,7 @@ def test_security_refuses_symlinks_oversized_and_corrupt_archives(tmp_path: Path
     bomb_buf = io.BytesIO()
     with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("word/document.xml", b"a" * (21 * 1024 * 1024))
-    with pytest.raises(ValueError, match="oversized|limit"):
+    with pytest.raises(ValueError, match=r"oversized|limit"):
         extract_writing_sheet(bomb_buf.getvalue())
 
 
