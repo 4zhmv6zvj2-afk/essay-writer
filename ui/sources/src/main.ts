@@ -1733,10 +1733,90 @@ function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVG
   return svg;
 }
 
+const DECISION_STAGE_LABELS: Record<string, string> = {
+  claim_audit_text: "Decision AI · Claim check",
+  claim_audit_visual: "Decision AI · PDF page check",
+  plan_audit: "Decision AI · Plan check",
+  discovery_rerank: "Decision AI · Source ranking",
+};
+
+interface DecisionAiSummary {
+  hasDecisionAi: boolean;
+  stagePills: string[];
+  verdictPill: { label: string; tone: ActivityTone } | null;
+  usedLocalBackup: boolean;
+}
+
+function summarizeDecisionAi(payload: SourcesViewPayload): DecisionAiSummary {
+  const lanes = payload.decision_ai_audit?.lanes ?? [];
+  const usedLocalBackup = (payload.decision_ai_audit?.fallback_to_local_count ?? 0) > 0;
+
+  let supported = 0;
+  let contradicted = 0;
+  let overclaims = 0;
+  let notAddressed = 0;
+  let uncertain = 0;
+  let totalVerdicts = 0;
+  for (const src of payload.sources) {
+    const v = src.decision_verdicts;
+    if (!v || v.total <= 0) {
+      continue;
+    }
+    supported += v.supported;
+    contradicted += v.contradicted;
+    overclaims += v.overclaims;
+    notAddressed += v.not_addressed;
+    uncertain += v.uncertain;
+    totalVerdicts += v.total;
+  }
+
+  const seenStages = new Set<string>();
+  const stagePills: string[] = [];
+  for (const lane of lanes) {
+    if (
+      !seenStages.has(lane.stage) &&
+      Object.prototype.hasOwnProperty.call(DECISION_STAGE_LABELS, lane.stage)
+    ) {
+      seenStages.add(lane.stage);
+      stagePills.push(DECISION_STAGE_LABELS[lane.stage]);
+    }
+  }
+
+  let verdictPill: { label: string; tone: ActivityTone } | null = null;
+  if (totalVerdicts > 0) {
+    const flagged = contradicted + overclaims + notAddressed;
+    if (flagged > 0) {
+      verdictPill = {
+        label: `${flagged} claim${flagged === 1 ? "" : "s"} to check`,
+        tone: contradicted > 0 ? "danger" : "warn",
+      };
+    } else if (uncertain > 0) {
+      verdictPill = {
+        label: `${uncertain} claim${uncertain === 1 ? "" : "s"} uncertain`,
+        tone: "neutral",
+      };
+    } else if (supported > 0) {
+      verdictPill = {
+        label: `${supported} claim${supported === 1 ? "" : "s"} supported`,
+        tone: "ok",
+      };
+    }
+  }
+
+  return {
+    hasDecisionAi: lanes.length > 0 || totalVerdicts > 0,
+    stagePills,
+    verdictPill,
+    usedLocalBackup,
+  };
+}
+
 function buildFlowGraph(
+  payload: SourcesViewPayload,
   activity: ActivityViewPayload,
   selection: FlowSelection,
 ): HTMLElement {
+  const decisionAi = summarizeDecisionAi(payload);
   const frame = el("div", "flow-frame");
   const scroll = el("div", "flow-scroll");
   const canvas = el("div", "flow-canvas");
@@ -1823,13 +1903,15 @@ function buildFlowGraph(
       id: "fact_check",
       left: 394,
       title: roleById.get("fact_check")?.label || "Fact Check",
-      tooltip:
-        roleById.get("fact_check")?.description ||
-        "Checks quotes, page numbers & references against your PDFs (no AI)",
+      tooltip: decisionAi.hasDecisionAi
+        ? "PDF checks plus Decision AI"
+        : "Checks quotes, page numbers & references against your PDFs (no AI)",
       badge: roleById.get("fact_check")?.status_label || "Waiting for draft",
       tone: roleById.get("fact_check")?.tone || "neutral",
-      tag: "No AI",
-      tagTooltip: "Checks quotes, page numbers & references against your PDFs (no AI)",
+      tag: decisionAi.hasDecisionAi ? "Decision AI" : "No AI",
+      tagTooltip: decisionAi.hasDecisionAi
+        ? "PDF checks plus Decision AI"
+        : "Checks quotes, page numbers & references against your PDFs (no AI)",
     },
     {
       id: "reviewer",
@@ -2108,11 +2190,15 @@ function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
 }
 
 function buildSelectedDetailPanel(
+  payload: SourcesViewPayload,
   activity: ActivityViewPayload,
   selection: FlowSelection,
 ): HTMLElement {
   const panel = el("section", "detail-panel");
   panel.setAttribute("aria-live", "polite");
+  const isFactCheckView =
+    (selection.kind === "node" && selection.id === "fact_check") ||
+    (selection.kind === "edge" && selection.id === "fact_check_to_reviewer");
 
   const roleById = new Map<string, ActivityRoleSummary>();
   for (const r of activity.roles) {
@@ -2179,6 +2265,28 @@ function buildSelectedDetailPanel(
     header.appendChild(badges);
   }
   panel.appendChild(header);
+
+  if (isFactCheckView) {
+    const decisionAi = summarizeDecisionAi(payload);
+    const strip = el("div", "detail-badges");
+    if (decisionAi.hasDecisionAi) {
+      strip.appendChild(el("span", "pill pill-unused", "PDF checks"));
+      for (const stageLabel of decisionAi.stagePills) {
+        strip.appendChild(el("span", "pill pill-planned", stageLabel));
+      }
+      if (decisionAi.verdictPill) {
+        strip.appendChild(
+          el("span", tonePillClass(decisionAi.verdictPill.tone), decisionAi.verdictPill.label),
+        );
+      }
+      if (decisionAi.usedLocalBackup) {
+        strip.appendChild(el("span", "pill pill-unused", "Local backup used"));
+      }
+    } else {
+      strip.appendChild(el("span", "pill pill-unused", "No AI"));
+    }
+    panel.appendChild(strip);
+  }
 
   if (isFinalNode) {
     const readyWrap = el("div", "detail-section");
@@ -2299,8 +2407,8 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
     return wrap;
   }
   const selection = ensureFlowSelection(payload.active_essay_id, activity);
-  wrap.appendChild(buildFlowGraph(activity, selection));
-  wrap.appendChild(buildSelectedDetailPanel(activity, selection));
+  wrap.appendChild(buildFlowGraph(payload, activity, selection));
+  wrap.appendChild(buildSelectedDetailPanel(payload, activity, selection));
   return wrap;
 }
 
