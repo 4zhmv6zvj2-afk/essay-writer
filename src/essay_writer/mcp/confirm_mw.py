@@ -897,7 +897,13 @@ def build_elicitation_form_params(
         fresh_start = pending.payload.get("fresh_start") is True
         parent_archived = bool(pending.payload.get("parent_archived", True))
         raw_target = pending.payload.get("target_stage")
-        target_stage = 1 if (not isinstance(raw_target, bool) and raw_target == 1) else 2
+        target_stage = (
+            1
+            if (
+                isinstance(raw_target, int) and not isinstance(raw_target, bool) and raw_target == 1
+            )
+            else 2
+        )
         rf_copy = roll_forward_popup_copy(
             lang=lang,
             parent_num=parent_num,

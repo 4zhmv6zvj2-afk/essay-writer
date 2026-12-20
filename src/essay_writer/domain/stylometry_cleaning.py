@@ -10,7 +10,9 @@ from essay_writer.domain.ir import SeedKind
 from essay_writer.domain.manuscript_codec import strip_citation_markers
 
 WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'\u2019][A-Za-z]+)*")
-CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+CJK_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
+)
 INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”')
 EMAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"

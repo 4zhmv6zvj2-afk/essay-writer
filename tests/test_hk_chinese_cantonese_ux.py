@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from essay_writer.domain.stylometry import (
 from essay_writer.domain.stylometry_cleaning import classify_student_seed, contains_cjk
 from essay_writer.engine.fsm import STUDENT_NOTE_INSTRUCTIONS, apply_micro_writing_sheet
 from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
+from essay_writer.install.setup import essay_setup
 from essay_writer.mcp.confirm_mw import (
     build_confirmation_prompt,
     build_elicitation_form_params,
@@ -47,6 +49,7 @@ from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.setup_store import canonical_record_path
 from essay_writer.workspace.ui_language import (
     DEFAULT_UI_LANGUAGE,
+    MAX_SETUP_JSON_BYTES,
     SUPPORTED_UI_LANGUAGES,
     load_ui_language,
     normalize_ui_language,
@@ -111,7 +114,10 @@ def _tool_spec(name: str) -> Any:
 
 
 def _pending(
-    action: str, *, payload: dict[str, Any] | None = None, preview: str = "Preview text"
+    action: str,
+    *,
+    payload: dict[str, Any] | None = None,
+    preview: str = "Preview text",
 ) -> PendingAction:
     return PendingAction(
         tx_id=f"tx-{action}-123456",
@@ -124,15 +130,9 @@ def _pending(
     )
 
 
-# ---------------------------------------------------------------------------
-# 1. Chinese / Traditional / Cantonese / Full-width Stage Parser
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
-        # Existing English / numeric
         (None, 4),
         ("", 4),
         (1, 1),
@@ -143,7 +143,6 @@ def _pending(
         ("phase 2", 2),
         ("drafting", 3),
         ("verify and revise", 4),
-        # Full-width digits & punctuation
         ("１", 1),
         ("２", 2),
         ("３", 3),
@@ -153,7 +152,6 @@ def _pending(
         ("階段四 — 檢查", 4),
         ("階段一 - 改題目", 1),
         ("STAGE ２ — 資料", 2),
-        # Chinese stage prefixes / numerals
         ("階段1", 1),
         ("阶段1", 1),
         ("第1階段", 1),
@@ -163,7 +161,6 @@ def _pending(
         ("第二步", 2),
         ("第三步", 3),
         ("第4步", 4),
-        # Stage 1 aliases
         ("一", 1),
         ("題目", 1),
         ("题目", 1),
@@ -182,7 +179,6 @@ def _pending(
         ("改要求", 1),
         ("改語氣", 1),
         ("改语气", 1),
-        # Stage 2 aliases
         ("二", 2),
         ("資料", 2),
         ("资料", 2),
@@ -206,7 +202,6 @@ def _pending(
         ("重新计划", 2),
         ("從頭計劃", 2),
         ("从头计划", 2),
-        # Stage 3 aliases
         ("三", 3),
         ("寫作", 3),
         ("写作", 3),
@@ -220,7 +215,6 @@ def _pending(
         ("写作单", 3),
         ("草稿紙", 3),
         ("草稿纸", 3),
-        # Stage 4 aliases
         ("四", 4),
         ("檢查", 4),
         ("检查", 4),
@@ -281,17 +275,13 @@ def test_parse_roll_forward_stage_hk_cantonese_and_simplified(raw: Any, expected
         "第一二階段",
         "隨便亂打",
         "幫我直接搞掂",
+        "階段一" + " " * 260,
         True,
     ],
 )
 def test_parse_roll_forward_stage_blocks_stage5_and_unrecognized_chinese(blocked: Any) -> None:
     with pytest.raises(RollForwardStageError):
         parse_roll_forward_stage(blocked)
-
-
-# ---------------------------------------------------------------------------
-# 2. HK Traditional + Simplified Brief / Rubric Auto-Detection
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -326,7 +316,6 @@ def test_brief_detection_accepts_hk_traditional_and_simplified_filenames(
     else:
         target.write_text(content, encoding="utf-8")
 
-    # Unrelated Chinese note and symlinked brief must be ignored.
     (folder / "個人筆記.md").write_text("Unrelated note mentioning APA 7th.", encoding="utf-8")
     outside = tmp_path / "outside-brief.md"
     outside.write_text("Outside APA 7th leak.", encoding="utf-8")
@@ -341,28 +330,24 @@ def test_brief_detection_accepts_hk_traditional_and_simplified_filenames(
     assert expected_style in detected["detected_styles"]
 
 
-# ---------------------------------------------------------------------------
-# 3. Micro Writing Sheet CJK / Cantonese / HK Chinglish Handling
-# ---------------------------------------------------------------------------
-
-
 def test_contains_cjk_and_classify_student_seed() -> None:
     assert contains_cjk("香港房屋政策") is True
     assert contains_cjk("我覺得 housing supply is not enough 因為政府冇起夠樓 @S1") is True
     assert contains_cjk("简体中文笔记") is True
+    assert contains_cjk("𨋢") is True
+    assert contains_cjk("𡃁") is True
     assert contains_cjk("Housing supply remains tight across urban districts.") is False
 
-    # Pure Traditional, Cantonese, Simplified, and mixed Chinglish (with English finite verbs) -> bullet
     for text in (
         "香港政府應該加快重建棕地以增加公屋供應。",
         "我覺得政府應該起多啲公屋幫基層家庭 @S1",
         "我认为公共住房政策需要兼顾交通便利度。",
         "我覺得 housing supply is not enough 因為政府冇起夠樓 @S1",
         "This policy are good because 幫到好多市民",
+        "This building lift is broken and 𨋢 is too slow for residents",
     ):
         assert classify_student_seed(text) == "bullet", text
 
-    # English seeds stay unaffected
     assert (
         classify_student_seed("Public housing lowers rent pressure for low-income families.")
         == "complete_sentence"
@@ -409,7 +394,6 @@ def test_apply_micro_writing_sheet_all_cjk_and_chinglish_preserves_profile_and_a
     assert [n.raw_text for n in manuscript.seed_notes] == [n.raw_text for n in cjk_notes]
     assert [n.citation_ids for n in manuscript.seed_notes] == [("S1",), ("S2",)]
 
-    # Existing profile (e.g., esl_plain) is preserved verbatim on all-CJK re-import.
     store2 = _seed_store(tmp_path / "second", monkeypatch, module="HKU3002")
     esl = esl_plain_profile()
     store2.save_profile(esl, actor="student")
@@ -457,19 +441,12 @@ def test_apply_micro_writing_sheet_mixed_english_and_cantonese_calibrates_englis
     assert len(ms_mix.seed_notes) == 2
     assert ms_mix.seed_notes[1].citation_ids == ("S1",)
 
-    # Sanity check STUDENT_NOTE_INSTRUCTIONS mentions Chinese, Cantonese, and mixed Chinglish.
     assert "Chinese" in STUDENT_NOTE_INSTRUCTIONS
     assert "Cantonese" in STUDENT_NOTE_INSTRUCTIONS
     assert "mixed Chinglish" in STUDENT_NOTE_INSTRUCTIONS
 
-    # Confirm compute_stylometric_profile was not called with the Cantonese note text in mixed mode.
     raw_en_only = compute_stylometric_profile([en_note.raw_text], mode="writing_sheet")
     assert prof_mix.sentence_len_mean == raw_en_only.sentence_len_mean
-
-
-# ---------------------------------------------------------------------------
-# 4. ui_language Store + essay_system(action="set_language" / "health")
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -522,7 +499,10 @@ def test_normalize_ui_language_aliases(raw: str, expected: str) -> None:
     assert normalize_ui_language(raw, strict=False) == expected
 
 
-@pytest.mark.parametrize("bad", [None, "", "   ", "fr", "ja", "zh\nhk", 123, True, ["zh-HK"]])
+@pytest.mark.parametrize(
+    "bad",
+    [None, "", "   ", "fr", "ja", "zh\nhk", "en" + " " * 260, 123, True, ["zh-HK"]],
+)
 def test_normalize_ui_language_invalid_handling(bad: Any) -> None:
     assert normalize_ui_language(bad, strict=False) == DEFAULT_UI_LANGUAGE
     with pytest.raises(ValueError) as exc_info:
@@ -538,18 +518,15 @@ def test_ui_language_store_mcp_and_security_guards(
     monkeypatch.delenv("ESSAY_WRITER_UI_LANGUAGE", raising=False)
     setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 
-    # Single-owner hygiene: ui_language.py must not reference the secrets filename literal.
     src_text = (
         Path(__file__).resolve().parents[1] / "src/essay_writer/workspace/ui_language.py"
     ).read_text(encoding="utf-8")
     assert "setup.secrets" + ".json" not in src_text
 
-    # Schema exposes set_language and ui_language.
     sys_spec = _tool_spec("essay_system")
     assert "set_language" in sys_spec.input_schema["properties"]["action"]["enum"]
     assert sys_spec.input_schema["properties"]["ui_language"] == {"type": "string"}
 
-    # Seed existing setup.json keys and confirm save_ui_language preserves them.
     record = canonical_record_path()
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(
@@ -569,19 +546,16 @@ def test_ui_language_store_mcp_and_security_guards(
     assert saved["openalex_key"] is False
     assert saved["ui_language"] == "yue"
 
-    # health reports persisted ui_language.
     res_health = dispatch_writer_tool("essay_system", {"action": "health"})
     assert res_health.structured_content is not None
     assert res_health.structured_content["data"]["health"]["ui_language"] == "yue"
 
-    # Env override takes precedence when valid; invalid env value falls back to saved setup.
     monkeypatch.setenv("ESSAY_WRITER_UI_LANGUAGE", "簡體中文")
     assert load_ui_language() == "zh-CN"
     monkeypatch.setenv("ESSAY_WRITER_UI_LANGUAGE", "invalid-lang")
     assert load_ui_language() == "yue"
     monkeypatch.delenv("ESSAY_WRITER_UI_LANGUAGE", raising=False)
 
-    # Invalid / empty / non-string via MCP refused cleanly as invalid-input.
     for bad in ("", "   ", "klingon", 42, True):
         res_bad = dispatch_writer_tool(
             "essay_system", {"action": "set_language", "ui_language": bad}
@@ -590,13 +564,11 @@ def test_ui_language_store_mcp_and_security_guards(
         assert res_bad.structured_content is not None
         assert res_bad.structured_content["error_code"] == "invalid-input"
 
-    # Unknown action lists set_language.
     res_unk = dispatch_writer_tool("essay_system", {"action": "does_not_exist"})
     assert res_unk.is_error is True
     assert res_unk.structured_content is not None
     assert "set_language" in res_unk.structured_content["summary"]
 
-    # Corrupt JSON / non-dict / bad UTF-8: load falls back to "en", save refuses to wipe.
     record.write_text("{not valid json", encoding="utf-8")
     assert load_ui_language() == "en"
     with pytest.raises(ValueError):
@@ -610,7 +582,19 @@ def test_ui_language_store_mcp_and_security_guards(
     record.write_bytes(b"\xff\xfe\x00\x01")
     assert load_ui_language() == "en"
 
-    # Symlinked setup.json refused on save and ignored on load.
+    record.write_text(
+        json.dumps({"ui_language": "zh-HK", "pad": "x" * (MAX_SETUP_JSON_BYTES + 1)}),
+        encoding="utf-8",
+    )
+    assert load_ui_language() == "en"
+    with pytest.raises(ValueError):
+        save_ui_language("zh-HK")
+
+    record.write_text("[" * 2000 + "]" * 2000, encoding="utf-8")
+    assert load_ui_language() == "en"
+    with pytest.raises(ValueError):
+        save_ui_language("zh-HK")
+
     record.unlink()
     outside = tmp_path / "outside-setup.json"
     outside.write_text(json.dumps({"ui_language": "zh-CN"}), encoding="utf-8")
@@ -625,7 +609,6 @@ def test_ui_language_store_mcp_and_security_guards(
     assert res_sym.structured_content is not None
     assert res_sym.structured_content["error_code"] == "symlink-refused"
 
-    # Symlinked parent directory refused on save.
     record.unlink()
     real_dir = tmp_path / "real-setup-dir"
     real_dir.mkdir()
@@ -637,7 +620,16 @@ def test_ui_language_store_mcp_and_security_guards(
     with pytest.raises(OSError):
         save_ui_language("zh-HK")
 
-    # Repo checkout write refused.
+    rel_target = tmp_path / "rel-target"
+    rel_target.mkdir()
+    rel_link = tmp_path / "rel-link"
+    rel_link.symlink_to(rel_target)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", "rel-link")
+    assert load_ui_language() == "en"
+    with pytest.raises(OSError):
+        save_ui_language("zh-HK")
+
     repo_record = Path(__file__).resolve().parents[1] / "src" / "essay_writer" / "setup.json"
     monkeypatch.setattr(
         "essay_writer.workspace.ui_language.canonical_record_path",
@@ -647,9 +639,56 @@ def test_ui_language_store_mcp_and_security_guards(
         save_ui_language("zh-HK")
 
 
-# ---------------------------------------------------------------------------
-# 5. Localized Native MCP Form Elicitation Popups
-# ---------------------------------------------------------------------------
+def test_essay_setup_preserves_ui_language_in_canonical_and_mirror_records(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ESSAY_WRITER_UI_LANGUAGE", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
+    fake_home = tmp_path / "home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "no-cloud")
+
+    install_root = tmp_path / "private-install"
+    install_root.mkdir()
+    os.chmod(install_root, 0o700)
+    app_path = install_root / "store"
+    kb1_path = install_root / "vault"
+
+    res_set = dispatch_writer_tool(
+        "essay_system", {"action": "set_language", "ui_language": "zh-HK"}
+    )
+    assert res_set.is_error is False
+    canonical = fake_home / ".essay-writer" / "setup.json"
+    assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "zh-HK"
+
+    preview = essay_setup(
+        app_path=str(app_path),
+        kb1_path=str(kb1_path),
+        step="preview",
+        acknowledge_skipped_searches=True,
+    )
+    assert preview["ok"] is True
+
+    saved = essay_setup(
+        app_path=str(app_path),
+        kb1_path=str(kb1_path),
+        step="save",
+        acknowledge_skipped_searches=True,
+    )
+    assert saved["ok"] is True
+    assert saved["wrote"] is True
+
+    canonical_data = json.loads(canonical.read_text(encoding="utf-8"))
+    mirror_path = install_root / "setup.json"
+    assert mirror_path.is_file()
+    mirror_data = json.loads(mirror_path.read_text(encoding="utf-8"))
+
+    for payload in (canonical_data, mirror_data):
+        assert payload["ui_language"] == "zh-HK"
+        assert payload["app_path"] == str(app_path.resolve())
+        assert payload["kb1"] == str(kb1_path.resolve())
+    assert load_ui_language() == "zh-HK"
 
 
 @pytest.mark.parametrize("lang", ["zh-HK", "yue", "zh-CN"])
@@ -692,7 +731,6 @@ def test_localized_popups_cover_all_actions_and_keep_ascii_consts(lang: str) -> 
         assert [item["const"] for item in one_of] == ["confirm", "discard"]
         assert all(contains_cjk(item["title"]) for item in one_of)
 
-    # roll_forward: normal + fresh_start Stage 1 + fresh_start Stage 2
     for payload in (
         {
             "kind": "roll_forward",
@@ -736,7 +774,6 @@ def test_localized_popups_cover_all_actions_and_keep_ascii_consts(lang: str) -> 
         assert contains_cjk(props["other_stage"]["title"])
         assert contains_cjk(props["other_stage"]["description"])
 
-    # reopen_module_roll_forward: normal + fresh_start
     for fresh in (False, True):
         p = _pending(
             "reopen_module_roll_forward",
@@ -750,7 +787,6 @@ def test_localized_popups_cover_all_actions_and_keep_ascii_consts(lang: str) -> 
         assert contains_cjk(props["other_stage"]["title"])
         assert contains_cjk(props["other_stage"]["description"])
 
-    # Tampered fresh_start="false" treated as normal roll-forward (Stage 4), bool target_stage=True -> Stage 2.
     p_tampered = _pending(
         "roll_forward",
         payload={"parent_num": 1, "child_num": 2, "fresh_start": "false", "target_stage": 2},
@@ -758,12 +794,20 @@ def test_localized_popups_cover_all_actions_and_keep_ascii_consts(lang: str) -> 
     req_tampered = build_elicitation_request(p_tampered, ui_language=lang)["params"]
     assert "4" in req_tampered["requestedSchema"]["properties"]["decision"]["oneOf"][0]["title"]
 
-    p_bool_stage = _pending(
-        "roll_forward",
-        payload={"parent_num": 1, "child_num": 2, "fresh_start": True, "target_stage": True},
-    )
-    req_bool_stage = build_elicitation_request(p_bool_stage, ui_language=lang)["params"]
-    assert "2" in req_bool_stage["requestedSchema"]["properties"]["decision"]["oneOf"][0]["title"]
+    for bad_stage in (True, 1.0):
+        p_bad_stage = _pending(
+            "roll_forward",
+            payload={
+                "parent_num": 1,
+                "child_num": 2,
+                "fresh_start": True,
+                "target_stage": bad_stage,
+            },
+        )
+        req_bad_stage = build_elicitation_request(p_bad_stage, ui_language=lang)["params"]
+        assert (
+            "2" in req_bad_stage["requestedSchema"]["properties"]["decision"]["oneOf"][0]["title"]
+        )
 
 
 def test_popup_defaults_from_persisted_ui_language_and_invalid_fallback(
@@ -783,15 +827,9 @@ def test_popup_defaults_from_persisted_ui_language_and_invalid_fallback(
     mrtr = build_mrtr_input_required(pending)
     assert contains_cjk(mrtr.input_requests["confirm"].params.message)
 
-    # Invalid explicit ui_language falls back cleanly to exact English copy.
     req_invalid = build_elicitation_request(pending, ui_language="klingon")["params"]
     assert req_invalid["message"].startswith("Checkpoint 1 — Approve Essay Plan")
     assert req_invalid["requestedSchema"]["properties"]["decision"]["title"] == "Plan approval"
-
-
-# ---------------------------------------------------------------------------
-# 6. Prompts Stay Under 6 KB and Carry Chinese / Cantonese / set_language
-# ---------------------------------------------------------------------------
 
 
 def test_prompts_include_hk_chinese_cantonese_guidance_and_stay_under_budget() -> None:

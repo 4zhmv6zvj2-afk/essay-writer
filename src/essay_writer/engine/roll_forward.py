@@ -321,7 +321,7 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         if raw == 5:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > 256:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
     normalized = unicodedata.normalize("NFKC", raw)

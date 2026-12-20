@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
-from essay_writer.workspace.paths import has_symlink_ancestor, load_saved_setup
+from essay_writer.workspace.paths import has_symlink_ancestor
 from essay_writer.workspace.setup_store import (
     canonical_record_path,
     ensure_setup_dir,
@@ -28,6 +28,8 @@ UiLanguage = Literal["en", "zh-HK", "yue", "zh-CN"]
 DEFAULT_UI_LANGUAGE: Final[UiLanguage] = "en"
 SUPPORTED_UI_LANGUAGES: Final[tuple[UiLanguage, ...]] = ("en", "zh-HK", "yue", "zh-CN")
 ENV_UI_LANGUAGE: Final[str] = "ESSAY_WRITER_UI_LANGUAGE"
+MAX_SETUP_JSON_BYTES: Final[int] = 256 * 1024
+_MAX_RAW_LANGUAGE_LEN: Final[int] = 256
 
 _SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ \t_\-]+")
 
@@ -92,7 +94,7 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE
-    if "\x00" in raw or "\n" in raw or "\r" in raw:
+    if "\x00" in raw or "\n" in raw or "\r" in raw or len(raw) > _MAX_RAW_LANGUAGE_LEN:
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE
@@ -119,7 +121,7 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
 
 
 def _read_regular_json_dict(path: Path) -> dict[str, Any]:
-    """Read a regular non-symlink JSON object from ``path`` via ``O_NOFOLLOW``."""
+    """Read a regular non-symlink JSON object from ``path`` via ``O_NOFOLLOW`` with a 256 KiB cap."""
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
@@ -128,17 +130,28 @@ def _read_regular_json_dict(path: Path) -> dict[str, Any]:
     )
     fd = os.open(path, flags)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
             raise OSError("Setup record must be a regular file.")
-        with os.fdopen(fd, "r", encoding="utf-8") as handle:
-            fd = -1
-            raw_text = handle.read()
+        if st.st_size > MAX_SETUP_JSON_BYTES:
+            raise ValueError("Existing setup file exceeds the maximum supported size.")
+        chunks: list[bytes] = []
+        total = 0
+        limit = MAX_SETUP_JSON_BYTES + 1
+        while total < limit:
+            chunk = os.read(fd, min(65536, limit - total))
+            if not chunk:
+                break
+            total += len(chunk)
+            chunks.append(chunk)
+        if total > MAX_SETUP_JSON_BYTES:
+            raise ValueError("Existing setup file exceeds the maximum supported size.")
     finally:
-        if fd >= 0:
-            os.close(fd)
+        os.close(fd)
+    raw_text = b"".join(chunks).decode("utf-8")
     try:
         loaded = json.loads(raw_text)
-    except json.JSONDecodeError as exc:
+    except (json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Existing setup file could not be read as valid JSON.") from exc
     if not isinstance(loaded, dict):
         raise ValueError("Existing setup file must contain a JSON object.")
@@ -146,7 +159,8 @@ def _read_regular_json_dict(path: Path) -> dict[str, Any]:
 
 
 def _refuse_symlink_record(record_path: Path) -> None:
-    if record_path.is_symlink() or has_symlink_ancestor(record_path):
+    abs_path = Path(os.path.abspath(record_path))
+    if abs_path.is_symlink() or has_symlink_ancestor(abs_path):
         raise OSError("Setup record path cannot be or sit inside a symbolic link.")
 
 
@@ -160,25 +174,14 @@ def load_ui_language() -> UiLanguage:
             pass
 
     record_path = canonical_record_path()
-    if record_path.is_symlink() or has_symlink_ancestor(record_path):
-        return DEFAULT_UI_LANGUAGE
-
     try:
-        saved = load_saved_setup()
-    except (OSError, UnicodeDecodeError, ValueError):
+        _refuse_symlink_record(record_path)
+        data = _read_regular_json_dict(record_path)
+    except FileNotFoundError:
         return DEFAULT_UI_LANGUAGE
-
-    if isinstance(saved, dict):
-        return normalize_ui_language(saved.get("ui_language"), strict=False)
-
-    if record_path.is_file():
-        try:
-            data = _read_regular_json_dict(record_path)
-        except (OSError, UnicodeDecodeError, ValueError):
-            return DEFAULT_UI_LANGUAGE
-        return normalize_ui_language(data.get("ui_language"), strict=False)
-
-    return DEFAULT_UI_LANGUAGE
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return DEFAULT_UI_LANGUAGE
+    return normalize_ui_language(data.get("ui_language"), strict=False)
 
 
 def save_ui_language(raw: str) -> UiLanguage:
@@ -191,11 +194,10 @@ def save_ui_language(raw: str) -> UiLanguage:
     with setup_lock(record_path):
         ensure_setup_dir(record_path.parent)
         _refuse_symlink_record(record_path)
-        data: dict[str, Any] = {}
-        if record_path.exists() or record_path.is_symlink():
-            if not record_path.is_file():
-                raise OSError("Setup record must be a regular file.")
+        try:
             data = _read_regular_json_dict(record_path)
+        except FileNotFoundError:
+            data = {}
         data["ui_language"] = lang
         replace_text(record_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
     return lang
