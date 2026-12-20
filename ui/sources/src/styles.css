@@ -479,7 +479,7 @@ body {
   top: 100%;
   right: 0;
   z-index: 30;
-  width: min(260px, calc(100vw - 56px));
+  width: min(265px, calc(100vw - 56px));
   padding-top: 6px;
 }
 

@@ -167,6 +167,35 @@ class SourceReviewNote:
 
 
 @dataclass(frozen=True)
+class SourceDecisionVerdicts:
+    supported: int = 0
+    overclaims: int = 0
+    contradicted: int = 0
+    not_addressed: int = 0
+    uncertain: int = 0
+
+    @property
+    def total(self) -> int:
+        return (
+            self.supported
+            + self.overclaims
+            + self.contradicted
+            + self.not_addressed
+            + self.uncertain
+        )
+
+    def to_dict(self) -> dict[str, int]:
+        return {
+            "supported": self.supported,
+            "overclaims": self.overclaims,
+            "contradicted": self.contradicted,
+            "not_addressed": self.not_addressed,
+            "uncertain": self.uncertain,
+            "total": self.total,
+        }
+
+
+@dataclass(frozen=True)
 class SourceCardView:
     source_id: str
     status: SourceStatus
@@ -189,6 +218,7 @@ class SourceCardView:
     printed_pages: tuple[str, ...]
     draft_citations: tuple[SourceDraftCitation, ...] = ()
     verification_status: SourceVerificationStatus | None = None
+    decision_verdicts: SourceDecisionVerdicts | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -213,6 +243,9 @@ class SourceCardView:
             "printed_pages": list(self.printed_pages),
             "draft_citations": [c.to_dict() for c in self.draft_citations],
             "verification_status": self.verification_status,
+            "decision_verdicts": (
+                self.decision_verdicts.to_dict() if self.decision_verdicts is not None else None
+            ),
         }
 
 
@@ -751,6 +784,14 @@ def _match_planned_claim_backing(
 def _has_any_float(value: Any) -> bool:
     if isinstance(value, float):
         return True
+    if isinstance(value, SourceDecisionVerdicts):
+        return (
+            _has_any_float(value.supported)
+            or _has_any_float(value.overclaims)
+            or _has_any_float(value.contradicted)
+            or _has_any_float(value.not_addressed)
+            or _has_any_float(value.uncertain)
+        )
     if isinstance(value, DecisionAuditSummary):
         return (
             _has_any_float(value.lanes)
@@ -909,6 +950,33 @@ def _coerce_nonneg_int(raw: object) -> int | None:
     return raw
 
 
+def _coerce_source_decision_verdicts(raw: object) -> SourceDecisionVerdicts | None:
+    if raw is None or _has_any_float(raw):
+        return None
+    if isinstance(raw, SourceDecisionVerdicts):
+        supported = _coerce_nonneg_int(raw.supported) or 0
+        overclaims = _coerce_nonneg_int(raw.overclaims) or 0
+        contradicted = _coerce_nonneg_int(raw.contradicted) or 0
+        not_addressed = _coerce_nonneg_int(raw.not_addressed) or 0
+        uncertain = _coerce_nonneg_int(raw.uncertain) or 0
+    elif isinstance(raw, Mapping):
+        supported = _coerce_nonneg_int(raw.get("supported")) or 0
+        overclaims = _coerce_nonneg_int(raw.get("overclaims")) or 0
+        contradicted = _coerce_nonneg_int(raw.get("contradicted")) or 0
+        not_addressed = _coerce_nonneg_int(raw.get("not_addressed")) or 0
+        uncertain = _coerce_nonneg_int(raw.get("uncertain")) or 0
+    else:
+        return None
+    result = SourceDecisionVerdicts(
+        supported=supported,
+        overclaims=overclaims,
+        contradicted=contradicted,
+        not_addressed=not_addressed,
+        uncertain=uncertain,
+    )
+    return result if result.total > 0 else None
+
+
 def build_sources_view(
     *,
     contract: SupportsToDict | Mapping[str, Any] | None = None,
@@ -926,6 +994,7 @@ def build_sources_view(
     referencing_style_label: str | None = None,
     read_only: bool = False,
     decision_ai_audit: DecisionAuditSummary | Mapping[str, Any] | None = None,
+    decision_verdicts_by_id: Mapping[str, SourceDecisionVerdicts | Mapping[str, Any]] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -980,6 +1049,7 @@ def build_sources_view(
 
     refs_map = formatted_references_by_id or {}
     uris_map = pdf_file_uris_by_id or {}
+    verdicts_map = decision_verdicts_by_id or {}
     missing_set = frozenset(missing_pdf_ids) if missing_pdf_ids is not None else frozenset()
 
     raw_records = _as_seq(evidence_map.get("records")) if evidence_map is not None else ()
@@ -1023,6 +1093,7 @@ def build_sources_view(
             review_passed=review_passed,
             review_is_current=review_is_current,
         )
+        decision_verdicts = _coerce_source_decision_verdicts(verdicts_map.get(sid))
         is_missing = sid in missing_set
         pdf_uri = None if is_missing else _validate_pdf_file_uri(uris_map.get(sid))
         cards.append(
@@ -1048,6 +1119,7 @@ def build_sources_view(
                 printed_pages=_str_tuple(rec.get("printed_pages")),
                 draft_citations=draft_citations,
                 verification_status=verification_status,
+                decision_verdicts=decision_verdicts,
             )
         )
 

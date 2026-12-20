@@ -1278,6 +1278,83 @@ def test_build_sources_view_draft_citation_backing_matching() -> None:
     _assert_no_floats(payload.to_dict())
 
 
+def test_build_sources_view_decision_verdicts_coercion_and_float_guard() -> None:
+    from essay_ui import SourceDecisionVerdicts, build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "One", "authors": ["A"], "year": "2024"},
+            {"source_id": "S2", "title": "Two", "authors": ["B"], "year": "2024"},
+            {"source_id": "S3", "title": "Three", "authors": ["C"], "year": "2024"},
+            {"source_id": "S4", "title": "Four", "authors": ["D"], "year": "2024"},
+            {"source_id": "S5", "title": "Five", "authors": ["E"], "year": "2024"},
+            {"source_id": "S6", "title": "Six", "authors": ["F"], "year": "2024"},
+        ]
+    }
+    payload = build_sources_view(
+        evidence=evidence,
+        decision_verdicts_by_id={
+            "S1": {"supported": 3, "overclaims": 1, "total": 999},
+            "S2": SourceDecisionVerdicts(
+                supported=2, overclaims=0, contradicted=1, not_addressed=1, uncertain=1
+            ),
+            "S3": {
+                "supported": 0,
+                "overclaims": 0,
+                "contradicted": 0,
+                "not_addressed": 0,
+                "uncertain": 0,
+            },
+            "S4": {"supported": 1.0, "overclaims": 0},
+            "S5": SourceDecisionVerdicts(
+                supported=1,
+                overclaims=0.5,  # type: ignore[arg-type]
+            ),
+            "S6": {"supported": True, "overclaims": -2, "uncertain": 1},
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in payload.sources}
+
+    s1 = by_id["S1"].decision_verdicts
+    assert isinstance(s1, SourceDecisionVerdicts)
+    assert s1.supported == 3
+    assert s1.overclaims == 1
+    assert s1.total == 4
+    assert s1.to_dict() == {
+        "supported": 3,
+        "overclaims": 1,
+        "contradicted": 0,
+        "not_addressed": 0,
+        "uncertain": 0,
+        "total": 4,
+    }
+
+    s2 = by_id["S2"].decision_verdicts
+    assert isinstance(s2, SourceDecisionVerdicts)
+    assert s2.total == 5
+    assert s2.contradicted == 1
+    assert s2.not_addressed == 1
+    assert s2.uncertain == 1
+
+    # Zero-total -> None
+    assert by_id["S3"].decision_verdicts is None
+
+    # Float in dict OR instance -> fail closed to None
+    assert by_id["S4"].decision_verdicts is None
+    assert by_id["S5"].decision_verdicts is None
+
+    # Bool / negative coerced to 0; remaining valid count kept
+    s6 = by_id["S6"].decision_verdicts
+    assert isinstance(s6, SourceDecisionVerdicts)
+    assert s6.supported == 0
+    assert s6.overclaims == 0
+    assert s6.uncertain == 1
+    assert s6.total == 1
+
+    _assert_no_floats(payload.to_dict())
+
+
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
 
@@ -1358,7 +1435,9 @@ def test_sources_html_bundle_static_invariants() -> None:
         "decision_ai_audit",
         "Checked against your latest draft",
         "Needs fixing",
-        "Double-checked against text & PDF pages",
+        "Decision model:",
+        "goes further than the paper support",
+        "Decision model ran on this essay",
         "Ready to export",
         "Supported",
         "aria-expanded",
@@ -1371,6 +1450,9 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Local heuristic fallback",
         "Ready to compile",
         "unexpected sources payload",
+        "PDF matched",
+        "PDF file missing",
+        "Double-checked against text & PDF pages",
     ):
         assert jargon not in html, f"Engineering jargon leaked into sources.html: {jargon}"
     assert "ref-box" not in html, (
