@@ -50,12 +50,6 @@ def write_roll_record(folder: Path, record: dict[str, Any]) -> None:
     write_json(roll_record_path(folder), record, mkdir=True)
 
 
-def save_roll_record(essay_id: str, record: dict[str, Any]) -> None:
-    """Write one sequence's roll-forward.json atomically under its lock."""
-    with roll_forward_lock(essay_id):
-        write_roll_record(work_dir(essay_id), record)
-
-
 def as_source(row: Mapping[str, object]) -> dict[str, Any]:
     """Normalize a paper or download row for source token matching."""
     item: dict[str, Any] = dict(row)

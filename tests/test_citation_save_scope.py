@@ -39,7 +39,7 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.citations.not_in_sources import gather_source
-from essay_writer.research.saved_sources import attach_note, load_citation_list, receive_sources
+from essay_writer.research.saved_sources import load_citation_list, receive_sources
 from essay_writer.research.sources import stored_authors
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import relative, work_dir, workspace_root
@@ -225,33 +225,6 @@ def test_a_record_without_the_saved_fields_gains_them_once(workspace) -> None:
     snapshot = _path(seq).read_text(encoding="utf-8")
     receive_sources(seq, list(reversed(sources)), {})
     assert _path(seq).read_text(encoding="utf-8") == snapshot
-    assert workspace is not None
-
-
-def test_a_note_attach_keeps_the_stored_id_and_authors(workspace) -> None:
-    """The note attach reaches the same save: the id and the author list are unchanged."""
-    seq = open_sequence()
-    source = _source(
-        "attach-1",
-        author="Mary Jackson",
-        year="2022",
-        title="A paper whose note arrives later",
-    )
-    note = _note(seq, "attach-note", "The gathered note.\n")
-    receive_sources(seq, [source], {"attach-1": note})
-    before = _entry(seq, "attach-1")
-    assert before["short_id"] == "S1"
-    assert before["authors"] == [{"family": "Jackson", "given": "Mary"}]
-
-    (workspace_root() / before["note"]).write_text("A note replaced.\n", encoding="utf-8")
-    attached = attach_note(seq, "attach-1", "The note written after the list.\n")
-    assert attached["wrote"] is True
-    after = _entry(seq, "attach-1")
-    assert after["short_id"] == before["short_id"]
-    assert after["authors"] == before["authors"]
-    assert after["in_text"] == before["in_text"]
-    assert after["reference"] == before["reference"]
-    assert _stored(seq)["short_ids_issued"] == 1
     assert workspace is not None
 
 

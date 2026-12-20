@@ -43,12 +43,9 @@ from essay_writer.research.download_state import (
     bucket_label,
     cite_text,
     download_links,
-    download_state_path,
     load_download_state,
     partition_download_list,
-    pdf_matches_row,
     record_is_opened,
-    save_download_state,
     web_address,
 )
 from essay_writer.research.min_sources import NO_PAPERS, exhaustion_sentence
@@ -89,11 +86,9 @@ from essay_writer.workspace.durable import (
 )
 from essay_writer.workspace.known_paths import (
     allow_research_path,
-    is_roam_root,
-    known_recorded_paths,
     research_file,
 )
-from essay_writer.workspace.paths import relative, uploads_dir, work_dir, workspace_root
+from essay_writer.workspace.paths import relative, work_dir, workspace_root
 from essay_writer.workspace.roll_forward import without_keepers
 from essay_writer.workspace.state import load_state
 
@@ -1133,36 +1128,6 @@ def ship_4b(
     }
 
 
-def _pdfs_under(folder: Path | None) -> list[Path]:
-
-    if folder is None or not folder.is_dir() or is_roam_root(folder):
-        return []
-    found: list[Path] = []
-    for path in folder.rglob("*.pdf"):
-        if not path.is_file() or path.name.startswith("."):
-            continue
-        if is_roam_root(path):
-            continue
-        if _is_pdf_file(path):
-            found.append(path)
-    return found
-
-
-def _list_rows(essay_id: str, sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    state = load_download_state(essay_id)
-    opened = [item for item in (state.get("papers") or []) if isinstance(item, dict)]
-    pdfs = gathered_pdfs(essay_id, sources)
-    rows: list[dict[str, Any]] = []
-    for item in state.get("failures") or []:
-        if isinstance(item, dict) and not record_is_opened(item, pdfs, opened):
-            rows.append(item)
-    hidden = abstract_only_ids(sources, rows, pdfs, opened)
-    visible = [source for source in sources if str(source.get("id")) not in hidden]
-    rows.extend(bibliography_leftovers(visible, pdfs, opened))
-
-    return rows_for_download(essay_id, rows, sources)
-
-
 def _norm_citation_line(text: str) -> str:
     return " ".join(text.split()).casefold()
 
@@ -1218,11 +1183,6 @@ def _append_citations(
         added = True
     if added:
         save_docx(annotation, document)
-
-
-def _append_citation(essay_id: str, annotation: Path, paper: dict[str, Any]) -> None:
-    """Add one Harvard citation line. An existing paragraph on that line stays."""
-    _append_citations(essay_id, annotation, [paper])
 
 
 def _refresh_4a(
@@ -1286,127 +1246,6 @@ def _cite_row(item: dict[str, Any]) -> str:
     return "Untitled download"
 
 
-def reconcile_before_4b(
-    essay_id: str,
-    *,
-    documents: Path | None = None,
-) -> dict[str, Any]:
-    """Compare the download list with PDFs on known paths.
-
-    Product folders (uploads and the sequence workflow) are read. A PDF
-    outside those folders is opened only when its path is already named on
-    the download list, the annotation, or a known project file. Home, whole
-    Documents, and whole Volumes are not searched. The papers zip is not the
-    inventory. A listed source that now has a PDF is copied onto the essay
-    disk when it was outside the sequence, then annotation.docx and the
-    papers zip are rewritten.
-    """
-    research = load_state(essay_id).get("research") or {}
-    summary = research.get("summary") if isinstance(research, dict) else None
-    sources = []
-    if isinstance(summary, dict) and isinstance(summary.get("sources"), list):
-        sources = [item for item in summary["sources"] if isinstance(item, dict)]
-    rows = _list_rows(essay_id, sources)
-    named_documents = None if documents is None or is_roam_root(documents) else documents
-    seen: set[Path] = set()
-    found: list[tuple[Path, str]] = []
-
-    def _take(path: Path, where: str) -> None:
-        decision = allow_research_path(essay_id, str(path))
-        if decision.get("allowed") is not True:
-            return
-        resolved = path.resolve()
-        if resolved in seen or not _is_pdf_file(path):
-            return
-        seen.add(resolved)
-        found.append((path, where))
-
-    for path in _pdfs_under(uploads_dir(essay_id)) + _pdfs_under(work_dir(essay_id)):
-        _take(path, "disk")
-    for path in known_recorded_paths(essay_id):
-        if not path.is_file():
-            continue
-        where = "disk"
-        under_product = False
-        for folder in (uploads_dir(essay_id), work_dir(essay_id)):
-            try:
-                path.resolve().relative_to(folder.resolve())
-                under_product = True
-            except (OSError, ValueError):
-                continue
-        if not under_product:
-            where = "Documents"
-        elif named_documents is not None:
-            try:
-                path.resolve().relative_to(named_documents.resolve())
-                where = "Documents"
-            except (OSError, ValueError):
-                where = "disk"
-        _take(path, where)
-    state = load_download_state(essay_id)
-    matched: list[dict[str, str]] = []
-    papers = list(state.get("papers") or [])
-    known_paths = {item.get("path") for item in papers if isinstance(item, dict)}
-    for pdf, where in found:
-        hit = next((row for row in rows if pdf_matches_row(pdf, row)), None)
-        if hit is None:
-            continue
-        dest = pdf
-        if where == "Documents":
-            folder = uploads_dir(essay_id)
-            folder.mkdir(parents=True, exist_ok=True)
-            dest = folder / pdf.name
-            if dest.resolve() != pdf.resolve():
-                replace_bytes(dest, pdf.read_bytes())
-        rel = relative(dest)
-        if rel not in known_paths:
-            row: dict[str, Any] = {"path": rel, "bucket": "paper", "url": hit.get("url") or rel}
-            if hit.get("doi"):
-                row["doi"] = hit["doi"]
-            if hit.get("title"):
-                row["title"] = hit["title"]
-            papers.append(row)
-            known_paths.add(rel)
-        url = hit.get("url")
-        if isinstance(url, str):
-            state["failures"] = [
-                item
-                for item in state.get("failures") or []
-                if not (isinstance(item, dict) and item.get("url") == url)
-            ]
-        matched.append({"name": pdf.name, "where": where})
-    state["papers"] = papers
-    existed = download_state_path(essay_id).is_file()
-    blank = (
-        not state.get("papers")
-        and not state.get("failures")
-        and not state.get("attempts")
-        and not state.get("seen_urls")
-    )
-    if existed or not blank:
-        save_download_state(essay_id, state)
-    refreshed = _refresh_4a(essay_id, sources, papers) if matched else None
-    if refreshed is None:
-        still = [_cite_row(item) for item in rows]
-    else:
-        still = refreshed["still_listed"]
-    option_c = "Download leftovers first"
-    return {
-        "checked": "disk-and-documents",
-        "zip_only": False,
-        "matched": matched,
-        "still_listed": still,
-        "refreshed": None
-        if refreshed is None
-        else {
-            "annotation": refreshed["annotation"],
-            "papers_zip": refreshed["papers_zip"],
-            "download_list": refreshed["download_list"],
-        },
-        "option_c": option_c,
-    }
-
-
 def download_annotation(
     path: Path, papers: list[dict[str, Any]], essay_id: str | None = None
 ) -> None:
@@ -1434,24 +1273,3 @@ def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
         if isinstance(ident, str) and isinstance(note, str):
             notes[ident] = note
     return notes
-
-
-def deliver_saved_sources(essay_id: str) -> bool:
-    """Write the annotated bibliography and critical review files from sources already stored. False when none are stored.
-
-    ship_4b is called with supplied None, so an existing review markdown stays.
-    Sequence copy does not call this.
-    """
-    sources = bibliography_sources(essay_id)
-    if not sources:
-        return False
-    notes = annotation_notes(sources)
-    delivered_4a = ship_4a(essay_id, sources, notes)
-    if (
-        not isinstance(delivered_4a, dict)
-        or delivered_4a.get("ok") is False
-        or bool(delivered_4a.get("refused"))
-    ):
-        return False
-    ship_4b(essay_id, sources, None)
-    return True

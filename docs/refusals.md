@@ -11,9 +11,6 @@ The where column is a file name. The test owns the codes.
 | answer | (built at the tool) | refuse | The brief is unchanged. This stage was not saved. | brief/assignment_gate.py |
 | named-parts | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
 | brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
-| saved-sources | (built at the tool) | refuse | The reason sentence names the next step. | saved_sources.py |
-| saved-sources | That source is not in the saved sources. Nothing was written. | refuse | Add that source to the saved sources, then try this step again. | saved_sources.py |
-| saved-sources | That saved-sources entry has no research note to point at. Nothing was written. | refuse | The reason sentence names the next step. | saved_sources.py |
 | preview | That step was not shown in a form this chat can save. | refuse | The reason sentence names the next step. | confirm.py |
 | preview | This step has not been shown yet. Ask me to show it, then save. | refuse | The reason sentence names the next step. | confirm.py |
 | preview | (built at the tool) | refuse | The reason sentence names the next step. | confirm.py |
@@ -70,7 +67,6 @@ The where column is a file name. The test owns the codes.
 | voice-profile | (built at the tool) | refuse | The reason sentence names the next step. | voice_profile.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
 | writing-sheet | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
-| writing-sheet | No student prose was found in the writing sheet yet. | refuse | Write or dictate your draft under at least one section heading in writing-sheet.docx, save it, and try importing again. | writing_sheet.py |
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | search.py |
 | word-title-spare | A refused Word title becomes the spare title Essay. | fallback | The Word file still uses the spare title. | docx_primitives.py |
 | pdf-gap-unwritten | A gap note that cannot be saved stays in memory for this read. | fallback | The paper is still opened. The gap file is unchanged. | cite_open.py |

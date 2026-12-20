@@ -124,7 +124,6 @@ def test_enrich_frozen_degraded_repair_syncs_sibling_records_and_unblocks_stage5
     assert entry["title"] == "Maritime Chokepoints and Energy Security"
     assert entry["usable"] is True
     assert entry["conflict"] == ""
-    assert saved_sources.first_write_block(seq) is None
 
     # Both sibling records were updated in sync.
     assert (
@@ -175,8 +174,6 @@ def test_enrich_frozen_repair_preserves_external_tampering_conflict_detection(wo
     assert entry["usable"] is False
     assert entry["conflict"] != ""
     assert json.loads(note_rec.read_text(encoding="utf-8"))["author"] == "Tampered, X."
-    blocked = saved_sources.first_write_block(seq)
-    assert blocked is not None and blocked["ok"] is False
 
 
 # ----------------------------------------------------------------
@@ -755,17 +752,6 @@ def test_saved_sources_hoists_all_gathered_and_stored_reference_lines_is_linear(
     # load_citation_list with 5 entries must call all_gathered ONCE, not 5 times.
     listed = saved_sources.load_citation_list(seq)
     assert len(listed["entries"]) == 5
-    assert gathered_calls == 1
-
-    # stored_reference_lines with 10 markers (including duplicates) must load list ONCE.
-    gathered_calls = 0
-    pack = {
-        "sections": [
-            {"body": "Points [@S1; @S2; @S1; @S3; @S2; @S4; @S5; @S1; @S3; @S5]."},
-        ]
-    }
-    refs = saved_sources.stored_reference_lines(seq, rows, pack)
-    assert refs is not None and len(refs) == 5
     assert gathered_calls == 1
 
 

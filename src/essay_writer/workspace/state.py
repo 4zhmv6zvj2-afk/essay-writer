@@ -271,35 +271,6 @@ def state_file_refusal() -> dict[str, Any]:
     )
 
 
-def record_damage_refusal(essay_id: str) -> dict[str, Any] | None:
-    """Refusal when the state file or the stage confirm record is damaged.
-
-    A missing file is not damage. A damaged confirm record is not applied.
-    When both are damaged, the refusal names both.
-    """
-    reasons: list[str] = []
-    try:
-        load_state(essay_id)
-    except DamagedState:
-        reasons.append(STATE_DAMAGED)
-    if journal_damaged(work_dir(essay_id)):
-        reasons.append(DAMAGED_COMMIT)
-    if not reasons:
-        return None
-
-    if reasons == [DAMAGED_COMMIT]:
-        code = "stage"
-    else:
-        code = "state"
-    return refuse(
-        code,
-        " ".join(reasons),
-        next="Repair or restore the damaged essay state before trying this step again.",
-        wrote=False,
-        stored=False,
-    )
-
-
 def refusal_for_damage(exc: BaseException) -> dict[str, Any] | None:
     """Refusal for a damaged state file or confirm record. Other errors stay."""
     if isinstance(exc, DamagedState):

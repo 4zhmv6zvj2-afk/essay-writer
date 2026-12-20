@@ -66,7 +66,6 @@ from essay_writer.workspace.paths import (
     uploads_dir,
     work_dir,
 )
-from essay_writer.workspace.vnext_projects import vnext_sequence_clone
 
 
 def _snapshot_tree_hashes(folder: Path) -> dict[str, str]:
@@ -962,25 +961,3 @@ def test_vnext_upload_unassigned_refuses_symlinked_loose_dir_without_copy_or_unl
     assert secret_file.is_file()
     assert secret_file.read_bytes() == secret_payload
     assert not (uploads_dir("URB9100") / "secret-note.txt").exists()
-
-
-def test_vnext_sequence_clone_refuses_symlinked_module_ancestor(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """vnext_sequence_clone refuses when Essay-writer/<module> (or versions/) is a symlink
-    pointing outside the workspace, creating neither versions/2 nor last-saved.json outside."""
-    setup_workspace(tmp_path, monkeypatch)
-
-    outside_mod = tmp_path / "outside-mod-clone"
-    outside_v1 = outside_mod / "versions" / "1"
-    outside_v1.mkdir(parents=True, exist_ok=True)
-    SequenceStore("URB9103-1", db_path=outside_v1 / SEQUENCE_DB_NAME).initialize()
-
-    mod_link = essay_dir("URB9103")
-    mod_link.parent.mkdir(parents=True, exist_ok=True)
-    mod_link.symlink_to(outside_mod)
-
-    res = vnext_sequence_clone("URB9103", step="save")
-    assert res["ok"] is False
-    assert not (outside_mod / "versions" / "2").exists()
-    assert not (outside_mod / "last-saved.json").exists()

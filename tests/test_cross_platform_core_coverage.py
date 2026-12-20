@@ -118,10 +118,9 @@ def test_sources_author_groups_and_stored_for_part_matching() -> None:
     assert sources.stored_for_part("ambiguous", rows, lambda _p, _e: True) is None
 
 
-def test_saved_sources_prune_usable_and_short_form_rewrite(workspace: Path) -> None:
-    """saved_sources prunes dropped papers cleanly while preserving short_ids_issued and rewrites short forms."""
+def test_saved_sources_usable_and_reference_lookup(workspace: Path) -> None:
+    """saved_sources exposes usable entries and identifier lookup after receive_sources."""
     seq = open_sequence()
-    assert saved_sources.prune_dropped_source(seq, {"doi": "10.1000/none"}) is False
 
     write_upload(workspace, ESSAY, "keep.md", "Smith, J.\n2020\nKept study\n10.1000/keep\n")
     write_upload(workspace, ESSAY, "drop.md", "Jones, A.\n2021\nDropped study\n10.1000/drop\n")
@@ -132,8 +131,6 @@ def test_saved_sources_prune_usable_and_short_form_rewrite(workspace: Path) -> N
     keep_note.write_text("Critical note.\n\nKept study.\n", encoding="utf-8")
     drop_note = reviews_dir / "drop.md"
     drop_note.write_text("Critical note.\n\nDropped study.\n", encoding="utf-8")
-    drop_docx = drop_note.with_suffix(".docx")
-    drop_docx.write_bytes(b"PK\x03\x04")
 
     s_keep = {
         "id": "doi:10.1000/keep",
@@ -163,32 +160,7 @@ def test_saved_sources_prune_usable_and_short_form_rewrite(workspace: Path) -> N
     usable = saved_sources.usable_sources(seq)
     assert usable is not None and len(usable) == 2
     assert usable[0]["container"] == "Maritime Policy"
-
-    rewritten = saved_sources.use_stored_short_form(
-        seq, "Evidence (doi:10.1000/keep; Smith, 2020; unknown-note)."
-    )
-    assert "(Smith, 2020; Smith, 2020; unknown-note)" in rewritten
-    assert saved_sources.use_stored_short_form(seq, "") == ""
     assert saved_sources.reference_entries_for_token(seq, "doi:10.1000/keep")
-
-    pruned = saved_sources.prune_dropped_source(
-        seq,
-        {
-            "path": f"uploads/{ESSAY}/drop.md",
-            "doi": "10.1000/drop",
-            "oa_url": "https://example.org/drop.pdf",
-        },
-    )
-    assert pruned is True
-    assert not drop_note.exists()
-    assert not drop_docx.exists()
-    assert keep_note.is_file()
-    assert (workspace / "uploads" / ESSAY / "drop.md").is_file()
-
-    stored = json.loads((work_dir(seq) / "sources.json").read_text(encoding="utf-8"))
-    assert [e["source_id"] for e in stored["entries"]] == ["doi:10.1000/keep"]
-    assert stored["short_ids_issued"] == 2
-    assert saved_sources.prune_dropped_source(seq, {"doi": "10.1000/absent"}) is False
 
 
 def test_research_surface_refuse_and_min_sources_reply_parsing() -> None:

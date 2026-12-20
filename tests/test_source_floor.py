@@ -39,10 +39,8 @@ from essay_writer.research.min_sources import (
 from essay_writer.research.papers_to_download import essay_cite_bounds
 from essay_writer.research.resolvers import openalex_lookup
 from essay_writer.research.saved_sources import (
-    first_write_block,
     list_written,
     short_in_text,
-    stored_in_text,
 )
 from essay_writer.research.search import essay_dig
 from essay_writer.word.essay_draft import abstract_only_ids, ship_4b
@@ -768,7 +766,6 @@ def test_a_further_page_blocks_the_list_and_the_draft(workspace):
     assert delivered["blocked"] is True
     assert delivered["citation_list"]["written"] is False
     assert list_written(seq) is False
-    assert first_write_block(seq)["reason"] == FURTHER
     bare = open_sequence()
     _question_brief(bare, "The assignment is 1,000 words.\n")
     bare_dir = work_dir(bare)
@@ -777,7 +774,6 @@ def test_a_further_page_blocks_the_list_and_the_draft(workspace):
         (folder / "search-results.json").read_text(encoding="utf-8"),
         encoding="utf-8",
     )
-    assert first_write_block(bare)["reason"] == FURTHER
     block = draft_block(seq)
     assert block == FURTHER
     assert workspace is not None
@@ -831,7 +827,6 @@ def test_honest_exhaustion_writes_the_list_and_allows_the_draft(workspace):
     assert "Found 1 sources. This assignment's floor is 8." in delivered["student_note"]
     assert "The catalogs returned no further records." in delivered["student_note"]
     assert draft_block(seq) is None
-    assert first_write_block(seq) is None
     write_proof("source-floor-exhaustion.txt", delivered["student_note"] + "\n")
     assert workspace is not None
 
@@ -860,7 +855,6 @@ def test_an_empty_catalog_does_not_write_a_sourced_essay(workspace, monkeypatch)
     assert "Consensus returned no papers" not in note
     assert "Unpaywall returned no papers" not in note
     assert list_written(seq) is False
-    assert first_write_block(seq)["reason"] == note or NO_PAPERS in first_write_block(seq)["reason"]
     delivered = ship_4b(seq, [], None)
     assert delivered["blocked"] is True
     assert delivered["citation_list"]["written"] is False
@@ -928,9 +922,6 @@ def test_a_refused_lookup_leaves_the_gather_unfinished(workspace, monkeypatch):
     )
     assert saved["ok"] is True
     assert ship_4b(seq, [], None)["blocked"] is True
-    assert (
-        first_write_block(seq)["reason"] == note or UNFINISHED in first_write_block(seq)["reason"]
-    )
     assert workspace is not None
 
 
@@ -983,7 +974,6 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
             }
         ]
     }
-    assert stored_in_text(seq, pack["sources"][0]) is None
     delivered = ship_4b(seq, pack["sources"], None)
     assert delivered["citation_list"]["written"] is True
     entry = delivered["citation_list"]["entries"][0]
@@ -992,7 +982,6 @@ def test_the_citation_list_stays_before_the_draft_and_uses_the_stored_short_form
     assert entry["author"] == "Smith, J."
     assert entry["year"] == "2020"
     assert entry["title"] == "Harbour capacity and trade"
-    assert stored_in_text(seq, pack["sources"][0]) == entry["in_text"]
     assert workspace is not None
 
 
@@ -1162,7 +1151,6 @@ def test_an_empty_gather_blocks_without_a_saved_card(workspace):
     assert delivered["citation_list"]["written"] is False
     assert list_written(seq) is False
     assert NO_PAPERS in delivered["student_note"]
-    assert first_write_block(seq)["reason"] == NO_PAPERS
     assert workspace is not None
 
 

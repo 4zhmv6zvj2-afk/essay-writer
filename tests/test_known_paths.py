@@ -7,9 +7,9 @@ import pytest
 from helpers import ESSAY, OTHER, open_sequence, write_upload
 
 from essay_writer.brief import assignment_gate
-from essay_writer.research.saved_sources import _file_digest, _resolve_note, attach_note, note_file
+from essay_writer.research.saved_sources import _file_digest, _resolve_note, note_file
 from essay_writer.word import essay_draft
-from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b, ship_4b
+from essay_writer.word.essay_draft import gathered_pdfs, ship_4b
 from essay_writer.workspace import durable, known_paths, paths
 from essay_writer.workspace.confirm import guard_write_door
 from essay_writer.workspace.durable import repo_root
@@ -122,26 +122,6 @@ def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path)
         assert refused["kind"] == "roam"
 
 
-def test_reconcile_does_not_search_home_documents_or_volumes(workspace, monkeypatch):
-    seq = open_sequence()
-    walked: list[Path] = []
-    real_rglob = Path.rglob
-
-    def tracking(self: Path, pattern: str):
-        walked.append(self)
-        if is_roam_root(self):
-            raise AssertionError(f"searched {self}")
-        return real_rglob(self, pattern)
-
-    monkeypatch.setattr(Path, "rglob", tracking)
-    report = reconcile_before_4b(seq, documents=Path.home() / "Documents")
-    assert report["checked"] == "disk-and-documents"
-    assert report["matched"] == []
-    assert all(not is_roam_root(path) for path in walked)
-    reconcile_before_4b(seq, documents=Path("/Volumes"))
-    assert all(not is_roam_root(path) for path in walked)
-
-
 def test_saved_sources_and_ship_4b_confine_notes_to_reviews(workspace, tmp_path):
     seq = open_sequence()
     outside = tmp_path / "secret.md"
@@ -174,10 +154,6 @@ def test_saved_sources_and_ship_4b_confine_notes_to_reviews(workspace, tmp_path)
         ),
         encoding="utf-8",
     )
-    attached = attach_note(seq, "S1", "Trying to overwrite outside file")
-    assert attached["ok"] is False
-    assert outside.read_text(encoding="utf-8") == "TOP SECRET\n"
-
     # ship_4b ignores out-of-reviews reuse path and creates its own confined review instead
     upload = workspace / "uploads" / ESSAY / "paper.pdf"
     upload.parent.mkdir(parents=True, exist_ok=True)

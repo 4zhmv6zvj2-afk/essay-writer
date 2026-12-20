@@ -88,9 +88,6 @@ from camp_cite.names import (
     surname as surname,
 )
 from camp_cite.names import (
-    surname_start_index as surname_start_index,
-)
-from camp_cite.names import (
     title_caps_surname_word as title_caps_surname_word,
 )
 from essay_writer.domain.source_identity import (
