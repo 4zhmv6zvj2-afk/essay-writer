@@ -1604,6 +1604,81 @@ _EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
 )
 
 
+_BRIEF_ASCII_TOKEN_RE = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"brief|rubric|scheme|assessment|assignment|coursework|syllabus|handbook|"
+    r"prompt|task|specification|spec|guideline|instruction|criteria|marking|"
+    r"(?:essay|course|module|report|format) requirement|"
+    r"(?:course|module|assessment|unit|subject) outline"
+    r")s?(?![a-z0-9])"
+)
+_BRIEF_CJK_TOKENS: tuple[str, ...] = (
+    "功課",
+    "功课",
+    "作業",
+    "作业",
+    "題目",
+    "题目",
+    "要求",
+    "評分",
+    "评分",
+    "標準",
+    "标准",
+    "準則",
+    "准则",
+    "大綱",
+    "大纲",
+    "指南",
+    "指引",
+    "說明",
+    "说明",
+    "評核",
+    "评核",
+    "考核",
+    "手冊",
+    "手册",
+    "須知",
+    "须知",
+    "規範",
+    "规范",
+    "格式",
+    "體例",
+    "体例",
+    "課程簡介",
+    "课程简介",
+    "功課簡介",
+    "功课简介",
+    "作業簡介",
+    "作业简介",
+    "專題簡介",
+    "专题简介",
+    "評核簡介",
+    "评核简介",
+    "細則",
+    "细则",
+    "注意事項",
+    "注意事项",
+    "課綱",
+    "课纲",
+    "計分",
+    "计分",
+    "習作",
+    "习作",
+    "課業",
+    "课业",
+    "專題研習",
+    "专题研习",
+    "期末報告要求",
+    "期末报告要求",
+    "期末論文要求",
+    "期末论文要求",
+    "期末報告指引",
+    "期末报告指引",
+    "期末論文指引",
+    "期末论文指引",
+)
+
+
 def _brief_text_in_work_folder(essay_id: str) -> str:
     """Read brief/rubric text files uploaded directly into a vNext essay folder."""
     folder = work_dir(essay_id)
@@ -1628,45 +1703,10 @@ def _brief_text_in_work_folder(essay_id: str) -> str:
             ".pdf",
         }:
             continue
-        if not any(
-            token in name_low
-            for token in (
-                "brief",
-                "rubric",
-                "scheme",
-                "assessment",
-                "assignment",
-                "coursework",
-                "syllabus",
-                "handbook",
-                "prompt",
-                "task",
-                "spec",
-                "功課",
-                "功课",
-                "作業",
-                "作业",
-                "題目",
-                "题目",
-                "要求",
-                "評分",
-                "评分",
-                "標準",
-                "标准",
-                "準則",
-                "准则",
-                "大綱",
-                "大纲",
-                "指南",
-                "指引",
-                "說明",
-                "说明",
-                "評核",
-                "评核",
-                "考核",
-                "手冊",
-                "手册",
-            )
+        normalized_stem = re.sub(r"[-_.\s]+", " ", path.stem.casefold())
+        if not (
+            _BRIEF_ASCII_TOKEN_RE.search(normalized_stem)
+            or any(token in normalized_stem for token in _BRIEF_CJK_TOKENS)
         ):
             continue
         try:
