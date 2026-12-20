@@ -606,3 +606,437 @@ def test_mcp_draft_tools_visibility_and_dispatch(
     updated_data = res_edit.structured_content["data"]
     assert updated_data["draft_version"] != saved.ir_sha256
     assert updated_data["review_state"] == "unreviewed"
+
+    # Conflicting aliases must be rejected without echoing an unvalidated essay_id.
+    res_conflict = dispatch_writer_tool(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "BAD_ID/..",
+            "section_id": "sec-1",
+            "sentence_id": "sec1-s1",
+            "expected_ir_sha256": updated_data["draft_version"],
+            "expected_version": "0" * 64,
+            "text": "Should fail.",
+        },
+    )
+    assert res_conflict.is_error is True
+    assert res_conflict.structured_content["error_code"] == "invalid-input"
+    assert res_conflict.structured_content["essay_id"] is None
+
+    # Falsy alias must be rejected even when canonical is valid.
+    res_falsy = dispatch_writer_tool(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "sentence_id": "sec1-s1",
+            "expected_ir_sha256": updated_data["draft_version"],
+            "expected_version": "",
+            "text": "Should fail.",
+        },
+    )
+    assert res_falsy.is_error is True
+    assert res_falsy.structured_content["error_code"] == "invalid-input"
+    assert res_falsy.structured_content["essay_id"] is None
+
+    # Reviewer seat refuses both app-only Draft tools.
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
+
+    for tool_name in ("essay_ui_draft_state", "essay_ui_draft_edit_sentence"):
+        r_res = dispatch_reviewer_tool(tool_name, {"essay_id": "URB7010-1"})
+        assert r_res.is_error is True
+        assert r_res.structured_content["error_code"] == "writer-seat-only"
+
+
+@pytest.mark.parametrize(
+    ("orig_text", "locked", "edited_prose", "expected_saved"),
+    [
+        (
+            "Cooling matters [@S1, p. 44] [@S2, p. 12].",
+            (
+                CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),
+                CitationAnchor(source_id="S2", page="12", raw_marker="[@S2, p. 12]"),
+            ),
+            "Shade and transit both matter.",
+            "Shade and transit both matter [@S1, p. 44] [@S2, p. 12].",
+        ),
+        (
+            "According to @S1, trees cool streets.",
+            (CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+            "According to Chen & Patel (2022), canopies cool avenues.",
+            "According to @S1, canopies cool avenues.",
+        ),
+        (
+            "According to @S1, trees cool streets.",
+            (CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+            "Canopies cool avenues.",
+            "Canopies cool avenues [@S1].",
+        ),
+        (
+            'He said "go." [@S1, p. 44]',
+            (CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),),
+            'She said "stay."',
+            'She said "stay." [@S1, p. 44]',
+        ),
+        (
+            "他說「好。」 [@S1, p. 44]",
+            (CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),),
+            "她說「可以。」",
+            "她說「可以。」 [@S1, p. 44]",
+        ),
+        (
+            "Wait... [@S1, p. 44]",
+            (CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),),
+            "Pause...",
+            "Pause... [@S1, p. 44]",
+        ),
+        (
+            "Duplicate @S1 and [@S1].",
+            (CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+            "Updated claim without duplicate markers.",
+            "Updated claim without duplicate markers [@S1].",
+        ),
+        (
+            "Markerless locked sentence.",
+            (CitationAnchor(source_id="S1", page="44", raw_marker=""),),
+            "Revised markerless sentence.",
+            "Revised markerless sentence [@S1, p. 44].",
+        ),
+    ],
+)
+def test_citation_reattachment_edge_cases_and_idempotency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    orig_text: str,
+    locked: tuple[CitationAnchor, ...],
+    edited_prose: str,
+    expected_saved: str,
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    custom_ms = ManuscriptIR(
+        sequence_id=saved.sequence_id,
+        revision=saved.revision + 1,
+        contract_sha256=saved.contract_sha256,
+        evidence_sha256=saved.evidence_sha256,
+        title=saved.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Cooling Measures",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec1-s1",
+                            text=orig_text,
+                            origin="assistant",
+                            locked_citations=locked,
+                        ),
+                    ),
+                ),
+            ),
+            saved.sections[1],
+        ),
+    )
+    saved2 = store.save_manuscript(custom_ms, actor="assistant")
+
+    after = edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved2.ir_sha256,
+        text=edited_prose,
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    assert latest.sections[0].paragraphs[0][0].text == expected_saved
+
+    # Re-editing with the same prose is idempotent (no duplicate markers or periods).
+    edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=after.payload.ir_sha256,
+        text=edited_prose,
+    )
+    latest_again = store.load_latest_manuscript()
+    assert latest_again is not None
+    assert latest_again.sections[0].paragraphs[0][0].text == expected_saved
+
+
+@pytest.mark.parametrize(
+    ("bad_text", "expected_code"),
+    [
+        ("", "invalid-input"),
+        ("   ", "invalid-input"),
+        ("Bad control\x07 char.", "invalid-input"),
+        ("Line\nbreak inside sentence.", "invalid-input"),
+        ("Bidi\u202e spoof.", "invalid-input"),
+        ("Sep\u2028here.", "invalid-input"),
+        ("ZWSP\u200bhere.", "invalid-input"),
+        ("x" * 4001, "invalid-input"),
+        ("Injected marker [@S9].", "citation-marker-not-allowed"),
+        ("Bare marker @S2 in prose.", "citation-marker-not-allowed"),
+        ("Other marker @R1 in prose.", "citation-marker-not-allowed"),
+        ("Zero width @\u200bS99 marker.", "citation-marker-not-allowed"),
+        ("Bracket zw [\u200b@S99] marker.", "citation-marker-not-allowed"),
+        ("Fullwidth ＠Ｓ９ marker.", "citation-marker-not-allowed"),
+        ("Bare @S marker.", "citation-marker-not-allowed"),
+        ("Spaced @S 1 marker.", "citation-marker-not-allowed"),
+    ],
+)
+def test_exact_error_codes_and_unchanged_db_on_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_text: str,
+    expected_code: str,
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+
+    with pytest.raises(DraftActionError) as exc_info:
+        edit_draft_sentence(
+            essay_id="URB7010-1",
+            section_id="sec-1",
+            sentence_id="sec1-s1",
+            expected_ir_sha256=saved.ir_sha256,
+            text=bad_text,
+        )
+    assert exc_info.value.code == expected_code
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    assert latest.ir_sha256 == saved.ir_sha256
+    assert latest.revision == saved.revision
+
+
+def test_legitimate_email_allowed_and_oversized_query_or_section_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _store, saved, _seq_folder = _seed_project(ws)
+
+    sample_email = "bob" + "@" + "x1.com"
+    ok_state = edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved.ir_sha256,
+        text=f"Contact {sample_email} for dataset access.",
+    )
+    assert ok_state.payload.ir_sha256 != saved.ir_sha256
+
+    with pytest.raises(DraftActionError) as q_exc:
+        load_draft_state(essay_id="URB7010-1", query="q" * 201)
+    assert q_exc.value.code == "invalid-input"
+
+    with pytest.raises(DraftActionError) as s_exc:
+        load_draft_state(essay_id="URB7010-1", section_id="s" * 129)
+    assert s_exc.value.code == "invalid-input"
+
+
+def test_concurrent_edits_and_stale_metadata_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+
+    # Seed stale approval/compile/reopen/pending_tx metadata.
+    store.approve_draft_for_compile(ir_sha256=saved.ir_sha256, actor="student")
+    store.record_compiled(
+        saved.ir_sha256,
+        deliverables={"docx_path": "essay.docx"},
+    )
+    store.set_meta("drafting_reopen_required", "1")
+    from essay_writer.domain.ir import PendingAction
+
+    store.save_pending_tx(
+        PendingAction(
+            tx_id="tx-stale-1",
+            action="approve_draft",
+            summary="Stale approval",
+            diff_preview="Old preview",
+            base_ir_sha256=saved.ir_sha256,
+            payload={"kind": "approve_draft"},
+            created_at="2026-01-01T00:00:00Z",
+        )
+    )
+
+    def _variant(label: str) -> ManuscriptIR:
+        return ManuscriptIR(
+            sequence_id=saved.sequence_id,
+            revision=saved.revision + 1,
+            contract_sha256=saved.contract_sha256,
+            evidence_sha256=saved.evidence_sha256,
+            title=f"Title {label}",
+            sections=saved.sections,
+        )
+
+    barrier = threading.Barrier(2)
+    results: list[str] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def _worker(label: str) -> None:
+        barrier.wait()
+        try:
+            res = store.save_manuscript_if_hash_matches(
+                _variant(label),
+                expected_ir_sha256=saved.ir_sha256,
+                actor="student",
+                summary=f"Concurrent edit {label}",
+            )
+            with lock:
+                results.append(res.ir_sha256)
+        except Exception as exc:
+            with lock:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("A",))
+    t2 = threading.Thread(target=_worker, args=("B",))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    assert len(results) == 1
+    assert len(errors) == 1
+    assert isinstance(errors[0], ManuscriptHashMismatchError)
+    new_sha = results[0]
+    assert store.is_draft_approved_for_compile(new_sha) is False
+    assert store.is_compiled_for(new_sha) is False
+    assert store.get_meta("compiled_deliverables_json") is None
+    assert store.get_meta("drafting_reopen_required") is None
+    assert store.list_pending_tx() == []
+    events = store.list_provenance_tail(10)
+    assert events[-1]["event_type"] == "manuscript_saved"
+    assert events[-1]["actor"] == "student"
+
+    # Module archive marker checked inside _write_tx().
+    (essay_dir("URB7010") / ARCHIVED_NAME).write_text("archived\n", encoding="utf-8")
+    with pytest.raises(ArchivedSequenceError):
+        store.save_manuscript_if_hash_matches(
+            _variant("C"),
+            expected_ir_sha256=new_sha,
+            actor="student",
+        )
+
+
+def test_review_state_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, seq_folder = _seed_project(ws)
+
+    # 1. Passing verdict with open ticket -> flagged.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(
+                RevisionTicket(
+                    ticket_id="t-open",
+                    section_id="sec-1",
+                    sentence_id="sec1-s1",
+                    reason="Clarify scope.",
+                    excerpt="",
+                    suggested_action="Tighten claim.",
+                    status="open",
+                ),
+            ),
+        )
+    )
+    st1 = load_draft_state(essay_id="URB7010-1")
+    assert st1.payload.review_state == "flagged"
+    assert st1.payload.reviewer_note_count == 1
+
+    # 2. Resolved ticket + passing verdict -> clear.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(
+                RevisionTicket(
+                    ticket_id="t-res",
+                    section_id="sec-1",
+                    sentence_id="sec1-s1",
+                    reason="Old issue.",
+                    excerpt="",
+                    suggested_action="Done.",
+                    status="resolved",
+                ),
+            ),
+        )
+    )
+    st2 = load_draft_state(essay_id="URB7010-1")
+    assert st2.payload.review_state == "clear"
+    assert st2.payload.total_note_count == 0
+
+    # 3. Failing verdict with 0 sentence notes -> flagged (never unreviewed).
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=False,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    st3 = load_draft_state(essay_id="URB7010-1")
+    assert st3.payload.review_state == "flagged"
+
+    # 4. Unknown-target ClaimSupportNote never silently dropped & blocks clear.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            claim_support_notes=(
+                ClaimSupportNote(
+                    section_id="sec-missing",
+                    sentence_id="sent-missing",
+                    source_id="S1",
+                    essay_claim="Orphaned claim note.",
+                    source_says="Check wording.",
+                    severity="advisory",
+                ),
+            ),
+        )
+    )
+    st4 = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert st4.payload.review_state == "flagged"
+    assert st4.payload.reviewer_note_count == 1
+    assert len(st4.payload.paragraphs[0].sentences[0].notes) == 1
+
+    # 5. Current-hash Decision Model mismatch blocks clear even with passing verdict.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    _write_decision_checks(
+        seq_folder,
+        saved.ir_sha256,
+        [
+            {
+                "section_id": "sec-1",
+                "sentence_id": "sec1-s1",
+                "verdict": "overclaims",
+                "lane": "text",
+                "source_ids": ["S1"],
+            }
+        ],
+    )
+    st5 = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert st5.payload.review_state == "flagged"
+    assert st5.payload.decision_note_count == 1

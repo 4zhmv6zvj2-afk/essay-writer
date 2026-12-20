@@ -10,7 +10,8 @@ optimistic concurrency (``expected_ir_sha256``) atomically inside
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+import unicodedata
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -93,11 +94,22 @@ MAX_ADVISORIES: Final[int] = 5
 _MAX_EXCERPT_CHARS: Final[int] = 500
 
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
-_INJECTED_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"\[@|@[Ss]\d+|@[A-Za-z]\d+")
+# Reject raw/forged citation markers while allowing ordinary email addresses.
+_INJECTED_MARKER_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[@|(?<![A-Za-z0-9._%+-])@S(?![A-Za-z])|(?<![A-Za-z0-9._%+-])@S\s*\d+|"
+    r"(?<![A-Za-z0-9._%+-])@[A-Za-z]+\d+(?![A-Za-z0-9.-]*\.[A-Za-z]{2,})"
+)
 _SPACE_BEFORE_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"\s+([,.;:!?。，；：！？])")
+_CLOSING_QUOTE_OR_PAREN_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\.{3}|…|[.!?。！？]+)[”’\"'」』）)\]】]+$"
+)
+_ELLIPSIS_END_RE: Final[re.Pattern[str]] = re.compile(r"(?:\.{3}|…)$")
 _TERMINAL_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"([.!?。！？]+)$")
 _BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+_INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
+    frozenset("\u00ad\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
 )
 
 _DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
@@ -157,7 +169,12 @@ class _DraftSnapshot:
 def _has_forbidden_single_line_chars(text: str) -> bool:
     for ch in text:
         code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
+        if (
+            code <= 0x1F
+            or code == 0x7F
+            or (0x80 <= code <= 0x9F)
+            or ch in _INVISIBLE_FORMAT_AND_SEP_CHARS
+        ):
             return True
     return False
 
@@ -169,15 +186,53 @@ def _strip_controls(text: str) -> str:
         if ord(ch) > 0x1F
         and ord(ch) != 0x7F
         and not (0x80 <= ord(ch) <= 0x9F)
-        and ch not in _BIDI_CONTROL_CHARS
+        and ch not in _INVISIBLE_FORMAT_AND_SEP_CHARS
     )
+
+
+def _strip_cf_chars(text: str) -> str:
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+
+
+def _contains_forged_marker(text: str) -> bool:
+    no_cf = _strip_cf_chars(text)
+    nfkc = unicodedata.normalize("NFKC", no_cf)
+    for candidate in (text, no_cf, nfkc):
+        if has_markers(candidate):
+            return True
+        if parse_markers(candidate).broken:
+            return True
+        if _INJECTED_MARKER_RE.search(candidate) is not None:
+            return True
+    return False
 
 
 def _scrub_opt(text: str) -> str:
     return scrub(text) if text else ""
 
 
-def _clean_prose_text(raw_text: str) -> str:
+def _clean_prose_text(
+    raw_text: str,
+    *,
+    render_narrative: Callable[[MarkerSpan], str] | None = None,
+) -> str:
+    if render_narrative is not None and "@S" in raw_text:
+        scan = parse_markers(raw_text)
+        if scan.spans:
+            pieces: list[str] = []
+            cursor = 0
+            for span in scan.spans:
+                if span.start > cursor:
+                    pieces.append(raw_text[cursor : span.start])
+                if span.form == "narrative":
+                    pieces.append(render_narrative(span))
+                else:
+                    pieces.append(" ")
+                cursor = span.end
+            if cursor < len(raw_text):
+                pieces.append(raw_text[cursor:])
+            collapsed = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", "".join(pieces))
+            return " ".join(collapsed.split()).strip()
     stripped = strip_citation_markers(raw_text)
     collapsed = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", stripped)
     return " ".join(collapsed.split()).strip()
@@ -449,33 +504,42 @@ def _attach_exact_hash_notes(
     decision_count = 0
 
     first_sent_by_sec: dict[str, str] = {}
+    actual_sents_by_sec: dict[str, set[str]] = {}
     sent_texts_by_sec: dict[str, list[tuple[str, str]]] = {}
+    first_drafted_target: tuple[str, str] | None = None
     for sec in manuscript.sections:
         entries: list[tuple[str, str]] = []
+        sent_ids: set[str] = set()
         for para in sec.paragraphs:
             for sent in para:
                 entries.append((sent.sentence_id, sent.text))
+                sent_ids.add(sent.sentence_id)
         if entries:
             first_sent_by_sec[sec.section_id] = entries[0][0]
+            actual_sents_by_sec[sec.section_id] = sent_ids
             sent_texts_by_sec[sec.section_id] = entries
+            if first_drafted_target is None:
+                first_drafted_target = (sec.section_id, entries[0][0])
 
-    def _resolve_sentence_id(sec_id: str, sent_id: str | None, excerpt: str = "") -> str | None:
-        if sent_id:
-            return sent_id
+    def _resolve_target(
+        sec_id: str, sent_id: str | None, excerpt: str = ""
+    ) -> tuple[str, str] | None:
+        if sent_id and sent_id in actual_sents_by_sec.get(sec_id, ()):
+            return (sec_id, sent_id)
         sec_entries = sent_texts_by_sec.get(sec_id, [])
-        if excerpt.strip():
-            needle = excerpt.strip().casefold()
-            for candidate_id, candidate_text in sec_entries:
-                if needle in candidate_text.casefold():
-                    return candidate_id
-        return first_sent_by_sec.get(sec_id)
+        if sec_entries:
+            if excerpt.strip():
+                needle = excerpt.strip().casefold()
+                for candidate_id, candidate_text in sec_entries:
+                    if needle in candidate_text.casefold():
+                        return (sec_id, candidate_id)
+            return (sec_id, first_sent_by_sec[sec_id])
+        return first_drafted_target
 
     if verdict is not None and verdict.ir_sha256 == manuscript.ir_sha256:
         for cs_note in verdict.claim_support_notes:
-            target_sent = _resolve_sentence_id(
-                cs_note.section_id, cs_note.sentence_id, cs_note.essay_claim
-            )
-            if not target_sent:
+            target = _resolve_target(cs_note.section_id, cs_note.sentence_id, cs_note.essay_claim)
+            if target is None:
                 continue
             sev: str = "blocker" if cs_note.severity == "blocker" else "advisory"
             note = DraftSentenceNote(
@@ -487,16 +551,14 @@ def _attach_exact_hash_notes(
                 suggested_fix=_scrub_opt(cs_note.suggested_fix),
                 source_id=cs_note.source_id,
             )
-            notes_by_key.setdefault((cs_note.section_id, target_sent), []).append(note)
+            notes_by_key.setdefault(target, []).append(note)
             reviewer_count += 1
 
         for ticket in verdict.revision_tickets:
             if ticket.status != "open":
                 continue
-            target_sent = _resolve_sentence_id(
-                ticket.section_id, ticket.sentence_id, ticket.excerpt
-            )
-            if not target_sent:
+            target = _resolve_target(ticket.section_id, ticket.sentence_id, ticket.excerpt)
+            if target is None:
                 continue
             note = DraftSentenceNote(
                 source_kind="reviewer",
@@ -507,7 +569,7 @@ def _attach_exact_hash_notes(
                 suggested_fix=_scrub_opt(ticket.suggested_action),
                 source_id=None,
             )
-            notes_by_key.setdefault((ticket.section_id, target_sent), []).append(note)
+            notes_by_key.setdefault(target, []).append(note)
             reviewer_count += 1
 
     if isinstance(decision_details, Mapping):
@@ -554,7 +616,10 @@ def _attach_exact_hash_notes(
                     suggested_fix="",
                     source_id=first_sid,
                 )
-                notes_by_key.setdefault((sec_id, sent_id), []).append(note)
+                target = _resolve_target(sec_id, sent_id)
+                if target is None:
+                    continue
+                notes_by_key.setdefault(target, []).append(note)
                 decision_count += 1
 
     return notes_by_key, reviewer_count, decision_count
@@ -717,10 +782,37 @@ def load_draft_state(
             )
         )
 
-    # Determine filter mode and sanitize query.
-    clean_query = _strip_controls(query or "").strip()
-    if len(clean_query) > MAX_QUERY_CHARS:
-        clean_query = clean_query[:MAX_QUERY_CHARS].strip()
+    # Validate raw bounds BEFORE stripping or scanning.
+    raw_query = query or ""
+    if not isinstance(raw_query, str) or len(raw_query) > MAX_QUERY_CHARS:
+        raise DraftActionError(
+            "invalid-input",
+            f"Search text must be under {MAX_QUERY_CHARS} characters.",
+            "Shorten your search text and try again.",
+        )
+    if _has_forbidden_single_line_chars(raw_query):
+        raise DraftActionError(
+            "invalid-input",
+            "Search text contains invalid control characters.",
+            "Enter plain search text and try again.",
+        )
+    clean_query = raw_query.strip()
+
+    raw_section_id: str | None = None
+    if section_id is not None:
+        if not isinstance(section_id, str) or len(section_id) > MAX_ID_CHARS:
+            raise DraftActionError(
+                "invalid-input",
+                "Section ID was invalid or too long.",
+                "Refresh the Draft tab and try again.",
+            )
+        if _has_forbidden_single_line_chars(section_id):
+            raise DraftActionError(
+                "invalid-input",
+                "Section ID contains invalid control characters.",
+                "Refresh the Draft tab and try again.",
+            )
+        raw_section_id = section_id.strip() or None
 
     filter_mode: DraftFilterMode
     if clean_query:
@@ -732,9 +824,8 @@ def load_draft_state(
 
     # Choose selected section for single-section view.
     chosen_sec: SectionIR | None = None
-    if section_id:
-        req_sec = _strip_controls(section_id).strip()
-        chosen_sec = next((s for s in manuscript.sections if s.section_id == req_sec), None)
+    if raw_section_id:
+        chosen_sec = next((s for s in manuscript.sections if s.section_id == raw_section_id), None)
     if chosen_sec is None:
         chosen_sec = next(
             (s for s in manuscript.sections if any(bool(p) for p in s.paragraphs)),
@@ -809,7 +900,17 @@ def load_draft_state(
             _flush_para()
             current_key = key
             current_sents = []
-        prose_text = _clean_prose_text(sent.text)
+
+        def _render_narr(span: MarkerSpan, _pos_index: int = span_offset) -> str:
+            return _render_span_text(
+                span,
+                pos_index=_pos_index,
+                plugin=plugin,
+                plan=plan,
+                records_by_id=records_by_id,
+            )
+
+        prose_text = _clean_prose_text(sent.text, render_narrative=_render_narr)
         display_text, citation_summary, citations, span_offset = _format_sentence_citations(
             sent,
             plugin=plugin,
@@ -837,15 +938,20 @@ def load_draft_state(
     _flush_para()
 
     verdict = snapshot.verdict
+    verdict_is_current = verdict is not None and verdict.ir_sha256 == manuscript.ir_sha256
+    has_open_tickets = (
+        verdict_is_current
+        and verdict is not None
+        and any(t.status == "open" for t in verdict.revision_tickets)
+    )
     review_state: DraftReviewState
-    if total_note_count > 0:
-        review_state = "flagged"
-    elif (
-        verdict is not None
-        and verdict.ir_sha256 == manuscript.ir_sha256
-        and verdict.passed
-        and not any(t.status == "open" for t in verdict.revision_tickets)
+    if (
+        total_note_count > 0
+        or (verdict_is_current and verdict is not None and not verdict.passed)
+        or has_open_tickets
     ):
+        review_state = "flagged"
+    elif verdict_is_current and verdict is not None and verdict.passed:
         review_state = "clear"
     else:
         review_state = "unreviewed"
@@ -898,42 +1004,12 @@ def _format_anchor_as_bracket(anchor: CitationAnchor) -> str:
     return f"[{base}]"
 
 
-def _reattach_locked_markers(prose: str, target: SentenceUnit) -> str:
-    """Re-attach ``target``'s locked citation marker(s) cleanly before terminal punctuation."""
-    markers: list[str] = []
-    seen_raw: set[str] = set()
-    scan = parse_markers(target.text)
-    covered_keys: set[tuple[str, str | None, str | None, str | None]] = set()
-    for span in scan.spans:
-        raw_marker = span.raw.strip()
-        if raw_marker and raw_marker not in seen_raw:
-            seen_raw.add(raw_marker)
-            # Ensure narrative markers re-attached at sentence end become valid bracketed cites.
-            if span.form == "narrative" and not raw_marker.startswith("["):
-                markers.append(f"[{raw_marker}]")
-            else:
-                markers.append(raw_marker)
-        for anchor in extract_citation_anchors(span.raw):
-            covered_keys.add(_anchor_key(anchor))
-
-    for anchor in target.locked_citations:
-        if _anchor_key(anchor) in covered_keys:
-            continue
-        raw_m = anchor.raw_marker.strip()
-        if raw_m.startswith("[") and raw_m.endswith("]"):
-            candidate = raw_m
-        else:
-            candidate = _format_anchor_as_bracket(anchor)
-        if candidate not in seen_raw:
-            seen_raw.add(candidate)
-            markers.append(candidate)
-        covered_keys.add(_anchor_key(anchor))
-
-    clean_prose = " ".join(prose.split()).strip()
-    if not markers:
-        return clean_prose
-
-    marker_block = " ".join(markers)
+def _insert_markers_with_punctuation(clean_prose: str, marker_block: str) -> str:
+    """Attach ``marker_block`` cleanly relative to ellipses, quotes, CJK, and ASCII periods."""
+    if _CLOSING_QUOTE_OR_PAREN_RE.search(clean_prose) is not None:
+        return f"{clean_prose} {marker_block}"
+    if _ELLIPSIS_END_RE.search(clean_prose) is not None:
+        return f"{clean_prose} {marker_block}"
     match = _TERMINAL_PUNCT_RE.search(clean_prose)
     if match is not None:
         head = clean_prose[: match.start()].rstrip()
@@ -942,6 +1018,106 @@ def _reattach_locked_markers(prose: str, target: SentenceUnit) -> str:
             return f"{head} {marker_block}{tail}"
         return f"{marker_block}{tail}"
     return f"{clean_prose} {marker_block}."
+
+
+def _canonical_marker_key(
+    source_id: str,
+    page: str | None = None,
+    primary_author: str | None = None,
+    primary_year: str | None = None,
+) -> tuple[str, str | None, str | None, str | None]:
+    return (source_id, page or None, primary_author or None, primary_year or None)
+
+
+def _reattach_locked_markers(
+    prose: str,
+    target: SentenceUnit,
+    *,
+    referencing_style: str = "harvard_ctr",
+    evidence: EvidenceCatalog | None = None,
+) -> str:
+    """Re-attach ``target``'s locked citation marker(s) cleanly, preserving narrative spans."""
+    clean_prose = " ".join(prose.split()).strip()
+    scan = parse_markers(target.text)
+
+    # Plan narrative labels so narrative citations (e.g. @S1) stay in-place cleanly.
+    narrative_spans = [sp for sp in scan.spans if sp.form == "narrative"]
+    placed_keys: set[tuple[str, str | None, str | None, str | None]] = set()
+    seen_markers: set[str] = set()
+
+    if narrative_spans:
+        plugin, plan, records_by_id = _build_citation_formatter(
+            referencing_style, evidence, narrative_spans
+        )
+        for idx, span in enumerate(narrative_spans):
+            span_keys = {
+                _canonical_marker_key(a.source_id, a.page, a.primary_author, a.primary_year)
+                for a in extract_citation_anchors(span.raw)
+            }
+            if span_keys and span_keys.issubset(placed_keys):
+                continue
+            rendered_label = _render_span_text(
+                span,
+                pos_index=idx,
+                plugin=plugin,
+                plan=plan,
+                records_by_id=records_by_id,
+            )
+            candidates = [rendered_label]
+            for item in span.items:
+                rec = records_by_id.get(item.source_id)
+                short_lbl = short_citation_for_record(rec, item.source_id).strip()
+                if short_lbl and short_lbl not in candidates:
+                    candidates.append(short_lbl)
+            for label in candidates:
+                if label and label in clean_prose:
+                    clean_prose = clean_prose.replace(label, span.raw, 1)
+                    placed_keys.update(span_keys)
+                    seen_markers.add(span.raw.strip())
+                    break
+
+    # Collect remaining unplaced markers deduplicated by canonical citation key.
+    markers: list[str] = []
+    for span in scan.spans:
+        span_anchors = extract_citation_anchors(span.raw)
+        span_keys = {
+            _canonical_marker_key(a.source_id, a.page, a.primary_author, a.primary_year)
+            for a in span_anchors
+        }
+        if span_keys and span_keys.issubset(placed_keys):
+            continue
+        raw_marker = span.raw.strip()
+        if not raw_marker:
+            continue
+        candidate = (
+            f"[{raw_marker}]"
+            if span.form == "narrative" and not raw_marker.startswith("[")
+            else raw_marker
+        )
+        if candidate not in seen_markers:
+            seen_markers.add(candidate)
+            markers.append(candidate)
+        placed_keys.update(span_keys)
+
+    for anchor in target.locked_citations:
+        a_key = _canonical_marker_key(
+            anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year
+        )
+        if a_key in placed_keys:
+            continue
+        raw_m = anchor.raw_marker.strip()
+        if raw_m.startswith("[") and raw_m.endswith("]"):
+            candidate = raw_m
+        else:
+            candidate = _format_anchor_as_bracket(anchor)
+        if candidate not in seen_markers:
+            seen_markers.add(candidate)
+            markers.append(candidate)
+        placed_keys.add(a_key)
+
+    if not markers:
+        return clean_prose
+    return _insert_markers_with_punctuation(clean_prose, " ".join(markers))
 
 
 def _validate_writable_essay(
@@ -1065,12 +1241,15 @@ def edit_draft_sentence(
     cleaned_id, _db_file, store, snapshot = _validate_writable_essay(essay_id)
     phase = snapshot.phase
 
-    if (
-        not isinstance(section_id, str)
-        or not section_id.strip()
-        or len(section_id) > MAX_ID_CHARS
-        or _has_forbidden_single_line_chars(section_id)
-    ):
+    if not isinstance(section_id, str) or len(section_id) > MAX_ID_CHARS or not section_id.strip():
+        raise DraftActionError(
+            "invalid-input",
+            "Choose a valid section to edit.",
+            "Refresh the Draft tab and select a sentence again.",
+            essay_id=cleaned_id,
+            phase=phase,
+        )
+    if _has_forbidden_single_line_chars(section_id):
         raise DraftActionError(
             "invalid-input",
             "Choose a valid section to edit.",
@@ -1080,8 +1259,8 @@ def edit_draft_sentence(
         )
     if (
         not isinstance(sentence_id, str)
-        or not sentence_id.strip()
         or len(sentence_id) > MAX_ID_CHARS
+        or not sentence_id.strip()
         or _has_forbidden_single_line_chars(sentence_id)
     ):
         raise DraftActionError(
@@ -1109,6 +1288,23 @@ def edit_draft_sentence(
             essay_id=cleaned_id,
             phase=phase,
         )
+    if len(text) > MAX_SENTENCE_TEXT_CHARS:
+        raise DraftActionError(
+            "invalid-input",
+            f"Sentence text exceeds the {MAX_SENTENCE_TEXT_CHARS:,}-character limit.",
+            "Shorten this sentence and try saving again.",
+            essay_id=cleaned_id,
+            phase=phase,
+        )
+    # Check forged/homoglyph/zero-width-obfuscated citation markers BEFORE rejecting Cf chars.
+    if _contains_forged_marker(text):
+        raise DraftActionError(
+            "citation-marker-not-allowed",
+            "Citations are kept automatically. Edit only the sentence text without citation markers.",
+            "Remove the citation marker and save your sentence text again.",
+            essay_id=cleaned_id,
+            phase=phase,
+        )
     if _has_forbidden_single_line_chars(text):
         raise DraftActionError(
             "invalid-input",
@@ -1123,22 +1319,6 @@ def edit_draft_sentence(
             "invalid-input",
             "Sentence text cannot be empty.",
             "Enter your updated sentence before saving.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if len(stripped_prose) > MAX_SENTENCE_TEXT_CHARS:
-        raise DraftActionError(
-            "invalid-input",
-            f"Sentence text exceeds the {MAX_SENTENCE_TEXT_CHARS:,}-character limit.",
-            "Shorten this sentence and try saving again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if has_markers(stripped_prose) or _INJECTED_MARKER_RE.search(stripped_prose) is not None:
-        raise DraftActionError(
-            "citation-marker-not-allowed",
-            "Citations are kept automatically. Edit only the sentence text without citation markers.",
-            "Remove the citation marker and save your sentence text again.",
             essay_id=cleaned_id,
             phase=phase,
         )
@@ -1165,7 +1345,11 @@ def edit_draft_sentence(
             phase=phase,
         )
 
+    ref_style = (
+        snapshot.contract.referencing_style if snapshot.contract is not None else "harvard_ctr"
+    )
     target_unit: SentenceUnit | None = None
+    rebuilt_saved_text = ""
     updated_sections: list[SectionIR] = []
     for sec in manuscript.sections:
         if sec.section_id != sec_id:
@@ -1177,7 +1361,13 @@ def edit_draft_sentence(
             for sent in para:
                 if sent.sentence_id == sent_id and target_unit is None:
                     target_unit = sent
-                    rebuilt_text = _reattach_locked_markers(stripped_prose, sent)
+                    rebuilt_text = _reattach_locked_markers(
+                        stripped_prose,
+                        sent,
+                        referencing_style=ref_style,
+                        evidence=snapshot.evidence,
+                    )
+                    rebuilt_saved_text = rebuilt_text
                     new_sents.append(
                         SentenceUnit(
                             sentence_id=sent.sentence_id,
@@ -1269,7 +1459,12 @@ def edit_draft_sentence(
         if snapshot.evidence is not None
         else []
     )
-    saved_sentence_text = _reattach_locked_markers(stripped_prose, target_unit)
+    saved_sentence_text = rebuilt_saved_text or _reattach_locked_markers(
+        stripped_prose,
+        target_unit,
+        referencing_style=ref_style,
+        evidence=snapshot.evidence,
+    )
     issue = check_writer_text(
         saved_sentence_text,
         source_records,

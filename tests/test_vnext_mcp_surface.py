@@ -2090,11 +2090,12 @@ def test_on_call_tool_rejects_wrong_seat_and_unknown_tools_with_invalid_params()
 
 
 def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
-    """None of the 8 MCP tools expose previewFingerprint on inputSchema, and dead helper is gone."""
+    """None of the 12 MCP tools expose previewFingerprint on inputSchema, and dead helper is gone."""
     from essay_writer.mcp import common as mcp_common
 
     all_tools = [*ALL_WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
-    assert len(all_tools) == 10
+    assert len(all_tools) == len(ALL_WRITER_TOOL_SPECS) + len(REVIEWER_TOOL_SPECS)
+    assert len(all_tools) == 12
     for tool in all_tools:
         schema_json = json.dumps(tool.input_schema)
         assert "previewFingerprint" not in schema_json, tool.name

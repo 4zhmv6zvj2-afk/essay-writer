@@ -67,6 +67,7 @@ from essay_writer.store.sequence_db_recovery import (
 )
 from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
     STAGE_POINTER_REL,
     STATE_FILENAME,
     sequence_number,
@@ -1211,6 +1212,13 @@ class SequenceStore:
                     raise ArchivedSequenceError(
                         "This completed essay version is archived and read-only."
                     )
+                archive_dirs = [self._db_path.parent]
+                if self._db_path.parent.parent.name == "versions":
+                    archive_dirs.append(self._db_path.parent.parent.parent)
+                for candidate_dir in archive_dirs:
+                    marker = candidate_dir / ARCHIVED_NAME
+                    if marker.is_symlink() or marker.exists():
+                        raise ArchivedSequenceError("This module is archived and read-only.")
 
                 latest_row = conn.execute(
                     "SELECT revision, ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"

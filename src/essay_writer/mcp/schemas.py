@@ -888,6 +888,10 @@ WRITER_APP_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "sentence_id",
                 "text",
             ],
+            "anyOf": [
+                {"required": ["expected_ir_sha256"]},
+                {"required": ["expected_version"]},
+            ],
             "additionalProperties": False,
         },
         output_schema=base_output_schema(),

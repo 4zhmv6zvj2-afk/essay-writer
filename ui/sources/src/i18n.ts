@@ -348,7 +348,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.runReview": ["Run AI Review", "運行 AI 審閱", "运行 AI 审阅"],
   "draft.approveExport": ["Approve & Export Word", "確認並匯出 Word", "确认并导出 Word"],
   "draft.reviewClear": ["AI review clear", "AI 審閱無誤", "AI 审阅无误"],
-  "draft.reviewerNote": ["Reviewer (AI) note", "審閱員 (AI) 備註", "审阅员 (AI) 备注"],
+  "draft.reviewerNote": ["Reviewer (AI) note", "獨立審閱（AI）備註", "独立审阅（AI）备注"],
   "draft.decisionModelNote": ["Decision Model note", "決策模型備註", "决策模型备注"],
   "draft.citationKept": ["Citation kept", "已保留引用", "已保留引用"],
   "draft.closeDrawer": ["Close sentence panel", "關閉句子面板", "关闭句子面板"],
@@ -365,6 +365,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.saving": ["Saving…", "儲存中…", "保存中…"],
   "draft.loadError": ["Could not load draft right now.", "暫時無法載入草稿。", "暂时无法加载草稿。"],
   "draft.saveError": ["Could not save your sentence edit.", "無法儲存你的修改。", "无法保存你的修改。"],
+  "draft.sendError": ["Could not send your message to chat.", "無法將訊息傳送至對話。", "无法将消息发送至对话。"],
   "draft.staleRefreshed": ["The draft changed elsewhere. Showing the latest version.", "草稿已在別處更新，已重新載入最新版本。", "草稿已在别处更新，已重新加载最新版本。"],
 };
 
@@ -696,6 +697,11 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
     "最終確認前請修訂此章節。",
     "最终批准前请修订此章节。",
   ],
+  "Conflicts with source": ["Conflicts with source", "與文獻內容矛盾", "与文献内容矛盾"],
+  "Not covered in source": ["Not covered in source", "文獻未涵蓋", "文献未涵盖"],
+  "Goes beyond source": ["Goes beyond source", "超出文獻範圍", "超出文献范围"],
+  "Claim support note": ["Claim support note", "論點支持備註", "论点支持备注"],
+  "Revision needed": ["Revision needed", "需要修改", "需要修改"],
 
   // Empty reasons
   "Approve your essay plan first to unlock your guided writing sheet.": [
@@ -1370,10 +1376,10 @@ export function fmtDraftLocation(
 
 export function fmtDraftNoteCountBadge(lang: UiLang, count: number): string {
   if (lang === "zh-HK") {
-    return `${count} 項審閱員 (AI) / 決策模型備註`;
+    return `${count} 項獨立審閱（AI） / 決策模型備註`;
   }
   if (lang === "zh-CN") {
-    return `${count} 项审阅员 (AI) / 决策模型备注`;
+    return `${count} 项独立审阅（AI） / 决策模型备注`;
   }
   return `${count} Reviewer (AI) / Decision Model note${count === 1 ? "" : "s"}`;
 }
@@ -1388,32 +1394,34 @@ export function fmtDraftAskPrompt(
   scope: "sentence" | "paragraph" | "section",
   instruction: string,
 ): string {
-  const clean = instruction.trim();
+  const cleanHeading = sectionHeading.replace(/[\r\n\t]+/g, " ").trim();
+  const clean = instruction.replace(/[\r\n\t]+/g, " ").trim();
   if (lang === "zh-HK") {
     const target =
       scope === "sentence"
-        ? `第 ${sectionIndex} 節（${sectionHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        ? `第 ${sectionIndex} 節（${cleanHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
         : scope === "paragraph"
-          ? `第 ${sectionIndex} 節（${sectionHeading}）第 ${paragraphIndex} 段`
-          : `第 ${sectionIndex} 節（${sectionHeading}）整節`;
+          ? `第 ${sectionIndex} 節（${cleanHeading}）第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 節（${cleanHeading}）整節`;
     return `請更新論文 ${essayId} 的${target}：${clean}（請保留原有引用）。`;
   }
   if (lang === "zh-CN") {
     const target =
       scope === "sentence"
-        ? `第 ${sectionIndex} 节（${sectionHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        ? `第 ${sectionIndex} 节（${cleanHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
         : scope === "paragraph"
-          ? `第 ${sectionIndex} 节（${sectionHeading}）第 ${paragraphIndex} 段`
-          : `第 ${sectionIndex} 节（${sectionHeading}）整节`;
+          ? `第 ${sectionIndex} 节（${cleanHeading}）第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 节（${cleanHeading}）整节`;
     return `请更新论文 ${essayId} 的${target}：${clean}（请保留原有引用）。`;
   }
   const target =
     scope === "sentence"
-      ? `Section ${sectionIndex} (${sectionHeading}), Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
+      ? `Section ${sectionIndex} (${cleanHeading}), Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
       : scope === "paragraph"
-        ? `Section ${sectionIndex} (${sectionHeading}), Paragraph ${paragraphIndex}`
-        : `Section ${sectionIndex} (${sectionHeading})`;
-  return `In essay ${essayId}, please update ${target}: ${clean} Keep the existing citations intact.`;
+        ? `Section ${sectionIndex} (${cleanHeading}), Paragraph ${paragraphIndex}`
+        : `Section ${sectionIndex} (${cleanHeading})`;
+  const punctuated = /[.!?]$/.test(clean) ? clean : `${clean}.`;
+  return `In essay ${essayId}, please update ${target}: ${punctuated} Keep the existing citations intact.`;
 }
 
 export function fmtDraftReviewRequest(lang: UiLang, essayId: string): string {
