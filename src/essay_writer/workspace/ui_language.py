@@ -31,6 +31,9 @@ SUPPORTED_UI_LANGUAGES: Final[tuple[UiLanguage, ...]] = ("en", "zh-HK", "yue", "
 ENV_UI_LANGUAGE: Final[str] = "ESSAY_WRITER_UI_LANGUAGE"
 MAX_SETUP_JSON_BYTES: Final[int] = 256 * 1024
 _MAX_RAW_LANGUAGE_LEN: Final[int] = 256
+_CTRL_CHAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]"
+)
 
 _SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ \t_\-]+")
 _BAD_SEP_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t_\-]|[ \t_\-]$|[ \t_\-]{2,}")
@@ -40,8 +43,11 @@ _POSIX_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
 )
 _PAREN_REGION_RE: Final[re.Pattern[str]] = re.compile(
     r"\((香港|澳門|澳门|台灣|台湾|中國|中国|中國大陸|中国大陆|內地|内地|新加坡|"
+    r"繁體|繁体|簡體|简体|traditional|simplified|"
     r"hk|mo|tw|cn|sg|uk|us|au|gb|ca|nz|ie|in|za|hong kong|taiwan|macau|macao|china|singapore|australia)\)$"
 )
+_PAREN_SCRIPT_HANT: Final[frozenset[str]] = frozenset({"traditional", "繁體", "繁体"})
+_PAREN_SCRIPT_HANS: Final[frozenset[str]] = frozenset({"simplified", "簡體", "简体"})
 _HANT_REGIONS: Final[frozenset[str]] = frozenset({"hk", "tw", "mo"})
 _HANS_REGIONS: Final[frozenset[str]] = frozenset({"cn", "sg"})
 _ZH_REGIONS: Final[frozenset[str]] = _HANT_REGIONS | _HANS_REGIONS
@@ -87,6 +93,8 @@ _EN_ALIASES: Final[frozenset[str]] = frozenset({"en", "english", "英文", "英�
 _ZH_HK_ALIASES: Final[frozenset[str]] = frozenset(
     {
         "zh",
+        "chinese",
+        "chinese-traditional",
         "traditional",
         "traditional-chinese",
         "繁體",
@@ -105,6 +113,7 @@ _YUE_ALIASES: Final[frozenset[str]] = frozenset(
     {
         "yue",
         "cantonese",
+        "hong-kong-cantonese",
         "粵語",
         "粤语",
         "廣東話",
@@ -119,6 +128,7 @@ _YUE_ALIASES: Final[frozenset[str]] = frozenset(
 )
 _ZH_CN_ALIASES: Final[frozenset[str]] = frozenset(
     {
+        "chinese-simplified",
         "simplified",
         "simplified-chinese",
         "簡體",
@@ -207,7 +217,13 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE
-    if "\x00" in raw or "\n" in raw or "\r" in raw or len(raw) > _MAX_RAW_LANGUAGE_LEN:
+    if (
+        "\x00" in raw
+        or "\n" in raw
+        or "\r" in raw
+        or _CTRL_CHAR_RE.search(raw) is not None
+        or len(raw) > _MAX_RAW_LANGUAGE_LEN
+    ):
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE
@@ -240,10 +256,10 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
     key = _SEP_RE.sub("-", stripped)
 
     if paren_region is not None:
-        if key in {"zh", "中文"}:
-            if paren_region in _HANS_PAREN_REGIONS:
+        if key in {"zh", "中文", "chinese"}:
+            if paren_region in _HANS_PAREN_REGIONS or paren_region in _PAREN_SCRIPT_HANS:
                 return "zh-CN"
-            if paren_region in _HANT_PAREN_REGIONS:
+            if paren_region in _HANT_PAREN_REGIONS or paren_region in _PAREN_SCRIPT_HANT:
                 return "zh-HK"
             if strict:
                 raise _unsupported_error()

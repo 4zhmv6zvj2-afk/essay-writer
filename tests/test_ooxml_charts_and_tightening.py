@@ -1172,7 +1172,9 @@ class TestRematchHardeningRegressions:
         assert "\u202e" not in diff_preview
         assert "\x07" not in diff_preview
         examiner_lines = [
-            ln for ln in diff_preview.splitlines() if ln.startswith("Examiner briefing:")
+            ln
+            for ln in diff_preview.splitlines()
+            if ln.startswith("AI rubric briefing (not a grade):")
         ]
         assert len(examiner_lines) == 1
         assert real_briefing in examiner_lines[0]
