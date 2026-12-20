@@ -63,6 +63,7 @@ Students run all maintenance actions directly from chat via `essay_system`:
 - `update` — check for GitHub releases (`mode="check"`) or apply updates (`mode="apply"`, with a pre-update notice reminding students to finish any in-progress older-format essays first; CLI equivalents: `essay-writer --check-update` and `essay-writer --update`).
 - `backups` — native SHA-256-verified `sequence.db` snapshots (`create`, `list`, `restore` with `pending_tx` confirmation).
 - `copy_to_documents` — copy compiled Word deliverables to the configured Documents folder with macOS quarantine clearing.
+- `set_language` — persist the student's interface and popup language (`en`, `zh-HK`, `yue`, or `zh-CN`) for localized native confirmation popups; students using Hong Kong Traditional Chinese, Cantonese, or Simplified Chinese can chat in their own language while compiled Word `.docx` essays stay in academic English.
 - `support_bundle` — pack a mode-`0600` privacy-scrubbed `support.zip` including a redacted `sequence-snapshot.json` (zero personal paths, API keys, or tokens).
 
 ## Rolling forward, deleting & handing off essays

@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import stat
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +69,10 @@ ROLL_FORWARD_STAGE_NAMES: Final[dict[int, str]] = {
 
 _STAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:stage|phase)[\s:\-]+")
 _NUMERIC_STAGE_WITH_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^([1-5])(?:\s*[-:–—(].*)?$")
+_CN_STAGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:第\s*+([1-5一二三四五])(?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+([1-5一二三四五]))(?:\s*+[-:–—(]\s*+.*)?$"
+)
+_CN_DIGIT_MAP: Final[dict[str, int]] = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
 
 _STAGE_1_ALIASES: Final[frozenset[str]] = frozenset(
     {
@@ -80,6 +85,24 @@ _STAGE_1_ALIASES: Final[frozenset[str]] = frozenset(
         "assignment brief",
         "contract",
         "intake",
+        "一",
+        "題目",
+        "题目",
+        "要求",
+        "功課要求",
+        "作業要求",
+        "作业要求",
+        "簡介",
+        "简介",
+        "語氣",
+        "语气",
+        "文風",
+        "文风",
+        "改題目",
+        "改题目",
+        "改要求",
+        "改語氣",
+        "改语气",
     }
 )
 _STAGE_2_ALIASES: Final[frozenset[str]] = frozenset(
@@ -96,6 +119,29 @@ _STAGE_2_ALIASES: Final[frozenset[str]] = frozenset(
         "claim graph",
         "argument plan",
         "evidence graph",
+        "二",
+        "資料",
+        "资料",
+        "文獻",
+        "文献",
+        "參考資料",
+        "参考资料",
+        "計劃",
+        "计划",
+        "大綱",
+        "大纲",
+        "結構",
+        "结构",
+        "論點",
+        "论点",
+        "搵料",
+        "搵資料",
+        "資料同計劃",
+        "文獻同大綱",
+        "重新計劃",
+        "重新计划",
+        "從頭計劃",
+        "从头计划",
     }
 )
 _STAGE_3_ALIASES: Final[frozenset[str]] = frozenset(
@@ -109,6 +155,19 @@ _STAGE_3_ALIASES: Final[frozenset[str]] = frozenset(
         "writing sheet & drafting",
         "rewrite",
         "redraft",
+        "三",
+        "寫作",
+        "写作",
+        "起草",
+        "草稿",
+        "初稿",
+        "重寫",
+        "重写",
+        "再寫",
+        "寫作單",
+        "写作单",
+        "草稿紙",
+        "草稿纸",
     }
 )
 _STAGE_4_ALIASES: Final[frozenset[str]] = frozenset(
@@ -122,6 +181,24 @@ _STAGE_4_ALIASES: Final[frozenset[str]] = frozenset(
         "check",
         "gates",
         "independent review",
+        "四",
+        "檢查",
+        "检查",
+        "修改",
+        "潤色",
+        "润色",
+        "校對",
+        "校对",
+        "審閱",
+        "审阅",
+        "審核",
+        "审核",
+        "核對",
+        "核对",
+        "改文",
+        "改下",
+        "執下",
+        "睇下",
     }
 )
 _STAGE_5_BLOCKED_ALIASES: Final[frozenset[str]] = frozenset(
@@ -142,6 +219,26 @@ _STAGE_5_BLOCKED_ALIASES: Final[frozenset[str]] = frozenset(
         "archived",
         "compile and export",
         "submit",
+        "五",
+        "導出",
+        "导出",
+        "匯出",
+        "汇出",
+        "生成word",
+        "生成 word",
+        "最終",
+        "最终",
+        "完成",
+        "歸檔",
+        "归档",
+        "封存",
+        "提交",
+        "交功課",
+        "交功课",
+        "出檔",
+        "出档",
+        "出word",
+        "出 word",
     }
 )
 
@@ -224,10 +321,11 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         if raw == 5:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > 256:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
-    cleaned = " ".join(raw.strip().casefold().split())
+    normalized = unicodedata.normalize("NFKC", raw)
+    cleaned = " ".join(normalized.strip().casefold().split())
     if not cleaned:
         return 4
 
@@ -242,6 +340,14 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         return 3
     if core in _STAGE_4_ALIASES:
         return 4
+
+    cn_match = _CN_STAGE_RE.fullmatch(core)
+    if cn_match is not None:
+        token = cn_match.group(1) or cn_match.group(2)
+        digit = _CN_DIGIT_MAP[token] if token in _CN_DIGIT_MAP else int(token)
+        if digit == 5:
+            raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
+        return digit
 
     num_match = _NUMERIC_STAGE_WITH_LABEL_RE.fullmatch(core)
     if num_match is not None:

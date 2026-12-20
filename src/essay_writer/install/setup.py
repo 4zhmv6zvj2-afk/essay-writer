@@ -41,6 +41,7 @@ from essay_writer.workspace.setup_store import (
     secrets_path,
     write_secret_text,
 )
+from essay_writer.workspace.ui_language import MAX_SETUP_JSON_BYTES, normalize_ui_language
 
 TOOL = "essay_setup"
 
@@ -580,6 +581,21 @@ def _preview_setup_reply(
     return speak(body)
 
 
+def _preserved_ui_language(prior_record: bytes | None) -> str | None:
+    if prior_record is None or len(prior_record) > MAX_SETUP_JSON_BYTES:
+        return None
+    try:
+        loaded = json.loads(prior_record.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return None
+    if not isinstance(loaded, dict) or "ui_language" not in loaded:
+        return None
+    try:
+        return normalize_ui_language(loaded["ui_language"], strict=True)
+    except ValueError:
+        return None
+
+
 def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
     created: list[Path] = []
 
@@ -691,6 +707,9 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
         }
         if record_requests_debug(ctx.record_path):
             record["debug"] = True
+        preserved_lang = _preserved_ui_language(prior_record)
+        if preserved_lang is not None:
+            record["ui_language"] = preserved_lang
         record_text = json.dumps(record, indent=2) + "\n"
         try:
             replace_text(ctx.record_path, record_text)
