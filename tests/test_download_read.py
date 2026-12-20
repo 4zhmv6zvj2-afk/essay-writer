@@ -2,7 +2,6 @@
 
 import json
 import os
-import zipfile
 import zlib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,7 +27,6 @@ from essay_writer.research.downloads import MAX_PAPER_BYTES, fetch_url, run_down
 from essay_writer.word.essay_draft import (
     HOUSE_MODEL,
     open_critical_markdown,
-    reconcile_before_4b,
     ship_4a,
     ship_4b,
 )
@@ -167,88 +165,6 @@ def test_abstract_only_stays_on_the_download_list(workspace):
     assert "Behind the runway" not in bibliography
     assert "10.1016/j.jbusres.2018.09.017" in listed
     assert "HTML abstract page" in listed
-
-
-def test_reconcile_checks_disk_and_documents_not_the_zip(workspace, tmp_path):
-    seq = open_sequence()
-    sequence = workspace / "Essay-writer" / ESSAY / "versions" / "1"
-    sequence.mkdir(parents=True, exist_ok=True)
-    documents = tmp_path / "Documents"
-    documents.mkdir()
-    named = documents / "behind-the-runway.pdf"
-    named.write_bytes(PDF)
-    (documents / "other-runway-paper.pdf").write_bytes(PDF)
-    (sequence / "download-run.json").write_text(
-        json.dumps(
-            _empty_download_state(
-                [
-                    {
-                        "url": "https://example.test/runway",
-                        "bucket": "html-abstract",
-                        "title": "Behind the runway",
-                        "path": str(documents / "behind-the-runway.pdf"),
-                    },
-                    {
-                        "url": "https://example.test/other",
-                        "bucket": "html-abstract",
-                        "title": "Other runway paper",
-                    },
-                    {
-                        "url": "https://example.test/zip-only",
-                        "bucket": "leftover",
-                        "title": "Only In Zip Paper",
-                    },
-                ]
-            )
-        ),
-        encoding="utf-8",
-    )
-    zipped = sequence / "output"
-    zipped.mkdir(parents=True)
-    archive_path = zipped / "papers.zip"
-    with zipfile.ZipFile(archive_path, "w") as archive:
-        archive.writestr("only-in-zip-paper.pdf", PDF)
-    from essay_writer.workspace.state import load_state, save_state
-
-    state = load_state(seq)
-    state["research"] = {
-        "summary": {
-            "sources": [
-                {
-                    "id": "behind",
-                    "title": "Behind the runway",
-                    "url": "https://example.test/runway",
-                },
-                {
-                    "id": "other",
-                    "title": "Other runway paper",
-                    "url": "https://example.test/other",
-                },
-                {
-                    "id": "zip",
-                    "title": "Only In Zip Paper",
-                    "url": "https://example.test/zip-only",
-                },
-            ]
-        },
-        "full": None,
-    }
-    save_state(seq, state)
-    confirm_download_words(seq, "Behind runway Other paper Only")
-    report = reconcile_before_4b(seq, documents=documents)
-    assert report["zip_only"] is False
-    assert report["checked"] == "disk-and-documents"
-    assert report["option_c"] == "Download leftovers first"
-    assert {item["name"] for item in report["matched"]} == {"behind-the-runway.pdf"}
-    assert report["matched"][0]["where"] == "Documents"
-    assert "Only In Zip Paper" in report["still_listed"]
-    assert "Other runway paper" in report["still_listed"]
-    assert "Behind the runway" not in report["still_listed"]
-    assert (workspace / "uploads" / ESSAY / "behind-the-runway.pdf").is_file()
-    refreshed = zipfile.ZipFile(_output(workspace) / "papers.zip")
-    assert "behind-the-runway.pdf" in refreshed.namelist()
-    assert "only-in-zip-paper.pdf" not in refreshed.namelist()
-    assert "Behind the runway" in _docx(_output(workspace) / "annotation.docx")
 
 
 def test_quarantine_clears_on_handoff_and_is_a_noop_when_absent(tmp_path, monkeypatch):

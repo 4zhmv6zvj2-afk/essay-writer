@@ -32,7 +32,6 @@ from essay_writer.workspace.paths import work_dir
 
 PREVIEW = "preview"
 SAVE = "save"
-WRITER_CLEARS_LEFT = 0
 PERSON_BLOCK = "You can't clear this review. Only the reviewer can clear it."
 
 
@@ -230,57 +229,6 @@ def load_draft(
     payload_digest = digest(payload)
     path = _draft_path(essay_id, tool, payload_digest, root)
     return _read_draft_record(path, payload_digest)
-
-
-def latest_draft(
-    essay_id: str,
-    tool: str,
-    *,
-    root: Path | None = None,
-    stage: str | None = None,
-    include_consumed: bool = False,
-) -> DraftRecord | None:
-    """Newest draft for this tool. Stage saves pass stage so another step is not reused.
-
-    created_at is whole seconds, and the file clock can stay still across two
-    writes. written_ns is that tie break. Directory order is not a clock.
-    Consumed drafts are skipped unless include_consumed is True.
-    """
-    home = root if root is not None else work_dir(essay_id)
-    folder = home / ".drafts" / tool
-    if not folder.is_dir():
-        return None
-    best: DraftRecord | None = None
-    best_key: tuple[str, float, int] | None = None
-    for path in folder.glob("*.json"):
-        if not path.is_file() or path.name.endswith(".tmp"):
-            continue
-        record = _read_draft_record(path, path.stem)
-        if record is None:
-            continue
-        if not include_consumed and record.get("consumed") is True:
-            continue
-        payload = record.get("payload")
-        if not isinstance(payload, dict):
-            continue
-        if payload.get("essay_id") not in (None, essay_id):
-            continue
-        if stage is not None and payload.get("stage") != stage:
-            continue
-        created = str(record.get("created_at") or "")
-        try:
-            modified = path.stat().st_mtime
-        except OSError:
-            modified = 0.0
-        order = record.get("written_ns")
-        if not isinstance(order, int):
-            order = 0
-        # created_at is whole seconds. The newer file is the waiting card.
-        key = (created, modified, order)
-        if best_key is None or key >= best_key:
-            best = record
-            best_key = key
-    return best
 
 
 def load_draft_by_digest(

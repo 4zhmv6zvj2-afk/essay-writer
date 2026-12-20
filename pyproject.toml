@@ -67,7 +67,6 @@ essay_writer = [
   "prompts/craft/*.md",
   "prompts/chat/*.md",
   "prompts/reviewer/*.md",
-  "prompts/status/*.md",
   "prompts/install/*.md",
   "prompts/vnext/*.md",
 ]
@@ -104,7 +103,6 @@ ignore = ["E501", "S603", "S606", "S607"]
 # is the only lint waiver it needs.
 "src/essay_writer/_vendor/**" = ["S105"]
 # Grandfathered: deliberate best-effort handlers and audited URL opens.
-"src/essay_writer/diagnostics/build_status.py" = ["S110", "S112"]
 "src/essay_writer/diagnostics/debug_log.py" = ["S110"]
 "src/essay_writer/research/downloads.py" = ["S310"]
 "src/essay_writer/install/first_run.py" = ["S105"]

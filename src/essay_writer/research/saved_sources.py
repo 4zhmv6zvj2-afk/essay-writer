@@ -33,8 +33,8 @@ from essay_writer.citations.camp_cite_adapter import (
     source_mapping_to_card,
 )
 from essay_writer.citations.cite_open import printed_pages_for
-from essay_writer.citations.textutil import PAREN, fold_name
-from essay_writer.citations.writer_markers import is_reference_line, marker_ids
+from essay_writer.citations.textutil import fold_name
+from essay_writer.citations.writer_markers import is_reference_line
 from essay_writer.research.search_state import load_gather_record, load_search_card
 from essay_writer.research.sources import (
     ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
@@ -53,16 +53,13 @@ from essay_writer.research.sources import (
     same_source,
     short_form,
     stored_authors,
-    stored_for_part,
     structured_authors,
     token_matches,
-    token_overlap,
 )
 from essay_writer.research.sources import (
     text as _source_text,
 )
-from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.durable import file_lock, read_json, replace_text, write_json
+from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import locator_target, work_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
@@ -242,9 +239,8 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
 
     Each shipped caller carries a stored short id and a stored author list into
     this save: ``receive_sources`` through ``_freeze``, and ``_store_list_official``
-    and ``attach_note`` with the entries already on disk. So this writes what it
-    is handed. An entry's authors come from its own look-up fields, and the
-    issue count never goes backwards.
+    with the entries already on disk. So this writes what it is handed. An entry's
+    authors come from its own look-up fields, and the issue count never goes backwards.
     """
     with sources_lock(essay_id):
         previous = _raw(essay_id)
@@ -1109,95 +1105,6 @@ def all_gathered(essay_id: str) -> list[dict[str, Any]]:
     return found
 
 
-def _paper_matches_entry(entry: Mapping[str, Any], paper: Mapping[str, Any]) -> bool:
-    """True when a saved-sources entry corresponds to a roll-forward paper row."""
-    probe = dict(paper)
-    raw_path = probe.get("path")
-    if isinstance(raw_path, str) and raw_path.strip() and not _text(probe.get("locator")):
-        probe["locator"] = raw_path.strip().replace("\\", "/")
-    if not isinstance(probe.get("url"), str):
-        oa = probe.get("oa_url")
-        if isinstance(oa, str) and oa.strip():
-            probe["url"] = oa.strip()
-    entry_doi = canonical_doi(entry.get("doi"))
-    paper_doi = canonical_doi(probe.get("doi"))
-    if entry_doi and paper_doi and entry_doi != paper_doi:
-        return False
-    if _same_entry(entry, probe):
-        return True
-    entry_copy = dict(entry)
-    if not _text(entry_copy.get("id")) and _text(entry_copy.get("source_id")):
-        entry_copy["id"] = _text(entry_copy.get("source_id"))
-    return token_overlap(entry_copy, probe)
-
-
-def _unlink_review_copy(note_raw: str, essay_id: str) -> None:
-    """Remove a dropped entry's copied review markdown and sibling files under reviews/."""
-    note_path = _resolve_note(note_raw, essay_id)
-    if note_path is None:
-        return
-    base = review_dir(essay_id).resolve()
-    candidates = (
-        note_path,
-        note_path.with_name(f"{note_path.stem}.record.json"),
-        note_path.with_suffix(".docx"),
-    )
-    for candidate in candidates:
-        if candidate.is_symlink() or not candidate.is_file():
-            continue
-        try:
-            resolved = candidate.resolve()
-        except OSError:
-            continue
-        if not resolved.is_relative_to(base):
-            continue
-        candidate.unlink(missing_ok=True)
-
-
-def prune_dropped_source(essay_id: str, paper: Mapping[str, Any]) -> bool:
-    """Remove a dropped or replaced paper from this sequence's sources.json and reviews/.
-
-    Preserves ``short_ids_issued`` so removed short ids are never reused, and
-    never touches files outside this sequence's folder (such as shared uploads/).
-    """
-    if not _path(essay_id).is_file():
-        return False
-    with sources_lock(essay_id):
-        record = _raw(essay_id)
-        entries = list(record.get("entries") or [])
-        kept: list[dict[str, Any]] = []
-        removed: list[dict[str, Any]] = []
-        for entry in entries:
-            if _paper_matches_entry(entry, paper):
-                removed.append(entry)
-            else:
-                kept.append(entry)
-        if not removed:
-            return False
-        updated: dict[str, Any] = {
-            "written": record.get("written") is True,
-            "entries": kept,
-            "short_ids_issued": record.get("short_ids_issued"),
-        }
-        gap = record.get("gap")
-        if isinstance(gap, str) and gap.strip():
-            updated["gap"] = gap.strip()
-        _save(essay_id, updated)
-    kept_notes = {
-        resolved
-        for item in kept
-        if (resolved := _resolve_note(_text(item.get("note")), essay_id)) is not None
-    }
-    for entry in removed:
-        note_raw = _text(entry.get("note"))
-        if not note_raw:
-            continue
-        resolved = _resolve_note(note_raw, essay_id)
-        if resolved is not None and resolved not in kept_notes:
-            _unlink_review_copy(note_raw, essay_id)
-    return True
-
-
 def entry_among(entries: list[dict[str, Any]], source: dict[str, Any]) -> dict[str, Any] | None:
     """The entry in this batch that names the same gathered source."""
     return _match(entries, source)
@@ -1297,56 +1204,6 @@ def uncovered_notes(essay_id: str) -> list[str]:
     return [path.name for path in note_files(essay_id) if path.name not in listed]
 
 
-def first_write_block(essay_id: str) -> dict[str, Any] | None:
-    """Refuse the first draft when the list is missing, or a note is not on it.
-
-    A gather that is still short of its floor, or that came back empty, or that
-    stopped because a look-up was refused, also waits. A finished short gather
-    does not.
-    """
-
-    waiting = draft_block_reason(essay_id)
-    if waiting:
-        return refuse(
-            "saved-sources",
-            waiting,
-            next="Wait for the saved sources list to finish writing, then try this step again.",
-            stored=False,
-            advanced=False,
-        )
-    if all_gathered(essay_id) and not list_written(essay_id):
-        return refuse(
-            "saved-sources",
-            NOT_WRITTEN,
-            next="Complete the critical review step to write the saved sources list, then try again.",
-            stored=False,
-            advanced=False,
-        )
-    if uncovered_notes(essay_id):
-        return refuse(
-            "saved-sources",
-            NOTE_UNLISTED,
-            next="Add every gathered source note to the saved sources list before continuing.",
-            stored=False,
-            advanced=False,
-        )
-    if list_written(essay_id):
-        named = [
-            _text(entry.get("conflict"))
-            for entry in load_citation_list(essay_id)["entries"]
-            if _text(entry.get("conflict"))
-        ]
-        if named:
-            return refuse(
-                "saved-sources",
-                " ".join(named),
-                next="Resolve the conflicting source details above, then save the step again.",
-                stored=False,
-                advanced=False,
-            )
-    return None
-
-
 def _usable(essay_id: str) -> list[dict[str, Any]] | None:
     """Usable entries, or None when the list has not been written.
 
@@ -1393,44 +1250,6 @@ def _wording_matches(token: str, entry: dict[str, Any]) -> bool:
     return False
 
 
-def _stored_for_part(part: str, rows: list[dict[str, Any]]) -> str | None:
-    """The stored short form for this parenthesis part."""
-    return stored_for_part(part, rows, _wording_matches)
-
-
-def use_stored_short_form(essay_id: str, text: str) -> str:
-    """Replace an in-essay citation with the short form stored on its list entry.
-
-    The entry is found by source id. A different wording is not kept. Nothing
-    is copied from a research-note heading.
-    """
-    if not isinstance(text, str) or not text:
-        return text
-    rows = _usable(essay_id)
-    if not rows:
-        return text
-
-    def replace(match: re.Match[str]) -> str:
-        parts = [part.strip() for part in match.group(1).split(";") if part.strip()]
-        if not parts:
-            return match.group(0)
-        rewritten: list[str] = []
-        changed = False
-        for part in parts:
-            stored = _stored_for_part(part, rows)
-            if stored is None:
-                rewritten.append(part)
-                continue
-            rewritten.append(stored)
-            if fold_name(part).casefold() != fold_name(stored).casefold():
-                changed = True
-        if not changed:
-            return match.group(0)
-        return "(" + "; ".join(rewritten) + ")"
-
-    return PAREN.sub(replace, text)
-
-
 def reference_entries_for_token(essay_id: str, token: str) -> list[dict[str, Any]]:
     """List entries this token names, keyed by source id.
 
@@ -1452,124 +1271,6 @@ def reference_entries_for_token(essay_id: str, token: str) -> list[dict[str, Any
     if short:
         return short
     return [entry for entry in rows if _wording_matches(folded, entry)]
-
-
-def stored_in_text(essay_id: str, source: dict[str, Any]) -> str | None:
-    """The short citation stored for this source. None when the list does not list it."""
-    if not list_written(essay_id):
-        return None
-    entry = _match(
-        [item for item in load_citation_list(essay_id)["entries"] if item.get("usable")], source
-    )
-    if entry is None:
-        return None
-    text = _text(entry.get("in_text"))
-    return text or None
-
-
-def stored_reference_lines(
-    essay_id: str,
-    sources: list[object],
-    pack: dict[str, object],
-) -> list[str] | None:
-    """Reference lines for citations actually used, copied from the list.
-
-    None when the list has not been written, so an older file keeps its own lines.
-    """
-    rows = _usable(essay_id)
-    if rows is None:
-        return None
-
-    ids: list[str] = []
-    seen_ids: set[str] = set()
-    sections = pack.get("sections") if isinstance(pack, dict) else None
-    if isinstance(sections, list):
-        for section in sections:
-            if not isinstance(section, dict):
-                continue
-            body = section.get("body")
-            if isinstance(body, str):
-                for short_id in marker_ids(body):
-                    target = short_id.strip()
-                    if target and target not in seen_ids:
-                        seen_ids.add(target)
-                        ids.append(target)
-    lines: list[str] = []
-    seen: set[str] = set()
-    if ids:
-        by_short_id: dict[str, list[dict[str, Any]]] = {}
-        for entry in rows:
-            sid = _text(entry.get("short_id"))
-            if sid:
-                by_short_id.setdefault(sid, []).append(entry)
-        for short_id in ids:
-            hits = by_short_id.get(short_id) or []
-            found_entry = hits[0] if len(hits) == 1 else None
-            line = _text(found_entry.get("reference")) if found_entry else ""
-            if line and line not in seen:
-                seen.add(line)
-                lines.append(line)
-        return lines if lines else None
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        matched = _match(rows, source)
-        if matched is None:
-            continue
-        line = _text(matched.get("reference"))
-        if line and line not in seen:
-            seen.add(line)
-            lines.append(line)
-    if lines:
-        return lines
-    return None
-
-
-def reviewer_sources(essay_id: str) -> list[dict[str, Any]] | None:
-    """The same entries the writer uses. None when the list has not been written."""
-    return usable_sources(essay_id)
-
-
-def attach_note(essay_id: str, source_id: str, prose: str) -> dict[str, Any]:
-    """Point the existing entry at a note the caller wrote. Author and year stay as stored."""
-    with sources_lock(essay_id):
-        record = _raw(essay_id)
-        entries = [dict(item) for item in record.get("entries") or []]
-        target = None
-        for entry in entries:
-            if _text(entry.get("source_id")) == source_id.strip():
-                target = entry
-                break
-        if target is None:
-            return refuse(
-                "saved-sources",
-                "That source is not in the saved sources. Nothing was written.",
-                wrote=False,
-                next="Add that source to the saved sources, then try this step again.",
-            )
-        note = _text(target.get("note"))
-        if not note:
-            return refuse(
-                "saved-sources",
-                "That saved-sources entry has no research note to point at. Nothing was written.",
-                wrote=False,
-                next="Add a research note for that source, then try again.",
-            )
-        path = _resolve_note(note, essay_id)
-        if path is None:
-            return refuse(
-                "saved-sources",
-                "That saved-sources entry points outside this essay's reviews folder. Nothing was written.",
-                wrote=False,
-                next="Use a research note inside this essay's reviews folder.",
-            )
-        replace_text(path, prose if prose.endswith("\n") else prose + "\n", mkdir=True)
-        _ensure_note_record(note, _official_from_entry(target), essay_id)
-        _save(essay_id, {"written": True, "entries": entries, "gap": record.get("gap") or ""})
-    shown = load_citation_list(essay_id)
-    shown["wrote"] = True
-    shown["invented"] = False
-    return shown
 
 
 def student_list_text(

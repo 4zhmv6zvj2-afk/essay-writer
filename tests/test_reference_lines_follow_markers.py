@@ -10,10 +10,9 @@ from helpers import open_sequence
 import essay_writer.citations.camp_cite_adapter as camp_cite_adapter
 import essay_writer.citations.textutil as textutil
 import essay_writer.research.papers_to_download as essay_cites
-import essay_writer.research.saved_sources as citation_list
 from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.research.papers_to_download import cited_source_ids
-from essay_writer.research.saved_sources import load_citation_list, stored_reference_lines
+from essay_writer.research.saved_sources import load_citation_list
 from essay_writer.word.essay_draft import ship_4b
 
 NOTE = "The opened file states the limit, and the year is the one stored on the list."
@@ -68,7 +67,6 @@ def _ship_rows(seq: str, rows: list[dict[str, str]]) -> dict[str, dict]:
 
 def test_reference_line_matchers_do_not_call_prose_citation_reader():
     targets = (
-        (citation_list, "stored_reference_lines"),
         (camp_cite_adapter, "uncovered_citation_markers"),
         (essay_cites, "cited_source_ids"),
     )
@@ -100,14 +98,6 @@ def test_prose_only_selects_no_line_gap_or_source_id(workspace):
     assert not hasattr(textutil, "citation_records")
 
     prose = "Similarly, Patel (2019) shows a gap in the corridor."
-    assert (
-        stored_reference_lines(
-            seq,
-            [],
-            {"essay_id": seq, "sections": [{"heading": "Body", "body": prose}]},
-        )
-        is None
-    )
     stored_refs = {sid: str(entry.get("reference") or "") for sid, entry in by_short.items()}
     assert (
         uncovered_citation_markers(
@@ -142,22 +132,10 @@ def test_source_markers_select_stored_lines_and_source_ids(workspace):
     assert s1_ref
 
     marked = "The corridor held [@S1]."
-    assert stored_reference_lines(
-        seq,
-        [],
-        {"essay_id": seq, "sections": [{"heading": "Body", "body": marked}]},
-    ) == [s1_ref]
     assert cited_source_ids(
         marked,
         [{"id": "src-smith", "short_id": "S1", "author": "Smith, A.", "year": "2020"}],
     ) == ["src-smith"]
-
-    unmarked = "The corridor held."
-    assert stored_reference_lines(
-        seq,
-        [smith],
-        {"essay_id": seq, "sections": [{"heading": "Body", "body": unmarked}]},
-    ) == [s1_ref]
 
 
 def test_cite_reference_gaps_and_stage10_block_follow_markers(workspace):

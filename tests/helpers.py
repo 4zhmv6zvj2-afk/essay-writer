@@ -113,12 +113,44 @@ SAMPLE_REFERENCE_LINE = (
 
 def card_digest_for(seq: str, tool: str) -> str | None:
     """The previewFingerprint the last preview for this tool returned. None when none waits."""
-    from essay_writer.workspace.confirm import latest_draft
+    import json
 
-    record = latest_draft(seq, tool)
-    if not isinstance(record, dict):
+    from essay_writer.workspace.paths import work_dir
+
+    folder = work_dir(seq) / ".drafts" / tool
+    if not folder.is_dir():
         return None
-    value = record.get("previewFingerprint")
+    best: dict | None = None
+    best_key: tuple[str, float, int] | None = None
+    for path in folder.glob("*.json"):
+        if not path.is_file() or path.name.endswith(".tmp"):
+            continue
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(record, dict) or record.get("consumed") is True:
+            continue
+        if record.get("digest") != path.stem:
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict) or payload.get("essay_id") not in (None, seq):
+            continue
+        created = str(record.get("created_at") or "")
+        try:
+            modified = path.stat().st_mtime
+        except OSError:
+            modified = 0.0
+        order = record.get("written_ns")
+        if not isinstance(order, int):
+            order = 0
+        key = (created, modified, order)
+        if best_key is None or key >= best_key:
+            best = record
+            best_key = key
+    if not isinstance(best, dict):
+        return None
+    value = best.get("previewFingerprint")
     return value if isinstance(value, str) else None
 
 
@@ -153,10 +185,10 @@ def add_citation_field(paragraph, instruction: str, shown: str) -> None:
 def append_sample_references(document, sources=None) -> None:
     """Append a Harvard References heading and italicised lines for any listed sources."""
     from essay_writer.citations.camp_cite_adapter import format_reference_for_style
-    from essay_writer.research.saved_sources import reviewer_sources
+    from essay_writer.research.saved_sources import usable_sources
 
     if isinstance(sources, str):
-        listed = reviewer_sources(sources)
+        listed = usable_sources(sources)
         rows = [row for row in listed if isinstance(row, dict)] if listed is not None else []
     elif sources is None:
         rows = [source()]

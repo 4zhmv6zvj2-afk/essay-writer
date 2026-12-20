@@ -43,7 +43,6 @@ from essay_writer.workspace.setup_store import (
 )
 
 TOOL = "essay_setup"
-SHELL_GROK_BUILD = "grok_build"
 
 
 def mid_office() -> str:

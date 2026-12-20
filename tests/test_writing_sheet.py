@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
-from helpers import open_sequence
 from openxml_audit import OpenXmlValidator
 
 from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES, open_docx_safe
@@ -21,11 +20,10 @@ from essay_writer.word.writing_sheet import (
     GUIDE_START_MARKER,
     WRITING_SHEET_NAME,
     build_writing_sheet,
-    essay_writing_sheet,
     extract_writing_sheet,
     write_writing_sheet,
-    writing_sheet_to_outline_markdown,
 )
+from essay_writer.word.writing_sheet_extract import writing_sheet_to_outline_markdown
 from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 from essay_writer.workspace.paths import work_dir
 
@@ -705,17 +703,6 @@ def test_plain_normal_docx_without_headings_or_section_guide_refuses_import(
     assert extracted["total_words"] == 0
     assert extracted["markdown"] == ""
 
-    seq = open_sequence()
-    sheet_path = work_dir(seq) / WRITING_SHEET_NAME
-    sheet_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet_path.write_bytes(plain_bytes)
-
-    reply = essay_writing_sheet(essay_id=seq, action="import", step="preview")
-    assert reply["ok"] is False
-    assert reply["refused"] == "writing-sheet"
-    assert "no recognisable section headings" in str(reply)
-    assert reply["next"]
-
     # Markers immediately preceding [Section guide] are never promoted to section headings.
     marker_only = Document()
     marker_only.add_paragraph("[Instructions]")
@@ -812,115 +799,6 @@ def test_writing_sheet_revision_aware_shaded_blocks_soft_breaks_and_caps(tmp_pat
     assert "OLD_MOVED_TEXT" not in para_text
     assert "Stray shaded guide" not in para_text
     assert "Pasted instructions" not in para_text
-
-
-def test_writing_sheet_refuses_zero_word_import_and_backs_up_student_prose_on_create(
-    workspace: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Importing a 0-word writing sheet refuses cleanly; recreating over student prose creates a backup."""
-    from essay_writer.install.mac_handoff import MAC_HANDOFF_SECRET, sequence_mac_deliverables_dir
-
-    mac_dir = tmp_path / "MacDeliverables"
-    mac_dir.mkdir()
-    monkeypatch.setenv(MAC_HANDOFF_SECRET, str(mac_dir))
-
-    seq = open_sequence()
-    sections = _essay_sections()[:2]
-
-    # Create untouched writing sheet.
-    p1 = essay_writing_sheet(
-        essay_id=seq, action="create", step="preview", title="Cooling Policy", sections=sections
-    )
-    assert p1["ok"] is True
-    s1 = essay_writing_sheet(
-        essay_id=seq,
-        action="create",
-        step="save",
-        title="Cooling Policy",
-        sections=sections,
-        previewFingerprint=p1["previewFingerprint"],
-    )
-    assert s1["ok"] is True
-
-    # Importing untouched 0-word sheet refuses cleanly.
-    zero_refusal = essay_writing_sheet(essay_id=seq, action="import", step="preview")
-    assert zero_refusal["ok"] is False
-    assert zero_refusal["refused"] == "writing-sheet"
-    assert zero_refusal["next"]
-
-    # Add student prose to the Mac copy only, then recreate the writing sheet.
-    seq_mac = sequence_mac_deliverables_dir(seq)
-    assert seq_mac is not None
-    mac_sheet = seq_mac / WRITING_SHEET_NAME
-    edited_bytes = _simulate_student_draft(
-        mac_sheet.read_bytes(),
-        {"Introduction": ["Student drafted this paragraph in Microsoft Word before recreating."]},
-    )
-    mac_sheet.write_bytes(edited_bytes)
-
-    # Preview warns about existing student prose without writing a backup yet.
-    p2 = essay_writing_sheet(
-        essay_id=seq,
-        action="create",
-        step="preview",
-        title="Cooling Policy v2",
-        sections=sections,
-    )
-    assert p2["ok"] is True
-    assert p2["existing_prose_words"] > 0
-    assert "back it up" in p2["next"].casefold()
-    assert list(work_dir(seq).glob("writing-sheet-backup-*.docx")) == []
-
-    # Save backs up the student prose before writing the new sheet.
-    s2 = essay_writing_sheet(
-        essay_id=seq,
-        action="create",
-        step="save",
-        title="Cooling Policy v2",
-        sections=sections,
-        previewFingerprint=p2["previewFingerprint"],
-    )
-    assert s2["ok"] is True
-    assert s2["backed_up"] is True
-    backups = list(work_dir(seq).glob("writing-sheet-backup-*.docx"))
-    assert len(backups) == 1
-    backed_up = extract_writing_sheet(backups[0])
-    assert backed_up["total_words"] > 0
-    assert "Student drafted this paragraph" in backed_up["markdown"]
-
-
-def test_writing_sheet_import_save_uses_phase_neutral_next_wording(workspace: Path) -> None:
-    """Confirming a writing-sheet import returns phase-neutral next text with no legacy stage range."""
-    seq = open_sequence()
-    sections = _essay_sections()[:2]
-    raw = build_writing_sheet(title="Cooling Policy", sections=sections)
-    edited = _simulate_student_draft(
-        raw,
-        {
-            "Introduction": ["Cities absorb daytime heat and release it slowly overnight."],
-            "Reflective roof mandates": ["Reflective roofs lower peak summer cooling demand."],
-        },
-    )
-    sheet_path = work_dir(seq) / WRITING_SHEET_NAME
-    sheet_path.parent.mkdir(parents=True, exist_ok=True)
-    sheet_path.write_bytes(edited)
-
-    preview = essay_writing_sheet(essay_id=seq, action="import", step="preview")
-    assert preview["ok"] is True, preview
-    saved = essay_writing_sheet(
-        essay_id=seq,
-        action="import",
-        step="save",
-        previewFingerprint=preview["previewFingerprint"],
-    )
-    assert saved["ok"] is True, saved
-    assert "Stages 5 to 8" not in saved["next"]
-    assert (
-        "Your headings and prose are now locked as the base for drafting and revision."
-        in saved["next"]
-    )
 
 
 def test_iter_table_row_paragraphs_preserves_all_cells_on_large_tables() -> None:

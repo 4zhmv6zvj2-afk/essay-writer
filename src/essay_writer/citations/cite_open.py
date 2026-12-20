@@ -4447,31 +4447,6 @@ def source_by_short_id(
     return matches[0]
 
 
-def printed_pages_by_id(
-    short_id: str,
-    sources: Sequence[Mapping[str, Any]],
-    essay_id: str | None = None,
-    *,
-    opened_pages: Mapping[str, Sequence[object]] | None = None,
-) -> tuple[str, ...] | None:
-    """Printed pages for ``short_id``, checking explicit opened pages then the opened file."""
-    key = short_id.strip() if isinstance(short_id, str) else ""
-    if not key:
-        return None
-    if opened_pages is not None and key in opened_pages:
-        return tuple(str(page).strip() for page in opened_pages[key] if str(page).strip())
-    source = source_by_short_id(key, sources)
-    if source is None:
-        return None
-    opened = printed_pages_for(dict(source), essay_id)
-    if opened is not None:
-        return opened
-    stored = source.get("printed_pages")
-    if isinstance(stored, (list, tuple)):
-        return tuple(str(page).strip() for page in stored if str(page).strip())
-    return ()
-
-
 _MAX_PRINTED_SPAN_PAGES = 500
 
 

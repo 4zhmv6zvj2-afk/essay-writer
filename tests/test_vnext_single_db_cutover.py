@@ -45,7 +45,7 @@ from essay_writer.mcp.server_vnext import dispatch_reviewer_tool, dispatch_write
 from essay_writer.store import sequence_db as sequence_db_mod
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word import writing_sheet as legacy_ws_mod
-from essay_writer.word.writing_sheet import WRITING_SHEET_NAME, essay_writing_sheet
+from essay_writer.word.writing_sheet import WRITING_SHEET_NAME
 from essay_writer.workspace.paths import (
     essay_dir,
     sequence_dir,
@@ -228,31 +228,6 @@ def test_legacy_migration_and_dual_write_hooks_are_removed(
     assert importlib.util.find_spec("essay_writer.word.word") is None
     assert importlib.util.find_spec("essay_writer.word.review") is None
     assert not hasattr(legacy_ws_mod, "_sync_writing_sheet_to_sequence_db")
-
-    # Standalone essay_writing_sheet import no longer creates or mutates sequence.db.
-    ws_seq = "URB8003-1"
-    ws_folder = sequence_dir("URB8003", 1)
-    ws_folder.mkdir(parents=True, exist_ok=True)
-    created = legacy_ws_mod.write_writing_sheet(
-        ws_seq,
-        title="Legacy Sheet",
-        sections=[{"heading": "Introduction", "bullets": ["Note."]}],
-    )
-    from docx import Document
-
-    doc = Document(str(created))
-    doc.add_paragraph("My rough note for legacy import [@S1].")
-    doc.save(str(created))
-    prev = essay_writing_sheet(essay_id=ws_seq, action="import", step="preview")
-    assert prev["ok"] is True
-    saved = essay_writing_sheet(
-        essay_id=ws_seq,
-        action="import",
-        step="save",
-        previewFingerprint=prev["previewFingerprint"],
-    )
-    assert saved["ok"] is True
-    assert not (ws_folder / SEQUENCE_DB_NAME).exists()
 
 
 # ---------------------------------------------------------------------------

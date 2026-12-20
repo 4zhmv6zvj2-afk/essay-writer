@@ -3,28 +3,19 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
-import pytest
 from docx import Document
 from helpers import open_sequence
 
 from essay_writer.install.antigravity_plugin import render_plugin_rules
-from essay_writer.install.mac_handoff import (
-    KNOWN_MAC_DELIVERABLE_NAMES,
-    MAC_HANDOFF_SECRET,
-    sequence_mac_deliverables_dir,
-)
 from essay_writer.prompt_loader import raw as prompt_text
 from essay_writer.word.writing_sheet import (
     DRAFT_PLACEHOLDER,
-    WRITING_SHEET_NAME,
-    essay_writing_sheet,
 )
 from essay_writer.workspace.durable import repo_root
-from essay_writer.workspace.paths import uploads_dir, work_dir, workspace_root
+from essay_writer.workspace.paths import workspace_root
 from essay_writer.workspace.state import load_state
 from essay_writer.workspace.voice_profile import (
     VOICE_PROFILE_NAME,
@@ -219,140 +210,6 @@ def test_voice_profile_tool_lifecycle_fingerprint_and_joint_state(
     assert clear_saved["cleared"] is True
     assert not (workspace_root() / VOICE_PROFILE_NAME).exists()
     assert load_voice_profile() is None
-
-
-def test_writing_sheet_create_mac_mirror_edit_import_and_confinement(
-    workspace: Path,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """essay_writing_sheet creates, mirrors to Mac, imports edits, and enforces path confinement."""
-    assert WRITING_SHEET_NAME in KNOWN_MAC_DELIVERABLE_NAMES
-
-    mac_dir = tmp_path / "MacDeliverables"
-    mac_dir.mkdir()
-    monkeypatch.setenv(MAC_HANDOFF_SECRET, str(mac_dir))
-
-    # Save a voice profile so create defaults voice_hint from it when omitted.
-    vp_prev = essay_voice_profile(action="save", step="preview", mode="preset", preset="esl_plain")
-    essay_voice_profile(
-        action="save",
-        step="save",
-        mode="preset",
-        preset="esl_plain",
-        previewFingerprint=vp_prev["previewFingerprint"],
-    )
-
-    seq = open_sequence()
-    sections = _sample_sections()
-
-    # Create preview validates inputs without writing.
-    create_preview = essay_writing_sheet(
-        essay_id=seq,
-        action="create",
-        step="preview",
-        title="Urban Cooling Policy",
-        sections=sections,
-        word_target="750 words",
-    )
-    assert create_preview["ok"] is True
-    assert create_preview["wrote"] is False
-    assert create_preview["section_count"] == 3
-    assert create_preview["headings"] == ["Introduction", "Policy impact", "Conclusion"]
-    assert create_preview["voice_hint"]
-    assert not (work_dir(seq) / WRITING_SHEET_NAME).exists()
-
-    # Create save writes work_dir/writing-sheet.docx, attaches chat delivery, and mirrors to Mac.
-    create_saved = essay_writing_sheet(
-        essay_id=seq,
-        action="create",
-        step="save",
-        title="Urban Cooling Policy",
-        sections=sections,
-        word_target="750 words",
-        previewFingerprint=create_preview["previewFingerprint"],
-    )
-    assert create_saved["ok"] is True
-    assert create_saved["wrote"] is True
-    assert create_saved["stored"] is True
-    work_sheet = work_dir(seq) / WRITING_SHEET_NAME
-    assert work_sheet.is_file()
-    assert create_saved["chat_docx"]["name"] == WRITING_SHEET_NAME
-    assert create_saved["delivery"]["word"]["docx_base64"]
-
-    seq_mac = sequence_mac_deliverables_dir(seq)
-    assert seq_mac is not None
-    mac_sheet = seq_mac / WRITING_SHEET_NAME
-    assert mac_sheet.is_file()
-    assert create_saved["mac_copy"]["copied"] is True
-
-    # Student edits the Mac copy in Word (making it newer than work_dir copy).
-    student_drafts = {
-        "Introduction": ["Cities face rising summer heat because dark roofs trap daytime energy."],
-        "Policy impact": [
-            "Cool roof grants cut summer cooling demand while street trees shade sidewalks.",
-            "Both measures work better when councils keep maintenance funds in place.",
-        ],
-        "Conclusion": [
-            "Combining roof standards with tree care gives cities steady cooling gains."
-        ],
-    }
-    _fill_writing_sheet_docx(mac_sheet, student_drafts)
-    newer = work_sheet.stat().st_mtime + 10.0
-    os.utime(mac_sheet, (newer, newer))
-
-    # Import preview prefers newer Mac copy and writes nothing yet.
-    import_preview = essay_writing_sheet(essay_id=seq, action="import", step="preview")
-    assert import_preview["ok"] is True
-    assert import_preview["wrote"] is False
-    assert import_preview["headings"] == ["Introduction", "Policy impact", "Conclusion"]
-    assert import_preview["empty_sections"] == []
-    assert import_preview["total_words"] > 20
-    assert import_preview["untrusted"] is True
-    assert import_preview["untrusted_notice"]
-    outline_file = work_dir(seq) / "student-outline" / "writing-sheet-draft.md"
-    assert not outline_file.exists()
-
-    # Import save writes student-outline/writing-sheet-draft.md atomically.
-    import_saved = essay_writing_sheet(
-        essay_id=seq,
-        action="import",
-        step="save",
-        previewFingerprint=import_preview["previewFingerprint"],
-    )
-    assert import_saved["ok"] is True
-    assert import_saved["wrote"] is True
-    assert import_saved["stored"] is True
-    assert import_saved["untrusted"] is True
-    assert import_saved["untrusted_notice"]
-    assert outline_file.is_file()
-    assert "Cities face rising summer heat" in outline_file.read_text(encoding="utf-8")
-
-    # Out-of-scope source_path refuses cleanly.
-    outside_doc = tmp_path / "outside.docx"
-    outside_doc.write_bytes(work_sheet.read_bytes())
-    refused_outside = essay_writing_sheet(
-        essay_id=seq,
-        action="import",
-        step="preview",
-        source_path=str(outside_doc),
-    )
-    assert refused_outside["ok"] is False
-    assert refused_outside["next"]
-
-    # Upload-confined source_path is accepted.
-    up_dir = uploads_dir(seq)
-    up_dir.mkdir(parents=True, exist_ok=True)
-    up_sheet = up_dir / "student-returned.docx"
-    up_sheet.write_bytes(mac_sheet.read_bytes())
-    up_preview = essay_writing_sheet(
-        essay_id=seq,
-        action="import",
-        step="preview",
-        source_path=str(up_sheet),
-    )
-    assert up_preview["ok"] is True
-    assert up_preview["total_words"] == import_preview["total_words"]
 
 
 def test_prompts_carry_voice_rules_and_no_banned_tools() -> None:

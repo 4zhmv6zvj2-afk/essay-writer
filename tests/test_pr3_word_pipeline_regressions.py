@@ -138,41 +138,10 @@ def test_ooxml_reader_hardening_reference_headings_and_bounded_read(tmp_path: Pa
 # ---------------------------------------------------------------------------
 
 
-def test_deliver_saved_sources_short_circuits_on_ship_4a_refusal(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """deliver_saved_sources returns False and does not call ship_4b when ship_4a refuses."""
-    seq = open_sequence()
-    monkeypatch.setattr(
-        essay_draft,
-        "bibliography_sources",
-        lambda _eid: [{"id": "s1", "author": "Smith, J.", "year": "2020", "annotation": "stub"}],
-    )
-    monkeypatch.setattr(
-        essay_draft,
-        "ship_4a",
-        lambda _eid, _sources, _notes: {
-            "ok": False,
-            "refused": "annotation-prose",
-            "reason": "stub",
-            "wrote": False,
-        },
-    )
-    called_4b: list[str] = []
-
-    def forbid_4b(eid: str, *_a: Any, **_kw: Any) -> dict[str, Any]:
-        called_4b.append(eid)
-        return {}
-
-    monkeypatch.setattr(essay_draft, "ship_4b", forbid_4b)
-    assert essay_draft.deliver_saved_sources(seq) is False
-    assert called_4b == []
-
-
 def test_append_citation_preserves_harvard_italics_hanging_indent_dedup_and_batches(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_append_citation preserves hanging indent + italics + dedup, and _refresh_4a batches in one pass."""
+    """_append_citations preserves hanging indent + italics + dedup and batches in one pass."""
     seq = open_sequence()
     annotation = work_dir(seq) / "output" / essay_draft.ANNOTATION_NAME
     paper1 = {
@@ -234,8 +203,8 @@ def test_append_citation_preserves_harvard_italics_hanging_indent_dedup_and_batc
     assert appended.paragraph_format.first_line_indent == Inches(-0.5)
     assert any(r.italic is True and "Transport Economics Review" in r.text for r in appended.runs)
 
-    # Calling _append_citation again for paper2 must be a no-op (no duplicate, no extra save).
-    essay_draft._append_citation(seq, annotation, paper2)
+    # Calling _append_citations again for paper2 must be a no-op (no duplicate, no extra save).
+    essay_draft._append_citations(seq, annotation, [paper2])
     assert save_calls == 1
 
 

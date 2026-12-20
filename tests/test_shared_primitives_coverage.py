@@ -586,11 +586,7 @@ def test_confirm_binding_errors_and_vnext_health_damaged_states(workspace: Path)
     assert vnext_projects.stage_name({})
 
     mod5 = "HLT9005AA"
-    seq5 = open_sequence(mod5)
-    (work_dir(seq5) / "note.json").write_text(f'{{"id": "{seq5}"}}\n', encoding="utf-8")
-    cloned = vnext_projects.vnext_sequence_clone(mod5, parent=seq5)
-    assert cloned["ok"] is True
-    assert vnext_projects.vnext_sequence_clone("invalid!", parent=seq5)["ok"] is False
+    open_sequence(mod5)
     assert vnext_projects.vnext_upload_unassigned(mod5, "missing.pdf")["ok"] is False
     assert vnext_projects.vnext_upload_unassigned(mod5, "../escape.pdf")["ok"] is False
 
@@ -643,7 +639,6 @@ def test_state_damage_guards_and_vnext_upload_unassigned(workspace: Path) -> Non
     seq = open_sequence()
     seq_root = work_dir(seq)
     assert state.journal_damaged(seq_root) is False
-    assert state.record_damage_refusal(seq) is None
 
     journal = seq_root / state.STAGE_COMMIT
     journal.parent.mkdir(parents=True, exist_ok=True)
@@ -651,12 +646,6 @@ def test_state_damage_guards_and_vnext_upload_unassigned(workspace: Path) -> Non
     assert state.journal_damaged(seq_root) is True
     with pytest.raises(state.DamagedStageCommit):
         state.raise_if_journal_damaged(seq_root)
-    ref_stage = state.record_damage_refusal(seq)
-    assert ref_stage is not None and ref_stage["refused"] == "stage"
-
-    (seq_root / "state.json").write_text("{corrupt", encoding="utf-8")
-    ref_both = state.record_damage_refusal(seq)
-    assert ref_both is not None and ref_both["refused"] == "state"
 
     assert state.refusal_for_damage(state.DamagedState()) is not None
     assert state.refusal_for_damage(state.DamagedStageCommit()) is not None

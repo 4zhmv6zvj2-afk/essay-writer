@@ -5,9 +5,9 @@ Covers:
    calls ``store.save_manuscript(...)`` starting from an existing revision (actively pruning
    ``pending_tx`` before ``consume_pending_tx()`` runs).
 2. Explicit POSIX ``0o600`` permission assertion on ``essay_system(action="support_bundle")``.
-3. Single-database cutover for writing sheets: legacy ``essay_writing_sheet`` stays
-   isolated from ``sequence.db``, while vNext ``essay_draft(action="writing_sheet_create")``
-   and ``essay_draft(action="writing_sheet_import")`` persist typed ``StudentSeedNote``s
+3. Single-database cutover for writing sheets: vNext
+   ``essay_draft(action="writing_sheet_create")`` and
+   ``essay_draft(action="writing_sheet_import")`` persist typed ``StudentSeedNote``s
    and blended live Voice Anchors exclusively into ``sequence.db`` with zero legacy
    ``state.json``/``draft.json``/``.drafts/`` and zero WAL/SHM/journal sidecars.
 4. ``diagnostics/health.py`` and ``diagnostics/pack_backup.py`` awareness and safe restore
@@ -44,7 +44,6 @@ from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.writing_sheet import (
     DRAFT_PLACEHOLDER,
     WRITING_SHEET_NAME,
-    essay_writing_sheet,
 )
 from essay_writer.workspace.paths import sequence_dir, work_dir
 from essay_writer.workspace.voice_profile import essay_voice_profile
@@ -89,35 +88,6 @@ def _writing_sheet_sections() -> list[dict[str, Any]]:
             "sources": ["@S2"],
         },
     ]
-
-
-def _create_and_fill_writing_sheet(
-    seq_id: str,
-    drafts: dict[str, list[str]],
-) -> Path:
-    preview = essay_writing_sheet(
-        essay_id=seq_id,
-        action="create",
-        step="preview",
-        title="Urban Congestion Pricing",
-        sections=_writing_sheet_sections(),
-        word_target=2000,
-    )
-    assert preview["ok"] is True, preview
-    saved = essay_writing_sheet(
-        essay_id=seq_id,
-        action="create",
-        step="save",
-        title="Urban Congestion Pricing",
-        sections=_writing_sheet_sections(),
-        word_target=2000,
-        previewFingerprint=preview["previewFingerprint"],
-    )
-    assert saved["ok"] is True, saved
-    sheet_path = work_dir(seq_id) / WRITING_SHEET_NAME
-    assert sheet_path.is_file()
-    _fill_writing_sheet(sheet_path, drafts)
-    return sheet_path
 
 
 def _make_past_sample_docx(path: Path) -> Path:
@@ -256,40 +226,6 @@ def test_essay_system_support_bundle_writes_0600_zip(
 # ---------------------------------------------------------------------------
 # 3. Single-database cutover for writing-sheet import & Voice Anchor blend
 # ---------------------------------------------------------------------------
-
-
-def test_legacy_writing_sheet_import_does_not_create_or_mutate_sequence_db(
-    workspace: Path,
-) -> None:
-    """Legacy essay_writing_sheet(action='import', step='save') stays isolated and never
-    creates or mutates sequence.db."""
-    seq_id = open_sequence()
-    _create_and_fill_writing_sheet(
-        seq_id,
-        {
-            "Introduction": ["- city road tolls cut central car traffic fast [@S1, p. 12]"],
-            "Equity Analysis": [
-                "the charge make outer commuters pay more when early buses stay thin [@S2, p. 5]"
-            ],
-        },
-    )
-
-    preview = essay_writing_sheet(essay_id=seq_id, action="import", step="preview")
-    assert preview["ok"] is True, preview
-    assert preview["wrote"] is False
-    assert not SequenceStore(seq_id).exists()
-
-    saved = essay_writing_sheet(
-        essay_id=seq_id,
-        action="import",
-        step="save",
-        previewFingerprint=preview["previewFingerprint"],
-    )
-    assert saved["ok"] is True, saved
-    assert saved["wrote"] is True
-    assert saved["seed_note_count"] == 2
-    assert not SequenceStore(seq_id).exists()
-    assert not (work_dir(seq_id) / SEQUENCE_DB_NAME).exists()
 
 
 def test_vnext_writing_sheet_import_persists_seed_notes_and_blends_saved_voice_profile(
