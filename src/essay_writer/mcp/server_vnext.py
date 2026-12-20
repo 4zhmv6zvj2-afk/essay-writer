@@ -74,6 +74,7 @@ from essay_writer.mcp.tool_research import handle_research
 from essay_writer.mcp.tool_review import handle_review
 from essay_writer.mcp.tool_system import handle_system
 from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
+from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -202,6 +203,8 @@ def dispatch_writer_tool(
             return handle_camp_cite(args)
         if name == "essay_ui_sources_state":
             return handle_ui_sources_state(args)
+        if name == "essay_ui_writing_sheet":
+            return handle_ui_writing_sheet(args, client_capabilities=client_capabilities)
         return make_result(
             tool=name,
             action=action or "unknown",
@@ -226,6 +229,7 @@ def dispatch_writer_tool(
 _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("essay_draft", "commit_section"): frozenset({"commit_section"}),
     ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
+    ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
     ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
     ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
     ("essay_system", "backups"): frozenset({"restore_backup"}),

@@ -103,13 +103,16 @@ class SourcesViewState:
 
 
 @dataclass(frozen=True)
-class _DiscoveredProject:
+class DiscoveredProject:
     option: EssayProjectOption
     is_current: bool
     is_effectively_archived: bool
     mtime_ns: int
     db_file: Path | None
     is_legacy: bool
+
+
+_DiscoveredProject = DiscoveredProject
 
 
 def _parse_version_dirname(name: str) -> int | None:
@@ -119,7 +122,7 @@ def _parse_version_dirname(name: str) -> int | None:
     return num if num >= 1 else None
 
 
-def _validate_explicit_essay_id(raw: str) -> str:
+def validate_explicit_essay_id(raw: str) -> str:
     if not isinstance(raw, str) or any(ch in raw for ch in ("\x00", "\n", "\r", "/", "\\")):
         raise ValueError("Use a valid essay ID such as URB7010-1.")
     cleaned = raw.strip()
@@ -132,7 +135,10 @@ def _validate_explicit_essay_id(raw: str) -> str:
     return cleaned
 
 
-def _fast_db_phase(
+_validate_explicit_essay_id = validate_explicit_essay_id
+
+
+def fast_db_phase(
     ro_store: SequenceStore,
     *,
     version_archived: bool,
@@ -175,12 +181,18 @@ def _fast_db_phase(
     return "VERIFY_AND_REVISE"
 
 
-def _project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
+_fast_db_phase = fast_db_phase
+
+
+def project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
     if manuscript is not None and manuscript.title.strip():
         return manuscript.title.strip()
     if contract is not None and contract.question.strip():
         return contract.question.strip()
     return ""
+
+
+_project_title = project_title
 
 
 @dataclass(frozen=True)
@@ -194,7 +206,7 @@ class _CandidateEntry:
     is_legacy: bool
 
 
-def _discover_projects_readonly() -> list[_DiscoveredProject]:
+def discover_projects_readonly() -> list[DiscoveredProject]:
     essay_root = workspace_root() / SETUP_DIRNAME
     try:
         refuse_absolute_symlink_chain(essay_root)
@@ -392,7 +404,7 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
     return found
 
 
-def _pick_default_project(projects: list[_DiscoveredProject]) -> _DiscoveredProject | None:
+def pick_default_project(projects: list[DiscoveredProject]) -> DiscoveredProject | None:
     candidates = [p for p in projects if p.is_current and p.db_file is not None]
     if not candidates:
         return None
@@ -404,6 +416,10 @@ def _pick_default_project(projects: list[_DiscoveredProject]) -> _DiscoveredProj
         )
     )
     return candidates[0]
+
+
+_discover_projects_readonly = discover_projects_readonly
+_pick_default_project = pick_default_project
 
 
 def _format_sources_references(
@@ -1050,10 +1066,57 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     except (OSError, ValueError, RecursionError):
         raw_check_details = None
     ui_lang = load_ui_language()
+    use_localized = ui_lang.strip().lower() not in {"", "en"}
+    scrubbed_evidence = (
+        EvidenceCatalog(
+            records=tuple(
+                replace(
+                    rec,
+                    translated_title=(scrub(rec.translated_title) if rec.translated_title else ""),
+                    summary_localized=(
+                        scrub(rec.summary_localized) if rec.summary_localized else ""
+                    ),
+                )
+                for rec in capped_evidence.records
+            )
+        )
+        if capped_evidence is not None and use_localized
+        else capped_evidence
+    )
+    scrubbed_contract = (
+        replace(
+            contract,
+            title_localized=scrub(contract.title_localized) if contract.title_localized else "",
+            question_localized=(
+                scrub(contract.question_localized) if contract.question_localized else ""
+            ),
+        )
+        if contract is not None and use_localized
+        else contract
+    )
+    scrubbed_claim_graph = (
+        ClaimGraph(
+            thesis_or_purpose=claim_graph.thesis_or_purpose,
+            nodes=tuple(
+                replace(
+                    node,
+                    claim_text_localized=(
+                        scrub(node.claim_text_localized) if node.claim_text_localized else ""
+                    ),
+                    heading_localized=(
+                        scrub(node.heading_localized) if node.heading_localized else ""
+                    ),
+                )
+                for node in claim_graph.nodes
+            ),
+        )
+        if claim_graph is not None and use_localized
+        else claim_graph
+    )
     base_payload = build_sources_view(
-        contract=contract,
-        evidence=capped_evidence,
-        claim_graph=claim_graph,
+        contract=scrubbed_contract,
+        evidence=scrubbed_evidence,
+        claim_graph=scrubbed_claim_graph,
         manuscript=manuscript,
         review_verdict=verdict,
         projects=tuple(p.option for p in projects),

@@ -432,6 +432,8 @@ def _build_contract_from_args(args: Mapping[str, Any]) -> AssignmentContract:
         rubric_criteria=tuple(rubric_rows),
         gather_floor=gather_floor,
         referencing_style=ref_style,
+        question_localized=optional_str(args, "question_localized") or "",
+        title_localized=optional_str(args, "title_localized") or "",
     )
 
 

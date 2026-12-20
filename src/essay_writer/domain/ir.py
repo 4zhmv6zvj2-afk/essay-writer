@@ -487,12 +487,16 @@ class AssignmentContract(_IRModel):
     gather_floor: int
     schema_version: int = SCHEMA_VERSION
     referencing_style: ReferencingStyle = DEFAULT_REFERENCING_STYLE
+    question_localized: str = ""
+    title_localized: str = ""
 
     def __post_init__(self) -> None:
         _require_str(self.brief_sha256, "brief_sha256")
         _require_optional_str(self.rubric_sha256, "rubric_sha256", allow_empty=False)
         _require_enum(self.genre, _VALID_GENRES, "genre")
         _require_str(self.question, "question")
+        _require_str(self.question_localized, "question_localized", allow_empty=True)
+        _require_str(self.title_localized, "title_localized", allow_empty=True)
         if not isinstance(self.word_band, WordBand):
             raise TypeError(f"word_band must be WordBand, got {type(self.word_band).__name__}")
         if not isinstance(self.cover_spec, CoverSpec):
@@ -523,6 +527,10 @@ class AssignmentContract(_IRModel):
         }
         if self.referencing_style != DEFAULT_REFERENCING_STYLE:
             payload["referencing_style"] = self.referencing_style
+        if self.question_localized:
+            payload["question_localized"] = self.question_localized
+        if self.title_localized:
+            payload["title_localized"] = self.title_localized
         return payload
 
     @classmethod
@@ -549,6 +557,12 @@ class AssignmentContract(_IRModel):
             gather_floor=_require_key(m, "gather_floor", "AssignmentContract"),
             schema_version=m.get("schema_version", SCHEMA_VERSION),
             referencing_style=ref_style,
+            question_localized=(
+                "" if m.get("question_localized") is None else m.get("question_localized", "")
+            ),
+            title_localized=(
+                "" if m.get("title_localized") is None else m.get("title_localized", "")
+            ),
         )
 
 
@@ -704,6 +718,7 @@ class EvidenceRecord(_IRModel):
     handle: str = ""
     descriptors: tuple[str, ...] = ()
     translated_title: str = ""
+    summary_localized: str = ""
     part_label: str = ""
     jurisdiction: str = ""
     legal_citation: str = ""
@@ -762,6 +777,7 @@ class EvidenceRecord(_IRModel):
         _require_str(self.handle, "handle", allow_empty=True)
         descriptors = _require_str_tuple(self.descriptors, "descriptors")
         _require_str(self.translated_title, "translated_title", allow_empty=True)
+        _require_str(self.summary_localized, "summary_localized", allow_empty=True)
         _require_str(self.part_label, "part_label", allow_empty=True)
         _require_str(self.jurisdiction, "jurisdiction", allow_empty=True)
         _require_str(self.court, "court", allow_empty=True)
@@ -872,6 +888,8 @@ class EvidenceRecord(_IRModel):
             payload["descriptors"] = list(self.descriptors)
         if self.translated_title:
             payload["translated_title"] = self.translated_title
+        if self.summary_localized:
+            payload["summary_localized"] = self.summary_localized
         if self.part_label:
             payload["part_label"] = self.part_label
         if self.jurisdiction:
@@ -955,6 +973,7 @@ class EvidenceRecord(_IRModel):
             handle=_opt_str("handle"),
             descriptors=_opt_tuple("descriptors"),
             translated_title=_opt_str("translated_title"),
+            summary_localized=_opt_str("summary_localized"),
             part_label=_opt_str("part_label"),
             jurisdiction=_opt_str("jurisdiction"),
             legal_citation=_opt_str("legal_citation"),
@@ -1033,6 +1052,8 @@ class ClaimNode(_IRModel):
     rhetorical_move: RhetoricalMove
     evidence_refs: tuple[EvidenceSpanRef, ...]
     student_note: str | None = None
+    claim_text_localized: str = ""
+    heading_localized: str = ""
 
     def __post_init__(self) -> None:
         _require_str(self.claim_id, "claim_id")
@@ -1041,10 +1062,12 @@ class ClaimNode(_IRModel):
         _require_enum(self.rhetorical_move, _VALID_RHETORICAL_MOVES, "rhetorical_move")
         refs = _require_typed_tuple(self.evidence_refs, EvidenceSpanRef, "evidence_refs")
         _require_optional_str(self.student_note, "student_note", allow_empty=True)
+        _require_str(self.claim_text_localized, "claim_text_localized", allow_empty=True)
+        _require_str(self.heading_localized, "heading_localized", allow_empty=True)
         object.__setattr__(self, "evidence_refs", refs)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "claim_id": self.claim_id,
             "section_id": self.section_id,
             "claim_text": self.claim_text,
@@ -1052,6 +1075,11 @@ class ClaimNode(_IRModel):
             "evidence_refs": [ref.to_dict() for ref in self.evidence_refs],
             "student_note": self.student_note,
         }
+        if self.claim_text_localized:
+            payload["claim_text_localized"] = self.claim_text_localized
+        if self.heading_localized:
+            payload["heading_localized"] = self.heading_localized
+        return payload
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ClaimNode:
@@ -1066,6 +1094,12 @@ class ClaimNode(_IRModel):
             rhetorical_move=_require_key(m, "rhetorical_move", "ClaimNode"),
             evidence_refs=tuple(EvidenceSpanRef.from_dict(r) for r in raw_refs),
             student_note=m.get("student_note"),
+            claim_text_localized=(
+                "" if m.get("claim_text_localized") is None else m.get("claim_text_localized", "")
+            ),
+            heading_localized=(
+                "" if m.get("heading_localized") is None else m.get("heading_localized", "")
+            ),
         )
 
 

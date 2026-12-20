@@ -1899,15 +1899,22 @@ def test_all_eight_tools_carry_explicit_tool_annotations() -> None:
             assert ann.destructive_hint is False
             assert ann.open_world_hint is False
     assert seen == set(expected_hints)
-    assert len(WRITER_APP_TOOL_SPECS) == 1
-    app_spec = WRITER_APP_TOOL_SPECS[0]
-    assert app_spec.annotations is not None
-    assert (
-        app_spec.annotations.read_only_hint,
-        app_spec.annotations.destructive_hint,
-        app_spec.annotations.idempotent_hint,
-        app_spec.annotations.open_world_hint,
-    ) == (True, False, True, False)
+    assert len(WRITER_APP_TOOL_SPECS) == 2
+    expected_app_hints = {
+        "essay_ui_sources_state": (True, False, True, False),
+        "essay_ui_writing_sheet": (False, False, False, False),
+    }
+    seen_app: set[str] = set()
+    for app_spec in WRITER_APP_TOOL_SPECS:
+        seen_app.add(app_spec.name)
+        assert app_spec.annotations is not None
+        assert (
+            app_spec.annotations.read_only_hint,
+            app_spec.annotations.destructive_hint,
+            app_spec.annotations.idempotent_hint,
+            app_spec.annotations.open_world_hint,
+        ) == expected_app_hints[app_spec.name]
+    assert seen_app == set(expected_app_hints)
 
 
 @pytest.mark.contract
@@ -1949,7 +1956,7 @@ def test_protocol_version_floor_and_2026_07_28_wire_calls(
         return responses
 
     for label, srv_builder, expected_count, sample_tool, sample_args in (
-        ("writer", build_vnext_writer_server, 8, "camp_cite", {"action": "styles"}),
+        ("writer", build_vnext_writer_server, 9, "camp_cite", {"action": "styles"}),
         (
             "reviewer",
             build_vnext_reviewer_server,
@@ -2085,7 +2092,7 @@ def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
     from essay_writer.mcp import common as mcp_common
 
     all_tools = [*ALL_WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
-    assert len(all_tools) == 9
+    assert len(all_tools) == 10
     for tool in all_tools:
         schema_json = json.dumps(tool.input_schema)
         assert "previewFingerprint" not in schema_json, tool.name

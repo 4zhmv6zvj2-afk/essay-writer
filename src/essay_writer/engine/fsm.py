@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -1295,12 +1295,53 @@ def _anchor_bullets_only_profile(
     )
 
 
+def resolve_section_heading(
+    section_id: str,
+    *,
+    existing_section: SectionIR | None,
+    planned_ids: Sequence[str],
+    contract: AssignmentContract | None,
+) -> tuple[str, bool]:
+    """Public wrapper returning the display heading and outline-lock flag for a section."""
+    return _resolve_section_heading(
+        section_id,
+        existing_section=existing_section,
+        planned_ids=planned_ids,
+        contract=contract,
+    )
+
+
+def allocate_target_words(
+    section_id: str,
+    *,
+    claim_graph: ClaimGraph | None,
+    contract: AssignmentContract | None,
+) -> int:
+    """Public wrapper returning the allocated word target for a planned section."""
+    return _allocate_target_words(
+        section_id,
+        claim_graph=claim_graph,
+        contract=contract,
+    )
+
+
+def seed_note_matches_section(
+    note: StudentSeedNote,
+    section_id: str,
+    heading: str,
+) -> bool:
+    """Public wrapper reporting whether a saved student seed note belongs to a section."""
+    return _seed_note_matches_section(note, section_id, heading)
+
+
 def apply_micro_writing_sheet(
     store: SequenceStore,
     seed_notes: Sequence[StudentSeedNote],
     *,
     baseline_profile: StylometricProfile | None = None,
     actor: str = "student",
+    replace_sections: Collection[str] | None = None,
+    coalesce_pre_draft: bool = False,
 ) -> tuple[StylometricProfile, ManuscriptIR]:
     """Import Micro Writing Sheet notes, calibrate/blend the live Voice Anchor, and persist atomically."""
     raw_seed_notes: object = seed_notes
@@ -1393,7 +1434,12 @@ def apply_micro_writing_sheet(
     evidence_sha = evidence.catalog_sha256 if evidence is not None else ""
 
     if latest is not None:
-        merged_by_id: dict[str, StudentSeedNote] = {n.note_id: n for n in latest.seed_notes}
+        replace_set = {str(s) for s in replace_sections} if replace_sections is not None else None
+        merged_by_id: dict[str, StudentSeedNote] = {
+            n.note_id: n
+            for n in latest.seed_notes
+            if replace_set is None or n.section_id not in replace_set
+        }
         for note in notes_tuple:
             merged_by_id[note.note_id] = note
         next_rev = latest.revision + 1
@@ -1425,6 +1471,7 @@ def apply_micro_writing_sheet(
         candidate,
         actor=actor,
         summary=f"Imported {len(notes_tuple)} Micro Writing Sheet point(s) as live Voice Anchor",
+        coalesce_pre_draft=coalesce_pre_draft,
     )
     return final_profile, saved_manuscript
 

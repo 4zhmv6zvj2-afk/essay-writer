@@ -60,6 +60,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "toolbar.tabsLabel": ["Essay companion views", "論文輔助檢視", "论文辅助视图"],
   "toolbar.tabProgress": ["Progress & Review", "進度與審閱", "进度与审阅"],
   "toolbar.tabSources": ["Citations & Sources", "引用與文獻", "引用与文献"],
+  "toolbar.tabWritingSheet": ["Writing Sheet", "寫作表", "写作表"],
   "toolbar.filterLabel": ["Filter sources by status", "按狀態篩選文獻", "按状态筛选文献"],
   "toolbar.noEssays": ["No essays found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
   "toolbar.loadingEssays": ["Loading essays…", "正在載入論文…", "正在加载论文…"],
@@ -77,7 +78,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "badge.retracted": ["Retracted", "已撤稿", "已撤稿"],
   "badge.pdfMissing": ["PDF missing", "缺少 PDF", "缺少 PDF"],
   "badge.noAi": ["No AI", "非 AI", "非 AI"],
-  "badge.secondCheck": ["Second AI check", "第二次 AI 覆核", "第二次 AI 复核"],
+  "badge.secondCheck": ["Decision Model", "決策模型", "决策模型"],
   "badge.separateReadOnly": ["Separate · Read-only", "獨立 · 唯讀", "独立 · 只读"],
   "badge.localBackupUsed": ["Local backup used", "已使用本地備援", "已使用本地备用"],
   "badge.outdatedReview": ["Outdated review", "審閱已過時", "审阅已过期"],
@@ -190,9 +191,9 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "独立审阅（AI）：尚未审阅",
   ],
   "proof.tailSecondCheck": [
-    ", with second AI check",
-    "，並經第二次 AI 覆核",
-    "，并经第二次 AI 复核",
+    ", with Decision Model",
+    "，並經決策模型覆核",
+    "，并经决策模型复核",
   ],
   "proof.tipOutdated": [
     "Draft changed since the last Reviewer (AI) review. Hover or select for details.",
@@ -224,9 +225,9 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "对照 PDF 核对引文、页码与参考文献（非 AI）",
   ],
   "flow.desc.fact_check_ai": [
-    "PDF checks plus second AI check",
-    "PDF 查核加上第二次 AI 覆核",
-    "PDF 核查加上第二次 AI 复核",
+    "PDF checks plus Decision Model",
+    "PDF 查核加上決策模型覆核",
+    "PDF 核查加上决策模型复核",
   ],
   "flow.desc.reviewer": [
     "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
@@ -251,6 +252,86 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "detail.steps": ["Steps", "步驟", "步骤"],
   "detail.updatedSections": ["Updated sections:", "已更新章節：", "已更新章节："],
   "detail.wordFileFallback": ["Word file (.docx)", "Word 檔 (.docx)", "Word 文件 (.docx)"],
+
+  "ws.loading": ["Loading writing sheet…", "正在載入寫作表…", "正在加载写作表…"],
+  "ws.waiting": ["Waiting for your writing sheet…", "正在等待寫作表…", "正在等待写作表…"],
+  "ws.beforePlan": [
+    "Approve your essay plan first to unlock your guided writing sheet.",
+    "先確認論文大綱，即可解鎖引導式寫作表。",
+    "先批准论文大纲，即可解锁引导式写作表。",
+  ],
+  "ws.noPoints": [
+    "No writing sheet points are ready yet.",
+    "目前尚未有可用的寫作表要點。",
+    "目前尚未有可用的写作表要点。",
+  ],
+  "ws.statusAutoSaved": ["Auto-saved", "已自動儲存", "已自动保存"],
+  "ws.statusSaved": ["Saved", "已儲存", "已保存"],
+  "ws.statusSaving": ["Saving…", "正在儲存…", "正在保存…"],
+  "ws.statusUnsaved": ["Unsaved", "未儲存", "未保存"],
+  "ws.statusSkipped": ["Skipped", "已略過", "已跳过"],
+  "ws.statusFailed": ["Save failed", "儲存失敗", "保存失败"],
+  "ws.statusReadOnly": ["Read-only", "唯讀", "只读"],
+  "ws.placeholder": [
+    "Write a short argument, angle, or key bullet in your own words…",
+    "用自己的話寫下簡短論點、切入角度或要點…",
+    "用自己的话写下简短论点、切入角度或要点…",
+  ],
+  "ws.originalQuoteLabel": ["Original quote:", "英文原文節錄：", "英文原文摘录："],
+  "ws.excerptLabel": ["Verified excerpt", "已核對節錄", "已核对摘录"],
+  "ws.noExcerpt": [
+    "No saved quote or summary for this source yet.",
+    "此文獻暫無已儲存的引文或摘要。",
+    "此文献暂无已保存的引文或摘要。",
+  ],
+  "ws.skip": ["Skip", "略過", "跳过"],
+  "ws.saveAndDraft": ["Save & Start Drafting", "儲存並開始撰寫", "保存并开始撰写"],
+  "ws.saveEmptyError": [
+    "Write at least one short note before saving, or choose Skip to start drafting from your plan.",
+    "請先寫下至少一則簡短筆記再儲存，或選擇略過並直接根據大綱撰寫。",
+    "请先写下至少一条简短笔记再保存，或选择跳过并直接根据大纲撰写。",
+  ],
+  "ws.saveError": [
+    "Could not save your writing sheet right now. Try again.",
+    "目前無法儲存寫作表，請再試一次。",
+    "目前无法保存写作表，请重试。",
+  ],
+  "ws.skipError": [
+    "Could not skip the writing sheet right now. Try again.",
+    "目前無法略過寫作表，請再試一次。",
+    "目前无法跳过写作表，请重试。",
+  ],
+  "ws.loadError": [
+    "Could not load your writing sheet right now. Try refreshing.",
+    "目前無法載入寫作表，請重新整理再試。",
+    "目前无法加载写作表，请刷新后重试。",
+  ],
+  "ws.savedHandoffReady": [
+    "Notes saved. You can start drafting in chat whenever you are ready.",
+    "筆記已儲存，隨時可以在對話中開始撰寫。",
+    "笔记已保存，随时可以在对话中开始撰写。",
+  ],
+  "ws.skippedHandoffReady": [
+    "Writing sheet skipped. You can start drafting in chat whenever you are ready.",
+    "已略過寫作表，隨時可以在對話中開始撰寫。",
+    "已跳过写作表，随时可以在对话中开始撰写。",
+  ],
+  "ws.handoffSavedMsg": [
+    "I saved my Writing Sheet notes for {id}. Please start drafting my essay using these notes.",
+    "我已儲存 {id} 的寫作表筆記，請根據這些筆記開始撰寫論文草稿。",
+    "我已保存 {id} 的写作表笔记，请根据这些笔记开始撰写论文草稿。",
+  ],
+  "ws.handoffSkippedMsg": [
+    "I skipped the Writing Sheet for {id}. Please start drafting my essay from the approved plan.",
+    "我已略過 {id} 的寫作表，請根據已確認的大綱開始撰寫論文草稿。",
+    "我已跳过 {id} 的写作表，请根据已批准的大纲开始撰写论文草稿。",
+  ],
+  "ws.noteAria": ["Notes for {heading}", "{heading} 的筆記", "{heading} 的笔记"],
+  "ws.ApprovePlanHint": [
+    "Approve your essay plan first to unlock your guided writing sheet.",
+    "先確認論文大綱，即可解鎖引導式寫作表。",
+    "先批准论文大纲，即可解锁引导式写作表。",
+  ],
 };
 
 export function t(lang: UiLang, key: string): string {
@@ -269,6 +350,32 @@ const PHASE_LABELS: Record<string, LangTuple> = {
 
 export function localizePhase(lang: UiLang, phase: string): string {
   return hasKey(PHASE_LABELS, phase) ? pick(lang, PHASE_LABELS[phase]) : phase;
+}
+
+const REFERENCING_STYLE_LABELS: Record<string, LangTuple> = {
+  harvard_ctr: [
+    "Harvard (Cite Them Right, UK)",
+    "哈佛引用格式（Cite Them Right）",
+    "哈佛引用格式（Cite Them Right）",
+  ],
+  harvard_au: [
+    "Harvard (Australian / UNSW)",
+    "澳洲哈佛引用格式（UNSW）",
+    "澳大利亚哈佛引用格式（UNSW）",
+  ],
+  apa7: ["APA 7th Edition", "APA 第 7 版", "APA 第 7 版"],
+};
+
+export function localizeReferencingStyle(
+  lang: UiLang,
+  style: string,
+  fallbackLabel: string,
+): string {
+  const key = style.trim().toLowerCase();
+  if (key && hasKey(REFERENCING_STYLE_LABELS, key)) {
+    return pick(lang, REFERENCING_STYLE_LABELS[key]);
+  }
+  return fallbackLabel;
 }
 
 const MOVE_LABELS: Record<string, LangTuple> = {
@@ -557,6 +664,11 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   ],
 
   // Empty reasons
+  "Approve your essay plan first to unlock your guided writing sheet.": [
+    "Approve your essay plan first to unlock your guided writing sheet.",
+    "先確認論文大綱，即可解鎖引導式寫作表。",
+    "先批准论文大纲，即可解锁引导式写作表。",
+  ],
   "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here.": [
     "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here.",
     "尚未儲存進度紀錄。確認論文大綱後，撰寫、自動查核與獨立審閱流程會顯示在這裡。",
@@ -878,52 +990,52 @@ export function fmtWordingIssues(lang: UiLang, n: number): string {
 
 export function fmtSecondCheckConflict(lang: UiLang, n: number): string {
   if (lang === "zh-HK") {
-    return `第二次 AI 覆核：${n} 項論點與論文內容相左`;
+    return `決策模型：${n} 項論點與論文內容相左`;
   }
   if (lang === "zh-CN") {
-    return `第二次 AI 复核：${n} 项论点与论文内容相左`;
+    return `决策模型：${n} 项论点与论文内容相左`;
   }
-  return `Second AI check: ${n === 1 ? "1 claim conflicts" : `${n} claims conflict`} with the paper`;
+  return `Decision Model: ${n === 1 ? "1 claim conflicts" : `${n} claims conflict`} with the paper`;
 }
 
 export function fmtSecondCheckOverclaim(lang: UiLang, n: number): string {
   if (lang === "zh-HK") {
-    return `第二次 AI 覆核：${n} 項論點超出論文支持範圍`;
+    return `決策模型：${n} 項論點超出論文支持範圍`;
   }
   if (lang === "zh-CN") {
-    return `第二次 AI 复核：${n} 项论点超出论文支持范围`;
+    return `决策模型：${n} 项论点超出论文支持范围`;
   }
-  return `Second AI check: ${n === 1 ? "1 claim goes further than the paper supports" : `${n} claims go further than the paper supports`}`;
+  return `Decision Model: ${n === 1 ? "1 claim goes further than the paper supports" : `${n} claims go further than the paper supports`}`;
 }
 
 export function fmtSecondCheckNotCovered(lang: UiLang, n: number): string {
   if (lang === "zh-HK") {
-    return `第二次 AI 覆核：${n} 項論點未被論文涵蓋`;
+    return `決策模型：${n} 項論點未被論文涵蓋`;
   }
   if (lang === "zh-CN") {
-    return `第二次 AI 复核：${n} 项论点未被论文涵盖`;
+    return `决策模型：${n} 项论点未被论文涵盖`;
   }
-  return `Second AI check: ${n === 1 ? "1 claim is not covered by the paper" : `${n} claims are not covered by the paper`}`;
+  return `Decision Model: ${n === 1 ? "1 claim is not covered by the paper" : `${n} claims are not covered by the paper`}`;
 }
 
 export function fmtSecondCheckUncertain(lang: UiLang, n: number): string {
   if (lang === "zh-HK") {
-    return `第二次 AI 覆核：${n} 項論點未能確定 — 請核對論文原文`;
+    return `決策模型：${n} 項論點未能確定 — 請核對論文原文`;
   }
   if (lang === "zh-CN") {
-    return `第二次 AI 复核：${n} 项论点无法确定 — 请核对论文原文`;
+    return `决策模型：${n} 项论点无法确定 — 请核对论文原文`;
   }
-  return `Second AI check: uncertain on ${n} claim${n === 1 ? "" : "s"} — check the paper`;
+  return `Decision Model: uncertain on ${n} claim${n === 1 ? "" : "s"} — check the paper`;
 }
 
 export function fmtSecondCheckSupported(lang: UiLang, s: number, total: number): string {
   if (lang === "zh-HK") {
-    return `第二次 AI 覆核：${total} 項論點中有 ${s} 項獲支持`;
+    return `決策模型：${total} 項論點中有 ${s} 項獲支持`;
   }
   if (lang === "zh-CN") {
-    return `第二次 AI 复核：${total} 项论点中有 ${s} 项获支持`;
+    return `决策模型：${total} 项论点中有 ${s} 项获支持`;
   }
-  return `Second AI check: ${s} of ${total} claim${total === 1 ? "" : "s"} supported`;
+  return `Decision Model: ${s} of ${total} claim${total === 1 ? "" : "s"} supported`;
 }
 
 export function fmtVerifyTooltip(
@@ -1152,4 +1264,44 @@ export function fmtOpenWordAria(lang: UiLang, filename: string): string {
     return `打开 Word 文件 ${filename}`;
   }
   return `Open Word file ${filename}`;
+}
+
+export function fmtWsMetaSummary(
+  lang: UiLang,
+  pointCount: number,
+  targetWords: number | null,
+): string {
+  const formattedWords = targetWords ? targetWords.toLocaleString("en-US") : "";
+  if (lang === "zh-HK") {
+    return targetWords ? `${pointCount} 個要點 · 約 ${formattedWords} 字論文` : `${pointCount} 個要點`;
+  }
+  if (lang === "zh-CN") {
+    return targetWords ? `${pointCount} 个要点 · 约 ${formattedWords} 字论文` : `${pointCount} 个要点`;
+  }
+  const ptLabel = `${pointCount} point${pointCount === 1 ? "" : "s"}`;
+  return targetWords ? `${ptLabel} · ~${formattedWords}-word essay` : ptLabel;
+}
+
+export function fmtWsTargetWords(lang: UiLang, words: number): string {
+  const formatted = words.toLocaleString("en-US");
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `約 ${formatted} 字`;
+  }
+  return `~${formatted} words`;
+}
+
+export function fmtWsWordCount(lang: UiLang, words: number): string {
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `${words} 字`;
+  }
+  return `${words} word${words === 1 ? "" : "s"}`;
+}
+
+export function fmtWsNoteAria(lang: UiLang, heading: string): string {
+  return t(lang, "ws.noteAria").replace("{heading}", heading);
+}
+
+export function fmtWsHandoffMessage(lang: UiLang, kind: "saved" | "skipped", essayId: string): string {
+  const key = kind === "saved" ? "ws.handoffSavedMsg" : "ws.handoffSkippedMsg";
+  return t(lang, key).replace("{id}", essayId);
 }

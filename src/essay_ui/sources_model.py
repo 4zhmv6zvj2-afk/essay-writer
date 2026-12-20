@@ -235,6 +235,8 @@ class SourceCardView:
     draft_citations: tuple[SourceDraftCitation, ...] = ()
     verification_status: SourceVerificationStatus | None = None
     decision_verdicts: SourceDecisionVerdicts | None = None
+    translated_title: str = ""
+    summary_localized: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -262,6 +264,8 @@ class SourceCardView:
             "decision_verdicts": (
                 self.decision_verdicts.to_dict() if self.decision_verdicts is not None else None
             ),
+            "translated_title": self.translated_title,
+            "summary_localized": self.summary_localized,
         }
 
 
@@ -703,6 +707,8 @@ def _compute_verification_status(
 def _collect_planned_claims(
     claim_graph_map: Mapping[str, Any] | None,
     section_headings: Mapping[str, str],
+    *,
+    use_localized: bool = False,
 ) -> dict[str, tuple[SourceUsageClaim, ...]]:
     if claim_graph_map is None:
         return {}
@@ -714,9 +720,19 @@ def _collect_planned_claims(
             continue
         claim_id = _str(node.get("claim_id")).strip()
         sec_id = _str(node.get("section_id")).strip()
-        heading = section_headings.get(sec_id, "")
+        loc_heading = (
+            _strip_control_and_bidi(_str(node.get("heading_localized"))).strip()
+            if use_localized
+            else ""
+        )
+        heading = loc_heading or section_headings.get(sec_id, "")
         move = _str(node.get("rhetorical_move")).strip()
-        claim_text = _str(node.get("claim_text")).strip()
+        loc_claim = (
+            _strip_control_and_bidi(_str(node.get("claim_text_localized"))).strip()
+            if use_localized
+            else ""
+        )
+        claim_text = loc_claim or _str(node.get("claim_text")).strip()
         for raw_ref in _as_seq(node.get("evidence_refs")):
             ref = _as_mapping(raw_ref)
             if ref is None:
@@ -1059,11 +1075,27 @@ def build_sources_view(
         else None
     )
 
+    norm_lang = _normalize_sources_ui_language(ui_language)
+    use_localized = norm_lang != "en"
     active_project = next((p for p in project_options if p.essay_id == active_id), None)
+    loc_title = (
+        _strip_control_and_bidi(_str(contract_map.get("title_localized"))).strip()
+        if use_localized and contract_map is not None
+        else ""
+    )
+    loc_question = (
+        _strip_control_and_bidi(_str(contract_map.get("question_localized"))).strip()
+        if use_localized and contract_map is not None
+        else ""
+    )
     essay_title = (
-        _str(manuscript_map.get("title")).strip() if manuscript_map is not None else ""
-    ) or (active_project.title if active_project is not None else "")
-    essay_question = _str(contract_map.get("question")).strip() if contract_map is not None else ""
+        loc_title
+        or (_str(manuscript_map.get("title")).strip() if manuscript_map is not None else "")
+        or (active_project.title if active_project is not None else "")
+    )
+    essay_question = loc_question or (
+        _str(contract_map.get("question")).strip() if contract_map is not None else ""
+    )
 
     resolved_style = (
         referencing_style.strip()
@@ -1090,7 +1122,9 @@ def build_sources_view(
     review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
 
     draft_by_id, section_headings, draft_citations_by_id = _collect_draft_usage(manuscript_map)
-    planned_by_id = _collect_planned_claims(claim_graph_map, section_headings)
+    planned_by_id = _collect_planned_claims(
+        claim_graph_map, section_headings, use_localized=use_localized
+    )
     review_by_id = _collect_review_notes(verdict_map)
 
     if isinstance(missing_pdf_ids, (str, bytes)):
@@ -1169,6 +1203,16 @@ def build_sources_view(
                 draft_citations=draft_citations,
                 verification_status=verification_status,
                 decision_verdicts=decision_verdicts,
+                translated_title=(
+                    _strip_control_and_bidi(_str(rec.get("translated_title"))).strip()
+                    if use_localized
+                    else ""
+                ),
+                summary_localized=(
+                    _strip_control_and_bidi(_str(rec.get("summary_localized"))).strip()
+                    if use_localized
+                    else ""
+                ),
             )
         )
 

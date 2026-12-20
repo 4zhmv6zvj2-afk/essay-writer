@@ -242,7 +242,10 @@ def test_wire_schemas_omit_db_path_and_mcp_servers_reject_db_path(
     assert w_call is not None and r_call is not None
 
     async def _call_both() -> tuple[
-        types.CallToolResult, types.CallToolResult, types.CallToolResult
+        types.CallToolResult,
+        types.CallToolResult,
+        types.CallToolResult,
+        types.CallToolResult,
     ]:
         w_res = await w_call.handler(
             None,  # type: ignore[arg-type]
@@ -265,6 +268,17 @@ def test_wire_schemas_omit_db_path_and_mcp_servers_reject_db_path(
                 },
             ),
         )
+        ws_res = await w_call.handler(
+            None,  # type: ignore[arg-type]
+            types.CallToolRequestParams(
+                name="essay_ui_writing_sheet",
+                arguments={
+                    "action": "load",
+                    "essay_id": "SEC1001-1",
+                    "db_path": str(tmp_path / "evil.db"),
+                },
+            ),
+        )
         r_res = await r_call.handler(
             None,  # type: ignore[arg-type]
             types.CallToolRequestParams(
@@ -276,10 +290,10 @@ def test_wire_schemas_omit_db_path_and_mcp_servers_reject_db_path(
                 },
             ),
         )
-        return w_res, ui_res, r_res  # type: ignore[return-value]
+        return w_res, ui_res, ws_res, r_res  # type: ignore[return-value]
 
-    w_res, ui_res, r_res = anyio.run(_call_both)
-    for res in (w_res, ui_res, r_res):
+    w_res, ui_res, ws_res, r_res = anyio.run(_call_both)
+    for res in (w_res, ui_res, ws_res, r_res):
         assert res.is_error is True
         assert res.structured_content is not None
         assert res.structured_content["error_code"] == "invalid-input"

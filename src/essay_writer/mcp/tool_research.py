@@ -77,6 +77,9 @@ def _normalize_evidence_record_dict(item: Mapping[str, Any]) -> dict[str, Any]:
             rec["year"] = str(raw_year)
     if "key_findings" not in rec and "findings" in rec:
         rec["key_findings"] = rec["findings"]
+    for loc_key in ("summary_localized", "translated_title"):
+        if loc_key in rec and rec[loc_key] is None:
+            rec[loc_key] = ""
     return rec
 
 
@@ -134,6 +137,16 @@ def _build_claim_graph_from_args(args: Mapping[str, Any]) -> ClaimGraph:
                         str(item["student_note"])
                         if isinstance(item.get("student_note"), str)
                         else None
+                    ),
+                    claim_text_localized=(
+                        str(item["claim_text_localized"])
+                        if isinstance(item.get("claim_text_localized"), str)
+                        else ""
+                    ),
+                    heading_localized=(
+                        str(item["heading_localized"])
+                        if isinstance(item.get("heading_localized"), str)
+                        else ""
                     ),
                 )
             )
