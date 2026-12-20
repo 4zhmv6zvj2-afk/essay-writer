@@ -116,6 +116,19 @@ _STAGE_5_STANDALONE_WORD_RE: Final[re.Pattern[str]] = re.compile(
 _STAGE_5_STANDALONE_EN_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:final|done|complete|completed|finished|word)$"
 )
+_STAGE_5_TAIL_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[,，;；:：|=>→⇒\-–—(\[「『【\"'“”‘’]|(?<![a-z0-9])(?:then|and|or)(?![a-z0-9]))"
+    r"\s*+(?:final|done|complete|completed|finished|word)"
+    r"(?=\s*+(?:$|[,，;；.。!！?？)\]」』】\"'“”‘’]|(?<![a-z0-9])(?:then|and|or)(?![a-z0-9])))"
+)
+_STAGE_5_TAIL_END_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![a-z0-9])(?:final|done|complete|completed|finished|word)"
+    r"[.。!！?？)\]」』】\"'“”‘’\s]*+$"
+)
+_STAGE_5_TRAILING_DIGIT_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?<![0-9a-z一二三四五六七八九十零])[5五]{_QTY_UNIT_LOOKAHEAD}"
+    r"[.。!！?？)\]」』】\"'“”‘’\s]*+$"
+)
 _STAGE_LEADING_SEP_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:[-–—~～到至/／、,，.&:;；|=>→⇒+\[\]()「」『』【】\"'“”‘’]++"
     r"|(?<![a-z0-9])(?:go\s++to|jump\s++to|move\s++to|skip\s++to|"
@@ -390,13 +403,8 @@ _FRESH_START_STAGE_NEXT_STEP: Final[str] = (
 )
 
 _EXCLUDED_COPY_DIRS: Final[frozenset[str]] = frozenset({".drafts", "backups"})
-_EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
+_EXCLUDED_COPY_ALL_DEPTH_FILES: Final[frozenset[str]] = frozenset(
     {
-        "writing-sheet.docx",
-        "imported-edits.docx",
-        STATE_FILENAME,
-        DRAFT_JSON_NAME,
-        SOURCES_NAME,
         SEQUENCE_DB_NAME,
         f"{SEQUENCE_DB_NAME}-journal",
         f"{SEQUENCE_DB_NAME}-wal",
@@ -405,10 +413,22 @@ _EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
         "debug.log.1",
         "ml-events.jsonl",
         "ml-events.jsonl.1",
-        Path(STAGE_POINTER_REL).name,
         ".decision-audit-cache.json",
         ".decision-audit-provenance.json",
     }
+)
+_EXCLUDED_COPY_ROOT_FILES: Final[frozenset[str]] = frozenset(
+    {
+        "writing-sheet.docx",
+        "imported-edits.docx",
+        STATE_FILENAME,
+        DRAFT_JSON_NAME,
+        SOURCES_NAME,
+        Path(STAGE_POINTER_REL).name,
+    }
+)
+_EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = (
+    _EXCLUDED_COPY_ROOT_FILES | _EXCLUDED_COPY_ALL_DEPTH_FILES
 )
 _EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
     "-final.docx",
@@ -527,6 +547,10 @@ def _has_stage_5_intent(text: str, *, is_label_tail: bool = False) -> bool:
     if _STAGE_5_STANDALONE_WORD_RE.search(check_text):
         return True
     if is_label_tail:
+        if _STAGE_5_TAIL_CLAUSE_RE.search(check_text) or _STAGE_5_TAIL_END_RE.search(check_text):
+            return True
+        if _STAGE_5_TRAILING_DIGIT_RE.search(check_text):
+            return True
         cleaned_tail = _strip_wrapping_quotes(
             check_text.lstrip(" \t-–—:：;；|=>.、").rstrip(".。!！?？")
         ).rstrip(".。!！?？")
@@ -712,8 +736,10 @@ def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False)
     lowered = name.casefold()
     if lowered.endswith((".lock", ".tmp")) or lowered.startswith(".tmp-"):
         return True
+    if lowered in _EXCLUDED_COPY_ALL_DEPTH_FILES:
+        return True
     if rel_dir == Path("."):
-        if lowered in _EXCLUDED_COPY_EXACT_FILES:
+        if lowered in _EXCLUDED_COPY_ROOT_FILES:
             return True
         if any(lowered.endswith(suffix) for suffix in _EXCLUDED_DELIVERABLE_SUFFIXES):
             return True
@@ -759,7 +785,7 @@ def _copy_parent_for_roll_forward(
         dirnames[:] = [
             name
             for name in sorted(dirnames)
-            if name not in _EXCLUDED_COPY_DIRS and not (current / name).is_symlink()
+            if name.casefold() not in _EXCLUDED_COPY_DIRS and not (current / name).is_symlink()
         ]
         target_dir = staging_dir / rel
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -778,6 +804,7 @@ def roll_forward_sequence(
     *,
     target_stage: int | str | None = None,
     edited_docx_path: Path | None = None,
+    edited_docx_bytes: bytes | None = None,
     child_number: int | None = None,
     fresh_start: bool = False,
 ) -> dict[str, Any]:
@@ -853,7 +880,12 @@ def roll_forward_sequence(
         edited_path_obj = Path(edited_docx_path)
         if edited_path_obj.suffix.lower() != ".docx":
             raise ValueError("Edited draft must be a Word (.docx) file.")
-        edited_bytes = read_docx_bytes_bounded(edited_path_obj)
+        if edited_docx_bytes is not None:
+            if not isinstance(edited_docx_bytes, (bytes, bytearray)):
+                raise TypeError("edited_docx_bytes must be bytes or None.")
+            edited_bytes = bytes(edited_docx_bytes)
+        else:
+            edited_bytes = read_docx_bytes_bounded(edited_path_obj)
 
     module_lock = versions_dir / ".roll-forward.lock"
     word_result: WordImportResult | None = None
@@ -1306,6 +1338,7 @@ def execute_roll_forward_payload(
         )
 
     edited_path: Path | None = None
+    verified_edited_bytes: bytes | None = None
     raw_edited = payload.get("edited_docx_path")
     if (
         fresh_start
@@ -1318,10 +1351,10 @@ def execute_roll_forward_payload(
         refuse_absolute_symlink_chain(edited_path)
         if edited_path.suffix.lower() != ".docx":
             raise ValueError("Edited draft must be a Word (.docx) file.")
-        raw_bytes = read_docx_bytes_bounded(edited_path)
+        verified_edited_bytes = read_docx_bytes_bounded(edited_path)
         expected_sha = payload.get("edited_docx_sha256")
         if isinstance(expected_sha, str) and expected_sha.strip():
-            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            actual_sha = hashlib.sha256(verified_edited_bytes).hexdigest()
             if actual_sha != expected_sha.strip():
                 raise ValueError(
                     "Your edited Word file changed after this preview was created. "
@@ -1362,6 +1395,7 @@ def execute_roll_forward_payload(
             parent_id,
             target_stage=effective_stage,
             edited_docx_path=edited_path,
+            edited_docx_bytes=verified_edited_bytes,
             fresh_start=fresh_start,
         )
     except BaseException:

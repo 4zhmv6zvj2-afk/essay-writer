@@ -97,7 +97,7 @@ _MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
 _MAX_TUTOR_DATE_CHARS: Final[int] = 64
 _MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
-_PARTIAL_STAGING_DIR_RE: Final[re.Pattern[str]] = re.compile(r"^\.\d+\.partial\Z")
+_PARTIAL_STAGING_DIR_RE: Final[re.Pattern[str]] = re.compile(r"^\.[1-9][0-9]*\.partial\Z")
 
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (

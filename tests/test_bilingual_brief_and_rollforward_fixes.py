@@ -538,3 +538,175 @@ def test_reset_for_roll_forward_fail_closed_on_non_canonical_parent_and_non_part
     res = partial_store.reset_for_roll_forward("HKB2007-2", target_stage=2, parent_id=v1_id)
     assert res["child_sequence_id"] == "HKB2007-2"
     assert parent_db.read_bytes() == parent_bytes
+
+
+def test_referencing_detect_trailing_chinese_negation_rematch() -> None:
+    for text in (
+        "請使用APA格式，哈佛格式毋須使用。",
+        "請使用APA格式，哈佛格式無需使用。",
+        "請使用APA格式，哈佛格式並非使用。",
+        "請使用APA格式，哈佛格式毋须使用。",
+        "請使用APA格式，哈佛格式无需使用。",
+        "請使用APA格式，哈佛格式无须使用。",
+        "請使用APA格式，哈佛格式并非使用。",
+        "請使用APA格式，哈佛格式唔須使用。",
+        "請使用APA格式，哈佛格式唔须使用。",
+        "請使用APA格式，哈佛格式唔使用。",
+        "請使用APA格式，哈佛格式不可以。",
+    ):
+        res = detect_referencing_styles(text)
+        assert res["detected_styles"] == ["apa7"], (text, res)
+        assert res["choice_required"] is False, (text, res)
+        assert res["style_conflict"] is False, (text, res)
+
+    for text in (
+        "哈佛格式毋須。",
+        "哈佛格式無需。",
+        "哈佛格式無須。",
+        "哈佛格式毋须。",
+        "哈佛格式无需。",
+        "哈佛格式无须。",
+        "哈佛格式唔使。",
+        "哈佛格式唔須。",
+        "哈佛格式唔须。",
+        "哈佛格式並非。",
+        "哈佛格式并非。",
+        "哈佛格式不可以。",
+    ):
+        res = detect_referencing_styles(text)
+        assert res["detected_styles"] == [], (text, res)
+        assert res["choice_required"] is False, (text, res)
+        assert res["style_conflict"] is False, (text, res)
+
+    # Legitimate positives remain intact.
+    both_ok = detect_referencing_styles("請使用APA格式，亦可使用哈佛格式。")
+    assert set(both_ok["detected_styles"]) == {"apa7", "harvard_ctr"}
+    assert both_ok["choice_required"] is True
+    assert both_ok["style_conflict"] is False
+
+
+@pytest.mark.parametrize(
+    "blocked",
+    [
+        "Stage 4: before export, final",
+        "Stage 4: before export, done",
+        "Stage 4: check before export, complete",
+        "Stage 4: check before export then done",
+        "Stage 4: check before export 5",
+        "第四階段：檢查最終稿，final",
+        "第四階段：檢查最終稿 then done",
+        "Stage 4: before export, final, check",
+    ],
+)
+def test_parse_roll_forward_stage_blocks_hidden_stage5_tails_rematch(blocked: str) -> None:
+    with pytest.raises(RollForwardStageError) as exc_info:
+        parse_roll_forward_stage(blocked)
+    assert "final Word export" in exc_info.value.message
+
+
+def test_execute_roll_forward_payload_avoids_docx_double_read_toctou(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    v1_id, v1_folder, _store = _seed_v1(tmp_path, monkeypatch, module="HKB2008")
+    docx_path = v1_folder / "edited.docx"
+    good_bytes = _docx_bytes("Edited intro paragraph with enough academic text.")
+    docx_path.write_bytes(good_bytes)
+    expected_sha = hashlib.sha256(good_bytes).hexdigest()
+
+    orig_read = rf_mod.read_docx_bytes_bounded
+    reads = 0
+
+    def _swap_after_first_read(path: Path) -> bytes:
+        nonlocal reads
+        reads += 1
+        data = orig_read(path)
+        if reads == 1:
+            # Simulate attacker swapping file between hash check and import.
+            docx_path.write_bytes(_docx_bytes("SWAPPED MALICIOUS CONTENT"))
+        return data
+
+    monkeypatch.setattr(rf_mod, "read_docx_bytes_bounded", _swap_after_first_read)
+
+    payload = {
+        "kind": "roll_forward",
+        "module": "HKB2008",
+        "parent_id": v1_id,
+        "parent_num": 1,
+        "child_id": "HKB2008-2",
+        "child_num": 2,
+        "target_stage": 4,
+        "edited_docx_path": str(docx_path),
+        "edited_docx_sha256": expected_sha,
+    }
+    res = execute_roll_forward_payload(payload)
+    assert reads == 1
+    imported = sequence_dir("HKB2008", 2) / "imported-edits.docx"
+    assert imported.read_bytes() == good_bytes
+    assert res["essay_id"] == "HKB2008-2"
+
+
+def test_roll_forward_excludes_case_variant_dirs_and_nested_private_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v1_id, v1_folder, _store = _seed_v1(tmp_path, monkeypatch, module="HKB2009")
+
+    # Case-variant excluded dirs (relevant on case-insensitive APFS/HFS+).
+    (v1_folder / "Backups").mkdir()
+    (v1_folder / "Backups" / "old.txt").write_text("old backup", encoding="utf-8")
+    (v1_folder / ".Drafts").mkdir()
+    (v1_folder / ".Drafts" / "scratch.md").write_text("scratch", encoding="utf-8")
+
+    # Nested private logs, DB/sidecar copies, and decision audit files.
+    nested = v1_folder / "notes"
+    nested.mkdir()
+    for name in (
+        "debug.log",
+        "debug.log.1",
+        "ml-events.jsonl",
+        "ml-events.jsonl.1",
+        "sequence.db",
+        "sequence.db-journal",
+        "sequence.db-wal",
+        "sequence.db-shm",
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
+    ):
+        (nested / name).write_text("private", encoding="utf-8")
+    (nested / "keep.md").write_text("student notes", encoding="utf-8")
+
+    roll_forward_sequence(v1_id, target_stage=4)
+    child_folder = sequence_dir("HKB2009", 2)
+    assert not (child_folder / "Backups").exists()
+    assert not (child_folder / ".Drafts").exists()
+    assert (child_folder / "notes" / "keep.md").read_text(encoding="utf-8") == "student notes"
+    for name in (
+        "debug.log",
+        "debug.log.1",
+        "ml-events.jsonl",
+        "ml-events.jsonl.1",
+        "sequence.db",
+        "sequence.db-journal",
+        "sequence.db-wal",
+        "sequence.db-shm",
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
+    ):
+        assert not (child_folder / "notes" / name).exists(), name
+
+
+def test_reset_for_roll_forward_rejects_zero_leading_zero_and_unicode_partial_dirs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    v1_id, v1_folder, _store = _seed_v1(tmp_path, monkeypatch, module="HKB2010")
+    parent_bytes = (v1_folder / SEQUENCE_DB_NAME).read_bytes()
+
+    for bad_name in (".0.partial", ".01.partial", ".\uff12.partial", ".\u0662.partial"):
+        bad_dir = v1_folder.parent / bad_name
+        bad_dir.mkdir(parents=True, exist_ok=True)
+        bad_db = bad_dir / SEQUENCE_DB_NAME
+        bad_db.write_bytes(parent_bytes)
+        bad_store = SequenceStore("HKB2010-2", db_path=bad_db)
+        with pytest.raises(ValueError, match=r"\.N\.partial"):
+            bad_store.reset_for_roll_forward("HKB2010-2", target_stage=2, parent_id=v1_id)
