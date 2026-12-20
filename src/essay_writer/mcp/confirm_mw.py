@@ -26,10 +26,15 @@ from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.mcp.popup_copy import (
     checkpoint_popup_copy,
     default_module_label,
+    delete_popup_body,
     generic_empty_message,
     generic_popup_copy,
+    reopen_module_popup_body,
     reopen_module_popup_copy,
+    restore_backup_popup_body,
+    roll_forward_popup_body,
     roll_forward_popup_copy,
+    writing_sheet_skip_popup_body,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
@@ -876,6 +881,56 @@ def _validate_decision_schema(decision: Mapping[str, Any]) -> None:
             raise ValueError("Elicitation oneOf entries require a non-empty title string.")
 
 
+def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tuple[str, str]:
+    """Localize English-staged popup bodies when displaying in a non-English UI language."""
+    summary = pending.summary
+    preview = pending.diff_preview.strip()
+    if lang == "en":
+        return summary, preview
+
+    payload = pending.payload if isinstance(pending.payload, Mapping) else {}
+    if pending.action == "writing_sheet_skip":
+        is_english_staged = summary.startswith(
+            "Skip the Micro Writing Sheet"
+        ) or preview.startswith("You can skip the short Micro Writing Sheet")
+        if is_english_staged:
+            raw_reason = payload.get("reason")
+            reason = str(raw_reason).strip() if isinstance(raw_reason, str) else ""
+            loc_summary, loc_lines = writing_sheet_skip_popup_body(lang=lang, reason=reason)
+            return loc_summary, "\n".join(loc_lines)
+
+    if pending.action in ("delete_project", "delete_module"):
+        is_english_staged = summary.startswith("Delete ") or preview.startswith("Will delete ")
+        if is_english_staged:
+            raw_mod = payload.get("module")
+            module = str(raw_mod).strip() if isinstance(raw_mod, str) else ""
+            loc_summary, loc_preview = delete_popup_body(
+                lang=lang,
+                module=module,
+                version=payload.get("version"),
+                is_module=(pending.action == "delete_module"),
+            )
+            return loc_summary, loc_preview
+
+    if pending.action == "restore_backup":
+        is_english_staged = (
+            summary.startswith("Restore ")
+            or preview.startswith("Restore verified backup snapshot")
+            or preview.startswith("Restore the verified backup")
+        )
+        if is_english_staged:
+            raw_essay_id = payload.get("essay_id")
+            essay_id = str(raw_essay_id).strip() if isinstance(raw_essay_id, str) else ""
+            loc_summary, loc_preview = restore_backup_popup_body(
+                lang=lang,
+                essay_id=essay_id,
+                created_at=payload.get("created_at"),
+            )
+            return loc_summary, loc_preview
+
+    return summary, preview
+
+
 def build_elicitation_form_params(
     pending: PendingAction,
     *,
@@ -886,7 +941,7 @@ def build_elicitation_form_params(
         raise TypeError(f"pending must be PendingAction, got {type(pending).__name__}")
 
     lang = _resolve_popup_language(ui_language)
-    preview_excerpt = pending.diff_preview.strip()
+    display_summary, preview_excerpt = _localized_pending_display(pending, lang)
     if len(preview_excerpt) > 600:
         preview_excerpt = preview_excerpt[:597].rstrip() + "..."
 
@@ -904,6 +959,24 @@ def build_elicitation_form_params(
             )
             else 2
         )
+        if lang != "en" and preview_excerpt.startswith("Parent version:"):
+            parent_id = str(pending.payload.get("parent_id") or "")
+            child_id = str(pending.payload.get("child_id") or "")
+            edited_name = str(pending.payload.get("edited_docx_name") or "")
+            _, loc_lines = roll_forward_popup_body(
+                lang=lang,
+                parent_id=parent_id,
+                parent_num=parent_num,
+                child_id=child_id,
+                child_num=child_num,
+                target_stage=target_stage if fresh_start else 4,
+                fresh_start=fresh_start,
+                parent_archived=parent_archived,
+                edited_docx_name=edited_name,
+            )
+            preview_excerpt = "\n".join(loc_lines)
+            if len(preview_excerpt) > 600:
+                preview_excerpt = preview_excerpt[:597].rstrip() + "..."
         rf_copy = roll_forward_popup_copy(
             lang=lang,
             parent_num=parent_num,
@@ -944,6 +1017,33 @@ def build_elicitation_form_params(
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
         fresh_start = pending.payload.get("fresh_start") is True
+        if lang != "en" and (
+            "is archived. Confirm to reopen" in display_summary
+            or preview_excerpt.startswith("Module ")
+        ):
+            parent_id = str(pending.payload.get("parent_id") or "")
+            child_id = str(pending.payload.get("child_id") or "")
+            raw_stage = pending.payload.get("target_stage")
+            stage_num = (
+                raw_stage
+                if (isinstance(raw_stage, int) and not isinstance(raw_stage, bool))
+                else (2 if fresh_start else 4)
+            )
+            edited_name = str(pending.payload.get("edited_docx_name") or "")
+            display_summary, _, loc_lines = reopen_module_popup_body(
+                lang=lang,
+                module=module,
+                parent_id=parent_id,
+                parent_num=parent_num,
+                child_id=child_id,
+                child_num=child_num,
+                target_stage=stage_num,
+                fresh_start=fresh_start,
+                edited_docx_name=edited_name,
+            )
+            preview_excerpt = "\n".join(loc_lines)
+            if len(preview_excerpt) > 600:
+                preview_excerpt = preview_excerpt[:597].rstrip() + "..."
         reopen_copy = reopen_module_popup_copy(
             lang=lang,
             module=module,
@@ -952,9 +1052,9 @@ def build_elicitation_form_params(
             fresh_start=fresh_start,
         )
         message = (
-            f"{reopen_copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
+            f"{reopen_copy.header}\n\n{display_summary}\n\n{preview_excerpt}"
             if preview_excerpt
-            else f"{reopen_copy.header}\n\n{pending.summary}"
+            else f"{reopen_copy.header}\n\n{display_summary}"
         )
         raw_params = {
             "mode": "form",
@@ -981,16 +1081,16 @@ def build_elicitation_form_params(
         copy = checkpoint_popup_copy(pending.action, lang)
         if copy is not None:
             message = (
-                f"{copy.header}\n\n{pending.summary}\n\n{preview_excerpt}"
+                f"{copy.header}\n\n{display_summary}\n\n{preview_excerpt}"
                 if preview_excerpt
-                else f"{copy.header}\n\n{pending.summary}"
+                else f"{copy.header}\n\n{display_summary}"
             )
             selected = copy
         else:
             message = (
-                f"{pending.summary}\n\n{preview_excerpt}"
+                f"{display_summary}\n\n{preview_excerpt}"
                 if preview_excerpt
-                else generic_empty_message(pending.summary, lang)
+                else generic_empty_message(display_summary, lang)
             )
             selected = generic_popup_copy(lang)
 

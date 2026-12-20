@@ -7,6 +7,7 @@ English strings stay byte-for-byte identical to the original prompt wording.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Final, Literal
 
 PopupLanguage = Literal["en", "zh-HK", "yue", "zh-CN"]
@@ -70,7 +71,7 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
             header="Checkpoint 4 — Final Draft Approval",
             decision_title="Final draft approval",
             decision_description=(
-                "Approve this reviewed draft to create your final Word file, or decline to request revisions."
+                "Approve this AI-reviewed draft to create your final Word file, or decline to request revisions."
             ),
             option_titles=("Approve final draft for Word export", "Not yet — request revisions"),
             note_title="Optional note",
@@ -112,34 +113,34 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
     },
     "zh-HK": {
         "approve_plan": CheckpointPopupCopy(
-            header="檢查點 1 — 核准作文計劃",
-            decision_title="核准計劃",
-            decision_description="核准這份作文大綱以開始起草英文草稿，或暫不核准以先作修改。",
-            option_titles=("核准計劃並開始起草", "暫不核准 — 先修改計劃"),
+            header="檢查點 1 — 確認文章計劃",
+            decision_title="確認計劃",
+            decision_description="確認這份文章大綱以開始起草英文草稿，或暫不確認以先作修改。",
+            option_titles=("確認計劃並開始起草", "暫不確認 — 先修改計劃"),
             note_title="備註（選填）",
             note_description="選填：希望調整的論點或修改意見。",
         ),
         "writing_sheet_skip": CheckpointPopupCopy(
             header="檢查點 3 — 微型寫作單",
-            decision_title="寫作風格單",
+            decision_title="微型寫作單",
             decision_description="略過簡短的微型寫作單並立即開始起草，或取消以先填寫你的個人論點筆記。",
-            option_titles=("略過寫作單並開始起草", "取消 — 先填寫寫作單"),
+            option_titles=("略過微型寫作單並開始起草", "取消 — 先填寫微型寫作單"),
             note_title="備註（選填）",
             note_description="選填：略過原因或語氣偏好。",
         ),
         "approve_draft": CheckpointPopupCopy(
-            header="檢查點 4 — 核准最終草稿",
-            decision_title="最終草稿核准",
-            decision_description="核准這份已審閱的英文草稿以匯出最終 Word 檔案，或暫不核准以要求修改。",
-            option_titles=("核准最終草稿並匯出 Word", "暫不核准 — 要求修改"),
+            header="檢查點 4 — 確認最終草稿",
+            decision_title="最終草稿確認",
+            decision_description="確認這份已由 AI 審閱的英文草稿以匯出最終 Word 檔案，或暫不確認以要求修改。",
+            option_titles=("確認最終草稿並匯出 Word", "暫不確認 — 要求修改"),
             note_title="備註（選填）",
             note_description="選填：如希望先修改，請簡述調整內容。",
         ),
         "delete_project": CheckpointPopupCopy(
-            header="刪除作文版本",
+            header="刪除文章版本",
             decision_title="確認刪除",
-            decision_description="永久刪除此作文項目，或取消以保留檔案。",
-            option_titles=("永久刪除作文", "取消 — 保留作文"),
+            decision_description="永久刪除此文章項目，或取消以保留檔案。",
+            option_titles=("永久刪除文章", "取消 — 保留文章"),
             note_title="備註（選填）",
             note_description="選填備註。",
         ),
@@ -180,7 +181,7 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
         "approve_draft": CheckpointPopupCopy(
             header="檢查點 4 — 確認最終 draft",
             decision_title="確認最終 draft",
-            decision_description="睇啱呢份 check 好嘅英文 draft 就可以出 Word 檔，或者先唔確認、執多轉。",
+            decision_description="睇啱呢份由 AI reviewer check 完嘅英文 draft 就可以出 Word 檔，或者先唔確認、執多轉。",
             option_titles=("OK，照出 Word 檔", "等陣 — 想執多轉先"),
             note_title="備註（唔填都得）",
             note_description="唔填都得：如果想改，簡單寫低要執邊度就得。",
@@ -221,16 +222,16 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
         ),
         "writing_sheet_skip": CheckpointPopupCopy(
             header="检查点 3 — 微型写作单",
-            decision_title="写作风格单",
+            decision_title="微型写作单",
             decision_description="跳过简短的微型写作单并立即开始起草，或取消以先填写你的个人论点笔记。",
-            option_titles=("跳过写作单并开始起草", "取消 — 先填写写作单"),
+            option_titles=("跳过微型写作单并开始起草", "取消 — 先填写微型写作单"),
             note_title="备注（选填）",
             note_description="选填：跳过原因或语气偏好。",
         ),
         "approve_draft": CheckpointPopupCopy(
             header="检查点 4 — 确认最终草稿",
             decision_title="最终草稿确认",
-            decision_description="确认这份已审阅的英文草稿以导出最终 Word 文件，或暂不确认以要求修改。",
+            decision_description="确认这份已由 AI 审阅的英文草稿以导出最终 Word 文件，或暂不确认以要求修改。",
             option_titles=("确认最终草稿并导出 Word", "暂不确认 — 要求修改"),
             note_title="备注（选填）",
             note_description="选填：如需先修改，请简述调整内容。",
@@ -385,7 +386,7 @@ def roll_forward_popup_copy(
             if parent_archived
             else f"第 {parent_num} 版會保持不變。"
         )
-        source_desc = "你修改後的 Word 檔案" if from_docx else "你已儲存的作文"
+        source_desc = "你修改後的 Word 檔案" if from_docx else "你已儲存的文章"
         return RollForwardPopupCopy(
             header=f"開始第 {child_num} 版",
             lead=(
@@ -417,12 +418,12 @@ def roll_forward_popup_copy(
                 return RollForwardPopupCopy(
                     header=header,
                     lead=(
-                        f"{prefix}我會由階段 1（題目同語氣）由頭開第 {child_num} 版，留返你啲研究檔案同紀錄，"
+                        f"{prefix}我會喺階段 1（題目同語氣）重新開第 {child_num} 版，留返你啲研究檔案同紀錄，"
                         "清走舊 plan 同 draft；你都可以喺「其他階段」打「階段 2」（資料同 plan）。"
                     ),
                     decision_title="由邊個階段開始",
                     decision_description=(
-                        f"由階段 1（題目同語氣）由頭開第 {child_num} 版去改功課要求或者文風（留返研究檔案同紀錄），"
+                        f"喺階段 1（題目同語氣）重新開第 {child_num} 版去改功課要求或者文風（留返研究檔案同紀錄），"
                         f"或者取消、留返第 {parent_num} 版唔郁。"
                     ),
                     confirm_title="階段 1 — 題目同語氣（由頭做過）",
@@ -436,12 +437,12 @@ def roll_forward_popup_copy(
             return RollForwardPopupCopy(
                 header=header,
                 lead=(
-                    f"{prefix}我會由階段 2（資料同 plan）由頭開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，"
+                    f"{prefix}我會喺階段 2（資料同 plan）重新開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，"
                     "清走舊 plan 同 draft；如果想連要求同語氣都改，可以喺「其他階段」打「階段 1」。"
                 ),
                 decision_title="由邊個階段開始",
                 decision_description=(
-                    f"由階段 2（資料同 plan）由頭開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，同埋清走舊 plan 同 draft，"
+                    f"喺階段 2（資料同 plan）重新開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，清走舊 plan 同 draft，"
                     f"或者取消、留返第 {parent_num} 版唔郁。"
                 ),
                 confirm_title="階段 2 — 資料同 plan（建議）",
@@ -461,12 +462,12 @@ def roll_forward_popup_copy(
         return RollForwardPopupCopy(
             header=f"開第 {child_num} 版",
             lead=(
-                f"{prefix}我會用{source_desc}開第 {child_num} 版 — 揀階段 4 去 check 同修改你改過嘅地方，"
+                f"{prefix}我會用{source_desc}開第 {child_num} 版 — 揀階段 4 去 check 返你改咗啲咩，"
                 "或者喺「其他階段」打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。"
             ),
             decision_title="由邊個階段開始",
             decision_description=(
-                f"揀階段 4（檢查同修改）去 check 返改過嘅地方，或者取消、留返第 {parent_num} 版唔郁。"
+                f"揀階段 4（檢查同修改）去 check 返你改咗嘅地方，或者取消、留返第 {parent_num} 版唔郁。"
             ),
             confirm_title="階段 4 — 檢查同修改（建議）",
             discard_title=f"取消 — 留返第 {parent_num} 版唔郁",
@@ -687,7 +688,7 @@ def reopen_module_popup_copy(
     if lang == "yue":
         other_desc = (
             "唔填都得：留空就照用揀咗嘅階段（階段 1 或者階段 2；用階段 2 時要求同語氣唔會變），"
-            "或者打「階段 1」一齊改要求同語氣。由頭做過唔可以跳去階段 3–5。"
+            "或者打「階段 1」一齊改要求同語氣。由頭做過唔可以直接跳去階段 3–5。"
             if fresh_start
             else "唔填都得：留空就用揀咗嘅階段（預設階段 4），或者打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。"
         )
@@ -696,7 +697,7 @@ def reopen_module_popup_copy(
             lead="",
             decision_title="開返已封存嘅科",
             decision_description=(
-                f"開返 {module} 同埋開第 {child_num} 版，第 {parent_num} 版會繼續永久封存，"
+                f"開返 {module} 同開第 {child_num} 版，第 {parent_num} 版會繼續永久封存，"
                 "或者取消、兩邊都完全唔會郁。"
             ),
             confirm_title=f"開返 {module} 同開第 {child_num} 版（建議）",
@@ -749,3 +750,704 @@ def reopen_module_popup_copy(
         other_stage_title="Other stage (optional)",
         other_stage_description=other_desc,
     )
+
+
+_ROLL_FORWARD_STAGE_LABELS: Final[dict[PopupLanguage, dict[int, str]]] = {
+    "en": {
+        1: "Brief and voice",
+        2: "Evidence and plan",
+        3: "Writing sheet and drafting",
+        4: "Verify and revise",
+    },
+    "zh-HK": {
+        1: "題目及語氣",
+        2: "資料與計劃",
+        3: "微型寫作單與起草",
+        4: "檢查與修改",
+    },
+    "yue": {
+        1: "題目同語氣",
+        2: "資料同 plan",
+        3: "微型寫作單同寫 draft",
+        4: "檢查同修改",
+    },
+    "zh-CN": {
+        1: "题目与语气",
+        2: "资料与计划",
+        3: "微型写作单与起草",
+        4: "检查与修改",
+    },
+}
+
+
+def format_backup_timestamp(created_at: object) -> str:
+    """Format an ISO backup timestamp into a plain student-friendly UTC label."""
+    if not isinstance(created_at, str) or not created_at.strip():
+        return ""
+    raw = created_at.strip()
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(raw)
+    except ValueError:
+        return ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(UTC)
+    return dt.strftime("%Y-%m-%d %H:%M UTC")
+
+
+def localized_stage_label(stage: int, lang: PopupLanguage) -> str:
+    table = _ROLL_FORWARD_STAGE_LABELS.get(lang, _ROLL_FORWARD_STAGE_LABELS["en"])
+    return table.get(stage, table[4])
+
+
+def approve_plan_popup_body(
+    *,
+    lang: PopupLanguage,
+    essay_id: str,
+    question: str,
+    min_words: int,
+    max_words: int,
+    target_words: int,
+    thesis_or_purpose: str,
+    claim_count: int,
+    disagreement_lines: list[str],
+    warning_lines: list[str],
+) -> tuple[str, list[str]]:
+    if lang == "zh-HK":
+        summary = f"確認 {essay_id} 的題目要求與論點計劃"
+        lines = [
+            f"題目：{question}",
+            f"字數範圍：{min_words}–{max_words} 字（目標 {target_words} 字）",
+            f"中心論點／目的：{thesis_or_purpose}",
+            f"計劃論點數：{claim_count}",
+        ]
+        if disagreement_lines:
+            lines.append("已開啟文獻的分歧：")
+            lines.extend(f"- {ln}" for ln in disagreement_lines)
+        if warning_lines:
+            lines.append("需檢視的計劃證據提示：")
+            lines.extend(f"- {ln}" for ln in warning_lines)
+        return summary, lines
+    if lang == "yue":
+        summary = f"確認 {essay_id} 嘅題目要求同 plan"
+        lines = [
+            f"題目：{question}",
+            f"字數範圍：{min_words}–{max_words} 字（目標 {target_words} 字）",
+            f"中心論點／方向：{thesis_or_purpose}",
+            f"計劃論點數：{claim_count}",
+        ]
+        if disagreement_lines:
+            lines.append("已開文獻有分歧嘅地方：")
+            lines.extend(f"- {ln}" for ln in disagreement_lines)
+        if warning_lines:
+            lines.append("plan 證據提提你：")
+            lines.extend(f"- {ln}" for ln in warning_lines)
+        return summary, lines
+    if lang == "zh-CN":
+        summary = f"确认 {essay_id} 的题目要求与论点计划"
+        lines = [
+            f"题目：{question}",
+            f"字数范围：{min_words}–{max_words} 字（目标 {target_words} 字）",
+            f"中心论点／目的：{thesis_or_purpose}",
+            f"计划论点数：{claim_count}",
+        ]
+        if disagreement_lines:
+            lines.append("已打开文献的分歧：")
+            lines.extend(f"- {ln}" for ln in disagreement_lines)
+        if warning_lines:
+            lines.append("需检查的计划证据提示：")
+            lines.extend(f"- {ln}" for ln in warning_lines)
+        return summary, lines
+    summary = f"Approve brief and argument plan for {essay_id}"
+    lines = [
+        f"Question: {question}",
+        f"Word band: {min_words}-{max_words} words (target {target_words})",
+        f"Thesis / purpose: {thesis_or_purpose}",
+        f"Planned claims: {claim_count}",
+    ]
+    if disagreement_lines:
+        lines.append("Where opened papers disagree:")
+        lines.extend(f"- {ln}" for ln in disagreement_lines)
+    if warning_lines:
+        lines.append("Plan evidence checks to review:")
+        lines.extend(f"- {ln}" for ln in warning_lines)
+    return summary, lines
+
+
+def approve_draft_popup_body(
+    *,
+    lang: PopupLanguage,
+    essay_id: str,
+    title: str,
+    word_count: int,
+    section_count: int,
+    cited_count: int,
+    visual_lines: list[str],
+    briefing: str,
+) -> tuple[str, list[str]]:
+    if lang == "zh-HK":
+        summary = f"確認 {essay_id} 已由 AI 審閱的草稿並匯出最終 Word 檔案"
+        lines = [
+            f"標題：{title}",
+            f"正文字數：{word_count}",
+            f"章節數：{section_count}",
+            f"已引用驗證文獻：{cited_count}",
+        ]
+        if visual_lines:
+            lines.extend(visual_lines)
+        if briefing:
+            lines.append(f"AI 評分準則簡報（非評分）：{briefing}")
+        return summary, lines
+    if lang == "yue":
+        summary = f"確認 {essay_id} 由 AI reviewer check 完嘅 draft 並出 Word 檔"
+        lines = [
+            f"標題：{title}",
+            f"正文字數：{word_count}",
+            f"章節數：{section_count}",
+            f"已引用驗證文獻：{cited_count}",
+        ]
+        if visual_lines:
+            lines.extend(visual_lines)
+        if briefing:
+            lines.append(f"AI rubric 簡報（唔係分數）：{briefing}")
+        return summary, lines
+    if lang == "zh-CN":
+        summary = f"确认 {essay_id} 已由 AI 审阅的草稿并导出最终 Word 文件"
+        lines = [
+            f"标题：{title}",
+            f"正文字数：{word_count}",
+            f"章节数：{section_count}",
+            f"已引用验证文献：{cited_count}",
+        ]
+        if visual_lines:
+            lines.extend(visual_lines)
+        if briefing:
+            lines.append(f"AI 评分标准简报（非评分）：{briefing}")
+        return summary, lines
+    summary = f"Approve AI-reviewed draft of {essay_id} for final Word export"
+    lines = [
+        f"Title: {title}",
+        f"Body words: {word_count}",
+        f"Sections: {section_count}",
+        f"Cited verified sources: {cited_count}",
+    ]
+    if visual_lines:
+        lines.extend(visual_lines)
+    if briefing:
+        lines.append(f"AI rubric briefing (not a grade): {briefing}")
+    return summary, lines
+
+
+def visual_preview_header(count: int, lang: PopupLanguage) -> str:
+    if lang == "zh-HK":
+        return f"圖表（{count}）："
+    if lang == "yue":
+        return f"圖表（{count}）："
+    if lang == "zh-CN":
+        return f"图表（{count}）："
+    return f"Visuals ({count}):"
+
+
+def visual_preview_more(remaining: int, lang: PopupLanguage) -> str:
+    if lang == "zh-HK":
+        return f"- ……另有 {remaining} 項"
+    if lang == "yue":
+        return f"- ……仲有 {remaining} 項"
+    if lang == "zh-CN":
+        return f"- ……另有 {remaining} 项"
+    return f"- ... and {remaining} more"
+
+
+def visual_preview_bullet(
+    *,
+    lang: PopupLanguage,
+    label: str,
+    kind: str,
+    chart_type: str | None,
+    section_label: str,
+    cited_ids: list[str],
+    row_count: int,
+    categories: list[str],
+) -> str:
+    if lang == "en":
+        kind_desc = f"{chart_type} chart" if chart_type else kind
+        cites_part = (
+            f", cites {', '.join('@' + sid for sid in cited_ids[:3])}"
+            if cited_ids
+            else ", no citations"
+        )
+        cat_part = f": {', '.join(categories[:3])}" if categories else ""
+        row_noun = "row" if row_count == 1 else "rows"
+        return f"- {label} ({kind_desc}, in '{section_label}'{cites_part}, {row_count} {row_noun}{cat_part})"
+    if lang == "zh-HK":
+        kind_desc = f"{chart_type} 圖表" if chart_type else ("表格" if kind == "table" else "圖表")
+        cites_part = (
+            f"，引用 {', '.join('@' + sid for sid in cited_ids[:3])}" if cited_ids else "，無引用"
+        )
+        cat_part = f"：{', '.join(categories[:3])}" if categories else ""
+        return (
+            f"- {label}（{kind_desc}，「{section_label}」{cites_part}，{row_count} 列{cat_part}）"
+        )
+    if lang == "yue":
+        kind_desc = f"{chart_type} 圖表" if chart_type else ("表格" if kind == "table" else "圖表")
+        cites_part = (
+            f"，引用 {', '.join('@' + sid for sid in cited_ids[:3])}" if cited_ids else "，未引用"
+        )
+        cat_part = f"：{', '.join(categories[:3])}" if categories else ""
+        return (
+            f"- {label}（{kind_desc}，「{section_label}」{cites_part}，{row_count} 行{cat_part}）"
+        )
+    kind_desc = f"{chart_type} 图表" if chart_type else ("表格" if kind == "table" else "图表")
+    cites_part = (
+        f"，引用 {', '.join('@' + sid for sid in cited_ids[:3])}" if cited_ids else "，无引用"
+    )
+    cat_part = f"：{', '.join(categories[:3])}" if categories else ""
+    return f"- {label}（{kind_desc}，“{section_label}”{cites_part}，{row_count} 行{cat_part}）"
+
+
+def writing_sheet_skip_popup_body(
+    *,
+    lang: PopupLanguage,
+    reason: str = "",
+) -> tuple[str, list[str]]:
+    clean_reason = reason.strip()
+    if lang == "zh-HK":
+        summary = "略過微型寫作單並開始起草"
+        lines = [
+            "你可以略過簡短的微型寫作單並立即開始起草。",
+            "即使略過，簡明學術寫作風格檢查仍會自動維持運作。",
+        ]
+        if clean_reason:
+            lines.append(f"原因：{clean_reason}")
+        return summary, lines
+    if lang == "yue":
+        summary = "飛咗張微型寫作單即刻開始寫"
+        lines = [
+            "你可以直接飛咗張微型寫作單即刻開始寫。",
+            "就算飛咗，簡明學術寫作檢查都會自動繼續行。",
+        ]
+        if clean_reason:
+            lines.append(f"原因：{clean_reason}")
+        return summary, lines
+    if lang == "zh-CN":
+        summary = "跳过微型写作单并开始起草"
+        lines = [
+            "你可以跳过简短的微型写作单并立即开始起草。",
+            "即使跳过，简明学术写作风格检查仍会自动保持运行。",
+        ]
+        if clean_reason:
+            lines.append(f"原因：{clean_reason}")
+        return summary, lines
+    summary = "Skip the Micro Writing Sheet and start drafting"
+    lines = [
+        "You can skip the short Micro Writing Sheet and start drafting right away.",
+        "Plain academic style checks stay active automatically even when you skip.",
+    ]
+    if clean_reason:
+        lines.append(f"Reason: {clean_reason}")
+    return summary, lines
+
+
+def restore_backup_popup_body(
+    *,
+    lang: PopupLanguage,
+    essay_id: str,
+    created_at: object = None,
+) -> tuple[str, str]:
+    saved_label = format_backup_timestamp(created_at)
+    if lang == "zh-HK":
+        target = f"{essay_id} " if essay_id else ""
+        if saved_label:
+            summary = f"還原 {target}在 {saved_label} 儲存的備份"
+            preview = f"這將還原 {target}於 {saved_label} 建立的已驗證備份，並覆寫目前的草稿進度。"
+        else:
+            summary = f"還原 {target}已儲存的備份"
+            preview = f"這將還原 {target}的已驗證備份，並覆寫目前的草稿進度。"
+        return summary, preview
+    if lang == "yue":
+        target = f"{essay_id} " if essay_id else ""
+        if saved_label:
+            summary = f"還原 {target}喺 {saved_label} save 低嘅 backup"
+            preview = (
+                f"呢個會還原 {target}喺 {saved_label} 整好嘅 backup，會蓋過依家份 draft 進度。"
+            )
+        else:
+            summary = f"還原 {target}save 低咗嘅 backup"
+            preview = f"呢個會還原 {target}嘅 backup，會蓋過依家份 draft 進度。"
+        return summary, preview
+    if lang == "zh-CN":
+        target = f"{essay_id} " if essay_id else ""
+        if saved_label:
+            summary = f"还原 {target}在 {saved_label} 保存的备份"
+            preview = f"这将还原 {target}于 {saved_label} 创建的已验证备份，并覆盖当前的草稿进度。"
+        else:
+            summary = f"还原 {target}已保存的备份"
+            preview = f"这将还原 {target}的已验证备份，并覆盖当前的草稿进度。"
+        return summary, preview
+    target = f"for {essay_id}" if essay_id else "for this essay"
+    if saved_label:
+        summary = f"Restore saved backup {target} ({saved_label})"
+        preview = (
+            f"Restore the verified backup saved {saved_label} {target} "
+            "and overwrite your current draft state."
+        )
+    else:
+        summary = f"Restore saved backup {target}"
+        preview = f"Restore the verified backup {target} and overwrite your current draft state."
+    return summary, preview
+
+
+def delete_popup_body(
+    *,
+    lang: PopupLanguage,
+    module: str,
+    version: object = None,
+    is_module: bool = False,
+) -> tuple[str, str]:
+    clean_mod = module.strip() if module else default_module_label(lang)
+    target = (
+        f"{clean_mod}-{version}"
+        if (not is_module and isinstance(version, int) and not isinstance(version, bool))
+        else clean_mod
+    )
+    if lang == "zh-HK":
+        if is_module:
+            return (
+                f"刪除科目 {clean_mod}",
+                f"永久刪除科目 {clean_mod} 及其所有未封存的版本。",
+            )
+        return (
+            f"刪除 {target}",
+            f"永久刪除文章版本 {target}。",
+        )
+    if lang == "yue":
+        if is_module:
+            return (
+                f"刪走成科 {clean_mod}",
+                f"永久刪走 {clean_mod} 成科同入面所有未封存嘅版本。",
+            )
+        return (
+            f"刪走 {target}",
+            f"永久刪走呢份文（{target}）。",
+        )
+    if lang == "zh-CN":
+        if is_module:
+            return (
+                f"删除课程 {clean_mod}",
+                f"永久删除课程 {clean_mod} 及其所有未归档的版本。",
+            )
+        return (
+            f"删除 {target}",
+            f"永久删除论文版本 {target}。",
+        )
+    if is_module:
+        return (f"Delete module {clean_mod}", f"Permanently delete module {clean_mod}.")
+    return (f"Delete {target}", f"Permanently delete {target}.")
+
+
+def reopen_module_popup_body(
+    *,
+    lang: PopupLanguage,
+    module: str,
+    parent_id: str,
+    parent_num: object,
+    child_id: str,
+    child_num: object,
+    target_stage: int,
+    fresh_start: bool,
+    edited_docx_name: str = "",
+) -> tuple[str, str, list[str]]:
+    stage_label = localized_stage_label(target_stage, lang)
+    if lang == "zh-HK":
+        lines = [
+            f"科目 {module} 目前已封存。",
+            f"第 {parent_num} 版（{parent_id}）會保持永久封存且不會被修改。",
+        ]
+        if fresh_start:
+            lines.append(
+                f"第 {child_num} 版（{child_id}）會從階段 {target_stage} — {stage_label} 重新開始。"
+            )
+            lines.append("保留你的功課要求、語氣設定、研究檔案與紀錄；清除舊計劃及草稿。")
+            summary = (
+                f"{module} 已封存。確認以重新開啟 {module} 並從階段 {target_stage}（{stage_label}）"
+                f"重新開始第 {child_num} 版（{child_id}），同時保持第 {parent_num} 版（{parent_id}）永久封存。"
+            )
+            ret_summary = (
+                f"{module} 已封存。確認以重新開啟 {module} 並從階段 {target_stage}（{stage_label}）"
+                f"重新開始第 {child_num} 版，同時保持第 {parent_num} 版永久封存，或取消以保持兩者不變。"
+            )
+        else:
+            lines.append(
+                f"第 {child_num} 版（{child_id}）會在階段 {target_stage} — {stage_label} 開啟。"
+            )
+            if edited_docx_name:
+                lines.append(f"已修改的 Word 檔案：{edited_docx_name}")
+            summary = (
+                f"{module} 已封存。確認以重新開啟 {module} 並開始第 {child_num} 版（{child_id}），"
+                f"同時保持第 {parent_num} 版（{parent_id}）永久封存。"
+            )
+            ret_summary = (
+                f"{module} 已封存。確認以重新開啟 {module} 並開始第 {child_num} 版，"
+                f"同時保持第 {parent_num} 版永久封存，或取消以保持兩者不變。"
+            )
+        return summary, ret_summary, lines
+
+    if lang == "yue":
+        lines = [
+            f"{module} 呢科依家已封存。",
+            f"第 {parent_num} 版（{parent_id}）會繼續永久封存，完全唔會郁。",
+        ]
+        if fresh_start:
+            lines.append(
+                f"第 {child_num} 版（{child_id}）會喺階段 {target_stage} — {stage_label} 重新開始。"
+            )
+            lines.append("留返功課要求、語氣、研究檔案同紀錄；清走舊 plan 同 draft。")
+            summary = (
+                f"{module} 已封存。確認開返 {module} 兼喺階段 {target_stage}（{stage_label}）"
+                f"重新開第 {child_num} 版（{child_id}），第 {parent_num} 版（{parent_id}）會繼續永久封存。"
+            )
+            ret_summary = (
+                f"{module} 已封存。確認開返 {module} 兼喺階段 {target_stage}（{stage_label}）"
+                f"重新開第 {child_num} 版，第 {parent_num} 版繼續封存唔郁，或者取消、兩邊都唔郁。"
+            )
+        else:
+            lines.append(
+                f"第 {child_num} 版（{child_id}）會喺階段 {target_stage} — {stage_label} 開。"
+            )
+            if edited_docx_name:
+                lines.append(f"你改過嘅 Word 檔：{edited_docx_name}")
+            summary = (
+                f"{module} 已封存。確認開返 {module} 兼開第 {child_num} 版（{child_id}），"
+                f"第 {parent_num} 版（{parent_id}）會繼續永久封存。"
+            )
+            ret_summary = (
+                f"{module} 已封存。確認開返 {module} 兼開第 {child_num} 版，"
+                f"第 {parent_num} 版繼續封存唔郁，或者取消、兩邊都唔郁。"
+            )
+        return summary, ret_summary, lines
+
+    if lang == "zh-CN":
+        lines = [
+            f"课程 {module} 当前已归档。",
+            f"第 {parent_num} 版（{parent_id}）将保持永久归档且不会被修改。",
+        ]
+        if fresh_start:
+            lines.append(
+                f"第 {child_num} 版（{child_id}）将从阶段 {target_stage} — {stage_label} 重新开始。"
+            )
+            lines.append("保留你的作业要求、语气设置、研究文件与记录；清除旧计划和草稿。")
+            summary = (
+                f"{module} 已归档。确认以重新打开 {module} 并从阶段 {target_stage}（{stage_label}）"
+                f"重新开始第 {child_num} 版（{child_id}），同时保持第 {parent_num} 版（{parent_id}）永久归档。"
+            )
+            ret_summary = (
+                f"{module} 已归档。确认以重新打开 {module} 并从阶段 {target_stage}（{stage_label}）"
+                f"重新开始第 {child_num} 版，同时保持第 {parent_num} 版永久归档，或取消以保持两者不变。"
+            )
+        else:
+            lines.append(
+                f"第 {child_num} 版（{child_id}）将在阶段 {target_stage} — {stage_label} 打开。"
+            )
+            if edited_docx_name:
+                lines.append(f"已修改的 Word 文件：{edited_docx_name}")
+            summary = (
+                f"{module} 已归档。确认以重新打开 {module} 并开始第 {child_num} 版（{child_id}），"
+                f"同时保持第 {parent_num} 版（{parent_id}）永久归档。"
+            )
+            ret_summary = (
+                f"{module} 已归档。确认以重新打开 {module} 并开始第 {child_num} 版，"
+                f"同时保持第 {parent_num} 版永久归档，或取消以保持两者不变。"
+            )
+        return summary, ret_summary, lines
+
+    lines = [
+        f"Module {module} is currently archived.",
+        f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
+    ]
+    if fresh_start:
+        lines.append(
+            f"Version {child_num} ({child_id}) will start fresh at Stage {target_stage} — {stage_label}."
+        )
+        lines.append(
+            "Keeps your brief, voice profile, research files, and provenance; clears the old plan and draft."
+        )
+        summary = (
+            f"{module} is archived. Confirm to reopen {module} and start Version {child_num} "
+            f"({child_id}) fresh at Stage {target_stage} ({stage_label}) — "
+            "keeping your brief, voice profile, research files, and provenance while "
+            "clearing the old plan and draft — and leaving "
+            f"Version {parent_num} ({parent_id}) permanently archived."
+        )
+        ret_summary = (
+            f"{module} is archived. Confirm to reopen {module} and start Version {child_num} "
+            f"fresh at Stage {target_stage} ({stage_label}) while keeping "
+            f"Version {parent_num} permanently archived, or cancel to leave both untouched."
+        )
+    else:
+        lines.append(
+            f"Version {child_num} ({child_id}) will open at Stage {target_stage} — {stage_label}."
+        )
+        if edited_docx_name:
+            lines.append(f"Edited Word file: {edited_docx_name}")
+        summary = (
+            f"{module} is archived. Confirm to reopen {module} and start Version {child_num} "
+            f"({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived."
+        )
+        ret_summary = (
+            f"{module} is archived. Confirm to reopen {module} and start Version {child_num} "
+            f"while keeping Version {parent_num} permanently archived, or cancel to leave both untouched."
+        )
+    return summary, ret_summary, lines
+
+
+def roll_forward_popup_body(
+    *,
+    lang: PopupLanguage,
+    parent_id: str,
+    parent_num: object,
+    child_id: str,
+    child_num: object,
+    target_stage: int,
+    fresh_start: bool,
+    parent_archived: bool,
+    edited_docx_name: str = "",
+) -> tuple[str, list[str]]:
+    stage_label = localized_stage_label(target_stage, lang)
+    if lang == "zh-HK":
+        parent_state = "已封存且不會被修改" if parent_archived else "保持不變"
+        if fresh_start:
+            lines = [
+                f"上一版本：{parent_id}（{parent_state}）",
+                f"新版本：{child_id}",
+                f"起始階段：階段 {target_stage} — {stage_label}（重新開始）",
+                "保留：功課要求、語氣設定、研究檔案與紀錄。",
+                "清除：舊論點計劃、微型寫作單、草稿及審閱結果。",
+            ]
+            lead = (
+                f"你已完成的作品（第 {parent_num} 版）已安全封存且不會被修改。"
+                f"要從階段 {target_stage}（{stage_label}）重新開始第 {child_num} 版（{child_id}），"
+                "保留功課要求、語氣設定、研究檔案與紀錄，並清除舊計劃及草稿嗎？"
+                if parent_archived
+                else f"第 {parent_num} 版會保持不變。要從階段 {target_stage}（{stage_label}）重新開始第 {child_num} 版（{child_id}），"
+                "保留功課要求、語氣設定、研究檔案與紀錄，並清除舊計劃及草稿嗎？"
+            )
+            return lead, lines
+        lines = [
+            f"上一版本：{parent_id}（{parent_state}）",
+            f"新版本：{child_id}",
+            f"建議階段：階段 {target_stage} — {stage_label}",
+        ]
+        if edited_docx_name:
+            lines.append(f"已修改的 Word 檔案：{edited_docx_name}")
+        lead = (
+            f"你已完成的作品（第 {parent_num} 版）已安全封存且不會被修改。"
+            f"要從階段 {target_stage}（{stage_label}）開始第 {child_num} 版（{child_id}）嗎？"
+            if parent_archived
+            else f"第 {parent_num} 版會保持不變。要從階段 {target_stage}（{stage_label}）開始第 {child_num} 版（{child_id}）嗎？"
+        )
+        return lead, lines
+
+    if lang == "yue":
+        parent_state = "已封存，唔會郁" if parent_archived else "唔會郁"
+        if fresh_start:
+            lines = [
+                f"上一版：{parent_id}（{parent_state}）",
+                f"新版：{child_id}",
+                f"起始階段：階段 {target_stage} — {stage_label}（由頭做過）",
+                "留返：功課要求、語氣、研究檔案同紀錄。",
+                "清走：舊 plan、微型寫作單、draft 同審閱結果。",
+            ]
+            lead = (
+                f"你做完嗰份第 {parent_num} 版已經安全封存咗，完全唔會郁。"
+                f"係咪要喺階段 {target_stage}（{stage_label}）重新開第 {child_num} 版（{child_id}），"
+                "留返功課要求、語氣、研究檔案同紀錄，清走舊 plan 同 draft？"
+                if parent_archived
+                else f"第 {parent_num} 版完全唔會郁。係咪要喺階段 {target_stage}（{stage_label}）重新開第 {child_num} 版（{child_id}），"
+                "留返功課要求、語氣、研究檔案同紀錄，清走舊 plan 同 draft？"
+            )
+            return lead, lines
+        lines = [
+            f"上一版：{parent_id}（{parent_state}）",
+            f"新版：{child_id}",
+            f"建議階段：階段 {target_stage} — {stage_label}",
+        ]
+        if edited_docx_name:
+            lines.append(f"你改過嘅 Word 檔：{edited_docx_name}")
+        lead = (
+            f"你做完嗰份第 {parent_num} 版已經安全封存咗，完全唔會郁。"
+            f"係咪要喺階段 {target_stage}（{stage_label}）開第 {child_num} 版（{child_id}）？"
+            if parent_archived
+            else f"第 {parent_num} 版完全唔會郁。係咪要喺階段 {target_stage}（{stage_label}）開第 {child_num} 版（{child_id}）？"
+        )
+        return lead, lines
+
+    if lang == "zh-CN":
+        parent_state = "已归档且不会被修改" if parent_archived else "保持不变"
+        if fresh_start:
+            lines = [
+                f"上一版本：{parent_id}（{parent_state}）",
+                f"新版本：{child_id}",
+                f"起始阶段：阶段 {target_stage} — {stage_label}（重新开始）",
+                "保留：作业要求、语气设置、研究文件与记录。",
+                "清除：旧论点计划、微型写作单、草稿及审阅结果。",
+            ]
+            lead = (
+                f"你已完成的作品（第 {parent_num} 版）已安全归档且不会被修改。"
+                f"要从阶段 {target_stage}（{stage_label}）重新开始第 {child_num} 版（{child_id}），"
+                "保留作业要求、语气设置、研究文件与记录，并清除旧计划和草稿吗？"
+                if parent_archived
+                else f"第 {parent_num} 版将保持不变。要从阶段 {target_stage}（{stage_label}）重新开始第 {child_num} 版（{child_id}），"
+                "保留作业要求、语气设置、研究文件与记录，并清除旧计划和草稿吗？"
+            )
+            return lead, lines
+        lines = [
+            f"上一版本：{parent_id}（{parent_state}）",
+            f"新版本：{child_id}",
+            f"建议阶段：阶段 {target_stage} — {stage_label}",
+        ]
+        if edited_docx_name:
+            lines.append(f"已修改的 Word 文件：{edited_docx_name}")
+        lead = (
+            f"你已完成的作品（第 {parent_num} 版）已安全归档且不会被修改。"
+            f"要从阶段 {target_stage}（{stage_label}）开始第 {child_num} 版（{child_id}）吗？"
+            if parent_archived
+            else f"第 {parent_num} 版将保持不变。要从阶段 {target_stage}（{stage_label}）开始第 {child_num} 版（{child_id}）吗？"
+        )
+        return lead, lines
+
+    if fresh_start:
+        lines = [
+            f"Parent version: {parent_id} ({'archived and untouched' if parent_archived else 'unchanged'})",
+            f"New version: {child_id}",
+            f"Starting stage: Stage {target_stage} — {stage_label} (fresh start)",
+            "Keeps: brief, voice profile, research files, and provenance.",
+            "Clears: old argument plan, writing sheet, draft, and review verdicts.",
+        ]
+        lead = (
+            f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+            f"Start Version {child_num} ({child_id}) fresh at Stage {target_stage} "
+            f"({stage_label}), keeping your brief, voice profile, research files, and "
+            "provenance while clearing the old plan and draft?"
+            if parent_archived
+            else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
+            f"fresh at Stage {target_stage} ({stage_label}), keeping your brief, voice "
+            "profile, research files, and provenance while clearing the old plan and draft?"
+        )
+        return lead, lines
+    lines = [
+        f"Parent version: {parent_id} ({'archived and untouched' if parent_archived else 'unchanged'})",
+        f"New version: {child_id}",
+        f"Recommended stage: Stage {target_stage} — {stage_label}",
+    ]
+    if edited_docx_name:
+        lines.append(f"Edited Word file: {edited_docx_name}")
+    lead = (
+        f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+        f"Start Version {child_num} ({child_id}) at Stage {target_stage} "
+        f"({stage_label})?"
+        if parent_archived
+        else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
+        f"at Stage {target_stage} ({stage_label})?"
+    )
+    return lead, lines

@@ -40,8 +40,11 @@ _POSIX_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
 )
 _PAREN_REGION_RE: Final[re.Pattern[str]] = re.compile(
     r"\((香港|澳門|澳门|台灣|台湾|中國|中国|中國大陸|中国大陆|內地|内地|新加坡|"
+    r"繁體|繁体|簡體|简体|traditional|simplified|"
     r"hk|mo|tw|cn|sg|uk|us|au|gb|ca|nz|ie|in|za|hong kong|taiwan|macau|macao|china|singapore|australia)\)$"
 )
+_PAREN_SCRIPT_HANT: Final[frozenset[str]] = frozenset({"traditional", "繁體", "繁体"})
+_PAREN_SCRIPT_HANS: Final[frozenset[str]] = frozenset({"simplified", "簡體", "简体"})
 _HANT_REGIONS: Final[frozenset[str]] = frozenset({"hk", "tw", "mo"})
 _HANS_REGIONS: Final[frozenset[str]] = frozenset({"cn", "sg"})
 _ZH_REGIONS: Final[frozenset[str]] = _HANT_REGIONS | _HANS_REGIONS
@@ -87,6 +90,8 @@ _EN_ALIASES: Final[frozenset[str]] = frozenset({"en", "english", "英文", "英�
 _ZH_HK_ALIASES: Final[frozenset[str]] = frozenset(
     {
         "zh",
+        "chinese",
+        "chinese-traditional",
         "traditional",
         "traditional-chinese",
         "繁體",
@@ -105,6 +110,7 @@ _YUE_ALIASES: Final[frozenset[str]] = frozenset(
     {
         "yue",
         "cantonese",
+        "hong-kong-cantonese",
         "粵語",
         "粤语",
         "廣東話",
@@ -119,6 +125,7 @@ _YUE_ALIASES: Final[frozenset[str]] = frozenset(
 )
 _ZH_CN_ALIASES: Final[frozenset[str]] = frozenset(
     {
+        "chinese-simplified",
         "simplified",
         "simplified-chinese",
         "簡體",
@@ -240,10 +247,10 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
     key = _SEP_RE.sub("-", stripped)
 
     if paren_region is not None:
-        if key in {"zh", "中文"}:
-            if paren_region in _HANS_PAREN_REGIONS:
+        if key in {"zh", "中文", "chinese"}:
+            if paren_region in _HANS_PAREN_REGIONS or paren_region in _PAREN_SCRIPT_HANS:
                 return "zh-CN"
-            if paren_region in _HANT_PAREN_REGIONS:
+            if paren_region in _HANT_PAREN_REGIONS or paren_region in _PAREN_SCRIPT_HANT:
                 return "zh-HK"
             if strict:
                 raise _unsupported_error()

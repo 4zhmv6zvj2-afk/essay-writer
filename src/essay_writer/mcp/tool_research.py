@@ -55,7 +55,9 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.mcp.popup_copy import approve_plan_popup_body
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.workspace.ui_language import load_ui_language
 
 
 def _normalize_evidence_record_dict(item: Mapping[str, Any]) -> dict[str, Any]:
@@ -648,36 +650,41 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
     )
     if stage_preview:
         current_plan_sha = store.current_plan_sha256()
-        preview_lines = [
-            f"Question: {contract.question}",
-            f"Word band: {contract.word_band.min_words}-{contract.word_band.max_words} words (target {contract.word_band.target_words})",
-            f"Thesis / purpose: {loaded_graph.thesis_or_purpose}",
-            f"Planned claims: {len(loaded_graph.nodes)}",
-        ]
-        if disagreements:
-            preview_lines.append("Where opened papers disagree:")
-            for item in disagreements[:2]:
-                line = str(item.get("summary") or "").strip()
-                if line:
-                    if len(line) > 190:
-                        line = line[:187].rstrip() + "..."
-                    preview_lines.append(f"- {line}")
-        if plan_evidence_warnings:
-            preview_lines.append("Plan evidence checks to review:")
-            for warning in plan_evidence_warnings[:3]:
-                line = " ".join(warning.message.split())
-                if line:
-                    if len(line) > 190:
-                        line = line[:187].rstrip() + "..."
-                    preview_lines.append(f"- {line}")
+        lang = load_ui_language()
+        disagreement_lines: list[str] = []
+        for item in disagreements[:2]:
+            line = str(item.get("summary") or "").strip()
+            if line:
+                if len(line) > 190:
+                    line = line[:187].rstrip() + "..."
+                disagreement_lines.append(line)
+        warning_lines: list[str] = []
+        for warning in plan_evidence_warnings[:3]:
+            line = " ".join(warning.message.split())
+            if line:
+                if len(line) > 190:
+                    line = line[:187].rstrip() + "..."
+                warning_lines.append(line)
+        popup_summary, preview_lines = approve_plan_popup_body(
+            lang=lang,
+            essay_id=ctx.seq_id,
+            question=contract.question,
+            min_words=contract.word_band.min_words,
+            max_words=contract.word_band.max_words,
+            target_words=contract.word_band.target_words,
+            thesis_or_purpose=loaded_graph.thesis_or_purpose,
+            claim_count=len(loaded_graph.nodes),
+            disagreement_lines=disagreement_lines,
+            warning_lines=warning_lines,
+        )
         pending = stage_pending_action(
             store,
             action="approve_plan",
-            summary=f"Approve brief and argument plan for {ctx.seq_id}",
+            summary=popup_summary,
             diff_preview="\n".join(preview_lines),
             payload={"kind": "approve_plan", "plan_sha256": current_plan_sha},
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
+        prompt = build_confirmation_prompt(pending, ctx.client_capabilities, ui_language=lang)
         staged_data: dict[str, Any] = {
             "staged": True,
             "tx_id": pending.tx_id,

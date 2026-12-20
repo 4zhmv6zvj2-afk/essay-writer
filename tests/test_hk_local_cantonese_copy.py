@@ -297,7 +297,8 @@ def test_set_language_yue_returns_natural_hk_cantonese_summary(
     assert res.structured_content is not None
     summary = str(res.structured_content["summary"])
     assert "作文" not in summary
-    assert "香港廣東話（yue）" in summary
+    assert "香港廣東話" in summary
+    assert "yue" not in summary
     assert "Word 檔" in summary
 
 

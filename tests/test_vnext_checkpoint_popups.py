@@ -310,7 +310,7 @@ def test_build_elicitation_request_checkpoint_copy_and_defaults() -> None:
             "approve_draft",
             "Checkpoint 4 — Final Draft Approval",
             "Final draft approval",
-            "Approve this reviewed draft to create your final Word file, or decline to request revisions.",
+            "Approve this AI-reviewed draft to create your final Word file, or decline to request revisions.",
             ["Approve final draft for Word export", "Not yet — request revisions"],
             "Optional revision note if you want changes first.",
         ),

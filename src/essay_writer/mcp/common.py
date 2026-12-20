@@ -30,6 +30,13 @@ from essay_writer.mcp.confirm_mw import (
     stage_roll_forward_action,
     supports_elicitation,
 )
+from essay_writer.mcp.popup_copy import (
+    reopen_module_popup_body,
+    roll_forward_popup_body,
+    visual_preview_bullet,
+    visual_preview_header,
+    visual_preview_more,
+)
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
@@ -47,6 +54,7 @@ from essay_writer.workspace.paths import (
     sequence_numbers,
     work_dir,
 )
+from essay_writer.workspace.ui_language import load_ui_language, normalize_ui_language
 
 _SHA256_HEX_RE: Final[re.Pattern[str]] = re.compile(r"\b[0-9a-fA-F]{64}\b")
 _TRACEBACK_RE: Final[re.Pattern[str]] = re.compile(r"Traceback \(most recent call last\):[\s\S]*")
@@ -849,42 +857,23 @@ def handle_roll_forward_request(
         reopen_confirmed = coerce_bool(args.get("reopen_archived_module"), default=False)
         payload_reopen = plan.build_payload(kind="reopen_module_roll_forward")
         if not reopen_confirmed or stage_preview:
-            if plan.fresh_start:
-                preview_lines = [
-                    f"Module {mod} is currently archived.",
-                    f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
-                    f"Version {child_num} ({child_id}) will start fresh at Stage {plan.target_stage} — {plan.stage_label}.",
-                    "Keeps your brief, voice profile, research files, and provenance; clears the old plan and draft.",
-                ]
-                reopen_summary = (
-                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
-                    f"({child_id}) fresh at Stage {plan.target_stage} ({plan.stage_label}) — "
-                    "keeping your brief, voice profile, research files, and provenance while "
-                    "clearing the old plan and draft — and leaving "
-                    f"Version {parent_num} ({parent_id}) permanently archived."
-                )
-                reopen_return_summary = (
-                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
-                    f"fresh at Stage {plan.target_stage} ({plan.stage_label}) while keeping "
-                    f"Version {parent_num} permanently archived, or cancel to leave both untouched."
-                )
-            else:
-                preview_lines = [
-                    f"Module {mod} is currently archived.",
-                    f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
-                    f"Version {child_num} ({child_id}) will open at Stage {plan.target_stage} — {plan.stage_label}.",
-                ]
-                if plan.edited_docx_path is not None:
-                    safe_name = sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
-                    preview_lines.append(f"Edited Word file: {safe_name}")
-                reopen_summary = (
-                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
-                    f"({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived."
-                )
-                reopen_return_summary = (
-                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
-                    f"while keeping Version {parent_num} permanently archived, or cancel to leave both untouched."
-                )
+            lang = load_ui_language()
+            safe_name = (
+                sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+                if plan.edited_docx_path is not None
+                else ""
+            )
+            reopen_summary, reopen_return_summary, preview_lines = reopen_module_popup_body(
+                lang=lang,
+                module=mod,
+                parent_id=parent_id,
+                parent_num=parent_num,
+                child_id=child_id,
+                child_num=child_num,
+                target_stage=plan.target_stage,
+                fresh_start=plan.fresh_start,
+                edited_docx_name=safe_name,
+            )
             pending = stage_roll_forward_action(
                 parent_id=parent_id,
                 action="reopen_module_roll_forward",
@@ -893,7 +882,7 @@ def handle_roll_forward_request(
                 base_ir_sha256=plan.parent_ir_sha256,
                 payload=payload_reopen,
             )
-            prompt = build_confirmation_prompt(pending, client_capabilities)
+            prompt = build_confirmation_prompt(pending, client_capabilities, ui_language=lang)
             return make_result(
                 tool=tool,
                 action=action,
@@ -931,41 +920,23 @@ def handle_roll_forward_request(
     wants_popup = stage_preview or (not plan.has_explicit_start_stage and wants_elicitation)
     payload_rf = plan.build_payload(kind="roll_forward")
     if wants_popup:
-        if plan.fresh_start:
-            preview_lines = [
-                f"Parent version: {parent_id} ({'archived and untouched' if plan.parent_archived else 'unchanged'})",
-                f"New version: {child_id}",
-                f"Starting stage: Stage {plan.target_stage} — {plan.stage_label} (fresh start)",
-                "Keeps: brief, voice profile, research files, and provenance.",
-                "Clears: old argument plan, writing sheet, draft, and review verdicts.",
-            ]
-            lead_summary = (
-                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                f"Start Version {child_num} ({child_id}) fresh at Stage {plan.target_stage} "
-                f"({plan.stage_label}), keeping your brief, voice profile, research files, and "
-                "provenance while clearing the old plan and draft?"
-                if plan.parent_archived
-                else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
-                f"fresh at Stage {plan.target_stage} ({plan.stage_label}), keeping your brief, voice "
-                "profile, research files, and provenance while clearing the old plan and draft?"
-            )
-        else:
-            preview_lines = [
-                f"Parent version: {parent_id} ({'archived and untouched' if plan.parent_archived else 'unchanged'})",
-                f"New version: {child_id}",
-                f"Recommended stage: Stage {plan.target_stage} — {plan.stage_label}",
-            ]
-            if plan.edited_docx_path is not None:
-                safe_name = sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
-                preview_lines.append(f"Edited Word file: {safe_name}")
-            lead_summary = (
-                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                f"Start Version {child_num} ({child_id}) at Stage {plan.target_stage} "
-                f"({plan.stage_label})?"
-                if plan.parent_archived
-                else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
-                f"at Stage {plan.target_stage} ({plan.stage_label})?"
-            )
+        lang = load_ui_language()
+        safe_name = (
+            sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+            if plan.edited_docx_path is not None
+            else ""
+        )
+        lead_summary, preview_lines = roll_forward_popup_body(
+            lang=lang,
+            parent_id=parent_id,
+            parent_num=parent_num,
+            child_id=child_id,
+            child_num=child_num,
+            target_stage=plan.target_stage,
+            fresh_start=plan.fresh_start,
+            parent_archived=plan.parent_archived,
+            edited_docx_name=safe_name,
+        )
         pending = stage_roll_forward_action(
             parent_id=parent_id,
             action="roll_forward",
@@ -974,7 +945,7 @@ def handle_roll_forward_request(
             base_ir_sha256=plan.parent_ir_sha256,
             payload=payload_rf,
         )
-        prompt = build_confirmation_prompt(pending, client_capabilities)
+        prompt = build_confirmation_prompt(pending, client_capabilities, ui_language=lang)
         return make_result(
             tool=tool,
             action=action,
@@ -1031,8 +1002,15 @@ def sanitize_preview_line(text: str, *, max_chars: int = 80) -> str:
 
 def summarize_manuscript_visuals(
     manuscript: ManuscriptIR,
+    *,
+    ui_language: str | None = "en",
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """Build structured visual metadata and bounded plain-English preview lines for approval popups."""
+    """Build structured visual metadata and bounded localized preview lines for approval popups."""
+    lang = (
+        load_ui_language()
+        if ui_language is None
+        else normalize_ui_language(ui_language, strict=False)
+    )
     items: list[dict[str, Any]] = []
     lines: list[str] = []
     for section in manuscript.sections:
@@ -1063,21 +1041,19 @@ def summarize_manuscript_visuals(
                 }
             )
             if len(lines) < _MAX_PREVIEW_VISUAL_LINES:
-                kind_desc = f"{visual.chart_type} chart" if visual.chart_type else visual.kind
-                cites_part = (
-                    f", cites {', '.join('@' + sid for sid in cited[:3])}"
-                    if cited
-                    else ", no citations"
-                )
-                cat_part = f": {', '.join(categories[:3])}" if categories else ""
-                row_noun = "row" if len(visual.rows) == 1 else "rows"
-                raw_bullet = (
-                    f"- {clean_label} ({kind_desc}, in '{sec_label}'{cites_part}, "
-                    f"{len(visual.rows)} {row_noun}{cat_part})"
+                raw_bullet = visual_preview_bullet(
+                    lang=lang,
+                    label=clean_label,
+                    kind=visual.kind,
+                    chart_type=visual.chart_type,
+                    section_label=sec_label,
+                    cited_ids=cited,
+                    row_count=len(visual.rows),
+                    categories=categories,
                 )
                 lines.append(sanitize_preview_line(raw_bullet, max_chars=_MAX_PREVIEW_BULLET_CHARS))
     if items:
         if len(items) > _MAX_PREVIEW_VISUAL_LINES:
-            lines.append(f"- ... and {len(items) - _MAX_PREVIEW_VISUAL_LINES} more")
-        lines.insert(0, f"Visuals ({len(items)}):")
+            lines.append(visual_preview_more(len(items) - _MAX_PREVIEW_VISUAL_LINES, lang))
+        lines.insert(0, visual_preview_header(len(items), lang))
     return items, lines
