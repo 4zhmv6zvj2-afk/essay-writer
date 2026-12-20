@@ -459,7 +459,14 @@ jobs:
                           "essay_compile",
                           "essay_system",
                           "camp_cite",
+                          "essay_ui_sources_state",
                       ], w_tools
+                      w_resources = (await writer.list_resources()).resources
+                      assert [str(r.uri) for r in w_resources] == [
+                          "ui://essay-writer/sources.html"
+                      ], w_resources
+                      ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
+                      assert ui_doc.contents and ui_doc.contents[0].mime_type == "text/html;profile=mcp-app", ui_doc
                       listed = await writer.call_tool("essay_project", {"action": "list"})
                       assert listed.is_error is False, listed
 

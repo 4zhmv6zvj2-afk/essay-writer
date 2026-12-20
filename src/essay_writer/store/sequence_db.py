@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -393,6 +393,14 @@ def validate_sequence_db_bytes(raw: bytes, *, allow_droppable: bool = False) -> 
         _validate_sqlite_bytes_schema(raw, allow_droppable=allow_droppable)
     except sqlite3.Error as exc:
         raise ValueError(f"SQLite sequence database validation failed: {exc}") from exc
+
+
+def run_readonly_safe[T](fn: Callable[[], T]) -> T:
+    """Run a read-only ``SequenceStore`` operation, translating ``sqlite3.Error`` into ``ValueError``."""
+    try:
+        return fn()
+    except sqlite3.Error as exc:
+        raise ValueError(f"Unreadable sequence database: {exc}") from exc
 
 
 def is_version_archived_readonly(essay_id: str, *, db_path: Path | None = None) -> bool:

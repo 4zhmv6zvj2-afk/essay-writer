@@ -36,6 +36,7 @@ from essay_writer.engine.research_ops import (
     run_snowball_for_sequence,
     save_verified_evidence,
 )
+from essay_writer.engine.ui_sources import build_sources_entrypoint_summary
 from essay_writer.mcp.common import (
     coerce_bool,
     default_next_step_for_code,
@@ -787,6 +788,33 @@ def handle_research(
     providers: ResearchProviders | None = None,
 ) -> types.CallToolResult:
     """Handle all ``essay_research`` actions."""
+    if "action" not in args and "essay_id" not in args:
+        info = build_sources_entrypoint_summary()
+        active_id = info["active_essay_id"]
+        phase = info["phase"] or None
+        source_count = info["source_count"]
+        project_count = info["project_count"]
+        if active_id is None:
+            summary = "Opened Sources & Citations. No essay projects found yet."
+        else:
+            summary = (
+                f"Opened Sources & Citations for {active_id} "
+                f"({source_count} source(s) across {project_count} project(s))."
+            )
+        return make_result(
+            tool="essay_research",
+            action="open_sources",
+            ok=True,
+            summary=summary,
+            essay_id=active_id,
+            phase=phase,
+            data={
+                "entrypoint": info["entrypoint"],
+                "active_essay_id": active_id,
+                "source_count": source_count,
+                "project_count": project_count,
+            },
+        )
     action = require_str(args, "action")
     seq_id = require_str(args, "essay_id", "an essay ID")
     refused = legacy_readonly_refusal("essay_research", action, seq_id, args)

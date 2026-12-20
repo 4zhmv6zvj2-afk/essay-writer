@@ -7,6 +7,7 @@ from typing import Any, Final
 
 from mcp import types
 
+from essay_ui import UI_SOURCES_URI
 from essay_writer.prompt_loader import raw as load_prompt_raw
 
 WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (
@@ -18,6 +19,10 @@ WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (
     "essay_system",
     "camp_cite",
 )
+
+WRITER_APP_TOOL_NAMES: Final[tuple[str, ...]] = ("essay_ui_sources_state",)
+
+ALL_WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (*WRITER_TOOL_NAMES, *WRITER_APP_TOOL_NAMES)
 
 REVIEWER_TOOL_NAMES: Final[tuple[str, ...]] = ("essay_review",)
 
@@ -377,10 +382,18 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                     },
                 },
             },
-            "required": ["action", "essay_id"],
             "additionalProperties": True,
         },
         output_schema=base_output_schema(),
+        _meta={
+            "ui": {"resourceUri": UI_SOURCES_URI},
+            "com.google.antigravity/ui": {
+                "entrypoints": [
+                    {"type": "aux_pane", "title": "Sources & Citations"},
+                    {"type": "global", "title": "Sources & Citations"},
+                ]
+            },
+        },
     ),
     types.Tool(
         name="essay_draft",
@@ -497,6 +510,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "additionalProperties": True,
         },
         output_schema=base_output_schema(),
+        _meta={"ui": {"resourceUri": UI_SOURCES_URI}},
     ),
     types.Tool(
         name="essay_compile",
@@ -699,6 +713,35 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
         },
         output_schema=base_output_schema(),
     ),
+)
+
+WRITER_APP_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
+    types.Tool(
+        name="essay_ui_sources_state",
+        title="Sources & Citations State",
+        description="Read-only state loader for the Sources & Citations companion view.",
+        annotations=types.ToolAnnotations(
+            title="Sources & Citations State",
+            read_only_hint=True,
+            destructive_hint=False,
+            idempotent_hint=True,
+            open_world_hint=False,
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "essay_id": {"type": "string"},
+            },
+            "additionalProperties": False,
+        },
+        output_schema=base_output_schema(),
+        _meta={"ui": {"visibility": ["app"]}},
+    ),
+)
+
+ALL_WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
+    *WRITER_TOOL_SPECS,
+    *WRITER_APP_TOOL_SPECS,
 )
 
 REVIEWER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (

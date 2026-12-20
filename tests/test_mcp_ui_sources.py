@@ -1,0 +1,724 @@
+"""Comprehensive tests for SEP-1865 Sources & Citations MCP App wiring."""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import anyio
+import jsonschema
+import pytest
+from helpers import make_standard_pdf, setup_workspace
+from mcp import ClientSession, types
+from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.shared.exceptions import MCPError
+
+from essay_ui import (
+    UI_SOURCES_ENV_VAR,
+    UI_SOURCES_MIME,
+    UI_SOURCES_URI,
+)
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    ClaimNode,
+    ClaimSupportNote,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    EvidenceSpanRef,
+    ManuscriptIR,
+    ReviewVerdict,
+    RubricRow,
+    SectionIR,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.engine.evidence_verify import resolve_verified_pdf_uri
+from essay_writer.mcp.schemas import (
+    ALL_WRITER_TOOL_NAMES,
+    ALL_WRITER_TOOL_SPECS,
+    WRITER_APP_TOOL_SPECS,
+    WRITER_TOOL_SPECS,
+)
+from essay_writer.mcp.server_vnext import (
+    build_vnext_reviewer_server,
+    build_vnext_writer_server,
+    dispatch_reviewer_tool,
+    dispatch_writer_tool,
+)
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
+    essay_dir,
+    sequence_dir,
+    uploads_dir,
+)
+
+_REPO_SRC = str(Path(__file__).resolve().parents[1] / "src")
+
+
+def _make_contract(
+    *,
+    question: str = "Evaluate urban transit pricing policy.",
+    referencing_style: str = "apa7",
+) -> AssignmentContract:
+    return AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question=question,
+        referencing_style=referencing_style,
+        word_band=WordBand(min_words=900, target_words=1000, max_words=1100),
+        cover_spec=CoverSpec(
+            required_fields=("module_code",),
+            optional_fields=(),
+        ),
+        required_headings=("Introduction", "Analysis", "Conclusion"),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=50.0,
+                top_band_description="Critically synthesises peer-reviewed sources.",
+            ),
+        ),
+        gather_floor=2,
+    )
+
+
+def _write_pdf(path: Path, text: str) -> None:
+    path.write_bytes(make_standard_pdf([[text]]))
+
+
+def _seed_rich_essay(
+    ws: Path,
+    essay_id: str = "URB7010-1",
+    *,
+    referencing_style: str = "apa7",
+    with_verdict: bool = True,
+    verdict_matches_ir: bool = True,
+    archive_version: bool = False,
+    archive_module: bool = False,
+) -> tuple[Path, Path, str]:
+    module, num_str = essay_id.split("-")
+    seq_folder = sequence_dir(module, int(num_str))
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    pdf_s1 = sources_dir / "smith2023.pdf"
+    pdf_s2 = sources_dir / "jones2022.pdf"
+    txt_s3 = sources_dir / "notes2021.txt"
+    _write_pdf(pdf_s1, "Transit pricing reduced peak congestion by twelve percent.")
+    _write_pdf(pdf_s2, "Equity rebates offset commuter costs in lower-income wards.")
+    txt_s3.write_text("Plain text field notes on local bus routes.\n", encoding="utf-8")
+
+    store = SequenceStore(essay_id)
+    store.initialize()
+    contract_sha = store.save_contract(_make_contract(referencing_style=referencing_style))
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Peak Pricing and Urban Mobility",
+                authors=("Smith, Alice",),
+                year="2023",
+                locator="sources/smith2023.pdf",
+                quotes=("Transit pricing reduced peak congestion by twelve percent.",),
+                key_findings=("Peak congestion fell after congestion pricing.",),
+                doi="10.1000/smith2023",
+                journal="Journal of Transport Policy",
+                printed_pages=("14",),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Commuter Rebates and Equity",
+                authors=("Jones, Bob",),
+                year="2022",
+                locator="sources/jones2022.pdf",
+                quotes=("Equity rebates offset commuter costs in lower-income wards.",),
+                key_findings=("Targeted rebates cushioned distributional effects.",),
+                doi="10.1000/jones2022",
+                journal="Urban Equity Review",
+                printed_pages=("88",),
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Local Bus Route Field Notes",
+                authors=("Student, Example",),
+                year="2021",
+                locator="sources/notes2021.txt",
+                quotes=("Plain text field notes on local bus routes.",),
+                key_findings=("Bus frequency improved during off-peak hours.",),
+            ),
+        )
+    )
+    evidence_sha = store.save_evidence(evidence)
+    claim_graph = ClaimGraph(
+        thesis_or_purpose="Congestion pricing improves urban mobility when paired with equity rebates.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Pricing reduces peak traffic delays.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S1",
+                        page="14",
+                        quote_or_fact="reduced peak congestion by twelve percent",
+                    ),
+                ),
+            ),
+            ClaimNode(
+                claim_id="C2",
+                section_id="sec-2",
+                claim_text="Rebates protect low-income riders.",
+                rhetorical_move="synthesis",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S2",
+                        page="88",
+                        quote_or_fact="offset commuter costs",
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_claim_graph(claim_graph)
+
+    sec1: SectionIR = parse_section_markdown(
+        section_id="sec-1",
+        heading="Introduction",
+        body_markdown="Congestion pricing reduces peak traffic delays across central corridors @S1.",
+    )
+    ms = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=essay_id,
+            revision=1,
+            contract_sha256=contract_sha,
+            evidence_sha256=evidence_sha,
+            title="Urban Transit Pricing Review",
+            sections=(sec1,),
+        )
+    )
+
+    if with_verdict:
+        verdict = ReviewVerdict(
+            ir_sha256=ms.ir_sha256 if verdict_matches_ir else ("0" * 64),
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            examiner_summary="Evidence usage is clear and grounded in verified excerpts.",
+            claim_support_notes=(
+                ClaimSupportNote(
+                    section_id="sec-1",
+                    sentence_id="sec-1-s1",
+                    source_id="S1",
+                    essay_claim="Pricing reduces peak traffic delays.",
+                    source_says="Transit pricing reduced peak congestion by twelve percent.",
+                    suggested_fix="Specify the twelve percent magnitude.",
+                    severity="advisory",
+                ),
+            ),
+        )
+        store.save_review_verdict(verdict)
+
+    if archive_version:
+        store.mark_version_archived(ms.ir_sha256)
+    if archive_module:
+        (essay_dir(module) / ARCHIVED_NAME).write_text('{"archived": true}\n', encoding="utf-8")
+
+    return seq_folder, pdf_s1, ms.ir_sha256
+
+
+def _isolated_stdio_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
+    fake_home = tmp_path / "home"
+    ws_root = tmp_path / "ws"
+    fake_home.mkdir(parents=True, exist_ok=True)
+    ws_root.mkdir(parents=True, exist_ok=True)
+
+    env: dict[str, str] = {
+        k: v
+        for k, v in os.environ.items()
+        if k
+        in {
+            "PATH",
+            "LANG",
+            "LC_ALL",
+            "TMPDIR",
+            "TEMP",
+            "TMP",
+            "SYSTEMROOT",
+            "COMSPEC",
+            "VIRTUAL_ENV",
+        }
+    }
+    env["PYTHONPATH"] = _REPO_SRC
+    env["HOME"] = str(fake_home)
+    env["USERPROFILE"] = str(fake_home)
+    env["ESSAY_WRITER_ROOT"] = str(ws_root)
+    env["PYTHONUTF8"] = "1"
+    return env, ws_root
+
+
+# ---------------------------------------------------------------------------
+# 1. Capabilities, resources/list, resources/read, and error sanitization
+# ---------------------------------------------------------------------------
+
+
+def test_writer_advertises_resources_and_reviewer_does_not() -> None:
+    writer = build_vnext_writer_server()
+    reviewer = build_vnext_reviewer_server()
+
+    w_caps = writer.create_initialization_options().capabilities
+    assert w_caps.resources is not None
+    assert w_caps.resources.subscribe is False
+    assert w_caps.resources.list_changed is False
+
+    r_caps = reviewer.create_initialization_options().capabilities
+    assert r_caps.resources is None
+    assert reviewer.get_request_handler("resources/list") is None
+    assert reviewer.get_request_handler("resources/read") is None
+
+
+def test_resources_list_read_unknown_and_sanitized_override_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    writer = build_vnext_writer_server()
+    list_handler = writer.get_request_handler("resources/list")
+    read_handler = writer.get_request_handler("resources/read")
+    assert list_handler is not None and read_handler is not None
+
+    async def _run() -> None:
+        listed = await list_handler.handler(None, None)  # type: ignore[arg-type]
+        assert isinstance(listed, types.ListResourcesResult)
+        assert len(listed.resources) == 1
+        res = listed.resources[0]
+        assert str(res.uri) == UI_SOURCES_URI
+        assert res.mime_type == UI_SOURCES_MIME
+        assert res.meta == {"ui": {"prefersBorder": False}}
+
+        doc = await read_handler.handler(
+            None,  # type: ignore[arg-type]
+            types.ReadResourceRequestParams(uri=UI_SOURCES_URI),
+        )
+        assert isinstance(doc, types.ReadResourceResult)
+        assert len(doc.contents) == 1
+        content = doc.contents[0]
+        assert isinstance(content, types.TextResourceContents)
+        assert str(content.uri) == UI_SOURCES_URI
+        assert content.mime_type == UI_SOURCES_MIME
+        assert content.meta == {"ui": {"prefersBorder": False}}
+        assert "<html" in content.text.lower()
+
+        with pytest.raises(MCPError) as not_found_exc:
+            await read_handler.handler(
+                None,  # type: ignore[arg-type]
+                types.ReadResourceRequestParams(uri="ui://essay-writer/does-not-exist.html"),
+            )
+        assert not_found_exc.value.code == -32002
+
+        secret_path = tmp_path / "secret-dir" / "missing-override.html"
+        monkeypatch.setenv(UI_SOURCES_ENV_VAR, str(secret_path))
+        with pytest.raises(MCPError) as override_exc:
+            await read_handler.handler(
+                None,  # type: ignore[arg-type]
+                types.ReadResourceRequestParams(uri=UI_SOURCES_URI),
+            )
+        assert override_exc.value.code == types.INTERNAL_ERROR
+        assert str(tmp_path) not in override_exc.value.message
+        assert "secret-dir" not in override_exc.value.message
+        assert "missing-override.html" not in override_exc.value.message
+
+    anyio.run(_run)
+
+
+# ---------------------------------------------------------------------------
+# 2. Tool _meta and JSON Schema assertions
+# ---------------------------------------------------------------------------
+
+
+def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
+    by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
+    assert len(WRITER_TOOL_SPECS) == 7
+    assert len(WRITER_APP_TOOL_SPECS) == 1
+    assert set(by_name) == set(ALL_WRITER_TOOL_NAMES)
+
+    research = by_name["essay_research"]
+    assert research.meta == {
+        "ui": {"resourceUri": UI_SOURCES_URI},
+        "com.google.antigravity/ui": {
+            "entrypoints": [
+                {"type": "aux_pane", "title": "Sources & Citations"},
+                {"type": "global", "title": "Sources & Citations"},
+            ]
+        },
+    }
+    jsonschema.validate({}, research.input_schema)
+
+    draft = by_name["essay_draft"]
+    assert draft.meta == {"ui": {"resourceUri": UI_SOURCES_URI}}
+
+    app_tool = by_name["essay_ui_sources_state"]
+    assert app_tool.meta == {"ui": {"visibility": ["app"]}}
+    assert app_tool.annotations is not None
+    assert app_tool.annotations.read_only_hint is True
+    assert app_tool.annotations.destructive_hint is False
+    assert app_tool.annotations.idempotent_hint is True
+    assert app_tool.annotations.open_world_hint is False
+    assert app_tool.input_schema.get("additionalProperties") is False
+    jsonschema.validate({}, app_tool.input_schema)
+    jsonschema.validate({"essay_id": "URB7010-1"}, app_tool.input_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"extra": 1}, app_tool.input_schema)
+
+
+# ---------------------------------------------------------------------------
+# 3. essay_research({}) entrypoint launch and strict validation
+# ---------------------------------------------------------------------------
+
+
+def test_research_empty_entrypoint_launch_and_strict_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+
+    # 0 essays: succeeds with compact summary and zero writes.
+    empty = dispatch_writer_tool("essay_research", {}, client_capabilities={})
+    assert empty.is_error is False
+    assert empty.structured_content is not None
+    assert empty.structured_content["ok"] is True
+    assert empty.structured_content["action"] == "open_sources"
+    assert empty.structured_content["data"] == {
+        "entrypoint": "sources",
+        "active_essay_id": None,
+        "source_count": 0,
+        "project_count": 0,
+    }
+
+    # Active essay: returns compact summary without mutating sequence.db.
+    seq_folder, _pdf, ir_sha = _seed_rich_essay(ws, "URB7010-1")
+    db_path = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_path.read_bytes()
+    opened = dispatch_writer_tool("essay_research", {}, client_capabilities={})
+    assert opened.is_error is False
+    assert opened.structured_content is not None
+    data = opened.structured_content["data"]
+    assert data["entrypoint"] == "sources"
+    assert data["active_essay_id"] == "URB7010-1"
+    assert data["source_count"] == 3
+    assert data["project_count"] == 1
+    assert "quotes" not in json.dumps(data)
+    assert "file://" not in json.dumps(data)
+    assert db_path.read_bytes() == before_bytes
+
+    # Archived fallback when the only essay is archived.
+    archived_folder, _pdf2, _sha2 = _seed_rich_essay(
+        ws, "ARC2001-1", archive_version=True, archive_module=True
+    )
+    os.utime(db_path, (1000, 1000))
+    os.utime(archived_folder / SEQUENCE_DB_NAME, (2000, 2000))
+    # Active URB7010-1 still beats newer archived ARC2001-1.
+    prefer_active = dispatch_writer_tool("essay_research", {})
+    assert prefer_active.structured_content is not None
+    assert prefer_active.structured_content["data"]["active_essay_id"] == "URB7010-1"
+
+    # Mark URB7010-1 archived too: now falls back to newest archived (ARC2001-1).
+    SequenceStore("URB7010-1").mark_version_archived(ir_sha)
+    os.utime(db_path, (1000, 1000))
+    os.utime(archived_folder / SEQUENCE_DB_NAME, (2000, 2000))
+    fallback = dispatch_writer_tool("essay_research", {})
+    assert fallback.structured_content is not None
+    assert fallback.structured_content["data"]["active_essay_id"] == "ARC2001-1"
+
+    # Strict guard: explicit action/essay_id keys MUST still hit validation errors.
+    for bad_args in (
+        {"action": ""},
+        {"action": None},
+        {"essay_id": "X-1"},
+    ):
+        err = dispatch_writer_tool("essay_research", bad_args)
+        assert err.is_error is True, bad_args
+        assert err.structured_content is not None
+        assert err.structured_content["ok"] is False
+
+
+# ---------------------------------------------------------------------------
+# 4. essay_ui_sources_state projection, read-only guarantee, and security
+# ---------------------------------------------------------------------------
+
+
+def test_ui_sources_state_merge_ranking_readonly_and_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+
+    older_folder, _pdf1, _sha1 = _seed_rich_essay(
+        ws, "OLD1001-1", referencing_style="harvard_ctr", with_verdict=False
+    )
+    newer_folder, pdf_s1, _sha2 = _seed_rich_essay(
+        ws, "NEW2002-1", referencing_style="apa7", with_verdict=True, verdict_matches_ir=True
+    )
+    os.utime(older_folder / SEQUENCE_DB_NAME, (1_700_000_000, 1_700_000_000))
+    os.utime(newer_folder / SEQUENCE_DB_NAME, (1_700_001_000, 1_700_001_000))
+
+    # Create a legacy read-only folder (no sequence.db).
+    legacy_dir = essay_dir("LEG3003")
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_dir / "state.json").write_text('{"legacy": true}\n', encoding="utf-8")
+
+    # Lock NEW2002-1 sequence.db read-only (0o444) and confirm zero sidecars created.
+    new_db = newer_folder / SEQUENCE_DB_NAME
+    os.chmod(new_db, 0o444)
+    try:
+        res = dispatch_writer_tool("essay_ui_sources_state", {}, client_capabilities={})
+    finally:
+        os.chmod(new_db, stat.S_IRUSR | stat.S_IWUSR)
+
+    assert res.is_error is False
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    assert data["active_essay_id"] == "NEW2002-1"
+    assert data["referencing_style"] == "apa7"
+    assert data["review_passed"] is True
+    assert data["review_is_current"] is True
+    assert data["counts"]["total"] == 3
+    assert data["counts"]["cited"] == 1
+    assert data["counts"]["planned"] == 1
+    assert data["counts"]["unused"] == 1
+    assert data["counts"]["missing_pdf"] == 0
+
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert not new_db.with_name(SEQUENCE_DB_NAME + suffix).exists()
+
+    by_sid = {s["source_id"]: s for s in data["sources"]}
+    assert by_sid["S1"]["status"] == "cited"
+    assert by_sid["S1"]["pdf_file_uri"] == pdf_s1.resolve().as_uri()
+    assert by_sid["S1"]["missing_pdf"] is False
+    assert "Smith" in by_sid["S1"]["formatted_reference"]
+    assert len(by_sid["S1"]["review_notes"]) == 1
+    assert by_sid["S2"]["status"] == "planned"
+    assert by_sid["S3"]["status"] == "unused"
+    assert by_sid["S3"]["pdf_file_uri"] is None
+    assert by_sid["S3"]["missing_pdf"] is False
+
+    # Explicit older essay selection.
+    explicit = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "OLD1001-1"})
+    assert explicit.is_error is False
+    assert explicit.structured_content is not None
+    assert explicit.structured_content["data"]["active_essay_id"] == "OLD1001-1"
+    assert explicit.structured_content["data"]["referencing_style"] == "harvard_ctr"
+
+    # Legacy folder handled cleanly without modifying disk.
+    legacy_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "LEG3003"})
+    assert legacy_res.is_error is False
+    assert legacy_res.structured_content is not None
+    assert legacy_res.structured_content["data"]["read_only"] is True
+    assert not (legacy_dir / SEQUENCE_DB_NAME).exists()
+
+    # Invalid / traversal essay_id refused cleanly.
+    for bad_id in ("../escape", "URB7010-1/../../etc", "bad id!", 123):
+        bad_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": bad_id})
+        assert bad_res.is_error is True, bad_id
+        assert bad_res.structured_content is not None
+        assert bad_res.structured_content["error_code"] == "invalid-input"
+
+
+def test_ui_sources_state_handles_corrupt_db_gracefully(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    bad_dir = sequence_dir("BAD4004", 1)
+    bad_dir.mkdir(parents=True, exist_ok=True)
+    (bad_dir / SEQUENCE_DB_NAME).write_bytes(b"not a valid sqlite database")
+
+    res = dispatch_writer_tool("essay_ui_sources_state", {})
+    assert res.is_error is False
+    assert res.structured_content is not None
+    assert res.structured_content["data"]["active_essay_id"] is None
+
+    explicit = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "BAD4004-1"})
+    assert explicit.is_error is False
+    assert explicit.structured_content is not None
+    assert explicit.structured_content["data"]["active_essay_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# 5. pdf_file_uri security matrix (including pre-resolve ancestor symlinks)
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_verified_pdf_uri_security_matrix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    essay_id = "SEC5005-1"
+    seq_folder = sequence_dir("SEC5005", 1)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # Valid PDF in work_dir.
+    valid_pdf = sources_dir / "valid.pdf"
+    _write_pdf(valid_pdf, "Valid PDF content.")
+    uri, missing = resolve_verified_pdf_uri(essay_id, "sources/valid.pdf", source_id="S1")
+    assert uri == valid_pdf.resolve().as_uri()
+    assert missing is False
+
+    # Valid PDF in uploads/<MOD>.
+    up_dir = uploads_dir(essay_id)
+    up_dir.mkdir(parents=True, exist_ok=True)
+    up_pdf = up_dir / "uploaded.pdf"
+    _write_pdf(up_pdf, "Uploaded PDF content.")
+    up_uri, up_missing = resolve_verified_pdf_uri(
+        essay_id, "uploads/SEC5005/uploaded.pdf", source_id="S2"
+    )
+    assert up_uri == up_pdf.resolve().as_uri()
+    assert up_missing is False
+
+    # Valid non-PDF .txt -> (None, False).
+    valid_txt = sources_dir / "notes.txt"
+    valid_txt.write_text("Valid text file.", encoding="utf-8")
+    assert resolve_verified_pdf_uri(essay_id, "sources/notes.txt", source_id="S3") == (None, False)
+
+    # Empty PDF -> (None, True).
+    empty_pdf = sources_dir / "empty.pdf"
+    empty_pdf.write_bytes(b"")
+    assert resolve_verified_pdf_uri(essay_id, "sources/empty.pdf", source_id="S4") == (None, True)
+
+    # Missing file -> (None, True).
+    assert resolve_verified_pdf_uri(essay_id, "sources/missing.pdf", source_id="S5") == (
+        None,
+        True,
+    )
+
+    # Traversal and absolute paths -> (None, True).
+    outside_pdf = tmp_path / "outside.pdf"
+    _write_pdf(outside_pdf, "Outside.")
+    assert resolve_verified_pdf_uri(essay_id, "../outside.pdf", source_id="S6") == (None, True)
+    assert resolve_verified_pdf_uri(essay_id, str(outside_pdf), source_id="S7") == (None, True)
+
+    # Symlinked PDF leaf -> (None, True).
+    sym_pdf = sources_dir / "sym.pdf"
+    sym_pdf.symlink_to(outside_pdf)
+    assert resolve_verified_pdf_uri(essay_id, "sources/sym.pdf", source_id="S8") == (None, True)
+
+    # Symlinked parent dir inside work_dir -> (None, True).
+    real_ext_dir = tmp_path / "real_ext"
+    real_ext_dir.mkdir()
+    _write_pdf(real_ext_dir / "inside.pdf", "External dir.")
+    sym_parent = seq_folder / "linked_sources"
+    sym_parent.symlink_to(real_ext_dir)
+    assert resolve_verified_pdf_uri(essay_id, "linked_sources/inside.pdf", source_id="S9") == (
+        None,
+        True,
+    )
+
+    # Symlinked ancestor ABOVE base_dir (pre-resolve trap!) -> (None, True).
+    real_root = tmp_path / "real_ws"
+    real_work = real_root / "Essay-writer" / "SEC5005" / "versions" / "1" / "sources"
+    real_work.mkdir(parents=True, exist_ok=True)
+    _write_pdf(real_work / "paper.pdf", "Behind symlink ancestor.")
+    sym_ws = tmp_path / "sym_ws"
+    sym_ws.symlink_to(real_root)
+    sym_base = sym_ws / "Essay-writer" / "SEC5005" / "versions" / "1"
+    assert resolve_verified_pdf_uri(
+        essay_id, "sources/paper.pdf", source_id="S10", base_dir=sym_base
+    ) == (None, True)
+
+    # Symlinked uploads/<MOD> root -> (None, True).
+    sym_up_id = "SYM6006-1"
+    sym_up_target = tmp_path / "ext_uploads"
+    sym_up_target.mkdir()
+    _write_pdf(sym_up_target / "evil.pdf", "Linked uploads.")
+    sym_up_root = ws / "uploads" / "SYM6006"
+    sym_up_root.parent.mkdir(parents=True, exist_ok=True)
+    sym_up_root.symlink_to(sym_up_target)
+    assert resolve_verified_pdf_uri(sym_up_id, "uploads/SYM6006/evil.pdf", source_id="S11") == (
+        None,
+        True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. Reviewer isolation and live stdio E2E
+# ---------------------------------------------------------------------------
+
+
+def test_reviewer_rejects_app_only_ui_tool() -> None:
+    res = dispatch_reviewer_tool("essay_ui_sources_state", {})
+    assert res.is_error is True
+    assert res.structured_content is not None
+    assert res.structured_content["error_code"] == "writer-seat-only"
+
+    reviewer = build_vnext_reviewer_server()
+    call_handler = reviewer.get_request_handler("tools/call")
+    assert call_handler is not None
+
+    async def _call() -> None:
+        with pytest.raises(MCPError) as exc:
+            await call_handler.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(name="essay_ui_sources_state", arguments={}),
+            )
+        assert exc.value.code == types.INVALID_PARAMS
+        assert "writer connection" in exc.value.message.lower()
+
+    anyio.run(_call)
+
+
+def test_live_stdio_ui_sources_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    env, ws_root = _isolated_stdio_env(tmp_path)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws_root))
+    _seed_rich_essay(ws_root, "ETW7007-1", referencing_style="apa7")
+
+    writer_params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "essay_writer"],
+        env=env,
+    )
+    reviewer_params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "essay_writer", "--reviewer"],
+        env=env,
+    )
+
+    async def _run() -> None:
+        async with stdio_client(writer_params) as (w_read, w_write):
+            async with ClientSession(w_read, w_write) as writer:
+                w_init = await writer.initialize()
+                assert w_init.capabilities.resources is not None
+
+                w_tools = await writer.list_tools()
+                assert tuple(t.name for t in w_tools.tools) == ALL_WRITER_TOOL_NAMES
+
+                w_resources = await writer.list_resources()
+                assert [str(r.uri) for r in w_resources.resources] == [UI_SOURCES_URI]
+
+                ui_doc = await writer.read_resource(UI_SOURCES_URI)
+                assert len(ui_doc.contents) == 1
+                assert ui_doc.contents[0].mime_type == UI_SOURCES_MIME
+
+                launched = await writer.call_tool("essay_research", {})
+                assert launched.is_error is False
+                assert launched.structured_content is not None
+                assert launched.structured_content["action"] == "open_sources"
+                assert launched.structured_content["data"]["active_essay_id"] == "ETW7007-1"
+
+                state = await writer.call_tool("essay_ui_sources_state", {})
+                assert state.is_error is False
+                assert state.structured_content is not None
+                assert state.structured_content["data"]["active_essay_id"] == "ETW7007-1"
+                assert state.structured_content["data"]["counts"]["total"] == 3
+
+        async with stdio_client(reviewer_params) as (r_read, r_write):
+            async with ClientSession(r_read, r_write) as reviewer:
+                r_init = await reviewer.initialize()
+                assert r_init.capabilities.resources is None
+                with pytest.raises(MCPError):
+                    await reviewer.call_tool("essay_ui_sources_state", {})
+
+    anyio.run(_run)
