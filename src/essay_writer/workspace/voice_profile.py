@@ -55,9 +55,8 @@ from essay_writer.workspace.durable import (
     repo_save_refused,
 )
 from essay_writer.workspace.known_paths import is_roam_root
-from essay_writer.workspace.paths import workspace_root
+from essay_writer.workspace.paths import documents_root, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_FILENAMES
-from essay_writer.workspace.user_place import documents_root
 
 VOICE_PROFILE_TOOL = "essay_voice_profile"
 _VOICE_LEDGER_ID = "voice-profile"

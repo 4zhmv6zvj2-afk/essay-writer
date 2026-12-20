@@ -18,8 +18,16 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.install.host_env import RESIDUALS, Enable, package_root
-from essay_writer.specialists.grok_bot import LANGUAGE
 from essay_writer.workspace.durable import replace_text
+
+# Canonical client-language rule. Shells and the bot sheet use this text.
+LANGUAGE = (
+    "Default to English in student chat. Match the language of the student's current "
+    "message: reply in the same language family they used. Word files, stages, "
+    "helpers, Harvard Referencing, not-in-sources, and tool names stay English "
+    "unless the brief requires otherwise. Do not translate authors, journals, paper "
+    "titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
+)
 
 BOT_SHARE_NAME = "essay-bot.share.json"
 

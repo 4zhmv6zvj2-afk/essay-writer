@@ -10,6 +10,7 @@ from helpers import ESSAY, marker_pack, open_sequence
 
 from essay_writer.diagnostics.debug_log import essay_debug_wipe
 from essay_writer.diagnostics.pack_backup import (
+    _safe_stored_critical_reviews,
     backups_dir,
     create_sequence_backup,
     essay_pack_restore,
@@ -22,7 +23,6 @@ from essay_writer.diagnostics.pack_backup import (
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.install.mac_handoff import STAGE_DELIVERABLES as _STAGE_DELIVERABLES
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore, sequence_db_path
-from essay_writer.word.draft_from_review import stored_critical_reviews
 from essay_writer.workspace.paths import work_dir
 from essay_writer.workspace.state import load_state, save_state
 
@@ -63,7 +63,7 @@ def _plant_reports(seq: str) -> None:
 
 
 def _review_map(seq: str) -> dict[str, str]:
-    return {row["paper_id"]: row["markdown"] for row in stored_critical_reviews(seq)}
+    return {row["paper_id"]: row["markdown"] for row in _safe_stored_critical_reviews(seq)}
 
 
 def test_stage_save_snapshots_pack_annotation_and_reviews(workspace):
@@ -134,12 +134,12 @@ def test_ac3_pack_restore_puts_reviews_and_pack_back(workspace):
     state = load_state(seq)
     state["saved_pack"] = None
     save_state(seq, state)
-    assert stored_critical_reviews(seq) == []
+    assert _safe_stored_critical_reviews(seq) == []
     preview = essay_pack_restore(seq, snap.name, "preview")
     assert preview["ok"] is True, preview
     assert preview["wrote"] is False
     assert preview["stored"] is False
-    assert stored_critical_reviews(seq) == []
+    assert _safe_stored_critical_reviews(seq) == []
     restored = essay_pack_restore(seq, snap.name, "save")
     assert restored["ok"] is True, restored
     assert restored["stored"] is True

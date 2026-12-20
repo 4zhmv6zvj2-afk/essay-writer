@@ -6,6 +6,7 @@ import json
 import os
 import re
 import stat
+import sys
 import threading
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
@@ -712,6 +713,31 @@ def refuse_internal_volume(path: Path) -> bool:
     except (OSError, ValueError):
         return False
     return any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in resolved.parts)
+
+
+def documents_root(override: Path | None = None) -> Path | None:
+    """Documents when this computer can see it. Tests pass the folder.
+
+    ESSAY_WRITER_ROOT stays the isolation switch for a test ledger; this
+    function does not key on the test runner itself.
+    """
+
+    if override is not None:
+        return override
+    env = os.environ.get("ESSAY_WRITER_MAC_DIR")
+    if env is not None:
+        text = env.strip()
+        if not text or text.casefold() == "open":
+            return None
+        return Path(text).expanduser()
+    if os.environ.get("ESSAY_WRITER_ROOT"):
+        return None
+    if sys.platform != "darwin":
+        return None
+    folder = Path.home() / "Documents"
+    if folder.is_dir():
+        return folder
+    return None
 
 
 def student_chat_path(raw: object) -> str:

@@ -218,8 +218,8 @@ def test_cli_remember_mac_still_four_way(tmp_path, monkeypatch, capsys):
 
 
 def test_documents_root_reads_the_mac_documents_but_keeps_test_isolation(tmp_path, monkeypatch):
-    """user_place resolves Documents without keying on the test runner."""
-    from essay_writer.workspace.user_place import documents_root
+    """paths.documents_root resolves Documents without keying on the test runner."""
+    from essay_writer.workspace.paths import documents_root
 
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     monkeypatch.setenv("ESSAY_WRITER_ROOT", str(tmp_path / "ledger"))
@@ -230,5 +230,11 @@ def test_documents_root_reads_the_mac_documents_but_keeps_test_isolation(tmp_pat
     monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     monkeypatch.setattr("sys.platform", "darwin")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    (tmp_path / "Documents").mkdir()
-    assert documents_root() == tmp_path / "Documents"
+    docs = tmp_path / "Documents"
+    docs.mkdir()
+    assert documents_root() == docs
+
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(docs))
+    assert documents_root(None) == docs
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
+    assert documents_root(None) is None
