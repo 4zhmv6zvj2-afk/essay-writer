@@ -20,6 +20,7 @@ from essay_writer.workspace.paths import has_symlink_ancestor
 from essay_writer.workspace.setup_store import (
     canonical_record_path,
     ensure_setup_dir,
+    safe_beside_mirror_dir,
     setup_lock,
 )
 
@@ -32,40 +33,54 @@ MAX_SETUP_JSON_BYTES: Final[int] = 256 * 1024
 _MAX_RAW_LANGUAGE_LEN: Final[int] = 256
 
 _SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ \t_\-]+")
-
-_EN_ALIASES: Final[frozenset[str]] = frozenset(
-    {"en", "en-gb", "en-us", "english", "英文", "英語", "英语"}
+_POSIX_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:\.[a-z0-9_\-]+)?(?:@[a-z0-9_\-]+)?$")
+_PAREN_REGION_RE: Final[re.Pattern[str]] = re.compile(
+    r"\s*+\((?:香港|澳門|澳门|台灣|台湾|中國|中国|中國大陸|中国大陆|內地|内地|新加坡|"
+    r"hk|mo|tw|cn|sg|uk|us|au|gb|ca|nz|hong kong|taiwan|macau|macao|china|singapore|australia)\)$"
 )
+_HANT_REGIONS: Final[frozenset[str]] = frozenset({"hk", "tw", "mo"})
+_HANS_REGIONS: Final[frozenset[str]] = frozenset({"cn", "sg"})
+_YUE_REGIONS: Final[frozenset[str]] = _HANT_REGIONS | _HANS_REGIONS
+_EN_REGIONS: Final[frozenset[str]] = frozenset(
+    {"au", "hk", "nz", "ca", "gb", "us", "sg", "ie", "uk", "in", "za"}
+)
+
+_EN_ALIASES: Final[frozenset[str]] = frozenset({"en", "english", "英文", "英語", "英语"})
 _ZH_HK_ALIASES: Final[frozenset[str]] = frozenset(
     {
-        "zh-hk",
-        "zh-hant",
-        "zh-tw",
+        "zh",
         "traditional",
         "traditional-chinese",
         "繁體",
         "繁体",
         "繁體中文",
         "繁体中文",
+        "正體",
+        "正体",
+        "正體中文",
+        "正体中文",
         "中文",
+        "香港中文",
     }
 )
 _YUE_ALIASES: Final[frozenset[str]] = frozenset(
     {
         "yue",
-        "yue-hk",
         "cantonese",
         "粵語",
         "粤语",
         "廣東話",
         "广东话",
+        "廣府話",
+        "广府话",
         "香港廣東話",
+        "香港广东话",
+        "香港粵語",
+        "香港粤语",
     }
 )
 _ZH_CN_ALIASES: Final[frozenset[str]] = frozenset(
     {
-        "zh-cn",
-        "zh-hans",
         "simplified",
         "simplified-chinese",
         "簡體",
@@ -78,6 +93,66 @@ _ZH_CN_ALIASES: Final[frozenset[str]] = frozenset(
 )
 
 
+def _parse_bcp47_subtags(subtags: list[str]) -> UiLanguage | None:
+    if not subtags or len(subtags) > 4:
+        return None
+    primary = subtags[0]
+    rest = subtags[1:]
+
+    if primary == "en":
+        if not rest:
+            return "en"
+        if rest[0] == "latn":
+            rest = rest[1:]
+        if not rest:
+            return "en"
+        if len(rest) == 1 and rest[0] in _EN_REGIONS:
+            return "en"
+        return None
+
+    if primary == "yue":
+        if not rest:
+            return "yue"
+        if rest[0] in {"hant", "hans"}:
+            rest = rest[1:]
+        if not rest:
+            return "yue"
+        if len(rest) == 1 and rest[0] in _YUE_REGIONS:
+            return "yue"
+        return None
+
+    if primary == "zh":
+        if not rest:
+            return "zh-HK"
+        if rest[0] == "yue":
+            tail = rest[1:]
+            if tail and tail[0] in {"hant", "hans"}:
+                tail = tail[1:]
+            if not tail or (len(tail) == 1 and tail[0] in _YUE_REGIONS):
+                return "yue"
+            return None
+        script: str | None = None
+        if rest[0] in {"hant", "hans"}:
+            script = rest[0]
+            rest = rest[1:]
+        region: str | None = None
+        if rest:
+            if len(rest) != 1 or rest[0] not in _YUE_REGIONS:
+                return None
+            region = rest[0]
+        if script == "hant":
+            return "zh-HK"
+        if script == "hans":
+            return "zh-CN"
+        if region in _HANT_REGIONS:
+            return "zh-HK"
+        if region in _HANS_REGIONS:
+            return "zh-CN"
+        return None
+
+    return None
+
+
 def _unsupported_error() -> ValueError:
     supported = ", ".join(SUPPORTED_UI_LANGUAGES)
     return ValueError(f"Unsupported UI language. Choose one of: {supported}.")
@@ -88,7 +163,7 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
 
     When ``strict=False``, missing, blank, non-string, or unrecognized values fall back
     quietly to ``"en"``. When ``strict=True``, anything outside the recognized aliases
-    raises ``ValueError`` naming the supported codes.
+    or structural BCP-47/POSIX locales raises ``ValueError`` naming the supported codes.
     """
     if not isinstance(raw, str):
         if strict:
@@ -104,7 +179,10 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE
-    key = _SEP_RE.sub("-", normalized)
+
+    stripped_posix = _POSIX_SUFFIX_RE.sub("", normalized).strip()
+    stripped = _PAREN_REGION_RE.sub("", stripped_posix).strip()
+    key = _SEP_RE.sub("-", stripped)
 
     if key in _EN_ALIASES:
         return "en"
@@ -114,6 +192,10 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         return "yue"
     if key in _ZH_CN_ALIASES:
         return "zh-CN"
+
+    parsed = _parse_bcp47_subtags([tok for tok in _SEP_RE.split(stripped) if tok])
+    if parsed is not None:
+        return parsed
 
     if strict:
         raise _unsupported_error()
@@ -184,6 +266,34 @@ def load_ui_language() -> UiLanguage:
     return normalize_ui_language(data.get("ui_language"), strict=False)
 
 
+def _sync_beside_mirror_ui_language(
+    record_path: Path, data: dict[str, Any], lang: UiLanguage
+) -> None:
+    app_raw = data.get("app_path") or data.get("app")
+    if not isinstance(app_raw, str) or not app_raw.strip():
+        return
+    app_path = Path(app_raw).expanduser()
+    if not app_path.is_absolute():
+        return
+    app_parent = app_path.parent
+    beside_record = app_parent / "setup.json"
+    if (
+        beside_record.is_symlink()
+        or not beside_record.is_file()
+        or has_symlink_ancestor(Path(os.path.abspath(beside_record)))
+        or not safe_beside_mirror_dir(app_parent)
+    ):
+        return
+    try:
+        if beside_record.resolve() == record_path.resolve():
+            return
+        mirror_data = _read_regular_json_dict(beside_record)
+    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return
+    mirror_data["ui_language"] = lang
+    replace_text(beside_record, json.dumps(mirror_data, indent=2, ensure_ascii=False) + "\n")
+
+
 def save_ui_language(raw: str) -> UiLanguage:
     """Validate and atomically persist ``ui_language`` inside ``setup.json``, preserving other keys."""
     lang = normalize_ui_language(raw, strict=True)
@@ -200,4 +310,5 @@ def save_ui_language(raw: str) -> UiLanguage:
             data = {}
         data["ui_language"] = lang
         replace_text(record_path, json.dumps(data, indent=2, ensure_ascii=False) + "\n")
+        _sync_beside_mirror_ui_language(record_path, data, lang)
     return lang
