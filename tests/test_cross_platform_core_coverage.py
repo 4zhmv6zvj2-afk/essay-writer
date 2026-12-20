@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from helpers import ESSAY, open_sequence, write_upload
 
-from essay_writer.brief import assignment_gate, brief_checks, cover_spec
+from essay_writer.brief import brief_checks, cover_spec
 from essay_writer.citations import annotation_prose, cite_open
 from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.diagnostics import operator_event, pack_backup
@@ -25,7 +25,7 @@ from essay_writer.research import (
     sources,
 )
 from essay_writer.workspace.confirm import save_draft
-from essay_writer.workspace.paths import essay_dir, relative, work_dir
+from essay_writer.workspace.paths import relative, work_dir
 from essay_writer.workspace.state import load_state, save_state
 
 
@@ -193,34 +193,8 @@ def test_research_surface_refuse_and_min_sources_reply_parsing() -> None:
     assert min_sources._reply_strings(123) == []
 
 
-def test_assignment_gate_contract_refusal_student_fields_and_brief_checks(workspace: Path) -> None:
-    """assignment_gate enforces named parts & field labels; brief_checks extracts topic words."""
-    del workspace
-    mod = "CON9002AA"
-    folder = essay_dir(mod)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(
-        f"Module code: {mod}\n"
-        "Genre: diary\n"
-        "Question: Reflect on four workshop decisions.\n"
-        "One entry for each occasion: North workshop, South workshop, East workshop, and West workshop.\n"
-        "Title page: include student number and your name.\n",
-        encoding="utf-8",
-    )
-    seq = open_sequence(mod)
-    refused = assignment_gate.stage_contract_refusal(seq, "3", "Entry 1 and Entry 2 overview.")
-    assert refused is not None and refused["refused"] == "named-parts"
-
-    ok_text = "North workshop, South workshop, East workshop, and West workshop decisions."
-    assert assignment_gate.stage_contract_refusal(seq, "3", ok_text) is None
-    assert assignment_gate.stage_contract_refusal(seq, "99", "anything") is None
-
-    assert assignment_gate.student_fields_label(seq, {}) == "omitted"
-    label = assignment_gate.student_fields_label(
-        seq, {"student_number": "123456", "student_name": "Alice Example"}
-    )
-    assert "registration" in label
-
+def test_brief_checks_topic_words_and_simulation() -> None:
+    """brief_checks extracts topic words and detects simulation briefs."""
     topics = brief_checks._topic_words(
         "Learning outcomes require analysing maritime decarbonisation."
     )
@@ -344,8 +318,6 @@ def test_update_http_helpers_and_operator_event_helpers(
     out_docx.parent.mkdir(parents=True, exist_ok=True)
     out_docx.write_bytes(b"PK\x03\x04sample")
     assert operator_event._sequence_sha(seq) is not None
-    operator_event.note_stage10_sha(seq)
-    operator_event.note_stage10_sha("")
 
 
 def test_pack_backup_durable_pack_from_validations_and_embed_reviews(workspace: Path) -> None:

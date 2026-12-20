@@ -4,7 +4,6 @@ from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
     cover_field_rows,
-    pack_with_registration,
     remember_registration,
 )
 from essay_writer.brief.cover_spec import print_cover_row, title_page_spec
@@ -61,7 +60,7 @@ def test_ac5_scheme_only_title_page_ask_is_asked_cover_row(workspace):
     assert remember_registration(seq, NUMBER) == NUMBER
     spec = title_page_spec(SCHEME_ONLY_TITLE_PAGE)
     assert spec["labels"] == ["Student address"]
-    pack = pack_with_registration(seq, _pack(seq))
+    pack = {**_pack(seq), "registration_number": NUMBER}
     report = _report(pack)
     rows = cover_field_rows(seq, pack, report, essay=False)
     custom = [row for row in rows if row.key == "custom"]

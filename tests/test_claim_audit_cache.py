@@ -30,7 +30,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from essay_writer.diagnostics.debug_log import support_bundle
-    from essay_writer.diagnostics.pack_backup import snapshot_after_stage_save
+    from essay_writer.diagnostics.pack_backup import create_sequence_backup
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
 
@@ -153,7 +153,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
         assert all(".decision-audit-cache" not in name for name in zf.namelist())
         assert all(".decision-audit-provenance" not in name for name in zf.namelist())
 
-    snap_res = snapshot_after_stage_save("URB9100-1", "1", "plan")
+    snap_res = create_sequence_backup("URB9100-1", reason="plan")
     assert snap_res.get("ok") is True or snap_res.get("snapshot_id")
     backup_files = [p.name for p in (workspace / "Essay-writer" / "URB9100" / "backups").rglob("*")]
     assert audit_cache.AUDIT_CACHE_FILENAME not in backup_files

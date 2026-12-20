@@ -6,15 +6,17 @@ from helpers import ESSAY, harvard_cite, open_sequence, pack
 
 from essay_writer.brief import diary
 from essay_writer.brief.assignment_gate import (
-    blocked_identity_keys,
-    body_is_justified,
+    assignment_requirements,
     cover_field_rows,
-    document_word_band,
     layout_for,
     read_assignment,
 )
 from essay_writer.brief.brief_contract import genre_from_brief_text
-from essay_writer.brief.cover_spec import module_id_from_brief, print_cover_row
+from essay_writer.brief.cover_spec import (
+    blocked_identity_keys_from_record,
+    module_id_from_brief,
+    print_cover_row,
+)
 from essay_writer.brief.diary import (
     diary_signals,
     section_word_plan,
@@ -215,7 +217,7 @@ def test_ac4_total_and_section_words_and_a_silent_plan(workspace):
     assert word_band_from_brief_text(DIARY_BRIEF)["min"] == 1800
 
     _write_brief(DIARY, DIARY_BRIEF)
-    assert document_word_band(DIARY)["limit"] == 2000
+    assert assignment_requirements(DIARY)["word_band"]["limit"] == 2000
 
     clash = section_word_plan(
         "Assignment title: Individual reflective diary\n"
@@ -300,11 +302,11 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
     assert "Teaching partner" not in joined
     assert "PROG01" not in joined
     assert "Conclusion:" not in joined
-    assert blocked_identity_keys(seq, body) == []
+    assert blocked_identity_keys_from_record(read_assignment(seq), body) == []
 
     named = dict(body)
     named["student_name"] = "Ada Example"
-    assert "student_name" in blocked_identity_keys(seq, named)
+    assert "student_name" in blocked_identity_keys_from_record(read_assignment(seq), named)
     named_rows = cover_field_rows(seq, named, report, essay=False)
     named_lines = "\n".join(print_cover_row(row) for row in named_rows)
     assert "Ada Example" not in named_lines
@@ -312,12 +314,12 @@ def test_ac6_title_page_follows_the_brief_and_blocks_a_forbidden_name(workspace)
 
     essay_body = pack(ESSAY)
     essay_body["student_number"] = "445566"
-    assert "student_number" in blocked_identity_keys(ESSAY, essay_body)
+    assert "student_number" in blocked_identity_keys_from_record(read_assignment(ESSAY), essay_body)
 
     assert layout_for(seq)["margin_cm"] == 2.5
     assert layout_for(seq)["page_number"] == "right"
     assert layout_for(seq)["heading_pt"] == 12
-    assert body_is_justified(seq) is True
+    assert layout_for(seq)["justify"] is True
     assert layout_for(ESSAY) == {}
 
 
@@ -353,8 +355,8 @@ def test_diary_caps_entry_count_and_word_plan() -> None:
 def test_diary_north_star_accepts_named_first_person_entries_and_rejects_non_reflective_prose(
     workspace: Path,
 ) -> None:
-    """Reflective diary Stage 5 prose with all named entries + first-person reflection passes north-star."""
-    from essay_writer.brief.assignment_gate import north_star_gate
+    """Reflective diary prose with all named entries + first-person reflection passes assignment_gate."""
+    from essay_writer.brief.assignment_gate import assignment_gate
 
     _write_brief(DIARY, DIARY_BRIEF.split("# Marking criteria", 1)[0])
     seq = _open(DIARY)
@@ -371,12 +373,12 @@ def test_diary_north_star_accepts_named_first_person_entries_and_rejects_non_ref
         "In my fourth entry I evaluated the trade-off with supporting evidence.\n"
     )
     assert "reflective diary" not in genuine_diary_body.casefold()
-    passed = north_star_gate(seq, genuine_diary_body)
-    assert passed["format_met"] is True, passed
-    assert passed["passed"] is True, passed
+    passed = assignment_gate(seq, genuine_diary_body, seat="writer")
+    assert "format" not in (passed.get("missing") or []), passed
+    assert passed["ok"] is True, passed
 
     # Negative-context guard 1: third-person prose carrying every entry name without
-    # first-person or reflective voice must still fail format_met.
+    # first-person or reflective voice must still fail format check.
     third_person_only = (
         "## North occasion\n"
         "The team examined one decision using theory and evidence in practice.\n\n"
@@ -387,18 +389,18 @@ def test_diary_north_star_accepts_named_first_person_entries_and_rejects_non_ref
         "## West occasion\n"
         "Staff assessed the final decision with supporting evidence.\n"
     )
-    no_reflection = north_star_gate(seq, third_person_only)
-    assert no_reflection["passed"] is False, no_reflection
-    assert no_reflection["format_met"] is False, no_reflection
+    no_reflection = assignment_gate(seq, third_person_only, seat="writer")
+    assert no_reflection["ok"] is False, no_reflection
+    assert "format" in no_reflection["missing"], no_reflection
 
-    # Negative-context guard 2: first-person reflective prose missing named entries fails format_met.
+    # Negative-context guard 2: first-person reflective prose missing named entries fails format check.
     missing_entries = (
         "## North occasion\n"
         "I decided to reflect on my practice decision using theory and evidence.\n"
     )
-    incomplete = north_star_gate(seq, missing_entries)
-    assert incomplete["passed"] is False, incomplete
-    assert incomplete["format_met"] is False, incomplete
+    incomplete = assignment_gate(seq, missing_entries, seat="writer")
+    assert incomplete["ok"] is False, incomplete
+    assert "format" in incomplete["missing"], incomplete
 
 
 def test_diary_split_list_preserves_compound_and_ampersand_names() -> None:

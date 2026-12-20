@@ -14,9 +14,9 @@ from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
-    pack_with_registration,
+    cover_field_rows,
+    cover_lines_from_field_rows,
     remember_registration,
-    title_page_cover_lines,
 )
 from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.brief.diary import named_entries
@@ -165,7 +165,9 @@ def test_ac3_asked_label_stays_empty_and_name_stays_off(workspace):
     _write(BRIEF)
     seq = _kick()
     pack = _pack(seq)
-    lines = title_page_cover_lines(seq, pack, _report(pack))
+    lines = cover_lines_from_field_rows(
+        seq, pack, cover_field_rows(seq, pack, _report(pack), essay=False)
+    )
     assert lines.count("Student address:") == 1
     assert all(line == "Student address:" for line in lines if "address" in line.casefold())
     assert "Registration number:" in lines
@@ -185,8 +187,10 @@ def test_ac4_registration_module_assignment_and_word_count(workspace):
     _write(BRIEF)
     seq = _kick()
     assert remember_registration(seq, NUMBER) == NUMBER
-    pack = pack_with_registration(seq, _pack(seq))
-    lines = title_page_cover_lines(seq, pack, _report(pack))
+    pack = {**_pack(seq), "registration_number": NUMBER}
+    lines = cover_lines_from_field_rows(
+        seq, pack, cover_field_rows(seq, pack, _report(pack), essay=False)
+    )
     assert lines[:6] == [
         MODULE_TITLE,
         MODULE,
@@ -204,7 +208,7 @@ def test_rendered_word_has_one_cover_block(workspace):
     _write(BRIEF)
     seq = _kick()
     assert remember_registration(seq, NUMBER) == NUMBER
-    pack = pack_with_registration(seq, _pack(seq))
+    pack = {**_pack(seq), "registration_number": NUMBER}
     pack["title_page_fields"] = {"Student address": ADDRESS}
     req = dict(assignment_requirements(seq))
     req["registration_number"] = NUMBER
@@ -217,7 +221,9 @@ def test_rendered_word_has_one_cover_block(workspace):
     }
     raw = render_word(draft, [], req)
     doc = Document(io.BytesIO(raw))
-    lines = title_page_cover_lines(seq, pack, _report(pack))
+    lines = cover_lines_from_field_rows(
+        seq, pack, cover_field_rows(seq, pack, _report(pack), essay=False)
+    )
     assert f"Registration number: {NUMBER}" in lines
     assert ADDRESS in lines
     assert NAME not in "\n".join(lines)

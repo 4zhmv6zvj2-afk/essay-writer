@@ -365,17 +365,9 @@ def test_debug_log_helpers_word_trace_and_traced_wrapper(
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
 
-    assert debug_log.call_essay_id({"essay_id": seq}) == seq
-    assert debug_log.call_essay_id({}, {"version_id": seq}) == seq
-    assert debug_log.call_essay_id({}, [{"essay_id": seq}]) == seq
-    assert debug_log.call_essay_id({}, "none") is None
-    assert debug_log.pack_log_title({"assessment": "Corridor Report"}) == "Corridor Report"
-    assert debug_log.pack_log_title({"title": "Draft"}) == "empty"
-    assert debug_log.pack_log_assessment({"assessment": "Corridor Report"}) == "Corridor Report"
-
     sample_out = tmp_path / "out.docx"
     sample_out.write_bytes(b"docx-bytes")
-    debug_log.note_product_trace(
+    debug_log.log_word_step(
         "render",
         seq,
         stage="compile",

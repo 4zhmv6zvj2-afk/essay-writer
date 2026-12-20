@@ -14,7 +14,6 @@ from helpers import open_sequence
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
     cover_field_rows,
-    pack_with_registration,
     read_assignment,
     remember_registration,
 )
@@ -82,7 +81,7 @@ def test_cover_prints_asked_custom_label_not_band_crumbs(workspace):
     """AC1. Student address is an empty asked row; Consistent band crumbs stay off the cover."""
     _write(BRIEF)
     seq = open_sequence(MODULE)
-    pack = pack_with_registration(seq, _pack(seq))
+    pack = _pack(seq)
     rows = cover_field_rows(seq, pack, _report(pack), essay=False)
     lines = [print_cover_row(row) for row in rows]
     assert "Student address:" in lines
@@ -119,7 +118,7 @@ def test_polluted_assignment_labels_scrub_on_read(workspace, monkeypatch):
     scrubbed = scrub_title_page_labels(page, BRIEF)
     assert "Consistent" not in scrubbed["labels"]
     assert scrubbed["labels"] == ["Student address"]
-    pack = pack_with_registration(seq, _pack(seq))
+    pack = {**_pack(seq), "registration_number": NUMBER}
     rows = cover_field_rows(seq, pack, _report(pack), essay=False)
     missing = [row.label for row in rows if row.kind == "asked" and not row.value]
     lowered = [item.casefold() for item in missing]
@@ -135,7 +134,7 @@ def test_ac3_real_cover_field_still_required_when_empty(workspace):
     _write(BRIEF)
     seq = open_sequence(MODULE)
     assert remember_registration(seq, NUMBER) == NUMBER
-    pack = pack_with_registration(seq, _pack(seq))
+    pack = {**_pack(seq), "registration_number": NUMBER}
     rows = cover_field_rows(seq, pack, _report(pack), essay=False)
     missing = [row.label for row in rows if row.kind == "asked" and not row.value]
     assert "student address" in [item.casefold() for item in missing]
