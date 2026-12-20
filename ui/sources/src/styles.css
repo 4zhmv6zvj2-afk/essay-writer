@@ -479,7 +479,7 @@ body {
   top: 100%;
   right: 0;
   z-index: 30;
-  width: min(330px, calc(100vw - 56px));
+  width: min(260px, calc(100vw - 56px));
   padding-top: 6px;
 }
 
@@ -493,54 +493,58 @@ body {
   background: var(--ui-bg-primary);
   border: 1px solid var(--ui-border-primary);
   border-radius: 10px;
-  padding: 11px 13px;
+  padding: 9px 11px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   font-size: 12px;
-  line-height: 1.48;
+  line-height: 1.45;
 }
 
 [data-theme="dark"] .proof-panel-card {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
 
-.proof-list {
+.proof-checklist {
   margin: 0;
-  display: grid;
-  grid-template-columns: minmax(96px, auto) 1fr;
-  gap: 6px 12px;
-  align-items: start;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
-.proof-term {
-  margin: 0;
-  font-weight: 600;
-  color: var(--ui-text-secondary);
-  white-space: nowrap;
-}
-
-.proof-detail {
-  margin: 0;
+.proof-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   color: var(--ui-text-primary);
-  overflow-wrap: anywhere;
 }
 
-.proof-audit-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.proof-icon {
+  flex: 0 0 13px;
+  text-align: center;
+  font-weight: 700;
+  line-height: 1.45;
 }
 
-.proof-lane-list {
-  margin: 0;
-  padding-left: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.proof-icon-ok {
+  color: var(--ui-text-success);
 }
 
-.proof-subnote {
-  font-size: 11.5px;
+.proof-icon-warn {
+  color: var(--ui-text-warning);
+}
+
+.proof-icon-danger {
+  color: var(--ui-text-danger);
+}
+
+.proof-icon-neutral {
   color: var(--ui-text-tertiary);
+}
+
+.proof-check-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .usage-pairs {
