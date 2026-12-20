@@ -1,0 +1,624 @@
+"""Pure, zero-I/O view-model builder for the Sources & Citations companion view."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final, Literal, Protocol
+
+SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
+
+SourceStatus = Literal["cited", "planned", "unused"]
+
+_SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d*)\Z")
+_MARKER_RE: Final[re.Pattern[str]] = re.compile(r"@(S[1-9]\d*)(?![0-9A-Za-z_])")
+
+_STYLE_LABELS: Final[dict[str, str]] = {
+    "harvard_ctr": "Harvard (Cite Them Right)",
+    "harvard_au": "Harvard (Australian / UNSW)",
+    "apa7": "APA 7th Edition",
+}
+
+
+class SupportsToDict(Protocol):
+    """Duck-typed protocol for IR models exposing ``to_dict()``."""
+
+    def to_dict(self) -> Mapping[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class EssayProjectOption:
+    essay_id: str
+    module: str
+    title: str
+    phase: str
+    version_archived: bool
+    status_label: str
+    read_only: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "essay_id": self.essay_id,
+            "module": self.module,
+            "title": self.title,
+            "phase": self.phase,
+            "version_archived": self.version_archived,
+            "status_label": self.status_label,
+            "read_only": self.read_only,
+        }
+
+
+@dataclass(frozen=True)
+class SourceUsageClaim:
+    claim_id: str
+    section_id: str
+    section_heading: str
+    rhetorical_move: str
+    claim_text: str
+    page: str | None
+    quote_or_fact: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "claim_id": self.claim_id,
+            "section_id": self.section_id,
+            "section_heading": self.section_heading,
+            "rhetorical_move": self.rhetorical_move,
+            "claim_text": self.claim_text,
+            "page": self.page,
+            "quote_or_fact": self.quote_or_fact,
+        }
+
+
+@dataclass(frozen=True)
+class SourceUsageSection:
+    section_id: str
+    heading: str
+    pages: tuple[str, ...]
+    citation_count: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "section_id": self.section_id,
+            "heading": self.heading,
+            "pages": list(self.pages),
+            "citation_count": self.citation_count,
+        }
+
+
+@dataclass(frozen=True)
+class SourceReviewNote:
+    section_id: str
+    sentence_id: str | None
+    severity: str
+    essay_claim: str
+    source_says: str
+    suggested_fix: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "section_id": self.section_id,
+            "sentence_id": self.sentence_id,
+            "severity": self.severity,
+            "essay_claim": self.essay_claim,
+            "source_says": self.source_says,
+            "suggested_fix": self.suggested_fix,
+        }
+
+
+@dataclass(frozen=True)
+class SourceCardView:
+    source_id: str
+    status: SourceStatus
+    retracted: bool
+    missing_pdf: bool
+    pdf_file_uri: str | None
+    title: str
+    authors: tuple[str, ...]
+    year: str
+    short_citation: str
+    doi: str | None
+    journal: str | None
+    locator: str
+    formatted_reference: str
+    key_findings: tuple[str, ...]
+    planned_claims: tuple[SourceUsageClaim, ...]
+    draft_sections: tuple[SourceUsageSection, ...]
+    review_notes: tuple[SourceReviewNote, ...]
+    quotes: tuple[str, ...]
+    printed_pages: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "source_id": self.source_id,
+            "status": self.status,
+            "retracted": self.retracted,
+            "missing_pdf": self.missing_pdf,
+            "pdf_file_uri": self.pdf_file_uri,
+            "title": self.title,
+            "authors": list(self.authors),
+            "year": self.year,
+            "short_citation": self.short_citation,
+            "doi": self.doi,
+            "journal": self.journal,
+            "locator": self.locator,
+            "formatted_reference": self.formatted_reference,
+            "key_findings": list(self.key_findings),
+            "planned_claims": [c.to_dict() for c in self.planned_claims],
+            "draft_sections": [s.to_dict() for s in self.draft_sections],
+            "review_notes": [n.to_dict() for n in self.review_notes],
+            "quotes": list(self.quotes),
+            "printed_pages": list(self.printed_pages),
+        }
+
+
+@dataclass(frozen=True)
+class SourcesCounts:
+    total: int
+    cited: int
+    planned: int
+    unused: int
+    retracted: int
+    missing_pdf: int
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "total": self.total,
+            "cited": self.cited,
+            "planned": self.planned,
+            "unused": self.unused,
+            "retracted": self.retracted,
+            "missing_pdf": self.missing_pdf,
+        }
+
+
+@dataclass(frozen=True)
+class SourcesViewPayload:
+    schema_version: int
+    active_essay_id: str | None
+    essay_title: str
+    essay_question: str
+    phase: str
+    referencing_style: str
+    referencing_style_label: str
+    read_only: bool
+    review_passed: bool | None
+    review_is_current: bool
+    projects: tuple[EssayProjectOption, ...]
+    counts: SourcesCounts
+    sources: tuple[SourceCardView, ...]
+    empty_reason: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "active_essay_id": self.active_essay_id,
+            "essay_title": self.essay_title,
+            "essay_question": self.essay_question,
+            "phase": self.phase,
+            "referencing_style": self.referencing_style,
+            "referencing_style_label": self.referencing_style_label,
+            "read_only": self.read_only,
+            "review_passed": self.review_passed,
+            "review_is_current": self.review_is_current,
+            "projects": [p.to_dict() for p in self.projects],
+            "counts": self.counts.to_dict(),
+            "sources": [s.to_dict() for s in self.sources],
+            "empty_reason": self.empty_reason,
+        }
+
+
+def _as_mapping(value: SupportsToDict | Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    if value is None:
+        return None
+    if isinstance(value, Mapping):
+        return value
+    to_dict = getattr(value, "to_dict", None)
+    if callable(to_dict):
+        mapped = to_dict()
+        if isinstance(mapped, Mapping):
+            return mapped
+    return None
+
+
+def _as_seq(value: object) -> Sequence[Any]:
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        return ()
+    return value
+
+
+def _str(value: object, default: str = "") -> str:
+    return value if isinstance(value, str) else default
+
+
+def _opt_str(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped if stripped else None
+
+
+def _str_tuple(value: object) -> tuple[str, ...]:
+    out: list[str] = []
+    for item in _as_seq(value):
+        if isinstance(item, str):
+            text = item.strip()
+            if text:
+                out.append(text)
+    return tuple(out)
+
+
+def _validate_pdf_file_uri(raw: object) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    if not raw.startswith("file://"):
+        return None
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw):
+        return None
+    if not raw[7:].strip():
+        return None
+    return raw
+
+
+def _author_surname(author: str) -> str:
+    cleaned = author.strip()
+    if not cleaned:
+        return ""
+    if "," in cleaned:
+        return cleaned.split(",", 1)[0].strip()
+    parts = cleaned.split()
+    return parts[-1] if parts else cleaned
+
+
+def _short_citation(source_id: str, authors: tuple[str, ...], year: str) -> str:
+    surnames = [s for s in (_author_surname(a) for a in authors) if s]
+    year_text = year.strip() or "n.d."
+    if not surnames:
+        return f"{source_id} ({year_text})"
+    if len(surnames) == 1:
+        lead = surnames[0]
+    elif len(surnames) == 2:
+        lead = f"{surnames[0]} & {surnames[1]}"
+    else:
+        lead = f"{surnames[0]} et al."
+    return f"{lead} ({year_text})"
+
+
+def _source_sort_key(source_id: str) -> tuple[int, int, str]:
+    match = _SOURCE_ID_NUM_RE.match(source_id)
+    if match:
+        return (0, int(match.group(1)), source_id)
+    return (1, 0, source_id)
+
+
+def _coerce_project(
+    item: EssayProjectOption | SupportsToDict | Mapping[str, Any],
+) -> EssayProjectOption | None:
+    if isinstance(item, EssayProjectOption):
+        return item
+    m = _as_mapping(item)
+    if m is None:
+        return None
+    essay_id = _str(m.get("essay_id")).strip()
+    if not essay_id:
+        return None
+    return EssayProjectOption(
+        essay_id=essay_id,
+        module=_str(m.get("module")).strip(),
+        title=_str(m.get("title")).strip(),
+        phase=_str(m.get("phase")).strip(),
+        version_archived=bool(m.get("version_archived", False)),
+        status_label=_str(m.get("status_label")).strip(),
+        read_only=bool(m.get("read_only", False)),
+    )
+
+
+def _collect_draft_usage(
+    manuscript_map: Mapping[str, Any] | None,
+) -> tuple[dict[str, tuple[SourceUsageSection, ...]], dict[str, str]]:
+    if manuscript_map is None:
+        return {}, {}
+
+    section_headings: dict[str, str] = {}
+    # source_id -> section_id -> [heading, pages_list, pages_seen, count]
+    per_source: dict[str, dict[str, tuple[str, list[str], set[str], list[int]]]] = {}
+
+    def _record(source_id: str, sec_id: str, heading: str, page: str | None) -> None:
+        sec_map = per_source.setdefault(source_id, {})
+        entry = sec_map.get(sec_id)
+        if entry is None:
+            pages: list[str] = []
+            seen: set[str] = set()
+            counter = [0]
+            entry = (heading, pages, seen, counter)
+            sec_map[sec_id] = entry
+        _, pages, seen, counter = entry
+        counter[0] += 1
+        if page is not None and page not in seen:
+            seen.add(page)
+            pages.append(page)
+
+    for raw_sec in _as_seq(manuscript_map.get("sections")):
+        sec = _as_mapping(raw_sec)
+        if sec is None:
+            continue
+        sec_id = _str(sec.get("section_id")).strip()
+        heading = _str(sec.get("heading")).strip()
+        if sec_id:
+            section_headings[sec_id] = heading
+
+        for raw_para in _as_seq(sec.get("paragraphs")):
+            for raw_unit in _as_seq(raw_para):
+                unit = _as_mapping(raw_unit)
+                if unit is None:
+                    continue
+                locked_ids: set[str] = set()
+                for raw_anchor in _as_seq(unit.get("locked_citations")):
+                    anchor = _as_mapping(raw_anchor)
+                    if anchor is None:
+                        continue
+                    sid = _str(anchor.get("source_id")).strip()
+                    if sid:
+                        locked_ids.add(sid)
+                        _record(sid, sec_id, heading, _opt_str(anchor.get("page")))
+                text = _str(unit.get("text"))
+                for match in _MARKER_RE.finditer(text):
+                    sid = match.group(1)
+                    if sid not in locked_ids:
+                        _record(sid, sec_id, heading, None)
+
+        for raw_visual in _as_seq(sec.get("visuals")):
+            visual = _as_mapping(raw_visual)
+            if visual is None:
+                continue
+            label_ids: set[str] = set()
+            for raw_anchor in _as_seq(visual.get("label_citations")):
+                anchor = _as_mapping(raw_anchor)
+                if anchor is None:
+                    continue
+                sid = _str(anchor.get("source_id")).strip()
+                if sid:
+                    label_ids.add(sid)
+                    _record(sid, sec_id, heading, _opt_str(anchor.get("page")))
+            visual_text = " ".join(
+                (
+                    _str(visual.get("label")),
+                    _str(visual.get("caption")),
+                    _str(visual.get("source_note")),
+                )
+            )
+            for match in _MARKER_RE.finditer(visual_text):
+                sid = match.group(1)
+                if sid not in label_ids:
+                    _record(sid, sec_id, heading, None)
+
+    result: dict[str, tuple[SourceUsageSection, ...]] = {}
+    for sid, sec_map in per_source.items():
+        result[sid] = tuple(
+            SourceUsageSection(
+                section_id=sec_id,
+                heading=heading,
+                pages=tuple(pages),
+                citation_count=counter[0],
+            )
+            for sec_id, (heading, pages, _seen, counter) in sec_map.items()
+        )
+    return result, section_headings
+
+
+def _collect_planned_claims(
+    claim_graph_map: Mapping[str, Any] | None,
+    section_headings: Mapping[str, str],
+) -> dict[str, tuple[SourceUsageClaim, ...]]:
+    if claim_graph_map is None:
+        return {}
+
+    per_source: dict[str, list[SourceUsageClaim]] = {}
+    for raw_node in _as_seq(claim_graph_map.get("nodes")):
+        node = _as_mapping(raw_node)
+        if node is None:
+            continue
+        claim_id = _str(node.get("claim_id")).strip()
+        sec_id = _str(node.get("section_id")).strip()
+        heading = section_headings.get(sec_id, "")
+        move = _str(node.get("rhetorical_move")).strip()
+        claim_text = _str(node.get("claim_text")).strip()
+        for raw_ref in _as_seq(node.get("evidence_refs")):
+            ref = _as_mapping(raw_ref)
+            if ref is None:
+                continue
+            sid = _str(ref.get("source_id")).strip()
+            if not sid:
+                continue
+            per_source.setdefault(sid, []).append(
+                SourceUsageClaim(
+                    claim_id=claim_id,
+                    section_id=sec_id,
+                    section_heading=heading,
+                    rhetorical_move=move,
+                    claim_text=claim_text,
+                    page=_opt_str(ref.get("page")),
+                    quote_or_fact=_str(ref.get("quote_or_fact")).strip(),
+                )
+            )
+    return {sid: tuple(items) for sid, items in per_source.items()}
+
+
+def _collect_review_notes(
+    verdict_map: Mapping[str, Any] | None,
+) -> dict[str, tuple[SourceReviewNote, ...]]:
+    if verdict_map is None:
+        return {}
+
+    per_source: dict[str, list[SourceReviewNote]] = {}
+    for raw_note in _as_seq(verdict_map.get("claim_support_notes")):
+        note = _as_mapping(raw_note)
+        if note is None:
+            continue
+        sid = _str(note.get("source_id")).strip()
+        if not sid:
+            continue
+        per_source.setdefault(sid, []).append(
+            SourceReviewNote(
+                section_id=_str(note.get("section_id")).strip(),
+                sentence_id=_opt_str(note.get("sentence_id")),
+                severity=_str(note.get("severity"), "advisory").strip() or "advisory",
+                essay_claim=_str(note.get("essay_claim")).strip(),
+                source_says=_str(note.get("source_says")).strip(),
+                suggested_fix=_str(note.get("suggested_fix")).strip(),
+            )
+        )
+    return {sid: tuple(items) for sid, items in per_source.items()}
+
+
+def build_sources_view(
+    *,
+    contract: SupportsToDict | Mapping[str, Any] | None = None,
+    evidence: SupportsToDict | Mapping[str, Any] | None = None,
+    claim_graph: SupportsToDict | Mapping[str, Any] | None = None,
+    manuscript: SupportsToDict | Mapping[str, Any] | None = None,
+    review_verdict: SupportsToDict | Mapping[str, Any] | None = None,
+    projects: Sequence[EssayProjectOption | SupportsToDict | Mapping[str, Any]] = (),
+    formatted_references_by_id: Mapping[str, str] | None = None,
+    pdf_file_uris_by_id: Mapping[str, str | None] | None = None,
+    missing_pdf_ids: Collection[str] | None = None,
+    active_essay_id: str | None = None,
+    phase: str = "",
+    referencing_style: str | None = None,
+    referencing_style_label: str | None = None,
+    read_only: bool = False,
+) -> SourcesViewPayload:
+    """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
+    contract_map = _as_mapping(contract)
+    evidence_map = _as_mapping(evidence)
+    claim_graph_map = _as_mapping(claim_graph)
+    manuscript_map = _as_mapping(manuscript)
+    verdict_map = _as_mapping(review_verdict)
+
+    project_options = tuple(opt for item in projects if (opt := _coerce_project(item)) is not None)
+    active_id = (
+        active_essay_id.strip()
+        if isinstance(active_essay_id, str) and active_essay_id.strip()
+        else None
+    )
+
+    active_project = next((p for p in project_options if p.essay_id == active_id), None)
+    essay_title = (
+        _str(manuscript_map.get("title")).strip() if manuscript_map is not None else ""
+    ) or (active_project.title if active_project is not None else "")
+    essay_question = _str(contract_map.get("question")).strip() if contract_map is not None else ""
+
+    resolved_style = (
+        referencing_style.strip()
+        if isinstance(referencing_style, str) and referencing_style.strip()
+        else (
+            _str(contract_map.get("referencing_style")).strip() if contract_map is not None else ""
+        )
+        or "harvard_ctr"
+    )
+    resolved_style_label = (
+        referencing_style_label.strip()
+        if isinstance(referencing_style_label, str) and referencing_style_label.strip()
+        else _STYLE_LABELS.get(resolved_style, resolved_style)
+    )
+
+    verdict_passed_raw = verdict_map.get("passed") if verdict_map is not None else None
+    review_passed: bool | None = (
+        verdict_passed_raw if isinstance(verdict_passed_raw, bool) else None
+    )
+    verdict_sha = _str(verdict_map.get("ir_sha256")).strip() if verdict_map is not None else ""
+    manuscript_sha = (
+        _str(manuscript_map.get("ir_sha256")).strip() if manuscript_map is not None else ""
+    )
+    review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
+
+    draft_by_id, section_headings = _collect_draft_usage(manuscript_map)
+    planned_by_id = _collect_planned_claims(claim_graph_map, section_headings)
+    review_by_id = _collect_review_notes(verdict_map)
+
+    refs_map = formatted_references_by_id or {}
+    uris_map = pdf_file_uris_by_id or {}
+    missing_set = frozenset(missing_pdf_ids) if missing_pdf_ids is not None else frozenset()
+
+    raw_records = _as_seq(evidence_map.get("records")) if evidence_map is not None else ()
+    cards: list[SourceCardView] = []
+    for raw_rec in raw_records:
+        rec = _as_mapping(raw_rec)
+        if rec is None:
+            continue
+        sid = _str(rec.get("source_id")).strip()
+        if not sid:
+            continue
+        authors = _str_tuple(rec.get("authors"))
+        year = _str(rec.get("year")).strip()
+        draft_sections = draft_by_id.get(sid, ())
+        planned_claims = planned_by_id.get(sid, ())
+        if draft_sections:
+            status: SourceStatus = "cited"
+        elif planned_claims:
+            status = "planned"
+        else:
+            status = "unused"
+        is_missing = sid in missing_set
+        pdf_uri = None if is_missing else _validate_pdf_file_uri(uris_map.get(sid))
+        cards.append(
+            SourceCardView(
+                source_id=sid,
+                status=status,
+                retracted=bool(rec.get("retracted", False)),
+                missing_pdf=is_missing,
+                pdf_file_uri=pdf_uri,
+                title=_str(rec.get("title")).strip(),
+                authors=authors,
+                year=year,
+                short_citation=_short_citation(sid, authors, year),
+                doi=_opt_str(rec.get("doi")),
+                journal=_opt_str(rec.get("journal")),
+                locator=_str(rec.get("locator")).strip(),
+                formatted_reference=_str(refs_map.get(sid)).strip(),
+                key_findings=_str_tuple(rec.get("key_findings")),
+                planned_claims=planned_claims,
+                draft_sections=draft_sections,
+                review_notes=review_by_id.get(sid, ()),
+                quotes=_str_tuple(rec.get("quotes")),
+                printed_pages=_str_tuple(rec.get("printed_pages")),
+            )
+        )
+
+    cards.sort(key=lambda c: _source_sort_key(c.source_id))
+    sources_tuple = tuple(cards)
+    counts = SourcesCounts(
+        total=len(sources_tuple),
+        cited=sum(1 for c in sources_tuple if c.status == "cited"),
+        planned=sum(1 for c in sources_tuple if c.status == "planned"),
+        unused=sum(1 for c in sources_tuple if c.status == "unused"),
+        retracted=sum(1 for c in sources_tuple if c.retracted),
+        missing_pdf=sum(1 for c in sources_tuple if c.missing_pdf),
+    )
+
+    empty_reason: str | None = None
+    if not sources_tuple:
+        if active_id is None and not project_options:
+            empty_reason = "No essay projects found yet."
+        elif active_id is None:
+            empty_reason = "Select an essay project to view its sources."
+        else:
+            empty_reason = "No verified sources have been saved for this essay yet."
+
+    return SourcesViewPayload(
+        schema_version=SOURCES_VIEW_SCHEMA_VERSION,
+        active_essay_id=active_id,
+        essay_title=essay_title,
+        essay_question=essay_question,
+        phase=phase.strip(),
+        referencing_style=resolved_style,
+        referencing_style_label=resolved_style_label,
+        read_only=bool(read_only),
+        review_passed=review_passed,
+        review_is_current=review_is_current,
+        projects=project_options,
+        counts=counts,
+        sources=sources_tuple,
+        empty_reason=empty_reason,
+    )

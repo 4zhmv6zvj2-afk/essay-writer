@@ -1,0 +1,852 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from "@modelcontextprotocol/ext-apps";
+import { z } from "zod";
+
+type SourceStatus = "cited" | "planned" | "unused";
+type FilterKey = "all" | SourceStatus;
+
+interface EssayProjectOption {
+  essay_id: string;
+  module: string;
+  title: string;
+  phase: string;
+  version_archived: boolean;
+  status_label: string;
+  read_only: boolean;
+}
+
+interface SourceUsageClaim {
+  claim_id: string;
+  section_id: string;
+  section_heading: string;
+  rhetorical_move: string;
+  claim_text: string;
+  page: string | null;
+  quote_or_fact: string;
+}
+
+interface SourceUsageSection {
+  section_id: string;
+  heading: string;
+  pages: string[];
+  citation_count: number;
+}
+
+interface SourceReviewNote {
+  section_id: string;
+  sentence_id: string | null;
+  severity: string;
+  essay_claim: string;
+  source_says: string;
+  suggested_fix: string;
+}
+
+interface SourceCardView {
+  source_id: string;
+  status: SourceStatus;
+  retracted: boolean;
+  missing_pdf: boolean;
+  pdf_file_uri: string | null;
+  title: string;
+  authors: string[];
+  year: string;
+  short_citation: string;
+  doi: string | null;
+  journal: string | null;
+  locator: string;
+  formatted_reference: string;
+  key_findings: string[];
+  planned_claims: SourceUsageClaim[];
+  draft_sections: SourceUsageSection[];
+  review_notes: SourceReviewNote[];
+  quotes: string[];
+  printed_pages: string[];
+}
+
+interface SourcesCounts {
+  total: number;
+  cited: number;
+  planned: number;
+  unused: number;
+  retracted: number;
+  missing_pdf: number;
+}
+
+interface SourcesViewPayload {
+  schema_version: number;
+  active_essay_id: string | null;
+  essay_title: string;
+  essay_question: string;
+  phase: string;
+  referencing_style: string;
+  referencing_style_label: string;
+  read_only: boolean;
+  review_passed: boolean | null;
+  review_is_current: boolean;
+  projects: EssayProjectOption[];
+  counts: SourcesCounts;
+  sources: SourceCardView[];
+  empty_reason: string | null;
+}
+
+const ToggleAuxPaneResultSchema = z
+  .object({
+    isError: z.boolean().optional(),
+  })
+  .passthrough();
+
+const PHASE_LABELS: Record<string, string> = {
+  INGEST_CONTRACT: "Brief intake",
+  EVIDENCE_GRAPH: "Research & plan",
+  MICRO_SHEET_AND_DRAFTING: "Drafting",
+  VERIFY_AND_REVISE: "Review & revise",
+  COMPILE: "Ready to compile",
+  COMPLETE: "Complete",
+};
+
+const STATUS_LABELS: Record<SourceStatus, string> = {
+  cited: "Cited",
+  planned: "Planned",
+  unused: "Unused",
+};
+
+const app = new App({ name: "Essay Writer Sources", version: "0.17.1" }, {});
+
+let currentPayload: SourcesViewPayload | null = null;
+let activeFilter: FilterKey = "all";
+let requestSeq = 0;
+let isLoading = false;
+let canOpenPdfPane = true;
+let canUpdateModelContext = false;
+
+const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
+const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
+const metaRow = document.getElementById("meta-row") as HTMLDivElement;
+const filterRow = document.getElementById("filter-row") as HTMLElement;
+const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
+const contentEl = document.getElementById("content") as HTMLElement;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" ? value : fallback;
+}
+
+function asOptString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function asBool(value: unknown, fallback = false): boolean {
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function asInt(value: unknown, fallback = 0): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
+}
+
+function asStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+function validPdfUri(value: unknown): string | null {
+  if (typeof value !== "string" || !value.startsWith("file://")) {
+    return null;
+  }
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code < 32 || code === 127) {
+      return null;
+    }
+  }
+  return value.slice(7).trim() ? value : null;
+}
+
+function parsePayload(raw: unknown): SourcesViewPayload | null {
+  if (!isRecord(raw) || !Array.isArray(raw.sources) || !Array.isArray(raw.projects)) {
+    return null;
+  }
+  const projects: EssayProjectOption[] = [];
+  for (const entry of raw.projects) {
+    if (!isRecord(entry) || typeof entry.essay_id !== "string") {
+      continue;
+    }
+    projects.push({
+      essay_id: entry.essay_id,
+      module: asString(entry.module),
+      title: asString(entry.title),
+      phase: asString(entry.phase),
+      version_archived: asBool(entry.version_archived),
+      status_label: asString(entry.status_label),
+      read_only: asBool(entry.read_only),
+    });
+  }
+
+  const sources: SourceCardView[] = [];
+  for (const entry of raw.sources) {
+    if (!isRecord(entry) || typeof entry.source_id !== "string") {
+      continue;
+    }
+    const statusRaw = entry.status;
+    const status: SourceStatus =
+      statusRaw === "cited" || statusRaw === "planned" ? statusRaw : "unused";
+
+    const planned_claims: SourceUsageClaim[] = Array.isArray(entry.planned_claims)
+      ? entry.planned_claims.filter(isRecord).map((c) => ({
+          claim_id: asString(c.claim_id),
+          section_id: asString(c.section_id),
+          section_heading: asString(c.section_heading),
+          rhetorical_move: asString(c.rhetorical_move),
+          claim_text: asString(c.claim_text),
+          page: asOptString(c.page),
+          quote_or_fact: asString(c.quote_or_fact),
+        }))
+      : [];
+
+    const draft_sections: SourceUsageSection[] = Array.isArray(entry.draft_sections)
+      ? entry.draft_sections.filter(isRecord).map((s) => ({
+          section_id: asString(s.section_id),
+          heading: asString(s.heading),
+          pages: asStringArray(s.pages),
+          citation_count: asInt(s.citation_count),
+        }))
+      : [];
+
+    const review_notes: SourceReviewNote[] = Array.isArray(entry.review_notes)
+      ? entry.review_notes.filter(isRecord).map((n) => ({
+          section_id: asString(n.section_id),
+          sentence_id: asOptString(n.sentence_id),
+          severity: asString(n.severity, "advisory"),
+          essay_claim: asString(n.essay_claim),
+          source_says: asString(n.source_says),
+          suggested_fix: asString(n.suggested_fix),
+        }))
+      : [];
+
+    sources.push({
+      source_id: entry.source_id,
+      status,
+      retracted: asBool(entry.retracted),
+      missing_pdf: asBool(entry.missing_pdf),
+      pdf_file_uri: validPdfUri(entry.pdf_file_uri),
+      title: asString(entry.title),
+      authors: asStringArray(entry.authors),
+      year: asString(entry.year),
+      short_citation: asString(entry.short_citation, entry.source_id),
+      doi: asOptString(entry.doi),
+      journal: asOptString(entry.journal),
+      locator: asString(entry.locator),
+      formatted_reference: asString(entry.formatted_reference),
+      key_findings: asStringArray(entry.key_findings),
+      planned_claims,
+      draft_sections,
+      review_notes,
+      quotes: asStringArray(entry.quotes),
+      printed_pages: asStringArray(entry.printed_pages),
+    });
+  }
+
+  const rawCounts = isRecord(raw.counts) ? raw.counts : {};
+  const counts: SourcesCounts = {
+    total: asInt(rawCounts.total, sources.length),
+    cited: asInt(
+      rawCounts.cited,
+      sources.filter((s) => s.status === "cited").length,
+    ),
+    planned: asInt(
+      rawCounts.planned,
+      sources.filter((s) => s.status === "planned").length,
+    ),
+    unused: asInt(
+      rawCounts.unused,
+      sources.filter((s) => s.status === "unused").length,
+    ),
+    retracted: asInt(
+      rawCounts.retracted,
+      sources.filter((s) => s.retracted).length,
+    ),
+    missing_pdf: asInt(
+      rawCounts.missing_pdf,
+      sources.filter((s) => s.missing_pdf).length,
+    ),
+  };
+
+  return {
+    schema_version: asInt(raw.schema_version, 1),
+    active_essay_id: asOptString(raw.active_essay_id),
+    essay_title: asString(raw.essay_title),
+    essay_question: asString(raw.essay_question),
+    phase: asString(raw.phase),
+    referencing_style: asString(raw.referencing_style),
+    referencing_style_label: asString(raw.referencing_style_label),
+    read_only: asBool(raw.read_only),
+    review_passed: typeof raw.review_passed === "boolean" ? raw.review_passed : null,
+    review_is_current: asBool(raw.review_is_current),
+    projects,
+    counts,
+    sources,
+    empty_reason: asOptString(raw.empty_reason),
+  };
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (className) {
+    node.className = className;
+  }
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  return node;
+}
+
+function setNotice(message: string | null, kind: "warn" | "error" = "warn"): void {
+  if (!message) {
+    noticeBar.hidden = true;
+    noticeBar.textContent = "";
+    delete noticeBar.dataset.kind;
+    return;
+  }
+  noticeBar.hidden = false;
+  noticeBar.dataset.kind = kind;
+  noticeBar.textContent = message;
+}
+
+function formatPhase(phase: string): string {
+  return PHASE_LABELS[phase] ?? phase;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to offscreen textarea copy.
+    }
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "true");
+    area.style.position = "fixed";
+    area.style.top = "-9999px";
+    area.style.left = "-9999px";
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function buildAskContextText(card: SourceCardView): string {
+  const lines: string[] = [
+    `Source @${card.source_id}: ${card.short_citation}`,
+    `Title: ${card.title}`,
+    `Status: ${STATUS_LABELS[card.status]}${card.retracted ? " (RETRACTED)" : ""}`,
+  ];
+  if (card.doi) {
+    lines.push(`DOI: ${card.doi}`);
+  }
+  if (card.formatted_reference) {
+    lines.push(`Reference: ${card.formatted_reference}`);
+  }
+  if (card.key_findings.length > 0) {
+    lines.push("Key findings:");
+    for (const finding of card.key_findings.slice(0, 5)) {
+      lines.push(`- ${finding}`);
+    }
+  }
+  if (card.draft_sections.length > 0) {
+    lines.push("Cited in sections:");
+    for (const sec of card.draft_sections) {
+      const label = sec.heading || sec.section_id;
+      const pages = sec.pages.length > 0 ? ` (pp. ${sec.pages.join(", ")})` : "";
+      lines.push(`- ${label}${pages} — ${sec.citation_count} citation(s)`);
+    }
+  }
+  return lines.join("\n");
+}
+
+function renderProjectSelect(payload: SourcesViewPayload | null): void {
+  projectSelect.textContent = "";
+  const projects = payload?.projects ?? [];
+  if (projects.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = payload ? "No essay projects" : "Loading projects…";
+    projectSelect.appendChild(opt);
+    projectSelect.disabled = true;
+    return;
+  }
+  projectSelect.disabled = isLoading;
+  for (const project of projects) {
+    const opt = document.createElement("option");
+    opt.value = project.essay_id;
+    const labelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
+    opt.textContent = project.status_label ? `${labelBase} (${project.status_label})` : labelBase;
+    if (project.essay_id === payload?.active_essay_id) {
+      opt.selected = true;
+    }
+    projectSelect.appendChild(opt);
+  }
+}
+
+function renderMetaRow(payload: SourcesViewPayload | null): void {
+  metaRow.textContent = "";
+  if (!payload) {
+    return;
+  }
+  if (payload.referencing_style_label) {
+    metaRow.appendChild(el("span", "pill", payload.referencing_style_label));
+  }
+  if (payload.phase) {
+    metaRow.appendChild(el("span", "pill", formatPhase(payload.phase)));
+  }
+  if (payload.read_only) {
+    metaRow.appendChild(el("span", "pill pill-warning", "Read-only"));
+  }
+  if (payload.review_passed !== null) {
+    if (!payload.review_is_current) {
+      metaRow.appendChild(el("span", "pill pill-warning", "Review outdated"));
+    } else if (payload.review_passed) {
+      metaRow.appendChild(el("span", "pill pill-cited", "Review passed"));
+    } else {
+      metaRow.appendChild(el("span", "pill pill-danger", "Review notes"));
+    }
+  }
+}
+
+function renderFilterRow(payload: SourcesViewPayload | null): void {
+  filterRow.textContent = "";
+  const counts = payload?.counts ?? {
+    total: 0,
+    cited: 0,
+    planned: 0,
+    unused: 0,
+    retracted: 0,
+    missing_pdf: 0,
+  };
+  const items: Array<{ key: FilterKey; label: string; count: number }> = [
+    { key: "all", label: "All", count: counts.total },
+    { key: "cited", label: "Cited in draft", count: counts.cited },
+    { key: "planned", label: "Planned", count: counts.planned },
+    { key: "unused", label: "Unused", count: counts.unused },
+  ];
+  for (const item of items) {
+    const btn = el("button", "filter-pill");
+    btn.type = "button";
+    btn.setAttribute("aria-pressed", String(activeFilter === item.key));
+    btn.appendChild(document.createTextNode(item.label));
+    btn.appendChild(el("span", "filter-count", String(item.count)));
+    btn.addEventListener("click", () => {
+      activeFilter = item.key;
+      render();
+    });
+    filterRow.appendChild(btn);
+  }
+}
+
+function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HTMLElement {
+  const article = el(
+    "article",
+    card.retracted ? "source-card source-card-retracted" : "source-card",
+  );
+  article.dataset.sourceId = card.source_id;
+
+  const badges = el("div", "card-badges");
+  badges.appendChild(el("span", "pill pill-mono", `@${card.source_id}`));
+  badges.appendChild(el("span", `pill pill-${card.status}`, STATUS_LABELS[card.status]));
+  if (card.retracted) {
+    badges.appendChild(el("span", "pill pill-danger", "Retracted"));
+  }
+  if (card.missing_pdf) {
+    badges.appendChild(el("span", "pill pill-warning", "PDF missing"));
+  }
+  article.appendChild(badges);
+
+  const heading = el("div", "card-heading");
+  heading.appendChild(el("div", "card-citation", card.short_citation));
+  heading.appendChild(el("h3", "card-title", card.title || card.source_id));
+  const metaParts: string[] = [];
+  if (card.journal) {
+    metaParts.push(card.journal);
+  }
+  if (card.doi) {
+    metaParts.push(`DOI: ${card.doi}`);
+  } else if (card.locator) {
+    metaParts.push(card.locator);
+  }
+  if (metaParts.length > 0) {
+    heading.appendChild(el("div", "card-meta", metaParts.join(" · ")));
+  }
+  article.appendChild(heading);
+
+  const actions = el("div", "card-actions");
+  if (card.pdf_file_uri && canOpenPdfPane) {
+    const uri = card.pdf_file_uri;
+    const openBtn = el("button", "btn btn-compact", "Open PDF");
+    openBtn.type = "button";
+    openBtn.addEventListener("click", async () => {
+      openBtn.disabled = true;
+      try {
+        const result = await app.request(
+          {
+            method: "com.google.antigravity/toggle-aux-pane",
+            params: { tabType: "fileView", uri },
+          },
+          ToggleAuxPaneResultSchema,
+        );
+        if (result.isError) {
+          setNotice("Could not open this PDF in a side pane tab on this view.");
+        } else {
+          setNotice(null);
+        }
+      } catch (err) {
+        const code = isRecord(err) ? err.code : undefined;
+        if (code === -32601) {
+          canOpenPdfPane = false;
+          setNotice("This host does not support opening local PDFs in a side pane tab.");
+          render();
+        } else {
+          setNotice("Could not open this PDF in a side pane tab.");
+        }
+      } finally {
+        openBtn.disabled = false;
+      }
+    });
+    actions.appendChild(openBtn);
+  }
+
+  if (canUpdateModelContext) {
+    const askBtn = el("button", "btn btn-compact", "Ask about this source");
+    askBtn.type = "button";
+    askBtn.addEventListener("click", async () => {
+      askBtn.disabled = true;
+      try {
+        await app.updateModelContext({
+          content: [
+            {
+              type: "text",
+              text: buildAskContextText(card),
+              _meta: {
+                "com.google.antigravity/ui": {
+                  label: `@${card.source_id} — ${card.short_citation}`,
+                },
+              },
+            },
+          ],
+        });
+        askBtn.textContent = "Attached";
+        window.setTimeout(() => {
+          askBtn.textContent = "Ask about this source";
+        }, 1500);
+      } catch {
+        setNotice("Could not attach this source to the next chat message.", "error");
+      } finally {
+        askBtn.disabled = false;
+      }
+    });
+    actions.appendChild(askBtn);
+  }
+
+  if (actions.childNodes.length > 0) {
+    article.appendChild(actions);
+  }
+
+  if (card.formatted_reference) {
+    const refBox = el("div", "ref-box");
+    refBox.appendChild(el("p", "ref-text", card.formatted_reference));
+    const copyBtn = el("button", "btn btn-compact", "Copy");
+    copyBtn.type = "button";
+    copyBtn.addEventListener("click", async () => {
+      const ok = await copyText(card.formatted_reference);
+      copyBtn.textContent = ok ? "Copied" : "Copy failed";
+      window.setTimeout(() => {
+        copyBtn.textContent = "Copy";
+      }, 1500);
+    });
+    refBox.appendChild(copyBtn);
+    article.appendChild(refBox);
+  }
+
+  if (card.key_findings.length > 0) {
+    const findingsBlock = el("div", "section-block");
+    findingsBlock.appendChild(el("h4", "section-label", "What this paper says"));
+    const list = el("ul", "bullet-list");
+    for (const finding of card.key_findings) {
+      list.appendChild(el("li", undefined, finding));
+    }
+    findingsBlock.appendChild(list);
+    article.appendChild(findingsBlock);
+  }
+
+  const hasUsage =
+    card.draft_sections.length > 0 ||
+    card.planned_claims.length > 0 ||
+    card.review_notes.length > 0;
+  if (hasUsage) {
+    const usageBlock = el("div", "section-block");
+    usageBlock.appendChild(el("h4", "section-label", "Used in your essay"));
+
+    if (card.draft_sections.length > 0 || card.planned_claims.length > 0) {
+      const list = el("ul", "bullet-list");
+      for (const sec of card.draft_sections) {
+        const li = document.createElement("li");
+        const label = sec.heading || sec.section_id || "Section";
+        li.appendChild(document.createTextNode(`${label} — ${sec.citation_count} citation${sec.citation_count === 1 ? "" : "s"}`));
+        if (sec.pages.length > 0) {
+          li.appendChild(el("span", "bullet-meta", ` (p. ${sec.pages.join(", ")})`));
+        }
+        list.appendChild(li);
+      }
+      for (const claim of card.planned_claims) {
+        const li = document.createElement("li");
+        const label = claim.section_heading || claim.section_id;
+        const prefixParts = [claim.claim_id, label, claim.rhetorical_move].filter(Boolean);
+        li.appendChild(el("span", "bullet-meta", `[${prefixParts.join(" · ")}] `));
+        li.appendChild(document.createTextNode(claim.claim_text));
+        if (claim.page) {
+          li.appendChild(el("span", "bullet-meta", ` (p. ${claim.page})`));
+        }
+        list.appendChild(li);
+      }
+      usageBlock.appendChild(list);
+    }
+
+    for (const note of card.review_notes) {
+      const callout = el(
+        "div",
+        note.severity === "blocker" ? "review-callout review-callout-blocker" : "review-callout",
+      );
+      const header = el("div", "review-callout-header");
+      header.appendChild(
+        el(
+          "span",
+          note.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
+          note.severity === "blocker" ? "Review blocker" : "Review note",
+        ),
+      );
+      if (note.section_id) {
+        const loc = note.sentence_id ? `${note.section_id} · ${note.sentence_id}` : note.section_id;
+        header.appendChild(el("span", "bullet-meta", loc));
+      }
+      if (!payload.review_is_current) {
+        header.appendChild(el("span", "bullet-meta", "Outdated review"));
+      }
+      callout.appendChild(header);
+      if (note.essay_claim) {
+        callout.appendChild(el("p", undefined, `Draft claim: ${note.essay_claim}`));
+      }
+      if (note.source_says) {
+        callout.appendChild(el("p", undefined, `Source says: ${note.source_says}`));
+      }
+      if (note.suggested_fix) {
+        callout.appendChild(el("p", undefined, `Suggested fix: ${note.suggested_fix}`));
+      }
+      usageBlock.appendChild(callout);
+    }
+    article.appendChild(usageBlock);
+  }
+
+  if (card.quotes.length > 0 || card.printed_pages.length > 0) {
+    const details = el("details", "excerpts-details");
+    const summaryLabel =
+      card.quotes.length > 0
+        ? `Verified PDF excerpts (${card.quotes.length})`
+        : "Verified PDF excerpts";
+    details.appendChild(el("summary", "details-summary", summaryLabel));
+    const body = el("div", "excerpts-body");
+    if (card.printed_pages.length > 0) {
+      body.appendChild(el("div", "card-meta", `Verified pages: ${card.printed_pages.join(", ")}`));
+    }
+    for (const quote of card.quotes) {
+      body.appendChild(el("blockquote", "excerpt-quote", quote));
+    }
+    details.appendChild(body);
+    article.appendChild(details);
+  }
+
+  return article;
+}
+
+function render(): void {
+  renderProjectSelect(currentPayload);
+  renderMetaRow(currentPayload);
+  renderFilterRow(currentPayload);
+  refreshBtn.disabled = isLoading;
+
+  contentEl.textContent = "";
+  if (!currentPayload) {
+    contentEl.appendChild(
+      el("div", "empty-state", isLoading ? "Loading sources…" : "Waiting for essay sources…"),
+    );
+    return;
+  }
+
+  if (currentPayload.essay_title || currentPayload.essay_question) {
+    const summary = el("section", "essay-summary");
+    if (currentPayload.essay_title) {
+      summary.appendChild(el("h2", "essay-title", currentPayload.essay_title));
+    }
+    if (currentPayload.essay_question) {
+      summary.appendChild(el("p", "essay-question", currentPayload.essay_question));
+    }
+    contentEl.appendChild(summary);
+  }
+
+  if (currentPayload.sources.length === 0) {
+    contentEl.appendChild(
+      el(
+        "div",
+        "empty-state",
+        currentPayload.empty_reason || "No verified sources have been saved for this essay yet.",
+      ),
+    );
+    return;
+  }
+
+  const filtered =
+    activeFilter === "all"
+      ? currentPayload.sources
+      : currentPayload.sources.filter((card) => card.status === activeFilter);
+
+  if (filtered.length === 0) {
+    contentEl.appendChild(el("div", "empty-state", "No sources match this filter."));
+    return;
+  }
+
+  const list = el("div", "card-list");
+  for (const card of filtered) {
+    list.appendChild(renderSourceCard(card, currentPayload));
+  }
+  contentEl.appendChild(list);
+}
+
+function applyToolPayload(structuredContent: unknown): void {
+  const parsed = parsePayload(structuredContent);
+  if (!parsed) {
+    return;
+  }
+  currentPayload = parsed;
+  setNotice(null);
+  render();
+}
+
+async function fetchSourcesState(essayId?: string): Promise<void> {
+  const mySeq = ++requestSeq;
+  isLoading = true;
+  refreshBtn.disabled = true;
+  projectSelect.disabled = true;
+  try {
+    const args: Record<string, unknown> = {};
+    if (essayId) {
+      args.essay_id = essayId;
+    }
+    const result = await app.callServerTool({
+      name: "essay_ui_sources_state",
+      arguments: args,
+    });
+    if (mySeq !== requestSeq) {
+      return;
+    }
+    if (result.isError) {
+      setNotice("Could not refresh sources for this essay.", "error");
+      return;
+    }
+    const parsed = parsePayload(result.structuredContent);
+    if (parsed) {
+      currentPayload = parsed;
+      setNotice(null);
+    } else {
+      setNotice("The server returned an unexpected sources payload.", "error");
+    }
+  } catch {
+    if (mySeq !== requestSeq) {
+      return;
+    }
+    setNotice("Could not reach the essay server to refresh sources.", "error");
+  } finally {
+    if (mySeq === requestSeq) {
+      isLoading = false;
+      render();
+    }
+  }
+}
+
+projectSelect.addEventListener("change", () => {
+  const selected = projectSelect.value.trim();
+  if (selected) {
+    void fetchSourcesState(selected);
+  }
+});
+
+refreshBtn.addEventListener("click", () => {
+  void fetchSourcesState(currentPayload?.active_essay_id ?? undefined);
+});
+
+// Register handlers BEFORE connect() so no host notification is missed.
+app.ontoolinput = () => {
+  if (!currentPayload) {
+    isLoading = true;
+    render();
+  }
+};
+
+app.ontoolresult = (result) => {
+  const parsed = parsePayload(result.structuredContent);
+  if (parsed) {
+    requestSeq += 1;
+    isLoading = false;
+    applyToolPayload(result.structuredContent);
+  } else {
+    void fetchSourcesState(currentPayload?.active_essay_id ?? undefined);
+  }
+};
+
+app.onhostcontextchanged = (ctx) => {
+  if (ctx.theme) {
+    applyDocumentTheme(ctx.theme);
+  }
+  if (ctx.styles?.variables) {
+    applyHostStyleVariables(ctx.styles.variables);
+  }
+};
+
+async function start(): Promise<void> {
+  render();
+  try {
+    await app.connect();
+    const ctx = app.getHostContext();
+    if (ctx?.theme) {
+      applyDocumentTheme(ctx.theme);
+    }
+    if (ctx?.styles?.variables) {
+      applyHostStyleVariables(ctx.styles.variables);
+    }
+    canUpdateModelContext = Boolean(app.getHostCapabilities()?.updateModelContext);
+    render();
+    if (!currentPayload) {
+      await fetchSourcesState();
+    }
+  } catch {
+    setNotice("Could not connect to the host frame.", "error");
+    render();
+  }
+}
+
+void start();

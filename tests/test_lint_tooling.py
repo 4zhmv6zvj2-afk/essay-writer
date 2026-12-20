@@ -31,7 +31,7 @@ def test_ruff_and_mypy_in_dev_extra_and_pyproject_configs():
     text = (REPO / "pyproject.toml").read_text(encoding="utf-8")
     assert "[tool.ruff]" in text
     assert "[tool.mypy]" in text
-    assert 'packages = ["essay_writer", "camp_cite", "decision_model"]' in text
+    assert 'packages = ["essay_writer", "camp_cite", "decision_model", "essay_ui"]' in text
 
 
 _SKIP_SUBPROCESS_LINT = pytest.mark.skipif(

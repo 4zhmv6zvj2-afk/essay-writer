@@ -1,0 +1,19 @@
+{
+  "name": "essay-writer-ui-sources",
+  "private": true,
+  "version": "0.17.1",
+  "type": "module",
+  "description": "Dev-time single-file MCP App bundle builder for Sources & Citations",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.2.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.0",
+    "typescript": "^5.9.0"
+  }
+}
