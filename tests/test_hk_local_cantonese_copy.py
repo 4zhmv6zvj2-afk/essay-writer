@@ -1,8 +1,7 @@
-"""Tests for pure natural spoken Hong Kong Cantonese (yue) copy and prompt cues."""
+"""Tests for natural Hong Kong university spoken Cantonese (yue) copy and prompt cues."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -49,9 +48,6 @@ _FORBIDDEN_STIFF_STRINGS = (
     "並",
     "亦",
 )
-
-_ALLOWED_ASCII_WORDS = frozenset({"Word", "yue"})
-_ASCII_WORD_RE = re.compile(r"[A-Za-z]+")
 
 
 def _checkpoint_fields(copy: CheckpointPopupCopy) -> list[str]:
@@ -155,7 +151,7 @@ def _pending(
     )
 
 
-def test_yue_copy_forbids_stiff_written_chinese_and_english_code_switching() -> None:
+def test_yue_copy_forbids_stiff_written_chinese_and_primary_school_terms() -> None:
     entries = _collect_all_yue_strings()
     assert len(entries) > 50
 
@@ -166,37 +162,33 @@ def test_yue_copy_forbids_stiff_written_chinese_and_english_code_switching() -> 
                 f"Forbidden stiff string {forbidden!r} in {label}: {text!r}"
             )
 
-        ascii_words = _ASCII_WORD_RE.findall(text)
-        unexpected = [w for w in ascii_words if w not in _ALLOWED_ASCII_WORDS]
-        assert not unexpected, (
-            f"Unexpected English code-switching {unexpected!r} in {label}: {text!r}"
-        )
-        for banned_word in ("plan", "draft", "backup", "confirm", "cancel", "skip", "stage"):
-            assert not re.search(rf"\b{banned_word}\b", text, re.IGNORECASE), (
-                f"Banned English word {banned_word!r} in {label}: {text!r}"
-            )
 
-
-def test_yue_copy_uses_natural_spoken_hk_cantonese_phrasing() -> None:
+def test_yue_copy_uses_natural_hk_uni_code_switching_phrasing() -> None:
     joined = "\n".join(text for _, text in _collect_all_yue_strings())
     for expected_phrase in (
         "份文",
-        "大綱",
+        "plan",
+        "draft",
+        "backup",
+        "check 好",
+        "Word 檔",
         "飛咗",
-        "唔會郁",
+        "唔填都得",
         "完全唔會郁",
-        "好，照大綱開始寫",
-        "等陣 — 想執下個大綱先",
+        "留返第 1 版唔郁",
+        "OK，照呢個 plan 開始寫",
+        "等陣 — 想執下個 plan 先",
         "飛咗張寫作單直接寫",
         "等等 — 寫返幾點諗法先",
-        "好，照出 Word 檔",
+        "OK，照出 Word 檔",
         "永久刪走呢份文",
-        "還原返個備份（會蓋過依家份草稿）",
-        "算喇，唔改住",
+        "還原返個 backup（會蓋過依家份 draft）",
+        "OK，save 低改動",
+        "算喇 — 唔改住",
         "開返已封存嘅科",
     ):
         assert expected_phrase in joined, (
-            f"Missing natural HK Cantonese phrase: {expected_phrase!r}"
+            f"Missing natural HK uni Cantonese phrase: {expected_phrase!r}"
         )
 
 
@@ -352,15 +344,18 @@ def test_other_languages_popups_remain_intact(lang: PopupLanguage) -> None:
     assert "HKU4002" in reopen_one_of[0]["title"]
 
 
-def test_prompts_include_spoken_hk_cantonese_cues_and_stay_under_6000_bytes() -> None:
+def test_prompts_include_hk_uni_cantonese_cues_and_stay_under_6000_bytes() -> None:
     instructions = vnext_instructions()
     assert len(instructions.encode("utf-8")) < 6_000
-    assert "spoken HK Cantonese" in instructions
+    assert "HK uni spoken Cantonese" in instructions
     assert "份文" in instructions
-    assert "大綱" in instructions
+    assert "plan" in instructions
+    assert "draft" in instructions
+    assert "Word 檔" in instructions
 
     skill = prompt_text("vnext/antigravity_skill.md", "rules")
-    assert "natural spoken HK Cantonese" in skill
+    assert "natural HK university spoken Cantonese" in skill
     assert "份文" in skill
-    assert "大綱" in skill
-    assert "草稿" in skill
+    assert "plan" in skill
+    assert "draft" in skill
+    assert "Word 檔" in skill

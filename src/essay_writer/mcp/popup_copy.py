@@ -162,10 +162,10 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
     },
     "yue": {
         "approve_plan": CheckpointPopupCopy(
-            header="檢查點 1 — 確認份文大綱",
-            decision_title="確認大綱",
-            decision_description="睇啱呢份大綱就可以開始寫英文草稿，或者先唔確認、執下個大綱先。",
-            option_titles=("好，照大綱開始寫", "等陣 — 想執下個大綱先"),
+            header="檢查點 1 — 確認份文個 plan",
+            decision_title="確認個 plan",
+            decision_description="睇啱呢個 plan 就可以開始寫英文 draft，或者先唔確認、執下個 plan 先。",
+            option_titles=("OK，照呢個 plan 開始寫", "等陣 — 想執下個 plan 先"),
             note_title="備註（唔填都得）",
             note_description="唔填都得：寫低你想改邊啲論點或者方向。",
         ),
@@ -178,10 +178,10 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
             note_description="唔填都得：講低點解飛咗，或者想要咩語氣。",
         ),
         "approve_draft": CheckpointPopupCopy(
-            header="檢查點 4 — 確認最終草稿",
-            decision_title="確認最終草稿",
-            decision_description="睇啱呢份檢查好嘅英文草稿就可以出 Word 檔，或者先唔確認、執多轉。",
-            option_titles=("好，照出 Word 檔", "等陣 — 想執多轉先"),
+            header="檢查點 4 — 確認最終 draft",
+            decision_title="確認最終 draft",
+            decision_description="睇啱呢份 check 好嘅英文 draft 就可以出 Word 檔，或者先唔確認、執多轉。",
+            option_titles=("OK，照出 Word 檔", "等陣 — 想執多轉先"),
             note_title="備註（唔填都得）",
             note_description="唔填都得：如果想改，簡單寫低要執邊度就得。",
         ),
@@ -202,10 +202,10 @@ _CHECKPOINT_COPY: Final[dict[PopupLanguage, dict[str, CheckpointPopupCopy]]] = {
             note_description="有需要可以寫低備註，唔填都得。",
         ),
         "restore_backup": CheckpointPopupCopy(
-            header="還原備份",
-            decision_title="確認還原備份",
-            decision_description="還原返呢個備份會蓋過依家份草稿，或者取消、留返依家呢份。",
-            option_titles=("還原返個備份（會蓋過依家份草稿）", "取消 — 留返依家份草稿"),
+            header="還原 backup",
+            decision_title="確認還原 backup",
+            decision_description="還原返呢個 backup，會蓋過依家份 draft 進度，或者取消、留返依家呢份。",
+            option_titles=("還原返個 backup（會蓋過依家份 draft）", "取消 — 留返依家份 draft"),
             note_title="備註（唔填都得）",
             note_description="有需要可以寫低備註，唔填都得。",
         ),
@@ -282,8 +282,8 @@ _GENERIC_COPY: Final[dict[PopupLanguage, CheckpointPopupCopy]] = {
     "yue": CheckpointPopupCopy(
         header="",
         decision_title="確認改動",
-        decision_description="揀要唔要存低呢次改動，定係唔改住。",
-        option_titles=("好，存低呢次改動", "算喇，唔改住"),
+        decision_description="揀要唔要 save 低呢次改動，定係算喇、唔改住。",
+        option_titles=("OK，save 低改動", "算喇 — 唔改住"),
         note_title="備註（唔填都得）",
         note_description="唔填都得：寫低備註或者簡單講點改。",
     ),
@@ -418,37 +418,37 @@ def roll_forward_popup_copy(
                     header=header,
                     lead=(
                         f"{prefix}我會由階段 1（題目同語氣）由頭開第 {child_num} 版，留返你啲研究檔案同紀錄，"
-                        "清走舊大綱同草稿；你都可以喺「其他階段」打「階段 2」（資料同大綱）。"
+                        "清走舊 plan 同 draft；你都可以喺「其他階段」打「階段 2」（資料同 plan）。"
                     ),
                     decision_title="由邊個階段開始",
                     decision_description=(
                         f"由階段 1（題目同語氣）由頭開第 {child_num} 版去改功課要求或者文風（留返研究檔案同紀錄），"
-                        f"或者取消、第 {parent_num} 版唔會郁。"
+                        f"或者取消、留返第 {parent_num} 版唔郁。"
                     ),
                     confirm_title="階段 1 — 題目同語氣（由頭做過）",
-                    discard_title=f"取消 — 第 {parent_num} 版唔會郁",
+                    discard_title=f"取消 — 留返第 {parent_num} 版唔郁",
                     other_stage_title="其他階段（唔填都得）",
                     other_stage_description=(
-                        "唔填都得：留空就用階段 1（題目同語氣），或者打「階段 2」（資料同大綱）。"
+                        "唔填都得：留空就用階段 1（題目同語氣），或者打「階段 2」（資料同 plan）。"
                         "由頭做過唔可以直接跳去階段 3–5。"
                     ),
                 )
             return RollForwardPopupCopy(
                 header=header,
                 lead=(
-                    f"{prefix}我會由階段 2（資料同大綱）由頭開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，"
-                    "清走舊大綱同草稿；如果想連要求同語氣都改，可以喺「其他階段」打「階段 1」。"
+                    f"{prefix}我會由階段 2（資料同 plan）由頭開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，"
+                    "清走舊 plan 同 draft；如果想連要求同語氣都改，可以喺「其他階段」打「階段 1」。"
                 ),
                 decision_title="由邊個階段開始",
                 decision_description=(
-                    f"由階段 2（資料同大綱）由頭開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，同埋清走舊大綱同草稿，"
-                    f"或者取消、第 {parent_num} 版唔會郁。"
+                    f"由階段 2（資料同 plan）由頭開第 {child_num} 版，留返功課要求、語氣、研究檔案同紀錄，同埋清走舊 plan 同 draft，"
+                    f"或者取消、留返第 {parent_num} 版唔郁。"
                 ),
-                confirm_title="階段 2 — 資料同大綱（建議）",
-                discard_title=f"取消 — 第 {parent_num} 版唔會郁",
+                confirm_title="階段 2 — 資料同 plan（建議）",
+                discard_title=f"取消 — 留返第 {parent_num} 版唔郁",
                 other_stage_title="其他階段（唔填都得）",
                 other_stage_description=(
-                    "唔填都得：留空就用階段 2（資料同大綱），或者打「階段 1」（題目同語氣）一齊改要求或者文風。"
+                    "唔填都得：留空就用階段 2（資料同 plan），或者打「階段 1」（題目同語氣）一齊改要求或者文風。"
                     "由頭做過唔可以直接跳去階段 3–5。"
                 ),
             )
@@ -457,23 +457,23 @@ def roll_forward_popup_copy(
             if parent_archived
             else f"第 {parent_num} 版完全唔會郁。"
         )
-        source_desc = "你改過嘅 Word 檔" if from_docx else "你存低咗嗰份文"
+        source_desc = "你改過嘅 Word 檔" if from_docx else "你 save 低咗嗰份文"
         return RollForwardPopupCopy(
             header=f"開第 {child_num} 版",
             lead=(
-                f"{prefix}我會用{source_desc}開第 {child_num} 版 — 揀階段 4 去檢查同執返你改過嘅地方，"
-                "或者喺「其他階段」打階段 1（題目）、階段 2（資料同大綱）或者階段 3（寫草稿）。"
+                f"{prefix}我會用{source_desc}開第 {child_num} 版 — 揀階段 4 去 check 同修改你改過嘅地方，"
+                "或者喺「其他階段」打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。"
             ),
             decision_title="由邊個階段開始",
             decision_description=(
-                f"揀階段 4（檢查同執文）去對返改過嘅地方，或者取消、第 {parent_num} 版唔會郁。"
+                f"揀階段 4（檢查同修改）去 check 返改過嘅地方，或者取消、留返第 {parent_num} 版唔郁。"
             ),
-            confirm_title="階段 4 — 檢查同執文（建議）",
-            discard_title=f"取消 — 第 {parent_num} 版唔會郁",
+            confirm_title="階段 4 — 檢查同修改（建議）",
+            discard_title=f"取消 — 留返第 {parent_num} 版唔郁",
             other_stage_title="其他階段（唔填都得）",
             other_stage_description=(
-                "唔填都得：留空就用階段 4，或者打階段 1（題目）、階段 2（資料同大綱）或者階段 3（寫草稿）。"
-                "未檢查完唔可以直接跳去階段 5（出 Word 檔）。"
+                "唔填都得：留空就用階段 4，或者打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。"
+                "未 check 好前唔可以直接跳去階段 5（出 Word 檔）。"
             ),
         )
 
@@ -689,7 +689,7 @@ def reopen_module_popup_copy(
             "唔填都得：留空就照用揀咗嘅階段（階段 1 或者階段 2；用階段 2 時要求同語氣唔會變），"
             "或者打「階段 1」一齊改要求同語氣。由頭做過唔可以跳去階段 3–5。"
             if fresh_start
-            else "唔填都得：留空就用揀咗嘅階段（預設階段 4），或者打階段 1（題目）、階段 2（資料同大綱）或者階段 3（寫草稿）。"
+            else "唔填都得：留空就用揀咗嘅階段（預設階段 4），或者打階段 1（題目）、階段 2（資料同 plan）或者階段 3（寫 draft）。"
         )
         return RollForwardPopupCopy(
             header=f"開返已封存嘅科 — {module}",
@@ -700,7 +700,7 @@ def reopen_module_popup_copy(
                 "或者取消、兩邊都完全唔會郁。"
             ),
             confirm_title=f"開返 {module} 同開第 {child_num} 版（建議）",
-            discard_title=f"取消 — {module} 同第 {parent_num} 版繼續封存",
+            discard_title=f"取消 — 留返 {module} 同第 {parent_num} 版封存唔郁",
             other_stage_title="其他階段（唔填都得）",
             other_stage_description=other_desc,
         )
