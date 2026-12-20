@@ -186,3 +186,22 @@ def test_verify_sequence_backup_strict_sha_integrity_and_unified_root(
     orig_db.symlink_to(ext_db)
     with pytest.raises(ValueError, match="damaged"):
         verify_sequence_backup(seq, sym_snap["snapshot_id"])
+
+    # FIFO manifest.json and FIFO sequence.db inside snapshot must be rejected without blocking
+    import os
+
+    if hasattr(os, "mkfifo"):
+        orig_db.unlink()
+        orig_db.write_bytes(ext_db.read_bytes())
+
+        orig_man.unlink()
+        os.mkfifo(orig_man)
+        with pytest.raises(ValueError, match="damaged"):
+            verify_sequence_backup(seq, sym_snap["snapshot_id"])
+        orig_man.unlink()
+        orig_man.write_bytes(ext_man.read_bytes())
+
+        orig_db.unlink()
+        os.mkfifo(orig_db)
+        with pytest.raises(ValueError, match=r"damaged|could not be read"):
+            verify_sequence_backup(seq, sym_snap["snapshot_id"])

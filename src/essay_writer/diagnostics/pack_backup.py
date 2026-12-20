@@ -51,9 +51,12 @@ def backups_dir(essay_id: str) -> Path:
 def _read_regular_file_nofollow(path: Path) -> bytes | None:
     if path.is_symlink():
         return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError:
@@ -61,20 +64,19 @@ def _read_regular_file_nofollow(path: Path) -> bytes | None:
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
-            os.close(fd)
             return None
         handle = os.fdopen(fd, "rb")
-    except OSError:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
-        return None
-    try:
+        fd = -1
         with handle:
             return handle.read()
     except OSError:
         return None
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def _now() -> str:
