@@ -61,6 +61,15 @@ interface SourceReviewNote {
   suggested_fix: string;
 }
 
+interface SourceDecisionVerdicts {
+  supported: number;
+  overclaims: number;
+  contradicted: number;
+  not_addressed: number;
+  uncertain: number;
+  total: number;
+}
+
 interface SourceCardView {
   source_id: string;
   status: SourceStatus;
@@ -81,6 +90,7 @@ interface SourceCardView {
   draft_citations: SourceDraftCitation[];
   review_notes: SourceReviewNote[];
   verification_status: SourceVerificationStatus | null;
+  decision_verdicts: SourceDecisionVerdicts | null;
   quotes: string[];
   printed_pages: string[];
 }
@@ -328,6 +338,33 @@ function validPdfUri(value: unknown): string | null {
   return value;
 }
 
+function parseNonNegInt(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
+}
+
+function parseDecisionVerdicts(raw: unknown): SourceDecisionVerdicts | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const fields = ["supported", "overclaims", "contradicted", "not_addressed", "uncertain"] as const;
+  for (const key of fields) {
+    const val = raw[key];
+    if (typeof val === "number" && !Number.isInteger(val)) {
+      return null;
+    }
+  }
+  const supported = parseNonNegInt(raw.supported);
+  const overclaims = parseNonNegInt(raw.overclaims);
+  const contradicted = parseNonNegInt(raw.contradicted);
+  const not_addressed = parseNonNegInt(raw.not_addressed);
+  const uncertain = parseNonNegInt(raw.uncertain);
+  const total = supported + overclaims + contradicted + not_addressed + uncertain;
+  if (total === 0) {
+    return null;
+  }
+  return { supported, overclaims, contradicted, not_addressed, uncertain, total };
+}
+
 function parsePayload(raw: unknown): SourcesViewPayload | null {
   let candidate: unknown = raw;
   if (isRecord(raw) && !Array.isArray(raw.sources) && isRecord(raw.data)) {
@@ -445,6 +482,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       draft_citations,
       review_notes,
       verification_status,
+      decision_verdicts: parseDecisionVerdicts(entry.decision_verdicts),
       quotes: asStringArray(entry.quotes),
       printed_pages: asStringArray(entry.printed_pages),
     });
@@ -560,8 +598,10 @@ function buildVerificationTooltip(
   payload: SourcesViewPayload,
 ): string {
   const status = card.verification_status;
-  const hasDoubleCheck = Boolean(payload.decision_ai_audit?.lanes.length);
-  const tail = hasDoubleCheck ? ", double-checked" : "";
+  const hasDecisionCheck =
+    Boolean(card.decision_verdicts && card.decision_verdicts.total > 0) ||
+    Boolean(payload.decision_ai_audit?.lanes.length);
+  const tail = hasDecisionCheck ? ", checked by Decision model" : "";
   if (status === "reviewed_supported") {
     return `Supported by your latest check${tail}. Hover or select for details.`;
   }
@@ -575,30 +615,6 @@ function buildVerificationTooltip(
     return "Your draft changed since the last check. Hover or select for details.";
   }
   return "Not reviewed yet. Hover or select for details.";
-}
-
-function summarizeExtraCheck(payload: SourcesViewPayload): string | null {
-  const lanes = payload.decision_ai_audit?.lanes;
-  if (!lanes || lanes.length === 0) {
-    return null;
-  }
-  const stages = new Set(lanes.map((lane) => lane.stage));
-  const hasText = stages.has("claim_audit_text");
-  const hasVisual = stages.has("claim_audit_visual");
-  const hasPlan = stages.has("plan_audit");
-  if (hasText && hasVisual) {
-    return "Double-checked against text & PDF pages";
-  }
-  if (hasText) {
-    return "Double-checked against paper text";
-  }
-  if (hasVisual) {
-    return "Double-checked against PDF pages";
-  }
-  if (hasPlan) {
-    return "Double-checked against essay plan";
-  }
-  return "Extra source check ran";
 }
 
 function buildProofPanel(
@@ -615,8 +631,7 @@ function buildProofPanel(
 
   const addItem = (kind: "ok" | "warn" | "danger" | "neutral", text: string): void => {
     const li = el("li", "proof-check-item");
-    const glyph =
-      kind === "ok" ? "✓" : kind === "neutral" ? "•" : "!";
+    const glyph = kind === "ok" ? "✓" : kind === "neutral" ? "•" : "!";
     const icon = el("span", `proof-icon proof-icon-${kind}`, glyph);
     icon.setAttribute("aria-hidden", "true");
     li.appendChild(icon);
@@ -648,26 +663,50 @@ function buildProofPanel(
     addItem("ok", "No issues found");
   }
 
-  // 4. PDF line
-  const pagesTail =
-    card.printed_pages.length > 0 ? ` (pp. ${card.printed_pages.join(", ")})` : "";
-  const excerptLabel = `${card.quotes.length} excerpt${card.quotes.length === 1 ? "" : "s"}`;
-  if (card.missing_pdf) {
-    addItem("warn", "PDF file missing");
-  } else if (card.pdf_file_uri) {
-    if (card.quotes.length > 0 || card.printed_pages.length > 0) {
-      addItem("ok", `PDF matched · ${excerptLabel}${pagesTail}`);
-    } else {
-      addItem("ok", "PDF matched");
+  // 4. Explicit Decision model verdict line(s)
+  const verdicts = card.decision_verdicts;
+  if (verdicts && verdicts.total > 0) {
+    if (verdicts.contradicted > 0) {
+      const n = verdicts.contradicted;
+      addItem(
+        "danger",
+        `Decision model: ${n === 1 ? "1 claim conflicts" : `${n} claims conflict`} with the paper`,
+      );
     }
-  } else if (card.quotes.length > 0) {
-    addItem("ok", `${excerptLabel} saved${pagesTail}`);
-  }
-
-  // 5. Extra AI check line (omitted completely when null/empty)
-  const extraCheck = summarizeExtraCheck(payload);
-  if (extraCheck) {
-    addItem("ok", extraCheck);
+    if (verdicts.overclaims > 0) {
+      const n = verdicts.overclaims;
+      addItem(
+        "warn",
+        `Decision model: ${n === 1 ? "1 claim goes further than the paper support" : `${n} claims go further than the paper support`}`,
+      );
+    }
+    if (verdicts.not_addressed > 0) {
+      const n = verdicts.not_addressed;
+      addItem(
+        "warn",
+        `Decision model: ${n === 1 ? "1 claim is not covered by the paper" : `${n} claims are not covered by the paper`}`,
+      );
+    }
+    if (verdicts.uncertain > 0) {
+      const n = verdicts.uncertain;
+      addItem(
+        "neutral",
+        `Decision model: uncertain on ${n} claim${n === 1 ? "" : "s"} — check the paper`,
+      );
+    }
+    if (
+      verdicts.contradicted === 0 &&
+      verdicts.overclaims === 0 &&
+      verdicts.not_addressed === 0 &&
+      verdicts.uncertain === 0 &&
+      verdicts.supported > 0
+    ) {
+      const s = verdicts.supported;
+      const t = verdicts.total;
+      addItem("ok", `Decision model: ${s} of ${t} claim${t === 1 ? "" : "s"} supported`);
+    }
+  } else if (payload.decision_ai_audit && payload.decision_ai_audit.lanes.length > 0) {
+    addItem("neutral", "Decision model ran on this essay");
   }
 
   innerCard.appendChild(list);
