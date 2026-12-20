@@ -460,11 +460,16 @@ def test_save_claim_graph_clears_compiled_markers_and_preserves_siblings(
     assert store.get_writing_sheet_status() == "skipped"
     assert len(store.load_tutor_comments()) == 1
 
-    # reset_for_roll_forward keeps store.essay_id unchanged when commit fails
+    # reset_for_roll_forward keeps store.essay_id unchanged when commit fails (on a cloned child DB)
+    child_db = store.db_path.parent.parent / "2" / store.db_path.name
+    child_db.parent.mkdir(parents=True, exist_ok=True)
+    child_db.write_bytes(store.db_path.read_bytes())
+    child_store = SequenceStore(seq, db_path=child_db)
+
     def boom(*_args, **_kwargs):
         raise RuntimeError("tx abort")
 
-    monkeypatch.setattr(store, "_insert_provenance", boom)
+    monkeypatch.setattr(child_store, "_insert_provenance", boom)
     with pytest.raises(RuntimeError, match="tx abort"):
-        store.reset_for_roll_forward("MOD1004AA-2", target_stage=2, parent_id=seq)
-    assert store.essay_id == seq
+        child_store.reset_for_roll_forward("MOD1004AA-2", target_stage=2, parent_id=seq)
+    assert child_store.essay_id == seq

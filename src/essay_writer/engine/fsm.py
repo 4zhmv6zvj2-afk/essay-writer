@@ -45,6 +45,7 @@ from essay_writer.domain.stylometry import (
     recommended_writing_sheet_points,
     standard_profile,
 )
+from essay_writer.domain.stylometry_cleaning import contains_cjk, scrub_excerpt
 from essay_writer.engine.evidence_verify import (
     evidence_files_fingerprint,
     load_verified_source_texts,
@@ -90,7 +91,10 @@ STUDENT_NOTE_INSTRUCTIONS: Final[str] = (
     "Preserve the student's argument order, concrete examples, and @S# citation anchors. "
     "For bullet notes: expand into plain, grammatical sentences within the student's register. "
     "For rough or broken sentences: apply minimal grammar repair only without inflating vocabulary. "
-    "For complete readable sentences: keep intact unless factual or citation repair is required."
+    "For complete readable sentences: keep intact unless factual or citation repair is required. "
+    "For notes written in Chinese, Cantonese, or mixed Chinglish: express the student's exact point "
+    "in plain, natural academic English within the student's voice register while preserving "
+    "argument order, concrete examples, and @S# anchors."
 )
 
 _SECTION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:sec|section)[-_ ]+", re.IGNORECASE)
@@ -1278,30 +1282,9 @@ def apply_micro_writing_sheet(
     )
 
     note_hashes = tuple(content_sha256(note.to_dict())[:16] for note in notes_tuple)
-    prose_texts = [note.raw_text for note in notes_tuple if note.kind != "bullet"]
+    english_notes = [note for note in notes_tuple if not contains_cjk(note.raw_text)]
+    prose_texts = [note.raw_text for note in english_notes if note.kind != "bullet"]
     bullets_only = not prose_texts
-    raw_sheet_profile = compute_stylometric_profile(
-        prose_texts if prose_texts else [note.raw_text for note in notes_tuple],
-        mode="writing_sheet",
-        sample_hashes=note_hashes,
-    )
-    if bullets_only:
-        std = standard_profile()
-        sheet_profile = StylometricProfile(
-            mode="writing_sheet",
-            sample_hashes=raw_sheet_profile.sample_hashes,
-            sentence_len_mean=max(raw_sheet_profile.sentence_len_mean, std.sentence_len_mean),
-            sentence_len_std=max(raw_sheet_profile.sentence_len_std, std.sentence_len_std),
-            clause_depth_mean=max(raw_sheet_profile.clause_depth_mean, std.clause_depth_mean),
-            nominalization_rate=raw_sheet_profile.nominalization_rate,
-            discourse_marker_rate=raw_sheet_profile.discourse_marker_rate,
-            passive_voice_ratio=raw_sheet_profile.passive_voice_ratio,
-            integral_citation_ratio=raw_sheet_profile.integral_citation_ratio,
-            long_word_rate=raw_sheet_profile.long_word_rate,
-            scrubbed_excerpts=raw_sheet_profile.scrubbed_excerpts,
-        )
-    else:
-        sheet_profile = raw_sheet_profile
 
     existing_profile = store.load_profile()
     saved_global = load_saved_stylometric_profile()
@@ -1321,12 +1304,54 @@ def apply_micro_writing_sheet(
     else:
         base_for_blend = existing_profile
 
-    sheet_weight = 0.15 if bullets_only else 0.5
-    final_profile = (
-        blend_profiles(base_for_blend, sheet_profile, sheet_weight=sheet_weight)
-        if base_for_blend is not None
-        else sheet_profile
-    )
+    if not english_notes:
+        base_profile = base_for_blend if base_for_blend is not None else standard_profile()
+        excerpts = tuple(
+            scrub_excerpt(note.raw_text) for note in notes_tuple if note.raw_text.strip()
+        )[:2]
+        final_profile = StylometricProfile(
+            mode=base_profile.mode,
+            sample_hashes=note_hashes,
+            sentence_len_mean=base_profile.sentence_len_mean,
+            sentence_len_std=base_profile.sentence_len_std,
+            clause_depth_mean=base_profile.clause_depth_mean,
+            nominalization_rate=base_profile.nominalization_rate,
+            discourse_marker_rate=base_profile.discourse_marker_rate,
+            passive_voice_ratio=base_profile.passive_voice_ratio,
+            integral_citation_ratio=base_profile.integral_citation_ratio,
+            long_word_rate=base_profile.long_word_rate,
+            scrubbed_excerpts=excerpts,
+        )
+    else:
+        raw_sheet_profile = compute_stylometric_profile(
+            prose_texts if prose_texts else [note.raw_text for note in english_notes],
+            mode="writing_sheet",
+            sample_hashes=note_hashes,
+        )
+        if bullets_only:
+            std = standard_profile()
+            sheet_profile = StylometricProfile(
+                mode="writing_sheet",
+                sample_hashes=raw_sheet_profile.sample_hashes,
+                sentence_len_mean=max(raw_sheet_profile.sentence_len_mean, std.sentence_len_mean),
+                sentence_len_std=max(raw_sheet_profile.sentence_len_std, std.sentence_len_std),
+                clause_depth_mean=max(raw_sheet_profile.clause_depth_mean, std.clause_depth_mean),
+                nominalization_rate=raw_sheet_profile.nominalization_rate,
+                discourse_marker_rate=raw_sheet_profile.discourse_marker_rate,
+                passive_voice_ratio=raw_sheet_profile.passive_voice_ratio,
+                integral_citation_ratio=raw_sheet_profile.integral_citation_ratio,
+                long_word_rate=raw_sheet_profile.long_word_rate,
+                scrubbed_excerpts=raw_sheet_profile.scrubbed_excerpts,
+            )
+        else:
+            sheet_profile = raw_sheet_profile
+
+        sheet_weight = 0.15 if bullets_only else 0.5
+        final_profile = (
+            blend_profiles(base_for_blend, sheet_profile, sheet_weight=sheet_weight)
+            if base_for_blend is not None
+            else sheet_profile
+        )
 
     latest = store.load_latest_manuscript()
     evidence = store.load_evidence()

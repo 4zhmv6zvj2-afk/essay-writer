@@ -364,4 +364,13 @@ def test_antigravity_skill_calm_fallback_notices_zero_terminal() -> None:
     assert "essay-writer --set-provider local" in skill
     assert "gcloud auth application-default login" in skill
     assert "never ask the student to open terminal" in low
-    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", skill, re.IGNORECASE)
+    # Keep plan-tier terms banned across the entire skill and keep regional
+    # wording out of the setup/reranker/fallback section (while allowing the
+    # zh-HK BCP-47 code and Hong Kong Cantonese chat-language guidance above).
+    maintenance = _section(
+        skill,
+        "### Zero-Terminal Maintenance and First-Time Setup (`essay_system`)",
+        "### Seamless Resume, Uploads, and Phase 1 — Brief & Voice",
+    )
+    assert not re.search(r"\b(?:pro|ultra)\b", skill, re.IGNORECASE)
+    assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", maintenance, re.IGNORECASE)

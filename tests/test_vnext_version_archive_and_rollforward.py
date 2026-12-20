@@ -1377,3 +1377,584 @@ def test_engine_package_has_zero_direct_docx_imports() -> None:
                 if mod == "docx" or mod.startswith("docx."):
                     offenders.append((path.name, mod))
     assert offenders == []
+
+
+# ---------------------------------------------------------------------------
+# 6. Fresh-Start Roll-Forward (fresh_start=True) Core & Store Invariants
+# ---------------------------------------------------------------------------
+
+
+def test_fresh_start_from_compiled_v1_stage2_and_stage1_and_store_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import StylometricProfile
+    from essay_writer.engine.fsm import resume_status
+
+    module = "URB9601"
+    # Build V1 unarchived first so we can attach a stylometric profile cleanly, then compile + archive.
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    v1_id = f"{module}-1"
+    v1_folder = sequence_dir(module, 1)
+    v1_folder.mkdir(parents=True, exist_ok=True)
+
+    write_standard_pdf(
+        v1_folder,
+        "sources/gonzalez-2023.pdf",
+        [
+            [
+                "4",
+                "Transit Corridors and Urban Emissions",
+                "Dedicated bus lanes reduce central congestion across peak commuter periods.",
+            ]
+        ],
+    )
+    store_v1 = SequenceStore(v1_id)
+    contract = AssignmentContract(
+        brief_sha256="b" * 64,
+        rubric_sha256="c" * 64,
+        genre="essay",
+        question="Evaluate equitable urban congestion pricing.",
+        word_band=WordBand(min_words=15, max_words=600, target_words=120),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Introduction",),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Critical Evaluation",
+                weight_percent=100.0,
+                top_band_description="Balanced source critique.",
+            ),
+        ),
+        gather_floor=1,
+    )
+    store_v1.save_contract(contract, actor="student")
+    profile = StylometricProfile(
+        mode="esl_plain",
+        sample_hashes=("e" * 64,),
+        sentence_len_mean=16.0,
+        sentence_len_std=3.5,
+        clause_depth_mean=1.4,
+        nominalization_rate=3.2,
+        discourse_marker_rate=18.0,
+        passive_voice_ratio=0.1,
+        integral_citation_ratio=0.5,
+        long_word_rate=6.0,
+        scrubbed_excerpts=("Clear student sample sentence.",),
+    )
+    store_v1.save_profile(profile, actor="student")
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Corridors and Urban Emissions",
+                authors=("González-Aliste, P.",),
+                year="2023",
+                locator="sources/gonzalez-2023.pdf",
+                printed_pages=("4",),
+                quotes=(
+                    "Dedicated bus lanes reduce central congestion across peak commuter periods.",
+                ),
+                key_findings=("Dedicated bus lanes reduce central congestion.",),
+            ),
+        )
+    )
+    verified = verify_and_open_evidence(v1_id, catalog, base_dir=v1_folder)
+    store_v1.save_evidence(verified.catalog, actor="assistant")
+    graph = ClaimGraph(
+        thesis_or_purpose="Dedicated bus lanes ease central peak congestion.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-intro",
+                claim_text="Dedicated bus lanes cut peak congestion.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="4"),),
+            ),
+        ),
+    )
+    store_v1.save_claim_graph(graph, actor="assistant")
+    store_v1.approve_plan(actor="student")
+    skip_micro_writing_sheet(store_v1, actor="student")
+    commit_section(
+        store_v1,
+        "sec-intro",
+        "Introduction",
+        (
+            "Dedicated bus lanes reduce central congestion across peak commuter periods [@S1, p. 4]. "
+            "Clear public transit investment helps cities manage commuter demand equitably."
+        ),
+        title="Urban Congestion Pricing",
+    )
+    ctx = inspect_for_review(v1_id)
+    verdict = build_review_verdict(ctx, passed=True, rubric_rows=contract.rubric_criteria)
+    assert verdict.passed is True
+    record_review_verdict(v1_id, verdict)
+    store_v1.approve_draft_for_compile(verdict.ir_sha256, actor="student")
+    compile_deliverables(v1_id, store=store_v1)
+    assert store_v1.is_version_archived() is True
+
+    # Plant research/common/brief files and stale artifacts on V1 before snapshotting.
+    kept_files: dict[str, bytes] = {
+        "brief.pdf": b"%PDF-1.4 brief",
+        "rubric.pdf": b"%PDF-1.4 rubric",
+        "common-notes.md": b"Common module guidance",
+        "extracted-text/gonzalez-2023.txt": b"Extracted source text",
+        "search-results.json": b'{"hits": []}',
+        "download-run.json": b'{"downloaded": 1}',
+        "output/research-summary.md": b"Saved research summary",
+    }
+    for rel, content in kept_files.items():
+        p = v1_folder / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(content)
+    (v1_folder / "writing-sheet.docx").write_bytes(b"stale-sheet")
+    (v1_folder / "first-draft.md").write_text("# Old first draft\n", encoding="utf-8")
+    (v1_folder / f"{module}-track-changes-v0-to-v1.docx").write_bytes(b"stale-track-changes")
+
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+    v1_prov_before = store_v1.list_provenance()
+    v1_contract = store_v1.load_contract()
+    v1_profile = store_v1.load_profile()
+    v1_evidence = store_v1.load_evidence()
+    assert v1_contract is not None and v1_profile is not None and v1_evidence is not None
+
+    # 1. Default fresh_start=True -> V2 at EVIDENCE_GRAPH (Stage 2).
+    r2 = roll_forward_sequence(v1_id, fresh_start=True)
+    v2_id = r2["essay_id"]
+    assert v2_id == f"{module}-2"
+    assert r2["target_stage"] == 2
+    assert r2["fresh_start"] is True
+    assert r2["from_docx"] is False
+    assert r2["phase"] == "EVIDENCE_GRAPH"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    v2_folder = work_dir(v2_id)
+    for rel, content in kept_files.items():
+        assert (v2_folder / rel).read_bytes() == content, rel
+    assert (v2_folder / "sources" / "gonzalez-2023.pdf").is_file()
+    for excluded in (
+        "writing-sheet.docx",
+        "first-draft.md",
+        f"{module}-final.docx",
+        f"{module}-findings.docx",
+        f"{module}-comments.docx",
+        f"{module}-provenance.json",
+        f"{module}-track-changes-v0-to-v1.docx",
+    ):
+        assert not (v2_folder / excluded).exists(), excluded
+
+    s2 = SequenceStore.open_readonly(v2_id)
+    assert s2.load_contract() == v1_contract
+    assert s2.is_contract_reopen_required() is False
+    assert s2.load_profile() == v1_profile
+    assert s2.load_evidence() == v1_evidence
+    assert s2.load_claim_graph() is None
+    assert s2.is_plan_approved() is False
+    assert s2.load_latest_manuscript() is None
+    assert s2.get_writing_sheet_status() == "pending"
+    assert s2.load_latest_review_verdict() is None
+    assert s2.is_draft_approved_for_compile() is False
+    assert s2.is_drafting_reopen_required() is False
+    assert s2.is_version_archived() is False
+    assert s2.is_compiled_for() is False
+    assert s2.list_pending_tx() == []
+
+    v2_prov = s2.list_provenance()
+    assert len(v2_prov) == len(v1_prov_before) + 1
+    assert v2_prov[:-1] == v1_prov_before
+    last_ev = v2_prov[-1]
+    assert last_ev["event_type"] == "rolled_forward"
+    assert last_ev["actor"] == "student"
+    assert last_ev["details"]["fresh_start"] is True
+    assert last_ev["details"]["target_stage"] == 2
+    assert last_ev["details"]["from_docx"] is False
+    assert last_ev["details"]["imported_docx_sha256"] is None
+    assert last_ev["details"]["ir_sha256"] is None
+
+    snap = resume_status(s2)
+    assert snap.current_phase is Phase.EVIDENCE_GRAPH
+    assert snap.plan_approved is False
+    assert snap.writing_sheet_status == "pending"
+    assert snap.drafted_section_ids == ()
+    assert snap.remaining_section_ids == ()
+    assert snap.review_passed_for_current_ir is False
+    assert snap.draft_approved_for_compile is False
+    assert snap.version_archived is False
+
+    # 2. Explicit fresh_start=True, target_stage=1 -> V3 at INGEST_CONTRACT (Stage 1).
+    r3 = roll_forward_sequence(v1_id, target_stage=1, fresh_start=True)
+    v3_id = r3["essay_id"]
+    assert v3_id == f"{module}-3"
+    assert r3["target_stage"] == 1
+    assert r3["fresh_start"] is True
+    assert r3["phase"] == "INGEST_CONTRACT"
+    s3 = SequenceStore(v3_id)
+    assert s3.is_contract_reopen_required() is True
+    assert s3.load_contract() == v1_contract
+    assert s3.load_profile() == v1_profile
+    assert s3.load_evidence() == v1_evidence
+    assert s3.load_claim_graph() is None
+    assert s3.load_latest_manuscript() is None
+    assert s3.get_writing_sheet_status() == "pending"
+    assert s3.list_provenance()[:-1] == v1_prov_before
+    assert s3.list_provenance()[-1]["details"]["target_stage"] == 1
+    assert s3.list_provenance()[-1]["details"]["fresh_start"] is True
+    # Re-saving contract clears reopen flag and advances cleanly to EVIDENCE_GRAPH with cleared plan/draft.
+    s3.save_contract(v1_contract, actor="student")
+    assert s3.is_contract_reopen_required() is False
+    assert compute_phase(s3) is Phase.EVIDENCE_GRAPH
+    assert s3.load_claim_graph() is None
+    assert s3.load_latest_manuscript() is None
+
+    # 3. Non-fresh-start roll-forward records fresh_start=False in return dict and provenance.
+    r4 = roll_forward_sequence(v1_id, target_stage=4, fresh_start=False)
+    assert r4["fresh_start"] is False
+    s4 = SequenceStore.open_readonly(r4["essay_id"])
+    assert s4.list_provenance()[-1]["details"]["fresh_start"] is False
+
+    # 4. Direct SequenceStore.reset_for_roll_forward validation.
+    with pytest.raises(TypeError, match="fresh_start"):
+        s3.reset_for_roll_forward(
+            v3_id,
+            target_stage=2,
+            parent_id=v1_id,
+            fresh_start="yes",  # type: ignore[arg-type]
+        )
+    with pytest.raises(ValueError, match="target_stage"):
+        s3.reset_for_roll_forward(v3_id, target_stage=3, parent_id=v1_id, fresh_start=True)
+    with pytest.raises(ValueError, match="target_stage"):
+        s3.reset_for_roll_forward(v3_id, target_stage=4, parent_id=v1_id, fresh_start=True)
+    v1_ms = store_v1.load_latest_manuscript()
+    assert v1_ms is not None
+    with pytest.raises(ValueError, match="imported_manuscript"):
+        s3.reset_for_roll_forward(
+            v3_id,
+            target_stage=2,
+            imported_manuscript=v1_ms,
+            parent_id=v1_id,
+            fresh_start=True,
+        )
+
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+def test_fresh_start_from_in_progress_unarchived_v1_and_symlink_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = "URB9602"
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    v1_id = f"{module}-1"
+    v1_folder = sequence_dir(module, 1)
+    v1_folder.mkdir(parents=True, exist_ok=True)
+
+    write_standard_pdf(
+        v1_folder,
+        "sources/gonzalez-2023.pdf",
+        [
+            [
+                "4",
+                "Transit Corridors",
+                "Dedicated bus lanes reduce central congestion across peak commuter periods.",
+            ]
+        ],
+    )
+    store_v1 = SequenceStore(v1_id)
+    contract = AssignmentContract(
+        brief_sha256="d" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Assess urban transit priority lanes.",
+        word_band=WordBand(min_words=10, max_words=500, target_words=100),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Introduction",),
+        rubric_criteria=(),
+        gather_floor=1,
+    )
+    store_v1.save_contract(contract, actor="student")
+    catalog = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Transit Corridors",
+                authors=("González-Aliste, P.",),
+                year="2023",
+                locator="sources/gonzalez-2023.pdf",
+                printed_pages=("4",),
+                quotes=(
+                    "Dedicated bus lanes reduce central congestion across peak commuter periods.",
+                ),
+                key_findings=("Dedicated bus lanes reduce central congestion.",),
+            ),
+        )
+    )
+    verified = verify_and_open_evidence(v1_id, catalog, base_dir=v1_folder)
+    store_v1.save_evidence(verified.catalog, actor="assistant")
+    store_v1.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Bus lanes cut peak delay.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-intro",
+                    claim_text="Bus lanes reduce congestion.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1", page="4"),),
+                ),
+            ),
+        ),
+        actor="assistant",
+    )
+    store_v1.approve_plan(actor="student")
+    skip_micro_writing_sheet(store_v1, actor="student")
+    commit_section(
+        store_v1,
+        "sec-intro",
+        "Introduction",
+        "Dedicated bus lanes reduce central congestion across peak commuter periods [@S1, p. 4].",
+    )
+    assert store_v1.is_version_archived() is False
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # Fresh start from unarchived in-progress V1 -> V2 at Stage 2.
+    r2 = roll_forward_sequence(v1_id, fresh_start=True)
+    assert r2["essay_id"] == f"{module}-2"
+    assert r2["phase"] == "EVIDENCE_GRAPH"
+    assert r2["fresh_start"] is True
+    assert r2["parent_archived"] is False
+    s2 = SequenceStore.open_readonly(r2["essay_id"])
+    assert s2.load_contract() == contract
+    assert s2.load_evidence() == verified.catalog
+    assert s2.load_claim_graph() is None
+    assert s2.load_latest_manuscript() is None
+    assert s2.get_writing_sheet_status() == "pending"
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    # Symlink refusal still holds on fresh_start=True (existing and dangling child symlinks).
+    versions_dir = v1_folder.parent
+    outside = tmp_path / "outside-fresh"
+    outside.mkdir()
+    sym_v3 = versions_dir / "3"
+    sym_v3.symlink_to(outside)
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, fresh_start=True)
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, fresh_start=True, child_number=3)
+    sym_v3.unlink()
+    sym_v3.symlink_to(tmp_path / "dangling-fresh")
+    with pytest.raises(ValueError, match="symbolic link"):
+        roll_forward_sequence(v1_id, fresh_start=True)
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    # Edited .docx and Stages 3–5 refused cleanly on roll_forward_sequence(..., fresh_start=True).
+    dummy_docx = tmp_path / "edited.docx"
+    Document().save(str(dummy_docx))
+    with pytest.raises(ValueError, match="edited Word"):
+        roll_forward_sequence(v1_id, fresh_start=True, edited_docx_path=dummy_docx)
+    for bad_stage in (3, 4, 5, "3", "4", "5", "revise"):
+        with pytest.raises(RollForwardStageError) as exc_info:
+            roll_forward_sequence(v1_id, target_stage=bad_stage, fresh_start=True)
+        assert exc_info.value.code == "invalid-roll-forward-stage"
+    with pytest.raises(TypeError, match="fresh_start"):
+        roll_forward_sequence(v1_id, fresh_start="true")  # type: ignore[arg-type]
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    from essay_writer.engine.roll_forward import (
+        _copy_parent_for_roll_forward,
+        _read_regular_file_nofollow,
+    )
+
+    module = "URB9603"
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
+    private_sidecars = (
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
+        ".decision-audit-cache.lock",
+        ".decision-audit-provenance.lock",
+        ".decision-audit-cache.LOCK",
+        "..decision-audit-cache.json.abc123.tmp",
+        "..decision-audit-provenance.json.def456.tmp",
+        ".sequence.db.abc123.TMP",
+    )
+    for name in private_sidecars:
+        sidecar = v1_folder / name
+        sidecar.write_text('{"private": true}\n', encoding="utf-8")
+        os.chmod(sidecar, 0o600)
+
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # Normal roll-forward excludes all 0600 Decision AI cache/provenance sidecars and locks.
+    r2 = roll_forward_sequence(v1_id, target_stage=4, fresh_start=False)
+    v2_folder = work_dir(r2["essay_id"])
+    for name in private_sidecars:
+        assert not (v2_folder / name).exists(), f"normal roll-forward leaked {name}"
+        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+
+    # Fresh-start roll-forward also excludes all 0600 Decision AI sidecars and locks.
+    r3 = roll_forward_sequence(v1_id, fresh_start=True)
+    v3_folder = work_dir(r3["essay_id"])
+    for name in private_sidecars:
+        assert not (v3_folder / name).exists(), f"fresh_start roll-forward leaked {name}"
+        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    # _read_regular_file_nofollow reads regular files and returns None for symlinks, dirs, FIFOs, and missing paths.
+    reg_file = tmp_path / "regular.txt"
+    reg_file.write_bytes(b"hello regular")
+    assert _read_regular_file_nofollow(reg_file) == b"hello regular"
+
+    sym_file = tmp_path / "sym.txt"
+    sym_file.symlink_to(reg_file)
+    assert _read_regular_file_nofollow(sym_file) is None
+
+    dangling_sym = tmp_path / "dangling.txt"
+    dangling_sym.symlink_to(tmp_path / "missing-target.txt")
+    assert _read_regular_file_nofollow(dangling_sym) is None
+
+    assert _read_regular_file_nofollow(tmp_path) is None
+    assert _read_regular_file_nofollow(tmp_path / "does-not-exist.txt") is None
+
+    if hasattr(os, "mkfifo"):
+        fifo_path = tmp_path / "pipe.fifo"
+        os.mkfifo(fifo_path)
+        assert _read_regular_file_nofollow(fifo_path) is None
+
+    # _copy_parent_for_roll_forward copies regular files and skips symlinked files safely.
+    copy_src = tmp_path / "copy-src"
+    copy_dst = tmp_path / "copy-dst"
+    copy_src.mkdir()
+    (copy_src / "notes.txt").write_bytes(b"keep me")
+    (copy_src / "sneaky.txt").symlink_to(reg_file)
+    (copy_src / ".Decision-Audit-Cache.JSON").write_bytes(b'{"secret": true}')
+    _copy_parent_for_roll_forward(copy_src, copy_dst)
+    assert (copy_dst / "notes.txt").read_bytes() == b"keep me"
+    assert not (copy_dst / "sneaky.txt").exists()
+    assert not (copy_dst / ".Decision-Audit-Cache.JSON").exists()
+
+
+def test_execute_roll_forward_payload_checks_parent_module_before_unarchive_and_unifies_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.roll_forward import (
+        _FRESH_START_DOCX_REFUSAL_MSG,
+        execute_roll_forward_payload,
+    )
+    from essay_writer.workspace.paths import archived_path
+
+    module = "URB9604"
+    v1_id, v1_folder, v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
+    arch = archive_module_direct(module)
+    assert arch.get("ok") is True
+    assert is_archived(module) is True
+    marker = archived_path(module)
+    marker_bytes = marker.read_bytes()
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # Mismatched parent_id vs module and malformed parent_id fail BEFORE unarchiving.
+    for bad_parent in ("OTHER999-1", "not-a-sequence-id", ""):
+        with pytest.raises(ValueError, match=f"does not belong to module {module}"):
+            execute_roll_forward_payload(
+                {
+                    "kind": "reopen_module_roll_forward",
+                    "module": module,
+                    "parent_id": bad_parent,
+                    "target_stage": 4,
+                }
+            )
+        assert is_archived(module) is True
+        assert marker.read_bytes() == marker_bytes
+        assert not sequence_dir(module, 2).exists()
+
+    # Module string carrying a version suffix also mismatches parent_id[0] before unarchiving.
+    with pytest.raises(ValueError, match=f"does not belong to module {v1_id}"):
+        execute_roll_forward_payload(
+            {
+                "kind": "reopen_module_roll_forward",
+                "module": v1_id,
+                "parent_id": v1_id,
+                "target_stage": 4,
+            }
+        )
+    assert is_archived(module) is True
+    assert marker.read_bytes() == marker_bytes
+
+    # Tampered fresh_start=True + edited_docx_path (string or non-string) raises exact unified message before unarchiving.
+    for bad_edited in (str(v1_docx), 123):
+        with pytest.raises(ValueError) as exc_info:
+            execute_roll_forward_payload(
+                {
+                    "kind": "reopen_module_roll_forward",
+                    "module": module,
+                    "parent_id": v1_id,
+                    "fresh_start": True,
+                    "target_stage": 2,
+                    "edited_docx_path": bad_edited,
+                }
+            )
+        assert str(exc_info.value) == _FRESH_START_DOCX_REFUSAL_MSG
+        assert is_archived(module) is True
+        assert marker.read_bytes() == marker_bytes
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+def test_reset_for_roll_forward_refuses_same_id_and_parent_db_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    module = "URB9605"
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
+    parent_db = v1_folder / SEQUENCE_DB_NAME
+    parent_db_bytes = parent_db.read_bytes()
+
+    parent_store = SequenceStore(v1_id)
+    with pytest.raises(ValueError, match="child_sequence_id must differ from parent_id"):
+        parent_store.reset_for_roll_forward(v1_id, target_stage=2, parent_id=v1_id)
+
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        parent_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Calling on SequenceStore(v1_id) with a mismatched parent_id is also refused.
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        parent_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=f"{module}-99")
+
+    # Non-canonical parent path pointing at parent's sequence.db is also refused.
+    dotdot_parent_db = v1_folder.parent / "1" / ".." / "1" / SEQUENCE_DB_NAME
+    dotdot_store = SequenceStore(f"{module}-2", db_path=dotdot_parent_db)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        dotdot_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Symlink pointing at parent's sequence.db is also refused before touching parent.
+    sym_db = tmp_path / "sym-sequence.db"
+    sym_db.symlink_to(parent_db)
+    sym_store = SequenceStore(f"{module}-2", db_path=sym_db)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        sym_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Hard link pointing at parent's sequence.db is also refused before touching parent.
+    hardlink_db = tmp_path / "hardlink-sequence.db"
+    os.link(parent_db, hardlink_db)
+    hardlink_store = SequenceStore(f"{module}-2", db_path=hardlink_db)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        hardlink_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Resolution failure fails closed instead of bypassing the parent DB guard.
+    orig_resolve = Path.resolve
+
+    def _boom_resolve(self: Path, strict: bool = False) -> Path:
+        if self == hardlink_db:
+            raise OSError("resolve failed")
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _boom_resolve)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        hardlink_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    assert parent_db.read_bytes() == parent_db_bytes
+    assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
