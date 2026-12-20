@@ -317,6 +317,11 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "已略過寫作表，隨時可以在對話中開始撰寫。",
     "已跳过写作表，随时可以在对话中开始撰写。",
   ],
+  "ws.stagedConfirmNotice": [
+    "Please confirm in chat to finish updating your writing sheet.",
+    "請在對話中確認，以完成更新寫作表。",
+    "请在对话中确认，以完成更新写作表。",
+  ],
   "ws.handoffSavedMsg": [
     "I saved my Writing Sheet notes for {id}. Please start drafting my essay using these notes.",
     "我已儲存 {id} 的寫作表筆記，請根據這些筆記開始撰寫論文草稿。",
@@ -352,6 +357,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.decisionModelNote": ["Decision Model note", "決策模型備註", "决策模型备注"],
   "draft.citationKept": ["Citation kept", "已保留引用", "已保留引用"],
   "draft.closeDrawer": ["Close sentence panel", "關閉句子面板", "关闭句子面板"],
+  "draft.modeLabel": ["Sentence action mode", "句子操作模式", "句子操作模式"],
   "draft.askAi": ["Ask AI", "問 AI", "问 AI"],
   "draft.edit": ["Edit", "編輯", "编辑"],
   "draft.scopeLabel": ["Edit scope", "修改範圍", "修改范围"],
@@ -1325,8 +1331,11 @@ export function fmtWsMetaSummary(
 
 export function fmtWsTargetWords(lang: UiLang, words: number): string {
   const formatted = words.toLocaleString("en-US");
-  if (lang === "zh-HK" || lang === "zh-CN") {
+  if (lang === "zh-HK") {
     return `約 ${formatted} 字`;
+  }
+  if (lang === "zh-CN") {
+    return `约 ${formatted} 字`;
   }
   return `~${formatted} words`;
 }
@@ -1369,8 +1378,11 @@ export function fmtDraftLocation(
   paragraphIndex: number,
   sentenceIndex: number,
 ): string {
-  if (lang === "zh-HK" || lang === "zh-CN") {
+  if (lang === "zh-HK") {
     return `第 ${sectionIndex} 節 · 第 ${paragraphIndex} 段 · 第 ${sentenceIndex} 句`;
+  }
+  if (lang === "zh-CN") {
+    return `第 ${sectionIndex} 节 · 第 ${paragraphIndex} 段 · 第 ${sentenceIndex} 句`;
   }
   return `Section ${sectionIndex} · P${paragraphIndex} · Sentence ${sentenceIndex}`;
 }
@@ -1380,10 +1392,23 @@ export function fmtDraftParagraphLocation(
   sectionIndex: number,
   paragraphIndex: number,
 ): string {
-  if (lang === "zh-HK" || lang === "zh-CN") {
+  if (lang === "zh-HK") {
     return `第 ${sectionIndex} 節 · 第 ${paragraphIndex} 段`;
   }
+  if (lang === "zh-CN") {
+    return `第 ${sectionIndex} 节 · 第 ${paragraphIndex} 段`;
+  }
   return `Section ${sectionIndex} · Paragraph ${paragraphIndex}`;
+}
+
+export function fmtDraftMatchesStatus(lang: UiLang, count: number): string {
+  if (lang === "zh-HK") {
+    return `找到 ${count} 個符合條件的句子`;
+  }
+  if (lang === "zh-CN") {
+    return `找到 ${count} 个符合条件的句子`;
+  }
+  return `${count} matching sentence${count === 1 ? "" : "s"}`;
 }
 
 export function fmtDraftNoteCountBadge(lang: UiLang, count: number): string {

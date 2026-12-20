@@ -1814,3 +1814,86 @@ def test_sources_html_bundle_static_invariants() -> None:
     }
     for match in re.finditer(r"/(Users|Volumes|home)/([A-Za-z0-9][A-Za-z0-9._-]*)", html):
         assert match.group(2) in allowed_segments, f"Machine path leaked: {match.group(0)}"
+
+
+def test_compiled_sources_html_visual_and_layout_contract() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None, "Compiled HTML must inline a <style> block"
+    css = style_match.group(1)
+
+    css_without_tokens = re.sub(
+        r"""(?::root|\[data-theme=["']?dark["']?\])\{[^}]*\}""",
+        "",
+        css,
+        count=2,
+    )
+    assert not re.search(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})\b", css_without_tokens), (
+        "Opaque hex color found outside :root / [data-theme=dark] token blocks"
+    )
+    css_without_shadows = re.sub(r"box-shadow:[^;}]*", "", css_without_tokens)
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b", css_without_shadows), (
+        "Hardcoded hex color found outside token blocks and translucent shadows"
+    )
+    assert "url(" not in css.lower()
+
+    prose_match = re.search(r"\.draft-para-prose\{([^}]*)\}", css)
+    assert prose_match is not None
+    prose_css = prose_match.group(1)
+    assert "text-align:justify" in prose_css
+    assert "hyphens:auto" in prose_css
+    assert "overflow-wrap:anywhere" in prose_css
+
+    drawer_match = re.search(r"(?<![a-zA-Z0-9_-])\.draft-drawer\{([^}]*)\}", css)
+    assert drawer_match is not None
+    drawer_css = drawer_match.group(1)
+    assert "max-height:" in drawer_css
+    assert "overflow-y:auto" in drawer_css
+
+    tab_row_match = re.search(r"(?<![a-zA-Z0-9_-])\.tab-row\{([^}]*)\}", css)
+    assert tab_row_match is not None
+    assert "flex-wrap:nowrap" in tab_row_match.group(1)
+
+
+def test_compiled_sources_html_a11y_and_locale_contract() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+
+    live_match = re.search(r'<div\b[^>]*\bid="sr-live"[^>]*>', html)
+    assert live_match is not None, "Persistent live status region #sr-live is missing"
+    live_tag = live_match.group(0)
+    assert 'role="status"' in live_tag
+    assert 'aria-live="polite"' in live_tag
+    assert html.index("</main>") < live_match.start(), "#sr-live must sit outside <main>"
+
+    progress_tab = re.search(r'<button\b[^>]*\bid="tab-progress"[^>]*>', html)
+    assert progress_tab is not None and 'tabindex="0"' in progress_tab.group(0)
+    for inactive_tab_id in ("tab-sources", "tab-writing-sheet", "tab-draft"):
+        tab_match = re.search(rf'<button\b[^>]*\bid="{inactive_tab_id}"[^>]*>', html)
+        assert tab_match is not None and 'tabindex="-1"' in tab_match.group(0), (
+            f"Inactive tab #{inactive_tab_id} must start with tabindex=-1"
+        )
+
+    for copy in (
+        "Please confirm in chat to finish updating your writing sheet.",
+        "請在對話中確認，以完成更新寫作表。",
+        "请在对话中确认，以完成更新写作表。",
+        "Sentence action mode",
+        "句子操作模式",
+        "matching sentence",
+        "符合條件的句子",
+        "符合条件的句子",
+        "約 ",
+        "约 ",
+        "節",
+        "节",
+    ):
+        assert copy in decoded, f"Missing expected student-facing copy in compiled HTML: {copy}"
