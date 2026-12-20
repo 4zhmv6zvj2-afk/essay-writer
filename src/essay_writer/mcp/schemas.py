@@ -213,6 +213,20 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "essay_id": {"type": "string"},
                 "contract": {"type": "object"},
                 "question": {"type": "string"},
+                "question_localized": {
+                    "type": "string",
+                    "description": (
+                        "Optional natural written Traditional/Simplified Chinese question for the "
+                        "companion UI when ui_language is zh-HK, yue, or zh-CN. Keep question in English."
+                    ),
+                },
+                "title_localized": {
+                    "type": "string",
+                    "description": (
+                        "Optional natural written Traditional/Simplified Chinese short title for the "
+                        "companion UI when ui_language is zh-HK, yue, or zh-CN."
+                    ),
+                },
                 "genre": {"type": "string", "enum": ["essay", "report", "reflective_diary"]},
                 "referencing_style": {
                     "type": "string",
@@ -344,6 +358,21 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                             "jurisdiction": {"type": "string"},
                             "court": {"type": "string"},
                             "handle": {"type": "string"},
+                            "translated_title": {
+                                "type": "string",
+                                "description": (
+                                    "Optional natural written Traditional/Simplified Chinese title "
+                                    "for the companion UI when ui_language is zh-HK, yue, or zh-CN."
+                                ),
+                            },
+                            "summary_localized": {
+                                "type": "string",
+                                "description": (
+                                    "Optional natural written Traditional/Simplified Chinese source "
+                                    "takeaway for the companion UI when ui_language is zh-HK, yue, or zh-CN. "
+                                    "Keep citations and PDF quotes in English."
+                                ),
+                            },
                         },
                         "additionalProperties": True,
                     },
@@ -358,6 +387,20 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                             "claim_id": {"type": "string"},
                             "section_id": {"type": "string"},
                             "claim_text": {"type": "string"},
+                            "claim_text_localized": {
+                                "type": "string",
+                                "description": (
+                                    "Optional natural written Traditional/Simplified Chinese claim "
+                                    "summary for the companion UI when ui_language is zh-HK, yue, or zh-CN."
+                                ),
+                            },
+                            "heading_localized": {
+                                "type": "string",
+                                "description": (
+                                    "Optional natural written Traditional/Simplified Chinese section "
+                                    "heading label for the companion UI when ui_language is zh-HK, yue, or zh-CN."
+                                ),
+                            },
                             "rhetorical_move": {
                                 "type": "string",
                                 "enum": [

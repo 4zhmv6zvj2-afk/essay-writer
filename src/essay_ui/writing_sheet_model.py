@@ -24,6 +24,7 @@ _BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
 )
 
 MAX_EXCERPT_CHARS: Final[int] = 500
+MAX_SUMMARY_CHARS: Final[int] = 400
 MAX_GOAL_CHARS: Final[int] = 280
 MAX_HEADING_CHARS: Final[int] = 160
 MAX_TITLE_CHARS: Final[int] = 200
@@ -137,6 +138,7 @@ class WritingSheetSourceRef:
     title: str
     page: str | None
     excerpt: str
+    summary: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -145,6 +147,7 @@ class WritingSheetSourceRef:
             "title": self.title,
             "page": self.page,
             "excerpt": self.excerpt,
+            "summary": self.summary,
         }
 
 
@@ -157,11 +160,13 @@ class WritingSheetPoint:
     sources: tuple[WritingSheetSourceRef, ...]
     note_text: str
     word_count: int
+    heading_subtitle: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "section_id": self.section_id,
             "heading": self.heading,
+            "heading_subtitle": self.heading_subtitle,
             "target_words": self.target_words,
             "goal": self.goal,
             "sources": [src.to_dict() for src in self.sources],
@@ -222,6 +227,7 @@ def _coerce_source_ref(item: object) -> WritingSheetSourceRef | None:
             title=_clean_single_line(item.title, max_chars=MAX_TITLE_CHARS),
             page=_clean_optional_page(item.page),
             excerpt=_clean_single_line(item.excerpt, max_chars=MAX_EXCERPT_CHARS),
+            summary=_clean_single_line(item.summary, max_chars=MAX_SUMMARY_CHARS),
         )
     if not isinstance(item, Mapping):
         return None
@@ -235,6 +241,7 @@ def _coerce_source_ref(item: object) -> WritingSheetSourceRef | None:
         title=_clean_single_line(item.get("title"), max_chars=MAX_TITLE_CHARS),
         page=_clean_optional_page(item.get("page")),
         excerpt=_clean_single_line(item.get("excerpt"), max_chars=MAX_EXCERPT_CHARS),
+        summary=_clean_single_line(item.get("summary"), max_chars=MAX_SUMMARY_CHARS),
     )
 
 
@@ -242,6 +249,7 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
     if isinstance(item, WritingSheetPoint):
         raw_section_id: object = item.section_id
         raw_heading: object = item.heading
+        raw_heading_subtitle: object = item.heading_subtitle
         raw_target: object = item.target_words
         raw_goal: object = item.goal
         raw_sources: Sequence[object] = item.sources
@@ -249,6 +257,7 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
     elif isinstance(item, Mapping):
         raw_section_id = item.get("section_id")
         raw_heading = item.get("heading")
+        raw_heading_subtitle = item.get("heading_subtitle", "")
         raw_target = item.get("target_words", 0)
         raw_goal = item.get("goal", "")
         raw_sources_obj = item.get("sources", ())
@@ -266,6 +275,9 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
     if not sec_id:
         return None
     heading = _clean_single_line(raw_heading, max_chars=MAX_HEADING_CHARS) or sec_id
+    heading_subtitle = _clean_single_line(raw_heading_subtitle, max_chars=MAX_HEADING_CHARS)
+    if heading_subtitle == heading:
+        heading_subtitle = ""
     target_val = (
         int(raw_target)
         if not isinstance(raw_target, bool)
@@ -288,6 +300,7 @@ def _coerce_point(item: object) -> WritingSheetPoint | None:
     return WritingSheetPoint(
         section_id=sec_id,
         heading=heading,
+        heading_subtitle=heading_subtitle,
         target_words=target_val,
         goal=goal,
         sources=tuple(sources_out),

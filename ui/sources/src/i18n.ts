@@ -277,6 +277,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "用自己的話寫下簡短論點、切入角度或要點…",
     "用自己的话写下简短论点、切入角度或要点…",
   ],
+  "ws.originalQuoteLabel": ["Original quote:", "英文原文節錄：", "英文原文摘录："],
   "ws.excerptLabel": ["Verified excerpt", "已核對節錄", "已核对摘录"],
   "ws.noExcerpt": [
     "No saved quote or summary for this source yet.",
@@ -349,6 +350,32 @@ const PHASE_LABELS: Record<string, LangTuple> = {
 
 export function localizePhase(lang: UiLang, phase: string): string {
   return hasKey(PHASE_LABELS, phase) ? pick(lang, PHASE_LABELS[phase]) : phase;
+}
+
+const REFERENCING_STYLE_LABELS: Record<string, LangTuple> = {
+  harvard_ctr: [
+    "Harvard (Cite Them Right, UK)",
+    "哈佛引用格式（Cite Them Right）",
+    "哈佛引用格式（Cite Them Right）",
+  ],
+  harvard_au: [
+    "Harvard (Australian / UNSW)",
+    "澳洲哈佛引用格式（UNSW）",
+    "澳大利亚哈佛引用格式（UNSW）",
+  ],
+  apa7: ["APA 7th Edition", "APA 第 7 版", "APA 第 7 版"],
+};
+
+export function localizeReferencingStyle(
+  lang: UiLang,
+  style: string,
+  fallbackLabel: string,
+): string {
+  const key = style.trim().toLowerCase();
+  if (key && hasKey(REFERENCING_STYLE_LABELS, key)) {
+    return pick(lang, REFERENCING_STYLE_LABELS[key]);
+  }
+  return fallbackLabel;
 }
 
 const MOVE_LABELS: Record<string, LangTuple> = {

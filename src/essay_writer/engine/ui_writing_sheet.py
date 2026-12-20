@@ -178,10 +178,15 @@ def _exact_note_matches_section(note: StudentSeedNote, section_id: str, heading:
     return seed_note_matches_section(note, section_id, heading)
 
 
-def _build_section_goal(claims: Sequence[ClaimNode]) -> str:
+def _build_section_goal(claims: Sequence[ClaimNode], *, use_localized: bool = False) -> str:
     parts: list[str] = []
     for claim in claims:
-        cleaned = " ".join(_scrub_opt(claim.claim_text).split()).strip()
+        raw_text = (
+            claim.claim_text_localized
+            if use_localized and claim.claim_text_localized.strip()
+            else claim.claim_text
+        )
+        cleaned = " ".join(_scrub_opt(raw_text).split()).strip()
         if not cleaned:
             continue
         if cleaned[-1] not in ".!?。！？":
@@ -198,6 +203,8 @@ def _build_section_goal(claims: Sequence[ClaimNode]) -> str:
 def _build_section_sources(
     claims: Sequence[ClaimNode],
     evidence: EvidenceCatalog | None,
+    *,
+    use_localized: bool = False,
 ) -> tuple[WritingSheetSourceRef, ...]:
     out: list[WritingSheetSourceRef] = []
     seen: set[str] = set()
@@ -211,7 +218,21 @@ def _build_section_sources(
                 continue
             seen.add(sid)
             short_cite = _scrub_opt(short_citation_for_record(rec, sid))
-            title = _scrub_opt(rec.title) if rec is not None else ""
+            if rec is not None:
+                raw_title = (
+                    rec.translated_title
+                    if use_localized and rec.translated_title.strip()
+                    else rec.title
+                )
+                title = _scrub_opt(raw_title)
+                summary = (
+                    _scrub_opt(rec.summary_localized.strip())
+                    if use_localized and rec.summary_localized.strip()
+                    else ""
+                )
+            else:
+                title = ""
+                summary = ""
             page_raw = ref.page or (
                 rec.printed_pages[0] if rec is not None and rec.printed_pages else None
             )
@@ -233,6 +254,7 @@ def _build_section_sources(
                     title=title,
                     page=page or None,
                     excerpt=excerpt,
+                    summary=summary,
                 )
             )
             if len(out) >= _MAX_SOURCES_PER_POINT:
@@ -448,9 +470,17 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
         if node.section_id:
             claims_by_section.setdefault(node.section_id, []).append(node)
 
+    ui_lang = load_ui_language()
+    use_localized = ui_lang.strip().lower() not in {"", "en"}
+    title = (
+        contract.title_localized.strip()
+        if use_localized and contract is not None and contract.title_localized.strip()
+        else project_title(manuscript, contract)
+    )
+
     points: list[WritingSheetPoint] = []
     for sec_id in selected_ids:
-        heading, _locked = resolve_section_heading(
+        english_heading, _locked = resolve_section_heading(
             sec_id,
             existing_section=existing_by_id.get(sec_id),
             planned_ids=planned_ids,
@@ -458,10 +488,22 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
         )
         sec_target = allocate_target_words(sec_id, claim_graph=claim_graph, contract=contract)
         sec_claims = claims_by_section.get(sec_id, [])
-        goal = _build_section_goal(sec_claims)
-        sources = _build_section_sources(sec_claims, evidence)
+        loc_heading = ""
+        if use_localized:
+            loc_heading = next(
+                (c.heading_localized.strip() for c in sec_claims if c.heading_localized.strip()),
+                "",
+            )
+        display_heading = loc_heading or english_heading
+        heading_subtitle = (
+            _scrub_opt(english_heading) if loc_heading and loc_heading != english_heading else ""
+        )
+        goal = _build_section_goal(sec_claims, use_localized=use_localized)
+        sources = _build_section_sources(sec_claims, evidence, use_localized=use_localized)
         matched_notes = [
-            note for note in seed_notes if _exact_note_matches_section(note, sec_id, heading)
+            note
+            for note in seed_notes
+            if _exact_note_matches_section(note, sec_id, english_heading)
         ]
         note_text = "\n".join(
             _scrub_opt(note.raw_text).strip() for note in matched_notes if note.raw_text.strip()
@@ -469,7 +511,8 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
         points.append(
             WritingSheetPoint(
                 section_id=sec_id,
-                heading=_scrub_opt(heading) or sec_id,
+                heading=_scrub_opt(display_heading) or sec_id,
+                heading_subtitle=heading_subtitle,
                 target_words=sec_target,
                 goal=goal,
                 sources=sources,
@@ -478,7 +521,6 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
             )
         )
 
-    ui_lang = load_ui_language()
     payload = build_writing_sheet_view(
         ui_language=ui_lang,
         active_essay_id=seq_id,

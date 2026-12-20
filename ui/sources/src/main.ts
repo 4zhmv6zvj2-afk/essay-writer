@@ -30,6 +30,7 @@ import {
   localizeKnownText,
   localizeMove,
   localizePhase,
+  localizeReferencingStyle,
   normalizeUiLang,
   t,
 } from "./i18n";
@@ -262,6 +263,8 @@ interface SourceCardView {
   review_notes: SourceReviewNote[];
   verification_status: SourceVerificationStatus | null;
   decision_verdicts: SourceDecisionVerdicts | null;
+  translated_title: string;
+  summary_localized: string;
   quotes: string[];
   printed_pages: string[];
 }
@@ -1220,6 +1223,8 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       review_notes,
       verification_status,
       decision_verdicts: parseDecisionVerdicts(entry.decision_verdicts),
+      translated_title: asString(entry.translated_title).trim(),
+      summary_localized: asString(entry.summary_localized).trim(),
       quotes: asStringArray(entry.quotes),
       printed_pages: asStringArray(entry.printed_pages),
     });
@@ -1713,7 +1718,13 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     const meta = el("div", "essay-meta");
     const textItems: string[] = [];
     if (payload.referencing_style_label) {
-      textItems.push(payload.referencing_style_label);
+      textItems.push(
+        localizeReferencingStyle(
+          currentLang,
+          payload.referencing_style,
+          payload.referencing_style_label,
+        ),
+      );
     }
     if (!isProgress && payload.phase) {
       textItems.push(formatPhase(payload.phase));
@@ -1799,7 +1810,18 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
   const heading = el("div", "card-heading");
   heading.appendChild(el("div", "card-citation", card.short_citation));
-  heading.appendChild(el("h3", "card-title", card.title || card.source_id));
+  const showTranslatedTitle =
+    currentLang !== "en" && Boolean(card.translated_title && card.translated_title.trim());
+  heading.appendChild(
+    el(
+      "h3",
+      "card-title",
+      showTranslatedTitle ? card.translated_title : card.title || card.source_id,
+    ),
+  );
+  if (showTranslatedTitle && card.title && card.title !== card.translated_title) {
+    heading.appendChild(el("div", "card-title-sub", card.title));
+  }
   if (card.journal) {
     heading.appendChild(el("div", "card-meta", card.journal));
   } else if (!card.formatted_reference && card.locator) {
@@ -1882,10 +1904,15 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
     article.appendChild(actions);
   }
 
-  if (card.key_findings.length > 0) {
+  const showLocalizedSummary =
+    currentLang !== "en" && Boolean(card.summary_localized && card.summary_localized.trim());
+  if (showLocalizedSummary || card.key_findings.length > 0) {
     const findingsBlock = el("div", "section-block");
     findingsBlock.appendChild(el("h4", "section-label", t(currentLang, "card.whatPaperSays")));
     const list = el("ul", "bullet-list");
+    if (showLocalizedSummary) {
+      list.appendChild(el("li", undefined, card.summary_localized));
+    }
     for (const finding of card.key_findings) {
       list.appendChild(el("li", undefined, finding));
     }

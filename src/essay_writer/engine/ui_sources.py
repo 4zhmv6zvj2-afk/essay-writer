@@ -1066,10 +1066,57 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     except (OSError, ValueError, RecursionError):
         raw_check_details = None
     ui_lang = load_ui_language()
+    use_localized = ui_lang.strip().lower() not in {"", "en"}
+    scrubbed_evidence = (
+        EvidenceCatalog(
+            records=tuple(
+                replace(
+                    rec,
+                    translated_title=(scrub(rec.translated_title) if rec.translated_title else ""),
+                    summary_localized=(
+                        scrub(rec.summary_localized) if rec.summary_localized else ""
+                    ),
+                )
+                for rec in capped_evidence.records
+            )
+        )
+        if capped_evidence is not None and use_localized
+        else capped_evidence
+    )
+    scrubbed_contract = (
+        replace(
+            contract,
+            title_localized=scrub(contract.title_localized) if contract.title_localized else "",
+            question_localized=(
+                scrub(contract.question_localized) if contract.question_localized else ""
+            ),
+        )
+        if contract is not None and use_localized
+        else contract
+    )
+    scrubbed_claim_graph = (
+        ClaimGraph(
+            thesis_or_purpose=claim_graph.thesis_or_purpose,
+            nodes=tuple(
+                replace(
+                    node,
+                    claim_text_localized=(
+                        scrub(node.claim_text_localized) if node.claim_text_localized else ""
+                    ),
+                    heading_localized=(
+                        scrub(node.heading_localized) if node.heading_localized else ""
+                    ),
+                )
+                for node in claim_graph.nodes
+            ),
+        )
+        if claim_graph is not None and use_localized
+        else claim_graph
+    )
     base_payload = build_sources_view(
-        contract=contract,
-        evidence=capped_evidence,
-        claim_graph=claim_graph,
+        contract=scrubbed_contract,
+        evidence=scrubbed_evidence,
+        claim_graph=scrubbed_claim_graph,
         manuscript=manuscript,
         review_verdict=verdict,
         projects=tuple(p.option for p in projects),

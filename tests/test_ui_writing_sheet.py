@@ -36,10 +36,12 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import parse_section_markdown
 from essay_writer.engine.fsm import next_section_slice
+from essay_writer.engine.ui_sources import load_sources_view_state
 from essay_writer.engine.ui_writing_sheet import (
     MAX_UI_NOTE_CHARS,
     MAX_UI_TOTAL_NOTE_CHARS,
     MAX_UI_WRITING_SHEET_POINTS,
+    load_writing_sheet_state,
 )
 from essay_writer.mcp.schemas import ALL_WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import (
@@ -47,8 +49,13 @@ from essay_writer.mcp.server_vnext import (
     dispatch_writer_tool,
 )
 from essay_writer.mcp.transactions import resolve_staged_tx
-from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+from essay_writer.store.sequence_db import (
+    SEQUENCE_DB_NAME,
+    SequenceStore,
+    sanitize_imported_sequence_db,
+)
 from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir, sequence_dir
+from essay_writer.workspace.ui_language import save_ui_language
 
 
 def _make_contract(
@@ -370,7 +377,7 @@ def test_autosave_coalesces_replaces_clears_and_preserves_ai_declaration(
     setup_workspace(tmp_path, monkeypatch, isolate_home=True)
     store, _seq_folder = _seed_project("URB7010-1", target_words=2000, approve_plan=True)
 
-    # First autosave creates revision 1 with genuine StudentSeedNote and profile.
+    # First autosave creates revision 1 with genuine StudentSeedNote without mutating profile.
     res1 = dispatch_writer_tool(
         "essay_ui_writing_sheet",
         {
@@ -718,6 +725,208 @@ def test_general_seed_note_not_merged_into_card_one_or_duplicated(
     assert len(general_notes) == 1
     sec_notes = [n for n in latest.seed_notes if n.section_id == first_sid]
     assert len(sec_notes) == 1
+
+
+def test_localized_ir_empty_omission_and_roundtrip() -> None:
+    contract_empty = _make_contract()
+    c_dict = contract_empty.to_dict()
+    assert "question_localized" not in c_dict
+    assert "title_localized" not in c_dict
+    assert (
+        AssignmentContract.from_dict(
+            {**c_dict, "question_localized": None, "title_localized": None}
+        )
+        == contract_empty
+    )
+
+    rec_empty = EvidenceRecord(
+        source_id="S1",
+        title="Peak Pricing",
+        authors=("Smith, Alice",),
+        year="2023",
+        locator="sources/smith2023.pdf",
+    )
+    r_dict = rec_empty.to_dict()
+    assert "summary_localized" not in r_dict
+    assert "translated_title" not in r_dict
+    assert (
+        EvidenceRecord.from_dict({**r_dict, "summary_localized": None, "translated_title": None})
+        == rec_empty
+    )
+
+    node_empty = ClaimNode(
+        claim_id="C1",
+        section_id="intro",
+        claim_text="Transit pricing lowers congestion.",
+        rhetorical_move="argument",
+        evidence_refs=(EvidenceSpanRef(source_id="S1", page="14", quote_or_fact="Peak fell."),),
+    )
+    n_dict = node_empty.to_dict()
+    assert "claim_text_localized" not in n_dict
+    assert "heading_localized" not in n_dict
+    assert (
+        ClaimNode.from_dict({**n_dict, "claim_text_localized": None, "heading_localized": None})
+        == node_empty
+    )
+
+    contract_loc = AssignmentContract.from_dict(
+        {
+            **c_dict,
+            "question_localized": "評估城市交通擁擠收費政策。",
+            "title_localized": "城市交通收費評估",
+        }
+    )
+    assert contract_loc.to_dict()["question_localized"] == "評估城市交通擁擠收費政策。"
+    assert contract_loc.to_dict()["title_localized"] == "城市交通收費評估"
+    assert contract_loc.question == contract_empty.question
+
+
+def test_localized_writing_sheet_and_sources_projections_keep_english_citations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store = SequenceStore("URB7010-1")
+    store.initialize()
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate urban transit pricing policy.",
+        referencing_style="harvard_ctr",
+        word_band=WordBand(min_words=1800, target_words=2000, max_words=2200),
+        cover_spec=CoverSpec(required_fields=("module_code",), optional_fields=()),
+        required_headings=("Introduction", "Policy Impacts"),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=50.0,
+                top_band_description="Critically synthesises peer-reviewed sources.",
+            ),
+        ),
+        gather_floor=2,
+        question_localized="評估城市交通擁擠收費政策。",
+        title_localized="城市交通收費評估",
+    )
+    store.save_contract(contract)
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Peak Pricing and Urban Mobility",
+                    authors=("Chen, Wei", "Patel, Nina"),
+                    year="2022",
+                    locator="sources/chen2022.pdf",
+                    quotes=("Transit pricing reduced peak congestion by twelve percent.",),
+                    key_findings=("Peak congestion fell after congestion pricing.",),
+                    printed_pages=("44",),
+                    translated_title="繁忙時段收費與城市流動性",
+                    summary_localized="研究顯示繁忙時段收費可將擠塞減少約一成二。",
+                ),
+            )
+        )
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Targeted pricing lowers congestion.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="intro",
+                    claim_text="Congestion pricing reduces peak traffic.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="44",
+                            quote_or_fact="Transit pricing reduced peak congestion by twelve percent.",
+                        ),
+                    ),
+                    claim_text_localized="擁擠收費能有效降低繁忙時段車流。",
+                    heading_localized="引言",
+                ),
+                ClaimNode(
+                    claim_id="C2",
+                    section_id="impacts",
+                    claim_text="Long-term effects depend on public transit supply.",
+                    rhetorical_move="synthesis",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="44",
+                            quote_or_fact="Transit pricing reduced peak congestion by twelve percent.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+
+    save_ui_language("zh-HK")
+    ws_hk = load_writing_sheet_state(essay_id="URB7010-1").payload
+    assert ws_hk.ui_language == "zh-HK"
+    assert ws_hk.essay_title == "城市交通收費評估"
+    intro_pt, impacts_pt = ws_hk.points
+    assert intro_pt.heading == "引言"
+    assert intro_pt.heading_subtitle == "Introduction"
+    assert "擁擠收費" in intro_pt.goal
+    src_hk = intro_pt.sources[0]
+    assert src_hk.short_citation == "Chen & Patel (2022)"
+    assert src_hk.title == "繁忙時段收費與城市流動性"
+    assert "減少約一成二" in src_hk.summary
+    assert "twelve percent" in src_hk.excerpt
+    # Fallback to English when localized fields omitted on a section.
+    assert impacts_pt.heading == "Policy Impacts"
+    assert impacts_pt.heading_subtitle == ""
+    assert "Long-term effects" in impacts_pt.goal
+
+    src_view_hk = load_sources_view_state(essay_id="URB7010-1").payload
+    assert src_view_hk.essay_title == "城市交通收費評估"
+    assert src_view_hk.essay_question == "評估城市交通擁擠收費政策。"
+    card_hk = src_view_hk.sources[0]
+    assert card_hk.short_citation == "Chen & Patel (2022)"
+    assert card_hk.translated_title == "繁忙時段收費與城市流動性"
+    assert "減少約一成二" in card_hk.summary_localized
+    assert "twelve percent" in card_hk.quotes[0]
+    assert card_hk.planned_claims[0].section_heading == "引言"
+    assert "擁擠收費" in card_hk.planned_claims[0].claim_text
+
+    # English UI keeps English fields clean and omits localized summaries/subtitles.
+    save_ui_language("en")
+    ws_en = load_writing_sheet_state(essay_id="URB7010-1").payload
+    assert ws_en.essay_title == "Evaluate urban transit pricing policy."
+    assert ws_en.points[0].heading == "Introduction"
+    assert ws_en.points[0].heading_subtitle == ""
+    assert ws_en.points[0].sources[0].title == "Peak Pricing and Urban Mobility"
+    assert ws_en.points[0].sources[0].summary == ""
+
+    src_view_en = load_sources_view_state(essay_id="URB7010-1").payload
+    assert src_view_en.essay_question == "Evaluate urban transit pricing policy."
+    assert src_view_en.sources[0].translated_title == ""
+    assert src_view_en.sources[0].summary_localized == ""
+
+
+def test_sanitize_imported_sequence_db_strips_forged_autosave_sha(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, seq_folder = _seed_project("URB7010-1", approve_plan=True)
+    dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": "Draft note [@S1]."}],
+        },
+    )
+    assert store.get_meta("pre_draft_autosave_ir_sha256")
+    sanitize_imported_sequence_db(
+        seq_folder / SEQUENCE_DB_NAME,
+        "URB7010-1",
+        remapped=False,
+    )
+    assert store.get_meta("pre_draft_autosave_ir_sha256") is None
 
 
 # ---------------------------------------------------------------------------

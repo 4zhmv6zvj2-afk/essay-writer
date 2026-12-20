@@ -18,11 +18,13 @@ export interface WritingSheetSourceRef {
   title: string;
   page: string | null;
   excerpt: string;
+  summary: string;
 }
 
 export interface WritingSheetPoint {
   section_id: string;
   heading: string;
+  heading_subtitle: string;
   target_words: number;
   goal: string;
   sources: WritingSheetSourceRef[];
@@ -136,12 +138,16 @@ export function parseWritingSheetPayload(raw: unknown): WritingSheetViewPayload 
         title: strVal(rawSrc.title),
         page: optStr(rawSrc.page),
         excerpt: strVal(rawSrc.excerpt),
+        summary: strVal(rawSrc.summary),
       });
     }
     const noteText = strVal(rawPt.note_text);
+    const heading = strVal(rawPt.heading, sectionId);
+    const rawSub = strVal(rawPt.heading_subtitle).trim();
     points.push({
       section_id: sectionId,
-      heading: strVal(rawPt.heading, sectionId),
+      heading,
+      heading_subtitle: rawSub && rawSub !== heading ? rawSub : "",
       target_words: nonNegInt(rawPt.target_words),
       goal: strVal(rawPt.goal),
       sources,
@@ -263,8 +269,21 @@ export function renderExcerptPeek(lang: UiLang, src: WritingSheetSourceRef): HTM
   if (src.title) {
     box.appendChild(wsEl("div", "ws-excerpt-title", src.title));
   }
-  const bodyText = src.excerpt.trim() ? `“${src.excerpt.trim()}”` : t(lang, "ws.noExcerpt");
-  box.appendChild(wsEl("p", "ws-excerpt-body", bodyText));
+  const hasSummary = src.summary.trim().length > 0;
+  if (hasSummary) {
+    box.appendChild(wsEl("p", "ws-peek-summary", src.summary.trim()));
+    if (src.excerpt.trim()) {
+      const orig = wsEl("p", "ws-peek-original-quote");
+      if (lang !== "en") {
+        orig.appendChild(wsEl("strong", undefined, `${t(lang, "ws.originalQuoteLabel")} `));
+      }
+      orig.appendChild(document.createTextNode(`“${src.excerpt.trim()}”`));
+      box.appendChild(orig);
+    }
+  } else {
+    const bodyText = src.excerpt.trim() ? `“${src.excerpt.trim()}”` : t(lang, "ws.noExcerpt");
+    box.appendChild(wsEl("p", "ws-excerpt-body", bodyText));
+  }
   return box;
 }
 
@@ -316,7 +335,12 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
     card.dataset.sectionId = pt.section_id;
 
     const header = wsEl("div", "ws-card-header");
-    header.appendChild(wsEl("h2", "ws-card-heading", pt.heading));
+    const titleWrap = wsEl("div", "ws-card-title-wrap");
+    titleWrap.appendChild(wsEl("h2", "ws-card-heading", pt.heading));
+    if (pt.heading_subtitle && pt.heading_subtitle !== pt.heading) {
+      titleWrap.appendChild(wsEl("div", "ws-card-subtitle", pt.heading_subtitle));
+    }
+    header.appendChild(titleWrap);
     if (pt.target_words > 0) {
       header.appendChild(
         wsEl("span", "ws-card-target", fmtWsTargetWords(lang, pt.target_words)),
