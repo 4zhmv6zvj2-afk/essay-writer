@@ -1338,12 +1338,12 @@ def build_activity_view(
     """Build a plain-English, float-free Progress & Review view payload."""
     lang_map = {
         "en": "en",
-        "zh-hk": "zh-hk",
-        "yue": "zh-hk",
-        "zh-cn": "zh-cn",
+        "zh-hk": "zh-HK",
+        "yue": "zh-HK",
+        "zh-cn": "zh-CN",
     }
     lang = "en"
-    if isinstance(ui_language, str):
+    if isinstance(ui_language, str) and len(ui_language) <= 256:
         cleaned = _strip_control_and_bidi(ui_language).strip().lower()
         lang = lang_map.get(cleaned, "en")
 

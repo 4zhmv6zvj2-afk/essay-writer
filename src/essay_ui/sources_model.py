@@ -65,10 +65,15 @@ _UI_LANGUAGE_CANONICAL: Final[dict[str, str]] = {
 
 
 def _normalize_sources_ui_language(raw: object) -> str:
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > 256:
         return "en"
     cleaned = "".join(
-        ch for ch in raw if ord(ch) > 0x1F and ord(ch) != 0x7F and ch not in _BIDI_CONTROL_CHARS
+        ch
+        for ch in raw
+        if ord(ch) > 0x1F
+        and ord(ch) != 0x7F
+        and not (0x80 <= ord(ch) <= 0x9F)
+        and ch not in _BIDI_CONTROL_CHARS
     )
     return _UI_LANGUAGE_CANONICAL.get(cleaned.strip().lower(), "en")
 
@@ -448,7 +453,7 @@ def _validate_pdf_file_uri(raw: object) -> str | None:
         return None
     if not raw.startswith("file:///"):
         return None
-    if "\\" in raw or "?" in raw or "#" in raw:
+    if any(tok in raw for tok in ("\\", "?", "#", "%25")):
         return None
     if _has_forbidden_control_or_bidi(raw):
         return None
@@ -457,10 +462,10 @@ def _validate_pdf_file_uri(raw: object) -> str | None:
         return None
     if "\\" in decoded or _has_forbidden_control_or_bidi(decoded):
         return None
-    if not decoded.startswith("/"):
+    if not decoded.startswith("/") or decoded.startswith("//"):
         return None
     segments = decoded.split("/")
-    if any(seg == ".." for seg in segments):
+    if any(seg == ".." or seg.startswith(".") for seg in segments if seg):
         return None
     filename = segments[-1].strip()
     if not filename or filename.lower() == ".pdf" or not filename.lower().endswith(".pdf"):
@@ -802,34 +807,61 @@ def _match_planned_claim_backing(
     return "", None
 
 
-def _has_any_float(value: Any) -> bool:
-    if isinstance(value, float):
-        return True
-    if isinstance(value, SourceDecisionVerdicts):
-        return (
-            _has_any_float(value.supported)
-            or _has_any_float(value.overclaims)
-            or _has_any_float(value.contradicted)
-            or _has_any_float(value.not_addressed)
-            or _has_any_float(value.uncertain)
-        )
-    if isinstance(value, DecisionAuditSummary):
-        return (
-            _has_any_float(value.lanes)
-            or _has_any_float(value.fallback_hop_count)
-            or _has_any_float(value.fallback_to_local_count)
-        )
-    if isinstance(value, DecisionAuditLane):
-        return (
-            _has_any_float(value.stage)
-            or _has_any_float(value.provider)
-            or _has_any_float(value.model)
-            or _has_any_float(value.prompt_version)
-        )
-    if isinstance(value, Mapping):
-        return any(_has_any_float(k) or _has_any_float(v) for k, v in value.items())
-    if isinstance(value, (list, tuple, set, frozenset)):
-        return any(_has_any_float(item) for item in value)
+def _has_any_float(value: Any, *, max_depth: int = 32) -> bool:
+    stack: list[tuple[Any, int]] = [(value, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if isinstance(cur, float):
+            return True
+        if isinstance(cur, SourceDecisionVerdicts):
+            if depth >= max_depth:
+                return True
+            next_depth = depth + 1
+            stack.extend(
+                (
+                    (cur.supported, next_depth),
+                    (cur.overclaims, next_depth),
+                    (cur.contradicted, next_depth),
+                    (cur.not_addressed, next_depth),
+                    (cur.uncertain, next_depth),
+                )
+            )
+        elif isinstance(cur, DecisionAuditSummary):
+            if depth >= max_depth:
+                return True
+            next_depth = depth + 1
+            stack.extend(
+                (
+                    (cur.lanes, next_depth),
+                    (cur.fallback_hop_count, next_depth),
+                    (cur.fallback_to_local_count, next_depth),
+                )
+            )
+        elif isinstance(cur, DecisionAuditLane):
+            if depth >= max_depth:
+                return True
+            next_depth = depth + 1
+            stack.extend(
+                (
+                    (cur.stage, next_depth),
+                    (cur.provider, next_depth),
+                    (cur.model, next_depth),
+                    (cur.prompt_version, next_depth),
+                )
+            )
+        elif isinstance(cur, Mapping):
+            if depth >= max_depth:
+                return True
+            next_depth = depth + 1
+            for k, v in cur.items():
+                stack.append((k, next_depth))
+                stack.append((v, next_depth))
+        elif isinstance(cur, (list, tuple, set, frozenset)):
+            if depth >= max_depth:
+                return True
+            next_depth = depth + 1
+            for item in cur:
+                stack.append((item, next_depth))
     return False
 
 

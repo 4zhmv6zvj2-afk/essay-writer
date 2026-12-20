@@ -461,7 +461,13 @@ function sanitizeSingleLine(text: string, maxLen: number): string {
     }
   }
   const collapsed = out.replace(/\s+/g, " ").trim();
-  return collapsed.length > maxLen ? `${collapsed.slice(0, Math.max(0, maxLen - 1))}…` : collapsed;
+  const neutralized = collapsed.replace(
+    /(?:BEGIN|END) UNTRUSTED SOURCE DATA/gi,
+    "[redacted-fence]"
+  );
+  return neutralized.length > maxLen
+    ? `${neutralized.slice(0, Math.max(0, maxLen - 1))}…`
+    : neutralized;
 }
 
 function validPdfUri(value: unknown): string | null {
