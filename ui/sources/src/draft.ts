@@ -5,6 +5,7 @@ import {
   fmtDraftLocation,
   fmtDraftNoteCountBadge,
   fmtDraftParagraphLabel,
+  fmtDraftParagraphLocation,
   fmtDraftReviewRequest,
   fmtDraftWordRatio,
   localizeKnownText,
@@ -361,19 +362,8 @@ export function findSentenceInPayload(
   return null;
 }
 
-export function buildDraftModelContextText(sent: DraftSentenceView, essayId: string | null): string {
-  const safeEssay = essayId ? sanitizeSingleLine(essayId, 64) : "";
-  const safeHeading = sanitizeSingleLine(sent.section_heading, 160);
-  const safeDisplay = sanitizeSingleLine(sent.display_text, 1200);
-  const header = safeEssay
-    ? `Selected draft sentence (${safeEssay}, Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}, Sentence ${sent.sentence_index}):`
-    : `Selected draft sentence (Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}, Sentence ${sent.sentence_index}):`;
-  const lines = [header, safeDisplay];
-  const safeCite = sanitizeSingleLine(sent.citation_summary, 300);
-  if (safeCite) {
-    lines.push(`Citation kept: ${safeCite}`);
-  }
-  for (const note of sent.notes.slice(0, 6)) {
+function appendNoteLines(lines: string[], notes: DraftSentenceNote[], limit: number): void {
+  for (const note of notes.slice(0, limit)) {
     const kindLabel =
       note.source_kind === "decision_model" ? "Decision Model note" : "Reviewer (AI) note";
     const safeLabel = sanitizeSingleLine(note.label, 120);
@@ -391,6 +381,73 @@ export function buildDraftModelContextText(sent: DraftSentenceView, essayId: str
       lines.push(`Suggested edit: ${safeFix}`);
     }
   }
+}
+
+export function buildDraftModelContextText(
+  sent: DraftSentenceView,
+  essayId: string | null,
+  scope: DraftAskScope = "sentence",
+  payload: DraftViewPayload | null = null,
+): string {
+  const safeEssay = essayId ? sanitizeSingleLine(essayId, 64) : "";
+  const safeHeading = sanitizeSingleLine(sent.section_heading, 160);
+  const lines: string[] = [];
+
+  if (scope === "paragraph") {
+    const header = safeEssay
+      ? `Selected draft paragraph (${safeEssay}, Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}):`
+      : `Selected draft paragraph (Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}):`;
+    lines.push(header);
+    const para = payload?.paragraphs.find(
+      (p) => p.section_id === sent.section_id && p.paragraph_index === sent.paragraph_index,
+    );
+    const paraSents = para ? para.sentences : [sent];
+    const proseJoined = paraSents
+      .map((s) => sanitizeSingleLine(s.display_text, 600))
+      .filter(Boolean)
+      .join(" ");
+    if (proseJoined) {
+      lines.push(proseJoined);
+    }
+    const paraNotes = paraSents.flatMap((s) => s.notes);
+    appendNoteLines(lines, paraNotes, 6);
+  } else if (scope === "section") {
+    const header = safeEssay
+      ? `Selected draft section (${safeEssay}, Section ${sent.section_index}: ${safeHeading}):`
+      : `Selected draft section (Section ${sent.section_index}: ${safeHeading}):`;
+    lines.push(header);
+    const secParas = payload
+      ? payload.paragraphs.filter((p) => p.section_id === sent.section_id)
+      : [];
+    if (secParas.length > 0) {
+      for (const p of secParas.slice(0, 8)) {
+        const pText = p.sentences
+          .map((s) => sanitizeSingleLine(s.display_text, 400))
+          .filter(Boolean)
+          .join(" ");
+        if (pText) {
+          lines.push(`P${p.paragraph_index}: ${pText}`);
+        }
+      }
+      const secNotes = secParas.flatMap((p) => p.sentences.flatMap((s) => s.notes));
+      appendNoteLines(lines, secNotes, 6);
+    } else {
+      lines.push(sanitizeSingleLine(sent.display_text, 1200));
+      appendNoteLines(lines, sent.notes, 6);
+    }
+  } else {
+    const safeDisplay = sanitizeSingleLine(sent.display_text, 1200);
+    const header = safeEssay
+      ? `Selected draft sentence (${safeEssay}, Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}, Sentence ${sent.sentence_index}):`
+      : `Selected draft sentence (Section ${sent.section_index}: ${safeHeading}, Paragraph ${sent.paragraph_index}, Sentence ${sent.sentence_index}):`;
+    lines.push(header, safeDisplay);
+    const safeCite = sanitizeSingleLine(sent.citation_summary, 300);
+    if (safeCite) {
+      lines.push(`Citation kept: ${safeCite}`);
+    }
+    appendNoteLines(lines, sent.notes, 6);
+  }
+
   const overhead = UNTRUSTED_FENCE_OPEN.length + UNTRUSTED_FENCE_CLOSE.length + 2;
   const maxBodyLen = Math.max(0, MAX_ASK_TOTAL_CHARS - overhead);
   let body = lines.join("\n");
@@ -398,6 +455,56 @@ export function buildDraftModelContextText(sent: DraftSentenceView, essayId: str
     body = `${body.slice(0, Math.max(0, maxBodyLen - 1))}…`;
   }
   return `${UNTRUSTED_FENCE_OPEN}\n${body}\n${UNTRUSTED_FENCE_CLOSE}`;
+}
+
+export function appendSentenceTextWithCitations(
+  parent: HTMLElement,
+  sent: DraftSentenceView,
+): void {
+  const text = sent.display_text;
+  const targets = Array.from(
+    new Set(
+      sent.citations
+        .map((c) => c.formatted.trim())
+        .filter((f) => f.length > 0),
+    ),
+  ).sort((a, b) => b.length - a.length);
+
+  if (targets.length === 0) {
+    parent.appendChild(document.createTextNode(text));
+    return;
+  }
+
+  let cursor = 0;
+  while (cursor < text.length) {
+    let bestStart = -1;
+    let bestLen = 0;
+    for (const target of targets) {
+      const idx = text.indexOf(target, cursor);
+      if (idx === -1) {
+        continue;
+      }
+      if (
+        bestStart === -1 ||
+        idx < bestStart ||
+        (idx === bestStart && target.length > bestLen)
+      ) {
+        bestStart = idx;
+        bestLen = target.length;
+      }
+    }
+    if (bestStart === -1) {
+      parent.appendChild(document.createTextNode(text.slice(cursor)));
+      break;
+    }
+    if (bestStart > cursor) {
+      parent.appendChild(document.createTextNode(text.slice(cursor, bestStart)));
+    }
+    parent.appendChild(
+      draftEl("span", "draft-cite-inline", text.slice(bestStart, bestStart + bestLen)),
+    );
+    cursor = bestStart + bestLen;
+  }
 }
 
 export function buildDraftAskMessage(
@@ -707,6 +814,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
 
   // Paragraph cards
   const selectedSentence = findSentenceInPayload(payload, selectedKey);
+  const effectiveScope: DraftAskScope = drawerMode === "edit" ? "sentence" : askScope;
   if (payload.paragraphs.length === 0) {
     wrap.appendChild(
       draftEl(
@@ -715,7 +823,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         isFiltered ? t(lang, "draft.noMatches") : t(lang, "draft.sectionEmpty"),
       ),
     );
-  } else {
+  } else if (isFiltered) {
     const list = draftEl("div", "draft-para-list");
     let prevSectionId: string | null = null;
     for (const para of payload.paragraphs) {
@@ -724,7 +832,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
       head.appendChild(
         draftEl("span", "draft-para-label", fmtDraftParagraphLabel(lang, para.paragraph_index)),
       );
-      if (isFiltered && para.section_id !== prevSectionId) {
+      if (para.section_id !== prevSectionId) {
         head.appendChild(
           draftEl(
             "span",
@@ -752,7 +860,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
         if (isFlagged) {
           btn.classList.add("draft-sent-flagged");
         }
-        if (isSelected) {
+        if (isSelected && effectiveScope === "sentence") {
           btn.classList.add("draft-sent-selected");
         }
 
@@ -778,37 +886,102 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
       list.appendChild(card);
     }
     wrap.appendChild(list);
+  } else {
+    const sectionBody = draftEl("div", "draft-section-body");
+    if (selectedSentence && effectiveScope === "section") {
+      sectionBody.classList.add("draft-section-selected");
+    }
+    const list = draftEl("div", "draft-para-list");
+    for (const para of payload.paragraphs) {
+      const isParaActive =
+        selectedSentence !== null &&
+        para.section_id === selectedSentence.section_id &&
+        para.paragraph_index === selectedSentence.paragraph_index;
+      const card = draftEl("section", "draft-para-card");
+      if (selectedSentence && effectiveScope === "section") {
+        card.classList.add("draft-para-card-section-selected");
+      } else if (isParaActive && effectiveScope === "paragraph") {
+        card.classList.add("draft-para-card-selected");
+      }
+      const head = draftEl("div", "draft-para-head");
+      head.appendChild(
+        draftEl("span", "draft-para-label", fmtDraftParagraphLabel(lang, para.paragraph_index)),
+      );
+      card.appendChild(head);
+
+      const prose = draftEl("p", "draft-para-prose");
+      prose.lang = "en";
+      para.sentences.forEach((sent, sIdx) => {
+        if (sIdx > 0) {
+          prose.appendChild(document.createTextNode(" "));
+        }
+        const isSelected =
+          selectedKey !== null &&
+          selectedKey.sectionId === sent.section_id &&
+          selectedKey.sentenceId === sent.sentence_id;
+        const isFlagged = sent.notes.length > 0;
+        const span = draftEl("span", "draft-sent-inline");
+        span.setAttribute("role", "button");
+        span.tabIndex = 0;
+        span.dataset.sectionId = sent.section_id;
+        span.dataset.sentenceId = sent.sentence_id;
+        span.dataset.focusKey = `draft-sent:${sent.section_id}:${sent.sentence_id}`;
+        span.setAttribute("aria-pressed", String(isSelected));
+        if (isFlagged) {
+          span.classList.add("draft-sent-inline-flagged");
+          const noteTypes = new Set(sent.notes.map((n) => n.source_kind));
+          span.title =
+            noteTypes.has("decision_model") && !noteTypes.has("reviewer")
+              ? t(lang, "draft.decisionModelNote")
+              : t(lang, "draft.reviewerNote");
+        }
+        if (isSelected && effectiveScope === "sentence") {
+          span.classList.add(
+            isFlagged ? "draft-sent-inline-selected-flagged" : "draft-sent-inline-selected",
+          );
+        }
+        appendSentenceTextWithCitations(span, sent);
+        span.addEventListener("click", () => opts.onSelectSentence(sent));
+        span.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            opts.onSelectSentence(sent);
+          }
+        });
+        prose.appendChild(span);
+      });
+      card.appendChild(prose);
+      list.appendChild(card);
+    }
+    sectionBody.appendChild(list);
+    wrap.appendChild(sectionBody);
   }
 
   // Sticky bottom Action Drawer
   if (selectedSentence) {
+    const drawerHeaderLabel =
+      effectiveScope === "paragraph"
+        ? fmtDraftParagraphLocation(
+            lang,
+            selectedSentence.section_index,
+            selectedSentence.paragraph_index,
+          )
+        : effectiveScope === "section"
+          ? `${selectedSentence.section_index}. ${selectedSentence.section_heading}`
+          : fmtDraftLocation(
+              lang,
+              selectedSentence.section_index,
+              selectedSentence.paragraph_index,
+              selectedSentence.sentence_index,
+            );
     const drawer = draftEl("aside", "draft-drawer");
     drawer.setAttribute("role", "region");
-    drawer.setAttribute(
-      "aria-label",
-      fmtDraftLocation(
-        lang,
-        selectedSentence.section_index,
-        selectedSentence.paragraph_index,
-        selectedSentence.sentence_index,
-      ),
-    );
+    drawer.setAttribute("aria-label", drawerHeaderLabel);
 
     const drawerHead = draftEl("div", "draft-drawer-head");
     const locWrap = draftEl("div", "draft-drawer-loc-wrap");
-    locWrap.appendChild(
-      draftEl(
-        "span",
-        "draft-drawer-loc",
-        fmtDraftLocation(
-          lang,
-          selectedSentence.section_index,
-          selectedSentence.paragraph_index,
-          selectedSentence.sentence_index,
-        ),
-      ),
-    );
-    if (selectedSentence.citation_summary) {
+    locWrap.appendChild(draftEl("span", "draft-drawer-loc", drawerHeaderLabel));
+    if (effectiveScope === "sentence" && selectedSentence.citation_summary) {
       locWrap.appendChild(
         draftEl(
           "span",
@@ -876,6 +1049,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     if (drawerMode === "ask") {
       const askBody = draftEl("div", "draft-ask-body");
       const scopeSelect = draftEl("select", "draft-scope-select");
+      scopeSelect.dataset.focusKey = "draft-scope-select";
       scopeSelect.setAttribute("aria-label", t(lang, "draft.scopeLabel"));
       const scopes: Array<{ value: DraftAskScope; labelKey: string }> = [
         { value: "sentence", labelKey: "draft.scopeSentence" },

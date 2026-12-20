@@ -1375,6 +1375,17 @@ export function fmtDraftLocation(
   return `Section ${sectionIndex} · P${paragraphIndex} · Sentence ${sentenceIndex}`;
 }
 
+export function fmtDraftParagraphLocation(
+  lang: UiLang,
+  sectionIndex: number,
+  paragraphIndex: number,
+): string {
+  if (lang === "zh-HK" || lang === "zh-CN") {
+    return `第 ${sectionIndex} 節 · 第 ${paragraphIndex} 段`;
+  }
+  return `Section ${sectionIndex} · Paragraph ${paragraphIndex}`;
+}
+
 export function fmtDraftNoteCountBadge(lang: UiLang, count: number): string {
   if (lang === "zh-HK") {
     return `${count} 項獨立審閱（AI） / 決策模型備註`;

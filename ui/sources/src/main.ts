@@ -3236,18 +3236,22 @@ async function syncDraftModelContext(sent: DraftSentenceView): Promise<void> {
   if (!canUpdateModelContext) {
     return;
   }
+  const effectiveScope: DraftAskScope = draftDrawerMode === "edit" ? "sentence" : draftAskScope;
+  const label =
+    effectiveScope === "paragraph"
+      ? `S${sent.section_index} P${sent.paragraph_index}`
+      : effectiveScope === "section"
+        ? `S${sent.section_index}`
+        : `S${sent.section_index} P${sent.paragraph_index} #${sent.sentence_index}`;
   try {
     await app.updateModelContext({
       content: [
         {
           type: "text",
-          text: buildDraftModelContextText(sent, draftEssayId),
+          text: buildDraftModelContextText(sent, draftEssayId, effectiveScope, draftPayload),
           _meta: {
             "com.google.antigravity/ui": {
-              label: sanitizeSingleLine(
-                `S${sent.section_index} P${sent.paragraph_index} #${sent.sentence_index}`,
-                MAX_ASK_LABEL_CHARS,
-              ),
+              label: sanitizeSingleLine(label, MAX_ASK_LABEL_CHARS),
             },
           },
         },
@@ -3638,16 +3642,26 @@ function render(): void {
         draftDrawerMode = mode;
         draftEditError = null;
         pendingFocusKey = mode === "ask" ? "draft-mode-ask" : "draft-mode-edit";
-        if (mode === "edit" && draftSelectedKey) {
+        if (draftSelectedKey) {
           const sent = findSentenceInPayload(draftPayload, draftSelectedKey);
           if (sent) {
-            draftEditText = sent.prose_text;
+            if (mode === "edit") {
+              draftEditText = sent.prose_text;
+            }
+            void syncDraftModelContext(sent);
           }
         }
         render();
       },
       onChangeAskScope: (scope) => {
         draftAskScope = scope;
+        pendingFocusKey = "draft-scope-select";
+        if (draftSelectedKey) {
+          const sent = findSentenceInPayload(draftPayload, draftSelectedKey);
+          if (sent) {
+            void syncDraftModelContext(sent);
+          }
+        }
         render();
       },
       onAskInput: (text) => {
