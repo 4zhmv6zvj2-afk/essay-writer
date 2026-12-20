@@ -709,7 +709,168 @@ def test_resolve_verified_pdf_uri_security_matrix(
 
 
 # ---------------------------------------------------------------------------
-# 6. Reviewer isolation and live stdio E2E
+# 6. Decision AI audit provenance (read-only, fail-closed, float-free)
+# ---------------------------------------------------------------------------
+
+
+def _assert_no_floats(value: Any, path: str = "$") -> None:
+    if isinstance(value, float):
+        raise AssertionError(f"Unexpected float at {path}: {value!r}")
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _assert_no_floats(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for idx, item in enumerate(value):
+            _assert_no_floats(item, f"{path}[{idx}]")
+
+
+def test_ui_sources_state_surfaces_decision_ai_audit_and_draft_citations_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_folder, _pdf, ir_sha = _seed_rich_essay(
+        ws, "PRO7001-1", referencing_style="apa7", with_verdict=True, verdict_matches_ir=True
+    )
+    prov_doc = {
+        "schema_version": 1,
+        "provenance_runs": [
+            {
+                "stage": "discovery_rerank",
+                "providers_used": [
+                    {"provider": "typesafe", "model": "ts-rerank", "prompt_version": "v2"}
+                ],
+                "fallback_hops": [
+                    {
+                        "failed_provider": "typesafe",
+                        "outcome": "rate_limited",
+                        "backup_used": None,
+                        "fallback_to_local": True,
+                    }
+                ],
+            },
+            {
+                "stage": "claim_audit_text",
+                "providers_used": [
+                    {"provider": "gemini", "model": "gemini-test", "prompt_version": "v1"}
+                ],
+                "fallback_hops": [
+                    {
+                        "failed_provider": "openrouter",
+                        "outcome": "timeout",
+                        "backup_used": "gemini",
+                        "fallback_to_local": False,
+                    }
+                ],
+            },
+        ],
+    }
+    prov_path = seq_folder / ".decision-audit-provenance.json"
+    prov_bytes = (json.dumps(prov_doc) + "\n").encode("utf-8")
+    prov_path.write_bytes(prov_bytes)
+    db_path = seq_folder / SEQUENCE_DB_NAME
+    db_bytes_before = db_path.read_bytes()
+
+    res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "PRO7001-1"})
+    assert res.is_error is False
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+
+    _assert_no_floats(data)
+    assert data["manuscript_revision"] == 1
+    assert data["manuscript_sha_short"] == ir_sha[:8]
+
+    audit = data["decision_ai_audit"]
+    assert audit is not None
+    assert [lane["stage"] for lane in audit["lanes"]] == [
+        "claim_audit_text",
+        "discovery_rerank",
+    ]
+    assert audit["fallback_hop_count"] == 2
+    assert audit["fallback_to_local_count"] == 1
+
+    by_sid = {s["source_id"]: s for s in data["sources"]}
+    s1 = by_sid["S1"]
+    assert s1["verification_status"] == "review_flagged"
+    assert len(s1["draft_citations"]) == 1
+    assert s1["draft_citations"][0]["backing_quote"] == "reduced peak congestion by twelve percent"
+
+    # Strictly read-only: no lock sidecars created and files untouched.
+    assert not (seq_folder / ".decision-audit-provenance.lock").exists()
+    assert not (seq_folder / ".decision-audit-cache.lock").exists()
+    assert prov_path.read_bytes() == prov_bytes
+    assert db_path.read_bytes() == db_bytes_before
+
+
+def test_ui_sources_state_decision_ai_audit_fails_closed_on_bad_sidecars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_folder, _pdf, _ir_sha = _seed_rich_essay(ws, "PFC7002-1")
+    prov_path = seq_folder / ".decision-audit-provenance.json"
+
+    # 1. Symlinked sidecar -> fail closed to None without leaking paths.
+    secret_target = tmp_path / "secret-dir" / "target-prov.json"
+    secret_target.parent.mkdir(parents=True, exist_ok=True)
+    secret_target.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provenance_runs": [
+                    {
+                        "stage": "plan_audit",
+                        "providers_used": [{"provider": "gemini", "model": "gemini-test"}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    prov_path.symlink_to(secret_target)
+    res_sym = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "PFC7002-1"})
+    assert res_sym.is_error is False
+    assert res_sym.structured_content is not None
+    assert res_sym.structured_content["data"]["decision_ai_audit"] is None
+    serialized_sym = json.dumps(res_sym.structured_content)
+    assert str(secret_target) not in serialized_sym
+    assert "secret-dir" not in serialized_sym
+    assert "target-prov.json" not in serialized_sym
+    prov_path.unlink()
+
+    # 2. Malformed JSON sidecar -> fail closed to None.
+    prov_path.write_text("{not valid json", encoding="utf-8")
+    res_bad_json = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "PFC7002-1"})
+    assert res_bad_json.is_error is False
+    assert res_bad_json.structured_content is not None
+    assert res_bad_json.structured_content["data"]["decision_ai_audit"] is None
+
+    # 3. Float-containing sidecar -> fail closed to None.
+    prov_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provenance_runs": [
+                    {
+                        "stage": "plan_audit",
+                        "score": 0.95,
+                        "providers_used": [{"provider": "gemini", "model": "gemini-test"}],
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_float = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "PFC7002-1"})
+    assert res_float.is_error is False
+    assert res_float.structured_content is not None
+    assert res_float.structured_content["data"]["decision_ai_audit"] is None
+    _assert_no_floats(res_float.structured_content["data"])
+
+    assert not (seq_folder / ".decision-audit-provenance.lock").exists()
+    assert not (seq_folder / ".decision-audit-cache.lock").exists()
+
+
+# ---------------------------------------------------------------------------
+# 7. Reviewer isolation and live stdio E2E
 # ---------------------------------------------------------------------------
 
 
