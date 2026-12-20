@@ -943,34 +943,93 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
         from_docx = bool(pending.payload.get("from_docx"))
+        fresh_start = bool(pending.payload.get("fresh_start"))
         parent_archived = bool(pending.payload.get("parent_archived", True))
-        if from_docx and parent_archived:
-            lead = (
-                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                f"I'll start Version {child_num} from your edited Word file — choose Stage 4 to check "
-                "and review your edits, or type Stage 1 (brief), Stage 2 (sources and plan), or "
-                "Stage 3 (drafting) in Other stage."
-            )
-        elif from_docx:
-            lead = (
-                f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
-                "edited Word file — choose Stage 4 to check and review your edits, or type Stage 1 "
-                "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
-            )
-        elif parent_archived:
-            lead = (
-                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-                f"I'll start Version {child_num} from your saved essay — choose Stage 4 to check and "
-                "revise your draft, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 "
-                "(drafting) in Other stage."
-            )
+        if fresh_start:
+            target_stage = 1 if pending.payload.get("target_stage") == 1 else 2
+            header = f"Start Version {child_num} (Fresh start)"
+            if target_stage == 1:
+                lead = (
+                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                    f"I'll start Version {child_num} fresh from Stage 1 (Brief and voice), keeping your "
+                    "research files and provenance while clearing the old plan and draft — or type "
+                    "Stage 2 (Evidence and plan) in Other stage."
+                    if parent_archived
+                    else f"Version {parent_num} stays untouched. I'll start Version {child_num} fresh "
+                    "from Stage 1 (Brief and voice), keeping your research files and provenance while "
+                    "clearing the old plan and draft — or type Stage 2 (Evidence and plan) in Other stage."
+                )
+                confirm_title = "Stage 1 — Brief and voice (fresh start)"
+                decision_desc = (
+                    f"Start Version {child_num} fresh from Stage 1 (Brief and voice) to update your "
+                    "brief or voice profile while keeping research files and provenance, "
+                    f"or cancel to keep Version {parent_num} as it is."
+                )
+                other_desc = (
+                    "Optional: leave blank for Stage 1 (brief and voice), or type Stage 2 "
+                    "(Evidence and plan). Stages 3–5 are not available for a fresh start."
+                )
+            else:
+                lead = (
+                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                    f"I'll start Version {child_num} fresh from Stage 2 (Evidence and plan), keeping your "
+                    "brief, voice profile, research files, and provenance while clearing the old plan and "
+                    "draft — or type Stage 1 (brief and voice) in Other stage to change those too."
+                    if parent_archived
+                    else f"Version {parent_num} stays untouched. I'll start Version {child_num} fresh "
+                    "from Stage 2 (Evidence and plan), keeping your brief, voice profile, research files, "
+                    "and provenance while clearing the old plan and draft — or type Stage 1 (brief and "
+                    "voice) in Other stage to change those too."
+                )
+                confirm_title = "Stage 2 — Evidence and plan (Recommended)"
+                decision_desc = (
+                    f"Start Version {child_num} fresh from Stage 2 (Evidence and plan), keeping your "
+                    "brief, voice profile, research files, and provenance while clearing the old plan "
+                    f"and draft, or cancel to keep Version {parent_num} as it is."
+                )
+                other_desc = (
+                    "Optional: leave blank for Stage 2 (Evidence and plan), or type Stage 1 "
+                    "(brief and voice) if you also want to change the brief or voice profile. "
+                    "Stages 3–5 are not available for a fresh start."
+                )
         else:
-            lead = (
-                f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
-                "saved essay — choose Stage 4 to check and revise your draft, or type Stage 1 "
-                "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
+            if from_docx and parent_archived:
+                lead = (
+                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                    f"I'll start Version {child_num} from your edited Word file — choose Stage 4 to check "
+                    "and review your edits, or type Stage 1 (brief), Stage 2 (sources and plan), or "
+                    "Stage 3 (drafting) in Other stage."
+                )
+            elif from_docx:
+                lead = (
+                    f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
+                    "edited Word file — choose Stage 4 to check and review your edits, or type Stage 1 "
+                    "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
+                )
+            elif parent_archived:
+                lead = (
+                    f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                    f"I'll start Version {child_num} from your saved essay — choose Stage 4 to check and "
+                    "revise your draft, or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 "
+                    "(drafting) in Other stage."
+                )
+            else:
+                lead = (
+                    f"Version {parent_num} stays untouched. I'll start Version {child_num} from your "
+                    "saved essay — choose Stage 4 to check and revise your draft, or type Stage 1 "
+                    "(brief), Stage 2 (sources and plan), or Stage 3 (drafting) in Other stage."
+                )
+            header = f"Start Version {child_num}"
+            confirm_title = "Stage 4 — Verify and revise (Recommended)"
+            decision_desc = (
+                "Choose Stage 4 (Verify and revise) to check and review your edits, "
+                f"or cancel to keep Version {parent_num} as it is."
             )
-        header = f"Start Version {child_num}"
+            other_desc = (
+                "Optional: leave blank for Stage 4, or type Stage 1 (brief), "
+                "Stage 2 (sources and plan), or Stage 3 (drafting). "
+                "Stage 5 (final Word export) is not allowed until edits are checked."
+            )
         message = (
             f"{header}\n\n{lead}\n\n{preview_excerpt}" if preview_excerpt else f"{header}\n\n{lead}"
         )
@@ -982,21 +1041,14 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
                 "properties": {
                     "decision": _titled_decision_schema(
                         title="Starting stage",
-                        description=(
-                            "Choose Stage 4 (Verify and revise) to check and review your edits, "
-                            f"or cancel to keep Version {parent_num} as it is."
-                        ),
-                        confirm_title="Stage 4 — Verify and revise (Recommended)",
+                        description=decision_desc,
+                        confirm_title=confirm_title,
                         discard_title=f"Cancel — keep Version {parent_num} as it is",
                     ),
                     "other_stage": {
                         "type": "string",
                         "title": "Other stage (optional)",
-                        "description": (
-                            "Optional: leave blank for Stage 4, or type Stage 1 (brief), "
-                            "Stage 2 (sources and plan), or Stage 3 (drafting). "
-                            "Stage 5 (final Word export) is not allowed until edits are checked."
-                        ),
+                        "description": other_desc,
                     },
                 },
                 "required": ["decision"],
@@ -1006,6 +1058,15 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
         module = str(pending.payload.get("module") or "this module")
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
+        fresh_start = bool(pending.payload.get("fresh_start"))
+        other_desc = (
+            "Optional: leave blank for the selected fresh-start stage (default Stage 2), "
+            "or type Stage 1 (brief and voice) to change those too. "
+            "Stages 3–5 are not available for a fresh start."
+            if fresh_start
+            else "Optional: leave blank for the selected stage (default Stage 4), "
+            "or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
+        )
         header = f"Reopen Archived Module — {module}"
         message = (
             f"{header}\n\n{pending.summary}\n\n{preview_excerpt}"
@@ -1030,10 +1091,7 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
                     "other_stage": {
                         "type": "string",
                         "title": "Other stage (optional)",
-                        "description": (
-                            "Optional: leave blank for the selected stage (default Stage 4), "
-                            "or type Stage 1 (brief), Stage 2 (sources and plan), or Stage 3 (drafting)."
-                        ),
+                        "description": other_desc,
                     },
                 },
                 "required": ["decision"],
