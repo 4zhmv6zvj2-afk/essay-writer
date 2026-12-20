@@ -438,6 +438,12 @@ body {
   gap: 6px 8px;
 }
 
+.verify-proof-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
 .verify-pill-btn {
   appearance: none;
   cursor: pointer;
@@ -461,17 +467,40 @@ body {
   opacity: 0.78;
 }
 
-.verify-pill-btn[aria-expanded="true"] .verify-chevron {
+.verify-proof-wrap:hover .verify-chevron,
+.verify-proof-wrap:focus-within .verify-chevron,
+.verify-proof-wrap[data-pinned="true"] .verify-chevron {
   transform: rotate(180deg);
 }
 
 .proof-panel {
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--ui-bg-secondary);
-  border: 1px solid var(--ui-border-secondary);
+  display: none;
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 30;
+  width: min(330px, calc(100vw - 56px));
+  padding-top: 6px;
+}
+
+.verify-proof-wrap:hover > .proof-panel,
+.verify-proof-wrap:focus-within > .proof-panel,
+.verify-proof-wrap[data-pinned="true"] > .proof-panel {
+  display: block;
+}
+
+.proof-panel-card {
+  background: var(--ui-bg-primary);
+  border: 1px solid var(--ui-border-primary);
+  border-radius: 10px;
+  padding: 11px 13px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   font-size: 12px;
   line-height: 1.48;
+}
+
+[data-theme="dark"] .proof-panel-card {
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
 }
 
 .proof-list {

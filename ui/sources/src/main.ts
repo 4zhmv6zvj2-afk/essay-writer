@@ -578,7 +578,9 @@ function buildProofPanel(
 ): HTMLElement {
   const panel = el("div", "proof-panel");
   panel.id = panelId;
-  panel.hidden = true;
+  panel.setAttribute("role", "region");
+  panel.setAttribute("aria-label", `Verification proof for @${card.source_id}`);
+  const innerCard = el("div", "proof-panel-card");
   const dl = el("dl", "proof-list");
 
   const addRow = (term: string, valueNode: Node | string): void => {
@@ -690,14 +692,31 @@ function buildProofPanel(
     );
   }
 
-  panel.appendChild(dl);
+  innerCard.appendChild(dl);
+  panel.appendChild(innerCard);
   return panel;
+}
+
+function unpinAllProofPanels(exceptWrap?: HTMLElement): void {
+  const pinned = document.querySelectorAll('.verify-proof-wrap[data-pinned="true"]');
+  for (const node of pinned) {
+    if (exceptWrap && node === exceptWrap) {
+      continue;
+    }
+    if (node instanceof HTMLElement) {
+      delete node.dataset.pinned;
+      const btn = node.querySelector(".verify-pill-btn");
+      if (btn) {
+        btn.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
 }
 
 function buildVerificationControl(
   card: SourceCardView,
   payload: SourcesViewPayload,
-): { button: HTMLButtonElement; panel: HTMLElement } | null {
+): HTMLElement | null {
   const status = card.verification_status;
   if (!status) {
     return null;
@@ -721,21 +740,31 @@ function buildVerificationControl(
 
   const safeId = card.source_id.replace(/[^A-Za-z0-9_-]/g, "");
   const panelId = `proof-panel-${safeId || "source"}`;
+  const wrap = el("div", "verify-proof-wrap");
   const panel = buildProofPanel(panelId, card, payload);
 
   const btn = el("button", `pill ${toneClass} verify-pill-btn`);
   btn.type = "button";
   btn.setAttribute("aria-expanded", "false");
   btn.setAttribute("aria-controls", panelId);
-  btn.title = buildVerificationTooltip(card, payload);
+  btn.setAttribute("aria-label", `${label} — ${buildVerificationTooltip(card, payload)}`);
   btn.appendChild(document.createTextNode(label));
   btn.appendChild(createVerifyChevron());
-  btn.addEventListener("click", () => {
-    const nextOpen = panel.hidden;
-    panel.hidden = !nextOpen;
-    btn.setAttribute("aria-expanded", String(nextOpen));
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const isPinned = wrap.dataset.pinned === "true";
+    unpinAllProofPanels(wrap);
+    if (isPinned) {
+      delete wrap.dataset.pinned;
+      btn.setAttribute("aria-expanded", "false");
+    } else {
+      wrap.dataset.pinned = "true";
+      btn.setAttribute("aria-expanded", "true");
+    }
   });
-  return { button: btn, panel };
+  wrap.appendChild(btn);
+  wrap.appendChild(panel);
+  return wrap;
 }
 
 function buildDraftProofPair(
@@ -1138,12 +1167,9 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
     headerRow.appendChild(el("h4", "section-label", "Used in your essay"));
     const verifyControl = buildVerificationControl(card, payload);
     if (verifyControl) {
-      headerRow.appendChild(verifyControl.button);
+      headerRow.appendChild(verifyControl);
     }
     usageBlock.appendChild(headerRow);
-    if (verifyControl) {
-      usageBlock.appendChild(verifyControl.panel);
-    }
 
     if (card.draft_citations.length > 0) {
       const pairsWrap = el("div", "usage-pairs");
@@ -1404,6 +1430,33 @@ async function fetchSourcesState(essayId?: string): Promise<void> {
     }
   }
 }
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (target instanceof Node) {
+    const wraps = document.querySelectorAll('.verify-proof-wrap[data-pinned="true"]');
+    for (const node of wraps) {
+      if (node instanceof HTMLElement && !node.contains(target)) {
+        delete node.dataset.pinned;
+        const btn = node.querySelector(".verify-pill-btn");
+        if (btn) {
+          btn.setAttribute("aria-expanded", "false");
+        }
+      }
+    }
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") {
+    return;
+  }
+  unpinAllProofPanels();
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.closest(".verify-proof-wrap")) {
+    active.blur();
+  }
+});
 
 projectSelect.addEventListener("change", () => {
   const selected = projectSelect.value.trim();
