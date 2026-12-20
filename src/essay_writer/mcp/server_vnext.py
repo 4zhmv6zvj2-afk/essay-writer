@@ -39,12 +39,14 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import (
     MIN_PROTOCOL_VERSION,
+    MODULE_DELETE_STAGED_ACTIONS,
     MRTR_CONFIRM_INPUT_KEY,
     ROLL_FORWARD_STAGED_ACTIONS,
     SUPPORTED_PROTOCOL_VERSIONS,
     attempt_form_elicitation,
     build_mrtr_input_required,
     is_valid_tx_id,
+    load_module_delete_action,
     load_roll_forward_action,
     parse_elicitation_response,
     supports_elicitation,
@@ -66,7 +68,7 @@ from essay_writer.mcp.tool_project import handle_project
 from essay_writer.mcp.tool_research import handle_research
 from essay_writer.mcp.tool_review import handle_review
 from essay_writer.mcp.tool_system import handle_system
-from essay_writer.mcp.transactions import resolve_staged_tx
+from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.resolvers import (
@@ -74,6 +76,7 @@ from essay_writer.research.resolvers import (
     openalex_snowball,
 )
 from essay_writer.research.search import essay_dig
+from essay_writer.workspace.paths import sequence_number
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     normalize_version_target,
@@ -214,7 +217,7 @@ _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
     ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
     ("essay_system", "backups"): frozenset({"restore_backup"}),
-    ("essay_project", "delete"): frozenset({"delete_project"}),
+    ("essay_project", "delete"): frozenset({"delete_project", "delete_module"}),
     ("essay_project", "create"): ROLL_FORWARD_STAGED_ACTIONS,
     ("essay_project", "clone"): ROLL_FORWARD_STAGED_ACTIONS,
     ("essay_intake", "upload_file"): ROLL_FORWARD_STAGED_ACTIONS,
@@ -231,20 +234,20 @@ def _load_staged_pending(
     result: types.CallToolResult,
     *,
     arguments: Mapping[str, Any] | None,
-) -> tuple[PendingAction | None, bool, types.CallToolResult | None]:
+) -> tuple[PendingAction | None, StagedTxKind | None, types.CallToolResult | None]:
     """Load the staged ``PendingAction`` referenced by a tool result, or an error result."""
     if result.is_error or not isinstance(result.structured_content, Mapping):
-        return None, False, None
+        return None, None, None
     structured = dict(result.structured_content)
     data = structured.get("data")
     if not isinstance(data, Mapping) or data.get("staged") is not True:
-        return None, False, None
+        return None, None, None
     tx_id = data.get("tx_id")
     essay_id = structured.get("essay_id")
     if not isinstance(tx_id, str) or not tx_id.strip():
-        return None, False, None
+        return None, None, None
     if not isinstance(essay_id, str) or not essay_id.strip():
-        return None, False, None
+        return None, None, None
 
     args: Mapping[str, Any] = arguments if isinstance(arguments, Mapping) else {}
     tool_name = str(structured.get("tool") or "essay_draft")
@@ -256,6 +259,28 @@ def _load_staged_pending(
         str(raw_pending_meta.get("action") or "") if isinstance(raw_pending_meta, Mapping) else ""
     )
 
+    if staged_action in MODULE_DELETE_STAGED_ACTIONS:
+        try:
+            md_pending = load_module_delete_action(tx_id)
+        except Exception as exc:
+            code, message, next_step = format_student_error(exc)
+            return (
+                None,
+                None,
+                make_result(
+                    tool=tool_name,
+                    action=action_name,
+                    ok=False,
+                    error_code=code,
+                    summary=message,
+                    next_step=next_step,
+                    essay_id=essay_id,
+                ),
+            )
+        if md_pending is not None and str(md_pending.payload.get("module") or "") == essay_id:
+            return md_pending, "module_delete", None
+        return None, None, None
+
     if staged_action in ROLL_FORWARD_STAGED_ACTIONS:
         try:
             rf_pending = load_roll_forward_action(tx_id)
@@ -263,7 +288,7 @@ def _load_staged_pending(
             code, message, next_step = format_student_error(exc)
             return (
                 None,
-                False,
+                None,
                 make_result(
                     tool=tool_name,
                     action=action_name,
@@ -275,7 +300,7 @@ def _load_staged_pending(
                 ),
             )
         if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
-            return rf_pending, True, None
+            return rf_pending, "roll_forward", None
 
     try:
         store = store_for(essay_id, args)
@@ -284,7 +309,7 @@ def _load_staged_pending(
         code, message, next_step = format_student_error(exc)
         return (
             None,
-            False,
+            None,
             make_result(
                 tool=tool_name,
                 action=action_name,
@@ -295,7 +320,7 @@ def _load_staged_pending(
                 essay_id=essay_id,
             ),
         )
-    return pending, False, None
+    return pending, "pending_tx", None
 
 
 def _resolve_mrtr_resumption(
@@ -332,17 +357,65 @@ def _resolve_mrtr_resumption(
             essay_id=essay_id,
         )
 
-    tx_kind: Literal["pending_tx", "roll_forward"]
+    tx_kind: Literal["pending_tx", "roll_forward", "module_delete"]
     pending: PendingAction | None = None
     db_exists = False
     try:
-        if essay_id is None and (tool_name, action_name) == ("essay_project", "delete"):
-            delete_module = optional_str(args, "module")
-            delete_version = optional_str(args, "version")
-            if delete_module and delete_version:
-                essay_id = normalize_version_target(delete_module, delete_version)
+        delete_module = (
+            optional_str(args, "module")
+            if (tool_name, action_name) == ("essay_project", "delete")
+            else None
+        )
+        delete_version = (
+            optional_str(args, "version")
+            if (tool_name, action_name) == ("essay_project", "delete")
+            else None
+        )
+        is_whole_module_delete = (
+            (tool_name, action_name) == ("essay_project", "delete")
+            and delete_version is None
+            and (essay_id is None or sequence_number(essay_id) is None)
+        )
+        if essay_id is None and delete_module and delete_version:
+            essay_id = normalize_version_target(delete_module, delete_version)
 
-        if allowed_actions == ROLL_FORWARD_STAGED_ACTIONS:
+        if is_whole_module_delete:
+            tx_kind = "module_delete"
+            md_pending = load_module_delete_action(cleaned_tx_id)
+            if md_pending is not None:
+                if md_pending.action not in allowed_actions:
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview does not match this action. Preview the delete request again to continue.",
+                        essay_id=essay_id or delete_module,
+                    )
+                md_module = str(md_pending.payload.get("module") or "")
+                if essay_id is not None and essay_id != md_module:
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview belongs to a different module. Preview the delete request again to continue.",
+                        essay_id=essay_id,
+                    )
+                if delete_module is not None and delete_module != md_module:
+                    return make_result(
+                        tool=tool_name,
+                        action=action_name,
+                        ok=False,
+                        error_code="tx-missing",
+                        summary="That preview belongs to a different module. Preview the delete request again to continue.",
+                        essay_id=delete_module,
+                    )
+                pending = md_pending
+                essay_id = md_module
+            elif essay_id is None and delete_module:
+                essay_id = delete_module
+        elif allowed_actions == ROLL_FORWARD_STAGED_ACTIONS:
             tx_kind = "roll_forward"
             rf_pending = load_roll_forward_action(cleaned_tx_id)
             if rf_pending is not None:
@@ -510,7 +583,7 @@ async def _maybe_resolve_with_elicitation(
     related_request_id: Any | None,
 ) -> types.CallToolResult:
     """Invoke live MCP Form Elicitation for staged previews when supported, with durable fallback."""
-    pending, is_roll_forward, err_result = _load_staged_pending(result, arguments=arguments)
+    pending, tx_kind, err_result = _load_staged_pending(result, arguments=arguments)
     if err_result is not None:
         return err_result
     if pending is None or not isinstance(result.structured_content, Mapping):
@@ -559,7 +632,7 @@ async def _maybe_resolve_with_elicitation(
         tx_id=tx_id,
         decision=outcome.decision,
         args=args,
-        tx_kind="roll_forward" if is_roll_forward else "pending_tx",
+        tx_kind=tx_kind or "pending_tx",
         note=outcome.note,
         override_stage=outcome.other_stage or None,
         elicitation_resolved=True,
@@ -768,7 +841,7 @@ def build_vnext_writer_server() -> Server[Any]:
                 protocol_version=protocol_version,
             )
             if supports_elicitation(caps):
-                pending, _is_rf, err_result = _load_staged_pending(
+                pending, _tx_kind, err_result = _load_staged_pending(
                     result, arguments=params.arguments
                 )
                 if err_result is not None:

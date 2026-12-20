@@ -104,12 +104,12 @@ Delete follows `essay_project(action="delete")`. Say it in chat. Do not guess a 
 Confirmation depends on scope:
 
 - **One sequence (e.g. `MOD1004AA-2`):** pass `version` (or `essay_id`) with `module`. The first call stages a durable preview in `sequence.db` (`staged: true`, `tx_id`, `confirmation`) and deletes nothing (passing `confirm=true` on a single-sequence call does not skip staging). Confirm via the native popup or `essay_draft(action="confirm_action", tx_id=...)` (or discard via `essay_draft(action="discard_action", tx_id=...)`). Other sequences, the brief, and uploads stay.
-- **Whole module:** omit `version` and `essay_id`. The first call returns `needs_confirmation: true`, `preview_summary`, and `previewFingerprint` without deleting anything. Confirm only after the student approves that exact list by calling `essay_project(action="delete", module=..., confirm=true, previewFingerprint=...)` (or `step="save"` with `previewFingerprint`).
+- **Whole module:** omit `version` and `essay_id`. The first call stages a durable delete preview (`staged: true`, `tx_id`, `confirmation`) outside the module folder without deleting anything (passing `confirm=true` does not skip staging). Confirm via the native popup or `essay_draft(action="confirm_action", essay_id=<module>, tx_id=...)` (or discard via `essay_draft(action="discard_action", essay_id=<module>, tx_id=...)`).
 
 1. Ask which module, such as `MOD1011AA` (and whether to remove one sequence or the whole module).
 2. Ask where: essay workspace only (`where` `grokbot`), copies on the student's computer only (`where` `local`), or both (`where` `both`).
-3. Call `essay_project(action="delete")` first to preview what will be removed (`staged: true` for one sequence, `needs_confirmation: true` for a whole module). Nothing is removed on preview.
-4. Confirm explicitly only after the student approves the exact list (`confirm_action(tx_id=...)` for one sequence, or `confirm=true` with `previewFingerprint` for a whole module). Completed archived versions refuse deletion (`version-archived-readonly`).
+3. Call `essay_project(action="delete")` first to preview what will be removed (`staged: true`, `tx_id`, `confirmation`). Nothing is removed on preview.
+4. Confirm explicitly only after the student approves the exact list (`confirm_action(tx_id=...)` or the native popup). Completed archived versions refuse deletion (`version-archived-readonly`).
 
 `where` `grokbot`, or leaving `where` off, removes the workspace only. Word and zip copies on the student's computer stay. If a named path is not visible — including on an unmounted Mac folder — say it stays; do not guess.
 

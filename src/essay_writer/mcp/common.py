@@ -274,21 +274,6 @@ def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
     return value
 
 
-def strip_legacy_fingerprint_keys(value: Any) -> Any:
-    """Recursively remove legacy ``previewFingerprint`` keys from serialized tool payloads."""
-    if isinstance(value, Mapping):
-        return {
-            str(k): strip_legacy_fingerprint_keys(v)
-            for k, v in value.items()
-            if str(k) != "previewFingerprint"
-        }
-    if isinstance(value, list):
-        return [strip_legacy_fingerprint_keys(item) for item in value]
-    if isinstance(value, tuple):
-        return [strip_legacy_fingerprint_keys(item) for item in value]
-    return value
-
-
 def make_result(
     *,
     tool: str,
