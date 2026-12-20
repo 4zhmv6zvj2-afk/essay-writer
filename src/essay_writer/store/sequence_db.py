@@ -551,6 +551,8 @@ class SequenceStore:
         self._essay_id = essay_id.strip()
         self._db_path = Path(db_path) if db_path is not None else sequence_db_path(self._essay_id)
         self._read_only = bool(read_only)
+        self._pinned_read_conn: sqlite3.Connection | None = None
+        self._snapshot_active = False
 
     @classmethod
     def open_readonly(
@@ -701,7 +703,27 @@ class SequenceStore:
                 conn.close()
 
     @contextmanager
+    def _readonly_snapshot(self) -> Iterator[None]:
+        """Reuse one verified read-only SQLite connection across multiple read calls."""
+        if not self._read_only:
+            raise ValueError("_readonly_snapshot requires a read-only SequenceStore")
+        if self._snapshot_active:
+            yield
+            return
+        with self._read_conn() as conn:
+            self._pinned_read_conn = conn
+            self._snapshot_active = True
+            try:
+                yield
+            finally:
+                self._snapshot_active = False
+                self._pinned_read_conn = None
+
+    @contextmanager
     def _read_conn(self) -> Iterator[sqlite3.Connection | None]:
+        if self._snapshot_active:
+            yield self._pinned_read_conn
+            return
         _validate_db_path(self._db_path, write=False)
         if not self._db_path.is_file():
             yield None

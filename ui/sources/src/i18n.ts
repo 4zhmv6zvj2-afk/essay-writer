@@ -1,0 +1,1155 @@
+export type UiLang = "en" | "zh-HK" | "zh-CN";
+
+export function normalizeUiLang(raw: unknown): UiLang {
+  if (typeof raw !== "string") {
+    return "en";
+  }
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, "-");
+  if (!cleaned) {
+    return "en";
+  }
+  if (
+    cleaned === "zh-hk" ||
+    cleaned === "yue" ||
+    cleaned.startsWith("yue-") ||
+    cleaned === "zh-hant" ||
+    cleaned === "zh-hant-hk" ||
+    cleaned === "zh-tw" ||
+    cleaned === "zh-mo" ||
+    cleaned === "zh-hant-tw" ||
+    cleaned === "zh-hant-mo"
+  ) {
+    return "zh-HK";
+  }
+  if (
+    cleaned === "zh-cn" ||
+    cleaned === "zh-hans" ||
+    cleaned === "zh-hans-cn" ||
+    cleaned === "zh-sg" ||
+    cleaned === "zh-hans-sg"
+  ) {
+    return "zh-CN";
+  }
+  return "en";
+}
+
+function hasKey(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+type LangTuple = readonly [en: string, hk: string, cn: string];
+
+function pick(lang: UiLang, tuple: LangTuple): string {
+  if (lang === "zh-HK") {
+    return tuple[1];
+  }
+  if (lang === "zh-CN") {
+    return tuple[2];
+  }
+  return tuple[0];
+}
+
+const UI_STRINGS: Record<string, LangTuple> = {
+  "app.title": ["Sources & Citations", "引用與文獻", "引用与文献"],
+  "toolbar.projectLabel": ["Essay project", "論文項目", "论文项目"],
+  "toolbar.refresh": ["Refresh", "重新整理", "刷新"],
+  "toolbar.tabsLabel": ["Essay companion views", "論文輔助檢視", "论文辅助视图"],
+  "toolbar.tabProgress": ["Progress & Review", "進度與審閱", "进度与审阅"],
+  "toolbar.tabSources": ["Citations & Sources", "引用與文獻", "引用与文献"],
+  "toolbar.filterLabel": ["Filter sources by status", "按狀態篩選文獻", "按状态筛选文献"],
+  "toolbar.noEssays": ["No essays found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
+  "toolbar.loadingEssays": ["Loading essays…", "正在載入論文…", "正在加载论文…"],
+
+  "filter.all": ["All", "全部", "全部"],
+  "filter.cited": ["Cited", "已引用", "已引用"],
+  "filter.citedAria": ["Cited in draft", "草稿已引用", "草稿已引用"],
+  "filter.planned": ["Planned", "計劃中", "计划中"],
+  "filter.unused": ["Unused", "未使用", "未使用"],
+
+  "badge.readOnly": ["Read-only", "唯讀", "只读"],
+  "badge.reviewOutdated": ["Review outdated", "審閱已過時", "审阅已过期"],
+  "badge.reviewPassed": ["AI review passed", "AI 審閱通過", "AI 审阅通过"],
+  "badge.reviewNotes": ["AI review notes", "AI 審閱備註", "AI 审阅备注"],
+  "badge.retracted": ["Retracted", "已撤稿", "已撤稿"],
+  "badge.pdfMissing": ["PDF missing", "缺少 PDF", "缺少 PDF"],
+  "badge.noAi": ["No AI", "非 AI", "非 AI"],
+  "badge.secondCheck": ["Second AI check", "第二次 AI 覆核", "第二次 AI 复核"],
+  "badge.separateReadOnly": ["Separate · Read-only", "獨立 · 唯讀", "独立 · 只读"],
+  "badge.localBackupUsed": ["Local backup used", "已使用本地備援", "已使用本地备用"],
+  "badge.outdatedReview": ["Outdated review", "審閱已過時", "审阅已过期"],
+  "badge.needsFixing": ["Needs fixing", "需要修改", "需要修改"],
+  "badge.needsUpdating": ["Needs updating", "需要更新", "需要更新"],
+  "badge.needsRevision": ["Needs revision", "需要修訂", "需要修订"],
+  "badge.suggestion": ["Suggestion", "建議", "建议"],
+  "badge.supported": ["Supported", "有依據支持", "有依据支持"],
+  "badge.noIssuesFound": ["No issues found", "未發現問題", "未发现问题"],
+  "badge.checkClaim": ["Check claim", "檢查論點", "检查论点"],
+  "badge.notReviewedYet": ["Not reviewed yet", "尚未審閱", "尚未审阅"],
+  "badge.visual": ["Visual", "圖表", "图表"],
+
+  "card.openPdf": ["Open PDF", "開啟 PDF", "打开 PDF"],
+  "card.askSource": ["Ask about this source", "詢問此文獻", "询问此文献"],
+  "card.attached": ["Attached", "已附加", "已附加"],
+  "card.whatPaperSays": ["What this paper says", "論文重點", "论文要点"],
+  "card.usedInEssay": ["Used in your essay", "用於你的論文", "用于你的论文"],
+  "card.planned": ["Planned", "計劃使用", "计划使用"],
+  "card.sectionFallback": ["Section", "章節", "章节"],
+  "card.yourDraft": ["Your draft:", "你的草稿：", "你的草稿："],
+  "card.inYourDraft": ["In your draft:", "你的草稿：", "你的草稿："],
+  "card.plannedClaim": ["Planned claim:", "計劃論點：", "计划论点："],
+  "card.paperSays": ["Paper says:", "論文原文：", "论文原文："],
+  "card.suggestedEdit": ["Suggested edit:", "建議修改：", "建议修改："],
+  "card.fullCitation": ["Full citation", "完整引用格式", "完整引用格式"],
+  "card.copy": ["Copy", "複製", "复制"],
+  "card.copied": ["Copied", "已複製", "已复制"],
+  "card.copyFailed": ["Copy failed", "複製失敗", "复制失败"],
+  "card.excerpts": ["Verified PDF excerpts", "已核對的 PDF 節錄", "已核对的 PDF 摘录"],
+  "card.verifiedPages": ["Verified pages:", "已核對頁碼：", "已核对页码："],
+
+  "notice.pdfOpenError": ["Could not open this PDF here.", "無法在此開啟這份 PDF。", "无法在此打开这份 PDF。"],
+  "notice.pdfOpenUnsupported": [
+    "Opening PDFs directly isn’t supported in this view.",
+    "此檢視不支援直接開啟 PDF。",
+    "此视图不支持直接打开 PDF。",
+  ],
+  "notice.wordOpenError": ["Could not open this Word file here.", "無法在此開啟這份 Word 檔。", "无法在此打开这份 Word 文件。"],
+  "notice.wordOpenUnsupported": [
+    "Opening Word files directly isn’t supported in this view.",
+    "此檢視不支援直接開啟 Word 檔。",
+    "此视图不支持直接打开 Word 文件。",
+  ],
+  "notice.attachError": ["Could not attach this source to chat.", "無法將此文獻附加至對話。", "无法将此文献附加至对话。"],
+  "notice.loadErrorRetry": [
+    "Could not load your sources right now. Try refreshing.",
+    "目前無法載入文獻資料，請重新整理再試。",
+    "目前无法加载文献资料，请刷新后重试。",
+  ],
+  "notice.loadError": [
+    "Could not load your sources. Try refreshing.",
+    "無法載入文獻資料，請重新整理再試。",
+    "无法加载文献资料，请刷新后重试。",
+  ],
+
+  "empty.loadingProgress": ["Loading progress…", "正在載入進度…", "正在加载进度…"],
+  "empty.loadingSources": ["Loading sources…", "正在載入文獻…", "正在加载文献…"],
+  "empty.waitingProgress": ["Waiting for your essay progress…", "正在等待論文進度…", "正在等待论文进度…"],
+  "empty.waitingSources": ["Waiting for your essay sources…", "正在等待論文文獻…", "正在等待论文文献…"],
+  "empty.noSources": [
+    "No verified sources have been saved for this essay yet.",
+    "此論文尚未儲存已核對的文獻。",
+    "此论文尚未保存已核对的文献。",
+  ],
+  "empty.noFilterMatch": [
+    "No sources match this filter.",
+    "沒有符合此篩選條件的文獻。",
+    "没有符合此筛选条件的文献。",
+  ],
+  "empty.noProgress": [
+    "No progress updates have been saved for this essay yet.",
+    "此論文尚未儲存進度更新。",
+    "此论文尚未保存进度更新。",
+  ],
+  "empty.noStepUpdates": [
+    "No updates saved for this step yet.",
+    "此步驟尚未儲存更新。",
+    "此步骤尚未保存更新。",
+  ],
+  "empty.noWordYet": [
+    "Your finished Word file will appear here once approved and exported.",
+    "最終確認並匯出後，完成的 Word 檔會顯示在這裡。",
+    "最终批准并导出后，完成的 Word 文件会显示在这里。",
+  ],
+  "empty.noRevisionRounds": [
+    "No revision rounds have been sent back yet.",
+    "尚未有退回修改的審閱輪次。",
+    "尚未有退回修改的审阅轮次。",
+  ],
+  "empty.noReviewerCheckYet": [
+    "The Independent Reviewer has not checked a draft yet.",
+    "獨立審閱尚未檢查任何草稿。",
+    "独立审阅尚未检查任何草稿。",
+  ],
+
+  "proof.revNoIssues": [
+    "Reviewer (AI): no issues on your latest draft",
+    "獨立審閱（AI）：最新草稿未發現問題",
+    "独立审阅（AI）：最新草稿未发现问题",
+  ],
+  "proof.revDraftChanged": [
+    "Reviewer (AI): draft changed since last review",
+    "獨立審閱（AI）：草稿於上次審閱後已更改",
+    "独立审阅（AI）：草稿在上次审阅后已更改",
+  ],
+  "proof.revNotReviewed": [
+    "Reviewer (AI): not reviewed yet",
+    "獨立審閱（AI）：尚未審閱",
+    "独立审阅（AI）：尚未审阅",
+  ],
+  "proof.tailSecondCheck": [
+    ", with second AI check",
+    "，並經第二次 AI 覆核",
+    "，并经第二次 AI 复核",
+  ],
+  "proof.tipOutdated": [
+    "Draft changed since the last Reviewer (AI) review. Hover or select for details.",
+    "草稿於上次獨立審閱（AI）後已更改。停駐或點選以檢視詳情。",
+    "草稿在上次独立审阅（AI）后已更改。悬停或点选以查看详情。",
+  ],
+  "proof.tipUnreviewed": [
+    "Reviewer (AI): not reviewed yet. Hover or select for details.",
+    "獨立審閱（AI）：尚未審閱。停駐或點選以檢視詳情。",
+    "独立审阅（AI）：尚未审阅。悬停或点选以查看详情。",
+  ],
+
+  "flow.ariaLabel": [
+    "Essay progress and independent review flow",
+    "論文進度與獨立審閱流程",
+    "论文进度与独立审阅流程",
+  ],
+  "flow.node.you": ["You", "你", "你"],
+  "flow.node.writer": ["Writer", "撰寫", "撰写"],
+  "flow.node.fact_check": ["Fact Check", "資料查核", "资料核查"],
+  "flow.node.reviewer": ["Reviewer", "審閱", "审阅"],
+  "flow.node.reviewerFull": ["Independent Reviewer", "獨立審閱", "独立审阅"],
+  "flow.node.final": ["Final Word", "匯出 Word 檔", "导出 Word 文件"],
+  "flow.desc.you": ["Your notes & approvals", "你的筆記與確認", "你的笔记与批准"],
+  "flow.desc.writer": ["Researches & drafts your essay", "檢索資料並撰寫論文草稿", "检索资料并撰写论文草稿"],
+  "flow.desc.fact_check_no_ai": [
+    "Checks quotes, page numbers & references against your PDFs (no AI)",
+    "對照 PDF 核對引文、頁碼與參考文獻（非 AI）",
+    "对照 PDF 核对引文、页码与参考文献（非 AI）",
+  ],
+  "flow.desc.fact_check_ai": [
+    "PDF checks plus second AI check",
+    "PDF 查核加上第二次 AI 覆核",
+    "PDF 核查加上第二次 AI 复核",
+  ],
+  "flow.desc.reviewer": [
+    "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
+    "獨立檢查者會閱讀你的草稿並提出回饋，但不能直接修改論文",
+    "独立检查者会阅读你的草稿并提出反馈，但不能直接修改论文",
+  ],
+
+  "score.pdfAndCitations": ["PDF & citations", "PDF 與引用", "PDF 与引用"],
+  "score.sourceRanking": ["Source ranking", "文獻排序", "文献排序"],
+  "score.papersRankedFallback": ["Papers ranked", "已排序文獻", "已排序文献"],
+
+  "detail.changesHeading": [
+    "Changes the Reviewer asked the Writer to make",
+    "審閱要求撰寫修改的項目",
+    "审阅要求撰写修改的项目",
+  ],
+  "detail.claimByClaim": ["Claim-by-claim check", "逐項論點查核", "逐项论点核查"],
+  "detail.why": ["Why: ", "原因：", "原因："],
+  "detail.suggestedUpdate": ["Suggested update: ", "建議更新：", "建议更新："],
+  "detail.openWordFile": ["Open Word file", "開啟 Word 檔", "打开 Word 文件"],
+  "detail.reviewRounds": ["Review rounds", "審閱輪次", "审阅轮次"],
+  "detail.steps": ["Steps", "步驟", "步骤"],
+  "detail.updatedSections": ["Updated sections:", "已更新章節：", "已更新章节："],
+  "detail.wordFileFallback": ["Word file (.docx)", "Word 檔 (.docx)", "Word 文件 (.docx)"],
+};
+
+export function t(lang: UiLang, key: string): string {
+  const entry = hasKey(UI_STRINGS, key) ? UI_STRINGS[key] : undefined;
+  return entry ? pick(lang, entry) : key;
+}
+
+const PHASE_LABELS: Record<string, LangTuple> = {
+  INGEST_CONTRACT: ["Essay brief", "題目要求", "题目要求"],
+  EVIDENCE_GRAPH: ["Research & plan", "檢索與大綱", "检索与大纲"],
+  MICRO_SHEET_AND_DRAFTING: ["Drafting", "撰寫中", "撰写中"],
+  VERIFY_AND_REVISE: ["Review & revise", "審閱與修改", "审阅与修改"],
+  COMPILE: ["Ready to export", "準備匯出", "准备导出"],
+  COMPLETE: ["Complete", "已完成", "已完成"],
+};
+
+export function localizePhase(lang: UiLang, phase: string): string {
+  return hasKey(PHASE_LABELS, phase) ? pick(lang, PHASE_LABELS[phase]) : phase;
+}
+
+const MOVE_LABELS: Record<string, LangTuple> = {
+  argument: ["Argument", "論證", "论证"],
+  synthesis: ["Synthesis", "綜合分析", "综合分析"],
+  counter_evidence: ["Counter-evidence", "反面證據", "反面证据"],
+  method_critique: ["Method critique", "方法評析", "方法评析"],
+  case_analysis: ["Case analysis", "個案分析", "个案分析"],
+};
+
+export function localizeMove(lang: UiLang, move: string): string {
+  const key = move.trim();
+  if (!key) {
+    return "";
+  }
+  if (hasKey(MOVE_LABELS, key)) {
+    return pick(lang, MOVE_LABELS[key]);
+  }
+  const spaced = key.replace(/[_-]+/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+const CHECK_STAGE_TITLES: Record<"plan_check" | "claim_check" | "pdf_page_check", LangTuple> = {
+  plan_check: ["Plan check", "大綱查核", "大纲核查"],
+  claim_check: ["Claim check", "論點查核", "论点核查"],
+  pdf_page_check: ["PDF page check", "PDF 頁面查核", "PDF 页面核查"],
+};
+
+export function localizeCheckStageTitle(
+  lang: UiLang,
+  stageId: "plan_check" | "claim_check" | "pdf_page_check",
+): string {
+  return pick(lang, CHECK_STAGE_TITLES[stageId]);
+}
+
+const CHECK_VERDICT_LABELS: Record<string, LangTuple> = {
+  Supported: ["Supported", "有依據支持", "有依据支持"],
+  "Partial match": ["Partial match", "部分符合", "部分符合"],
+  "Not covered": ["Not covered", "文獻未涵蓋", "文献未涵盖"],
+  "Contradicts paper": ["Contradicts paper", "與論文相左", "与论文相左"],
+  "Goes further than paper": ["Goes further than paper", "超出論文支持範圍", "超出论文支持范围"],
+  "Needs a closer look": ["Needs a closer look", "需要進一步確認", "需要进一步确认"],
+  "Needs revision": ["Needs revision", "需要修訂", "需要修订"],
+};
+
+export function localizeCheckLabel(lang: UiLang, label: string): string {
+  return hasKey(CHECK_VERDICT_LABELS, label) ? pick(lang, CHECK_VERDICT_LABELS[label]) : label;
+}
+
+const DELIVERABLE_LABELS: Record<string, LangTuple> = {
+  docx_path: ["Final essay (.docx)", "最終論文檔案 (.docx)", "最终论文文件 (.docx)"],
+  findings_path: ["Review findings (.docx)", "審閱發現檔案 (.docx)", "审阅发现文件 (.docx)"],
+  comments_path: ["Comments copy (.docx)", "批註副本 (.docx)", "批注副本 (.docx)"],
+  track_changes_path: ["Tracked changes (.docx)", "修訂追蹤副本 (.docx)", "修订追踪副本 (.docx)"],
+};
+
+export function localizeDeliverableLabel(lang: UiLang, key: string, fallback: string): string {
+  if (hasKey(DELIVERABLE_LABELS, key)) {
+    return pick(lang, DELIVERABLE_LABELS[key]);
+  }
+  return localizeKnownText(lang, fallback);
+}
+
+const KNOWN_TEXT: Record<string, LangTuple> = {
+  // Project option statuses
+  Current: ["Current", "目前使用", "当前使用"],
+  "Completed (archived)": ["Completed (archived)", "已完成（已封存）", "已完成（已归档）"],
+  "Previous version (read-only)": ["Previous version (read-only)", "舊版本（唯讀）", "旧版本（只读）"],
+
+  // Role descriptions & badges
+  "Final say · Approves plan & draft": [
+    "Final say · Approves plan & draft",
+    "最終決定 · 確認大綱與草稿",
+    "最终决定 · 批准大纲与草稿",
+  ],
+  "Drafts essay · Cannot self-approve": [
+    "Drafts essay · Cannot self-approve",
+    "撰寫論文 · 不可自行確認",
+    "撰写论文 · 不可自行批准",
+  ],
+  "Automatic checks · No AI": ["Automatic checks · No AI", "自動查核 · 非 AI", "自动核查 · 非 AI"],
+  "Separate checker · Cannot edit": [
+    "Separate checker · Cannot edit",
+    "獨立檢查 · 不可編輯",
+    "独立检查 · 不可编辑",
+  ],
+
+  // Role & edge status pills
+  "Ready to approve": ["Ready to approve", "待你確認", "待你批准"],
+  "Plan approved": ["Plan approved", "大綱已確認", "大纲已批准"],
+  "Draft approved": ["Draft approved", "草稿已確認", "草稿已批准"],
+  "Notes added": ["Notes added", "已加入筆記", "已加入笔记"],
+  "Notes shared": ["Notes shared", "已分享筆記", "已分享笔记"],
+  "Feedback added": ["Feedback added", "已加入回饋", "已加入反馈"],
+  "File added": ["File added", "已加入檔案", "已加入文件"],
+  "New version": ["New version", "新版本", "新版本"],
+  Skipped: ["Skipped", "已略過", "已跳过"],
+  "Waiting for plan": ["Waiting for plan", "等待大綱", "等待大纲"],
+  "Waiting for draft": ["Waiting for draft", "等待草稿", "等待草稿"],
+  "Waiting for checks": ["Waiting for checks", "等待查核", "等待核查"],
+  "Waiting for review": ["Waiting for review", "等待審閱", "等待审阅"],
+  "Not drafted yet": ["Not drafted yet", "尚未撰寫草稿", "尚未撰写草稿"],
+  Pending: ["Pending", "待處理", "待处理"],
+  "Facts checked ✓": ["Facts checked ✓", "資料已查核 ✓", "资料已核查 ✓"],
+  "Fixes needed": ["Fixes needed", "需要修正", "需要修正"],
+  "Issues found": ["Issues found", "發現問題", "发现问题"],
+  "No revisions yet": ["No revisions yet", "暫無修改要求", "暂无修改要求"],
+  "Changes needed": ["Changes needed", "需要修改", "需要修改"],
+  "Needs changes": ["Needs changes", "需要修改", "需要修改"],
+  "Sent feedback": ["Sent feedback", "已送出回饋", "已发送反馈"],
+  "Earlier review": ["Earlier review", "較早的審閱", "较早的审阅"],
+  "Review outdated": ["Review outdated", "審閱已過時", "审阅已过期"],
+  "Approved ✓": ["Approved ✓", "已通過 ✓", "已通过 ✓"],
+  "Approved (earlier draft)": ["Approved (earlier draft)", "已通過（較早草稿）", "已通过（较早草稿）"],
+  "Final Word ready ✓": ["Final Word ready ✓", "Word 檔已就緒 ✓", "Word 文件已就绪 ✓"],
+  "Ready ✓": ["Ready ✓", "已就緒 ✓", "已就绪 ✓"],
+  "Ready to export": ["Ready to export", "準備匯出", "准备导出"],
+  "Needs approval": ["Needs approval", "需要確認", "需要批准"],
+  "In review": ["In review", "審閱中", "审阅中"],
+  Drafting: ["Drafting", "撰寫中", "撰写中"],
+  "Not started": ["Not started", "尚未開始", "尚未开始"],
+  "Checked against your latest draft ✓": [
+    "Checked against your latest draft ✓",
+    "已對照最新草稿查核 ✓",
+    "已对照最新草稿核查 ✓",
+  ],
+  "Updated since this check": [
+    "Updated since this check",
+    "此查核後草稿已更新",
+    "此核查后草稿已更新",
+  ],
+
+  // Readiness headlines & details
+  "Your final Word file is ready": [
+    "Your final Word file is ready",
+    "你的最終 Word 檔已準備就緒",
+    "你的最终 Word 文件已准备就绪",
+  ],
+  "Your finished Word document has been saved in your essay folder.": [
+    "Your finished Word document has been saved in your essay folder.",
+    "完成的 Word 檔已儲存至你的論文資料夾。",
+    "完成的 Word 文件已保存至你的论文文件夹。",
+  ],
+  "Ready to build your final Word file": [
+    "Ready to build your final Word file",
+    "已準備好匯出最終 Word 檔",
+    "已准备好导出最终 Word 文件",
+  ],
+  "You approved the final draft. Export it to Word whenever you are ready.": [
+    "You approved the final draft. Export it to Word whenever you are ready.",
+    "你已確認最終草稿，隨時可以匯出為 Word 檔。",
+    "你已批准最终草稿，随时可以导出为 Word 文件。",
+  ],
+  "Waiting for your final approval": [
+    "Waiting for your final approval",
+    "等待你的最終確認",
+    "等待你的最终批准",
+  ],
+  "The Independent Reviewer approved your latest draft. Look it over and approve when ready.": [
+    "The Independent Reviewer approved your latest draft. Look it over and approve when ready.",
+    "獨立審閱已通過你的最新草稿，檢查無誤後即可確認。",
+    "独立审阅已通过你的最新草稿，检查无误后即可批准。",
+  ],
+  "Revisions in progress": ["Revisions in progress", "正在修訂草稿", "正在修订草稿"],
+  "The Independent Reviewer asked for changes before building the final Word file.": [
+    "The Independent Reviewer asked for changes before building the final Word file.",
+    "匯出最終 Word 檔前，獨立審閱要求先完成修改。",
+    "导出最终 Word 文件前，独立审阅要求先完成修改。",
+  ],
+  "Earlier review recorded": ["Earlier review recorded", "已記錄較早審閱", "已记录较早审阅"],
+  "A review round is saved; finish checking your latest draft before exporting.": [
+    "A review round is saved; finish checking your latest draft before exporting.",
+    "已儲存一輪審閱紀錄；匯出前請先完成最新草稿查核。",
+    "已保存一轮审阅记录；导出前请先完成最新草稿核查。",
+  ],
+  "Draft in progress": ["Draft in progress", "草稿進行中", "草稿进行中"],
+  "Finish automatic checks and independent review before your Word file is ready.": [
+    "Finish automatic checks and independent review before your Word file is ready.",
+    "完成自動查核與獨立審閱後，Word 檔才會準備就緒。",
+    "完成自动核查与独立审阅后，Word 文件才会准备就绪。",
+  ],
+  "Not ready yet": ["Not ready yet", "尚未就緒", "尚未就绪"],
+  "Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.": [
+    "Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.",
+    "完成大綱確認、撰寫、審閱並匯出後，最終 Word 檔會顯示在這裡。",
+    "完成大纲批准、撰写、审阅并导出后，最终 Word 文件会显示在这里。",
+  ],
+
+  // Common timeline event titles & summaries
+  "You approved the essay plan": ["You approved the essay plan", "你已確認論文大綱", "你已批准论文大纲"],
+  "You gave the go-ahead for the Writer to start drafting.": [
+    "You gave the go-ahead for the Writer to start drafting.",
+    "你已確認可以開始撰寫草稿。",
+    "你已确认可以开始撰写草稿。",
+  ],
+  "You shared your writing notes": ["You shared your writing notes", "你已分享寫作筆記", "你已分享写作笔记"],
+  "Your own notes and points were saved for drafting.": [
+    "Your own notes and points were saved for drafting.",
+    "你的筆記與觀點已儲存以供撰寫使用。",
+    "你的笔记与观点已保存以供撰写使用。",
+  ],
+  "You chose to skip the writing sheet": [
+    "You chose to skip the writing sheet",
+    "你選擇略過寫作表",
+    "你选择跳过写作表",
+  ],
+  "Moved straight to drafting with your approved essay plan.": [
+    "Moved straight to drafting with your approved essay plan.",
+    "已根據已確認的論文大綱直接進入撰寫階段。",
+    "已根据已批准的论文大纲直接进入撰写阶段。",
+  ],
+  "You shared tutor feedback": ["You shared tutor feedback", "你已分享導師回饋", "你已分享导师反馈"],
+  "Tutor comments were saved for the next revision.": [
+    "Tutor comments were saved for the next revision.",
+    "導師意見已儲存以供下一輪修訂使用。",
+    "导师意见已保存以供下一轮修订使用。",
+  ],
+  "You added a file": ["You added a file", "你已新增檔案", "你已新增文件"],
+  "A new file was added to your essay folder.": [
+    "A new file was added to your essay folder.",
+    "新檔案已加入你的論文資料夾。",
+    "新文件已加入你的论文文件夹。",
+  ],
+  "Started a new version from your previous draft": [
+    "Started a new version from your previous draft",
+    "已從先前草稿建立新版本",
+    "已从先前草稿创建新版本",
+  ],
+  "Created a fresh working version of your essay.": [
+    "Created a fresh working version of your essay.",
+    "已建立新的論文工作版本。",
+    "已创建新的论文工作版本。",
+  ],
+  "Fact Check passed": ["Fact Check passed", "資料查核通過", "资料核查通过"],
+  "Automatic checks passed before Independent Review.": [
+    "Automatic checks passed before Independent Review.",
+    "已於獨立審閱前通過自動查核。",
+    "已在独立审阅前通过自动核查。",
+  ],
+  "Quotes, page numbers, and references matched your saved PDFs.": [
+    "Quotes, page numbers, and references matched your saved PDFs.",
+    "引文、頁碼及參考文獻均與已儲存的 PDF 相符。",
+    "引文、页码及参考文献均与已保存的 PDF 相符。",
+  ],
+  "Fact Check found issues to fix": [
+    "Fact Check found issues to fix",
+    "資料查核發現需要修正的項目",
+    "资料核查发现需要修正的项目",
+  ],
+  "The Independent Reviewer approved this draft with no blocking changes.": [
+    "The Independent Reviewer approved this draft with no blocking changes.",
+    "獨立審閱已通過此草稿，無必須修改的項目。",
+    "独立审阅已通过此草稿，无必须修改的项目。",
+  ],
+  "The Independent Reviewer sent feedback for the Writer to address.": [
+    "The Independent Reviewer sent feedback for the Writer to address.",
+    "獨立審閱已送出回饋供撰寫修改。",
+    "独立审阅已发送反馈供撰写修改。",
+  ],
+  "You approved the final draft": ["You approved the final draft", "你已確認最終草稿", "你已批准最终草稿"],
+  "You confirmed this draft is ready to export to Word.": [
+    "You confirmed this draft is ready to export to Word.",
+    "你已確認此草稿可匯出為 Word 檔。",
+    "你已确认此草稿可导出为 Word 文件。",
+  ],
+  "Final Word file ready": ["Final Word file ready", "最終 Word 檔已就緒", "最终 Word 文件已就绪"],
+  "Your final Word file is ready in your essay folder.": [
+    "Your final Word file is ready in your essay folder.",
+    "最終 Word 檔已於你的論文資料夾準備就緒。",
+    "最终 Word 文件已在你的论文文件夹中准备就绪。",
+  ],
+  "Saved a new version of your essay ready for automatic checks.": [
+    "Saved a new version of your essay ready for automatic checks.",
+    "已儲存新版本草稿，準備進行自動查核。",
+    "已保存新版本草稿，准备进行自动核查。",
+  ],
+  "Please update this part of the draft.": [
+    "Please update this part of the draft.",
+    "請更新草稿的這一部分。",
+    "请更新草稿的这一部分。",
+  ],
+  "Please revise this section before final approval.": [
+    "Please revise this section before final approval.",
+    "最終確認前請修訂此章節。",
+    "最终批准前请修订此章节。",
+  ],
+
+  // Empty reasons
+  "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here.": [
+    "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here.",
+    "尚未儲存進度紀錄。確認論文大綱後，撰寫、自動查核與獨立審閱流程會顯示在這裡。",
+    "尚未保存进度记录。批准论文大纲后，撰写、自动核查与独立审阅流程会显示在这里。",
+  ],
+  "No essay projects found yet.": ["No essay projects found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
+  "Select an essay project to view its sources.": [
+    "Select an essay project to view its sources.",
+    "請選擇論文項目以檢視文獻。",
+    "请选择论文项目以查看文献。",
+  ],
+  "No verified sources have been saved for this essay yet.": [
+    "No verified sources have been saved for this essay yet.",
+    "此論文尚未儲存已核對的文獻。",
+    "此论文尚未保存已核对的文献。",
+  ],
+  "This project uses a previous version format and is read-only.": [
+    "This project uses a previous version format and is read-only.",
+    "此項目使用舊版本格式，目前為唯讀狀態。",
+    "此项目使用旧版本格式，目前为只读状态。",
+  ],
+
+  // Fact-check humanized blocker labels
+  "Some quotes, page numbers, or brief requirements need checking.": [
+    "Some quotes, page numbers, or brief requirements need checking.",
+    "部分引文、頁碼或題目要求需要檢查。",
+    "部分引文、页码或题目要求需要检查。",
+  ],
+  "A quote does not match the exact wording in the source PDF.": [
+    "A quote does not match the exact wording in the source PDF.",
+    "有一處引文與來源 PDF 的原文不完全相符。",
+    "有一处引文与来源 PDF 的原文不完全相符。",
+  ],
+  "Exact wording copied from a PDF needs quotation marks.": [
+    "Exact wording copied from a PDF needs quotation marks.",
+    "直接引自 PDF 的原句需要加上引號。",
+    "直接引自 PDF 的原句需要加上引号。",
+  ],
+  "A page number could not be matched to the source PDF.": [
+    "A page number could not be matched to the source PDF.",
+    "有一處頁碼無法在來源 PDF 中核對。",
+    "有一处页码无法在来源 PDF 中核对。",
+  ],
+  "A cited page number does not match the printed pages in the PDF.": [
+    "A cited page number does not match the printed pages in the PDF.",
+    "引用頁碼與 PDF 印刷頁碼不相符。",
+    "引用页码与 PDF 印刷页码不相符。",
+  ],
+  "A citation marker is incomplete and needs fixing.": [
+    "A citation marker is incomplete and needs fixing.",
+    "有一處引用標記不完整，需要修正。",
+    "有一处引用标记不完整，需要修正。",
+  ],
+  "A citation refers to a source that is not saved for this essay.": [
+    "A citation refers to a source that is not saved for this essay.",
+    "有一處引用指向未儲存於本論文的文獻。",
+    "有一处引用指向未保存于本论文的文献。",
+  ],
+  "A citation refers to a source that was removed.": [
+    "A citation refers to a source that was removed.",
+    "有一處引用指向已移除的文獻。",
+    "有一处引用指向已移除的文献。",
+  ],
+  "A cited study has been retracted and needs replacing.": [
+    "A cited study has been retracted and needs replacing.",
+    "有一份引用研究已被撤稿，需要更換。",
+    "有一份引用研究已被撤稿，需要更换。",
+  ],
+  "A number in the draft does not match the source PDF.": [
+    "A number in the draft does not match the source PDF.",
+    "草稿中的某個數值與來源 PDF 不相符。",
+    "草稿中的某个数值与来源 PDF 不相符。",
+  ],
+  "A cited sentence needs stronger support from its source.": [
+    "A cited sentence needs stronger support from its source.",
+    "有一句引用陳述需要更充分的來源支持。",
+    "有一句引用陈述需要更充分的来源支持。",
+  ],
+  "A cited source does not clearly match the sentence it backs.": [
+    "A cited source does not clearly match the sentence it backs.",
+    "有一份引用文獻與其支持的句子關聯不明確。",
+    "有一份引用文献与其支持的句子关联不明确。",
+  ],
+  "A secondary citation needs checking against its source.": [
+    "A secondary citation needs checking against its source.",
+    "有一處轉引需要對照原文核實。",
+    "有一处转引需要对照原文核实。",
+  ],
+  "Too many secondary citations were used; cite original papers.": [
+    "Too many secondary citations were used; cite original papers.",
+    "轉引比例偏高，請盡量直接引用原始文獻。",
+    "转引比例偏高，请尽量直接引用原始文献。",
+  ],
+  "Check where the References heading is placed.": [
+    "Check where the References heading is placed.",
+    "請檢查參考文獻（References）標題的位置。",
+    "请检查参考文献（References）标题的位置。",
+  ],
+  "A citation looks loosely attached rather than backing the claim.": [
+    "A citation looks loosely attached rather than backing the claim.",
+    "有一處引用與論點扣連較弱，請加強論證連結。",
+    "有一处引用与论点扣连较弱，请加强论证连接。",
+  ],
+  "The draft is currently below the target word count.": [
+    "The draft is currently below the target word count.",
+    "草稿目前字數低於目標字數範圍。",
+    "草稿目前字数低于目标字数范围。",
+  ],
+  "The draft is currently above the target word count.": [
+    "The draft is currently above the target word count.",
+    "草稿目前字數高於目標字數範圍。",
+    "草稿目前字数高于目标字数范围。",
+  ],
+  "A required section heading is missing.": [
+    "A required section heading is missing.",
+    "缺少題目要求的章節標題。",
+    "缺少题目要求的章节标题。",
+  ],
+  "A required section heading is currently empty.": [
+    "A required section heading is currently empty.",
+    "有一個必要章節標題目前沒有內容。",
+    "有一个必要章节标题目前没有内容。",
+  ],
+  "More verified sources are needed to meet your brief.": [
+    "More verified sources are needed to meet your brief.",
+    "仍需要更多已核對的文獻以符合題目要求。",
+    "仍需要更多已核对的文献以符合题目要求。",
+  ],
+  "A required cover page detail is missing.": [
+    "A required cover page detail is missing.",
+    "缺少封面頁要求的必要資料。",
+    "缺少封面页要求的必要信息。",
+  ],
+  "Personal identifying details need removing for anonymous marking.": [
+    "Personal identifying details need removing for anonymous marking.",
+    "需移除個人識別資料以符合匿名評分要求。",
+    "需移除个人识别信息以符合匿名评分要求。",
+  ],
+  "The section structure needs adjusting to match your brief.": [
+    "The section structure needs adjusting to match your brief.",
+    "章節架構需要調整以符合題目要求。",
+    "章节结构需要调整以符合题目要求。",
+  ],
+  "The essay title is missing.": ["The essay title is missing.", "尚未填寫論文標題。", "尚未填写论文标题。"],
+  "No essay sections have been drafted yet.": [
+    "No essay sections have been drafted yet.",
+    "尚未撰寫任何論文章節。",
+    "尚未撰写任何论文章节。",
+  ],
+  "A drafted section has no body text yet.": [
+    "A drafted section has no body text yet.",
+    "有一個已建立的章節尚未有內文。",
+    "有一个已创建的章节尚未有正文。",
+  ],
+  "A table needs consistent columns and rows.": [
+    "A table needs consistent columns and rows.",
+    "表格的欄與列數量需要保持一致。",
+    "表格的列与行数量需要保持一致。",
+  ],
+  "A chart has data values that need checking.": [
+    "A chart has data values that need checking.",
+    "圖表中有數值需要檢查。",
+    "图表中有数值需要检查。",
+  ],
+  "A figure title does not match its label or caption.": [
+    "A figure title does not match its label or caption.",
+    "圖表標題與其標籤或說明不一致。",
+    "图表标题与其标签或说明不一致。",
+  ],
+  "A table or figure is not mentioned in the essay text.": [
+    "A table or figure is not mentioned in the essay text.",
+    "有一個表格或圖表未在內文中提及。",
+    "有一个表格或图表未在正文中提及。",
+  ],
+  "A citation or quote check needs attention.": [
+    "A citation or quote check needs attention.",
+    "有一項引用或引文查核需要處理。",
+    "有一项引用或引文核查需要处理。",
+  ],
+  "An assignment brief requirement needs attention.": [
+    "An assignment brief requirement needs attention.",
+    "有一項題目要求需要處理。",
+    "有一项题目要求需要处理。",
+  ],
+  "A table or figure needs formatting or citation fixes.": [
+    "A table or figure needs formatting or citation fixes.",
+    "有一個表格或圖表需要修正格式或引用。",
+    "有一个表格或图表需要修正格式或引用。",
+  ],
+  "Check that your own sentences and notes were preserved.": [
+    "Check that your own sentences and notes were preserved.",
+    "請檢查你的原句與筆記是否已妥善保留。",
+    "请检查你的原句与笔记是否已妥善保留。",
+  ],
+  "Writing style differs from your saved voice notes.": [
+    "Writing style differs from your saved voice notes.",
+    "寫作風格與你儲存的個人語氣筆記有差異。",
+    "写作风格与你保存的个人语气笔记有差异。",
+  ],
+  "Check that every argument point links to a verified source.": [
+    "Check that every argument point links to a verified source.",
+    "請檢查每個論點是否均已連結至已核對的文獻。",
+    "请检查每个论点是否均已链接至已核对的文献。",
+  ],
+  "An automatic check flagged an item to fix.": [
+    "An automatic check flagged an item to fix.",
+    "自動查核標記了一項需要修正的內容。",
+    "自动核查标记了一项需要修正的内容。",
+  ],
+};
+
+export function localizeKnownText(lang: UiLang, text: string): string {
+  if (!text || lang === "en") {
+    return text;
+  }
+  if (hasKey(KNOWN_TEXT, text)) {
+    return pick(lang, KNOWN_TEXT[text]);
+  }
+  let m = /^Draft (\d+)$/.exec(text);
+  if (m) {
+    return `草稿 ${m[1]}`;
+  }
+  m = /^Draft (\d+) saved$/.exec(text);
+  if (m) {
+    return lang === "zh-HK" ? `已儲存草稿 ${m[1]}` : `已保存草稿 ${m[1]}`;
+  }
+  m = /^Draft (\d+) saved — updated (.+)$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `已儲存草稿 ${m[1]} — 已更新 ${m[2]}`
+      : `已保存草稿 ${m[1]} — 已更新 ${m[2]}`;
+  }
+  m = /^Updated (.+) based on the latest review and notes\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `已根據最新審閱意見與筆記更新 ${m[1]}。`
+      : `已根据最新审阅意见与笔记更新 ${m[1]}。`;
+  }
+  m = /^Automatic checks passed for Draft (\d+) before Independent Review\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `草稿 ${m[1]} 已於獨立審閱前通過自動查核。`
+      : `草稿 ${m[1]} 已在独立审阅前通过自动核查。`;
+  }
+  m = /^Round (\d+)$/.exec(text);
+  if (m) {
+    return lang === "zh-HK" ? `第 ${m[1]} 輪` : `第 ${m[1]} 轮`;
+  }
+  m = /^Round (\d+) — Independent Reviewer approved your draft$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `第 ${m[1]} 輪 — 獨立審閱已通過你的草稿`
+      : `第 ${m[1]} 轮 — 独立审阅已通过你的草稿`;
+  }
+  m = /^Round (\d+) — Approved \(earlier draft\)$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `第 ${m[1]} 輪 — 已通過（較早草稿）`
+      : `第 ${m[1]} 轮 — 已通过（较早草稿）`;
+  }
+  m = /^Round (\d+) — Independent Reviewer requested revisions$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `第 ${m[1]} 輪 — 獨立審閱要求修改`
+      : `第 ${m[1]} 轮 — 独立审阅要求修改`;
+  }
+  m = /^Round (\d+) — (\d+) changes? requested$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `第 ${m[1]} 輪 — 要求 ${m[2]} 項修改`
+      : `第 ${m[1]} 轮 — 要求 ${m[2]} 项修改`;
+  }
+  m = /^(\d+) changes? requested$/.exec(text);
+  if (m) {
+    return lang === "zh-HK" ? `要求 ${m[1]} 項修改` : `要求 ${m[1]} 项修改`;
+  }
+  m = /^(\d+) areas? flagged before Independent Review\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `獨立審閱前有 ${m[1]} 項內容需要處理。`
+      : `独立审阅前有 ${m[1]} 项内容需要处理。`;
+  }
+  m = /^(.+) is ready in your essay folder\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `${m[1]} 已於你的論文資料夾準備就緒。`
+      : `${m[1]} 已在你的论文文件夹中准备就绪。`;
+  }
+  m = /^(.+) is ready to open from your essay folder\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `${m[1]} 已可從你的論文資料夾開啟。`
+      : `${m[1]} 已可从你的论文文件夹中打开。`;
+  }
+  m = /^No readable essay project found for (.+)\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `找不到可讀取的論文項目：${m[1]}。`
+      : `找不到可读取的论文项目：${m[1]}。`;
+  }
+  m = /^Could not read saved data for (.+)\.$/.exec(text);
+  if (m) {
+    return lang === "zh-HK"
+      ? `無法讀取 ${m[1]} 的已儲存資料。`
+      : `无法读取 ${m[1]} 的已保存数据。`;
+  }
+  return text;
+}
+
+export function fmtWordingIssues(lang: UiLang, n: number): string {
+  if (lang === "zh-HK") {
+    return `獨立審閱（AI）：下方有 ${n} 項用字問題需要檢查`;
+  }
+  if (lang === "zh-CN") {
+    return `独立审阅（AI）：下方有 ${n} 项措辞问题需要检查`;
+  }
+  return `Reviewer (AI): ${n} wording issue${n === 1 ? "" : "s"} to check below`;
+}
+
+export function fmtSecondCheckConflict(lang: UiLang, n: number): string {
+  if (lang === "zh-HK") {
+    return `第二次 AI 覆核：${n} 項論點與論文內容相左`;
+  }
+  if (lang === "zh-CN") {
+    return `第二次 AI 复核：${n} 项论点与论文内容相左`;
+  }
+  return `Second AI check: ${n === 1 ? "1 claim conflicts" : `${n} claims conflict`} with the paper`;
+}
+
+export function fmtSecondCheckOverclaim(lang: UiLang, n: number): string {
+  if (lang === "zh-HK") {
+    return `第二次 AI 覆核：${n} 項論點超出論文支持範圍`;
+  }
+  if (lang === "zh-CN") {
+    return `第二次 AI 复核：${n} 项论点超出论文支持范围`;
+  }
+  return `Second AI check: ${n === 1 ? "1 claim goes further than the paper supports" : `${n} claims go further than the paper supports`}`;
+}
+
+export function fmtSecondCheckNotCovered(lang: UiLang, n: number): string {
+  if (lang === "zh-HK") {
+    return `第二次 AI 覆核：${n} 項論點未被論文涵蓋`;
+  }
+  if (lang === "zh-CN") {
+    return `第二次 AI 复核：${n} 项论点未被论文涵盖`;
+  }
+  return `Second AI check: ${n === 1 ? "1 claim is not covered by the paper" : `${n} claims are not covered by the paper`}`;
+}
+
+export function fmtSecondCheckUncertain(lang: UiLang, n: number): string {
+  if (lang === "zh-HK") {
+    return `第二次 AI 覆核：${n} 項論點未能確定 — 請核對論文原文`;
+  }
+  if (lang === "zh-CN") {
+    return `第二次 AI 复核：${n} 项论点无法确定 — 请核对论文原文`;
+  }
+  return `Second AI check: uncertain on ${n} claim${n === 1 ? "" : "s"} — check the paper`;
+}
+
+export function fmtSecondCheckSupported(lang: UiLang, s: number, total: number): string {
+  if (lang === "zh-HK") {
+    return `第二次 AI 覆核：${total} 項論點中有 ${s} 項獲支持`;
+  }
+  if (lang === "zh-CN") {
+    return `第二次 AI 复核：${total} 项论点中有 ${s} 项获支持`;
+  }
+  return `Second AI check: ${s} of ${total} claim${total === 1 ? "" : "s"} supported`;
+}
+
+export function fmtVerifyTooltip(
+  lang: UiLang,
+  status: string,
+  sourceId: string,
+  hasSecondCheck: boolean,
+): string {
+  const tail = hasSecondCheck ? t(lang, "proof.tailSecondCheck") : "";
+  if (status === "reviewed_supported") {
+    if (lang === "zh-HK") {
+      return `獨立審閱（AI）在最新草稿中認為此來源支持論點${tail}。停駐或點選以檢視詳情。`;
+    }
+    if (lang === "zh-CN") {
+      return `独立审阅（AI）在最新草稿中认为此来源支持论点${tail}。悬停或点选以查看详情。`;
+    }
+    return `Reviewer (AI) supported this on your latest draft${tail}. Hover or select for details.`;
+  }
+  if (status === "review_no_flags") {
+    if (lang === "zh-HK") {
+      return `獨立審閱（AI）未發現 @${sourceId} 有問題${tail}。停駐或點選以檢視詳情。`;
+    }
+    if (lang === "zh-CN") {
+      return `独立审阅（AI）未发现 @${sourceId} 有问题${tail}。悬停或点选以查看详情。`;
+    }
+    return `Reviewer (AI) found no issues for @${sourceId}${tail}. Hover or select for details.`;
+  }
+  if (status === "review_flagged") {
+    if (lang === "zh-HK") {
+      return `獨立審閱（AI）標記 @${sourceId} 有用字需要檢查。停駐或點選以檢視詳情。`;
+    }
+    if (lang === "zh-CN") {
+      return `独立审阅（AI）标记 @${sourceId} 有措辞需要检查。悬停或点选以查看详情。`;
+    }
+    return `Reviewer (AI) flagged wording to check for @${sourceId}. Hover or select for details.`;
+  }
+  if (status === "review_outdated") {
+    return t(lang, "proof.tipOutdated");
+  }
+  return t(lang, "proof.tipUnreviewed");
+}
+
+export function fmtCheckSummaryAria(lang: UiLang, sourceId: string): string {
+  if (lang === "zh-HK") {
+    return `@${sourceId} 查核摘要`;
+  }
+  if (lang === "zh-CN") {
+    return `@${sourceId} 核查摘要`;
+  }
+  return `Check summary for @${sourceId}`;
+}
+
+export function fmtDraftCitationKicker(
+  lang: UiLang,
+  sectionLabel: string,
+  page: string | null,
+  isVisual: boolean,
+): string {
+  const lead =
+    lang === "en" ? `In your essay · ${sectionLabel}` : `你的論文 · ${sectionLabel}`;
+  const parts = [lang === "zh-CN" ? `你的论文 · ${sectionLabel}` : lead];
+  if (page) {
+    parts.push(lang === "en" ? `p. ${page}` : lang === "zh-HK" ? `第 ${page} 頁` : `第 ${page} 页`);
+  }
+  if (isVisual) {
+    parts.push(t(lang, "badge.visual"));
+  }
+  return parts.join(" · ");
+}
+
+export function fmtFromPaperLabel(lang: UiLang, page: string | null): string {
+  if (lang === "zh-HK") {
+    return page ? `原文節錄（第 ${page} 頁）：` : "原文節錄：";
+  }
+  if (lang === "zh-CN") {
+    return page ? `原文摘录（第 ${page} 页）：` : "原文摘录：";
+  }
+  return page ? `From paper (p. ${page}): ` : "From paper: ";
+}
+
+export function fmtMoreDraftCitations(lang: UiLang, count: number): string {
+  if (lang === "zh-HK") {
+    return `顯示另外 ${count} 處草稿引用`;
+  }
+  if (lang === "zh-CN") {
+    return `显示另外 ${count} 处草稿引用`;
+  }
+  return `Show ${count} more draft citation${count === 1 ? "" : "s"}`;
+}
+
+export function fmtSectionCitationCount(lang: UiLang, count: number): string {
+  if (lang === "zh-HK") {
+    return ` — ${count} 處引用`;
+  }
+  if (lang === "zh-CN") {
+    return ` — ${count} 处引用`;
+  }
+  return ` — ${count} citation${count === 1 ? "" : "s"}`;
+}
+
+export function fmtShowCheckedItems(
+  lang: UiLang,
+  stageId: "plan_check" | "claim_check" | "pdf_page_check",
+  n: number,
+): string {
+  if (stageId === "plan_check") {
+    if (lang === "zh-HK") {
+      return `顯示 ${n} 項已查核的大綱論點`;
+    }
+    if (lang === "zh-CN") {
+      return `显示 ${n} 项已核查的大纲论点`;
+    }
+    return `Show ${n} checked plan claim${n === 1 ? "" : "s"}`;
+  }
+  if (stageId === "claim_check") {
+    if (lang === "zh-HK") {
+      return `顯示 ${n} 項已查核的草稿論點`;
+    }
+    if (lang === "zh-CN") {
+      return `显示 ${n} 项已核查的草稿论点`;
+    }
+    return `Show ${n} checked draft claim${n === 1 ? "" : "s"}`;
+  }
+  if (lang === "zh-HK") {
+    return `顯示 ${n} 項已查核的 PDF 頁面論點`;
+  }
+  if (lang === "zh-CN") {
+    return `显示 ${n} 项已核查的 PDF 页面论点`;
+  }
+  return `Show ${n} checked PDF page claim${n === 1 ? "" : "s"}`;
+}
+
+export function fmtScoreStat(
+  lang: UiLang,
+  kind: "pdfs" | "cited" | "quotes" | "missingPdf" | "retracted" | "papersRanked",
+  count: number,
+): string {
+  if (kind === "pdfs") {
+    return lang === "en"
+      ? `${count} PDFs checked`
+      : lang === "zh-HK"
+        ? `已查核 ${count} 份 PDF`
+        : `已核查 ${count} 份 PDF`;
+  }
+  if (kind === "cited") {
+    return lang === "en" ? `${count} cited` : `已引用 ${count} 份`;
+  }
+  if (kind === "quotes") {
+    return lang === "en"
+      ? `${count} quotes matched`
+      : lang === "zh-HK"
+        ? `已核對 ${count} 處引文`
+        : `已核对 ${count} 处引文`;
+  }
+  if (kind === "missingPdf") {
+    return lang === "en"
+      ? `${count} PDF missing`
+      : lang === "zh-HK"
+        ? `缺少 ${count} 份 PDF`
+        : `缺少 ${count} 份 PDF`;
+  }
+  if (kind === "retracted") {
+    return lang === "en" ? `${count} retracted` : `已撤稿 ${count} 份`;
+  }
+  return lang === "en"
+    ? `${count} paper${count === 1 ? "" : "s"} ranked`
+    : lang === "zh-HK"
+      ? `已排序 ${count} 篇文獻`
+      : `已排序 ${count} 篇文献`;
+}
+
+export function fmtRoundPillLabel(
+  lang: UiLang,
+  roundLabel: string,
+  statusLabel: string,
+  tone: string,
+  changeCount: number,
+): string {
+  const localRound = localizeKnownText(lang, roundLabel);
+  if (statusLabel === "Approved (earlier draft)") {
+    return lang === "zh-HK"
+      ? `${localRound}（已通過較早草稿）`
+      : lang === "zh-CN"
+        ? `${localRound}（已通过较早草稿）`
+        : `${roundLabel} (Approved earlier draft)`;
+  }
+  if (tone === "ok") {
+    return lang === "zh-HK"
+      ? `${localRound}（已通過 ✓）`
+      : lang === "zh-CN"
+        ? `${localRound}（已通过 ✓）`
+        : `${roundLabel} (Approved ✓)`;
+  }
+  if (changeCount > 0) {
+    return lang === "zh-HK"
+      ? `${localRound}（${changeCount} 項修改）`
+      : lang === "zh-CN"
+        ? `${localRound}（${changeCount} 项修改）`
+        : `${roundLabel} (${changeCount} change${changeCount === 1 ? "" : "s"})`;
+  }
+  return lang === "zh-HK"
+    ? `${localRound}（需要修改）`
+    : lang === "zh-CN"
+      ? `${localRound}（需要修改）`
+      : `${roundLabel} (Changes needed)`;
+}
+
+export function fmtEdgeAriaLabel(
+  lang: UiLang,
+  fromLabel: string,
+  toLabel: string,
+  edgeLabel: string,
+): string {
+  const localEdge = localizeKnownText(lang, edgeLabel);
+  if (lang === "en") {
+    return `${fromLabel} to ${toLabel}: ${localEdge}`;
+  }
+  return `${fromLabel} → ${toLabel}：${localEdge}`;
+}
+
+export function fmtOpenWordAria(lang: UiLang, filename: string): string {
+  if (lang === "zh-HK") {
+    return `開啟 Word 檔 ${filename}`;
+  }
+  if (lang === "zh-CN") {
+    return `打开 Word 文件 ${filename}`;
+  }
+  return `Open Word file ${filename}`;
+}

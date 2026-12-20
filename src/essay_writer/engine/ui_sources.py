@@ -40,7 +40,6 @@ from essay_writer.domain.ir import (
     ReviewVerdict,
 )
 from essay_writer.engine.evidence_verify import resolve_verified_pdf_uri
-from essay_writer.engine.fsm import compute_phase
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
@@ -141,13 +140,17 @@ def _fast_db_phase(
     evidence: EvidenceCatalog | None,
     claim_graph: ClaimGraph | None,
     manuscript: ManuscriptIR | None,
+    plan_approved: bool | None = None,
+    draft_approved: bool | None = None,
+    is_compiled: bool | None = None,
 ) -> str:
     """Derive a fast DB-only phase string without PDF extraction or gate evaluation."""
     if version_archived:
         return "COMPLETE"
     if contract is None or ro_store.is_contract_reopen_required():
         return "INGEST_CONTRACT"
-    if evidence is None or claim_graph is None or not ro_store.is_plan_approved():
+    resolved_plan_approved = ro_store.is_plan_approved() if plan_approved is None else plan_approved
+    if evidence is None or claim_graph is None or not resolved_plan_approved:
         return "EVIDENCE_GRAPH"
     if ro_store.is_drafting_reopen_required() or manuscript is None:
         return "MICRO_SHEET_AND_DRAFTING"
@@ -157,9 +160,17 @@ def _fast_db_phase(
         return "MICRO_SHEET_AND_DRAFTING"
     if not planned_ids and not drafted_ids:
         return "MICRO_SHEET_AND_DRAFTING"
-    if ro_store.is_compiled_for(manuscript.ir_sha256):
+    resolved_compiled = (
+        ro_store.is_compiled_for(manuscript.ir_sha256) if is_compiled is None else is_compiled
+    )
+    if resolved_compiled:
         return "COMPLETE"
-    if ro_store.is_draft_approved_for_compile(manuscript.ir_sha256):
+    resolved_draft_approved = (
+        ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+        if draft_approved is None
+        else draft_approved
+    )
+    if resolved_draft_approved:
         return "COMPILE"
     return "VERIFY_AND_REVISE"
 
@@ -329,20 +340,21 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
             def _read_meta(
                 s: SequenceStore = ro_store,
             ) -> tuple[bool, str, AssignmentContract | None, ManuscriptIR | None]:
-                version_archived = s.is_version_archived()
-                contract = s.load_contract()
-                evidence = s.load_evidence()
-                claim_graph = s.load_claim_graph()
-                ms = s.load_latest_manuscript()
-                fast_phase = _fast_db_phase(
-                    s,
-                    version_archived=version_archived,
-                    contract=contract,
-                    evidence=evidence,
-                    claim_graph=claim_graph,
-                    manuscript=ms,
-                )
-                return version_archived, fast_phase, contract, ms
+                with s._readonly_snapshot():
+                    version_archived = s.is_version_archived()
+                    contract = s.load_contract()
+                    evidence = s.load_evidence()
+                    claim_graph = s.load_claim_graph()
+                    ms = s.load_latest_manuscript()
+                    fast_phase = _fast_db_phase(
+                        s,
+                        version_archived=version_archived,
+                        contract=contract,
+                        evidence=evidence,
+                        claim_graph=claim_graph,
+                        manuscript=ms,
+                    )
+                    return version_archived, fast_phase, contract, ms
 
             version_archived, phase, contract, ms = run_readonly_safe(_read_meta)
         except (OSError, ValueError):
@@ -811,12 +823,14 @@ def _empty_state(
     summary: str | None = None,
 ) -> SourcesViewState:
     project_options = tuple(p.option for p in projects)
-    empty_activity = build_activity_view(ui_language=load_ui_language())
+    ui_lang = load_ui_language()
+    empty_activity = build_activity_view(ui_language=ui_lang)
     base_payload = build_sources_view(
         projects=project_options,
         active_essay_id=active_essay_id,
         read_only=read_only,
         activity=empty_activity,
+        ui_language=ui_lang,
     )
     payload_dict = base_payload.to_dict()
     if empty_reason is not None:
@@ -837,6 +851,7 @@ def _empty_state(
             sources=base_payload.sources,
             empty_reason=empty_reason,
             activity=empty_activity,
+            ui_language=base_payload.ui_language,
         )
     else:
         payload = base_payload
@@ -862,67 +877,78 @@ def _read_selected_snapshot(
     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
 
     def _read() -> _SelectedSnapshot:
-        contract = ro_store.load_contract()
-        evidence = ro_store.load_evidence()
-        claim_graph = ro_store.load_claim_graph()
-        manuscript = ro_store.load_latest_manuscript()
-        verdict = ro_store.load_latest_review_verdict()
-        phase = compute_phase(ro_store).value
-        version_archived = ro_store.is_version_archived()
-        provenance_events = ro_store.list_provenance_tail(MAX_ACTIVITY_PROVENANCE_EVENTS)
-        rev_rows = ro_store.list_manuscript_revisions(tail_limit=MAX_ACTIVITY_REVISIONS)
-        revisions: list[dict[str, Any]] = []
-        for rev_num, rev_sha, rev_ts in rev_rows:
-            rev_ms = ro_store.load_manuscript_revision(rev_num)
-            if rev_ms is not None:
-                rev_dict = rev_ms.to_dict()
-                rev_dict["created_at"] = rev_ts
-                revisions.append(rev_dict)
-            else:
-                revisions.append(
-                    {
-                        "revision": rev_num,
-                        "ir_sha256": rev_sha,
-                        "created_at": rev_ts,
-                        "sections": [],
-                        "student_revision_log": [],
-                    }
+        with ro_store._readonly_snapshot():
+            contract = ro_store.load_contract()
+            evidence = ro_store.load_evidence()
+            claim_graph = ro_store.load_claim_graph()
+            manuscript = ro_store.load_latest_manuscript()
+            version_archived = ro_store.is_version_archived()
+            provenance_events = ro_store.list_provenance_tail(MAX_ACTIVITY_PROVENANCE_EVENTS)
+            rev_rows = ro_store.list_manuscript_revisions(tail_limit=MAX_ACTIVITY_REVISIONS)
+            revisions: list[dict[str, Any]] = []
+            for rev_num, rev_sha, rev_ts in rev_rows:
+                rev_ms = ro_store.load_manuscript_revision(rev_num)
+                if rev_ms is not None:
+                    rev_dict = rev_ms.to_dict()
+                    rev_dict["created_at"] = rev_ts
+                    revisions.append(rev_dict)
+                else:
+                    revisions.append(
+                        {
+                            "revision": rev_num,
+                            "ir_sha256": rev_sha,
+                            "created_at": rev_ts,
+                            "sections": [],
+                            "student_revision_log": [],
+                        }
+                    )
+            review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
+            verdict = review_verdicts[-1] if review_verdicts else None
+            plan_approved = ro_store.is_plan_approved()
+            if manuscript is not None:
+                draft_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+                is_compiled = ro_store.is_compiled_for(manuscript.ir_sha256)
+                raw_deliverables = (
+                    ro_store.load_compiled_deliverables(manuscript.ir_sha256) if is_compiled else {}
                 )
-        review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
-        plan_approved = ro_store.is_plan_approved()
-        if manuscript is not None:
-            draft_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
-            is_compiled = ro_store.is_compiled_for(manuscript.ir_sha256)
-            raw_deliverables = (
-                ro_store.load_compiled_deliverables(manuscript.ir_sha256) if is_compiled else {}
+                deliverable_hashes = (
+                    ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
+                    if is_compiled
+                    else {}
+                )
+            else:
+                draft_approved = False
+                is_compiled = False
+                raw_deliverables = {}
+                deliverable_hashes = {}
+            phase = _fast_db_phase(
+                ro_store,
+                version_archived=version_archived,
+                contract=contract,
+                evidence=evidence,
+                claim_graph=claim_graph,
+                manuscript=manuscript,
+                plan_approved=plan_approved,
+                draft_approved=draft_approved,
+                is_compiled=is_compiled,
             )
-            deliverable_hashes = (
-                ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
-                if is_compiled
-                else {}
+            return _SelectedSnapshot(
+                contract=contract,
+                evidence=evidence,
+                claim_graph=claim_graph,
+                manuscript=manuscript,
+                verdict=verdict,
+                phase=phase,
+                version_archived=version_archived,
+                provenance_events=provenance_events,
+                revisions=revisions,
+                review_verdicts=review_verdicts,
+                plan_approved=plan_approved,
+                draft_approved=draft_approved,
+                is_compiled=is_compiled,
+                raw_deliverables=raw_deliverables,
+                deliverable_hashes=deliverable_hashes,
             )
-        else:
-            draft_approved = False
-            is_compiled = False
-            raw_deliverables = {}
-            deliverable_hashes = {}
-        return _SelectedSnapshot(
-            contract=contract,
-            evidence=evidence,
-            claim_graph=claim_graph,
-            manuscript=manuscript,
-            verdict=verdict,
-            phase=phase,
-            version_archived=version_archived,
-            provenance_events=provenance_events,
-            revisions=revisions,
-            review_verdicts=review_verdicts,
-            plan_approved=plan_approved,
-            draft_approved=draft_approved,
-            is_compiled=is_compiled,
-            raw_deliverables=raw_deliverables,
-            deliverable_hashes=deliverable_hashes,
-        )
 
     return run_readonly_safe(_read)
 
@@ -1023,6 +1049,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         )
     except (OSError, ValueError, RecursionError):
         raw_check_details = None
+    ui_lang = load_ui_language()
     base_payload = build_sources_view(
         contract=contract,
         evidence=capped_evidence,
@@ -1040,6 +1067,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         read_only=bool(selected.is_effectively_archived or version_archived),
         decision_ai_audit=decision_ai_audit,
         decision_verdicts_by_id=decision_verdicts,
+        ui_language=ui_lang,
     )
     decision_checks_dict = _build_decision_checks_dict(
         raw_check_details,
@@ -1057,7 +1085,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         draft_approved=snapshot.draft_approved,
         is_compiled=snapshot.is_compiled,
         deliverables=verified_deliverables,
-        ui_language=load_ui_language(),
+        ui_language=ui_lang,
         decision_checks=decision_checks_dict,
     )
     payload = replace(base_payload, activity=activity)

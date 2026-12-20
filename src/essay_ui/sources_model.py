@@ -56,6 +56,21 @@ _AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
 )
 _HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
 _MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
+_UI_LANGUAGE_CANONICAL: Final[dict[str, str]] = {
+    "en": "en",
+    "zh-hk": "zh-HK",
+    "yue": "zh-HK",
+    "zh-cn": "zh-CN",
+}
+
+
+def _normalize_sources_ui_language(raw: object) -> str:
+    if not isinstance(raw, str):
+        return "en"
+    cleaned = "".join(
+        ch for ch in raw if ord(ch) > 0x1F and ord(ch) != 0x7F and ch not in _BIDI_CONTROL_CHARS
+    )
+    return _UI_LANGUAGE_CANONICAL.get(cleaned.strip().lower(), "en")
 
 
 class SupportsToDict(Protocol):
@@ -322,10 +337,12 @@ class SourcesViewPayload:
     review_sha_short: str = ""
     decision_ai_audit: DecisionAuditSummary | None = None
     activity: ActivityViewPayload | None = None
+    ui_language: str = "en"
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
+            "ui_language": self.ui_language,
             "active_essay_id": self.active_essay_id,
             "essay_title": self.essay_title,
             "essay_question": self.essay_question,
@@ -1000,6 +1017,7 @@ def build_sources_view(
     decision_ai_audit: DecisionAuditSummary | Mapping[str, Any] | None = None,
     decision_verdicts_by_id: Mapping[str, SourceDecisionVerdicts | Mapping[str, Any]] | None = None,
     activity: ActivityViewPayload | None = None,
+    ui_language: str = "en",
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -1175,4 +1193,5 @@ def build_sources_view(
         review_sha_short=review_sha_short,
         decision_ai_audit=audit_summary,
         activity=activity,
+        ui_language=_normalize_sources_ui_language(ui_language),
     )

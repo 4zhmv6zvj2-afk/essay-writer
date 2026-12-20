@@ -4,6 +4,34 @@ import {
   applyHostStyleVariables,
 } from "@modelcontextprotocol/ext-apps";
 import { z } from "zod";
+import {
+  type UiLang,
+  fmtCheckSummaryAria,
+  fmtDraftCitationKicker,
+  fmtEdgeAriaLabel,
+  fmtFromPaperLabel,
+  fmtMoreDraftCitations,
+  fmtOpenWordAria,
+  fmtRoundPillLabel,
+  fmtScoreStat,
+  fmtSecondCheckConflict,
+  fmtSecondCheckNotCovered,
+  fmtSecondCheckOverclaim,
+  fmtSecondCheckSupported,
+  fmtSecondCheckUncertain,
+  fmtSectionCitationCount,
+  fmtShowCheckedItems,
+  fmtVerifyTooltip,
+  fmtWordingIssues,
+  localizeCheckLabel,
+  localizeCheckStageTitle,
+  localizeDeliverableLabel,
+  localizeKnownText,
+  localizeMove,
+  localizePhase,
+  normalizeUiLang,
+  t,
+} from "./i18n";
 
 type SourceStatus = "cited" | "planned" | "unused";
 type SourceVerificationStatus =
@@ -254,6 +282,7 @@ interface DecisionAuditSummary {
 
 interface SourcesViewPayload {
   schema_version: number;
+  ui_language: UiLang;
   active_essay_id: string | null;
   essay_title: string;
   essay_question: string;
@@ -280,33 +309,8 @@ const ToggleAuxPaneResultSchema = z
   })
   .passthrough();
 
-const PHASE_LABELS: Record<string, string> = {
-  INGEST_CONTRACT: "Essay brief",
-  EVIDENCE_GRAPH: "Research & plan",
-  MICRO_SHEET_AND_DRAFTING: "Drafting",
-  VERIFY_AND_REVISE: "Review & revise",
-  COMPILE: "Ready to export",
-  COMPLETE: "Complete",
-};
-
-const MOVE_LABELS: Record<string, string> = {
-  argument: "Argument",
-  synthesis: "Synthesis",
-  counter_evidence: "Counter-evidence",
-  method_critique: "Method critique",
-  case_analysis: "Case analysis",
-};
-
 function formatMove(move: string): string {
-  const key = move.trim();
-  if (!key) {
-    return "";
-  }
-  if (Object.prototype.hasOwnProperty.call(MOVE_LABELS, key)) {
-    return MOVE_LABELS[key];
-  }
-  const spaced = key.replace(/[_-]+/g, " ");
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+  return localizeMove(currentLang, move);
 }
 
 function prettifySectionId(sectionId: string): string {
@@ -352,6 +356,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
 const app = new App({ name: "Essay Writer Sources", version: "0.17.1" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
+let currentLang: UiLang = "en";
 let activeTab: TabKey = "progress";
 let activeFilter: FilterKey = "all";
 let flowSelection: FlowSelection | null = null;
@@ -360,9 +365,16 @@ let selectedForEssayId: string | null = null;
 let pendingFocusKey: string | null = null;
 const checkStageOpenByEssay = new Map<string, boolean>();
 let requestSeq = 0;
+let manualSwitchSeq: number | null = null;
+let selectedEssayId: string | undefined;
 let isLoading = false;
 let canOpenPdfPane = true;
 let canUpdateModelContext = false;
+
+const projectSelectLabel = document.querySelector(
+  'label[for="project-select"]',
+) as HTMLLabelElement | null;
+const tabRowEl = document.getElementById("tab-row") as HTMLElement | null;
 
 const toolbarInner = document.getElementById("toolbar-inner") as HTMLElement;
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
@@ -822,13 +834,17 @@ function buildCheckStageRow(
   const row = el("div", "check-row");
   const head = el("div", "check-row-head");
   const titleGroup = el("div", "check-row-title-group");
-  titleGroup.appendChild(el("span", "check-row-title", stage.title));
-  titleGroup.appendChild(el("span", "pill pill-planned", "Decision AI"));
+  titleGroup.appendChild(
+    el("span", "check-row-title", localizeCheckStageTitle(currentLang, stage.stage_id)),
+  );
+  titleGroup.appendChild(el("span", "pill pill-planned", t(currentLang, "badge.secondCheck")));
   head.appendChild(titleGroup);
 
   const pillsWrap = el("div", "detail-badges");
   for (const p of stage.pills) {
-    pillsWrap.appendChild(el("span", tonePillClass(p.tone), `${p.count} ${p.label}`));
+    pillsWrap.appendChild(
+      el("span", tonePillClass(p.tone), `${p.count} ${localizeCheckLabel(currentLang, p.label)}`),
+    );
   }
   head.appendChild(pillsWrap);
   row.appendChild(head);
@@ -858,7 +874,9 @@ function buildCheckStageRow(
     for (const item of stage.items) {
       const card = el("div", "check-item-card");
       const itemHead = el("div", "detail-badges");
-      itemHead.appendChild(el("span", tonePillClass(item.tone), item.status_label));
+      itemHead.appendChild(
+        el("span", tonePillClass(item.tone), localizeCheckLabel(currentLang, item.status_label)),
+      );
       if (item.source_label) {
         itemHead.appendChild(el("span", "pill pill-unused", item.source_label));
       }
@@ -874,7 +892,7 @@ function buildCheckStageRow(
       }
       if (options.showPaperQuote && item.source_quote) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", "Paper says: "));
+        p.appendChild(el("strong", "review-label", `${t(currentLang, "card.paperSays")} `));
         p.appendChild(document.createTextNode(item.source_quote));
         card.appendChild(p);
       }
@@ -907,18 +925,26 @@ function buildFactCheckScorecard(
   const pdfRow = el("div", "check-row");
   const pdfHead = el("div", "check-row-head");
   const pdfTitle = el("div", "check-row-title-group");
-  pdfTitle.appendChild(el("span", "check-row-title", "PDF & citations"));
-  pdfTitle.appendChild(el("span", "pill pill-unused", "No AI"));
+  pdfTitle.appendChild(el("span", "check-row-title", t(currentLang, "score.pdfAndCitations")));
+  pdfTitle.appendChild(el("span", "pill pill-unused", t(currentLang, "badge.noAi")));
   pdfHead.appendChild(pdfTitle);
   const pdfPills = el("div", "detail-badges");
-  pdfPills.appendChild(el("span", "pill pill-unused", `${pdfCount} PDFs checked`));
-  pdfPills.appendChild(el("span", "pill pill-unused", `${citedCount} cited`));
-  pdfPills.appendChild(el("span", "pill pill-unused", `${quoteCount} quotes matched`));
+  pdfPills.appendChild(el("span", "pill pill-unused", fmtScoreStat(currentLang, "pdfs", pdfCount)));
+  pdfPills.appendChild(
+    el("span", "pill pill-unused", fmtScoreStat(currentLang, "cited", citedCount)),
+  );
+  pdfPills.appendChild(
+    el("span", "pill pill-unused", fmtScoreStat(currentLang, "quotes", quoteCount)),
+  );
   if (missingPdfCount > 0) {
-    pdfPills.appendChild(el("span", "pill pill-warning", `${missingPdfCount} PDF missing`));
+    pdfPills.appendChild(
+      el("span", "pill pill-warning", fmtScoreStat(currentLang, "missingPdf", missingPdfCount)),
+    );
   }
   if (retractedCount > 0) {
-    pdfPills.appendChild(el("span", "pill pill-danger", `${retractedCount} retracted`));
+    pdfPills.appendChild(
+      el("span", "pill pill-danger", fmtScoreStat(currentLang, "retracted", retractedCount)),
+    );
   }
   pdfHead.appendChild(pdfPills);
   pdfRow.appendChild(pdfHead);
@@ -930,8 +956,8 @@ function buildFactCheckScorecard(
     const rankRow = el("div", "check-row");
     const rankHead = el("div", "check-row-head");
     const rankTitle = el("div", "check-row-title-group");
-    rankTitle.appendChild(el("span", "check-row-title", "Source ranking"));
-    rankTitle.appendChild(el("span", "pill pill-planned", "Decision AI"));
+    rankTitle.appendChild(el("span", "check-row-title", t(currentLang, "score.sourceRanking")));
+    rankTitle.appendChild(el("span", "pill pill-planned", t(currentLang, "badge.secondCheck")));
     rankHead.appendChild(rankTitle);
     const rankPills = el("div", "detail-badges");
     const count = checks?.papers_ranked ?? null;
@@ -939,7 +965,9 @@ function buildFactCheckScorecard(
       el(
         "span",
         "pill pill-cited",
-        count !== null ? `${count} paper${count === 1 ? "" : "s"} ranked` : "Papers ranked",
+        count !== null
+          ? fmtScoreStat(currentLang, "papersRanked", count)
+          : t(currentLang, "score.papersRankedFallback"),
       ),
     );
     rankHead.appendChild(rankPills);
@@ -953,8 +981,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.plan_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: `Show ${n} checked plan claim${n === 1 ? "" : "s"}`,
-        claimPrefix: "Planned claim:",
+        summaryLabel: fmtShowCheckedItems(currentLang, "plan_check", n),
+        claimPrefix: t(currentLang, "card.plannedClaim"),
         showPaperQuote: true,
         autoOpen: false,
       }),
@@ -967,8 +995,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.claim_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: `Show ${n} checked draft claim${n === 1 ? "" : "s"}`,
-        claimPrefix: "In your draft:",
+        summaryLabel: fmtShowCheckedItems(currentLang, "claim_check", n),
+        claimPrefix: t(currentLang, "card.inYourDraft"),
         showPaperQuote: true,
         autoOpen: checks.claim_check.issue_count > 0,
       }),
@@ -977,12 +1005,16 @@ function buildFactCheckScorecard(
     const legacyRow = el("div", "check-row");
     const legacyHead = el("div", "check-row-head");
     const legacyTitle = el("div", "check-row-title-group");
-    legacyTitle.appendChild(el("span", "check-row-title", "Claim check"));
-    legacyTitle.appendChild(el("span", "pill pill-planned", "Decision AI"));
+    legacyTitle.appendChild(
+      el("span", "check-row-title", localizeCheckStageTitle(currentLang, "claim_check")),
+    );
+    legacyTitle.appendChild(el("span", "pill pill-planned", t(currentLang, "badge.secondCheck")));
     legacyHead.appendChild(legacyTitle);
     const legacyPills = el("div", "detail-badges");
     for (const p of decisionAi.legacyClaimPills) {
-      legacyPills.appendChild(el("span", tonePillClass(p.tone), `${p.count} ${p.label}`));
+      legacyPills.appendChild(
+        el("span", tonePillClass(p.tone), `${p.count} ${localizeCheckLabel(currentLang, p.label)}`),
+      );
     }
     legacyHead.appendChild(legacyPills);
     legacyRow.appendChild(legacyHead);
@@ -995,8 +1027,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.pdf_page_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: `Show ${n} checked PDF page claim${n === 1 ? "" : "s"}`,
-        claimPrefix: "In your draft:",
+        summaryLabel: fmtShowCheckedItems(currentLang, "pdf_page_check", n),
+        claimPrefix: t(currentLang, "card.inYourDraft"),
         showPaperQuote: false,
         autoOpen: false,
       }),
@@ -1005,7 +1037,7 @@ function buildFactCheckScorecard(
 
   if (checks?.used_local_backup || decisionAi.usedLocalBackup) {
     const backupRow = el("div", "detail-badges");
-    backupRow.appendChild(el("span", "pill pill-unused", "Local backup used"));
+    backupRow.appendChild(el("span", "pill pill-unused", t(currentLang, "badge.localBackupUsed")));
     wrap.appendChild(backupRow);
   }
 
@@ -1226,8 +1258,12 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
   const manuscript_revision =
     typeof rawRev === "number" && Number.isInteger(rawRev) && rawRev >= 0 ? rawRev : null;
 
+  const parsedActivity = parseActivityPayload(candidate.activity);
+  const resolvedLang = normalizeUiLang(candidate.ui_language ?? parsedActivity?.ui_language);
+
   return {
     schema_version: asInt(candidate.schema_version, 1),
+    ui_language: resolvedLang,
     active_essay_id: asOptString(candidate.active_essay_id),
     essay_title: asString(candidate.essay_title),
     essay_question: asString(candidate.essay_question),
@@ -1245,7 +1281,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     manuscript_sha_short: asString(candidate.manuscript_sha_short).trim(),
     review_sha_short: asString(candidate.review_sha_short).trim(),
     decision_ai_audit,
-    activity: parseActivityPayload(candidate.activity),
+    activity: parsedActivity,
   };
 }
 
@@ -1270,26 +1306,11 @@ function createVerifyChevron(): SVGSVGElement {
 
 function buildVerificationTooltip(
   card: SourceCardView,
-  payload: SourcesViewPayload,
+  _payload: SourcesViewPayload,
 ): string {
-  const status = card.verification_status;
-  const hasDecisionCheck =
-    Boolean(card.decision_verdicts && card.decision_verdicts.total > 0) ||
-    Boolean(payload.decision_ai_audit?.lanes.length);
-  const tail = hasDecisionCheck ? ", checked by Decision model" : "";
-  if (status === "reviewed_supported") {
-    return `Reviewer (AI) supported this on your latest draft${tail}. Hover or select for details.`;
-  }
-  if (status === "review_no_flags") {
-    return `Reviewer (AI) found no issues for @${card.source_id}${tail}. Hover or select for details.`;
-  }
-  if (status === "review_flagged") {
-    return `Reviewer (AI) flagged wording to check for @${card.source_id}. Hover or select for details.`;
-  }
-  if (status === "review_outdated") {
-    return "Draft changed since the last Reviewer (AI) review. Hover or select for details.";
-  }
-  return "Reviewer (AI): not reviewed yet. Hover or select for details.";
+  const status = card.verification_status ?? "unreviewed";
+  const hasSecondCheck = Boolean(card.decision_verdicts && card.decision_verdicts.total > 0);
+  return fmtVerifyTooltip(currentLang, status, card.source_id, hasSecondCheck);
 }
 
 function buildProofPanel(
@@ -1300,7 +1321,7 @@ function buildProofPanel(
   const panel = el("div", "proof-panel");
   panel.id = panelId;
   panel.setAttribute("role", "region");
-  panel.setAttribute("aria-label", `Check summary for @${card.source_id}`);
+  panel.setAttribute("aria-label", fmtCheckSummaryAria(currentLang, card.source_id));
   const innerCard = el("div", "proof-panel-card");
   const list = el("ul", "proof-checklist");
 
@@ -1317,54 +1338,38 @@ function buildProofPanel(
   // 1. Explicit Reviewer (AI) status line(s)
   const noteCount = card.review_notes.length;
   const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
-  const wordingIssueText = `Reviewer (AI): ${noteCount} wording issue${noteCount === 1 ? "" : "s"} to check below`;
+  const wordingIssueText = fmtWordingIssues(currentLang, noteCount);
   if (payload.review_passed === null) {
     if (noteCount > 0) {
       addItem(hasBlocker ? "danger" : "warn", wordingIssueText);
     } else {
-      addItem("neutral", "Reviewer (AI): not reviewed yet");
+      addItem("neutral", t(currentLang, "proof.revNotReviewed"));
     }
   } else if (!payload.review_is_current) {
-    addItem("warn", "Reviewer (AI): draft changed since last review");
+    addItem("warn", t(currentLang, "proof.revDraftChanged"));
     if (noteCount > 0) {
       addItem(hasBlocker ? "danger" : "warn", wordingIssueText);
     }
   } else if (noteCount > 0) {
     addItem(hasBlocker ? "danger" : "warn", wordingIssueText);
   } else {
-    addItem("ok", "Reviewer (AI): no issues on your latest draft");
+    addItem("ok", t(currentLang, "proof.revNoIssues"));
   }
 
-  // 2. Explicit Decision model verdict line(s)
+  // 2. Explicit second AI check verdict line(s) — only when tied to the current draft
   const verdicts = card.decision_verdicts;
   if (verdicts && verdicts.total > 0) {
     if (verdicts.contradicted > 0) {
-      const n = verdicts.contradicted;
-      addItem(
-        "danger",
-        `Decision model: ${n === 1 ? "1 claim conflicts" : `${n} claims conflict`} with the paper`,
-      );
+      addItem("danger", fmtSecondCheckConflict(currentLang, verdicts.contradicted));
     }
     if (verdicts.overclaims > 0) {
-      const n = verdicts.overclaims;
-      addItem(
-        "warn",
-        `Decision model: ${n === 1 ? "1 claim goes further than the paper support" : `${n} claims go further than the paper support`}`,
-      );
+      addItem("warn", fmtSecondCheckOverclaim(currentLang, verdicts.overclaims));
     }
     if (verdicts.not_addressed > 0) {
-      const n = verdicts.not_addressed;
-      addItem(
-        "warn",
-        `Decision model: ${n === 1 ? "1 claim is not covered by the paper" : `${n} claims are not covered by the paper`}`,
-      );
+      addItem("warn", fmtSecondCheckNotCovered(currentLang, verdicts.not_addressed));
     }
     if (verdicts.uncertain > 0) {
-      const n = verdicts.uncertain;
-      addItem(
-        "neutral",
-        `Decision model: uncertain on ${n} claim${n === 1 ? "" : "s"} — check the paper`,
-      );
+      addItem("neutral", fmtSecondCheckUncertain(currentLang, verdicts.uncertain));
     }
     if (
       verdicts.contradicted === 0 &&
@@ -1373,15 +1378,7 @@ function buildProofPanel(
       verdicts.uncertain === 0 &&
       verdicts.supported > 0
     ) {
-      const s = verdicts.supported;
-      const t = verdicts.total;
-      addItem("ok", `Decision model: ${s} of ${t} claim${t === 1 ? "" : "s"} supported`);
-    }
-  } else if (payload.decision_ai_audit && payload.decision_ai_audit.lanes.length > 0) {
-    if (payload.review_passed !== null && !payload.review_is_current) {
-      addItem("neutral", "Decision model: ran on an earlier draft");
-    } else {
-      addItem("neutral", "Decision model: ran on this essay");
+      addItem("ok", fmtSecondCheckSupported(currentLang, verdicts.supported, verdicts.total));
     }
   }
 
@@ -1415,20 +1412,20 @@ function buildVerificationControl(
     return null;
   }
   let toneClass = "pill-unused";
-  let label = "Not reviewed yet";
+  let label = t(currentLang, "badge.notReviewedYet");
   if (status === "reviewed_supported") {
     toneClass = "pill-cited";
-    label = "Supported";
+    label = t(currentLang, "badge.supported");
   } else if (status === "review_no_flags") {
     toneClass = "pill-no-flags";
-    label = "No issues found";
+    label = t(currentLang, "badge.noIssuesFound");
   } else if (status === "review_flagged") {
     const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
     toneClass = hasBlocker ? "pill-danger" : "pill-warning";
-    label = "Check claim";
+    label = t(currentLang, "badge.checkClaim");
   } else if (status === "review_outdated") {
     toneClass = "pill-warning";
-    label = "Review outdated";
+    label = t(currentLang, "badge.reviewOutdated");
   }
 
   const safeId = card.source_id.replace(/[^A-Za-z0-9_-]/g, "");
@@ -1462,20 +1459,19 @@ function buildVerificationControl(
 
 function buildDraftProofPair(cit: SourceDraftCitation): HTMLElement {
   const pair = el("div", "usage-pair");
-  const sectionLabel = cit.section_heading || cit.section_id || "Section";
-  const kickerParts = [`In your essay · ${sectionLabel}`];
-  if (cit.page) {
-    kickerParts.push(`p. ${cit.page}`);
-  }
-  if (cit.kind === "visual") {
-    kickerParts.push("Visual");
-  }
-  pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
+  const sectionLabel =
+    cit.section_heading || cit.section_id || t(currentLang, "card.sectionFallback");
+  pair.appendChild(
+    el(
+      "div",
+      "usage-kicker",
+      fmtDraftCitationKicker(currentLang, sectionLabel, cit.page, cit.kind === "visual"),
+    ),
+  );
   pair.appendChild(el("p", "usage-essay-text", cit.text));
   if (cit.backing_quote) {
     const backing = el("p", "usage-backing");
-    const label = cit.backing_page ? `From paper (p. ${cit.backing_page}): ` : "From paper: ";
-    backing.appendChild(el("strong", "usage-backing-label", label));
+    backing.appendChild(el("strong", "usage-backing-label", fmtFromPaperLabel(currentLang, cit.backing_page)));
     backing.appendChild(document.createTextNode(`“${cit.backing_quote}”`));
     pair.appendChild(backing);
   }
@@ -1493,7 +1489,13 @@ function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
     kickerParts.push(formatMove(claim.rhetorical_move));
   }
   if (claim.page) {
-    kickerParts.push(`p. ${claim.page}`);
+    kickerParts.push(
+      currentLang === "en"
+        ? `p. ${claim.page}`
+        : currentLang === "zh-HK"
+          ? `第 ${claim.page} 頁`
+          : `第 ${claim.page} 页`,
+    );
   }
   if (kickerParts.length > 0) {
     pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
@@ -1501,8 +1503,7 @@ function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
   pair.appendChild(el("p", "usage-essay-text", claim.claim_text));
   if (claim.quote_or_fact.trim()) {
     const backing = el("p", "usage-backing");
-    const label = claim.page ? `From paper (p. ${claim.page}): ` : "From paper: ";
-    backing.appendChild(el("strong", "usage-backing-label", label));
+    backing.appendChild(el("strong", "usage-backing-label", fmtFromPaperLabel(currentLang, claim.page)));
     backing.appendChild(document.createTextNode(`“${claim.quote_or_fact.trim()}”`));
     pair.appendChild(backing);
   }
@@ -1537,7 +1538,7 @@ function setNotice(message: string | null, kind: "warn" | "error" = "warn"): voi
 }
 
 function formatPhase(phase: string): string {
-  return Object.prototype.hasOwnProperty.call(PHASE_LABELS, phase) ? PHASE_LABELS[phase] : phase;
+  return localizePhase(currentLang, phase);
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -1618,13 +1619,19 @@ function buildAskContextText(card: SourceCardView): string {
   return `${UNTRUSTED_FENCE_OPEN}\n${body}\n${UNTRUSTED_FENCE_CLOSE}`;
 }
 
+function statusLabel(status: SourceStatus): string {
+  return t(currentLang, `filter.${status}`);
+}
+
 function renderProjectSelect(payload: SourcesViewPayload | null): void {
   projectSelect.textContent = "";
   const projects = payload?.projects ?? [];
   if (projects.length === 0) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = payload ? "No essays found yet." : "Loading essays…";
+    opt.textContent = payload
+      ? t(currentLang, "toolbar.noEssays")
+      : t(currentLang, "toolbar.loadingEssays");
     projectSelect.appendChild(opt);
     projectSelect.title = "";
     projectSelect.disabled = true;
@@ -1632,17 +1639,19 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
   }
   projectSelect.disabled = isLoading;
   let activeTooltip = "";
+  const desiredEssayId = selectedEssayId ?? payload?.active_essay_id ?? null;
   const showTitleInOption = projects.length > 1;
   for (const project of projects) {
     const opt = document.createElement("option");
     opt.value = project.essay_id;
     const base =
       showTitleInOption && project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
-    const showStatus = (project.version_archived || project.read_only) && Boolean(project.status_label);
-    opt.textContent = showStatus ? `${base} · ${project.status_label}` : base;
+    const localizedStatus = localizeKnownText(currentLang, project.status_label);
+    const showStatus = (project.version_archived || project.read_only) && Boolean(localizedStatus);
+    opt.textContent = showStatus ? `${base} · ${localizedStatus}` : base;
     const fullLabelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
-    const fullLabel = project.status_label ? `${fullLabelBase} (${project.status_label})` : fullLabelBase;
-    if (project.essay_id === payload?.active_essay_id) {
+    const fullLabel = localizedStatus ? `${fullLabelBase} (${localizedStatus})` : fullLabelBase;
+    if (project.essay_id === desiredEssayId) {
       opt.selected = true;
       activeTooltip = fullLabel;
     }
@@ -1685,15 +1694,15 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
       meta.appendChild(el("span", undefined, item));
     });
     if (payload.read_only) {
-      meta.appendChild(el("span", "pill pill-warning", "Read-only"));
+      meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.readOnly")));
     }
     if (!isProgress && payload.review_passed !== null) {
       if (!payload.review_is_current) {
-        meta.appendChild(el("span", "pill pill-warning", "Review outdated"));
+        meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.reviewOutdated")));
       } else if (payload.review_passed) {
-        meta.appendChild(el("span", "pill pill-cited", "Review passed"));
+        meta.appendChild(el("span", "pill pill-cited", t(currentLang, "badge.reviewPassed")));
       } else {
-        meta.appendChild(el("span", "pill pill-danger", "Review notes"));
+        meta.appendChild(el("span", "pill pill-danger", t(currentLang, "badge.reviewNotes")));
       }
     }
     header.appendChild(meta);
@@ -1712,10 +1721,15 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     missing_pdf: 0,
   };
   const items: Array<{ key: FilterKey; label: string; ariaLabel?: string; count: number }> = [
-    { key: "all", label: "All", count: counts.total },
-    { key: "cited", label: "Cited", ariaLabel: "Cited in draft", count: counts.cited },
-    { key: "planned", label: "Planned", count: counts.planned },
-    { key: "unused", label: "Unused", count: counts.unused },
+    { key: "all", label: t(currentLang, "filter.all"), count: counts.total },
+    {
+      key: "cited",
+      label: t(currentLang, "filter.cited"),
+      ariaLabel: t(currentLang, "filter.citedAria"),
+      count: counts.cited,
+    },
+    { key: "planned", label: t(currentLang, "filter.planned"), count: counts.planned },
+    { key: "unused", label: t(currentLang, "filter.unused"), count: counts.unused },
   ];
   for (const item of items) {
     const btn = el("button", "filter-pill");
@@ -1743,12 +1757,12 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
   const badges = el("div", "card-badges");
   badges.appendChild(el("span", "pill pill-mono", `@${card.source_id}`));
-  badges.appendChild(el("span", `pill pill-${card.status}`, STATUS_LABELS[card.status]));
+  badges.appendChild(el("span", `pill pill-${card.status}`, statusLabel(card.status)));
   if (card.retracted) {
-    badges.appendChild(el("span", "pill pill-danger", "Retracted"));
+    badges.appendChild(el("span", "pill pill-danger", t(currentLang, "badge.retracted")));
   }
   if (card.missing_pdf) {
-    badges.appendChild(el("span", "pill pill-warning", "PDF missing"));
+    badges.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.pdfMissing")));
   }
   article.appendChild(badges);
 
@@ -1765,7 +1779,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   const actions = el("div", "card-actions");
   if (card.pdf_file_uri && canOpenPdfPane) {
     const uri = card.pdf_file_uri;
-    const openBtn = el("button", "btn btn-compact", "Open PDF");
+    const openBtn = el("button", "btn btn-compact", t(currentLang, "card.openPdf"));
     openBtn.type = "button";
     openBtn.addEventListener("click", async () => {
       openBtn.disabled = true;
@@ -1778,7 +1792,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
           ToggleAuxPaneResultSchema,
         );
         if (result.isError) {
-          setNotice("Could not open this PDF here.");
+          setNotice(t(currentLang, "notice.pdfOpenError"));
         } else {
           setNotice(null);
         }
@@ -1786,10 +1800,10 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         const code = isRecord(err) ? err.code : undefined;
         if (code === -32601) {
           canOpenPdfPane = false;
-          setNotice("Opening PDFs directly isn’t supported in this view.");
+          setNotice(t(currentLang, "notice.pdfOpenUnsupported"));
           render();
         } else {
-          setNotice("Could not open this PDF here.");
+          setNotice(t(currentLang, "notice.pdfOpenError"));
         }
       } finally {
         openBtn.disabled = false;
@@ -1799,7 +1813,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   }
 
   if (canUpdateModelContext) {
-    const askBtn = el("button", "btn btn-compact", "Ask about this source");
+    const askBtn = el("button", "btn btn-compact", t(currentLang, "card.askSource"));
     askBtn.type = "button";
     askBtn.addEventListener("click", async () => {
       askBtn.disabled = true;
@@ -1820,12 +1834,12 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
             },
           ],
         });
-        askBtn.textContent = "Attached";
+        askBtn.textContent = t(currentLang, "card.attached");
         window.setTimeout(() => {
-          askBtn.textContent = "Ask about this source";
+          askBtn.textContent = t(currentLang, "card.askSource");
         }, 1500);
       } catch {
-        setNotice("Could not attach this source to chat.", "error");
+        setNotice(t(currentLang, "notice.attachError"), "error");
       } finally {
         askBtn.disabled = false;
       }
@@ -1839,7 +1853,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
   if (card.key_findings.length > 0) {
     const findingsBlock = el("div", "section-block");
-    findingsBlock.appendChild(el("h4", "section-label", "What this paper says"));
+    findingsBlock.appendChild(el("h4", "section-label", t(currentLang, "card.whatPaperSays")));
     const list = el("ul", "bullet-list");
     for (const finding of card.key_findings) {
       list.appendChild(el("li", undefined, finding));
@@ -1856,7 +1870,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   if (hasUsage) {
     const usageBlock = el("div", "section-block");
     const headerRow = el("div", "section-header-row");
-    headerRow.appendChild(el("h4", "section-label", "Used in your essay"));
+    headerRow.appendChild(el("h4", "section-label", t(currentLang, "card.usedInEssay")));
     const verifyControl = buildVerificationControl(card, payload);
     if (verifyControl) {
       headerRow.appendChild(verifyControl);
@@ -1874,11 +1888,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       if (rest.length > 0) {
         const moreDetails = el("details", "disclosure-inline");
         moreDetails.appendChild(
-          el(
-            "summary",
-            "details-summary",
-            `Show ${rest.length} more draft citation${rest.length === 1 ? "" : "s"}`,
-          ),
+          el("summary", "details-summary", fmtMoreDraftCitations(currentLang, rest.length)),
         );
         const moreWrap = el("div", "usage-pairs disclosure-inline-body");
         for (const cit of rest) {
@@ -1894,7 +1904,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         (claim) => !draftedSectionIds.has(claim.section_id),
       );
       if (remainingPlanned.length > 0) {
-        usageBlock.appendChild(el("div", "usage-sublabel", "Planned"));
+        usageBlock.appendChild(el("div", "usage-sublabel", t(currentLang, "card.planned")));
         const plannedWrap = el("div", "usage-pairs");
         for (const claim of remainingPlanned) {
           plannedWrap.appendChild(buildPlannedProofPair(claim));
@@ -1905,21 +1915,25 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       const list = el("ul", "bullet-list");
       for (const sec of card.draft_sections) {
         const li = document.createElement("li");
-        const label = sec.heading || sec.section_id || "Section";
+        const label = sec.heading || sec.section_id || t(currentLang, "card.sectionFallback");
         li.appendChild(el("span", "usage-section-name", label));
         li.appendChild(
-          document.createTextNode(
-            ` — ${sec.citation_count} citation${sec.citation_count === 1 ? "" : "s"}`,
-          ),
+          document.createTextNode(fmtSectionCitationCount(currentLang, sec.citation_count)),
         );
         if (sec.pages.length > 0) {
-          li.appendChild(el("span", "bullet-meta", ` · p. ${sec.pages.join(", ")}`));
+          const pageText =
+            currentLang === "en"
+              ? ` · p. ${sec.pages.join(", ")}`
+              : currentLang === "zh-HK"
+                ? ` · 第 ${sec.pages.join(", ")} 頁`
+                : ` · 第 ${sec.pages.join(", ")} 页`;
+          li.appendChild(el("span", "bullet-meta", pageText));
         }
         list.appendChild(li);
       }
       usageBlock.appendChild(list);
       if (card.planned_claims.length > 0) {
-        usageBlock.appendChild(el("div", "usage-sublabel", "Planned"));
+        usageBlock.appendChild(el("div", "usage-sublabel", t(currentLang, "card.planned")));
         const plannedWrap = el("div", "usage-pairs");
         for (const claim of card.planned_claims) {
           plannedWrap.appendChild(buildPlannedProofPair(claim));
@@ -1944,7 +1958,9 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         el(
           "span",
           note.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
-          note.severity === "blocker" ? "Needs fixing" : "Suggestion",
+          note.severity === "blocker"
+            ? t(currentLang, "badge.needsFixing")
+            : t(currentLang, "badge.suggestion"),
         ),
       );
       if (note.section_id) {
@@ -1954,7 +1970,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         }
       }
       if (!payload.review_is_current) {
-        header.appendChild(el("span", "bullet-meta", "Outdated review"));
+        header.appendChild(el("span", "bullet-meta", t(currentLang, "badge.outdatedReview")));
       }
       callout.appendChild(header);
       const addNoteLine = (label: string, text: string): void => {
@@ -1964,13 +1980,13 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         callout.appendChild(p);
       };
       if (note.essay_claim) {
-        addNoteLine("Your draft:", note.essay_claim);
+        addNoteLine(t(currentLang, "card.yourDraft"), note.essay_claim);
       }
       if (note.source_says) {
-        addNoteLine("Paper says:", note.source_says);
+        addNoteLine(t(currentLang, "card.paperSays"), note.source_says);
       }
       if (note.suggested_fix) {
-        addNoteLine("Suggested edit:", note.suggested_fix);
+        addNoteLine(t(currentLang, "card.suggestedEdit"), note.suggested_fix);
       }
       usageBlock.appendChild(callout);
     }
@@ -1983,16 +1999,16 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
     if (card.formatted_reference) {
       const citationDetails = el("details", "disclosure");
-      citationDetails.appendChild(el("summary", "details-summary", "Full citation"));
+      citationDetails.appendChild(el("summary", "details-summary", t(currentLang, "card.fullCitation")));
       const citationBody = el("div", "citation-disclosure-body");
       citationBody.appendChild(el("p", "citation-text", card.formatted_reference));
-      const copyBtn = el("button", "btn btn-compact", "Copy");
+      const copyBtn = el("button", "btn btn-compact", t(currentLang, "card.copy"));
       copyBtn.type = "button";
       copyBtn.addEventListener("click", async () => {
         const ok = await copyText(card.formatted_reference);
-        copyBtn.textContent = ok ? "Copied" : "Copy failed";
+        copyBtn.textContent = ok ? t(currentLang, "card.copied") : t(currentLang, "card.copyFailed");
         window.setTimeout(() => {
-          copyBtn.textContent = "Copy";
+          copyBtn.textContent = t(currentLang, "card.copy");
         }, 1500);
       });
       citationBody.appendChild(copyBtn);
@@ -2002,14 +2018,19 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
     if (hasExcerpts) {
       const details = el("details", "disclosure");
+      const baseExcerpts = t(currentLang, "card.excerpts");
       const summaryLabel =
-        card.quotes.length > 0
-          ? `Verified PDF excerpts (${card.quotes.length})`
-          : "Verified PDF excerpts";
+        card.quotes.length > 0 ? `${baseExcerpts} (${card.quotes.length})` : baseExcerpts;
       details.appendChild(el("summary", "details-summary", summaryLabel));
       const body = el("div", "excerpts-body");
       if (card.printed_pages.length > 0) {
-        body.appendChild(el("div", "card-meta", `Verified pages: ${card.printed_pages.join(", ")}`));
+        body.appendChild(
+          el(
+            "div",
+            "card-meta",
+            `${t(currentLang, "card.verifiedPages")} ${card.printed_pages.join(", ")}`,
+          ),
+        );
       }
       for (const quote of card.quotes) {
         body.appendChild(el("blockquote", "excerpt-quote", quote));
@@ -2203,7 +2224,7 @@ function buildFlowGraph(
   const scroll = el("div", "flow-scroll");
   const canvas = el("div", "flow-canvas");
   canvas.setAttribute("role", "group");
-  canvas.setAttribute("aria-label", "Essay progress and independent review flow");
+  canvas.setAttribute("aria-label", t(currentLang, "flow.ariaLabel"));
 
   canvas.appendChild(createFlowSvg(activity.flow_edges, selection));
 
@@ -2228,7 +2249,8 @@ function buildFlowGraph(
       classes.push("flow-edge-pill-selected");
     }
     const focusKey = `edge:${edge.edge_id}`;
-    const pill = el("button", classes.join(" "), edge.label || edge.edge_id);
+    const localEdgeLabel = localizeKnownText(currentLang, edge.label || edge.edge_id);
+    const pill = el("button", classes.join(" "), localEdgeLabel);
     pill.type = "button";
     pill.dataset.edgeId = edge.edge_id;
     pill.dataset.focusKey = focusKey;
@@ -2237,7 +2259,12 @@ function buildFlowGraph(
     pill.setAttribute("aria-pressed", String(isSelected));
     pill.setAttribute(
       "aria-label",
-      `${edge.from_node.replace(/_/g, " ")} to ${edge.to_node.replace(/_/g, " ")}: ${edge.label}`,
+      fmtEdgeAriaLabel(
+        currentLang,
+        t(currentLang, `flow.node.${edge.from_node}`),
+        t(currentLang, `flow.node.${edge.to_node}`),
+        edge.label,
+      ),
     );
     pill.addEventListener("click", () => {
       const defaultEv =
@@ -2268,54 +2295,62 @@ function buildFlowGraph(
     {
       id: "you",
       left: 16,
-      title: roleById.get("you")?.label || "You",
-      tooltip: roleById.get("you")?.description || "Your notes & approvals",
-      badge: roleById.get("you")?.status_label || "Ready to approve",
+      title: t(currentLang, "flow.node.you"),
+      tooltip: t(currentLang, "flow.desc.you"),
+      badge: localizeKnownText(currentLang, roleById.get("you")?.status_label || "Ready to approve"),
       tone: roleById.get("you")?.tone || "neutral",
     },
     {
       id: "writer",
       left: 205,
-      title: roleById.get("writer")?.label || "Writer",
-      tooltip: roleById.get("writer")?.description || "Researches & drafts your essay",
-      badge: roleById.get("writer")?.status_label || "Waiting for plan",
+      title: t(currentLang, "flow.node.writer"),
+      tooltip: t(currentLang, "flow.desc.writer"),
+      badge: localizeKnownText(
+        currentLang,
+        roleById.get("writer")?.status_label || "Waiting for plan",
+      ),
       tone: roleById.get("writer")?.tone || "neutral",
     },
     {
       id: "fact_check",
       left: 394,
-      title: roleById.get("fact_check")?.label || "Fact Check",
+      title: t(currentLang, "flow.node.fact_check"),
       tooltip: decisionAi.hasDecisionAi
-        ? "PDF checks plus Decision AI"
-        : "Checks quotes, page numbers & references against your PDFs (no AI)",
-      badge: roleById.get("fact_check")?.status_label || "Waiting for draft",
+        ? t(currentLang, "flow.desc.fact_check_ai")
+        : t(currentLang, "flow.desc.fact_check_no_ai"),
+      badge: localizeKnownText(
+        currentLang,
+        roleById.get("fact_check")?.status_label || "Waiting for draft",
+      ),
       tone: roleById.get("fact_check")?.tone || "neutral",
-      tag: decisionAi.hasDecisionAi ? "Decision AI" : "No AI",
+      tag: decisionAi.hasDecisionAi
+        ? t(currentLang, "badge.secondCheck")
+        : t(currentLang, "badge.noAi"),
       tagTooltip: decisionAi.hasDecisionAi
-        ? "PDF checks plus Decision AI"
-        : "Checks quotes, page numbers & references against your PDFs (no AI)",
+        ? t(currentLang, "flow.desc.fact_check_ai")
+        : t(currentLang, "flow.desc.fact_check_no_ai"),
     },
     {
       id: "reviewer",
       left: 583,
-      title: "Reviewer",
-      ariaLabel: "Independent Reviewer",
-      tooltip:
-        roleById.get("reviewer")?.description ||
-        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
-      badge: roleById.get("reviewer")?.status_label || "Waiting for checks",
+      title: t(currentLang, "flow.node.reviewer"),
+      ariaLabel: t(currentLang, "flow.node.reviewerFull"),
+      tooltip: t(currentLang, "flow.desc.reviewer"),
+      badge: localizeKnownText(
+        currentLang,
+        roleById.get("reviewer")?.status_label || "Waiting for checks",
+      ),
       tone: roleById.get("reviewer")?.tone || "neutral",
-      tag: "Separate · Read-only",
-      tagTooltip:
-        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
+      tag: t(currentLang, "badge.separateReadOnly"),
+      tagTooltip: t(currentLang, "flow.desc.reviewer"),
     },
     {
       id: "final",
       left: 772,
-      title: "Final Word",
+      title: t(currentLang, "flow.node.final"),
       subtitle: primaryDocx || undefined,
-      tooltip: activity.readiness.headline,
-      badge: activity.readiness.status_label,
+      tooltip: localizeKnownText(currentLang, activity.readiness.headline),
+      badge: localizeKnownText(currentLang, activity.readiness.status_label),
       tone: activity.readiness.tone,
     },
   ];
@@ -2382,14 +2417,16 @@ function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement
     const row = el("div", "deliverable-row");
     const info = el("div", "deliverable-info");
     info.appendChild(el("span", "deliverable-name", item.filename));
-    info.appendChild(el("span", "deliverable-label", item.label));
+    info.appendChild(
+      el("span", "deliverable-label", localizeDeliverableLabel(currentLang, item.key, item.label)),
+    );
     row.appendChild(info);
 
     if (item.file_uri && canOpenPdfPane) {
       const uri = item.file_uri;
-      const btn = el("button", "btn btn-compact", "Open Word file");
+      const btn = el("button", "btn btn-compact", t(currentLang, "detail.openWordFile"));
       btn.type = "button";
-      btn.setAttribute("aria-label", `Open Word file ${item.filename}`);
+      btn.setAttribute("aria-label", fmtOpenWordAria(currentLang, item.filename));
       btn.addEventListener("click", async () => {
         btn.disabled = true;
         try {
@@ -2401,7 +2438,7 @@ function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement
             ToggleAuxPaneResultSchema,
           );
           if (result.isError) {
-            setNotice("Could not open this Word file here.");
+            setNotice(t(currentLang, "notice.wordOpenError"));
           } else {
             setNotice(null);
           }
@@ -2409,10 +2446,10 @@ function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement
           const code = isRecord(err) ? err.code : undefined;
           if (code === -32601) {
             canOpenPdfPane = false;
-            setNotice("Opening Word files directly isn’t supported in this view.");
+            setNotice(t(currentLang, "notice.wordOpenUnsupported"));
             render();
           } else {
-            setNotice("Could not open this Word file here.");
+            setNotice(t(currentLang, "notice.wordOpenError"));
           }
         } finally {
           btn.disabled = false;
@@ -2430,27 +2467,30 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
   const statusRow = el("div", "detail-badges");
   if (ev.draft_match_label) {
     statusRow.appendChild(
-      el("span", ev.draft_is_current ? "pill pill-cited" : "pill pill-warning", ev.draft_match_label),
+      el(
+        "span",
+        ev.draft_is_current ? "pill pill-cited" : "pill pill-warning",
+        localizeKnownText(currentLang, ev.draft_match_label),
+      ),
     );
   }
   if (ev.status_label) {
-    statusRow.appendChild(el("span", tonePillClass(ev.tone), ev.status_label));
+    statusRow.appendChild(
+      el("span", tonePillClass(ev.tone), localizeKnownText(currentLang, ev.status_label)),
+    );
   }
-  const sepPill = el("span", "pill pill-planned", "Separate · Read-only");
-  sepPill.title =
-    "Separate checker who reads your draft and sends back feedback, but cannot edit your essay";
+  const sepPill = el("span", "pill pill-planned", t(currentLang, "badge.separateReadOnly"));
+  sepPill.title = t(currentLang, "flow.desc.reviewer");
   statusRow.appendChild(sepPill);
   wrap.appendChild(statusRow);
 
   if (ev.examiner_summary) {
-    wrap.appendChild(el("p", "detail-summary", ev.examiner_summary));
+    wrap.appendChild(el("p", "detail-summary", localizeKnownText(currentLang, ev.examiner_summary)));
   }
 
   if (ev.requested_changes.length > 0) {
     const changesBlock = el("div", "detail-section");
-    changesBlock.appendChild(
-      el("h4", "section-label", "Changes the Reviewer asked the Writer to make"),
-    );
+    changesBlock.appendChild(el("h4", "section-label", t(currentLang, "detail.changesHeading")));
     for (const ch of ev.requested_changes) {
       const card = el(
         "div",
@@ -2461,7 +2501,9 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
         el(
           "span",
           ch.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
-          ch.severity === "blocker" ? "Needs updating" : "Suggestion",
+          ch.severity === "blocker"
+            ? t(currentLang, "badge.needsUpdating")
+            : t(currentLang, "badge.suggestion"),
         ),
       );
       if (ch.section_label) {
@@ -2470,8 +2512,8 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
       card.appendChild(head);
       if (ch.reason) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", "Why: "));
-        p.appendChild(document.createTextNode(ch.reason));
+        p.appendChild(el("strong", "review-label", t(currentLang, "detail.why")));
+        p.appendChild(document.createTextNode(localizeKnownText(currentLang, ch.reason)));
         card.appendChild(p);
       }
       if (ch.excerpt) {
@@ -2479,7 +2521,7 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
       }
       if (ch.suggested_action) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", "Suggested update: "));
+        p.appendChild(el("strong", "review-label", t(currentLang, "detail.suggestedUpdate")));
         p.appendChild(document.createTextNode(ch.suggested_action));
         card.appendChild(p);
       }
@@ -2490,7 +2532,7 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
 
   if (ev.claim_checks.length > 0) {
     const claimsBlock = el("div", "detail-section");
-    claimsBlock.appendChild(el("h4", "section-label", "Claim-by-claim check"));
+    claimsBlock.appendChild(el("h4", "section-label", t(currentLang, "detail.claimByClaim")));
     for (const cc of ev.claim_checks) {
       const card = el("div", "claim-card");
       const head = el("div", "detail-badges");
@@ -2498,7 +2540,9 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
         el(
           "span",
           cc.status_label === "Supported" ? "pill pill-cited" : "pill pill-warning",
-          cc.status_label,
+          cc.status_label === "Supported"
+            ? t(currentLang, "badge.supported")
+            : t(currentLang, "badge.needsRevision"),
         ),
       );
       if (cc.source_id) {
@@ -2510,19 +2554,19 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
       card.appendChild(head);
       if (cc.essay_claim) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", "In your draft: "));
+        p.appendChild(el("strong", "review-label", `${t(currentLang, "card.inYourDraft")} `));
         p.appendChild(document.createTextNode(cc.essay_claim));
         card.appendChild(p);
       }
       if (cc.source_says) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", "Paper says: "));
+        p.appendChild(el("strong", "review-label", `${t(currentLang, "card.paperSays")} `));
         p.appendChild(document.createTextNode(cc.source_says));
         card.appendChild(p);
       }
       if (cc.suggested_fix) {
         const p = document.createElement("p");
-        p.appendChild(el("strong", "review-label", "Suggested update: "));
+        p.appendChild(el("strong", "review-label", t(currentLang, "detail.suggestedUpdate")));
         p.appendChild(document.createTextNode(cc.suggested_fix));
         card.appendChild(p);
       }
@@ -2542,23 +2586,29 @@ function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
         : "activity-item";
   const card = el("div", toneClass);
   const head = el("div", "activity-item-head");
-  head.appendChild(el("span", "activity-item-title", ev.title));
+  head.appendChild(el("span", "activity-item-title", localizeKnownText(currentLang, ev.title)));
   if (ev.status_label) {
-    head.appendChild(el("span", tonePillClass(ev.tone), ev.status_label));
+    head.appendChild(
+      el("span", tonePillClass(ev.tone), localizeKnownText(currentLang, ev.status_label)),
+    );
   }
   card.appendChild(head);
   if (ev.summary) {
-    card.appendChild(el("p", "activity-item-body", ev.summary));
+    card.appendChild(el("p", "activity-item-body", localizeKnownText(currentLang, ev.summary)));
   }
   if (ev.updated_sections.length > 0) {
     card.appendChild(
-      el("div", "activity-item-meta", `Updated sections: ${ev.updated_sections.join(", ")}`),
+      el(
+        "div",
+        "activity-item-meta",
+        `${t(currentLang, "detail.updatedSections")} ${ev.updated_sections.join(", ")}`,
+      ),
     );
   }
   if (ev.fact_check_items.length > 0) {
     const ul = el("ul", "bullet-list");
     for (const item of ev.fact_check_items) {
-      ul.appendChild(el("li", undefined, item));
+      ul.appendChild(el("li", undefined, localizeKnownText(currentLang, item)));
     }
     card.appendChild(ul);
   }
@@ -2591,7 +2641,7 @@ function buildSelectedDetailPanel(
     edgeById.set(e.edge_id, e);
   }
 
-  let heading = "Progress & Review";
+  let heading = t(currentLang, "toolbar.tabProgress");
   let badgeText = "";
   let badgeTone: ActivityTone = "neutral";
   let matchingEvents: ActivityTimelineEvent[] = [];
@@ -2601,18 +2651,10 @@ function buildSelectedDetailPanel(
   if (selection.kind === "edge") {
     const edge = edgeById.get(selection.id);
     if (edge) {
-      const fromLabel =
-        edge.from_node === "reviewer"
-          ? "Reviewer"
-          : (roleById.get(edge.from_node)?.label ??
-            (edge.from_node === "final" ? "Final Word" : edge.from_node));
-      const toLabel =
-        edge.to_node === "reviewer"
-          ? "Reviewer"
-          : (roleById.get(edge.to_node)?.label ??
-            (edge.to_node === "final" ? "Final Word" : edge.to_node));
+      const fromLabel = t(currentLang, `flow.node.${edge.from_node}`);
+      const toLabel = t(currentLang, `flow.node.${edge.to_node}`);
       heading = `${fromLabel} → ${toLabel}`;
-      badgeText = edge.label;
+      badgeText = localizeKnownText(currentLang, edge.label);
       badgeTone = edge.tone;
       const idSet = new Set(edge.event_ids);
       matchingEvents = activity.events.filter((ev) => idSet.has(ev.event_id));
@@ -2622,15 +2664,15 @@ function buildSelectedDetailPanel(
     }
   } else if (selection.id === "final") {
     isFinalNode = true;
-    heading = "Final Word";
-    badgeText = activity.readiness.status_label;
+    heading = t(currentLang, "flow.node.final");
+    badgeText = localizeKnownText(currentLang, activity.readiness.status_label);
     badgeTone = activity.readiness.tone;
     matchingEvents = activity.events.filter((ev) => ev.kind === "final_ready");
   } else {
     const role = roleById.get(selection.id);
     if (role) {
-      heading = role.label;
-      badgeText = role.status_label;
+      heading = t(currentLang, `flow.node.${role.role_id}`);
+      badgeText = localizeKnownText(currentLang, role.status_label);
       badgeTone = role.tone;
       matchingEvents = activity.events.filter((ev) => ev.sender_role === role.role_id);
       isReviewView = role.role_id === "reviewer";
@@ -2655,17 +2697,13 @@ function buildSelectedDetailPanel(
 
   if (isFinalNode) {
     const readyWrap = el("div", "detail-section");
-    readyWrap.appendChild(el("p", "detail-summary", activity.readiness.headline));
+    readyWrap.appendChild(
+      el("p", "detail-summary", localizeKnownText(currentLang, activity.readiness.headline)),
+    );
     if (activity.readiness.deliverables.length > 0) {
       readyWrap.appendChild(buildDeliverablesList(activity.readiness.deliverables));
     } else if (!activity.readiness.is_ready) {
-      readyWrap.appendChild(
-        el(
-          "div",
-          "empty-state",
-          "Your finished Word file will appear here once approved and exported.",
-        ),
-      );
+      readyWrap.appendChild(el("div", "empty-state", t(currentLang, "empty.noWordYet")));
     }
     panel.appendChild(readyWrap);
     return panel;
@@ -2679,8 +2717,8 @@ function buildSelectedDetailPanel(
           "div",
           "empty-state",
           selection.kind === "edge" && selection.id === "reviewer_to_writer"
-            ? "No revision rounds have been sent back yet."
-            : "The Independent Reviewer has not checked a draft yet.",
+            ? t(currentLang, "empty.noRevisionRounds")
+            : t(currentLang, "empty.noReviewerCheckYet"),
         ),
       );
       return panel;
@@ -2690,18 +2728,16 @@ function buildSelectedDetailPanel(
     if (rounds.length > 1) {
       const selector = el("div", "round-selector");
       selector.setAttribute("role", "group");
-      selector.setAttribute("aria-label", "Review rounds");
+      selector.setAttribute("aria-label", t(currentLang, "detail.reviewRounds"));
       for (const r of rounds) {
-        const count = r.requested_changes.length;
         const focusKey = `round:${r.event_id}`;
-        const shortLabel =
-          r.status_label === "Approved (earlier draft)"
-            ? `${r.round_label} (Approved earlier draft)`
-            : r.tone === "ok"
-              ? `${r.round_label} (Approved ✓)`
-              : count > 0
-                ? `${r.round_label} (${count} change${count === 1 ? "" : "s"})`
-                : `${r.round_label} (Changes needed)`;
+        const shortLabel = fmtRoundPillLabel(
+          currentLang,
+          r.round_label,
+          r.status_label,
+          r.tone,
+          r.requested_changes.length,
+        );
         const btn = el("button", "round-pill", shortLabel);
         btn.type = "button";
         btn.dataset.focusKey = focusKey;
@@ -2724,7 +2760,9 @@ function buildSelectedDetailPanel(
       el(
         "div",
         "empty-state",
-        activity.empty_reason || "No updates saved for this step yet.",
+        activity.empty_reason
+          ? localizeKnownText(currentLang, activity.empty_reason)
+          : t(currentLang, "empty.noStepUpdates"),
       ),
     );
     return panel;
@@ -2735,11 +2773,11 @@ function buildSelectedDetailPanel(
   if (ordered.length > 3) {
     const stepBar = el("div", "round-selector");
     stepBar.setAttribute("role", "group");
-    stepBar.setAttribute("aria-label", "Steps");
+    stepBar.setAttribute("aria-label", t(currentLang, "detail.steps"));
     const active = ordered.find((ev) => ev.event_id === selectedEventId) ?? ordered[0];
     for (const ev of ordered) {
       const focusKey = `step:${ev.event_id}`;
-      const label = ev.status_label || ev.title;
+      const label = localizeKnownText(currentLang, ev.status_label || ev.title);
       const btn = el("button", "round-pill", label);
       btn.type = "button";
       btn.dataset.focusKey = focusKey;
@@ -2766,9 +2804,7 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
   const wrap = el("div", "progress-shell");
   const activity = payload.activity;
   if (!activity) {
-    wrap.appendChild(
-      el("div", "empty-state", "No progress updates have been saved for this essay yet."),
-    );
+    wrap.appendChild(el("div", "empty-state", t(currentLang, "empty.noProgress")));
     return wrap;
   }
   const selection = ensureFlowSelection(payload.active_essay_id, activity);
@@ -2803,7 +2839,24 @@ function renderTabBar(): void {
   noticeBar.classList.toggle("notice-bar-wide", isProgress);
 }
 
+function applyChromeI18n(): void {
+  document.documentElement.lang = currentLang;
+  document.title = t(currentLang, "app.title");
+  if (projectSelectLabel) {
+    projectSelectLabel.textContent = t(currentLang, "toolbar.projectLabel");
+  }
+  projectSelect.setAttribute("aria-label", t(currentLang, "toolbar.projectLabel"));
+  refreshBtn.textContent = t(currentLang, "toolbar.refresh");
+  if (tabRowEl) {
+    tabRowEl.setAttribute("aria-label", t(currentLang, "toolbar.tabsLabel"));
+  }
+  tabProgressBtn.textContent = t(currentLang, "toolbar.tabProgress");
+  tabSourcesBtn.textContent = t(currentLang, "toolbar.tabSources");
+  filterRow.setAttribute("aria-label", t(currentLang, "toolbar.filterLabel"));
+}
+
 function render(): void {
+  applyChromeI18n();
   renderProjectSelect(currentPayload);
   renderTabBar();
   renderFilterRow(currentPayload);
@@ -2817,11 +2870,11 @@ function render(): void {
         "empty-state",
         isLoading
           ? activeTab === "progress"
-            ? "Loading progress…"
-            : "Loading sources…"
+            ? t(currentLang, "empty.loadingProgress")
+            : t(currentLang, "empty.loadingSources")
           : activeTab === "progress"
-            ? "Waiting for your essay progress…"
-            : "Waiting for your essay sources…",
+            ? t(currentLang, "empty.waitingProgress")
+            : t(currentLang, "empty.waitingSources"),
       ),
     );
     pendingFocusKey = null;
@@ -2845,7 +2898,9 @@ function render(): void {
       el(
         "div",
         "empty-state",
-        currentPayload.empty_reason || "No verified sources have been saved for this essay yet.",
+        currentPayload.empty_reason
+          ? localizeKnownText(currentLang, currentPayload.empty_reason)
+          : t(currentLang, "empty.noSources"),
       ),
     );
     return;
@@ -2857,7 +2912,7 @@ function render(): void {
       : currentPayload.sources.filter((card) => card.status === activeFilter);
 
   if (filtered.length === 0) {
-    contentEl.appendChild(el("div", "empty-state", "No sources match this filter."));
+    contentEl.appendChild(el("div", "empty-state", t(currentLang, "empty.noFilterMatch")));
     return;
   }
 
@@ -2868,18 +2923,27 @@ function render(): void {
   contentEl.appendChild(list);
 }
 
-function applyToolPayload(structuredContent: unknown): void {
-  const parsed = parsePayload(structuredContent);
-  if (!parsed) {
-    return;
-  }
+function applyParsedPayload(parsed: SourcesViewPayload): void {
   currentPayload = parsed;
+  currentLang = parsed.ui_language;
+  if (parsed.active_essay_id) {
+    selectedEssayId = parsed.active_essay_id;
+  }
   setNotice(null);
   render();
 }
 
-async function fetchSourcesState(essayId?: string): Promise<void> {
+async function fetchSourcesState(
+  essayId?: string,
+  options: { isManualSwitch?: boolean } = {},
+): Promise<void> {
   const mySeq = ++requestSeq;
+  if (options.isManualSwitch) {
+    manualSwitchSeq = mySeq;
+    if (essayId) {
+      selectedEssayId = essayId;
+    }
+  }
   isLoading = true;
   refreshBtn.disabled = true;
   projectSelect.disabled = true;
@@ -2896,22 +2960,31 @@ async function fetchSourcesState(essayId?: string): Promise<void> {
       return;
     }
     if (result.isError) {
-      setNotice("Could not load your sources right now. Try refreshing.", "error");
+      setNotice(t(currentLang, "notice.loadErrorRetry"), "error");
       return;
     }
     const parsed = parsePayload(result.structuredContent);
     if (parsed) {
       currentPayload = parsed;
+      currentLang = parsed.ui_language;
+      if (parsed.active_essay_id) {
+        selectedEssayId = parsed.active_essay_id;
+      } else if (essayId) {
+        selectedEssayId = essayId;
+      }
       setNotice(null);
     } else {
-      setNotice("Could not load your sources right now. Try refreshing.", "error");
+      setNotice(t(currentLang, "notice.loadErrorRetry"), "error");
     }
   } catch {
     if (mySeq !== requestSeq) {
       return;
     }
-    setNotice("Could not load your sources right now. Try refreshing.", "error");
+    setNotice(t(currentLang, "notice.loadErrorRetry"), "error");
   } finally {
+    if (manualSwitchSeq === mySeq) {
+      manualSwitchSeq = null;
+    }
     if (mySeq === requestSeq) {
       isLoading = false;
       render();
@@ -2949,9 +3022,10 @@ document.addEventListener("keydown", (event) => {
 projectSelect.addEventListener("change", () => {
   const selected = projectSelect.value.trim();
   if (selected) {
+    selectedEssayId = selected;
     flowSelection = null;
     selectedEventId = null;
-    void fetchSourcesState(selected);
+    void fetchSourcesState(selected, { isManualSwitch: true });
   }
 });
 
@@ -2981,7 +3055,7 @@ for (const btn of [tabSourcesBtn, tabProgressBtn]) {
 }
 
 refreshBtn.addEventListener("click", () => {
-  void fetchSourcesState(currentPayload?.active_essay_id ?? undefined);
+  void fetchSourcesState(selectedEssayId ?? currentPayload?.active_essay_id ?? undefined);
 });
 
 let pendingEssayId: string | undefined;
@@ -3000,17 +3074,23 @@ app.ontoolinput = (params) => {
 };
 
 app.ontoolresult = (result) => {
+  if (manualSwitchSeq !== null) {
+    pendingEssayId = undefined;
+    return;
+  }
   const parsed = parsePayload(result.structuredContent);
   if (parsed) {
     pendingEssayId = undefined;
     requestSeq += 1;
     isLoading = false;
-    applyToolPayload(result.structuredContent);
+    applyParsedPayload(parsed);
   } else {
     const structured = isRecord(result.structuredContent) ? result.structuredContent : null;
     const hinted = (structured ? asOptString(structured.essay_id) : null) ?? pendingEssayId;
     pendingEssayId = undefined;
-    void fetchSourcesState(hinted ?? currentPayload?.active_essay_id ?? undefined);
+    void fetchSourcesState(
+      hinted ?? selectedEssayId ?? currentPayload?.active_essay_id ?? undefined,
+    );
   }
 };
 
@@ -3040,7 +3120,7 @@ async function start(): Promise<void> {
       await fetchSourcesState();
     }
   } catch {
-    setNotice("Could not load your sources. Try refreshing.", "error");
+    setNotice(t(currentLang, "notice.loadError"), "error");
     render();
   }
 }

@@ -1336,11 +1336,16 @@ def build_activity_view(
     decision_checks: DecisionChecksSummary | Mapping[str, Any] | None = None,
 ) -> ActivityViewPayload:
     """Build a plain-English, float-free Progress & Review view payload."""
+    lang_map = {
+        "en": "en",
+        "zh-hk": "zh-hk",
+        "yue": "zh-hk",
+        "zh-cn": "zh-cn",
+    }
     lang = "en"
-    if isinstance(ui_language, str) and (
-        cleaned := _strip_control_and_bidi(ui_language).strip().lower()
-    ) in ("en", "zh-hk", "zh-cn"):
-        lang = cleaned
+    if isinstance(ui_language, str):
+        cleaned = _strip_control_and_bidi(ui_language).strip().lower()
+        lang = lang_map.get(cleaned, "en")
 
     rev_index = _index_revisions(revisions)
     resolved_latest_sha = _str(latest_ir_sha256).strip() or rev_index.latest_sha

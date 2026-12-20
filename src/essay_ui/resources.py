@@ -166,6 +166,8 @@ def _read_override_html(path: Path) -> str:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a regular file")
+        if hasattr(os, "getuid") and st.st_uid != os.getuid():
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} must be owned by the current user")
         if st.st_size <= 0:
             raise ValueError(f"{UI_SOURCES_ENV_VAR} is empty")
         if st.st_size > MAX_UI_HTML_BYTES:

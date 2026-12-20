@@ -127,6 +127,10 @@ def test_build_activity_view_empty_and_early_states() -> None:
     empty_dict = empty.to_dict()
     assert empty.schema_version == 1
     assert empty.ui_language == "en"
+    assert build_activity_view(ui_language="yue").ui_language == "zh-hk"
+    assert build_activity_view(ui_language="zh-HK").ui_language == "zh-hk"
+    assert build_activity_view(ui_language="zh-CN").ui_language == "zh-cn"
+    assert build_activity_view(ui_language="fr").ui_language == "en"
     assert [r.role_id for r in empty.roles] == ["you", "writer", "fact_check", "reviewer"]
     assert [e.edge_id for e in empty.flow_edges] == [
         "you_to_writer",
