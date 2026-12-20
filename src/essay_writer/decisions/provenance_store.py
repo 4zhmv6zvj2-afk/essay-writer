@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import stat
 from collections.abc import Mapping, Sequence
@@ -17,7 +18,7 @@ from essay_writer.decisions import audit_cache
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.claim_audit import CLAIM_VERDICT_LABELS, parse_plan_verdict_key
 from essay_writer.workspace import durable
-from essay_writer.workspace.paths import ARCHIVED_NAME
+from essay_writer.workspace.paths import ARCHIVED_NAME, refuse_absolute_symlink_chain
 
 PROVENANCE_RUNS_FILENAME: Final[str] = ".decision-audit-provenance.json"
 PROVENANCE_RUNS_LOCK_FILENAME: Final[str] = ".decision-audit-provenance.lock"
@@ -31,6 +32,7 @@ MAX_CHECK_SOURCES_PER_CLAIM: Final[int] = 8
 MAX_CHECK_ID_CHARS: Final[int] = 80
 _IR_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
 _SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d{0,9}\Z")
+_CHECK_ID_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
 _CHECK_LANES: Final[frozenset[str]] = frozenset({"text", "visual"})
 
 _PROVENANCE_STAGE_ORDER: Final[tuple[str, ...]] = (
@@ -260,10 +262,9 @@ def _sanitize_draft_source_verdicts(raw: object) -> dict[str, Any] | None:
 def _clean_check_id(raw: object) -> str | None:
     if not isinstance(raw, str):
         return None
-    cleaned = " ".join(raw.split()).strip()
-    if not cleaned or len(cleaned) > MAX_CHECK_ID_CHARS:
+    if not _CHECK_ID_RE.fullmatch(raw):
         return None
-    return cleaned
+    return raw
 
 
 def _sanitize_draft_claim_checks(raw: object) -> dict[str, Any] | None:
@@ -319,15 +320,9 @@ def _sanitize_draft_claim_checks(raw: object) -> dict[str, Any] | None:
     return None if audit_cache.has_any_float(out) else out
 
 
-def _read_provenance_state(
-    cache_dir: Path,
+def _parse_provenance_payload(
+    payload: dict[str, Any] | None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
-    if not audit_cache.is_safe_regular_dir(cache_dir):
-        return [], None, None
-    payload = audit_cache.read_bounded_json_dict(
-        cache_dir / PROVENANCE_RUNS_FILENAME,
-        max_bytes=MAX_PROVENANCE_BYTES,
-    )
     if (
         payload is None
         or type(payload.get("schema_version")) is not int
@@ -340,6 +335,18 @@ def _read_provenance_state(
     verdicts = _sanitize_draft_source_verdicts(payload.get("draft_source_verdicts"))
     claim_checks = _sanitize_draft_claim_checks(payload.get("draft_claim_checks"))
     return runs, verdicts, claim_checks
+
+
+def _read_provenance_state(
+    cache_dir: Path,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
+    if not audit_cache.is_safe_regular_dir(cache_dir):
+        return [], None, None
+    payload = audit_cache.read_bounded_json_dict(
+        cache_dir / PROVENANCE_RUNS_FILENAME,
+        max_bytes=MAX_PROVENANCE_BYTES,
+    )
+    return _parse_provenance_payload(payload)
 
 
 def _read_provenance_runs(cache_dir: Path) -> list[dict[str, Any]]:
@@ -379,10 +386,10 @@ def _serialize_and_fit_provenance_runs(
     while len(payload_text.encode("utf-8")) > MAX_PROVENANCE_BYTES:
         if clean_runs:
             clean_runs.pop(0)
-        elif clean_claim_checks is not None:
-            clean_claim_checks = None
         elif clean_verdicts is not None:
             clean_verdicts = None
+        elif clean_claim_checks is not None:
+            clean_claim_checks = None
         else:
             return None
         if not clean_runs and clean_verdicts is None and clean_claim_checks is None:
@@ -501,9 +508,16 @@ def record_decision_source_verdicts(
             "by_source": verdicts_by_source,
         }
     )
+    target_sha = ir_sha256.strip().lower() if isinstance(ir_sha256, str) else ""
     sanitized_checks: dict[str, Any] | None = None
     if isinstance(draft_claim_checks, Mapping):
-        sanitized_checks = _sanitize_draft_claim_checks(draft_claim_checks)
+        candidate_checks = _sanitize_draft_claim_checks(draft_claim_checks)
+        if (
+            candidate_checks is not None
+            and _IR_SHA256_RE.fullmatch(target_sha)
+            and candidate_checks["ir_sha256"] == target_sha
+        ):
+            sanitized_checks = candidate_checks
     elif isinstance(draft_claim_checks, (list, tuple)):
         sanitized_checks = _sanitize_draft_claim_checks(
             {"ir_sha256": ir_sha256, "items": list(draft_claim_checks)}
@@ -631,13 +645,30 @@ def summarize_decision_check_details(
     if cache_dir is None:
         return None
     target_dir = Path(cache_dir)
-    if not audit_cache.is_safe_regular_dir(target_dir):
+    dir_abs = target_dir if target_dir.is_absolute() else Path(os.path.abspath(target_dir))
+    try:
+        refuse_absolute_symlink_chain(dir_abs)
+        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        dfd = os.open(dir_abs, dir_flags)
+    except OSError:
         return None
     try:
-        runs, _verdicts, stored_checks = _read_provenance_state(target_dir)
-        loaded = audit_cache.read_disk_cache(target_dir)
-    except (OSError, ValueError):
+        prov_payload = audit_cache.read_bounded_json_dict(
+            PROVENANCE_RUNS_FILENAME,
+            max_bytes=MAX_PROVENANCE_BYTES,
+            dir_fd=dfd,
+        )
+        cache_payload = audit_cache.read_bounded_json_dict(
+            audit_cache.AUDIT_CACHE_FILENAME,
+            max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
+            dir_fd=dfd,
+        )
+        runs, _verdicts, stored_checks = _parse_provenance_payload(prov_payload)
+        loaded = audit_cache.parse_disk_cache_payload(cache_payload)
+    except (OSError, ValueError, RecursionError):
         return None
+    finally:
+        os.close(dfd)
 
     papers_ranked: int | None = None
     for run in reversed(runs):

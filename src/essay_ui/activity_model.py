@@ -350,13 +350,26 @@ class DecisionChecksSummary:
         return _to_dict(self)
 
 
-def _has_float_value(val: object) -> bool:
-    if isinstance(val, float):
-        return True
-    if isinstance(val, Mapping):
-        return any(_has_float_value(k) or _has_float_value(v) for k, v in val.items())
-    if isinstance(val, (list, tuple, set, frozenset)):
-        return any(_has_float_value(x) for x in val)
+_MAX_CHECK_PILLS: Final[int] = 8
+
+
+def _has_float_value(val: object, *, max_depth: int = 32) -> bool:
+    stack: list[tuple[object, int]] = [(val, 0)]
+    while stack:
+        cur, depth = stack.pop()
+        if isinstance(cur, float):
+            return True
+        if isinstance(cur, Mapping):
+            if depth >= max_depth:
+                return True
+            for k, v in cur.items():
+                stack.append((k, depth + 1))
+                stack.append((v, depth + 1))
+        elif isinstance(cur, (list, tuple, set, frozenset)):
+            if depth >= max_depth:
+                return True
+            for item in cur:
+                stack.append((item, depth + 1))
     return False
 
 
@@ -405,7 +418,7 @@ def _coerce_check_stage(
             )
         )
         prev_cnt, _prev_tone = counts_by_label.get(status_lbl, (0, tone))
-        counts_by_label[status_lbl] = (prev_cnt + 1, tone)
+        counts_by_label[status_lbl] = (min(prev_cnt + 1, _MAX_CHECK_COUNT), tone)
 
     raw_counts = _as_mapping(raw.get("counts"))
     if raw_counts is not None and not counts_by_label:
@@ -421,9 +434,11 @@ def _coerce_check_stage(
             else:
                 continue
             prev_cnt, _ = counts_by_label.get(lbl, (0, tone))
-            counts_by_label[lbl] = (prev_cnt + cnt, tone)
+            counts_by_label[lbl] = (min(prev_cnt + cnt, _MAX_CHECK_COUNT), tone)
     elif not counts_by_label:
-        for raw_pill in _as_seq(raw.get("pills")):
+        for idx, raw_pill in enumerate(_as_seq(raw.get("pills"))):
+            if idx >= _MAX_CHECK_PILLS:
+                break
             pm = _as_mapping(raw_pill)
             if pm is None or _has_float_value(pm):
                 continue
@@ -438,16 +453,21 @@ def _coerce_check_stage(
                 continue
             tone = next(t for lb, t in label_map.values() if lb == pill_label)
             prev_cnt, _ = counts_by_label.get(pill_label, (0, tone))
-            counts_by_label[pill_label] = (prev_cnt + cnt, tone)
+            counts_by_label[pill_label] = (min(prev_cnt + cnt, _MAX_CHECK_COUNT), tone)
 
     for lbl, tone in dict.fromkeys(label_map.values()):
+        if len(pills_out) >= _MAX_CHECK_PILLS:
+            break
         if lbl in counts_by_label:
             pills_out.append(DecisionCheckPill(lbl, counts_by_label[lbl][0], tone))
 
     if not items_out and not pills_out:
         return None
-    total = sum(p.count for p in pills_out)
-    issue_count = sum(p.count for p in pills_out if p.tone in ("warn", "danger"))
+    total = min(sum(p.count for p in pills_out), _MAX_CHECK_COUNT)
+    issue_count = min(
+        sum(p.count for p in pills_out if p.tone in ("warn", "danger")),
+        _MAX_CHECK_COUNT,
+    )
     checked_count = _strict_nonneg_int(raw.get("checked_count"))
     return DecisionCheckStageSummary(
         stage_id=stage_id,
@@ -463,26 +483,45 @@ def _coerce_decision_checks(raw: object) -> DecisionChecksSummary | None:
     if raw is None or _has_float_value(raw):
         return None
     if isinstance(raw, DecisionChecksSummary):
-        raw = raw.to_dict()
-        if _has_float_value(raw):
+        if _has_float_value(raw.to_dict()):
             return None
-    if not isinstance(raw, Mapping):
+        raw_ranked: object = raw.papers_ranked
+        raw_plan: object = raw.plan_check
+        raw_claim: object = raw.claim_check
+        raw_visual: object = raw.pdf_page_check
+        used_local_backup = raw.used_local_backup is True
+        verified_pdf_count: object = raw.verified_pdf_count
+        cited_count: object = raw.cited_count
+        quote_count: object = raw.quote_count
+        missing_pdf_count: object = raw.missing_pdf_count
+        retracted_count: object = raw.retracted_count
+    elif isinstance(raw, Mapping):
+        raw_ranked = raw.get("papers_ranked")
+        raw_plan = raw.get("plan_check")
+        raw_claim = raw.get("claim_check")
+        raw_visual = raw.get("pdf_page_check")
+        used_local_backup = raw.get("used_local_backup") is True
+        verified_pdf_count = raw.get("verified_pdf_count")
+        cited_count = raw.get("cited_count")
+        quote_count = raw.get("quote_count")
+        missing_pdf_count = raw.get("missing_pdf_count")
+        retracted_count = raw.get("retracted_count")
+    else:
         return None
-    raw_ranked = raw.get("papers_ranked")
     papers_ranked = _strict_nonneg_int(raw_ranked)
     if papers_ranked == 0:
         papers_ranked = None
     return DecisionChecksSummary(
         papers_ranked=papers_ranked,
-        plan_check=_coerce_check_stage(raw.get("plan_check"), "plan_check"),
-        claim_check=_coerce_check_stage(raw.get("claim_check"), "claim_check"),
-        pdf_page_check=_coerce_check_stage(raw.get("pdf_page_check"), "pdf_page_check"),
-        used_local_backup=raw.get("used_local_backup") is True,
-        verified_pdf_count=_strict_nonneg_int(raw.get("verified_pdf_count")) or 0,
-        cited_count=_strict_nonneg_int(raw.get("cited_count")) or 0,
-        quote_count=_strict_nonneg_int(raw.get("quote_count")) or 0,
-        missing_pdf_count=_strict_nonneg_int(raw.get("missing_pdf_count")) or 0,
-        retracted_count=_strict_nonneg_int(raw.get("retracted_count")) or 0,
+        plan_check=_coerce_check_stage(raw_plan, "plan_check"),
+        claim_check=_coerce_check_stage(raw_claim, "claim_check"),
+        pdf_page_check=_coerce_check_stage(raw_visual, "pdf_page_check"),
+        used_local_backup=used_local_backup,
+        verified_pdf_count=_strict_nonneg_int(verified_pdf_count) or 0,
+        cited_count=_strict_nonneg_int(cited_count) or 0,
+        quote_count=_strict_nonneg_int(quote_count) or 0,
+        missing_pdf_count=_strict_nonneg_int(missing_pdf_count) or 0,
+        retracted_count=_strict_nonneg_int(retracted_count) or 0,
     )
 
 

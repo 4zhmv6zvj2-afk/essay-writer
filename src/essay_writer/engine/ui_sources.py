@@ -728,66 +728,76 @@ def _build_decision_checks_dict(
 
     out["papers_ranked"] = details.get("papers_ranked")
 
-    raw_plan = details.get("plan_items") or []
+    raw_plan = details.get("plan_items")
     plan_items: list[dict[str, str]] = []
-    for entry in raw_plan:
-        if not isinstance(entry, Mapping):
-            continue
-        cid = str(entry.get("claim_id", "")).strip()
-        sid = str(entry.get("source_id", "")).strip()
-        label = str(entry.get("label", "")).strip()
-        claim_text, quote, sec_lbl = claim_lookup.get((cid, sid), ("", "", ""))
-        if not quote:
-            quote = first_quote_by_sid.get(sid, "")
-        src_lbl = short_by_sid.get(sid, f"@{sid}" if sid else "")
-        plan_items.append(
-            {
-                "label": label,
-                "source_label": scrub(src_lbl) if src_lbl else "",
-                "claim_text": scrub(claim_text) if claim_text else "",
-                "source_quote": scrub(quote) if quote else "",
-                "section_label": scrub(sec_lbl) if sec_lbl else "",
-            }
-        )
+    if isinstance(raw_plan, (list, tuple)):
+        for entry in raw_plan:
+            if not isinstance(entry, Mapping):
+                continue
+            cid = str(entry.get("claim_id", "")).strip()
+            sid = str(entry.get("source_id", "")).strip()
+            label = str(entry.get("label", "")).strip()
+            claim_text, quote, sec_lbl = claim_lookup.get((cid, sid), ("", "", ""))
+            if not quote:
+                quote = first_quote_by_sid.get(sid, "")
+            src_lbl = short_by_sid.get(sid, f"@{sid}" if sid else "")
+            plan_items.append(
+                {
+                    "label": label,
+                    "source_label": scrub(src_lbl) if src_lbl else "",
+                    "claim_text": scrub(claim_text) if claim_text else "",
+                    "source_quote": scrub(quote) if quote else "",
+                    "section_label": scrub(sec_lbl) if sec_lbl else "",
+                }
+            )
     if plan_items:
         out["plan_check"] = {"items": plan_items, "checked_count": len(plan_items)}
 
+    raw_draft = details.get("draft_items")
     text_items: list[dict[str, str]] = []
     visual_items: list[dict[str, str]] = []
-    for entry in details.get("draft_items") or []:
-        if not isinstance(entry, Mapping):
-            continue
-        sec_id = str(entry.get("section_id", "")).strip()
-        sent_id = str(entry.get("sentence_id", "")).strip()
-        verdict = str(entry.get("verdict", "")).strip()
-        lane = str(entry.get("lane", "text")).strip()
-        sids = [str(s).strip() for s in (entry.get("source_ids") or ()) if str(s).strip()]
-        draft_text = sentence_text_by_key.get((sec_id, sent_id), "")
-        sec_lbl = section_headings.get(sec_id, "")
-        first_sid = sids[0] if sids else ""
-        src_lbl = ", ".join(short_by_sid.get(s, f"@{s}") for s in sids[:2])
-        quote = first_quote_by_sid.get(first_sid, "") if first_sid else ""
-        item_dict = {
-            "verdict": verdict,
-            "source_label": scrub(src_lbl) if src_lbl else "",
-            "claim_text": scrub(draft_text) if draft_text else "",
-            "source_quote": scrub(quote) if quote else "",
-            "section_label": scrub(sec_lbl) if sec_lbl else "",
-        }
-        if lane == "visual":
-            visual_items.append(item_dict)
-        else:
-            text_items.append(item_dict)
+    if isinstance(raw_draft, (list, tuple)):
+        for entry in raw_draft:
+            if not isinstance(entry, Mapping):
+                continue
+            sec_id = str(entry.get("section_id", "")).strip()
+            sent_id = str(entry.get("sentence_id", "")).strip()
+            verdict = str(entry.get("verdict", "")).strip()
+            lane = str(entry.get("lane", "text")).strip()
+            raw_sids = entry.get("source_ids")
+            sids = (
+                [str(s).strip() for s in raw_sids if str(s).strip()]
+                if isinstance(raw_sids, (list, tuple))
+                else []
+            )
+            draft_text = sentence_text_by_key.get((sec_id, sent_id), "")
+            sec_lbl = section_headings.get(sec_id, "")
+            first_sid = sids[0] if sids else ""
+            src_lbl = ", ".join(short_by_sid.get(s, f"@{s}") for s in sids[:2])
+            quote = first_quote_by_sid.get(first_sid, "") if first_sid else ""
+            item_dict = {
+                "verdict": verdict,
+                "source_label": scrub(src_lbl) if src_lbl else "",
+                "claim_text": scrub(draft_text) if draft_text else "",
+                "source_quote": scrub(quote) if quote else "",
+                "section_label": scrub(sec_lbl) if sec_lbl else "",
+            }
+            if lane == "visual":
+                visual_items.append(item_dict)
+            else:
+                text_items.append(item_dict)
 
+    cached_text_counts = details.get("cached_text_counts")
     if text_items:
         out["claim_check"] = {"items": text_items, "checked_count": len(text_items)}
-    elif details.get("cached_text_counts"):
-        out["claim_check"] = {"counts": dict(details["cached_text_counts"])}
+    elif isinstance(cached_text_counts, Mapping) and cached_text_counts:
+        out["claim_check"] = {"counts": dict(cached_text_counts)}
 
+    cached_visual_counts = details.get("cached_visual_counts")
     if visual_items:
         out["pdf_page_check"] = {"items": visual_items, "checked_count": len(visual_items)}
-    elif details.get("cached_visual_counts"):
-        out["pdf_page_check"] = {"counts": dict(details["cached_visual_counts"])}
+    elif isinstance(cached_visual_counts, Mapping) and cached_visual_counts:
+        out["pdf_page_check"] = {"counts": dict(cached_visual_counts)}
 
     return out
 
@@ -986,7 +996,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
     try:
         decision_ai_audit = summarize_decision_audit_provenance(selected.db_file.parent)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         decision_ai_audit = None
     decision_verdicts: dict[str, dict[str, int]] | None = None
     if manuscript is not None and manuscript.ir_sha256:
@@ -995,7 +1005,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
                 selected.db_file.parent,
                 ir_sha256=manuscript.ir_sha256,
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             decision_verdicts = None
     verified_deliverables = (
         _resolve_verified_deliverables(
@@ -1011,7 +1021,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
             selected.db_file.parent,
             ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
         )
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raw_check_details = None
     base_payload = build_sources_view(
         contract=contract,

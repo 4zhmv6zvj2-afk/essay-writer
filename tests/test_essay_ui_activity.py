@@ -993,3 +993,57 @@ def test_build_activity_view_decision_checks_mapping_bounds_and_no_jargon() -> N
     assert rt.papers_ranked == 5
     assert rt.plan_check is not None
     assert [(p.label, p.count) for p in rt.plan_check.pills] == [("Supported", 2)]
+
+    # Dataclass stage_id mismatch fails closed instead of silently coercing.
+    mismatched_dc = DecisionChecksSummary(
+        papers_ranked=3,
+        plan_check=DecisionCheckStageSummary(
+            stage_id="claim_check",
+            title="Claim check",
+            checked_count=1,
+            issue_count=0,
+            pills=(DecisionCheckPill("Supported", 1, "ok"),),
+            items=(),
+        ),
+    )
+    assert build_activity_view(decision_checks=mismatched_dc).decision_checks.plan_check is None  # type: ignore[union-attr]
+
+    # Broadened banned-jargon regex variants are scrubbed cleanly.
+    from essay_ui.activity_text import sanitize_student_text
+
+    for variant in (
+        "cached",
+        "caching",
+        "reranker",
+        "claim_ids",
+        "sentence_ids",
+        "discovery_reranked",
+    ):
+        cleaned = sanitize_student_text(f"note about {variant} here")
+        assert variant not in cleaned.lower(), f"Expected {variant!r} scrubbed from {cleaned!r}"
+
+    # Deeply nested structure (>1500 levels) fails closed without RecursionError.
+    deep_obj: Any = 1
+    for _ in range(1600):
+        deep_obj = [deep_obj]
+    assert build_activity_view(decision_checks=deep_obj).decision_checks is None
+
+    # Count clamping (>10_000) and pill cap.
+    clamped = build_activity_view(
+        decision_checks={
+            "claim_check": {
+                "counts": {
+                    "supported": 8000,
+                    "Supported": 5000,
+                    "overclaims": 2,
+                    "contradicted": 1,
+                    "not_addressed": 1,
+                    "uncertain": 1,
+                }
+            }
+        }
+    ).decision_checks
+    assert clamped is not None and clamped.claim_check is not None
+    sup_pill = next(p for p in clamped.claim_check.pills if p.label == "Supported")
+    assert sup_pill.count == 10_000
+    assert len(clamped.claim_check.pills) <= 8

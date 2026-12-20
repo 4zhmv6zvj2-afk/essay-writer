@@ -2715,29 +2715,103 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     assert matched["draft_items"][0]["lane"] == "visual"
     assert not audit_cache.has_any_float(matched)
 
-    # Size-drop over MAX_PROVENANCE_BYTES drops runs then draft_claim_checks cleanly without error.
+    # Size-drop over MAX_PROVENANCE_BYTES drops oldest runs then oversized draft_source_verdicts,
+    # preserving valid draft_claim_checks whenever they fit.
     big_d = tmp_path / "check_details_big"
     big_d.mkdir(mode=0o700)
-    oversized_verdicts = {f"S{i}": {"supported": 1} for i in range(1, 490)}
-    big_checks = [
+    oversized_verdicts = {
+        f"S{i}": {
+            "supported": 1,
+            "overclaims": 1,
+            "contradicted": 1,
+            "not_addressed": 1,
+            "uncertain": 1,
+        }
+        for i in range(1, 501)
+    }
+    big_runs = [
         {
-            "section_id": "s" * 70,
-            "sentence_id": f"sent-{i}-" + ("x" * 60),
-            "source_ids": [f"S{j}" for j in range(1, 9)],
+            "stage": "plan_audit",
+            "providers_used": [
+                {"provider": "gemini", "model": f"m-{i}-" + ("x" * 70)} for i in range(12)
+            ],
+        }
+        for i in range(32)
+    ]
+    kept_checks = [
+        {
+            "section_id": "sec-1",
+            "sentence_id": f"sec-1.p1.s{i}",
+            "source_ids": ["S1"],
             "verdict": "supported",
             "lane": "text",
         }
-        for i in range(40)
+        for i in range(1, 5)
     ]
+    raw_combined = json.dumps(
+        {
+            "schema_version": provenance_store.PROVENANCE_RUNS_SCHEMA_VERSION,
+            "provenance_runs": big_runs,
+            "draft_source_verdicts": {"ir_sha256": sha_a, "by_source": oversized_verdicts},
+            "draft_claim_checks": {"ir_sha256": sha_a, "items": kept_checks},
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    assert len(raw_combined.encode("utf-8")) > provenance_store.MAX_PROVENANCE_BYTES
+    fitted_text = provenance_store._serialize_and_fit_provenance_runs(
+        big_runs,
+        draft_source_verdicts={"ir_sha256": sha_a, "by_source": oversized_verdicts},
+        draft_claim_checks={"ir_sha256": sha_a, "items": kept_checks},
+    )
+    assert fitted_text is not None
+    assert len(fitted_text.encode("utf-8")) <= provenance_store.MAX_PROVENANCE_BYTES
+    fitted_doc = json.loads(fitted_text)
+    assert fitted_doc["draft_claim_checks"]["items"] == kept_checks
+    assert "draft_source_verdicts" not in fitted_doc
+
+    # Write through the public API too and verify bounded size + kept claim checks.
+    for run in big_runs[:2]:
+        provenance_store.record_decision_provenance_run(
+            big_d,
+            stage=run["stage"],
+            providers_used=run["providers_used"],
+        )
     provenance_store.record_decision_source_verdicts(
         big_d,
         ir_sha256=sha_a,
         verdicts_by_source=oversized_verdicts,
-        draft_claim_checks={"ir_sha256": sha_a, "items": big_checks},
+        draft_claim_checks={"ir_sha256": sha_a, "items": kept_checks},
     )
     prov_file = big_d / provenance_store.PROVENANCE_RUNS_FILENAME
     assert prov_file.exists()
     assert len(prov_file.read_bytes()) <= provenance_store.MAX_PROVENANCE_BYTES
+
+    # _clean_check_id allowlist: accepts sec-1.p1.s1, rejects prose/spaces/paths/BiDi/control.
+    assert provenance_store._clean_check_id("sec-1.p1.s1") == "sec-1.p1.s1"
+    for bad_cid in (
+        "has space",
+        "path/to/file",
+        "bad\\slash",
+        "line\nbreak",
+        "bidi\u202etest",
+        "-starts-dash",
+        "a" * 81,
+        "",
+    ):
+        assert provenance_store._clean_check_id(bad_cid) is None
+
+    # Mapping branch of record_decision_source_verdicts rejects mismatched ir_sha256.
+    mm_d = tmp_path / "check_mismatch"
+    mm_d.mkdir(mode=0o700)
+    provenance_store.record_decision_source_verdicts(
+        mm_d,
+        ir_sha256=sha_a,
+        verdicts_by_source={},
+        draft_claim_checks={"ir_sha256": sha_b, "items": kept_checks},
+    )
+    assert not (mm_d / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
 
     # Cache plan_items legacy alias normalization + fallback cached lane counts (both shapes).
     cache_d = tmp_path / "check_details_cache"
@@ -2815,10 +2889,35 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     assert merged["cached_text_counts"] == {}
     assert merged["cached_visual_counts"] == {"uncertain": 1}
 
-    # Symlink, float, and corrupt JSON fail closed with zero lock files.
+    # Symlink, symlinked parent, deep nesting (>1500), float, and corrupt JSON fail closed.
     sym_d = tmp_path / "sym_check_dir"
     sym_d.symlink_to(cache_d)
     assert provenance_store.summarize_decision_check_details(sym_d, ir_sha256=sha_a) is None
+
+    sym_parent = tmp_path / "sym_parent"
+    sym_parent.symlink_to(cache_d.parent)
+    assert (
+        provenance_store.summarize_decision_check_details(
+            sym_parent / cache_d.name, ir_sha256=sha_a
+        )
+        is None
+    )
+
+    deep_d = tmp_path / "deep_check_dir"
+    deep_d.mkdir(mode=0o700)
+    deep_json = ("[" * 1600) + "1" + ("]" * 1600)
+    (deep_d / audit_cache.AUDIT_CACHE_FILENAME).write_text(deep_json, encoding="utf-8")
+    assert (
+        audit_cache.read_bounded_json_dict(
+            deep_d / audit_cache.AUDIT_CACHE_FILENAME,
+            max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
+        )
+        is None
+    )
+    deep_obj: Any = 1
+    for _ in range(1600):
+        deep_obj = [deep_obj]
+    assert audit_cache.has_any_float(deep_obj) is True
 
     bad_d = tmp_path / "bad_check_dir"
     bad_d.mkdir(mode=0o700)

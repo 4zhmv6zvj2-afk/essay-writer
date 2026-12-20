@@ -1488,7 +1488,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         "aria-labelledby",
         "filter-row[hidden]{display:none}",
         "data-focus-key",
-        "Decision AI \\xB7 Claim check",
         "PDF checks plus Decision AI",
         "PDF & citations",
         "Source ranking",
@@ -1498,6 +1497,10 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Planned claim:",
         "Local backup used",
         "Papers ranked",
+        "check-stage:",
+        "Partial match",
+        "Goes further than paper",
+        "Needs a closer look",
     ):
         assert token in html, f"Missing required Progress & Review token in sources.html: {token}"
     assert html.index('id="tab-progress"') < html.index('id="tab-sources"')
