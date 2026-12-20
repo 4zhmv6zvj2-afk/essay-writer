@@ -1490,6 +1490,9 @@ def test_sources_html_bundle_static_invariants() -> None:
         "data-focus-key",
     ):
         assert token in html, f"Missing required Progress & Review token in sources.html: {token}"
+    assert html.index('id="tab-progress"') < html.index('id="tab-sources"')
+    assert 'aria-labelledby="tab-progress"' in html
+    assert 'aria-label="Filter sources by status" hidden' in html
     for jargon in (
         "sealed review",
         "support flags",

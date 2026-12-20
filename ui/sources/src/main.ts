@@ -314,7 +314,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
 const app = new App({ name: "Essay Writer Sources", version: "0.17.1" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
-let activeTab: TabKey = "sources";
+let activeTab: TabKey = "progress";
 let activeFilter: FilterKey = "all";
 let flowSelection: FlowSelection | null = null;
 let selectedEventId: string | null = null;
@@ -1827,7 +1827,7 @@ function buildFlowGraph(
       id: "reviewer",
       left: 583,
       title: roleById.get("reviewer")?.label || "Independent Reviewer",
-      subtitle: "Separate checker · Cannot edit",
+      subtitle: "Cannot edit draft",
       badge: roleById.get("reviewer")?.status_label || "Waiting for checks",
       tone: roleById.get("reviewer")?.tone || "neutral",
       tag: "Separate",
