@@ -145,6 +145,7 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "number": {"type": "integer"},
                 "parent": {"type": "string"},
                 "start_stage": {"type": ["string", "integer"]},
+                "fresh_start": {"type": "boolean"},
                 "file_path": {"type": "string"},
                 "source_path": {"type": "string"},
                 "reopen_archived_module": {"type": "boolean"},
