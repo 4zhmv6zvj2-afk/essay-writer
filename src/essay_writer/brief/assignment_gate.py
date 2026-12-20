@@ -1604,32 +1604,15 @@ _EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
 )
 
 
-_BRIEF_FILENAME_TOKENS: tuple[str, ...] = (
-    "brief",
-    "rubric",
-    "scheme",
-    "assessment",
-    "assignment",
-    "coursework",
-    "syllabus",
-    "handbook",
-    "prompt",
-    "task",
-    "spec",
-    "guideline",
-    "instruction",
-    "criteria",
-    "marking",
-    "essay requirement",
-    "course requirement",
-    "module requirement",
-    "report requirement",
-    "format requirement",
-    "course outline",
-    "module outline",
-    "assessment outline",
-    "unit outline",
-    "subject outline",
+_BRIEF_ASCII_TOKEN_RE = re.compile(
+    r"(?<![a-z0-9])(?:"
+    r"brief|rubric|scheme|assessment|assignment|coursework|syllabus|handbook|"
+    r"prompt|task|spec|guideline|instruction|criteria|marking|"
+    r"(?:essay|course|module|report|format) requirement|"
+    r"(?:course|module|assessment|unit|subject) outline"
+    r")s?(?![a-z0-9])"
+)
+_BRIEF_CJK_TOKENS: tuple[str, ...] = (
     "功課",
     "功课",
     "作業",
@@ -1685,10 +1668,14 @@ _BRIEF_FILENAME_TOKENS: tuple[str, ...] = (
     "课业",
     "專題研習",
     "专题研习",
-    "期末報告",
-    "期末报告",
-    "期末論文",
-    "期末论文",
+    "期末報告要求",
+    "期末报告要求",
+    "期末論文要求",
+    "期末论文要求",
+    "期末報告指引",
+    "期末报告指引",
+    "期末論文指引",
+    "期末论文指引",
 )
 
 
@@ -1716,8 +1703,11 @@ def _brief_text_in_work_folder(essay_id: str) -> str:
             ".pdf",
         }:
             continue
-        normalized_stem = re.sub(r"[-_]+", " ", path.stem.casefold())
-        if not any(token in normalized_stem for token in _BRIEF_FILENAME_TOKENS):
+        normalized_stem = re.sub(r"[-_.\s]+", " ", path.stem.casefold())
+        if not (
+            _BRIEF_ASCII_TOKEN_RE.search(normalized_stem)
+            or any(token in normalized_stem for token in _BRIEF_CJK_TOKENS)
+        ):
             continue
         try:
             if not path.resolve().is_relative_to(folder_resolved):

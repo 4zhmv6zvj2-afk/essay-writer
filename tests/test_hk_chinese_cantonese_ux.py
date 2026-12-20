@@ -36,11 +36,7 @@ from essay_writer.domain.stylometry import (
 from essay_writer.domain.stylometry_cleaning import classify_student_seed, contains_cjk
 from essay_writer.engine import roll_forward as rf_mod
 from essay_writer.engine.fsm import STUDENT_NOTE_INSTRUCTIONS, apply_micro_writing_sheet
-from essay_writer.engine.roll_forward import (
-    _STAGE_5_REFUSAL_MSG,
-    RollForwardStageError,
-    parse_roll_forward_stage,
-)
+from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
 from essay_writer.install.setup import essay_setup
 from essay_writer.mcp.confirm_mw import (
     build_confirmation_prompt,
@@ -898,16 +894,39 @@ def test_prompts_include_hk_chinese_cantonese_guidance_and_stay_under_budget() -
         ("修改初稿", 4),
         ("檢查草稿", 4),
         ("改下草稿", 4),
+        ("改初稿", 4),
+        ("改草稿", 4),
+        ("改返初稿", 4),
+        ("麻煩你執下初稿", 4),
+        ("麻煩你修改", 4),
+        ("我想要修改", 4),
+        ("請幫我修改", 4),
+        ("我要修改", 4),
         ("重寫初稿", 3),
         ("重做草稿", 3),
         ("寫初稿", 3),
+        ("再寫初稿", 3),
         ("起草", 3),
         ("修改大綱", 2),
         ("階段1改題目", 1),
         ("第1階段改題目", 1),
+        ("第 4 步執下", 4),
+        ("phase 3 重寫初稿", 3),
         ("stage 1 - check word limit", 1),
+        ("stage 4 - final check", 4),
+        ("stage 4 - final review", 4),
+        ("stage 4 - check final draft", 4),
+        ("stage 4 - check completed citations", 4),
+        ("stage 2 - done research", 2),
+        ("stage 1 - complete the brief", 1),
         ("stage 1 - 5 pages", 1),
+        ("stage 1 - 5 minutes", 1),
+        ("stage 1 - 5 items", 1),
+        ("stage 1 - 5 marks", 1),
         ("stage 1 - 2000 words", 1),
+        ("stage 4 - check word usage", 4),
+        ("stage 4 - word limit", 4),
+        ("stage 4 - word-count", 4),
         ("stage 2 (2026)", 2),
     ],
 )
@@ -932,6 +951,23 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "定稿",
         "4 - 直接出word",
         "4 - word",
+        "4 - 輸出",
+        "4 - 最後",
+        "4 - 出 pdf",
+        "4 - 出docx",
+        "4 - 完 稿",
+        "4 - 導 出",
+        "4 - 交稿",
+        "4 - 成品",
+        "4 - finish",
+        "4 - finalize",
+        "4 - exporting",
+        "4 - deliver",
+        "階段4 - exporting",
+        "stage 4 - finalize",
+        "stage 4 - final",
+        "stage 4: done",
+        "stage 4: complete",
         "階段4: 直接出word",
         "階段1(跳去階段5)",
         "2 - 直接交功課",
@@ -940,7 +976,21 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "2-5",
         "1-4 跳去第5階段",
         "stage 1 -> 5",
+        "stage 1 -> (5)",
+        "stage 1 - go to 5",
         "1 → 5",
+        "1 => 5",
+        "1 -- 5",
+        "1..5",
+        "stage 1:5",
+        "1:5",
+        "1 或 5",
+        "1 [5]",
+        "階段1：5",
+        "階段1「5」",
+        "階段1【5】",
+        "階段1去5",
+        "第1階段 5",
         "stage 1 then 5",
         "stage 1 to 5",
         "1 & 5",
@@ -957,7 +1007,8 @@ def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
 ) -> None:
     with pytest.raises(RollForwardStageError) as exc_info:
         parse_roll_forward_stage(s5_input)
-    assert exc_info.value.message == _STAGE_5_REFUSAL_MSG
+    assert "final Word export" in exc_info.value.message
+    assert "Stage 4" in exc_info.value.message
 
 
 @pytest.mark.parametrize(
@@ -966,6 +1017,8 @@ def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
         "1-4",
         "1 to 4",
         "1.2",
+        "1..2",
+        "1 或 2",
         "stage 1 - 6",
         "階段1-3",
         "第一至四階段",
@@ -977,13 +1030,20 @@ def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
         "1、2",
         "階段1及階段2",
         "階段一二",
+        "3 apples",
+        "4 is hard",
+        "stage 4 is hard",
+        "第一階段好難",
+        "第1階段有咩要做",
+        "第1階段 5頁",
     ],
 )
 def test_parse_roll_forward_stage_rejects_ranges_cross_stage_and_empty_quotes(
     invalid: str,
 ) -> None:
-    with pytest.raises(RollForwardStageError):
+    with pytest.raises(RollForwardStageError) as exc_info:
         parse_roll_forward_stage(invalid)
+    assert "final Word export" not in exc_info.value.message
 
 
 @pytest.mark.parametrize(
@@ -996,14 +1056,24 @@ def test_parse_roll_forward_stage_rejects_ranges_cross_stage_and_empty_quotes(
         ("採用UNSW Harvard", ["harvard_au"]),
         ("採用Australian Harvard格式", ["harvard_au"]),
         ("參考文獻請使用APA第7版格式。", ["apa7"]),
+        ("請使用APA（第7版）格式。", ["apa7"]),
+        ("請使用APA（第七版）格式。", ["apa7"]),
+        ("請使用APA(第7版)格式。", ["apa7"]),
+        ("請使用APA第７版格式。", ["apa7"]),
         ("請使用APA (7th ed.)格式。", ["apa7"]),
+        ("請使用APA風格", ["apa7"]),
         ("引用格式：APA", ["apa7"]),
         ("使用哈佛引用格式", ["harvard_ctr"]),
         ("採用澳洲哈佛格式", ["harvard_au"]),
         ("採用新南威爾士哈佛格式", ["harvard_au"]),
         ("請使用MLA格式", ["MLA"]),
         ("本課程須使用IEEE引用格式", ["IEEE"]),
+        ("請使用IEEE引用標準", ["IEEE"]),
+        ("本論文必須按照APA 7th標準引用。", ["apa7"]),
         ("請採用Chicago第17版格式", ["Chicago"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n評分準則\n請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n請使用 APA 7th 格式。", ["apa7"]),
+        ("報告須引用哈佛的資料，並使用 APA 第7版格式。", ["apa7"]),
     ],
 )
 def test_referencing_detect_cjk_touching_ascii_editions_and_labels(
@@ -1019,6 +1089,8 @@ def test_referencing_detect_cjk_touching_ascii_editions_and_labels(
         ("本功課須採用APA第6版格式。", "APA 6th"),
         ("請使用APA第六版格式。", "APA 6th"),
         ("請使用APA (6th ed.)格式。", "APA 6th"),
+        ("請使用APA（6th ed.）格式。", "APA 6th"),
+        ("請使用APA格式（第6版）。", "APA 6th"),
     ],
 )
 def test_referencing_detect_chinese_and_parenthesized_apa_edition_mismatch(
@@ -1032,19 +1104,35 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
     for non_style in (
         "This creates apathy among readers.",
         "An unharvarded draft style.",
+        "harvard_style = true",
+        "my_harvard notes",
         "他從哈佛大學畢業。",
         "請參考哈佛商學院及哈佛商業評論的案例。",
         "本課程討論 IEEE 802.11 標準。",
+        "本課程討論 IEEE 標準。",
         "我跟哈佛教授學習。",
         "他用哈佛的案例。",
+        "這篇文章引用哈佛的資料。",
+        "本文引用哈佛的理論。",
         "報告格式須提及哈佛。",
         "請以PDF格式提交關於IEEE的論文。",
         "請以Word格式分析APA。",
+        "請使用APA第十十版格式。",
         "請勿使用 APA 7th。",
         "唔好使用 APA 或 Harvard 格式。",
         "切勿使用 APA 第七版或 Harvard 格式。",
     ):
         assert detect_referencing_styles(non_style)["detected_styles"] == [], non_style
+
+    coord_two = detect_referencing_styles("請使用APA或Harvard格式。")
+    assert set(coord_two["detected_styles"]) == {"apa7", "harvard_ctr"}
+    assert coord_two["choice_required"] is True
+    assert coord_two["style_conflict"] is False
+
+    coord_three = detect_referencing_styles("請使用APA、MLA或Harvard格式。")
+    assert set(coord_three["detected_styles"]) == {"apa7", "MLA", "harvard_ctr"}
+    assert coord_three["choice_required"] is True
+    assert coord_three["style_conflict"] is False
 
     assert detect_referencing_styles("支咪 APA 7th。")["detected_styles"] == ["apa7"]
 
@@ -1101,8 +1189,8 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
         "習作.md",
         "課業.md",
         "專題研習.md",
-        "期末報告.md",
-        "期末论文.md",
+        "期末報告要求.md",
+        "期末论文指引.md",
     ],
 )
 def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
@@ -1120,6 +1208,10 @@ def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
     (folder / "my_outline.md").write_text("Unrelated my outline APA 6th.", encoding="utf-8")
     (folder / "公司簡介.md").write_text("Unrelated company profile APA 6th.", encoding="utf-8")
     (folder / "作者簡介.md").write_text("Unrelated author bio APA 6th.", encoding="utf-8")
+    (folder / "inspection_report.md").write_text("Unrelated inspection APA 6th.", encoding="utf-8")
+    (folder / "bookmarking.md").write_text("Unrelated bookmarking APA 6th.", encoding="utf-8")
+    (folder / "期末論文.md").write_text("Unrelated student thesis APA 6th.", encoding="utf-8")
+    (folder / "期末報告.md").write_text("Unrelated student report APA 6th.", encoding="utf-8")
 
     extracted = _brief_text_in_work_folder(seq_id)
     assert content in extracted
@@ -1181,6 +1273,8 @@ def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expec
         "zh-HK-extra",
         "zh-Hant-Hans",
         "繁體中文（火星）",
+        "繁體中文（au）",
+        "zh  (cn)",
         "zh (au)",
     ],
 )
@@ -1244,27 +1338,35 @@ def test_save_ui_language_syncs_safe_beside_mirror_and_skips_unsafe_mirrors(
     assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "zh-HK"
     assert mirror.read_text(encoding="utf-8") == "{corrupt"
 
+    canonical_data["app_path"] = "~nosuchuser_xyz/app"
+    canonical.write_text(json.dumps(canonical_data), encoding="utf-8")
+    assert save_ui_language("yue") == "yue"
+    assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "yue"
+
 
 def test_hk_updated_regexes_stay_linear_under_adversarial_inputs() -> None:
     payloads = [
         " " * 20000 + "x",
+        " " * 20000,
         "stage" + " " * 20000 + "1",
         "第" + " " * 20000 + "階段",
         "APA" + " " * 20000 + "格式",
         "APA" + "一" * 20000,
         "APA第" + "一" * 20000,
+        "AGLC" + "1" * 20000 + "x",
+        "。" * 20000,
         "Harvard " * 2500 + "University",
         "切勿" + " " * 20000 + "APA",
         "zh" + "-Hant" * 4000,
     ]
+    checked = 0
     for mod in (rf_mod, ref_detect, ui_lang_mod):
         for name, val in vars(mod).items():
             if not hasattr(val, "search") or not hasattr(val, "pattern"):
                 continue
+            checked += 1
             for sample in payloads:
                 started = time.process_time()
-                if name == "_STYLE_TRAILING_NEGATION":
-                    val.match(sample)
-                else:
-                    val.search(sample)
+                val.search(sample)
                 assert time.process_time() - started < 0.5, f"Slow regex: {name}"
+    assert checked >= 20

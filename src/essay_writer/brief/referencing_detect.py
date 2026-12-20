@@ -8,12 +8,18 @@ from typing import Any
 from essay_writer.citations.camp_cite_adapter import style_display_name
 from essay_writer.citations.writer_markers import is_reference_line
 
-_LB = r"(?<![A-Za-z0-9])"
-_RB = r"(?![A-Za-z0-9])"
-_CN_ED_RE = re.compile(r"([1-9]\d?|[一二三四五六七八九十]{1,3})\s*+版")
-_CN_STYLE_SUFFIX = r"(?:格式|體例|体例|引用|引文|參考文獻|参考文献|參考|参考|標準|标准)"
-_CN_ED_TAIL = r"第?\s*+(?:[1-9]\d?|[一二三四五六七八九十]{1,3})\s*+版"
-_PARENS_ED_TAIL = r"\(\s*+(?:[1-9]|1\d)(?:st|nd|rd|th)?(?:\s*+ed(?:ition)?\.?)?\s*+\)"
+_LB = r"(?<![A-Za-z0-9_])"
+_RB = r"(?![A-Za-z0-9_])"
+_FW_DIGIT_TRANS = str.maketrans("０１２３４５６７８９", "0123456789")
+_CN_ED_INNER = r"第?\s*+(?:[1-9１-９][0-9０-９]?|[一二三四五六七八九十]{1,3})\s*+版"
+_EN_ED_INNER = r"(?:[1-9]|1\d)(?:st|nd|rd|th)?(?:\s*+ed(?:ition)?\.?)?"
+_CN_ED_RE = re.compile(r"([1-9１-９][0-9０-９]?|[一二三四五六七八九十]{1,3})\s*+版")
+_CN_STYLE_SUFFIX = (
+    r"(?:引用標準|引用标准|引文標準|引文标准|參考標準|参考标准|標準引用|标准引用|"
+    r"格式|體例|体例|風格|风格|引用|引文|參考文獻|参考文献|參考|参考)"
+)
+_CN_ED_TAIL = rf"(?:{_CN_ED_INNER}|[(（]\s*+{_CN_ED_INNER}\s*+[)）])"
+_PARENS_ED_TAIL = rf"[(（]\s*+{_EN_ED_INNER}\s*+[)）]"
 _CN_NUMERALS: dict[str, int] = {
     "一": 1,
     "二": 2,
@@ -28,7 +34,7 @@ _CN_NUMERALS: dict[str, int] = {
 
 _REF_SENTENCE_BREAK = re.compile(
     r"(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bed\.)(?<!\beds\.)(?<!\bvol\.)(?<!\bno\.)(?<!\bvs\.)(?<!\betc\.)"
-    r"(?:(?<=[.!?])\s+|(?<=[。！？])\s*+)"
+    r"(?:(?<=[.!?])\s+|(?<=[。！？])\s*+(?![。！？]|$))"
 )
 _IGNORED_REF_SECTION_HEADING = re.compile(
     r"(?i)^[ \t]*(?:#{1,6}[ \t]++|[-*+•][ \t]++)?(?:\*\*|__)?(?:\d+(?:\.\d+)*[.)]?[ \t]++)?"
@@ -49,8 +55,16 @@ _RESUME_BRIEF_SECTION_HEADING = re.compile(
     r"referencing(?:\s++(?:style|requirements?|guidelines?|guide))?|"
     r"submission(?:\s++(?:details?|requirements?|guidelines?))?|"
     r"word\s++(?:count|limit)|grading\s++(?:criteria|rubric)|rubric|appendix|"
-    r"general\s++instructions?|formatting(?:\s++requirements?)?)[ \t]*+:?[ \t]*+$"
+    r"general\s++instructions?|formatting(?:\s++requirements?)?|"
+    r"評分準則|评分准则|評分標準|评分标准|評核準則|评核准则|評核標準|评核标准|"
+    r"評核要求|评核要求|功課要求|功课要求|作業要求|作业要求|提交要求|格式要求|"
+    r"字數要求|字数要求|注意事項|注意事项|論文要求|论文要求|報告要求|报告要求|"
+    r"寫作指引|写作指引|評分細則|评分细则|題目|题目)[ \t]*+[:：]?[ \t]*+$"
     r")"
+)
+_RESUME_DIRECTIVE_LINE = re.compile(
+    r"(?i)^[ \t]*+(?:please\s++(?:use|follow|adopt)|all\s++(?:essays|citations|references)\s++must|"
+    r"(?:請|请)(?:使用|採用|采用|遵循|依照|按照)|(?:本課程|本课程|本功課|本功课|必須|必须)(?:須|须)?(?:使用|採用|采用|遵循))"
 )
 _HARVARD_NON_REF_MOD = (
     r"(?!(?:referencing|style|system|format|citations?|method|guide|"
@@ -64,7 +78,8 @@ _HARVARD_NON_REF = re.compile(
     rf"|business|law|medical|kennedy|divinity|graduate"
     rf"){_RB}"
     r"|哈佛\s*+(?:的\s*+)?(?:大學|大学|商學院|商学院|法學院|法学院|醫學院|医学院|商業評論|商业评论|"
-    r"出版社|圖書館|图书馆|肯尼迪學院|肯尼迪学院|案例|教授|學生|学生|校友|研究|課程|课程|歷史|历史|校園|校园))"
+    r"出版社|圖書館|图书馆|肯尼迪學院|肯尼迪学院|案例|教授|學生|学生|校友|研究|課程|课程|歷史|历史|校園|校园|"
+    r"資料|资料|數據|数据|觀點|观点|理論|理论|書|书|著作|論文|论文|學者|学者|報告|报告|文章))"
 )
 _HARVARD_PHRASE = re.compile(
     rf"(?i)(?:{_LB}(?:"
@@ -186,6 +201,10 @@ _REF_LINE_LABEL = re.compile(
     r"|(?:引用|引文|參考文獻|参考文献|參考資料|参考资料)(?:格式|體例|体例|標準|标准|風格|风格|方式)?"
     r")[ \t]*+(?:[:：][ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
 )
+_HARVARD_CN_STYLE_CTX = re.compile(
+    r"(?:引用格式|引文格式|參考文獻格式|参考文献格式|參考格式|参考格式|書目格式|书目格式|"
+    r"哈佛\s*+(?:格式|體例|体例|風格|风格|引用|引文|參考文獻|参考文献))"
+)
 _REF_CONTEXT_CUE = re.compile(
     rf"(?i)(?:{_LB}(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
     rf"in-text|reference\s+list|style\s+guide|footnotes?){_RB}"
@@ -240,12 +259,12 @@ _COMPOUND_NEG_LIST_TAIL = re.compile(
     rf"{_LB}(?:e\.g\.|i\.e\.|the|an|a|or|nor|and|referencing|style|system|format|citations?|"
     r"edition|ed\.?|\d++(?:st|nd|rd|th)?|cite|them|right|australian|au|agps|unsw|uts|uk|british|ctr|"
     rf"harvard|apa|chicago|mla|ieee|vancouver|oscola|mhra|turabian|ama|bluebook|acs|asa|cse|aglc\d*+|rsc|nlm){_RB}"
-    r"|[一二三四五六七八九十]{1,3}|格式|體例|体例|引用|引文|版|第|及|或|和|與|与|、|，"
-    r"|[,/\s()\-]++"
+    r"|[0-9０-９一二三四五六七八九十]{1,3}|格式|體例|体例|風格|风格|標準|标准|方式|參考|参考|引用|引文|版|第|及|或|和|與|与|、|，"
+    r"|[,/\s()（）\-]++"
     r")++$"
 )
 _STYLE_TRAILING_NEGATION = re.compile(
-    r"(?i)(?:\s*+\([^()\n]{1,40}\))?"
+    r"(?i)(?<=\S)(?:\s*+\([^()\n]{1,40}\))?"
     r"(?:\s++(?:[1-9]|1\d)(?:st|nd|rd|th)(?:\s++ed(?:ition)?\.?)?)?"
     r"(?:\s++(?:referencing|style|system|format|citations?)){0,2}"
     r"\s++(?:"
@@ -256,28 +275,41 @@ _STYLE_TRAILING_NEGATION = re.compile(
 )
 _STYLE_PREFIX_WINDOW = 96
 _APA_EDITION_NUM_RE = re.compile(r"(?i)^apa\s*(\d+)(?:st|nd|rd|th)?$")
+_OPT_TRAILING_PARENS_ED = rf"(?:\s*+[(（]\s*+(?:{_CN_ED_INNER}|{_EN_ED_INNER})\s*+[)）])?"
 _UNAMBIGUOUS_STYLE = re.compile(
     rf"(?i){_LB}(?:"
     rf"(?P<apa_ed>APA\s*+(?:(?:[1-9]|1\d)(?:st|nd|rd|th)?(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))"
-    rf"|(?P<mla_ed>MLA\s*+(?:[7-9](?:th)?(?:\s*+ed(?:ition)?\.?)?|第?\s*+(?:[7-9]|[七八九])\s*+版|\(\s*+[7-9](?:th)?(?:\s*+ed(?:ition)?\.?)?\s*+\)))"
-    rf"|(?P<oscola>(?:OSCOLA|MHRA|Turabian)(?:\s*+(?:\d+(?:st|nd|rd|th)(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?)"
-    r"|(?P<named>APA|MLA|IEEE|OSCOLA|MHRA|Turabian|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM)"
-    rf"(?:\s*+(?:\d+(?:st|nd|rd|th)(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?"
+    rf"|(?P<mla_ed>MLA\s*+(?:[7-9](?:th)?(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|[(（]\s*+[7-9](?:th)?(?:\s*+ed(?:ition)?\.?)?\s*+[)）]))"
+    rf"|(?P<oscola>(?:OSCOLA|MHRA|Turabian)(?:\s*+(?:\d++(?:st|nd|rd|th)(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?)"
+    r"|(?P<named>(?:APA|MLA|IEEE|OSCOLA|MHRA|Turabian|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*+|RSC|NLM)"
+    rf"(?:\s*+(?:\d++(?:st|nd|rd|th)(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?)"
     rf"(?:(?:\s++|-)(?:style(?:\s++guide)?|footnote\s++style|endnote\s++style|numeric(?:al)?\s++(?:style|system)|"
     r"referencing(?:\s++(?:style|guidelines?))?|references?|citations?(?:\s++style)?|"
     rf"author-date|notes\s++and\s++bibliography)|\s*+{_CN_STYLE_SUFFIX})"
-    r"|(?P<city_named>Chicago|Vancouver)"
-    rf"(?:\s*+(?:\d+(?:st|nd|rd|th)(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?"
+    rf"(?P<named_tail_ed>{_OPT_TRAILING_PARENS_ED})"
+    r"|(?P<city_named>(?:Chicago|Vancouver)"
+    rf"(?:\s*+(?:\d++(?:st|nd|rd|th)(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?)"
     rf"(?:(?:\s++|-)(?:style\s++guide|footnote\s++style|endnote\s++style|numeric(?:al)?\s++(?:style|system)|"
     r"referencing(?:\s++(?:style|guidelines?))?|references?|citations?(?:\s++style)?|"
     rf"author-date|notes\s++and\s++bibliography)|\s*+{_CN_STYLE_SUFFIX})"
+    rf"(?P<city_tail_ed>{_OPT_TRAILING_PARENS_ED})"
     rf"){_RB}"
 )
 _CONTEXT_STYLE = re.compile(
     rf"(?i){_LB}(?P<style>APA(?:\s*+(?:[1-9]|1\d)(?:st|nd|rd|th)?)?|Chicago|MLA(?:\s*+[7-9](?:th)?)?|IEEE(?!\s*+\d{{3,4}}{_RB})|"
-    r"Vancouver|OSCOLA(?:\s*+\d+(?:st|nd|rd|th))?|MHRA(?:\s*+\d+(?:st|nd|rd|th))?|"
-    rf"Turabian(?:\s*+\d+(?:st|nd|rd|th))?|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*|RSC|NLM){_RB}"
+    r"Vancouver|OSCOLA(?:\s*+\d++(?:st|nd|rd|th))?|MHRA(?:\s*+\d++(?:st|nd|rd|th))?|"
+    rf"Turabian(?:\s*+\d++(?:st|nd|rd|th))?|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*+|RSC|NLM){_RB}"
 )
+_COORD_CN_STYLE_ITEM = (
+    rf"(?:APA(?:\s*+(?:(?:[1-9]|1\d)(?:st|nd|rd|th)?(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?|"
+    rf"MLA(?:\s*+(?:[7-9](?:th)?(?:\s*+ed(?:ition)?\.?)?|{_CN_ED_TAIL}|{_PARENS_ED_TAIL}))?|"
+    r"IEEE|OSCOLA|MHRA|Turabian|Chicago|Vancouver|AMA|Bluebook|ACS|ASA|CSE|AGLC\d*+|RSC|NLM|Harvard|哈佛)"
+)
+_COORD_CN_STYLE_GROUP_RE = re.compile(
+    rf"(?i){_LB}(?P<group>{_COORD_CN_STYLE_ITEM}"
+    rf"(?:\s*+[、,，/或和與与及]\s*+{_COORD_CN_STYLE_ITEM}){{1,6}})\s*+(?={_CN_STYLE_SUFFIX})"
+)
+_COORD_CN_STYLE_ITEM_RE = re.compile(rf"(?i){_LB}(?P<item>{_COORD_CN_STYLE_ITEM}){_RB}")
 _CITY_STYLE_VERB = re.compile(
     rf"(?i)(?:{_LB}(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|"
     r"(?:referenc(?:e|ed|es|ing)|cit(?:e|ed|ing|ations?)|bibliograph(?:y|ies)|"
@@ -324,20 +356,26 @@ _SLASH_CLASH_RE = re.compile(rf"(?i){_LB}(?:harvard\s*+/\s*+apa|apa\s*+/\s*+harv
 
 
 def _parse_cn_int(numeral: str) -> int | None:
-    if numeral.isdigit():
-        return int(numeral)
-    if numeral == "十":
+    ascii_num = numeral.translate(_FW_DIGIT_TRANS)
+    if ascii_num.isdigit():
+        return int(ascii_num)
+    if ascii_num == "十":
         return 10
-    if "十" in numeral:
-        left, _, right = numeral.partition("十")
+    if "十" in ascii_num:
+        left, _, right = ascii_num.partition("十")
         if (left and left not in _CN_NUMERALS) or (right and right not in _CN_NUMERALS):
             return None
         tens = _CN_NUMERALS[left] if left else 1
         ones = _CN_NUMERALS[right] if right else 0
         return tens * 10 + ones
-    if len(numeral) == 1 and numeral in _CN_NUMERALS:
-        return _CN_NUMERALS[numeral]
+    if len(ascii_num) == 1 and ascii_num in _CN_NUMERALS:
+        return _CN_NUMERALS[ascii_num]
     return None
+
+
+def _has_invalid_cn_edition(raw: str) -> bool:
+    cn_ed = _CN_ED_RE.search(raw)
+    return cn_ed is not None and _parse_cn_int(cn_ed.group(1)) is None
 
 
 def _ordinal_edition(num_str: str) -> str:
@@ -349,7 +387,7 @@ def _ordinal_edition(num_str: str) -> str:
 
 
 def _canonical_style_label(raw: str) -> str:
-    cleaned = re.sub(r"\s+", " ", raw).strip()
+    cleaned = re.sub(r"\s+", " ", raw.translate(_FW_DIGIT_TRANS)).strip()
     alpha_match = re.match(r"^([A-Za-z]+)", cleaned)
     base_alpha = alpha_match.group(1).casefold() if alpha_match else cleaned.casefold()
     canon = _CANONICAL_STYLE.get(base_alpha, cleaned)
@@ -386,6 +424,7 @@ def filter_non_reference_brief_lines(text: str) -> list[str]:
             if (
                 _REF_LINE_LABEL.match(stripped) is not None
                 or _RESUME_BRIEF_SECTION_HEADING.match(stripped) is not None
+                or _RESUME_DIRECTIVE_LINE.match(stripped) is not None
             ) and not is_reference_line(stripped):
                 in_ignored_section = False
                 kept.append(raw_line)
@@ -539,17 +578,19 @@ def _scan_sentence_style_events(
             prefix = scan_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
             if (
                 is_ref_label
-                or _REF_CONTEXT_CUE.search(scan_harvard)
+                or _HARVARD_CN_STYLE_CTX.search(scan_harvard)
                 or _CITY_STYLE_VERB.search(prefix)
             ):
                 events.append((start, "harvard", "bare"))
         else:
             events.append((start, "harvard", "bare"))
 
+    seen_starts = {pos for pos, _kind, _payload in events}
     for match in _UNAMBIGUOUS_STYLE.finditer(scan_sentence):
         start, end = match.start(), match.end()
         if _is_style_negated(scan_sentence, start, end):
             continue
+        tail_ed = match.group("named_tail_ed") or match.group("city_tail_ed") or ""
         raw = (
             match.group("apa_ed")
             or match.group("mla_ed")
@@ -558,12 +599,35 @@ def _scan_sentence_style_events(
             or match.group("city_named")
         )
         if raw:
-            events.append((start, "other", raw))
+            combined_raw = f"{raw} {tail_ed}".strip() if tail_ed else raw
+            if _has_invalid_cn_edition(combined_raw):
+                continue
+            if start not in seen_starts:
+                events.append((start, "other", combined_raw))
+                seen_starts.add(start)
+
+    for grp_match in _COORD_CN_STYLE_GROUP_RE.finditer(scan_sentence):
+        grp_start, grp_end = grp_match.start("group"), grp_match.end("group")
+        if _is_style_negated(scan_sentence, grp_start, grp_end):
+            continue
+        group_text = grp_match.group("group")
+        for item_match in _COORD_CN_STYLE_ITEM_RE.finditer(group_text):
+            item_raw = item_match.group("item")
+            item_start = grp_start + item_match.start("item")
+            item_end = grp_start + item_match.end("item")
+            if item_raw.casefold() in {"harvard", "哈佛"} or item_start in seen_starts:
+                continue
+            if _is_style_negated(scan_sentence, item_start, item_end):
+                continue
+            if _has_invalid_cn_edition(item_raw):
+                continue
+            events.append((item_start, "other", item_raw))
+            seen_starts.add(item_start)
 
     if is_ref_label or _REF_CONTEXT_CUE.search(scan_sentence):
         for match in _CONTEXT_STYLE.finditer(scan_sentence):
             start, end = match.start(), match.end()
-            if _is_style_negated(scan_sentence, start, end):
+            if start in seen_starts or _is_style_negated(scan_sentence, start, end):
                 continue
             style_raw = match.group("style")
             base = re.sub(r"\d+$", "", style_raw.split(" ", 1)[0].casefold())
@@ -574,6 +638,7 @@ def _scan_sentence_style_events(
                 if not is_ref_label and not _CITY_STYLE_VERB.search(prefix):
                     continue
             events.append((start, "other", style_raw))
+            seen_starts.add(start)
 
     events.sort(key=lambda item: item[0])
     return scan_sentence, events, has_explicit_ctr, has_explicit_au, has_slash_clash

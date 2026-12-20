@@ -76,6 +76,23 @@ _HANS_PAREN_REGIONS: Final[frozenset[str]] = frozenset(
         "singapore",
     }
 )
+_EN_PAREN_REGIONS: Final[frozenset[str]] = frozenset(
+    {
+        "hk",
+        "mo",
+        "tw",
+        "sg",
+        "uk",
+        "us",
+        "au",
+        "gb",
+        "ca",
+        "nz",
+        "hong kong",
+        "singapore",
+        "australia",
+    }
+)
 _EN_REGIONS: Final[frozenset[str]] = frozenset(
     {"au", "hk", "nz", "ca", "gb", "us", "sg", "ie", "uk", "in", "za"}
 )
@@ -216,6 +233,11 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         return DEFAULT_UI_LANGUAGE
 
     stripped_posix = _POSIX_SUFFIX_RE.sub("", normalized).strip()
+    if not stripped_posix or _BAD_SEP_RE.search(stripped_posix):
+        if strict:
+            raise _unsupported_error()
+        return DEFAULT_UI_LANGUAGE
+
     paren_match = _PAREN_REGION_RE.search(stripped_posix)
     paren_region: str | None = None
     if paren_match is not None:
@@ -231,14 +253,30 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
 
     key = _SEP_RE.sub("-", stripped)
 
-    if paren_region is not None and key in {"zh", "中文"}:
-        if paren_region in _HANS_PAREN_REGIONS:
-            return "zh-CN"
-        if paren_region in _HANT_PAREN_REGIONS:
-            return "zh-HK"
-        if strict:
-            raise _unsupported_error()
-        return DEFAULT_UI_LANGUAGE
+    if paren_region is not None:
+        if key in {"zh", "中文"}:
+            if paren_region in _HANS_PAREN_REGIONS:
+                return "zh-CN"
+            if paren_region in _HANT_PAREN_REGIONS:
+                return "zh-HK"
+            if strict:
+                raise _unsupported_error()
+            return DEFAULT_UI_LANGUAGE
+        if key in _EN_ALIASES:
+            if paren_region in _EN_PAREN_REGIONS:
+                return "en"
+            if strict:
+                raise _unsupported_error()
+            return DEFAULT_UI_LANGUAGE
+        if key in (_ZH_HK_ALIASES | _YUE_ALIASES | _ZH_CN_ALIASES):
+            if paren_region not in (_HANT_PAREN_REGIONS | _HANS_PAREN_REGIONS):
+                if strict:
+                    raise _unsupported_error()
+                return DEFAULT_UI_LANGUAGE
+        else:
+            if strict:
+                raise _unsupported_error()
+            return DEFAULT_UI_LANGUAGE
 
     if key in _EN_ALIASES:
         return "en"
@@ -325,18 +363,18 @@ def load_ui_language() -> UiLanguage:
 def _sync_beside_mirror_ui_language(
     record_path: Path, data: dict[str, Any], lang: UiLanguage
 ) -> None:
-    app_raw = data.get("app_path") or data.get("app")
-    if not isinstance(app_raw, str) or not app_raw.strip():
-        return
-    app_path = Path(app_raw).expanduser()
-    if not app_path.is_absolute():
-        return
-    if has_symlink_ancestor(app_path.parent / "setup.json"):
-        return
-    beside_record = beside_mirror_record_path(record_path, data)
-    if beside_record is None:
-        return
     try:
+        app_raw = data.get("app_path") or data.get("app")
+        if not isinstance(app_raw, str) or not app_raw.strip() or "\x00" in app_raw:
+            return
+        app_path = Path(app_raw).expanduser()
+        if not app_path.is_absolute():
+            return
+        if has_symlink_ancestor(app_path.parent / "setup.json"):
+            return
+        beside_record = beside_mirror_record_path(record_path, data)
+        if beside_record is None:
+            return
         if has_symlink_ancestor(beside_record) or beside_record.resolve() == record_path.resolve():
             return
         with setup_lock(beside_record):
@@ -353,6 +391,7 @@ def _sync_beside_mirror_ui_language(
         UnicodeDecodeError,
         ValueError,
         RecursionError,
+        RuntimeError,
         RepoSaveRefused,
     ):
         return

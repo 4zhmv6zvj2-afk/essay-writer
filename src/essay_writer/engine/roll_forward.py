@@ -68,32 +68,52 @@ ROLL_FORWARD_STAGE_NAMES: Final[dict[int, str]] = {
 }
 
 _STAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:stage|phase)(?:[\s:\-]+|(?=\d))")
+_POLITE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:我想要|我想|我要|請幫我|请帮我|幫我|帮我|麻煩你|麻烦你|麻煩|麻烦|想|要|請|请)\s*+"
+)
 _LEADING_INTENT_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:我想|想|要|幫我|帮我|麻煩|麻煩你|麻烦|麻烦你|請|请)\s*+)?"
+    r"^(?:(?:我想要|我想|我要|請幫我|请帮我|幫我|帮我|麻煩你|麻烦你|麻煩|麻烦|想|要|請|请)\s*+)?"
     r"(?:(?:直接|立即|重新)\s*+)?"
     r"(?:(?:改返去?|返去|回去|回到|跳去|跳到|轉去|转去|轉到|转到|去|由|從|从)\s*+)?"
 )
+_QTY_UNIT_LOOKAHEAD: Final[str] = (
+    r"(?!\d|\s*+(?:%|pages?|words?|minutes?|mins?|items?|marks?|points?|pts?|"
+    r"refs?|references?|sources?|citations?|paragraphs?|chars?|"
+    r"字|頁|页|分鐘?|分钟?|篇|個|个|份|段|節|节|條|条)(?![a-z0-9]))"
+)
 _STAGE_5_INTENT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:導出|导出|匯出|汇出|完稿|定稿|完成|交功課|交功课|"
-    r"出\s*+word|生成\s*+word|出\s*+final|出\s*+檔|出\s*+档|"
+    r"(?:導\s*+出|导\s*+出|匯\s*+出|汇\s*+出|輸出|输出|完\s*+稿|定\s*+稿|完成|交稿|交功課|交功课|"
+    r"成品|最後|最后|出\s*+(?:word|pdf|docx|final|檔|档)|生成\s*+(?:word|pdf|docx)|"
     r"歸檔|归档|封存|提交|最終|最终|"
-    r"(?<![a-z0-9])(?:final|compile|export|archive|archived|complete|completed|finished|done|submit|"
-    r"word\s++export|export\s++word)(?![a-z0-9])|"
-    r"(?<![a-z0-9])word(?![a-z0-9])(?!\s++(?:count|limit|band|target|length|choice|choices)(?![a-z0-9]))|"
+    r"(?<![a-z0-9])(?:export|exporting|exported|compile|compiling|compiled|"
+    r"finalize|finalise|finalized|finalised|finalizing|finalising|"
+    r"submit|submitting|submission|archive|archiving|archived|"
+    r"finish|finished|deliver|delivery|word\s++export|export\s++word|final\s++word)(?![a-z0-9])|"
     r"(?<![a-z0-9])(?:stage|phase)[\s:\-]*+5(?![a-z0-9])|"
-    r"(?:第\s*+[5五](?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+[5五]))"
+    rf"(?:第\s*+[5五](?:\s*+(?:階段|阶段|步|部分))?|(?<![0-9一二三四])(?:階段|阶段)\s*+[5五]{_QTY_UNIT_LOOKAHEAD}|"
+    r"(?<![0-9])[5五]\s*+(?:階段|阶段|步|部分)))"
+)
+_STAGE_5_STANDALONE_WORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[-–—:：(\s\[\]「『【])word\s*+[)\]」』】]?$"
+)
+_STAGE_5_STANDALONE_EN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:final|done|complete|completed|finished|word)$"
 )
 _STAGE_RANGE_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:[-–—~～到至/／、,，.&]|->|→|⇒|(?<![a-z0-9])(?:to|then|and|or)(?![a-z0-9])|[與与及同和]|\()\s*+)?"
-    r"([0-9一二三四五六七八九十零])"
-    r"(?!\d|\s*+(?:pages?|words?|refs?|references?|sources?|citations?|paragraphs?|chars?|字|頁|页|篇|個|个|份|段|節|节|條|条)(?![a-z0-9]))"
+    r"^(?:(?:[-–—~～到至/／、,，.&:;；|=>→⇒\[\]()「」『』【】]++|"
+    r"(?<![a-z0-9])(?:go\s++to|jump\s++to|move\s++to|skip\s++to|to|then|and|or)(?![a-z0-9])|"
+    r"(?:跳去|跳到|轉去|转去|返去|去|或|與|与|及|同|和))\s*+){1,6}"
+    rf"([0-9一二三四五六七八九十零]){_QTY_UNIT_LOOKAHEAD}"
+)
+_STAGE_BARE_DIGIT_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    rf"^([0-9一二三四五六七八九十零]){_QTY_UNIT_LOOKAHEAD}"
 )
 _OTHER_STAGE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:(?<![a-z0-9])(?:stage|phase)[\s:\-]*+([1-5])(?![0-9])|"
     r"(?:第\s*+([1-5一二三四五])(?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+([1-5一二三四五])))"
 )
 _NUMERIC_STAGE_WITH_LABEL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^([1-5])(?:(?P<sep>\s++|[.)、,，:：\-–—~～/／&(「『【→⇒])(?P<tail>.*))?$"
+    r"^([1-5])(?:(?P<sep>\s++|[.)、,，:：;；|=>\-–—~～/／&(\[「『【→⇒])(?P<tail>.*))?$"
 )
 _CN_STAGE_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:第\s*+([1-5一二三四五])(?:\s*+(?P<unit>階段|阶段|步|部分))?|(?P<header>階段|阶段)\s*+([1-5一二三四五]))"
@@ -108,15 +128,17 @@ _WRAP_PAIRS: Final[tuple[tuple[str, str], ...]] = (
     ('"', '"'),
     ("'", "'"),
     ("(", ")"),
+    ("[", "]"),
     ("【", "】"),
 )
-_CN_DELIMITERS: Final[str] = " \t.)、,，:：-–—~～/／&(「『【→⇒"
+_CN_DELIMITERS: Final[str] = " \t.)、,，:：;；|=>-–—~～/／&([「『【→⇒"
+_EXPLICIT_LABEL_DELIMS: Final[frozenset[str]] = frozenset(".):：;；-–—([「『【、")
 _CN_REVISE_VERB_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:修改|改下|改返|改動|改动|執|执|核對|核对|檢查|检查|審閱|审阅|審核|审核|校對|校对|潤色|润色|潤飾|润饰|修訂|修订|睇)"
+    r"^(?:修改|改下|改返|改動|改动|改|執|执|核對|核对|檢查|检查|審閱|审阅|審核|审核|校對|校对|潤色|润色|潤飾|润饰|修訂|修订|睇)"
     r"(?:下|返|番)?\s*+"
 )
 _CN_ACTION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:改|重做|重寫|重写|重新|再|寫|写|起|搵|找|查)(?:下|返|多啲|多点|多點|番)?\s*+"
+    r"^(?:重做|重寫|重写|重新|再寫|再写|再|寫|写|起|搵|找|查)(?:下|返|多啲|多点|多點|番)?\s*+"
 )
 _CN_DRAFT_NOUNS: Final[frozenset[str]] = frozenset({"草稿", "初稿", "正文", "內文", "内文"})
 _CN_PAIR_SEP_RE: Final[re.Pattern[str]] = re.compile(r"(?:與|与|及|同|和|/|&)")
@@ -472,20 +494,55 @@ def _parse_cn_compositional_stage(text: str) -> int | None:
     return None
 
 
-def _validate_stage_tail(sep: str, tail: str, *, require_delim: bool) -> None:
+def _has_stage_5_intent(text: str, *, is_label_tail: bool = False) -> bool:
+    if _STAGE_5_INTENT_RE.search(text):
+        return True
+    if _STAGE_5_STANDALONE_WORD_RE.search(text):
+        return True
+    if is_label_tail:
+        cleaned_tail = _strip_wrapping_quotes(text.lstrip(" \t-–—:：;；|=>"))
+        if _STAGE_5_STANDALONE_EN_RE.fullmatch(cleaned_tail):
+            return True
+    return False
+
+
+def _is_recognized_stage_tail(tail: str) -> bool:
+    cleaned = _strip_wrapping_quotes(tail.strip())
+    if not cleaned:
+        return True
+    if _lookup_stage_alias(cleaned) is not None:
+        return True
+    if _parse_cn_compositional_stage(cleaned) is not None:
+        return True
+    return False
+
+
+def _validate_stage_tail(
+    sep: str, tail: str, *, require_delim: bool, require_recognized_without_delim: bool = False
+) -> None:
     combined = (sep + tail).lstrip()
     if not combined:
         return
-    if _STAGE_5_INTENT_RE.search(combined):
+    if _has_stage_5_intent(combined, is_label_tail=True):
         raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
     if require_delim and combined[0] not in _CN_DELIMITERS:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
     if not require_delim and not sep and combined[0] in "0123456789一二三四五六七八九十零":
-        raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
+        bare_digit_match = _STAGE_BARE_DIGIT_TAIL_RE.match(combined)
+        if bare_digit_match is not None:
+            if bare_digit_match.group(1) in {"5", "五"}:
+                raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
+            raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
+        if require_recognized_without_delim:
+            raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
     range_match = _STAGE_RANGE_TAIL_RE.match(combined)
     if range_match is not None:
-        end_tok = range_match.group(1)
-        if end_tok in {"5", "五"}:
+        if range_match.group(1) in {"5", "五"}:
+            raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
+        raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
+    bare_match = _STAGE_BARE_DIGIT_TAIL_RE.match(combined)
+    if bare_match is not None:
+        if bare_match.group(1) in {"5", "五"}:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
     other_match = _OTHER_STAGE_MARKER_RE.search(combined)
@@ -494,6 +551,10 @@ def _validate_stage_tail(sep: str, tail: str, *, require_delim: bool) -> None:
         if _stage_token_to_int(tok) == 5:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
+    first_delim = combined[0] if combined[0] in _EXPLICIT_LABEL_DELIMS else ""
+    if require_recognized_without_delim and not first_delim:
+        if not _is_recognized_stage_tail(combined):
+            raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
 
 def parse_roll_forward_stage(raw: str | int | None) -> int:
@@ -525,6 +586,14 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
     if not unwrapped:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
+    polite_stripped = _POLITE_PREFIX_RE.sub("", unwrapped, count=1).strip() or unwrapped
+    revise_match = _CN_REVISE_VERB_PREFIX_RE.match(polite_stripped)
+    if (
+        revise_match is not None
+        and polite_stripped[revise_match.end() :].strip() in _CN_DRAFT_NOUNS
+    ):
+        return 4
+
     nav_stripped = _LEADING_INTENT_RE.sub("", unwrapped, count=1).strip() or unwrapped
     core = _STAGE_PREFIX_RE.sub("", nav_stripped).strip() or nav_stripped
 
@@ -533,7 +602,7 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         if hit is not None:
             return hit
 
-    if _STAGE_5_INTENT_RE.search(unwrapped):
+    if _has_stage_5_intent(unwrapped):
         raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
 
     cn_match = _CN_STAGE_RE.fullmatch(core)
@@ -543,7 +612,12 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         if digit == 5:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         has_stage_word = cn_match.group("unit") is not None or cn_match.group("header") is not None
-        _validate_stage_tail("", cn_match.group("tail"), require_delim=not has_stage_word)
+        _validate_stage_tail(
+            "",
+            cn_match.group("tail"),
+            require_delim=not has_stage_word,
+            require_recognized_without_delim=True,
+        )
         return digit
 
     num_match = _NUMERIC_STAGE_WITH_LABEL_RE.fullmatch(core)
@@ -555,6 +629,7 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
             num_match.group("sep") or "",
             num_match.group("tail") or "",
             require_delim=False,
+            require_recognized_without_delim=True,
         )
         return digit
 
