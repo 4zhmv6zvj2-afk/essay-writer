@@ -261,7 +261,7 @@ def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
         return {
             str(k): _scrub_mcp_data_value(v, key=str(k))
             for k, v in value.items()
-            if str(k) != "previewFingerprint"
+            if str(k) not in {"previewFingerprint", "internal_preview_fp"}
         }
     if isinstance(value, list):
         return [_scrub_mcp_data_value(item, key=key) for item in value]

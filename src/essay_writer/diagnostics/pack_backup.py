@@ -9,7 +9,6 @@ refusing symlinks, legacy read-only folders, and archived versions.
 
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import os
@@ -29,7 +28,6 @@ from essay_writer.store.sequence_db import (
     sequence_db_path,
     validate_sequence_db_bytes,
 )
-from essay_writer.workspace.confirm import load_draft_by_digest
 from essay_writer.workspace.durable import (
     file_lock,
     refuse_repo_write,
@@ -40,9 +38,7 @@ from essay_writer.workspace.paths import (
     refuse_absolute_symlink_chain,
     work_dir,
 )
-from essay_writer.workspace.state import load_state
 
-_PAPER_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -83,153 +79,6 @@ def _read_regular_file_nofollow(path: Path) -> bytes | None:
 
 def _now() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
-
-
-VALIDATE_TOOL = "essay_draft_validate"
-
-
-def durable_pack(essay_id: str) -> dict[str, Any] | None:
-
-    state = load_state(essay_id)
-    saved = state.get("saved_pack")
-    if isinstance(saved, dict):
-        return copy.deepcopy(saved)
-    validations = state.get("validations")
-    if not isinstance(validations, dict) or not validations:
-        return None
-    best_digest = ""
-    best_at = ""
-    for key, item in validations.items():
-        if not isinstance(item, dict):
-            continue
-        stamp = item.get("confirmed_at")
-        stamp_text = stamp if isinstance(stamp, str) else ""
-        digest = item.get("pack_digest")
-        if not isinstance(digest, str) or not digest:
-            digest = key if isinstance(key, str) else ""
-        if not digest:
-            continue
-        if best_digest == "" or stamp_text >= best_at:
-            best_at = stamp_text
-            best_digest = digest
-    if not best_digest:
-        return None
-    record = load_draft_by_digest(essay_id, VALIDATE_TOOL, best_digest)
-    if not isinstance(record, dict):
-        return None
-    payload = record.get("payload")
-    if not isinstance(payload, dict):
-        return None
-    pack = payload.get("pack")
-    if isinstance(pack, dict):
-        return copy.deepcopy(pack)
-    return None
-
-
-def _safe_stored_critical_reviews(essay_id: str) -> list[dict[str, str]]:
-    """Read regular non-symlink critical review markdown files already on this sequence."""
-    folder = work_dir(essay_id) / "output" / "reviews"
-    if has_symlink_ancestor(folder) or not folder.is_dir():
-        return []
-    rows: list[dict[str, str]] = []
-    for path in sorted(folder.glob("*.md")):
-        raw = _read_regular_file_nofollow(path)
-        if raw is None:
-            continue
-        try:
-            markdown = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        if not markdown.strip():
-            continue
-        paper_id = path.stem
-        record_path = path.with_name(f"{path.stem}.record.json")
-        record_raw = _read_regular_file_nofollow(record_path)
-        if record_raw is not None:
-            try:
-                meta = json.loads(record_raw.decode("utf-8"))
-            except (UnicodeDecodeError, ValueError):
-                meta = None
-            if isinstance(meta, dict):
-                raw_id = meta.get("source_id") or meta.get("id")
-                if isinstance(raw_id, str) and raw_id.strip():
-                    paper_id = raw_id.strip()
-        rows.append({"paper_id": paper_id, "markdown": markdown})
-    return rows
-
-
-def _embed_reviews(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Copy review markdown already on disk into the pack when the pack has none."""
-    if "critical_reviews" in pack:
-        return pack
-
-    rows = _safe_stored_critical_reviews(essay_id)
-    if not rows:
-        return pack
-    body = copy.deepcopy(pack)
-    body["critical_reviews"] = rows
-    return body
-
-
-def _review_files(essay_id: str) -> list[tuple[str, bytes]]:
-    folder = work_dir(essay_id) / "output" / "reviews"
-    if has_symlink_ancestor(folder) or not folder.is_dir():
-        return []
-    found: list[tuple[str, bytes]] = []
-    for path in sorted(folder.glob("*.md")):
-        if not _PAPER_ID.fullmatch(path.stem):
-            continue
-        data = _read_regular_file_nofollow(path)
-        if data is None:
-            continue
-        try:
-            data.decode("utf-8")
-        except UnicodeDecodeError:
-            continue
-        if not data.strip():
-            continue
-        found.append((f"reviews/{path.name}", data))
-    return found
-
-
-def _annotation_bytes(essay_id: str) -> tuple[str, bytes] | None:
-    output = work_dir(essay_id) / "output"
-    if not has_symlink_ancestor(output):
-        for name in ("annotation-report.json", "annotation-report.md"):
-            data = _read_regular_file_nofollow(output / name)
-            if data:
-                return name, data
-
-    research = load_state(essay_id).get("research")
-    if not isinstance(research, dict):
-        return None
-    rows: list[dict[str, str]] = []
-    seen: set[str] = set()
-    for depth in ("summary", "full"):
-        record = research.get(depth)
-        if not isinstance(record, dict):
-            continue
-        sources = record.get("sources")
-        if not isinstance(sources, list):
-            continue
-        for source in sources:
-            if not isinstance(source, dict):
-                continue
-            paper_id = source.get("id")
-            note = source.get("annotation")
-            if not isinstance(paper_id, str) or not paper_id.strip():
-                continue
-            if not isinstance(note, str) or not note.strip():
-                continue
-            if paper_id in seen:
-                continue
-            seen.add(paper_id)
-            rows.append({"id": paper_id, "annotation": note})
-    if not rows:
-        return None
-    payload = {"essay_id": essay_id, "sources": rows}
-    data = (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-    return "annotation-report.json", data
 
 
 def _unique_id(root: Path, reason: str, stage: str | None) -> str:
@@ -299,11 +148,12 @@ def _stored_file(path: Path) -> bool:
 
 
 def _read_json_object(path: Path) -> dict[str, Any] | None:
-    if not _stored_file(path):
+    raw = _read_regular_file_nofollow(path)
+    if raw is None:
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(data, dict):
         return None
@@ -443,11 +293,13 @@ def verify_sequence_backup(
         raise ValueError("That backup snapshot is damaged. Nothing was changed.")
     try:
         seq_db_path.resolve().relative_to(path.resolve())
-        raw_db = seq_db_path.read_bytes()
     except (OSError, ValueError) as exc:
         raise ValueError("That backup snapshot could not be read safely.") from exc
     if seq_db_path.parent.resolve() != path.resolve():
         raise ValueError("That backup snapshot is corrupted. Nothing was changed.")
+    raw_db = _read_regular_file_nofollow(seq_db_path)
+    if raw_db is None:
+        raise ValueError("That backup snapshot could not be read safely.")
     try:
         validate_sequence_db_bytes(raw_db)
     except ValueError as exc:

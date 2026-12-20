@@ -409,14 +409,12 @@ def test_debug_log_helpers_word_trace_and_traced_wrapper(
     assert seq in exported.get("essay_ids", [])
 
 
-def test_referencing_guide_and_pack_backup_helpers(
+def test_referencing_guide_helpers(
     workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """referencing_guide parses handbook variants cleanly; pack_backup collects annotations and reviews."""
+    """referencing_guide parses handbook variants cleanly."""
     del workspace
     from essay_writer.citations import referencing_guide
-    from essay_writer.diagnostics import pack_backup
-    from essay_writer.workspace.state import load_state, save_state
 
     # Referencing guide variants
     missing = referencing_guide.read_handbook(tmp_path / "missing.md")
@@ -447,35 +445,6 @@ def test_referencing_guide_and_pack_backup_helpers(
     monkeypatch.setattr(referencing_guide, "handbook_path", lambda: tmp_path / "absent-doc.md")
     packaged = referencing_guide.read_handbook()
     assert packaged["checked"] is True
-
-    # pack_backup annotation fallback + review file collection
-    seq = open_sequence()
-    reviews_dir = work_dir(seq) / "output" / "reviews"
-    reviews_dir.mkdir(parents=True, exist_ok=True)
-    (reviews_dir / "paper-1.md").write_text(
-        "Critical note.\n\nDetailed findings.\n", encoding="utf-8"
-    )
-    (reviews_dir / "empty.md").write_text("   \n", encoding="utf-8")
-    (reviews_dir / "bad.bin.md").write_bytes(b"\xff\xfe")
-    collected_reviews = pack_backup._review_files(seq)
-    assert [name for name, _ in collected_reviews] == ["reviews/paper-1.md"]
-
-    state = load_state(seq)
-    state["research"] = {
-        "summary": {
-            "sources": [
-                {"id": "p1", "annotation": "Key summary annotation."},
-                {"id": "p1", "annotation": "Duplicate skipped."},
-                {"id": "", "annotation": "Ignored."},
-            ]
-        },
-        "full": {"sources": [{"id": "p2", "annotation": "Full annotation."}]},
-    }
-    save_state(seq, state)
-    ann = pack_backup._annotation_bytes(seq)
-    assert ann is not None and ann[0] == "annotation-report.json"
-    assert b"Key summary annotation." in ann[1]
-    assert b"Full annotation." in ann[1]
 
 
 def test_confirm_binding_errors_and_vnext_health_damaged_states(workspace: Path) -> None:

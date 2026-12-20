@@ -707,9 +707,7 @@ def test_hot_path_pdf_cache_reuse_and_single_open_bounds(workspace, monkeypatch)
     assert extract_calls == 1
 
 
-def test_saved_sources_hoists_all_gathered_and_stored_reference_lines_is_linear(
-    workspace, monkeypatch
-):
+def test_saved_sources_hoists_all_gathered(workspace, monkeypatch):
     module = "LIN4001AA"
     seq = open_sequence(module)
     rows: list[dict[str, Any]] = []
