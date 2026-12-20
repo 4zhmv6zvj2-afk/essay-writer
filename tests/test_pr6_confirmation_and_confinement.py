@@ -1660,7 +1660,9 @@ def test_whole_module_delete_rematch1_binding_legacy_and_atomic_claim(
     # 7. Bound local_files: modifying a previewed local deliverable refuses with tx-stale;
     #    a new local deliverable added after preview is never deleted on confirm.
     _seed_sequence("PR6217", 1)
-    docs_mod = _home / "Documents" / "Essay Bot" / "PR6217" / "PR6217-1"
+    docs_root = _home / "Documents" / "Essay Bot"
+    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(docs_root))
+    docs_mod = docs_root / "PR6217" / "PR6217-1"
     docs_mod.mkdir(parents=True, exist_ok=True)
     deliv_1 = docs_mod / "draft1.docx"
     deliv_1.write_bytes(b"v1-docx")
