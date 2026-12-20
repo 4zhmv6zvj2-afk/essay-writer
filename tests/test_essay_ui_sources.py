@@ -634,7 +634,7 @@ def test_sources_html_bundle_static_invariants() -> None:
     assert 0 < len(raw) <= MAX_UI_HTML_BYTES
     html = raw.decode("utf-8", errors="strict")
 
-    # Required MCP App hooks, protocol strings, and hardening guards
+    # Required MCP App hooks, protocol strings, layout structure, and hardening guards
     for token in (
         "com.google.antigravity/toggle-aux-pane",
         "updateModelContext",
@@ -644,8 +644,27 @@ def test_sources_html_bundle_static_invariants() -> None:
         "BEGIN UNTRUSTED SOURCE DATA",
         "END UNTRUSTED SOURCE DATA",
         "hasOwnProperty",
+        "Full citation",
+        "select-wrap",
+        "select-chevron",
+        "card-disclosures",
+        "essay-header",
+        "max-width:760px",
+        "Cited in draft",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
+
+    # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
+    assert "ref-box" not in html, (
+        "Always-visible .ref-box should be replaced by Full citation toggle"
+    )
+    header_start = html.find('<header class="toolbar">')
+    header_end = html.find("</header>")
+    assert header_start != -1 and header_end > header_start
+    toolbar_html = html[header_start:header_end]
+    assert 'id="meta-row"' not in toolbar_html, "Metadata pills must move out of the sticky toolbar"
+    assert "<svg" in toolbar_html and 'aria-hidden="true"' in toolbar_html
+    assert "pointer-events:none" in html
 
     # Forbidden generative_ui, external CDN, browser storage, dangerous sinks, and sourcemap patterns
     for forbidden in (

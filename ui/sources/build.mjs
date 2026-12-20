@@ -65,8 +65,31 @@ async function main() {
     .replace(styleToken, () => escapeInlineStyle(cssCode.trim()))
     .replace(scriptToken, () => escapeInlineScript(jsCode.trim()));
 
+  const output = html.endsWith("\n") ? html : `${html}\n`;
+  if (process.argv.includes("--check")) {
+    let existing = "";
+    try {
+      existing = await readFile(outFile, "utf8");
+    } catch {
+      console.error(
+        "src/essay_ui/assets/sources.html is missing. Run: node ui/sources/build.mjs",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    if (existing !== output) {
+      console.error(
+        "src/essay_ui/assets/sources.html is out of date. Run: node ui/sources/build.mjs",
+      );
+      process.exitCode = 1;
+      return;
+    }
+    console.log("src/essay_ui/assets/sources.html is up to date.");
+    return;
+  }
+
   await mkdir(path.dirname(outFile), { recursive: true });
-  await writeFile(outFile, html.endsWith("\n") ? html : `${html}\n`, "utf8");
+  await writeFile(outFile, output, "utf8");
 }
 
 main().catch((err) => {

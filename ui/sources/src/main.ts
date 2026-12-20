@@ -124,7 +124,6 @@ let canUpdateModelContext = false;
 
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
-const metaRow = document.getElementById("meta-row") as HTMLDivElement;
 const filterRow = document.getElementById("filter-row") as HTMLElement;
 const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
 const contentEl = document.getElementById("content") as HTMLElement;
@@ -483,45 +482,77 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
     opt.value = "";
     opt.textContent = payload ? "No essay projects" : "Loading projects…";
     projectSelect.appendChild(opt);
+    projectSelect.title = "";
     projectSelect.disabled = true;
     return;
   }
   projectSelect.disabled = isLoading;
+  let activeTooltip = "";
+  const showTitleInOption = projects.length > 1;
   for (const project of projects) {
     const opt = document.createElement("option");
     opt.value = project.essay_id;
-    const labelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
-    opt.textContent = project.status_label ? `${labelBase} (${project.status_label})` : labelBase;
+    const base =
+      showTitleInOption && project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
+    const showStatus = (project.version_archived || project.read_only) && Boolean(project.status_label);
+    opt.textContent = showStatus ? `${base} · ${project.status_label}` : base;
+    const fullLabelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
+    const fullLabel = project.status_label ? `${fullLabelBase} (${project.status_label})` : fullLabelBase;
     if (project.essay_id === payload?.active_essay_id) {
       opt.selected = true;
+      activeTooltip = fullLabel;
     }
     projectSelect.appendChild(opt);
   }
+  projectSelect.title = activeTooltip;
 }
 
-function renderMetaRow(payload: SourcesViewPayload | null): void {
-  metaRow.textContent = "";
-  if (!payload) {
-    return;
+function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
+  const hasMeta =
+    Boolean(payload.referencing_style_label) ||
+    Boolean(payload.phase) ||
+    payload.read_only ||
+    payload.review_passed !== null;
+  if (!payload.essay_title && !payload.essay_question && !hasMeta) {
+    return null;
   }
-  if (payload.referencing_style_label) {
-    metaRow.appendChild(el("span", "pill", payload.referencing_style_label));
+  const header = el("section", "essay-header");
+  if (payload.essay_title) {
+    header.appendChild(el("h2", "essay-title", payload.essay_title));
   }
-  if (payload.phase) {
-    metaRow.appendChild(el("span", "pill", formatPhase(payload.phase)));
+  if (payload.essay_question) {
+    header.appendChild(el("p", "essay-question", payload.essay_question));
   }
-  if (payload.read_only) {
-    metaRow.appendChild(el("span", "pill pill-warning", "Read-only"));
-  }
-  if (payload.review_passed !== null) {
-    if (!payload.review_is_current) {
-      metaRow.appendChild(el("span", "pill pill-warning", "Review outdated"));
-    } else if (payload.review_passed) {
-      metaRow.appendChild(el("span", "pill pill-cited", "Review passed"));
-    } else {
-      metaRow.appendChild(el("span", "pill pill-danger", "Review notes"));
+  if (hasMeta) {
+    const meta = el("div", "essay-meta");
+    const textItems: string[] = [];
+    if (payload.referencing_style_label) {
+      textItems.push(payload.referencing_style_label);
     }
+    if (payload.phase) {
+      textItems.push(formatPhase(payload.phase));
+    }
+    textItems.forEach((item, index) => {
+      if (index > 0) {
+        meta.appendChild(el("span", "essay-meta-sep", "·"));
+      }
+      meta.appendChild(el("span", undefined, item));
+    });
+    if (payload.read_only) {
+      meta.appendChild(el("span", "pill pill-warning", "Read-only"));
+    }
+    if (payload.review_passed !== null) {
+      if (!payload.review_is_current) {
+        meta.appendChild(el("span", "pill pill-warning", "Review outdated"));
+      } else if (payload.review_passed) {
+        meta.appendChild(el("span", "pill pill-cited", "Review passed"));
+      } else {
+        meta.appendChild(el("span", "pill pill-danger", "Review notes"));
+      }
+    }
+    header.appendChild(meta);
   }
+  return header;
 }
 
 function renderFilterRow(payload: SourcesViewPayload | null): void {
@@ -534,9 +565,9 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     retracted: 0,
     missing_pdf: 0,
   };
-  const items: Array<{ key: FilterKey; label: string; count: number }> = [
+  const items: Array<{ key: FilterKey; label: string; ariaLabel?: string; count: number }> = [
     { key: "all", label: "All", count: counts.total },
-    { key: "cited", label: "Cited in draft", count: counts.cited },
+    { key: "cited", label: "Cited", ariaLabel: "Cited in draft", count: counts.cited },
     { key: "planned", label: "Planned", count: counts.planned },
     { key: "unused", label: "Unused", count: counts.unused },
   ];
@@ -544,6 +575,9 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     const btn = el("button", "filter-pill");
     btn.type = "button";
     btn.setAttribute("aria-pressed", String(activeFilter === item.key));
+    if (item.ariaLabel) {
+      btn.setAttribute("aria-label", item.ariaLabel);
+    }
     btn.appendChild(document.createTextNode(item.label));
     btn.appendChild(el("span", "filter-count", String(item.count)));
     btn.addEventListener("click", () => {
@@ -575,17 +609,10 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   const heading = el("div", "card-heading");
   heading.appendChild(el("div", "card-citation", card.short_citation));
   heading.appendChild(el("h3", "card-title", card.title || card.source_id));
-  const metaParts: string[] = [];
   if (card.journal) {
-    metaParts.push(card.journal);
-  }
-  if (card.doi) {
-    metaParts.push(`DOI: ${card.doi}`);
-  } else if (card.locator) {
-    metaParts.push(card.locator);
-  }
-  if (metaParts.length > 0) {
-    heading.appendChild(el("div", "card-meta", metaParts.join(" · ")));
+    heading.appendChild(el("div", "card-meta", card.journal));
+  } else if (!card.formatted_reference && card.locator) {
+    heading.appendChild(el("div", "card-meta", card.locator));
   }
   article.appendChild(heading);
 
@@ -664,22 +691,6 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
     article.appendChild(actions);
   }
 
-  if (card.formatted_reference) {
-    const refBox = el("div", "ref-box");
-    refBox.appendChild(el("p", "ref-text", card.formatted_reference));
-    const copyBtn = el("button", "btn btn-compact", "Copy");
-    copyBtn.type = "button";
-    copyBtn.addEventListener("click", async () => {
-      const ok = await copyText(card.formatted_reference);
-      copyBtn.textContent = ok ? "Copied" : "Copy failed";
-      window.setTimeout(() => {
-        copyBtn.textContent = "Copy";
-      }, 1500);
-    });
-    refBox.appendChild(copyBtn);
-    article.appendChild(refBox);
-  }
-
   if (card.key_findings.length > 0) {
     const findingsBlock = el("div", "section-block");
     findingsBlock.appendChild(el("h4", "section-label", "What this paper says"));
@@ -704,20 +715,33 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       for (const sec of card.draft_sections) {
         const li = document.createElement("li");
         const label = sec.heading || sec.section_id || "Section";
-        li.appendChild(document.createTextNode(`${label} — ${sec.citation_count} citation${sec.citation_count === 1 ? "" : "s"}`));
+        li.appendChild(el("span", "usage-section-name", label));
+        li.appendChild(
+          document.createTextNode(
+            ` — ${sec.citation_count} citation${sec.citation_count === 1 ? "" : "s"}`,
+          ),
+        );
         if (sec.pages.length > 0) {
-          li.appendChild(el("span", "bullet-meta", ` (p. ${sec.pages.join(", ")})`));
+          li.appendChild(el("span", "bullet-meta", ` · p. ${sec.pages.join(", ")}`));
         }
         list.appendChild(li);
       }
       for (const claim of card.planned_claims) {
         const li = document.createElement("li");
-        const label = claim.section_heading || claim.section_id;
-        const prefixParts = [claim.claim_id, label, claim.rhetorical_move].filter(Boolean);
-        li.appendChild(el("span", "bullet-meta", `[${prefixParts.join(" · ")}] `));
-        li.appendChild(document.createTextNode(claim.claim_text));
+        li.appendChild(el("span", "claim-text", claim.claim_text));
+        const metaParts: string[] = [];
+        const sectionLabel = claim.section_heading || claim.section_id;
+        if (sectionLabel) {
+          metaParts.push(sectionLabel);
+        }
+        if (claim.rhetorical_move) {
+          metaParts.push(claim.rhetorical_move);
+        }
         if (claim.page) {
-          li.appendChild(el("span", "bullet-meta", ` (p. ${claim.page})`));
+          metaParts.push(`p. ${claim.page}`);
+        }
+        if (metaParts.length > 0) {
+          li.appendChild(el("span", "claim-meta", metaParts.join(" · ")));
         }
         list.appendChild(li);
       }
@@ -745,36 +769,68 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         header.appendChild(el("span", "bullet-meta", "Outdated review"));
       }
       callout.appendChild(header);
+      const addNoteLine = (label: string, text: string): void => {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", `${label} `));
+        p.appendChild(document.createTextNode(text));
+        callout.appendChild(p);
+      };
       if (note.essay_claim) {
-        callout.appendChild(el("p", undefined, `Draft claim: ${note.essay_claim}`));
+        addNoteLine("Draft claim:", note.essay_claim);
       }
       if (note.source_says) {
-        callout.appendChild(el("p", undefined, `Source says: ${note.source_says}`));
+        addNoteLine("Source says:", note.source_says);
       }
       if (note.suggested_fix) {
-        callout.appendChild(el("p", undefined, `Suggested fix: ${note.suggested_fix}`));
+        addNoteLine("Suggested fix:", note.suggested_fix);
       }
       usageBlock.appendChild(callout);
     }
     article.appendChild(usageBlock);
   }
 
-  if (card.quotes.length > 0 || card.printed_pages.length > 0) {
-    const details = el("details", "excerpts-details");
-    const summaryLabel =
-      card.quotes.length > 0
-        ? `Verified PDF excerpts (${card.quotes.length})`
-        : "Verified PDF excerpts";
-    details.appendChild(el("summary", "details-summary", summaryLabel));
-    const body = el("div", "excerpts-body");
-    if (card.printed_pages.length > 0) {
-      body.appendChild(el("div", "card-meta", `Verified pages: ${card.printed_pages.join(", ")}`));
+  const hasExcerpts = card.quotes.length > 0 || card.printed_pages.length > 0;
+  if (card.formatted_reference || hasExcerpts) {
+    const disclosures = el("div", "card-disclosures");
+
+    if (card.formatted_reference) {
+      const citationDetails = el("details", "disclosure");
+      citationDetails.appendChild(el("summary", "details-summary", "Full citation"));
+      const citationBody = el("div", "citation-disclosure-body");
+      citationBody.appendChild(el("p", "citation-text", card.formatted_reference));
+      const copyBtn = el("button", "btn btn-compact", "Copy");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(card.formatted_reference);
+        copyBtn.textContent = ok ? "Copied" : "Copy failed";
+        window.setTimeout(() => {
+          copyBtn.textContent = "Copy";
+        }, 1500);
+      });
+      citationBody.appendChild(copyBtn);
+      citationDetails.appendChild(citationBody);
+      disclosures.appendChild(citationDetails);
     }
-    for (const quote of card.quotes) {
-      body.appendChild(el("blockquote", "excerpt-quote", quote));
+
+    if (hasExcerpts) {
+      const details = el("details", "disclosure");
+      const summaryLabel =
+        card.quotes.length > 0
+          ? `Verified PDF excerpts (${card.quotes.length})`
+          : "Verified PDF excerpts";
+      details.appendChild(el("summary", "details-summary", summaryLabel));
+      const body = el("div", "excerpts-body");
+      if (card.printed_pages.length > 0) {
+        body.appendChild(el("div", "card-meta", `Verified pages: ${card.printed_pages.join(", ")}`));
+      }
+      for (const quote of card.quotes) {
+        body.appendChild(el("blockquote", "excerpt-quote", quote));
+      }
+      details.appendChild(body);
+      disclosures.appendChild(details);
     }
-    details.appendChild(body);
-    article.appendChild(details);
+
+    article.appendChild(disclosures);
   }
 
   return article;
@@ -782,7 +838,6 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
 function render(): void {
   renderProjectSelect(currentPayload);
-  renderMetaRow(currentPayload);
   renderFilterRow(currentPayload);
   refreshBtn.disabled = isLoading;
 
@@ -794,15 +849,9 @@ function render(): void {
     return;
   }
 
-  if (currentPayload.essay_title || currentPayload.essay_question) {
-    const summary = el("section", "essay-summary");
-    if (currentPayload.essay_title) {
-      summary.appendChild(el("h2", "essay-title", currentPayload.essay_title));
-    }
-    if (currentPayload.essay_question) {
-      summary.appendChild(el("p", "essay-question", currentPayload.essay_question));
-    }
-    contentEl.appendChild(summary);
+  const essayHeader = renderEssayHeader(currentPayload);
+  if (essayHeader) {
+    contentEl.appendChild(essayHeader);
   }
 
   if (currentPayload.sources.length === 0) {
