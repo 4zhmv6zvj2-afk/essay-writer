@@ -3782,6 +3782,9 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
     void fetchDraftState(parsed.active_essay_id ?? undefined);
   } else if (draftEssayId && parsed.active_essay_id === draftEssayId) {
     draftStale = true;
+    draftLoadSeq += 1;
+    draftLoading = false;
+    syncRefreshBtnDisabled();
   }
 }
 
@@ -3797,7 +3800,7 @@ async function fetchSourcesState(
     }
   }
   isLoading = true;
-  refreshBtn.disabled = true;
+  syncRefreshBtnDisabled();
   projectSelect.disabled = true;
   try {
     const args: Record<string, unknown> = {};
@@ -4002,6 +4005,11 @@ app.ontoolresult = (result) => {
     void fetchSourcesState(targetEssay);
     if (activeTab === "draft") {
       void fetchDraftState(targetEssay);
+    } else if (!draftEssayId || !targetEssay || targetEssay === draftEssayId) {
+      draftStale = true;
+      draftLoadSeq += 1;
+      draftLoading = false;
+      syncRefreshBtnDisabled();
     }
   }
 };
