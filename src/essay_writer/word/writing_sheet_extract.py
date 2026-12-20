@@ -47,6 +47,27 @@ MUTED_RGB_TUPLE: Final[tuple[int, int, int]] = (0x4A, 0x55, 0x68)
 _COLORSYNC_TOLERANCE: Final[int] = 4
 
 _ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_FULLWIDTH_SOURCE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![A-Za-z\u00C0-\u024F\u1E00-\u1EFFＡ-Ｚａ-ｚ0-9０-９._%+\-＿＋－％﹒﹢﹣﹪])"
+    r"[@＠][SＳｓ]([1-9１-９][0-9０-９]*)"
+    r"(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９]|[.．。｡﹒\-－﹣][A-Za-z0-9Ａ-Ｚａ-ｚ０-９])"
+)
+_FULLWIDTH_SOURCE_MARKER_TRANS: Final[dict[int, int]] = str.maketrans(
+    "＠Ｓｓ０１２３４５６７８９",
+    "@SS0123456789",
+)
+
+
+def normalize_fullwidth_source_markers(text: str) -> str:
+    """Normalize full-width ``@S#`` source markers in Writing Sheet notes without altering prose."""
+    if "@" not in text and "＠" not in text:
+        return text
+    return _FULLWIDTH_SOURCE_MARKER_RE.sub(
+        lambda match: match.group(0).translate(_FULLWIDTH_SOURCE_MARKER_TRANS),
+        text,
+    )
+
+
 LEADING_HASHES_RE: Final[re.Pattern[str]] = re.compile(r"^#{1,6}\s+")
 _ESCAPED_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^\\(#{1,6}\s+)")
 _RAW_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^(#{1,6})(\s+)")
@@ -515,7 +536,7 @@ def extract_student_seed_notes(
             if not cleaned:
                 continue
             kind = classify_student_seed(cleaned)
-            anchors = extract_citation_anchors(cleaned)
+            anchors = extract_citation_anchors(normalize_fullwidth_source_markers(cleaned))
             cids = tuple(dict.fromkeys(anchor.source_id for anchor in anchors))
             notes.append(
                 StudentSeedNote(

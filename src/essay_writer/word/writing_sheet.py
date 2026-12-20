@@ -56,6 +56,7 @@ from essay_writer.word.writing_sheet_extract import (
     MUTED_RGB_TUPLE,
     extract_student_seed_notes,
     extract_writing_sheet,
+    normalize_fullwidth_source_markers,
 )
 from essay_writer.workspace.confirm import (
     refuse,
@@ -170,8 +171,11 @@ def _format_source_tags(raw: object) -> list[str]:
         token = item.strip().strip("[]").strip()
         if not token:
             continue
-        if not token.startswith("@"):
+        if not token.startswith(("@", "＠")):
             token = f"@{token}"
+        token = normalize_fullwidth_source_markers(token)
+        if token.startswith("＠"):
+            token = f"@{token[1:]}"
         key = token.casefold()
         if key not in seen:
             seen.add(key)

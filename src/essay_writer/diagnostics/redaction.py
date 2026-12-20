@@ -89,9 +89,22 @@ _ENV_SECRETS = (
     "TYPESAFE_API_KEY",
     "XAI_API_KEY",
 )
-_EMAIL = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
+_EMAIL_BODY = r"[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
+_EMAIL = re.compile(rf"(?<![A-Za-z0-9._%+\-]){_EMAIL_BODY}")
+_EMAIL_AFTER_STOP = re.compile(_EMAIL_BODY)
+_FULLWIDTH_EMAIL_TRANS = str.maketrans(
+    {
+        **{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)},
+        0xFE6B: ord("@"),
+        0xFE52: ord("."),
+        0xFE62: ord("+"),
+        0xFE63: ord("-"),
+        0xFE6A: ord("%"),
+        0xFF61: ord("."),
+        0x3002: ord("."),
+    }
 )
+_EMAIL_ZERO_WIDTH = frozenset("\u200b\u200c\u200d\u2060\ufeff")
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(
     rf"""Bearer[ \t]+(?!{re.escape(REDACTED)})"""
@@ -324,6 +337,102 @@ def stored_secret_values() -> list[str]:
     return found
 
 
+def _fold_for_email_scan(text: str) -> tuple[str, list[int] | None]:
+    if not any(ch in text for ch in _EMAIL_ZERO_WIDTH):
+        return text.translate(_FULLWIDTH_EMAIL_TRANS), None
+    chars: list[str] = []
+    indices: list[int] = []
+    trans = _FULLWIDTH_EMAIL_TRANS
+    zw = _EMAIL_ZERO_WIDTH
+    for idx, ch in enumerate(text):
+        if ch in zw:
+            continue
+        mapped = trans.get(ord(ch))
+        chars.append(chr(mapped) if mapped is not None else ch)
+        indices.append(idx)
+    return "".join(chars), indices
+
+
+_TERMINAL_TLDS = frozenset({"com", "org", "net", "edu", "gov", "mil", "int"})
+_NEXT_EMAIL_LOCAL_AT_RE = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@")
+
+
+def _trim_cjk_stop_tail(
+    text: str,
+    folded: str,
+    start: int,
+    end: int,
+    indices: list[int] | None,
+    pattern: re.Pattern[str],
+) -> int:
+    at_pos = folded.find("@", start, end)
+    if at_pos < 0:
+        return end
+    for fpos in range(at_pos + 1, end):
+        orig_pos = indices[fpos] if indices is not None else fpos
+        if text[orig_pos] not in "。｡":
+            continue
+        prefix_folded = folded[start:fpos]
+        if pattern.fullmatch(prefix_folded) is None:
+            continue
+        tail_folded = folded[fpos + 1 : end]
+        if not tail_folded:
+            return fpos
+        if (end < len(folded) and folded[end] == "@") or _NEXT_EMAIL_LOCAL_AT_RE.match(
+            folded, fpos + 1
+        ) is not None:
+            return fpos
+        prev_label = prefix_folded.rsplit(".", 1)[-1]
+        next_label = tail_folded.split(".", 1)[0]
+        if not next_label:
+            return fpos
+        if (prev_label.islower() and next_label[0].isupper()) or (
+            prev_label in _TERMINAL_TLDS and next_label.islower()
+        ):
+            return fpos
+    return end
+
+
+def _sub_emails(text: str, replacement: str) -> str:
+    """Replace ASCII, full-width, small-form, and zero-width-split emails without altering prose or paths."""
+    if "@" not in text and "＠" not in text and "﹫" not in text:
+        return text
+    folded, indices = _fold_for_email_scan(text)
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    after_stop = False
+    while True:
+        match = _EMAIL_AFTER_STOP.match(folded, pos) if after_stop else None
+        if match is None:
+            match = _EMAIL.search(folded, pos)
+        after_stop = False
+        if match is None:
+            break
+        f_start, f_end = match.span()
+        f_end = _trim_cjk_stop_tail(text, folded, f_start, f_end, indices, _EMAIL)
+        if indices is not None:
+            spans.append((indices[f_start], indices[f_end - 1] + 1))
+        else:
+            spans.append((f_start, f_end))
+        if f_end < len(folded) and folded[f_end] == ".":
+            orig_after = indices[f_end] if indices is not None else f_end
+            if text[orig_after] in "。｡":
+                pos = f_end + 1
+                after_stop = True
+                continue
+        pos = f_end
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def _mask_known_patterns(text: str) -> str:
     """Redact common secret tokens, credentials, and emails without altering filesystem paths."""
     cleaned = text
@@ -365,7 +474,7 @@ def _mask_known_patterns(text: str) -> str:
     cleaned = _GOOGLE_CLIENT_SECRET.sub(REDACTED, cleaned)
     cleaned = _OPENROUTER_KEY.sub(REDACTED, cleaned)
     cleaned = _TOKEN.sub(REDACTED, cleaned)
-    cleaned = _EMAIL.sub(REDACTED, cleaned)
+    cleaned = _sub_emails(cleaned, REDACTED)
     return cleaned
 
 

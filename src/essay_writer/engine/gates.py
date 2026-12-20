@@ -62,6 +62,7 @@ from essay_writer.domain.stylometry import (
     standard_profile,
     top_polish_highlights,
 )
+from essay_writer.domain.stylometry_cleaning import contains_folded_email
 
 _LEADING_HEADING_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}\.?[)\s]+)"
@@ -1360,7 +1361,7 @@ def blocked_cover_field_keys(cover: CoverSpec) -> list[str]:
         if not raw_val.strip():
             continue
         norm = _normalize_cover_key(raw_key)
-        if norm in _IDENTITY_EMAIL_KEYS or _EMAIL_RE.search(raw_val):
+        if norm in _IDENTITY_EMAIL_KEYS or contains_folded_email(raw_val, _EMAIL_RE):
             blocked.append(raw_key)
             continue
         mapped_pack: dict[str, Any] = {}
@@ -1643,7 +1644,9 @@ def _run_gate2_contract(
                         " ".join(u.text for u in first_sec.paragraphs[0] if u.text.strip())
                     )
             front_text = "\n".join(front_chunks)
-            if _ANON_HEADER_LINE_RE.search(front_text) or _EMAIL_RE.search(front_text):
+            if _ANON_HEADER_LINE_RE.search(front_text) or contains_folded_email(
+                front_text, _EMAIL_RE
+            ):
                 findings.append(
                     GateFinding(
                         code="contract-anonymous-marking-violation",

@@ -25,6 +25,7 @@ from essay_writer.domain.stylometry import (
     esl_plain_profile,
     standard_profile,
 )
+from essay_writer.domain.stylometry_cleaning import sub_folded_emails
 from essay_writer.install.mac_handoff import mac_deliverables_dir
 from essay_writer.student_voice import speak
 from essay_writer.word.docx_primitives import (
@@ -138,7 +139,7 @@ _DEFAULT_SAMPLE_CEILING: tuple[str, ...] = (
 
 # All compiled regexes use non-overlapping character classes to stay linear-time.
 _EMAIL_RE = re.compile(
-    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,8}\.[A-Za-z]{2,24}(?![A-Za-z0-9])"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
 _UNIX_PATH_RE = re.compile(
     r"(?<!\w)(?:~|/(?:Users|home|private|Volumes|workspace|var|tmp|opt|etc))(?:/[^\s,;)\]>\"'/]+)+",
@@ -352,7 +353,7 @@ def _drop_token_keep_sentence_period(match: re.Match[str]) -> str:
 
 def _strip_inline_sensitive_tokens(text: str) -> str:
     cleaned = strip_control_and_bidi(text)
-    cleaned = _EMAIL_RE.sub("", cleaned)
+    cleaned = sub_folded_emails(cleaned, "", _EMAIL_RE)
     cleaned = _INLINE_STUDENT_ID_RE.sub("", cleaned)
     cleaned = _URL_RE.sub(_drop_token_keep_sentence_period, cleaned)
     cleaned = _DOI_RE.sub(_drop_token_keep_sentence_period, cleaned)

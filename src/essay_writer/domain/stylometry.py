@@ -23,6 +23,7 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
+    mask_bracket_citations,
     split_sentences,
 )
 from essay_writer.domain.stylometry_cleaning import (
@@ -39,10 +40,7 @@ from essay_writer.domain.stylometry_cleaning import (
 
 _WORD_RE = WORD_RE
 _REEXPORTED_CLEANING = (classify_student_seed,)
-_BRACKET_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[@S[1-9][0-9]*(?![0-9０-９])(?:[^\]\n]{0,160})\]"
-)
-_NARRATIVE_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"@S[1-9][0-9]*(?![0-9０-９])")
+_NARRATIVE_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"@S[1-9][0-9]*+(?![0-9０-９])")
 _PAREN_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\([A-Z][A-Za-z'\-]{1,30}(?:\s+et\s+al\.)?,\s*(?:19|20)\d{2}[a-z]?\)"
 )
@@ -500,8 +498,7 @@ _scrub_excerpt = scrub_excerpt
 
 
 def _measure_citation_ratio(raw_text: str) -> float:
-    bracketed_markers = len(_BRACKET_CITE_COUNT_RE.findall(raw_text))
-    masked = _BRACKET_CITE_COUNT_RE.sub(" ", raw_text)
+    masked, bracketed_markers = mask_bracket_citations(raw_text)
     narrative_markers = len(_NARRATIVE_CITE_COUNT_RE.findall(masked))
 
     paren_ay = len(_PAREN_YEAR_CITE_RE.findall(masked))
