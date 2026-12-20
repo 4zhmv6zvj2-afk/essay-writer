@@ -11,8 +11,6 @@ from __future__ import annotations
 from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
-    NO_MARK_SCHEME,
-    PERCENTAGE_WEIGHTS,
     _brief_without_scheme,
     _format_cue,
     _question_of,
@@ -23,7 +21,6 @@ from essay_writer.brief.assignment_gate import (
     percentage_weights_only,
     read_assignment,
 )
-from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.workspace.paths import essay_dir
 
 
@@ -108,7 +105,6 @@ def test_standalone_multiline_and_bulleted_task_returns_full_unwrapped_text(work
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] == extracted
-    assert basics_pass_lines(seq)[2] == f"Question: {extracted}"
 
     # Blank lines between bullets still capture all bullets and stop at later prose.
     spaced_bullets = (
@@ -185,7 +181,6 @@ def test_embedded_tabular_rubric_without_scheme_heading_is_captured_and_excluded
     assert record["highest_band"] == "80-100"
     assert record["format"] == "report"
     assert record["question"] == "Evaluate how inland rail depots reduce port congestion."
-    assert basics_pass_lines(seq)[0].startswith("The mark scheme scores ")
 
     # Rubric traps do not leak into format or question when the brief has no question label.
     no_question_brief = (
@@ -245,7 +240,6 @@ def test_standalone_tabular_weight_block_and_negative_guards(workspace):
     assert "Fleet baseline" in _scheme_source(seq)
     assert _scheme_percentages(seq) == [30, 40, 20, 10]
     assert percentage_weights_only(seq) is True
-    assert basics_pass_lines(seq)[0] == PERCENTAGE_WEIGHTS
     record = read_assignment(seq)
     assert record["mark_scheme"] is False
     assert record["highest_band"] is None
@@ -267,7 +261,6 @@ def test_standalone_tabular_weight_block_and_negative_guards(workspace):
     )
     assert _scheme_percentages(word_only) == []
     assert percentage_weights_only(word_only) is False
-    assert basics_pass_lines(word_only)[0] == NO_MARK_SCHEME
     assert read_assignment(word_only)["highest_band"] is None
 
     # Negative guard: ordinary prose percentages are not read as a standalone weight table.
@@ -279,7 +272,6 @@ def test_standalone_tabular_weight_block_and_negative_guards(workspace):
     )
     assert _scheme_percentages(prose_pct) == []
     assert percentage_weights_only(prose_pct) is False
-    assert basics_pass_lines(prose_pct)[0] == NO_MARK_SCHEME
 
     # Negative guard: rows that do not sum to 100% are not captured as a standalone weight block.
     partial_weights = _plant(
@@ -292,7 +284,6 @@ def test_standalone_tabular_weight_block_and_negative_guards(workspace):
     )
     assert _scheme_percentages(partial_weights) == []
     assert percentage_weights_only(partial_weights) is False
-    assert basics_pass_lines(partial_weights)[0] == NO_MARK_SCHEME
 
 
 def test_combined_pdf_extracted_report_brief_end_to_end(workspace):

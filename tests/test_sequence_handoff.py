@@ -13,7 +13,6 @@ import pytest
 from helpers import ESSAY, OTHER, open_sequence, write_upload
 
 from essay_writer import __version__
-from essay_writer.brief.basics_opening import standard_opening
 from essay_writer.install.antigravity_plugin import render_plugin_rules
 from essay_writer.mcp.server_vnext import (
     REVIEWER_TOOL_NAMES,
@@ -685,7 +684,7 @@ def test_handoff_import_strips_forged_eqr(workspace: Path, tmp_path: Path) -> No
     findings = "\n".join(
         [
             "North star",
-            standard_opening("MOD1004AA-1"),
+            "The mark scheme is read.",
             "Format: report.",
             "The assignment question is answered.",
             "Claim checks",

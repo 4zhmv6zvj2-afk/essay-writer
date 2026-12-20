@@ -13,7 +13,6 @@ from essay_writer.brief.assignment_gate import (
     layout_for,
     read_assignment,
 )
-from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_contract import genre_from_brief_text
 from essay_writer.brief.cover_spec import module_id_from_brief, print_cover_row
 from essay_writer.brief.diary import (
@@ -148,13 +147,6 @@ def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
         assert invented not in (seen["highest_band"] or "")
         assert invented not in copied
 
-    lines = basics_pass_lines(seq)
-    assert lines[0].startswith("How to score high: 70+")
-    assert "exact and evidenced" in lines[0]
-    assert lines[1] == "Format: reflective diary."
-    for invented in ("Distinction", "Merit", "First"):
-        assert invented not in lines[0]
-
     bare = (
         "Marking criteria\n\n"
         "Clarity of the decisions is one criterion.\n"
@@ -183,7 +175,6 @@ def test_brief_table_is_extracted_and_the_top_band_is_printed(workspace):
     assert essay_seen["highest_band"] == "High Distinction"
     assert essay_seen["format"] == "essay"
     assert not (essay_dir(ESSAY) / "marking-table.md").exists()
-    assert basics_pass_lines(essay)[0].startswith("The mark scheme scores")
 
 
 def test_ac3_aim_and_assignment_task_are_the_ask(workspace):
@@ -197,10 +188,6 @@ def test_ac3_aim_and_assignment_task_are_the_ask(workspace):
         in question
     )
     assert "Question:" not in DIARY_BRIEF.split("Assignment task", 1)[0]
-    line = basics_pass_lines(seq)[2]
-    assert line.startswith("Question: ")
-    assert "Understand the practice" in line
-    assert "critically analyses it with theory" in line
 
     _write_brief("RPT6001AA", ESSAY_BRIEF)
     essay = _open("RPT6001AA")

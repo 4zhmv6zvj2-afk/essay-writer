@@ -255,7 +255,7 @@ def parse_draft_tie(saved: object, tied: object) -> ReviewVerdict | ContractRefu
 
 
 def _shared_opening_shape(line: str) -> bool:
-    """Shapes standard_opening can print when the assignment id is not at hand."""
+    """Recognized opening shapes when the assignment id is not at hand."""
     folded = line.casefold()
     if folded.startswith("how to score high:"):
         return True

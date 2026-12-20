@@ -368,17 +368,14 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
 
 
 def test_mid_office_note_logs_build_start_and_done(workspace, monkeypatch):
-    """note_mid_office and finish_mid_process record start/done with shell=Build and ignore bogus shells."""
-    from essay_writer.diagnostics.build_status import begin_mid_build, bind_job, finish_mid_process
+    """note_mid_office records start/done with shell=Build and ignores bogus shells."""
     from essay_writer.diagnostics.debug_log import note_mid_office
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     sequence = open_sequence()
     note_mid_office("start", sequence, "neither")
-    begin_mid_build(sequence, "work")
-    bind_job(sequence, pid=os.getpid(), stage="6", shell="grok")
     note_mid_office("start", sequence, "Build")
-    finish_mid_process(sequence)
+    note_mid_office("done", sequence, "Build")
     text = debug_log_path(sequence).read_text(encoding="utf-8")
     assert "shell=Build" in text
     assert "shell=Cursor" not in text

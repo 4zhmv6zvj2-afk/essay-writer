@@ -54,10 +54,9 @@ def bullets(relative: str, key: str) -> tuple[str, ...]:
     return tuple(line[2:] for line in body.splitlines() if line.startswith("- "))
 
 
-_TOKEN = re.compile(r"\{\{(confirm|status|chat|install):([a-z0-9_]+)\}\}")
+_TOKEN = re.compile(r"\{\{(confirm|chat|install):([a-z0-9_]+)\}\}")
 _TOKEN_FILES = {
     "confirm": "chat/confirm.md",
-    "status": "status/working.md",
     "chat": "chat/chat.md",
     "install": "install/operator.md",
 }

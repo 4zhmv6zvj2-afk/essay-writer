@@ -578,7 +578,6 @@ def check_upgrade(fixtures: Path) -> None:
 
 def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     # Probe imports are deferred so the outer stdlib path never needs them.
-    from essay_writer.diagnostics.build_status import reset_status
     from essay_writer.workspace.paths import workspace_root_lock
 
     if not fixtures.is_dir():
@@ -592,7 +591,6 @@ def probe_main(version: str, fixtures: Path, workspace: Path) -> int:
     with workspace_root_lock():
         os.environ["ESSAY_WRITER_ROOT"] = str(workspace)
         os.environ["ESSAY_WRITER_RESOLVERS"] = "off"
-        reset_status()
 
     print(f"probe workspace={workspace}")
     print(f"probe fixtures={fixtures}")

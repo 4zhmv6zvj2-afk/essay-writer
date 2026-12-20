@@ -70,7 +70,7 @@ The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, and `src/decision_mod
 - sinks: `sequence.db` writes, `.pending-rollforward/<tx_id>.json` writes, `.docx` and provenance compilation, `<workspace>/camp-cite/*.docx` writes, `setup.json` / `setup.secrets.json` writes, and sealed review verdict storage.
 
 ### S2 Workspace Path Resolution, Intake & File Reads
-- paths: `src/essay_writer/workspace/paths.py`, `src/essay_writer/workspace/files.py`, `src/essay_writer/workspace/vnext_projects.py`, `src/essay_writer/mcp/tool_camp_cite.py`, `src/camp_cite/**`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`, `src/essay_writer/workspace/user_place.py`
+- paths: `src/essay_writer/workspace/paths.py`, `src/essay_writer/workspace/files.py`, `src/essay_writer/workspace/vnext_projects.py`, `src/essay_writer/mcp/tool_camp_cite.py`, `src/camp_cite/**`, `src/essay_writer/brief/vision.py`, `src/essay_writer/brief/brief_*.py`, `src/essay_writer/citations/not_in_sources.py`, `src/essay_writer/install/quarantine.py`
 - reached by: P2, P3
 - input: filenames, relative locators, module/sequence IDs, uploaded briefs, PDFs, `.docx` drafts (including standalone `camp_cite`), photos.
 - invariants:

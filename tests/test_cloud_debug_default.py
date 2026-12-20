@@ -13,7 +13,6 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.diagnostics.build_status import finish_mid_process, reset_status
 from essay_writer.diagnostics.debug_log import essay_debug_export, note_call, note_mid_office
 from essay_writer.diagnostics.operator_event import events_enabled
 from essay_writer.diagnostics.redaction import (
@@ -155,50 +154,45 @@ def test_ac7_cloud_where_keeps_logs_off_for_copy_and_export(workspace, monkeypat
 
 def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, monkeypatch):
     """AC3. Grok Bot and Grok Build share debug_enabled. Cloud where stays off."""
-    reset_status()
-    try:
-        _load_cloud_setup(workspace, monkeypatch, mid_office_shell="cursor")
+    _load_cloud_setup(workspace, monkeypatch, mid_office_shell="cursor")
+    assert debug_enabled() is False
+    assert events_enabled() is debug_enabled()
+    sequence = open_sequence()
+    note_mid_office("start", sequence, "Build")
+    _assert_operator_logs_absent(workspace)
+
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    assert debug_enabled() is True
+    assert events_enabled() is True
+    note_mid_office("start", sequence, "Build")
+    text = debug_log_path(sequence).read_text(encoding="utf-8")
+    assert "shell=Build" in text and "shell_event=start" in text
+    shells = []
+    for line in ml_events_path(sequence).read_text(encoding="utf-8").splitlines():
+        row = json.loads(line)
+        if row.get("shell_event") == "start":
+            shells.append((row.get("shell"), row.get("shell_event")))
+    assert ("Build", "start") in shells
+
+    debug_log_path(sequence).unlink()
+    ml_events_path(sequence).unlink()
+
+    for disabled_value in (None, "0"):
+        if disabled_value is None:
+            monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
+        else:
+            monkeypatch.setenv("ESSAY_WRITER_DEBUG", disabled_value)
         assert debug_enabled() is False
         assert events_enabled() is debug_enabled()
-        sequence = open_sequence()
-        finish_mid_process(sequence)
-        note_mid_office("start", sequence, "Build")
-        _assert_operator_logs_absent(workspace)
-
-        monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-        assert debug_enabled() is True
-        assert events_enabled() is True
-        note_mid_office("start", sequence, "Build")
-        text = debug_log_path(sequence).read_text(encoding="utf-8")
-        assert "shell=Build" in text and "shell_event=start" in text
-        shells = []
-        for line in ml_events_path(sequence).read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
-            if row.get("shell_event") == "start":
-                shells.append((row.get("shell"), row.get("shell_event")))
-        assert ("Build", "start") in shells
-
-        debug_log_path(sequence).unlink()
-        ml_events_path(sequence).unlink()
-
-        for disabled_value in (None, "0"):
-            if disabled_value is None:
-                monkeypatch.delenv("ESSAY_WRITER_DEBUG", raising=False)
-            else:
-                monkeypatch.setenv("ESSAY_WRITER_DEBUG", disabled_value)
-            assert debug_enabled() is False
-            assert events_enabled() is debug_enabled()
-            note_call("essay_system", {"action": "health"}, result={"ok": True})
-            note_mid_office("done", sequence, "Build")
-            _assert_operator_logs_absent(workspace)
-            assert not debug_log_path(sequence).exists()
-            assert not ml_events_path(sequence).exists()
-
-        monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-        assert debug_enabled() is True
-        assert events_enabled() is debug_enabled()
         note_call("essay_system", {"action": "health"}, result={"ok": True})
-        assert "essay_system" in debug_log_path().read_text(encoding="utf-8")
-        assert '"tool":"essay_system"' in ml_events_path().read_text(encoding="utf-8")
-    finally:
-        reset_status()
+        note_mid_office("done", sequence, "Build")
+        _assert_operator_logs_absent(workspace)
+        assert not debug_log_path(sequence).exists()
+        assert not ml_events_path(sequence).exists()
+
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    assert debug_enabled() is True
+    assert events_enabled() is debug_enabled()
+    note_call("essay_system", {"action": "health"}, result={"ok": True})
+    assert "essay_system" in debug_log_path().read_text(encoding="utf-8")
+    assert '"tool":"essay_system"' in ml_events_path().read_text(encoding="utf-8")

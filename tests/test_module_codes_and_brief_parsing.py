@@ -11,12 +11,6 @@ from essay_writer.brief.assignment_gate import (
     confirmed_question,
     mark_scheme_text,
 )
-from essay_writer.brief.basics_opening import (
-    basics_pass_lines,
-    basics_pass_opens,
-    confirm_gate,
-    standard_opening,
-)
 from essay_writer.brief.cover_spec import module_id_from_brief
 from essay_writer.workspace.paths import (
     ESSAY_ID,
@@ -282,57 +276,11 @@ def test_markdown_rubric_table_opening_never_emits_raw_pipes_and_preserves_crite
     record = assignment_requirements(seq)
     assert record["mark_scheme"] is True
     assert record["highest_band"] == "70–100"
-
-    lines = basics_pass_lines(seq)
-    scores, format_line, question_line = lines
-    assert scores.startswith("The mark scheme scores ")
-    assert "|" not in scores
-    for criterion in ("Argument", "Evidence", "Structure", "Referencing"):
-        assert criterion in scores
-    assert "Distinction" in scores
-    assert "70–100" in scores
-    assert format_line == "Format: essay."
+    assert record["format"] == "essay"
     assert (
-        question_line
-        == "Question: Critically evaluate how urban green infrastructure mitigates surface-water flood risk."
+        record["question"]
+        == "Critically evaluate how urban green infrastructure mitigates surface-water flood risk."
     )
-    assert standard_opening(seq) == scores
-    assert basics_pass_opens("\n".join(lines) + "\nPlan notes.", lines) is True
-    assert confirm_gate(seq, "\n".join(lines) + "\nPlan notes.") is None
-
-
-def test_markdown_rubric_table_fallbacks(workspace) -> None:
-    header_only_brief = (
-        "Module code: ECON201\n"
-        "Genre: report\n\n"
-        "## Report Question\n"
-        "Assess fiscal multipliers in small open economies.\n\n"
-        "## Mark Scheme\n"
-        "| Criterion | Fail (<50%) | Pass (50–59%) | Distinction (70–100%) |\n"
-        "| --- | --- | --- | --- |\n"
-    )
-    seq_header = _plant("ECON201", header_only_brief)
-    opening_header = standard_opening(seq_header)
-    assert opening_header.startswith("The mark scheme scores ")
-    assert "|" not in opening_header
-    assert "70–100" in opening_header
-
-    band_rows_brief = (
-        "Module code: ECON202\n"
-        "Genre: report\n\n"
-        "## Report Question\n"
-        "Assess fiscal multipliers in small open economies.\n\n"
-        "## Mark Scheme\n"
-        "| Band | Descriptor |\n"
-        "| --- | --- |\n"
-        "| Distinction (70-100%) | Original, rigorous analysis |\n"
-        "| Pass (50-59%) | Sound overview |\n"
-    )
-    seq_rows = _plant("ECON202", band_rows_brief)
-    opening_rows = standard_opening(seq_rows)
-    assert opening_rows.startswith("The mark scheme scores ")
-    assert "|" not in opening_rows
-    assert "70-100" in opening_rows
 
 
 def test_module_codes_positive_variants_and_non_module_traps() -> None:
@@ -417,8 +365,6 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
     assert mp_rec["mark_scheme"] is True
     assert mp_rec["highest_band"] == "85-100"
     assert "Policy feasibility" in mark_scheme_text(mp_seq)
-    mp_opening = standard_opening(mp_seq)
-    assert "Policy feasibility" in mp_opening
 
     # Plain-text tail stop (even with numeric ranges on Word count/Referencing) and curly apostrophe.
     pdf_style = (

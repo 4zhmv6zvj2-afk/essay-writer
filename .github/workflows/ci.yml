@@ -374,7 +374,7 @@ jobs:
           import camp_cite
           import decision_model
           import essay_writer
-          from essay_writer.diagnostics.build_status import tip_sheet
+          from essay_writer.runtime_data import tip_sheet_text
           from essay_writer.citations.referencing_guide import read_handbook
 
           camp_pkg = pathlib.Path(camp_cite.__file__).parent
@@ -413,7 +413,7 @@ jobs:
           # No checkout docs beside site-packages.
           assert not (package.parents[1] / "docs" / "templates" / "mid-status.md").is_file()
 
-          assert tip_sheet()["any"]["start"]
+          assert "start:" in tip_sheet_text()
           checked = read_handbook()
           assert checked["checked"] is True, checked
           assert checked["endnote"] == "Harvard", checked

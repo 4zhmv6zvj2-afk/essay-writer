@@ -11,9 +11,6 @@ The where column is a file name. The test owns the codes.
 | answer | (built at the tool) | refuse | The brief is unchanged. This stage was not saved. | brief/assignment_gate.py |
 | named-parts | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
 | brief-mapping | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
-| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/assignment_gate.py |
-| basics-pass | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
-| assignment-gate | (built at the tool) | refuse | The reason sentence names the next step. | brief/basics_opening.py |
 | saved-sources | (built at the tool) | refuse | The reason sentence names the next step. | saved_sources.py |
 | saved-sources | That source is not in the saved sources. Nothing was written. | refuse | Add that source to the saved sources, then try this step again. | saved_sources.py |
 | saved-sources | That saved-sources entry has no research note to point at. Nothing was written. | refuse | The reason sentence names the next step. | saved_sources.py |

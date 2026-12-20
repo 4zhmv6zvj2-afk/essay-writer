@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from essay_writer.diagnostics.build_status import saved_pack_status
 from essay_writer.diagnostics.operator_event import (
     handoff_outcome,
     handoff_refuse_reason,
@@ -330,7 +329,8 @@ def build_deliverable_handoff(source: Path, *, mac_dir: Path | None = None) -> d
             "handoff": "stage-deliverables",
             "essay_id": essay_id,
             "deliverables": [path.name for path in staged],
-            "status": saved_pack_status(essay_id),
+            # Mid-session phase signaling was retired; keep the key with its empty default.
+            "status": [],
         }
         ids: list[str] = []
         notes: list[str] = []
