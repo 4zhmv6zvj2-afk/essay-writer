@@ -19,10 +19,13 @@ INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\
 EMAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
+_FULLWIDTH_EMAIL_TRANS: Final[dict[int, int]] = str.maketrans(
+    {**{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)}, 0xFE6B: ord("@"), 0xFE52: ord(".")}
+)
 BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?:"
-    rf"[-*–—]\s+"
-    rf"|[•·・▪▫‣◦⁃](?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
+    rf"[-*–—](?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
+    rf"|[•·・▪▫‣◦⁃●■◆](?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
     rf"|{_ENUM_NUMERAL_PAT}(?:[.)．](?:\s+|(?=[{_CJK_CHAR_CLASS}]))|[）、]\s*)"
     rf"|\({_ENUM_NUMERAL_PAT}\)(?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
     rf"|（{_ENUM_NUMERAL_PAT}）\s*"
@@ -374,9 +377,26 @@ def classify_student_seed(text: str) -> SeedKind:
     return "complete_sentence"
 
 
+def _sub_emails(text: str, replacement: str) -> str:
+    if "@" not in text and "＠" not in text and "﹫" not in text:
+        return text
+    folded = text.translate(_FULLWIDTH_EMAIL_TRANS)
+    spans = [match.span() for match in EMAIL_RE.finditer(folded)]
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def scrub_excerpt(text: str, *, max_chars: int = 240) -> str:
     normalized = " ".join(text.split())
-    cleaned = EMAIL_RE.sub("[redacted-email]", normalized) if "@" in normalized else normalized
+    cleaned = _sub_emails(normalized, "[redacted-email]")
     if len(cleaned) <= max_chars:
         return cleaned
     return cleaned[: max_chars - 3].rstrip() + "..."

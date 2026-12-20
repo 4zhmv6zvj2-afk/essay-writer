@@ -66,8 +66,16 @@ def build_ai_use_declaration(
     cited_sources = max(0, int(cited_source_count))
     seed_notes = max(0, int(student_seed_count))
 
+    last_rf_idx = -1
+    for idx, ev in enumerate(provenance_events):
+        if isinstance(ev, Mapping):
+            raw_type = ev.get("event_type")
+            if isinstance(raw_type, str) and raw_type.strip() == "rolled_forward":
+                last_rf_idx = idx
+    scoped_events = provenance_events[last_rf_idx + 1 :] if last_rf_idx >= 0 else provenance_events
+
     event_types: set[str] = set()
-    for ev in provenance_events:
+    for ev in scoped_events:
         if isinstance(ev, Mapping):
             raw_type = ev.get("event_type")
             if isinstance(raw_type, str) and raw_type.strip():

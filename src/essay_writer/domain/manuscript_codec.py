@@ -29,12 +29,13 @@ from essay_writer.domain.quote_grounding import (
 _MAX_PRINTED_PAGE_RANGE_SPAN: Final[int] = 512
 
 _FULLWIDTH_DIGIT_DASH_TRANS: Final[dict[int, int]] = str.maketrans(
-    "０１２３４５６７８９－～~〜",
-    "0123456789----",
+    "０１２３４５６７８９－～~〜至到",
+    "0123456789------",
 )
 _DIGIT_CHAR_PAT: Final[str] = r"[0-9０-９]"
 _DASH_CHAR_PAT: Final[str] = r"[-–—－～~〜]"
-_FULLWIDTH_DASH_WS_RE: Final[re.Pattern[str]] = re.compile(r" ?[－～~〜] ?")
+_CJK_RANGE_SEP_PAT: Final[str] = r"[-–—－～~〜至到]"
+_FULLWIDTH_DASH_WS_RE: Final[re.Pattern[str]] = re.compile(r" ?[－～~〜至到] ?")
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(_DASH_CHAR_PAT)
 _ROMAN_PAIRS: Final[tuple[tuple[int, str], ...]] = (
     (90, "xc"),
@@ -127,8 +128,11 @@ def is_valid_page_locator(label: str, page: str) -> bool:
     return False
 
 
+_CJK_PAGE_SPAN_PAT: Final[str] = (
+    rf"{_DIGIT_CHAR_PAT}+(?:\s*{_CJK_RANGE_SEP_PAT}\s*{_DIGIT_CHAR_PAT}+)?"
+)
 _CJK_PAGE_PAT: Final[str] = (
-    rf"第\s*({_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?)\s*[頁页](?![A-Za-z0-9０-９])"
+    rf"(?:第\s*({_CJK_PAGE_SPAN_PAT})\s*[頁页]|[頁页]\s*({_CJK_PAGE_SPAN_PAT}))(?![A-Za-z0-9０-９])"
 )
 _PAGE_SPAN_PAT: Final[str] = (
     rf"(?:{_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?"
@@ -167,20 +171,20 @@ def is_non_page_locator(text: str) -> bool:
     return bool(cleaned) and _NON_PAGE_LOCATOR_RE.fullmatch(cleaned) is not None
 
 
-_CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；]")
+_CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；、]")
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[([^\[\]@]*+@S[1-9][0-9]*+[^\[\]]*+)\]"
-    r"|［([^［］\[\]【】（）@]*+@S[1-9][0-9]*+[^［］\[\]【】（）]*+)］"
-    r"|【([^［］\[\]【】（）@]*+@S[1-9][0-9]*+[^［］\[\]【】（）]*+)】"
-    r"|（([^［］\[\]【】（）@]*+@S[1-9][0-9]*+[^［］\[\]【】（）]*+)）"
+    r"\[([^\[\]@]*+@S[1-9][0-9]*+(?![0-9０-９])[^\[\]]*+)\]"
+    r"|［([^［］\[\]【】（）@]*+@S[1-9][0-9]*+(?![0-9０-９])[^［］\[\]【】（）]*+)］"
+    r"|【([^［］\[\]【】（）@]*+@S[1-9][0-9]*+(?![0-9０-９])[^［］\[\]【】（）]*+)】"
+    r"|（([^［］\[\]【】（）@]*+@S[1-9][0-9]*+(?![0-9０-９])[^［］\[\]【】（）]*+)）"
 )
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
-    rf"@S([1-9][0-9]*)(?:[,，]\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
+    rf"@S([1-9][0-9]*+)(?![0-9０-９])(?:[,，]\s*(?:(pp?)[.．]\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
     rf"|{_CJK_PAGE_PAT}"
     rf"|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9０-９])))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A@S([1-9][0-9]*)(?:[,，]\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})"
+    rf"\A@S([1-9][0-9]*+)(?![0-9０-９])(?:[,，]\s*(?:(p|pp)(?:\.\s+|．\s*)({_PAGE_SPAN_PAT})"
     rf"|{_CJK_PAGE_PAT}"
     rf"|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
 )
@@ -204,7 +208,7 @@ _SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
 _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
     "and & of for the in on to at by with de del della da di du dos das la le les des los las van von der den 't wa bin".split()
 )
-_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9][0-9]*)(?![0-9０-９])")
+_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9][0-9]*+)(?![0-9０-９])")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
@@ -731,8 +735,8 @@ def _normalize_cjk_page_digits_and_dashes(raw: str) -> str:
 def _resolve_cite_item_page(item_match: re.Match[str]) -> tuple[bool, str | None]:
     label = item_match.group(2)
     page = item_match.group(3)
-    cjk_page = item_match.group(4)
-    non_page = item_match.group(5)
+    cjk_page = item_match.group(4) or item_match.group(5)
+    non_page = item_match.group(6)
     if page is not None:
         norm_page = _normalize_cjk_page_digits_and_dashes(page)
         if label is not None and not is_valid_page_locator(label, norm_page):
@@ -747,6 +751,22 @@ def _resolve_cite_item_page(item_match: re.Match[str]) -> tuple[bool, str | None
     if non_page is not None:
         return True, " ".join(non_page.split())
     return True, None
+
+
+def mask_bracket_citations(text: str) -> tuple[str, int]:
+    """Replace bracketed and full-width parenthetical citations with spaces, returning ``(masked, count)``."""
+    if "@S" not in text or not _has_cite_bracket(text):
+        return text, 0
+    count = 0
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal count
+        if not _is_cite_bracket_match(match):
+            return match.group(0)
+        count += 1
+        return " "
+
+    return _BRACKET_CITE_RE.sub(_replace, text), count
 
 
 def strip_citation_markers(text: str) -> str:

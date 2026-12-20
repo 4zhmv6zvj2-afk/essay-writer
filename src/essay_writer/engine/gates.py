@@ -80,6 +80,9 @@ _COVER_KEY_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-]+")
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
+_FULLWIDTH_EMAIL_TRANS: Final[dict[int, int]] = str.maketrans(
+    {**{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)}, 0xFE6B: ord("@"), 0xFE52: ord(".")}
+)
 _ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"
 )
@@ -1344,6 +1347,12 @@ def _normalize_cover_key(key: str) -> str:
     return _COVER_KEY_SEP_RE.sub(" ", cleaned).casefold()
 
 
+def _contains_email(text: str) -> bool:
+    if "@" not in text and "＠" not in text and "﹫" not in text:
+        return False
+    return _EMAIL_RE.search(text.translate(_FULLWIDTH_EMAIL_TRANS)) is not None
+
+
 def blocked_cover_field_keys(cover: CoverSpec) -> list[str]:
     """Return raw cover field keys that violate anonymous marking rules."""
     if not cover.anonymous_marking or not cover.field_values:
@@ -1360,7 +1369,7 @@ def blocked_cover_field_keys(cover: CoverSpec) -> list[str]:
         if not raw_val.strip():
             continue
         norm = _normalize_cover_key(raw_key)
-        if norm in _IDENTITY_EMAIL_KEYS or _EMAIL_RE.search(raw_val):
+        if norm in _IDENTITY_EMAIL_KEYS or _contains_email(raw_val):
             blocked.append(raw_key)
             continue
         mapped_pack: dict[str, Any] = {}
@@ -1643,7 +1652,7 @@ def _run_gate2_contract(
                         " ".join(u.text for u in first_sec.paragraphs[0] if u.text.strip())
                     )
             front_text = "\n".join(front_chunks)
-            if _ANON_HEADER_LINE_RE.search(front_text) or _EMAIL_RE.search(front_text):
+            if _ANON_HEADER_LINE_RE.search(front_text) or _contains_email(front_text):
                 findings.append(
                     GateFinding(
                         code="contract-anonymous-marking-violation",

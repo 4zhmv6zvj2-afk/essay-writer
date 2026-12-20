@@ -1,0 +1,470 @@
+"""Regression tests for full-width email redaction, CJK IME citations/bullets, and child AI-use declarations."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from essay_writer.diagnostics import redaction as diag_redaction
+from essay_writer.domain.ai_declaration import build_ai_use_declaration
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    CoverSpec,
+    ManuscriptIR,
+    SectionIR,
+    SentenceUnit,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import (
+    extract_citation_anchors,
+    replace_citation_markers_with_slots,
+    split_sentences,
+    strip_citation_markers,
+)
+from essay_writer.domain.stylometry import (
+    _measure_citation_ratio,
+    compute_stylometric_profile,
+)
+from essay_writer.domain.stylometry_cleaning import (
+    BULLET_PREFIX_RE,
+    classify_student_seed,
+    scrub_excerpt,
+)
+from essay_writer.engine.gates import blocked_cover_field_keys, run_unified_gates
+from essay_writer.word.writing_sheet import _format_source_tags
+from essay_writer.word.writing_sheet_extract import extract_student_seed_notes
+from essay_writer.workspace import voice_profile
+
+# ---------------------------------------------------------------------------
+# L12: Full-width email detection & redaction
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw_email", "prefix", "suffix"),
+    [
+        ("alice＠example.com", "聯絡", "查詢"),
+        ("ａｌｉｃｅ@example.com", "聯絡", "查詢"),
+        ("ａｌｉｃｅ＠ｅｘａｍｐｌｅ．ｃｏｍ", "聯絡", "查詢"),
+        ("ＡＬＩＣＥ＠ＥＸＡＭＰＬＥ．ＯＲＧ", "", ""),
+        ("alice＠example.invalid", "（", "）"),
+        ("alice﹫example﹒com", "聯繫 ", "。"),
+        ("user１＠sub－domain．example．com", "ｅｍａｉｌ：", "，謝謝"),
+        ("alice＠example.com", "聯絡", "²"),
+        ("alice＠example.com", "聯絡", "-查詢"),
+    ],
+)
+def test_fullwidth_emails_redacted_across_all_surfaces(
+    raw_email: str,
+    prefix: str,
+    suffix: str,
+) -> None:
+    text = f"{prefix}{raw_email}{suffix}"
+
+    assert diag_redaction.redact_text(text) == f"{prefix}{diag_redaction.REDACTED}{suffix}"
+    assert diag_redaction.scrub(text) == f"{prefix}{diag_redaction.REDACTED}{suffix}"
+    assert (
+        diag_redaction.scrub_preserving_paths(text) == f"{prefix}{diag_redaction.REDACTED}{suffix}"
+    )
+    assert (
+        diag_redaction.redact_bytes(text.encode("utf-8"))
+        == f"{prefix}{diag_redaction.REDACTED}{suffix}".encode()
+    )
+
+    expected_excerpt = " ".join(f"{prefix}[redacted-email]{suffix}".split())
+    assert scrub_excerpt(text) == expected_excerpt
+
+    cleaned_voice = voice_profile._strip_inline_sensitive_tokens(text)
+    assert raw_email not in cleaned_voice
+    assert "example" not in cleaned_voice.casefold()
+    assert "ｅｘａｍｐｌｅ" not in cleaned_voice
+
+    cover = CoverSpec(required_fields=(), anonymous_marking=True, field_values=(("Note", text),))
+    assert blocked_cover_field_keys(cover) == ["Note"]
+
+
+def test_fullwidth_email_redaction_preserves_non_email_unicode_and_paths() -> None:
+    raw = (
+        "聯絡方式：ﬁle ² ﬂow /Users/student/notes/ﬁle²-香港.pdf ａｌｉｃｅ＠ｅｘａｍｐｌｅ．ｃｏｍ"
+    )
+    assert (
+        diag_redaction.scrub_preserving_paths(raw)
+        == "聯絡方式：ﬁle ² ﬂow /Users/student/notes/ﬁle²-香港.pdf [redacted]"
+    )
+    assert (
+        diag_redaction.redact_text(raw)
+        == "聯絡方式：ﬁle ² ﬂow <home>/notes/ﬁle²-香港.pdf [redacted]"
+    )
+    path_with_email = "/Users/student/alice＠example.com/draft.md"
+    assert (
+        diag_redaction.scrub_preserving_paths(path_with_email)
+        == "/Users/student/[redacted]/draft.md"
+    )
+    untouched = "聯絡方式：香港 123 m² ﬁle ﬂow /Users/student/notes/report.pdf"
+    assert diag_redaction.scrub_preserving_paths(untouched) == untouched
+    assert scrub_excerpt("香港 123 m² ﬁle ﬂow") == "香港 123 m² ﬁle ﬂow"
+
+
+def test_fullwidth_email_negative_and_boundary_cases() -> None:
+    overlong_local = "ａ" * 65 + "@example.com"
+    assert diag_redaction.redact_text(overlong_local) == overlong_local
+    assert scrub_excerpt(overlong_local) == overlong_local
+
+    # Standalone full-width email line is treated as a header line and dropped in voice profile.
+    assert voice_profile._is_header_line("ａｌｉｃｅ＠ｅｘａｍｐｌｅ．ｃｏｍ") is True
+    sample = (
+        "ａｌｉｃｅ＠ｅｘａｍｐｌｅ．ｃｏｍ\n\n"
+        "Public transit subsidies help commuters reach work on time across the metropolitan network "
+        "when agencies coordinate fares and publish reliable schedules for residents."
+    )
+    excerpts = voice_profile.extract_sample_excerpts(sample, allow_file=False)
+    assert len(excerpts) == 1
+    assert "ｅｘａｍｐｌｅ" not in excerpts[0]
+
+    # Adversarial long input stays linear-time.
+    adversarial = "ａ．" * 4000 + "＠" + "ｂ．" * 4000 + "１"
+    start = time.monotonic()
+    assert diag_redaction.redact_text(adversarial) == adversarial
+    assert scrub_excerpt(adversarial, max_chars=20000) == adversarial
+    assert voice_profile._strip_inline_sensitive_tokens(adversarial) == adversarial
+    assert time.monotonic() - start < 1.0
+
+
+def test_anonymous_marking_front_text_blocks_fullwidth_email() -> None:
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256="b" * 64,
+        genre="essay",
+        question="How does housing policy affect equity?",
+        word_band=WordBand(min_words=1, max_words=2000, target_words=500),
+        cover_spec=CoverSpec(required_fields=(), anonymous_marking=True),
+        required_headings=(),
+        rubric_criteria=(),
+        gather_floor=1,
+    )
+    manuscript = ManuscriptIR(
+        sequence_id="URB9901-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Housing Policy Review",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Introduction",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s1",
+                            origin="assistant",
+                            text="Contact ａｌｉｃｅ＠ｅｘａｍｐｌｅ．ｃｏｍ for supplementary data.",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    report = run_unified_gates(manuscript, contract=contract)
+    codes = {f.code for f in report.blockers}
+    assert "contract-anonymous-marking-violation" in codes
+
+
+# ---------------------------------------------------------------------------
+# L13: Chinese page forms, full-width p./pp. dots, and ideographic comma
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected_anchors"),
+    [
+        ("（@S1，第5至8頁）", [("S1", "5-8")]),
+        ("（@S1，第5到8页）", [("S1", "5-8")]),
+        ("［@S1，第５至８頁］", [("S1", "5-8")]),
+        ("[@S1, 第 5 到 8 页]", [("S1", "5-8")]),
+        ("（@S1，頁5）", [("S1", "5")]),
+        ("（@S1，页5）", [("S1", "5")]),
+        ("（@S1，頁5-8）", [("S1", "5-8")]),
+        ("（@S1，页5-8）", [("S1", "5-8")]),
+        ("（@S1，頁5至8）", [("S1", "5-8")]),
+        ("（@S1，頁５－８）", [("S1", "5-8")]),
+        ("（@S1，p．５）", [("S1", "5")]),
+        ("（@S1，p． ５）", [("S1", "5")]),
+        ("（@S1，pp．５－８）", [("S1", "5-8")]),
+        ("（@S1，pp． ５－８）", [("S1", "5-8")]),
+        ("（@S1、@S2）", [("S1", None), ("S2", None)]),
+        ("（@S1、@S2，第5至8頁）", [("S1", None), ("S2", "5-8")]),
+        ("（@S1，頁5、@S2，頁8）", [("S1", "5"), ("S2", "8")]),
+        ("[@S1、@S2]", [("S1", None), ("S2", None)]),
+    ],
+)
+def test_chinese_page_forms_and_ideographic_comma(
+    marker: str,
+    expected_anchors: list[tuple[str, str | None]],
+) -> None:
+    sentence = f"研究指出{marker}。"
+    anchors = extract_citation_anchors(sentence)
+    assert [(a.source_id, a.page) for a in anchors] == expected_anchors
+
+    stripped = strip_citation_markers(sentence)
+    assert stripped == "研究指出 。"
+
+    slots = {"S1": "src01", "S2": "src02"}
+    expected_slot_str = "; ".join(dict.fromkeys(slots[sid] for sid, _ in expected_anchors))
+    assert (
+        replace_citation_markers_with_slots(sentence, slots) == f"研究指出[{expected_slot_str}]。"
+    )
+    assert split_sentences(sentence) == [sentence]
+
+
+@pytest.mark.parametrize(
+    ("marker", "expected_page"),
+    [
+        ("［Bloggs，1995，cited in @S1，p．５］", "5"),
+        ("［Bloggs，1995，cited in @S1，pp．５－８］", "5-8"),
+        ("（Bloggs，1995，cited in @S1，第5至8頁）", "5-8"),
+        ("（Bloggs，1995，cited in @S1，頁5）", "5"),
+    ],
+)
+def test_secondary_citations_with_chinese_and_fullwidth_pages(
+    marker: str,
+    expected_page: str,
+) -> None:
+    text = f"早期研究{marker}。"
+    anchors = extract_citation_anchors(text)
+    assert len(anchors) == 1
+    assert anchors[0].source_id == "S1"
+    assert anchors[0].page == expected_page
+    assert anchors[0].primary_author == "Bloggs"
+    assert anchors[0].primary_year == "1995"
+    assert strip_citation_markers(text) == "早期研究 。"
+
+
+def test_invalid_chinese_page_ranges_and_suffixes_rejected() -> None:
+    for invalid in (
+        "（@S1，第8至5頁）",
+        "（@S1，頁5foo）",
+        "（@S1，第5至8頁bar）",
+    ):
+        anchors = extract_citation_anchors(f"研究指出{invalid}。")
+        assert [(a.source_id, a.page) for a in anchors] == [("S1", None)]
+
+
+# ---------------------------------------------------------------------------
+# L14: Full-width source markers in Writing Sheet notes
+# ---------------------------------------------------------------------------
+
+
+def test_writing_sheet_extract_normalizes_fullwidth_source_markers() -> None:
+    extracted = {
+        "sections": [
+            {
+                "heading": "Introduction",
+                "paragraphs": [
+                    "香港樓價太高 ＠S1",
+                    "交通費貴 @S１",
+                    "租金負擔重（＠Ｓ１，第５至８頁）",
+                    "多源佐證 ＠ｓ１２",
+                    "Email note alice＠s1.example.com and bob@s2.example.org",
+                ],
+            }
+        ]
+    }
+    notes = extract_student_seed_notes(extracted)
+    assert [n.citation_ids for n in notes] == [
+        ("S1",),
+        ("S1",),
+        ("S1",),
+        ("S12",),
+        (),
+    ]
+    assert notes[0].raw_text == "香港樓價太高 ＠S1"
+    assert notes[2].raw_text == "租金負擔重（＠Ｓ１，第５至８頁）"
+
+
+def test_writing_sheet_format_source_tags_normalizes_and_dedups() -> None:
+    assert _format_source_tags(["＠S1", "@S１", "＠Ｓ１", "Ｓ１", "S1", "Smith 2024"]) == [
+        "@S1",
+        "@Smith 2024",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# L15: Full-width trailing digit guard on citation anchors
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Claim [@S12３].",
+        "Claim （@S12３）.",
+        "Claim ［@S12３］.",
+        "Claim 【@S12３】.",
+        "Claim @S12３.",
+        "Claim [Bloggs, 1995, cited in @S12３].",
+    ],
+)
+def test_fullwidth_trailing_digit_prevents_prefix_misattribution(text: str) -> None:
+    assert extract_citation_anchors(text) == ()
+    assert strip_citation_markers(text) == text
+    assert replace_citation_markers_with_slots(text, {"S12": "src12", "S1": "src01"}) == text
+
+
+def test_mixed_invalid_fullwidth_digit_and_valid_anchor_does_not_misattribute_prefix() -> None:
+    text = "Claim [@S12３; @S1]."
+    anchors = extract_citation_anchors(text)
+    assert [a.source_id for a in anchors] == ["S1"]
+    assert all(a.source_id != "S12" for a in anchors)
+
+
+# ---------------------------------------------------------------------------
+# L18: CJK bullets and full-width parenthetical citation counting
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bullet",
+    [
+        "●香港樓價太高",
+        "■香港樓價太高",
+        "◆香港樓價太高",
+        "● 交通問題",
+        "-香港樓價太高",
+        "*香港樓價太高",
+        "–香港樓價太高",
+        "—香港樓價太高",
+    ],
+)
+def test_new_cjk_bullets_matched(bullet: str) -> None:
+    assert BULLET_PREFIX_RE.match(bullet) is not None
+    assert classify_student_seed(bullet) == "bullet"
+
+
+@pytest.mark.parametrize(
+    "non_bullet",
+    [
+        "-foo",
+        "-5 degrees",
+        "--urgent",
+        "●foo",
+    ],
+)
+def test_non_cjk_unspaced_markers_remain_non_bullets(non_bullet: str) -> None:
+    assert BULLET_PREFIX_RE.match(non_bullet) is None
+
+
+def test_stylometry_counts_fullwidth_citation_brackets_as_parenthetical() -> None:
+    assert _measure_citation_ratio("研究指出（@S1）。") == 0.0
+    assert _measure_citation_ratio("研究指出［@S1］。") == 0.0
+    assert _measure_citation_ratio("研究指出【@S1，第5至8頁】。") == 0.0
+    assert _measure_citation_ratio("研究指出（@S1、@S2）。") == 0.0
+    assert _measure_citation_ratio("政策（如 @S1 所述）值得關注。") == 1.0
+    assert _measure_citation_ratio("研究指出（@S1），而 @S2 提出相反意見。") == 0.5
+    assert _measure_citation_ratio("Claim （@S12３）.") == 0.0
+
+    profile = compute_stylometric_profile(
+        ["Transit fares matter for commuting families across urban districts（@S1，第5至8頁）."]
+    )
+    assert profile.integral_citation_ratio == 0.0
+
+
+# ---------------------------------------------------------------------------
+# L4: Child AI-use declaration provenance slicing after roll-forward
+# ---------------------------------------------------------------------------
+
+
+def test_ai_declaration_slices_provenance_after_last_rolled_forward() -> None:
+    events = [
+        {"event_type": "contract_saved"},
+        {"event_type": "plan_approved"},
+        {"event_type": "writing_sheet_imported"},
+        {"event_type": "evidence_saved"},
+        {"event_type": "manuscript_saved"},
+        {"event_type": "review_verdict_saved"},
+        {"event_type": "compiled"},
+        None,
+        "non-mapping-entry",
+        {"event_type": " rolled_forward "},
+        {"event_type": "writing_sheet_skipped"},
+        {"event_type": "manuscript_saved"},
+    ]
+    decl = build_ai_use_declaration(
+        essay_id="URB9901-2",
+        question="Does congestion pricing improve bus reliability?",
+        genre="essay",
+        body_words=650,
+        verified_source_count=3,
+        cited_source_count=2,
+        student_seed_count=0,
+        provenance_events=events,  # type: ignore[arg-type]
+        review_passed=False,
+        student_approved=False,
+    )
+    assert "writing_sheet_imported" not in decl["checkpoints_approved"]
+    assert "writing_sheet_skipped" in decl["checkpoints_approved"]
+    assert "plan_approved" not in decl["checkpoints_approved"]
+    assert "voice_anchoring" not in decl["stages_assisted"]
+    assert "formatting_and_compilation" not in decl["stages_assisted"]
+    assert "drafting_assistance" in decl["stages_assisted"]
+
+
+def test_ai_declaration_multiple_rolled_forward_and_no_rolled_forward() -> None:
+    multi_events = [
+        {"event_type": "writing_sheet_imported"},
+        {"event_type": "rolled_forward"},
+        {"event_type": "plan_approved"},
+        {"event_type": "rolled_forward"},
+        {"event_type": "writing_sheet_skipped"},
+        42,
+    ]
+    child = build_ai_use_declaration(
+        essay_id="URB9901-3",
+        question="Question?",
+        genre="essay",
+        body_words=0,
+        verified_source_count=0,
+        cited_source_count=0,
+        student_seed_count=0,
+        provenance_events=multi_events,  # type: ignore[arg-type]
+        review_passed=False,
+        student_approved=False,
+    )
+    assert child["checkpoints_approved"] == ["writing_sheet_skipped"]
+    assert child["stages_assisted"] == []
+
+    # Without rolled_forward, all events remain visible.
+    v1 = build_ai_use_declaration(
+        essay_id="URB9901-1",
+        question="Question?",
+        genre="essay",
+        body_words=0,
+        verified_source_count=0,
+        cited_source_count=0,
+        student_seed_count=0,
+        provenance_events=[{"event_type": "writing_sheet_imported"}],
+        review_passed=False,
+        student_approved=False,
+    )
+    assert "writing_sheet_imported" in v1["checkpoints_approved"]
+    assert "voice_anchoring" in v1["stages_assisted"]
+
+    # rolled_forward as the very last event yields empty scoped event_types.
+    fresh = build_ai_use_declaration(
+        essay_id="URB9901-4",
+        question="Question?",
+        genre="essay",
+        body_words=0,
+        verified_source_count=0,
+        cited_source_count=0,
+        student_seed_count=0,
+        provenance_events=[
+            {"event_type": "writing_sheet_imported"},
+            {"event_type": "rolled_forward"},
+        ],
+        review_passed=False,
+        student_approved=False,
+    )
+    assert fresh["checkpoints_approved"] == []
+    assert fresh["stages_assisted"] == []

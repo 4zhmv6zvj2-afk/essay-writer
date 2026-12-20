@@ -92,6 +92,9 @@ _ENV_SECRETS = (
 _EMAIL = re.compile(
     r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
+_FULLWIDTH_EMAIL_TRANS = str.maketrans(
+    {**{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)}, 0xFE6B: ord("@"), 0xFE52: ord(".")}
+)
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(
     rf"""Bearer[ \t]+(?!{re.escape(REDACTED)})"""
@@ -324,6 +327,24 @@ def stored_secret_values() -> list[str]:
     return found
 
 
+def _sub_emails(text: str, replacement: str) -> str:
+    """Replace ASCII and full-width/small-form emails without altering surrounding Unicode or paths."""
+    if "@" not in text and "＠" not in text and "﹫" not in text:
+        return text
+    folded = text.translate(_FULLWIDTH_EMAIL_TRANS)
+    spans = [match.span() for match in _EMAIL.finditer(folded)]
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def _mask_known_patterns(text: str) -> str:
     """Redact common secret tokens, credentials, and emails without altering filesystem paths."""
     cleaned = text
@@ -365,7 +386,7 @@ def _mask_known_patterns(text: str) -> str:
     cleaned = _GOOGLE_CLIENT_SECRET.sub(REDACTED, cleaned)
     cleaned = _OPENROUTER_KEY.sub(REDACTED, cleaned)
     cleaned = _TOKEN.sub(REDACTED, cleaned)
-    cleaned = _EMAIL.sub(REDACTED, cleaned)
+    cleaned = _sub_emails(cleaned, REDACTED)
     return cleaned
 
 

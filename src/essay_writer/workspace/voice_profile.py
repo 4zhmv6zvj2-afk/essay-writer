@@ -140,6 +140,9 @@ _DEFAULT_SAMPLE_CEILING: tuple[str, ...] = (
 _EMAIL_RE = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+){0,8}\.[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
+_FULLWIDTH_EMAIL_TRANS = str.maketrans(
+    {**{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)}, 0xFE6B: ord("@"), 0xFE52: ord(".")}
+)
 _UNIX_PATH_RE = re.compile(
     r"(?<!\w)(?:~|/(?:Users|home|private|Volumes|workspace|var|tmp|opt|etc))(?:/[^\s,;)\]>\"'/]+)+",
     re.IGNORECASE,
@@ -350,9 +353,26 @@ def _drop_token_keep_sentence_period(match: re.Match[str]) -> str:
     return "." if token.endswith(".") else ""
 
 
+def _sub_emails(text: str, replacement: str) -> str:
+    if "@" not in text and "＠" not in text and "﹫" not in text:
+        return text
+    folded = text.translate(_FULLWIDTH_EMAIL_TRANS)
+    spans = [match.span() for match in _EMAIL_RE.finditer(folded)]
+    if not spans:
+        return text
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        parts.append(text[cursor:start])
+        parts.append(replacement)
+        cursor = end
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def _strip_inline_sensitive_tokens(text: str) -> str:
     cleaned = strip_control_and_bidi(text)
-    cleaned = _EMAIL_RE.sub("", cleaned)
+    cleaned = _sub_emails(cleaned, "")
     cleaned = _INLINE_STUDENT_ID_RE.sub("", cleaned)
     cleaned = _URL_RE.sub(_drop_token_keep_sentence_period, cleaned)
     cleaned = _DOI_RE.sub(_drop_token_keep_sentence_period, cleaned)
