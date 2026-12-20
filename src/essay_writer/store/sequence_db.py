@@ -1266,17 +1266,41 @@ class SequenceStore:
                 return None
             return ManuscriptIR.from_dict(json.loads(row[0]))
 
-    def list_manuscript_revisions(self) -> list[tuple[int, str, str]]:
+    def list_manuscript_revisions(
+        self,
+        *,
+        tail_limit: int | None = None,
+    ) -> list[tuple[int, str, str]]:
         with self._read_conn() as conn:
             if conn is None:
                 return []
-            rows = conn.execute(
-                """
-                SELECT revision, ir_sha256, created_at
-                FROM manuscript_revisions
-                ORDER BY revision ASC
-                """
-            ).fetchall()
+            if tail_limit is not None:
+                if (
+                    isinstance(tail_limit, bool)
+                    or not isinstance(tail_limit, int)
+                    or tail_limit < 0
+                ):
+                    raise ValueError(f"tail_limit must be a non-negative int, got {tail_limit!r}")
+                if tail_limit == 0:
+                    return []
+                rows = conn.execute(
+                    """
+                    SELECT revision, ir_sha256, created_at
+                    FROM manuscript_revisions
+                    ORDER BY revision DESC
+                    LIMIT ?
+                    """,
+                    (tail_limit,),
+                ).fetchall()
+                rows.reverse()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT revision, ir_sha256, created_at
+                    FROM manuscript_revisions
+                    ORDER BY revision ASC
+                    """
+                ).fetchall()
             return [(int(rev), str(sha), str(ts)) for rev, sha, ts in rows]
 
     # --- ReviewVerdicts ---
@@ -1350,6 +1374,41 @@ class SequenceStore:
             if row is None:
                 return None
             return ReviewVerdict.from_dict(json.loads(row[0]))
+
+    def list_review_verdicts(
+        self,
+        *,
+        tail_limit: int | None = None,
+    ) -> list[ReviewVerdict]:
+        with self._read_conn() as conn:
+            if conn is None:
+                return []
+            if tail_limit is not None:
+                if (
+                    isinstance(tail_limit, bool)
+                    or not isinstance(tail_limit, int)
+                    or tail_limit < 0
+                ):
+                    raise ValueError(f"tail_limit must be a non-negative int, got {tail_limit!r}")
+                if tail_limit == 0:
+                    return []
+                rows = conn.execute(
+                    """
+                    SELECT payload_json FROM review_verdicts
+                    ORDER BY id DESC
+                    LIMIT ?
+                    """,
+                    (tail_limit,),
+                ).fetchall()
+                rows.reverse()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT payload_json FROM review_verdicts
+                    ORDER BY id ASC
+                    """
+                ).fetchall()
+            return [ReviewVerdict.from_dict(json.loads(row[0])) for row in rows]
 
     def load_passing_verdict_for(self, ir_sha256: str) -> ReviewVerdict | None:
         if not isinstance(ir_sha256, str) or not ir_sha256.strip():
@@ -1513,6 +1572,37 @@ class SequenceStore:
                     ORDER BY id ASC
                     """
                 ).fetchall()
+            return [
+                {
+                    "id": int(ev_id),
+                    "event_type": str(ev_type),
+                    "actor": str(actor),
+                    "summary": str(summary),
+                    "details": json.loads(details_json),
+                    "created_at": str(created_at),
+                }
+                for ev_id, ev_type, actor, summary, details_json, created_at in rows
+            ]
+
+    def list_provenance_tail(self, limit: int) -> list[dict[str, Any]]:
+        """Return the last ``limit`` provenance events in ascending chronological order."""
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+            raise ValueError(f"limit must be a non-negative int, got {limit!r}")
+        if limit == 0:
+            return []
+        with self._read_conn() as conn:
+            if conn is None:
+                return []
+            rows = conn.execute(
+                """
+                SELECT id, event_type, actor, summary, details_json, created_at
+                FROM provenance_events
+                ORDER BY id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            rows.reverse()
             return [
                 {
                     "id": int(ev_id),
@@ -1905,6 +1995,86 @@ class SequenceStore:
             else:
                 resolved[k] = str(workspace_root() / ref)
         return resolved
+
+    def load_compiled_deliverable_hashes(self, ir_sha256: str | None = None) -> dict[str, str]:
+        """Return recorded SHA-256 hex digests keyed by deliverable filename for the compiled revision."""
+        if not self.is_compiled_for(ir_sha256):
+            return {}
+        target_sha = ir_sha256.strip() if isinstance(ir_sha256, str) and ir_sha256.strip() else ""
+        if not target_sha:
+            latest = self.load_latest_manuscript()
+            target_sha = latest.ir_sha256 if latest is not None else ""
+        hashes: dict[str, str] = {}
+        with self._read_conn() as conn:
+            if conn is None:
+                return {}
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (_COMPILED_DELIVERABLES_META_KEY,),
+            ).fetchone()
+            if row is not None and isinstance(row[0], str):
+                try:
+                    parsed = json.loads(row[0])
+                except json.JSONDecodeError:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    raw_hashes = parsed.get("sha256")
+                    if isinstance(raw_hashes, dict):
+                        for name, digest in raw_hashes.items():
+                            if (
+                                isinstance(name, str)
+                                and name.strip()
+                                and isinstance(digest, str)
+                                and digest.strip()
+                            ):
+                                hashes[Path(name.strip()).name] = digest.strip().lower()
+                    for path_key, sha_key in (
+                        ("docx_path", "docx_sha256"),
+                        ("findings_path", "findings_sha256"),
+                        ("comments_path", "comments_sha256"),
+                        ("track_changes_path", "track_changes_sha256"),
+                        ("provenance_path", "provenance_sha256"),
+                    ):
+                        raw_path = parsed.get(path_key)
+                        raw_sha = parsed.get(sha_key)
+                        if (
+                            isinstance(raw_path, str)
+                            and raw_path.strip()
+                            and isinstance(raw_sha, str)
+                            and raw_sha.strip()
+                        ):
+                            hashes.setdefault(Path(raw_path.strip()).name, raw_sha.strip().lower())
+            ev_row = conn.execute(
+                "SELECT details_json FROM provenance_events WHERE event_type = 'compiled' "
+                "ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if ev_row is not None and isinstance(ev_row[0], str):
+                try:
+                    details = json.loads(ev_row[0])
+                except json.JSONDecodeError:
+                    details = None
+                if isinstance(details, dict):
+                    ev_ir = details.get("ir_sha256")
+                    if isinstance(ev_ir, str) and bool(target_sha) and ev_ir.strip() == target_sha:
+                        for file_key, sha_key in (
+                            ("docx_file", "docx_sha256"),
+                            ("findings_file", "findings_sha256"),
+                            ("comments_file", "comments_sha256"),
+                            ("track_changes_file", "track_changes_sha256"),
+                            ("provenance_file", "provenance_sha256"),
+                        ):
+                            raw_name = details.get(file_key)
+                            raw_sha = details.get(sha_key)
+                            if (
+                                isinstance(raw_name, str)
+                                and raw_name.strip()
+                                and isinstance(raw_sha, str)
+                                and raw_sha.strip()
+                            ):
+                                hashes.setdefault(
+                                    Path(raw_name.strip()).name, raw_sha.strip().lower()
+                                )
+        return hashes
 
     # --- Per-version completion archiving & roll-forward state ---
 

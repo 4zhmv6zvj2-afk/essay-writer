@@ -1466,6 +1466,35 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Not reviewed yet. Hover or select for details.",
     ):
         assert old_copy not in html, f"Old passive phrasing leaked into sources.html: {old_copy}"
+    # Progress & Review tab, interactive flow graph, and bottom detail panel tokens
+    for token in (
+        'role="tablist"',
+        "tab-sources",
+        "tab-progress",
+        "Citations &amp; Sources",
+        "Progress &amp; Review",
+        "flow-canvas",
+        "flow-node-reviewer",
+        "flow-edge-pill",
+        "detail-panel",
+        "content-wide",
+        "radial-gradient",
+        "Changes the Reviewer asked the Writer to make",
+        "Claim-by-claim check",
+        "Open Word file",
+        "reviewer_to_writer",
+        "reviewer_to_final",
+        'role="tabpanel"',
+        "aria-labelledby",
+        "filter-row[hidden]{display:none}",
+        "data-focus-key",
+        "Decision AI \\xB7 Claim check",
+        "PDF checks plus Decision AI",
+    ):
+        assert token in html, f"Missing required Progress & Review token in sources.html: {token}"
+    assert html.index('id="tab-progress"') < html.index('id="tab-sources"')
+    assert 'aria-labelledby="tab-progress"' in html
+    assert 'aria-label="Filter sources by status" hidden' in html
     for jargon in (
         "sealed review",
         "support flags",
@@ -1476,8 +1505,41 @@ def test_sources_html_bundle_static_invariants() -> None:
         "PDF matched",
         "PDF file missing",
         "Double-checked against text & PDF pages",
+        "ir_sha256",
+        "sequence.db",
+        "?mode=ro",
+        "read-only DB",
+        "pending_tx",
+        "RevisionTicket",
+        "ClaimSupportNote",
+        "ManuscriptIR",
     ):
         assert jargon not in html, f"Engineering jargon leaked into sources.html: {jargon}"
+    for word_jargon in ("stdio", "provenance", "actor"):
+        assert not re.search(rf"\b{re.escape(word_jargon)}\b", html), (
+            f"Technical word leaked into sources.html: {word_jargon}"
+        )
+    # Check our own UI source files strictly (the bundled @modelcontextprotocol/ext-apps SDK
+    # includes its own "[MCP Apps]" console warnings and role schema literal "assistant").
+    for ui_src in ("index.html", "main.ts", "styles.css"):
+        src_text = (REPO / "ui" / "sources" / "src" / ui_src).read_text(encoding="utf-8")
+        for ui_jargon in (
+            "ir_sha256",
+            "sequence.db",
+            "?mode=ro",
+            "read-only DB",
+            "pending_tx",
+            "RevisionTicket",
+            "ClaimSupportNote",
+            "ManuscriptIR",
+        ):
+            assert ui_jargon not in src_text, (
+                f"Engineering jargon leaked into ui/sources/src/{ui_src}: {ui_jargon}"
+            )
+        for ui_word in ("MCP", "stdio", "provenance", "actor", "assistant"):
+            assert not re.search(rf"\b{re.escape(ui_word)}\b", src_text), (
+                f"Technical word leaked into ui/sources/src/{ui_src}: {ui_word}"
+            )
     assert "ref-box" not in html, (
         "Always-visible .ref-box should be replaced by Full citation toggle"
     )

@@ -298,6 +298,126 @@ def test_sequence_store_readonly_enforces_sqlite_level_write_refusal(
             conn.execute("DELETE FROM manuscript_revisions")
 
 
+def test_sequence_store_list_review_verdicts_chronological_and_readonly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, folder = _make_sequence_folder(root)
+    store = SequenceStore(seq_id)
+
+    # Missing database returns empty list without creating files.
+    assert store.list_review_verdicts() == []
+    assert not (folder / SEQUENCE_DB_NAME).exists()
+
+    # Initialized DB with zero verdicts returns empty list.
+    store.initialize()
+    assert store.list_review_verdicts() == []
+
+    ms_v1 = store.save_manuscript(_sample_manuscript(seq_id, revision=1))
+    ms_v2 = store.save_manuscript(_sample_manuscript(seq_id, revision=2))
+    v1 = ReviewVerdict(
+        ir_sha256=ms_v1.ir_sha256,
+        passed=False,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        created_at="2026-01-01T10:00:00+00:00",
+        examiner_summary="First pass requested revisions.",
+    )
+    v2 = ReviewVerdict(
+        ir_sha256=ms_v2.ir_sha256,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        created_at="2026-01-01T11:00:00+00:00",
+        examiner_summary="Second pass approved.",
+    )
+    store.save_review_verdict(v1)
+    store.save_review_verdict(v2)
+
+    assert store.list_review_verdicts() == [v1, v2]
+    assert store.load_latest_review_verdict() == v2
+
+    # Strictly read-only handle reads chronological history with zero sidecars or byte delta.
+    db_path = folder / SEQUENCE_DB_NAME
+    before_bytes = db_path.read_bytes()
+    ro_store = SequenceStore.open_readonly(seq_id)
+    assert ro_store.list_review_verdicts() == [v1, v2]
+    assert ro_store.list_review_verdicts(tail_limit=1) == [v2]
+    assert ro_store.list_manuscript_revisions(tail_limit=1)[0][0] == 2
+    # Ascending list_provenance(limit=...) stays ascending from start; tail helper returns newest.
+    first_two = ro_store.list_provenance(limit=2)
+    last_two = ro_store.list_provenance_tail(2)
+    assert len(first_two) == 2 and len(last_two) == 2
+    assert first_two[0]["id"] < first_two[1]["id"]
+    assert last_two[0]["id"] < last_two[1]["id"]
+    assert last_two[-1]["id"] >= first_two[-1]["id"]
+    assert db_path.read_bytes() == before_bytes
+    assert sorted(p.name for p in folder.glob("sequence.db*")) == [SEQUENCE_DB_NAME]
+
+
+def test_sequence_store_load_compiled_deliverable_hashes_sources(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = setup_workspace(tmp_path, monkeypatch)
+    seq_id, _folder = _make_sequence_folder(root)
+    store = SequenceStore(seq_id)
+    ms = store.save_manuscript(_sample_manuscript(seq_id, revision=1))
+
+    # 1. Explicit sha256 map in compiled_deliverables_json.
+    h_docx = "a" * 64
+    h_find = "b" * 64
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={
+            "docx_path": f"{seq_id}-final.docx",
+            "findings_path": f"{seq_id}-findings.docx",
+        },
+        deliverable_hashes={
+            f"{seq_id}-final.docx": h_docx,
+            f"{seq_id}-findings.docx": h_find,
+        },
+    )
+    hashes = store.load_compiled_deliverable_hashes(ms.ir_sha256)
+    assert hashes[f"{seq_id}-final.docx"] == h_docx
+    assert hashes[f"{seq_id}-findings.docx"] == h_find
+
+    # 2. Fallback to latest 'compiled' provenance event when meta lacks hashes.
+    h_prov_docx = "c" * 64
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={"docx_path": f"{seq_id}-final.docx"},
+    )
+    store.append_provenance(
+        "compiled",
+        actor="system",
+        summary="Compiled final",
+        details={
+            "ir_sha256": ms.ir_sha256,
+            "docx_file": f"{seq_id}-final.docx",
+            "docx_sha256": h_prov_docx,
+        },
+    )
+    assert store.load_compiled_deliverable_hashes(ms.ir_sha256)[f"{seq_id}-final.docx"] == (
+        h_prov_docx
+    )
+
+    # 3. Fail closed when the latest 'compiled' provenance event omits or corrupts ir_sha256.
+    for bad_details in (
+        {"docx_file": f"{seq_id}-final.docx", "docx_sha256": "d" * 64},
+        {"ir_sha256": 123, "docx_file": f"{seq_id}-final.docx", "docx_sha256": "e" * 64},
+        {"ir_sha256": None, "docx_file": f"{seq_id}-final.docx", "docx_sha256": "f" * 64},
+    ):
+        store.append_provenance(
+            "compiled",
+            actor="system",
+            summary="Compiled without valid ir_sha256",
+            details=bad_details,
+        )
+        assert store.load_compiled_deliverable_hashes(ms.ir_sha256) == {}
+
+
 def test_sequence_store_refuses_repo_writes_and_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

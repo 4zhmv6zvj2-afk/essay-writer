@@ -13,6 +13,103 @@ type SourceVerificationStatus =
   | "review_outdated"
   | "unreviewed";
 type FilterKey = "all" | SourceStatus;
+type TabKey = "sources" | "progress";
+type FlowNodeId = "you" | "writer" | "fact_check" | "reviewer" | "final";
+type ActivityTone = "neutral" | "info" | "ok" | "warn" | "danger";
+
+interface ActivityRoleSummary {
+  role_id: "you" | "writer" | "fact_check" | "reviewer";
+  label: string;
+  description: string;
+  badge: string;
+  status_label: string;
+  tone: ActivityTone;
+  step_count: number;
+}
+
+interface ActivityFlowEdge {
+  edge_id: string;
+  from_node: FlowNodeId;
+  to_node: FlowNodeId;
+  label: string;
+  tone: ActivityTone;
+  active: boolean;
+  event_ids: string[];
+}
+
+interface ActivityRequestedChange {
+  section_label: string;
+  reason: string;
+  excerpt: string;
+  suggested_action: string;
+  severity: "blocker" | "advisory";
+}
+
+interface ActivityClaimCheck {
+  section_label: string;
+  source_id: string;
+  status_label: "Supported" | "Needs revision";
+  essay_claim: string;
+  source_says: string;
+  suggested_fix: string;
+  severity: "blocker" | "advisory";
+}
+
+interface ActivityDeliverable {
+  key: string;
+  label: string;
+  filename: string;
+  file_uri: string | null;
+}
+
+interface ActivityTimelineEvent {
+  event_id: string;
+  kind: string;
+  sender_role: "you" | "writer" | "fact_check" | "reviewer";
+  recipient_role: FlowNodeId;
+  sender_label: string;
+  recipient_label: string;
+  title: string;
+  summary: string;
+  timestamp: string;
+  round_label: string;
+  review_round: number | null;
+  status_label: string;
+  tone: ActivityTone;
+  draft_match_label: string;
+  draft_is_current: boolean;
+  updated_sections: string[];
+  examiner_summary: string;
+  requested_changes: ActivityRequestedChange[];
+  claim_checks: ActivityClaimCheck[];
+  fact_check_items: string[];
+  deliverables: ActivityDeliverable[];
+}
+
+interface FinalWordReadiness {
+  is_ready: boolean;
+  headline: string;
+  detail: string;
+  status_label: string;
+  tone: ActivityTone;
+  deliverables: ActivityDeliverable[];
+}
+
+interface ActivityViewPayload {
+  schema_version: number;
+  ui_language: string;
+  roles: ActivityRoleSummary[];
+  flow_edges: ActivityFlowEdge[];
+  events: ActivityTimelineEvent[];
+  readiness: FinalWordReadiness;
+  latest_draft_number: number | null;
+  review_round_count: number;
+  empty_reason: string | null;
+}
+
+type FlowSelection =
+  | { kind: "node"; id: FlowNodeId }
+  | { kind: "edge"; id: string };
 
 interface EssayProjectOption {
   essay_id: string;
@@ -136,6 +233,7 @@ interface SourcesViewPayload {
   manuscript_sha_short: string;
   review_sha_short: string;
   decision_ai_audit: DecisionAuditSummary | null;
+  activity: ActivityViewPayload | null;
 }
 
 const ToggleAuxPaneResultSchema = z
@@ -216,14 +314,22 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
 const app = new App({ name: "Essay Writer Sources", version: "0.17.1" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
+let activeTab: TabKey = "progress";
 let activeFilter: FilterKey = "all";
+let flowSelection: FlowSelection | null = null;
+let selectedEventId: string | null = null;
+let selectedForEssayId: string | null = null;
+let pendingFocusKey: string | null = null;
 let requestSeq = 0;
 let isLoading = false;
 let canOpenPdfPane = true;
 let canUpdateModelContext = false;
 
+const toolbarInner = document.getElementById("toolbar-inner") as HTMLElement;
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
+const tabSourcesBtn = document.getElementById("tab-sources") as HTMLButtonElement;
+const tabProgressBtn = document.getElementById("tab-progress") as HTMLButtonElement;
 const filterRow = document.getElementById("filter-row") as HTMLElement;
 const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
 const contentEl = document.getElementById("content") as HTMLElement;
@@ -308,10 +414,18 @@ function sanitizeSingleLine(text: string, maxLen: number): string {
 }
 
 function validPdfUri(value: unknown): string | null {
+  return validConfinedFileUri(value, ".pdf");
+}
+
+function validDocxUri(value: unknown): string | null {
+  return validConfinedFileUri(value, ".docx");
+}
+
+function validConfinedFileUri(value: unknown, ext: ".pdf" | ".docx"): string | null {
   if (typeof value !== "string" || !value.startsWith("file:///")) {
     return null;
   }
-  if (value.includes("\\") || value.includes("?") || value.includes("#")) {
+  if (value.includes("\\") || value.includes("?") || value.includes("#") || value.includes("%25")) {
     return null;
   }
   if (hasForbiddenControlOrBidi(value)) {
@@ -323,19 +437,170 @@ function validPdfUri(value: unknown): string | null {
   } catch {
     return null;
   }
-  if (!decoded.startsWith("/") || decoded.includes("\\") || hasForbiddenControlOrBidi(decoded)) {
+  if (
+    !decoded.startsWith("/") ||
+    decoded.startsWith("//") ||
+    decoded.includes("\\") ||
+    hasForbiddenControlOrBidi(decoded)
+  ) {
     return null;
   }
   const segments = decoded.split("/");
-  if (segments.some((seg) => seg === "..")) {
+  if (segments.some((seg) => seg === ".." || (seg.length > 0 && seg.startsWith(".")))) {
     return null;
   }
-  const filename = segments[segments.length - 1].trim();
+  const filename = segments[segments.length - 1];
   const lower = filename.toLowerCase();
-  if (!filename || lower === ".pdf" || !lower.endsWith(".pdf")) {
+  if (!filename || lower === ext || !lower.endsWith(ext)) {
     return null;
   }
   return value;
+}
+
+function asTone(value: unknown): ActivityTone {
+  return value === "ok" || value === "info" || value === "warn" || value === "danger"
+    ? value
+    : "neutral";
+}
+
+function asRoleId(value: unknown): "you" | "writer" | "fact_check" | "reviewer" {
+  return value === "you" || value === "writer" || value === "fact_check" || value === "reviewer"
+    ? value
+    : "writer";
+}
+
+function asFlowNodeId(value: unknown): FlowNodeId {
+  return value === "you" ||
+    value === "writer" ||
+    value === "fact_check" ||
+    value === "reviewer" ||
+    value === "final"
+    ? value
+    : "writer";
+}
+
+function parseActivityDeliverables(raw: unknown): ActivityDeliverable[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const out: ActivityDeliverable[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const filename = asString(entry.filename).trim();
+    if (!filename) {
+      continue;
+    }
+    out.push({
+      key: asString(entry.key),
+      label: asString(entry.label, "Word file (.docx)"),
+      filename,
+      file_uri: validDocxUri(entry.file_uri),
+    });
+  }
+  return out;
+}
+
+function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const roles: ActivityRoleSummary[] = Array.isArray(raw.roles)
+    ? raw.roles.filter(isRecord).map((r) => ({
+        role_id: asRoleId(r.role_id),
+        label: asString(r.label),
+        description: asString(r.description),
+        badge: asString(r.badge),
+        status_label: asString(r.status_label),
+        tone: asTone(r.tone),
+        step_count: parseNonNegInt(r.step_count),
+      }))
+    : [];
+
+  const flow_edges: ActivityFlowEdge[] = Array.isArray(raw.flow_edges)
+    ? raw.flow_edges.filter(isRecord).map((e) => ({
+        edge_id: asString(e.edge_id),
+        from_node: asFlowNodeId(e.from_node),
+        to_node: asFlowNodeId(e.to_node),
+        label: asString(e.label),
+        tone: asTone(e.tone),
+        active: asBool(e.active),
+        event_ids: asStringArray(e.event_ids),
+      }))
+    : [];
+
+  const events: ActivityTimelineEvent[] = Array.isArray(raw.events)
+    ? raw.events.filter(isRecord).map((ev) => ({
+        event_id: asString(ev.event_id),
+        kind: asString(ev.kind),
+        sender_role: asRoleId(ev.sender_role),
+        recipient_role: asFlowNodeId(ev.recipient_role),
+        sender_label: asString(ev.sender_label),
+        recipient_label: asString(ev.recipient_label),
+        title: asString(ev.title),
+        summary: asString(ev.summary),
+        timestamp: asString(ev.timestamp),
+        round_label: asString(ev.round_label),
+        review_round:
+          typeof ev.review_round === "number" && Number.isInteger(ev.review_round)
+            ? ev.review_round
+            : null,
+        status_label: asString(ev.status_label),
+        tone: asTone(ev.tone),
+        draft_match_label: asString(ev.draft_match_label),
+        draft_is_current: asBool(ev.draft_is_current),
+        updated_sections: asStringArray(ev.updated_sections),
+        examiner_summary: asString(ev.examiner_summary),
+        requested_changes: Array.isArray(ev.requested_changes)
+          ? ev.requested_changes.filter(isRecord).map((c) => ({
+              section_label: asString(c.section_label),
+              reason: asString(c.reason),
+              excerpt: asString(c.excerpt),
+              suggested_action: asString(c.suggested_action),
+              severity: c.severity === "advisory" ? "advisory" : "blocker",
+            }))
+          : [],
+        claim_checks: Array.isArray(ev.claim_checks)
+          ? ev.claim_checks.filter(isRecord).map((c) => ({
+              section_label: asString(c.section_label),
+              source_id: asString(c.source_id),
+              status_label: c.status_label === "Needs revision" ? "Needs revision" : "Supported",
+              essay_claim: asString(c.essay_claim),
+              source_says: asString(c.source_says),
+              suggested_fix: asString(c.suggested_fix),
+              severity: c.severity === "blocker" ? "blocker" : "advisory",
+            }))
+          : [],
+        fact_check_items: asStringArray(ev.fact_check_items),
+        deliverables: parseActivityDeliverables(ev.deliverables),
+      }))
+    : [];
+
+  const rawReadiness = isRecord(raw.readiness) ? raw.readiness : {};
+  const readiness: FinalWordReadiness = {
+    is_ready: asBool(rawReadiness.is_ready),
+    headline: asString(rawReadiness.headline, "Not ready yet"),
+    detail: asString(rawReadiness.detail),
+    status_label: asString(rawReadiness.status_label, "Not started"),
+    tone: asTone(rawReadiness.tone),
+    deliverables: parseActivityDeliverables(rawReadiness.deliverables),
+  };
+
+  return {
+    schema_version: asInt(raw.schema_version, 1),
+    ui_language: asString(raw.ui_language, "en"),
+    roles,
+    flow_edges,
+    events,
+    readiness,
+    latest_draft_number:
+      typeof raw.latest_draft_number === "number" && Number.isInteger(raw.latest_draft_number)
+        ? raw.latest_draft_number
+        : null,
+    review_round_count: parseNonNegInt(raw.review_round_count),
+    empty_reason: asOptString(raw.empty_reason),
+  };
 }
 
 function parseNonNegInt(value: unknown): number {
@@ -571,6 +836,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     manuscript_sha_short: asString(candidate.manuscript_sha_short).trim(),
     review_sha_short: asString(candidate.review_sha_short).trim(),
     decision_ai_audit,
+    activity: parseActivityPayload(candidate.activity),
   };
 }
 
@@ -977,11 +1243,13 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
 }
 
 function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
-  const hasMeta =
-    Boolean(payload.referencing_style_label) ||
-    Boolean(payload.phase) ||
-    payload.read_only ||
-    payload.review_passed !== null;
+  const isProgress = activeTab === "progress";
+  const hasMeta = isProgress
+    ? Boolean(payload.referencing_style_label) || payload.read_only
+    : Boolean(payload.referencing_style_label) ||
+      Boolean(payload.phase) ||
+      payload.read_only ||
+      payload.review_passed !== null;
   if (!payload.essay_title && !payload.essay_question && !hasMeta) {
     return null;
   }
@@ -998,7 +1266,7 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     if (payload.referencing_style_label) {
       textItems.push(payload.referencing_style_label);
     }
-    if (payload.phase) {
+    if (!isProgress && payload.phase) {
       textItems.push(formatPhase(payload.phase));
     }
     textItems.forEach((item, index) => {
@@ -1010,7 +1278,7 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     if (payload.read_only) {
       meta.appendChild(el("span", "pill pill-warning", "Read-only"));
     }
-    if (payload.review_passed !== null) {
+    if (!isProgress && payload.review_passed !== null) {
       if (!payload.review_is_current) {
         meta.appendChild(el("span", "pill pill-warning", "Review outdated"));
       } else if (payload.review_passed) {
@@ -1347,16 +1615,851 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   return article;
 }
 
+function tonePillClass(tone: ActivityTone): string {
+  if (tone === "ok") {
+    return "pill pill-cited";
+  }
+  if (tone === "info") {
+    return "pill pill-planned";
+  }
+  if (tone === "warn") {
+    return "pill pill-warning";
+  }
+  if (tone === "danger") {
+    return "pill pill-danger";
+  }
+  return "pill pill-unused";
+}
+
+function defaultFlowSelection(activity: ActivityViewPayload): FlowSelection {
+  if (activity.events.some((ev) => ev.kind === "review_round")) {
+    return { kind: "node", id: "reviewer" };
+  }
+  if (activity.readiness.is_ready) {
+    return { kind: "node", id: "final" };
+  }
+  if (activity.latest_draft_number !== null) {
+    return { kind: "node", id: "writer" };
+  }
+  return { kind: "node", id: "you" };
+}
+
+function ensureFlowSelection(essayId: string | null, activity: ActivityViewPayload): FlowSelection {
+  if (selectedForEssayId !== essayId || flowSelection === null) {
+    selectedForEssayId = essayId;
+    flowSelection = defaultFlowSelection(activity);
+    selectedEventId = null;
+  }
+  return flowSelection;
+}
+
+function selectFlow(
+  next: FlowSelection,
+  eventId: string | null = null,
+  focusKey: string | null = null,
+): void {
+  flowSelection = next;
+  selectedEventId = eventId;
+  pendingFocusKey = focusKey;
+  render();
+}
+
+function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "flow-svg");
+  svg.setAttribute("viewBox", "0 0 940 216");
+  svg.setAttribute("aria-hidden", "true");
+
+  const defs = document.createElementNS(ns, "defs");
+  const markerTones: Array<{ id: string; color: string }> = [
+    { id: "neutral", color: "var(--ui-border-primary)" },
+    { id: "ok", color: "var(--ui-text-success)" },
+    { id: "info", color: "var(--ui-text-info)" },
+    { id: "warn", color: "var(--ui-text-warning)" },
+    { id: "danger", color: "var(--ui-text-danger)" },
+  ];
+  for (const mt of markerTones) {
+    const marker = document.createElementNS(ns, "marker");
+    marker.setAttribute("id", `flow-arrow-${mt.id}`);
+    marker.setAttribute("viewBox", "0 0 10 10");
+    marker.setAttribute("refX", "8");
+    marker.setAttribute("refY", "5");
+    marker.setAttribute("markerWidth", "6");
+    marker.setAttribute("markerHeight", "6");
+    marker.setAttribute("orient", "auto-start-reverse");
+    const head = document.createElementNS(ns, "path");
+    head.setAttribute("d", "M 1 1.5 L 8.5 5 L 1 8.5 z");
+    head.setAttribute("fill", mt.color);
+    marker.appendChild(head);
+    defs.appendChild(marker);
+  }
+  svg.appendChild(defs);
+
+  const paths: Record<string, string> = {
+    you_to_writer: "M 168 94 L 201 94",
+    writer_to_fact_check: "M 357 94 L 390 94",
+    fact_check_to_reviewer: "M 546 94 L 579 94",
+    reviewer_to_final: "M 735 94 L 768 94",
+    reviewer_to_writer: "M 659 142 C 659 196, 281 196, 281 145",
+  };
+
+  for (const edge of edges) {
+    if (!Object.prototype.hasOwnProperty.call(paths, edge.edge_id)) {
+      continue;
+    }
+    const d = paths[edge.edge_id];
+    const isSelected = selection.kind === "edge" && selection.id === edge.edge_id;
+    const isLoop = edge.edge_id === "reviewer_to_writer";
+    const classes = ["flow-edge-path"];
+    if (isLoop) {
+      classes.push("flow-edge-path-loop");
+    }
+    if (edge.tone !== "neutral") {
+      classes.push(`flow-edge-path-${edge.tone}`);
+    }
+    if (!edge.active && !isSelected) {
+      classes.push("flow-edge-path-inactive");
+    }
+    if (isSelected) {
+      classes.push("flow-edge-path-selected");
+    }
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("class", classes.join(" "));
+    path.setAttribute("marker-end", `url(#flow-arrow-${edge.tone})`);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+const DECISION_STAGE_LABELS: Record<string, string> = {
+  claim_audit_text: "Decision AI · Claim check",
+  claim_audit_visual: "Decision AI · PDF page check",
+  plan_audit: "Decision AI · Plan check",
+  discovery_rerank: "Decision AI · Source ranking",
+};
+
+interface DecisionAiSummary {
+  hasDecisionAi: boolean;
+  stagePills: string[];
+  verdictPill: { label: string; tone: ActivityTone } | null;
+  usedLocalBackup: boolean;
+}
+
+function summarizeDecisionAi(payload: SourcesViewPayload): DecisionAiSummary {
+  const lanes = payload.decision_ai_audit?.lanes ?? [];
+  const usedLocalBackup = (payload.decision_ai_audit?.fallback_to_local_count ?? 0) > 0;
+
+  let supported = 0;
+  let contradicted = 0;
+  let overclaims = 0;
+  let notAddressed = 0;
+  let uncertain = 0;
+  let totalVerdicts = 0;
+  for (const src of payload.sources) {
+    const v = src.decision_verdicts;
+    if (!v || v.total <= 0) {
+      continue;
+    }
+    supported += v.supported;
+    contradicted += v.contradicted;
+    overclaims += v.overclaims;
+    notAddressed += v.not_addressed;
+    uncertain += v.uncertain;
+    totalVerdicts += v.total;
+  }
+
+  const seenStages = new Set<string>();
+  const stagePills: string[] = [];
+  for (const lane of lanes) {
+    if (
+      !seenStages.has(lane.stage) &&
+      Object.prototype.hasOwnProperty.call(DECISION_STAGE_LABELS, lane.stage)
+    ) {
+      seenStages.add(lane.stage);
+      stagePills.push(DECISION_STAGE_LABELS[lane.stage]);
+    }
+  }
+
+  let verdictPill: { label: string; tone: ActivityTone } | null = null;
+  if (totalVerdicts > 0) {
+    const flagged = contradicted + overclaims + notAddressed;
+    if (flagged > 0) {
+      verdictPill = {
+        label: `${flagged} claim${flagged === 1 ? "" : "s"} to check`,
+        tone: contradicted > 0 ? "danger" : "warn",
+      };
+    } else if (uncertain > 0) {
+      verdictPill = {
+        label: `${uncertain} claim${uncertain === 1 ? "" : "s"} uncertain`,
+        tone: "neutral",
+      };
+    } else if (supported > 0) {
+      verdictPill = {
+        label: `${supported} claim${supported === 1 ? "" : "s"} supported`,
+        tone: "ok",
+      };
+    }
+  }
+
+  return {
+    hasDecisionAi: lanes.length > 0 || totalVerdicts > 0,
+    stagePills,
+    verdictPill,
+    usedLocalBackup,
+  };
+}
+
+function buildFlowGraph(
+  payload: SourcesViewPayload,
+  activity: ActivityViewPayload,
+  selection: FlowSelection,
+): HTMLElement {
+  const decisionAi = summarizeDecisionAi(payload);
+  const frame = el("div", "flow-frame");
+  const scroll = el("div", "flow-scroll");
+  const canvas = el("div", "flow-canvas");
+  canvas.setAttribute("role", "group");
+  canvas.setAttribute("aria-label", "Essay progress and independent review flow");
+
+  canvas.appendChild(createFlowSvg(activity.flow_edges, selection));
+
+  const edgePositions: Record<string, { left: number; top: number }> = {
+    you_to_writer: { left: 186, top: 14 },
+    writer_to_fact_check: { left: 375, top: 14 },
+    fact_check_to_reviewer: { left: 564, top: 14 },
+    reviewer_to_final: { left: 753, top: 14 },
+    reviewer_to_writer: { left: 470, top: 178 },
+  };
+  for (const edge of activity.flow_edges) {
+    if (!Object.prototype.hasOwnProperty.call(edgePositions, edge.edge_id)) {
+      continue;
+    }
+    const pos = edgePositions[edge.edge_id];
+    const isSelected = selection.kind === "edge" && selection.id === edge.edge_id;
+    const classes = ["flow-edge-pill"];
+    if (edge.tone !== "neutral") {
+      classes.push(`flow-edge-pill-${edge.tone}`);
+    }
+    if (isSelected) {
+      classes.push("flow-edge-pill-selected");
+    }
+    const focusKey = `edge:${edge.edge_id}`;
+    const pill = el("button", classes.join(" "), edge.label || edge.edge_id);
+    pill.type = "button";
+    pill.dataset.edgeId = edge.edge_id;
+    pill.dataset.focusKey = focusKey;
+    pill.style.left = `${pos.left}px`;
+    pill.style.top = `${pos.top}px`;
+    pill.setAttribute("aria-pressed", String(isSelected));
+    pill.setAttribute(
+      "aria-label",
+      `${edge.from_node.replace(/_/g, " ")} to ${edge.to_node.replace(/_/g, " ")}: ${edge.label}`,
+    );
+    pill.addEventListener("click", () => {
+      const defaultEv =
+        edge.event_ids.length > 0 ? edge.event_ids[edge.event_ids.length - 1] : null;
+      selectFlow({ kind: "edge", id: edge.edge_id }, defaultEv, focusKey);
+    });
+    canvas.appendChild(pill);
+  }
+
+  const roleById = new Map<string, ActivityRoleSummary>();
+  for (const role of activity.roles) {
+    roleById.set(role.role_id, role);
+  }
+
+  const primaryDocx = activity.readiness.deliverables[0]?.filename ?? "";
+  const nodes: Array<{
+    id: FlowNodeId;
+    left: number;
+    title: string;
+    ariaLabel?: string;
+    tooltip?: string;
+    subtitle?: string;
+    badge: string;
+    tone: ActivityTone;
+    tag?: string;
+    tagTooltip?: string;
+  }> = [
+    {
+      id: "you",
+      left: 16,
+      title: roleById.get("you")?.label || "You",
+      tooltip: roleById.get("you")?.description || "Your notes & approvals",
+      badge: roleById.get("you")?.status_label || "Ready to approve",
+      tone: roleById.get("you")?.tone || "neutral",
+    },
+    {
+      id: "writer",
+      left: 205,
+      title: roleById.get("writer")?.label || "Writer",
+      tooltip: roleById.get("writer")?.description || "Researches & drafts your essay",
+      badge: roleById.get("writer")?.status_label || "Waiting for plan",
+      tone: roleById.get("writer")?.tone || "neutral",
+    },
+    {
+      id: "fact_check",
+      left: 394,
+      title: roleById.get("fact_check")?.label || "Fact Check",
+      tooltip: decisionAi.hasDecisionAi
+        ? "PDF checks plus Decision AI"
+        : "Checks quotes, page numbers & references against your PDFs (no AI)",
+      badge: roleById.get("fact_check")?.status_label || "Waiting for draft",
+      tone: roleById.get("fact_check")?.tone || "neutral",
+      tag: decisionAi.hasDecisionAi ? "Decision AI" : "No AI",
+      tagTooltip: decisionAi.hasDecisionAi
+        ? "PDF checks plus Decision AI"
+        : "Checks quotes, page numbers & references against your PDFs (no AI)",
+    },
+    {
+      id: "reviewer",
+      left: 583,
+      title: "Reviewer",
+      ariaLabel: "Independent Reviewer",
+      tooltip:
+        roleById.get("reviewer")?.description ||
+        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
+      badge: roleById.get("reviewer")?.status_label || "Waiting for checks",
+      tone: roleById.get("reviewer")?.tone || "neutral",
+      tag: "Separate · Read-only",
+      tagTooltip:
+        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
+    },
+    {
+      id: "final",
+      left: 772,
+      title: "Final Word",
+      subtitle: primaryDocx || undefined,
+      tooltip: activity.readiness.headline,
+      badge: activity.readiness.status_label,
+      tone: activity.readiness.tone,
+    },
+  ];
+
+  for (const node of nodes) {
+    const isSelected = selection.kind === "node" && selection.id === node.id;
+    const classes = ["flow-node"];
+    if (node.id === "reviewer") {
+      classes.push("flow-node-reviewer");
+    }
+    if (isSelected) {
+      classes.push("flow-node-selected");
+    }
+    const focusKey = `node:${node.id}`;
+    const card = el("button", classes.join(" "));
+    card.type = "button";
+    card.dataset.nodeId = node.id;
+    card.dataset.focusKey = focusKey;
+    card.style.left = `${node.left}px`;
+    card.setAttribute("aria-pressed", String(isSelected));
+    if (node.ariaLabel) {
+      card.setAttribute("aria-label", `${node.ariaLabel}: ${node.badge}`);
+    }
+    if (node.tooltip) {
+      card.title = node.tooltip;
+    }
+
+    const head = el("div", "flow-node-head");
+    if (node.tag) {
+      const tagEl = el("span", "flow-node-tag", node.tag);
+      if (node.tagTooltip) {
+        tagEl.title = node.tagTooltip;
+      }
+      head.appendChild(tagEl);
+    }
+    head.appendChild(el("span", "flow-node-title", node.title));
+    if (node.subtitle) {
+      const subEl = el("p", "flow-node-sub", node.subtitle);
+      subEl.title = node.subtitle;
+      head.appendChild(subEl);
+    }
+    card.appendChild(head);
+
+    const badgeClasses = ["flow-node-badge"];
+    if (node.tone !== "neutral") {
+      badgeClasses.push(`flow-node-badge-${node.tone}`);
+    }
+    card.appendChild(el("span", badgeClasses.join(" "), node.badge));
+
+    card.addEventListener("click", () => {
+      selectFlow({ kind: "node", id: node.id }, null, focusKey);
+    });
+    canvas.appendChild(card);
+  }
+
+  scroll.appendChild(canvas);
+  frame.appendChild(scroll);
+  return frame;
+}
+
+function buildDeliverablesList(deliverables: ActivityDeliverable[]): HTMLElement {
+  const list = el("div", "deliverable-list");
+  for (const item of deliverables) {
+    const row = el("div", "deliverable-row");
+    const info = el("div", "deliverable-info");
+    info.appendChild(el("span", "deliverable-name", item.filename));
+    info.appendChild(el("span", "deliverable-label", item.label));
+    row.appendChild(info);
+
+    if (item.file_uri && canOpenPdfPane) {
+      const uri = item.file_uri;
+      const btn = el("button", "btn btn-compact", "Open Word file");
+      btn.type = "button";
+      btn.setAttribute("aria-label", `Open Word file ${item.filename}`);
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const result = await app.request(
+            {
+              method: "com.google.antigravity/toggle-aux-pane",
+              params: { tabType: "fileView", uri },
+            },
+            ToggleAuxPaneResultSchema,
+          );
+          if (result.isError) {
+            setNotice("Could not open this Word file here.");
+          } else {
+            setNotice(null);
+          }
+        } catch (err) {
+          const code = isRecord(err) ? err.code : undefined;
+          if (code === -32601) {
+            canOpenPdfPane = false;
+            setNotice("Opening Word files directly isn’t supported in this view.");
+            render();
+          } else {
+            setNotice("Could not open this Word file here.");
+          }
+        } finally {
+          btn.disabled = false;
+        }
+      });
+      row.appendChild(btn);
+    }
+    list.appendChild(row);
+  }
+  return list;
+}
+
+function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
+  const wrap = el("div", "detail-section");
+  const statusRow = el("div", "detail-badges");
+  if (ev.draft_match_label) {
+    statusRow.appendChild(
+      el("span", ev.draft_is_current ? "pill pill-cited" : "pill pill-warning", ev.draft_match_label),
+    );
+  }
+  if (ev.status_label) {
+    statusRow.appendChild(el("span", tonePillClass(ev.tone), ev.status_label));
+  }
+  const sepPill = el("span", "pill pill-planned", "Separate · Read-only");
+  sepPill.title =
+    "Separate checker who reads your draft and sends back feedback, but cannot edit your essay";
+  statusRow.appendChild(sepPill);
+  wrap.appendChild(statusRow);
+
+  if (ev.examiner_summary) {
+    wrap.appendChild(el("p", "detail-summary", ev.examiner_summary));
+  }
+
+  if (ev.requested_changes.length > 0) {
+    const changesBlock = el("div", "detail-section");
+    changesBlock.appendChild(
+      el("h4", "section-label", "Changes the Reviewer asked the Writer to make"),
+    );
+    for (const ch of ev.requested_changes) {
+      const card = el(
+        "div",
+        ch.severity === "blocker" ? "change-card change-card-blocker" : "change-card",
+      );
+      const head = el("div", "detail-badges");
+      head.appendChild(
+        el(
+          "span",
+          ch.severity === "blocker" ? "pill pill-danger" : "pill pill-warning",
+          ch.severity === "blocker" ? "Needs updating" : "Suggestion",
+        ),
+      );
+      if (ch.section_label) {
+        head.appendChild(el("span", "bullet-meta", ch.section_label));
+      }
+      card.appendChild(head);
+      if (ch.reason) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", "Why: "));
+        p.appendChild(document.createTextNode(ch.reason));
+        card.appendChild(p);
+      }
+      if (ch.excerpt) {
+        card.appendChild(el("blockquote", "excerpt-quote", ch.excerpt));
+      }
+      if (ch.suggested_action) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", "Suggested update: "));
+        p.appendChild(document.createTextNode(ch.suggested_action));
+        card.appendChild(p);
+      }
+      changesBlock.appendChild(card);
+    }
+    wrap.appendChild(changesBlock);
+  }
+
+  if (ev.claim_checks.length > 0) {
+    const claimsBlock = el("div", "detail-section");
+    claimsBlock.appendChild(el("h4", "section-label", "Claim-by-claim check"));
+    for (const cc of ev.claim_checks) {
+      const card = el("div", "claim-card");
+      const head = el("div", "detail-badges");
+      head.appendChild(
+        el(
+          "span",
+          cc.status_label === "Supported" ? "pill pill-cited" : "pill pill-warning",
+          cc.status_label,
+        ),
+      );
+      if (cc.source_id) {
+        head.appendChild(el("span", "pill pill-mono", `@${cc.source_id}`));
+      }
+      if (cc.section_label) {
+        head.appendChild(el("span", "bullet-meta", cc.section_label));
+      }
+      card.appendChild(head);
+      if (cc.essay_claim) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", "In your draft: "));
+        p.appendChild(document.createTextNode(cc.essay_claim));
+        card.appendChild(p);
+      }
+      if (cc.source_says) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", "Paper says: "));
+        p.appendChild(document.createTextNode(cc.source_says));
+        card.appendChild(p);
+      }
+      if (cc.suggested_fix) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", "Suggested update: "));
+        p.appendChild(document.createTextNode(cc.suggested_fix));
+        card.appendChild(p);
+      }
+      claimsBlock.appendChild(card);
+    }
+    wrap.appendChild(claimsBlock);
+  }
+  return wrap;
+}
+
+function buildGenericEventCard(ev: ActivityTimelineEvent): HTMLElement {
+  const toneClass =
+    ev.tone === "warn" || ev.tone === "danger"
+      ? "activity-item activity-item-warn"
+      : ev.tone === "ok"
+        ? "activity-item activity-item-ok"
+        : "activity-item";
+  const card = el("div", toneClass);
+  const head = el("div", "activity-item-head");
+  head.appendChild(el("span", "activity-item-title", ev.title));
+  if (ev.status_label) {
+    head.appendChild(el("span", tonePillClass(ev.tone), ev.status_label));
+  }
+  card.appendChild(head);
+  if (ev.summary) {
+    card.appendChild(el("p", "activity-item-body", ev.summary));
+  }
+  if (ev.updated_sections.length > 0) {
+    card.appendChild(
+      el("div", "activity-item-meta", `Updated sections: ${ev.updated_sections.join(", ")}`),
+    );
+  }
+  if (ev.fact_check_items.length > 0) {
+    const ul = el("ul", "bullet-list");
+    for (const item of ev.fact_check_items) {
+      ul.appendChild(el("li", undefined, item));
+    }
+    card.appendChild(ul);
+  }
+  if (ev.deliverables.length > 0) {
+    card.appendChild(buildDeliverablesList(ev.deliverables));
+  }
+  if (ev.timestamp) {
+    card.appendChild(el("div", "activity-item-meta", ev.timestamp));
+  }
+  return card;
+}
+
+function buildSelectedDetailPanel(
+  payload: SourcesViewPayload,
+  activity: ActivityViewPayload,
+  selection: FlowSelection,
+): HTMLElement {
+  const panel = el("section", "detail-panel");
+  panel.setAttribute("aria-live", "polite");
+  const isFactCheckView =
+    (selection.kind === "node" && selection.id === "fact_check") ||
+    (selection.kind === "edge" && selection.id === "fact_check_to_reviewer");
+
+  const roleById = new Map<string, ActivityRoleSummary>();
+  for (const r of activity.roles) {
+    roleById.set(r.role_id, r);
+  }
+  const edgeById = new Map<string, ActivityFlowEdge>();
+  for (const e of activity.flow_edges) {
+    edgeById.set(e.edge_id, e);
+  }
+
+  let heading = "Progress & Review";
+  let badgeText = "";
+  let badgeTone: ActivityTone = "neutral";
+  let matchingEvents: ActivityTimelineEvent[] = [];
+  let isFinalNode = false;
+  let isReviewView = false;
+
+  if (selection.kind === "edge") {
+    const edge = edgeById.get(selection.id);
+    if (edge) {
+      const fromLabel =
+        edge.from_node === "reviewer"
+          ? "Reviewer"
+          : (roleById.get(edge.from_node)?.label ??
+            (edge.from_node === "final" ? "Final Word" : edge.from_node));
+      const toLabel =
+        edge.to_node === "reviewer"
+          ? "Reviewer"
+          : (roleById.get(edge.to_node)?.label ??
+            (edge.to_node === "final" ? "Final Word" : edge.to_node));
+      heading = `${fromLabel} → ${toLabel}`;
+      badgeText = edge.label;
+      badgeTone = edge.tone;
+      const idSet = new Set(edge.event_ids);
+      matchingEvents = activity.events.filter((ev) => idSet.has(ev.event_id));
+      isReviewView =
+        edge.edge_id === "reviewer_to_writer" || edge.edge_id === "reviewer_to_final";
+      isFinalNode = edge.edge_id === "reviewer_to_final" && activity.readiness.is_ready;
+    }
+  } else if (selection.id === "final") {
+    isFinalNode = true;
+    heading = "Final Word";
+    badgeText = activity.readiness.status_label;
+    badgeTone = activity.readiness.tone;
+    matchingEvents = activity.events.filter((ev) => ev.kind === "final_ready");
+  } else {
+    const role = roleById.get(selection.id);
+    if (role) {
+      heading = role.label;
+      badgeText = role.status_label;
+      badgeTone = role.tone;
+      matchingEvents = activity.events.filter((ev) => ev.sender_role === role.role_id);
+      isReviewView = role.role_id === "reviewer";
+    }
+  }
+
+  const header = el("div", "detail-header");
+  const titleGroup = el("div", "detail-title-group");
+  titleGroup.appendChild(el("h3", "detail-title", heading));
+  header.appendChild(titleGroup);
+  if (badgeText && !isReviewView) {
+    const badges = el("div", "detail-badges");
+    badges.appendChild(el("span", tonePillClass(badgeTone), badgeText));
+    header.appendChild(badges);
+  }
+  panel.appendChild(header);
+
+  if (isFactCheckView) {
+    const decisionAi = summarizeDecisionAi(payload);
+    const strip = el("div", "detail-badges");
+    if (decisionAi.hasDecisionAi) {
+      strip.appendChild(el("span", "pill pill-unused", "PDF checks"));
+      for (const stageLabel of decisionAi.stagePills) {
+        strip.appendChild(el("span", "pill pill-planned", stageLabel));
+      }
+      if (decisionAi.verdictPill) {
+        strip.appendChild(
+          el("span", tonePillClass(decisionAi.verdictPill.tone), decisionAi.verdictPill.label),
+        );
+      }
+      if (decisionAi.usedLocalBackup) {
+        strip.appendChild(el("span", "pill pill-unused", "Local backup used"));
+      }
+    } else {
+      strip.appendChild(el("span", "pill pill-unused", "No AI"));
+    }
+    panel.appendChild(strip);
+  }
+
+  if (isFinalNode) {
+    const readyWrap = el("div", "detail-section");
+    readyWrap.appendChild(el("p", "detail-summary", activity.readiness.headline));
+    if (activity.readiness.deliverables.length > 0) {
+      readyWrap.appendChild(buildDeliverablesList(activity.readiness.deliverables));
+    } else if (!activity.readiness.is_ready) {
+      readyWrap.appendChild(
+        el(
+          "div",
+          "empty-state",
+          "Your finished Word file will appear here once approved and exported.",
+        ),
+      );
+    }
+    panel.appendChild(readyWrap);
+    return panel;
+  }
+
+  if (isReviewView) {
+    const rounds = matchingEvents.filter((ev) => ev.kind === "review_round");
+    if (rounds.length === 0) {
+      panel.appendChild(
+        el(
+          "div",
+          "empty-state",
+          selection.kind === "edge" && selection.id === "reviewer_to_writer"
+            ? "No revision rounds have been sent back yet."
+            : "The Independent Reviewer has not checked a draft yet.",
+        ),
+      );
+      return panel;
+    }
+    const activeEvent =
+      rounds.find((ev) => ev.event_id === selectedEventId) ?? rounds[rounds.length - 1];
+    if (rounds.length > 1) {
+      const selector = el("div", "round-selector");
+      selector.setAttribute("role", "group");
+      selector.setAttribute("aria-label", "Review rounds");
+      for (const r of rounds) {
+        const count = r.requested_changes.length;
+        const focusKey = `round:${r.event_id}`;
+        const shortLabel =
+          r.status_label === "Approved (earlier draft)"
+            ? `${r.round_label} (Approved earlier draft)`
+            : r.tone === "ok"
+              ? `${r.round_label} (Approved ✓)`
+              : count > 0
+                ? `${r.round_label} (${count} change${count === 1 ? "" : "s"})`
+                : `${r.round_label} (Changes needed)`;
+        const btn = el("button", "round-pill", shortLabel);
+        btn.type = "button";
+        btn.dataset.focusKey = focusKey;
+        btn.setAttribute("aria-pressed", String(r.event_id === activeEvent.event_id));
+        btn.addEventListener("click", () => {
+          selectedEventId = r.event_id;
+          pendingFocusKey = focusKey;
+          render();
+        });
+        selector.appendChild(btn);
+      }
+      panel.appendChild(selector);
+    }
+    panel.appendChild(buildReviewRoundDetail(activeEvent));
+    return panel;
+  }
+
+  if (matchingEvents.length === 0) {
+    panel.appendChild(
+      el(
+        "div",
+        "empty-state",
+        activity.empty_reason || "No updates saved for this step yet.",
+      ),
+    );
+    return panel;
+  }
+
+  const list = el("div", "detail-section");
+  const ordered = [...matchingEvents].reverse();
+  if (ordered.length > 3) {
+    const stepBar = el("div", "round-selector");
+    stepBar.setAttribute("role", "group");
+    stepBar.setAttribute("aria-label", "Steps");
+    const active = ordered.find((ev) => ev.event_id === selectedEventId) ?? ordered[0];
+    for (const ev of ordered) {
+      const focusKey = `step:${ev.event_id}`;
+      const label = ev.status_label || ev.title;
+      const btn = el("button", "round-pill", label);
+      btn.type = "button";
+      btn.dataset.focusKey = focusKey;
+      btn.setAttribute("aria-pressed", String(ev.event_id === active.event_id));
+      btn.addEventListener("click", () => {
+        selectedEventId = ev.event_id;
+        pendingFocusKey = focusKey;
+        render();
+      });
+      stepBar.appendChild(btn);
+    }
+    panel.appendChild(stepBar);
+    list.appendChild(buildGenericEventCard(active));
+  } else {
+    for (const ev of ordered) {
+      list.appendChild(buildGenericEventCard(ev));
+    }
+  }
+  panel.appendChild(list);
+  return panel;
+}
+
+function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
+  const wrap = el("div", "progress-shell");
+  const activity = payload.activity;
+  if (!activity) {
+    wrap.appendChild(
+      el("div", "empty-state", "No progress updates have been saved for this essay yet."),
+    );
+    return wrap;
+  }
+  const selection = ensureFlowSelection(payload.active_essay_id, activity);
+  wrap.appendChild(buildFlowGraph(payload, activity, selection));
+  wrap.appendChild(buildSelectedDetailPanel(payload, activity, selection));
+  return wrap;
+}
+
+function restorePendingFocus(): void {
+  if (!pendingFocusKey) {
+    return;
+  }
+  const key = pendingFocusKey;
+  pendingFocusKey = null;
+  const nodes = contentEl.querySelectorAll<HTMLElement>("[data-focus-key]");
+  for (const node of nodes) {
+    if (node.dataset.focusKey === key) {
+      node.focus();
+      return;
+    }
+  }
+}
+
+function renderTabBar(): void {
+  const isProgress = activeTab === "progress";
+  tabSourcesBtn.setAttribute("aria-selected", String(!isProgress));
+  tabProgressBtn.setAttribute("aria-selected", String(isProgress));
+  contentEl.setAttribute("aria-labelledby", isProgress ? "tab-progress" : "tab-sources");
+  filterRow.hidden = isProgress;
+  toolbarInner.classList.toggle("toolbar-inner-wide", isProgress);
+  contentEl.classList.toggle("content-wide", isProgress);
+  noticeBar.classList.toggle("notice-bar-wide", isProgress);
+}
+
 function render(): void {
   renderProjectSelect(currentPayload);
+  renderTabBar();
   renderFilterRow(currentPayload);
   refreshBtn.disabled = isLoading;
 
   contentEl.textContent = "";
   if (!currentPayload) {
     contentEl.appendChild(
-      el("div", "empty-state", isLoading ? "Loading sources…" : "Waiting for your essay sources…"),
+      el(
+        "div",
+        "empty-state",
+        isLoading
+          ? activeTab === "progress"
+            ? "Loading progress…"
+            : "Loading sources…"
+          : activeTab === "progress"
+            ? "Waiting for your essay progress…"
+            : "Waiting for your essay sources…",
+      ),
     );
+    pendingFocusKey = null;
     return;
   }
 
@@ -1364,6 +2467,13 @@ function render(): void {
   if (essayHeader) {
     contentEl.appendChild(essayHeader);
   }
+
+  if (activeTab === "progress") {
+    contentEl.appendChild(renderProgressTab(currentPayload));
+    restorePendingFocus();
+    return;
+  }
+  pendingFocusKey = null;
 
   if (currentPayload.sources.length === 0) {
     contentEl.appendChild(
@@ -1474,9 +2584,36 @@ document.addEventListener("keydown", (event) => {
 projectSelect.addEventListener("change", () => {
   const selected = projectSelect.value.trim();
   if (selected) {
+    flowSelection = null;
+    selectedEventId = null;
     void fetchSourcesState(selected);
   }
 });
+
+tabSourcesBtn.addEventListener("click", () => {
+  if (activeTab !== "sources") {
+    activeTab = "sources";
+    render();
+  }
+});
+
+tabProgressBtn.addEventListener("click", () => {
+  if (activeTab !== "progress") {
+    activeTab = "progress";
+    render();
+  }
+});
+
+for (const btn of [tabSourcesBtn, tabProgressBtn]) {
+  btn.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      activeTab = activeTab === "sources" ? "progress" : "sources";
+      render();
+      (activeTab === "sources" ? tabSourcesBtn : tabProgressBtn).focus();
+    }
+  });
+}
 
 refreshBtn.addEventListener("click", () => {
   void fetchSourcesState(currentPayload?.active_essay_id ?? undefined);

@@ -905,6 +905,279 @@ def test_ui_sources_state_decision_ai_audit_fails_closed_on_bad_sidecars(
     assert not (seq_folder / ".decision-audit-cache.lock").exists()
 
 
+def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_security(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import RevisionTicket
+    from essay_writer.engine.ui_sources import _resolve_verified_deliverables
+
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_folder, _pdf, _ir_sha = _seed_rich_essay(
+        ws, "ACT8001-1", referencing_style="apa7", with_verdict=False
+    )
+    store = SequenceStore("ACT8001-1")
+    store.approve_plan()
+
+    ms1 = store.load_latest_manuscript()
+    assert ms1 is not None
+    # Round 1: fail verdict requesting revision.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms1.ir_sha256,
+            passed=False,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(
+                RevisionTicket(
+                    ticket_id="T1",
+                    section_id="sec-1",
+                    sentence_id="sec-1-s1",
+                    reason="Clarify peak-hour scope.",
+                    excerpt="Congestion pricing reduces peak traffic delays.",
+                    suggested_action="Specify central corridors during peak hours.",
+                    status="open",
+                ),
+            ),
+            created_at="2026-01-02T10:00:00+00:00",
+            examiner_summary="One wording fix requested in Introduction.",
+        )
+    )
+
+    # Save revision 2 with updated text.
+    sec1_v2 = parse_section_markdown(
+        section_id="sec-1",
+        heading="Introduction",
+        body_markdown=(
+            "Congestion pricing reduces peak traffic delays by twelve percent "
+            "across central corridors @S1."
+        ),
+    )
+    ms2 = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id="ACT8001-1",
+            revision=2,
+            contract_sha256=ms1.contract_sha256,
+            evidence_sha256=ms1.evidence_sha256,
+            title=ms1.title,
+            sections=(sec1_v2,),
+        )
+    )
+    # Round 2: pass verdict on latest revision.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms2.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            created_at="2026-01-02T11:00:00+00:00",
+            examiner_summary="Approved on the latest draft.",
+        )
+    )
+    store.approve_draft_for_compile(ms2.ir_sha256)
+
+    # Valid OOXML zip-magic final Word file + bad/tampered/hidden/symlinked deliverables.
+    import hashlib
+
+    final_bytes = b"PK\x03\x04fake-ooxml-content"
+    final_docx = seq_folder / "ACT8001-1-final.docx"
+    final_docx.write_bytes(final_bytes)
+    final_sha = hashlib.sha256(final_bytes).hexdigest()
+
+    tampered_docx = seq_folder / "ACT8001-1-tampered.docx"
+    tampered_docx.write_bytes(b"PK\x03\x04tampered-content")
+    wrong_sha = "f" * 64
+
+    fake_docx = seq_folder / "ACT8001-1-findings.docx"
+    fake_docx.write_text("<html>not a zip</html>", encoding="utf-8")
+    fake_sha = hashlib.sha256(fake_docx.read_bytes()).hexdigest()
+
+    outside_secret = tmp_path / "secret-out" / "target.docx"
+    outside_secret.parent.mkdir(parents=True, exist_ok=True)
+    outside_secret.write_bytes(b"PK\x03\x04secret-docx")
+    outside_sha = hashlib.sha256(outside_secret.read_bytes()).hexdigest()
+
+    sym_docx = seq_folder / "ACT8001-1-comments.docx"
+    sym_docx.symlink_to(outside_secret)
+
+    hidden_dir = seq_folder / ".hidden"
+    hidden_dir.mkdir()
+    hidden_docx = hidden_dir / "secret.docx"
+    hidden_docx.write_bytes(final_bytes)
+
+    linked_dir = seq_folder / "linked_out"
+    linked_dir.symlink_to(outside_secret.parent)
+
+    prov_json = seq_folder / "ACT8001-1-provenance.json"
+    prov_json.write_text("{}", encoding="utf-8")
+
+    store.record_compiled(
+        ms2.ir_sha256,
+        deliverables={
+            "docx_path": str(final_docx),
+            "findings_path": str(fake_docx),
+            "comments_path": str(sym_docx),
+            "track_changes_path": str(tampered_docx),
+            "provenance_path": str(prov_json),
+        },
+        deliverable_hashes={
+            final_docx.name: final_sha,
+            fake_docx.name: fake_sha,
+            sym_docx.name: outside_sha,
+            tampered_docx.name: wrong_sha,
+        },
+    )
+
+    # Record untrusted text containing host path, email, and API token to verify redaction.
+    store.append_provenance(
+        "tutor_comments_imported",
+        actor="student",
+        summary=(
+            "From /Users/student/private/notes.docx by alice@example.com "
+            "with sk_test_1234567890abcdef"
+        ),
+        details={"comment_count": 1},
+    )
+    # Direct unit test proving section_id and created_at are scrubbed in all three helpers.
+    from essay_writer.engine.ui_sources import (
+        _scrub_provenance_events,
+        _scrub_revision_dicts,
+        _scrub_verdict_dict,
+    )
+
+    dirty = "alice@example.com /Users/student/secret sk_test_1234567890abcdef"
+    scrubbed_prov = _scrub_provenance_events(
+        [
+            {
+                "event_type": "gate_blockers",
+                "summary": "ok",
+                "created_at": dirty,
+                "details": {"section_id": dirty},
+            }
+        ]
+    )
+    scrubbed_rev = _scrub_revision_dicts(
+        [
+            {
+                "revision": 1,
+                "created_at": dirty,
+                "sections": [{"section_id": dirty, "heading": "Intro"}],
+                "student_revision_log": [{"section_id": dirty, "summary": "ok"}],
+            }
+        ]
+    )
+    scrubbed_verdict = _scrub_verdict_dict(
+        {
+            "created_at": dirty,
+            "examiner_summary": "ok",
+            "revision_tickets": [
+                {"section_id": dirty, "reason": "ok", "excerpt": "", "suggested_action": "ok"}
+            ],
+            "craft_findings": [
+                {"section_id": dirty, "message": "ok", "excerpt": "", "remediation": "ok"}
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": dirty,
+                    "essay_claim": "ok",
+                    "source_says": "ok",
+                    "suggested_fix": "ok",
+                }
+            ],
+        }
+    )
+    for blob in (json.dumps(scrubbed_prov), json.dumps(scrubbed_rev), json.dumps(scrubbed_verdict)):
+        assert "alice@example.com" not in blob
+        assert "/Users/student/secret" not in blob
+        assert "sk_test_1234567890abcdef" not in blob
+
+    db_path = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_path.read_bytes()
+    os.chmod(db_path, 0o444)
+    try:
+        res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "ACT8001-1"})
+    finally:
+        os.chmod(db_path, stat.S_IRUSR | stat.S_IWUSR)
+
+    assert res.is_error is False
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    _assert_no_floats(data)
+    assert db_path.read_bytes() == before_bytes
+    for suffix in ("-wal", "-shm", "-journal"):
+        assert not db_path.with_name(SEQUENCE_DB_NAME + suffix).exists()
+
+    activity = data["activity"]
+    assert activity is not None
+    assert activity["latest_draft_number"] == 2
+    assert activity["review_round_count"] == 2
+    assert activity["readiness"]["is_ready"] is True
+
+    delivs = {d["key"]: d for d in activity["readiness"]["deliverables"]}
+    assert "provenance_path" not in delivs
+    assert delivs["docx_path"]["filename"] == "ACT8001-1-final.docx"
+    assert delivs["docx_path"]["file_uri"] == final_docx.resolve().as_uri()
+    assert delivs["findings_path"]["file_uri"] is None
+    assert delivs["comments_path"]["file_uri"] is None
+    assert delivs["track_changes_path"]["file_uri"] is None
+
+    serialized = json.dumps(activity)
+    assert "secret-out" not in serialized
+    assert "alice@example.com" not in serialized
+    assert "sk_test_1234567890abcdef" not in serialized
+    assert "/Users/student/private" not in serialized
+    for d in activity["readiness"]["deliverables"]:
+        assert str(tmp_path) not in d["filename"]
+        assert str(tmp_path) not in d["label"]
+
+    rounds = [e for e in activity["events"] if e["kind"] == "review_round"]
+    assert len(rounds) == 2
+    assert rounds[0]["draft_is_current"] is False
+    assert rounds[0]["draft_match_label"] == "Updated since this check"
+    assert len(rounds[0]["requested_changes"]) == 1
+    assert rounds[1]["draft_is_current"] is True
+    assert rounds[1]["draft_match_label"] == "Checked against your latest draft ✓"
+
+    # Direct bypass probes on _resolve_verified_deliverables (escape, NUL, hidden, symlink dir, missing hash).
+    probed = _resolve_verified_deliverables(
+        seq_folder,
+        {
+            "docx_path": "../secret-out/target.docx",
+            "findings_path": str(seq_folder / "bad\x00.docx"),
+            "comments_path": str(prov_json),
+            "provenance_path": str(final_docx),
+        },
+        expected_hashes={final_docx.name: final_sha},
+    )
+    assert probed == []
+
+    probed_hidden_and_linked = _resolve_verified_deliverables(
+        seq_folder,
+        {
+            "docx_path": ".hidden/secret.docx",
+            "findings_path": "linked_out/target.docx",
+            "comments_path": str(final_docx),
+        },
+        expected_hashes={
+            "secret.docx": final_sha,
+            "target.docx": outside_sha,
+            # comments_path intentionally missing from expected_hashes -> fail closed
+        },
+    )
+    by_key = {item["key"]: item for item in probed_hidden_and_linked}
+    assert "docx_path" not in by_key
+    assert by_key["findings_path"]["file_uri"] is None
+    assert by_key["comments_path"]["file_uri"] is None
+
+    # Empty / missing workspace still attaches a valid float-free activity payload.
+    empty_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "MISS9999-1"})
+    assert empty_res.is_error is False
+    assert empty_res.structured_content is not None
+    empty_data = empty_res.structured_content["data"]
+    assert empty_data["activity"] is not None
+    _assert_no_floats(empty_data)
+
+
 # ---------------------------------------------------------------------------
 # 7. Reviewer isolation and live stdio E2E
 # ---------------------------------------------------------------------------
