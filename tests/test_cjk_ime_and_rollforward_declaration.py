@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from essay_writer.citations.writer_markers import parse_markers
 from essay_writer.diagnostics import redaction as diag_redaction
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.ir import (
@@ -121,6 +122,56 @@ def test_fullwidth_email_negative_and_boundary_cases() -> None:
     excerpts = voice_profile.extract_sample_excerpts(sample, allow_file=False)
     assert len(excerpts) == 1
     assert "ｅｘａｍｐｌｅ" not in excerpts[0]
+
+    # CJK/small-form punctuation variants and zero-width characters inside emails.
+    zw_cases = [
+        ("alice\u200b@example.com", "聯絡", "查詢"),
+        ("alice@ex\u200bample.com", "聯絡", "查詢"),
+        ("alice\u200c＠\u200dexample\ufeff。\u2060com", "聯絡", "查詢"),
+        ("alice＠example。com", "聯絡", "查詢"),
+        ("alice@example。com", "聯絡", "查詢"),
+        ("alice＠example｡com", "聯絡", "查詢"),
+        ("alice﹫example﹒com", "聯絡", "查詢"),
+        ("alice﹢tag﹪bob﹣1＠example。com", "聯絡", "查詢"),
+        ("alice@example.com", "Contact ", "。Next"),
+        ("alice@example.com", "聯絡 ", "。下一句"),
+        ("alice@example.com", "Contact ", "。next"),
+    ]
+    for raw_email, prefix, suffix in zw_cases:
+        text = f"{prefix}{raw_email}{suffix}"
+        assert diag_redaction.redact_text(text) == f"{prefix}{diag_redaction.REDACTED}{suffix}", (
+            text
+        )
+        assert diag_redaction.scrub(text) == f"{prefix}{diag_redaction.REDACTED}{suffix}", text
+        assert (
+            diag_redaction.scrub_preserving_paths(text)
+            == f"{prefix}{diag_redaction.REDACTED}{suffix}"
+        ), text
+        expected_excerpt = " ".join(f"{prefix}[redacted-email]{suffix}".split())
+        assert scrub_excerpt(text) == expected_excerpt, text
+        cleaned_voice = voice_profile._strip_inline_sensitive_tokens(text)
+        assert "example" not in cleaned_voice.casefold(), text
+        assert "ｅｘａｍｐｌｅ" not in cleaned_voice, text
+        cover = CoverSpec(
+            required_fields=(), anonymous_marking=True, field_values=(("Note", text),)
+        )
+        assert blocked_cover_field_keys(cover) == ["Note"], text
+        if suffix in ("。Next", "。下一句", "。next"):
+            assert suffix in diag_redaction.redact_text(text)
+            assert suffix in scrub_excerpt(text)
+
+    # Multi-label domain with CJK full stop and ccTLD.
+    sub_cjk = "alice@" + "sub" + "。example。com"
+    assert diag_redaction.redact_text(f"Contact {sub_cjk} today") == "Contact [redacted] today"
+    cc_cjk = "alice@" + "example.co" + "。uk"
+    assert diag_redaction.redact_text(f"Contact {cc_cjk} today") == "Contact [redacted] today"
+
+    # Zero-width chars outside the email are preserved alongside compatibility glyphs.
+    mixed = "a\u200bb ﬁle ² /Users/student/doc.pdf alice\u200b@example.com"
+    assert (
+        diag_redaction.scrub_preserving_paths(mixed)
+        == "a\u200bb ﬁle ² /Users/student/doc.pdf [redacted]"
+    )
 
     # Adversarial long input stays linear-time.
     adversarial = "ａ．" * 4000 + "＠" + "ｂ．" * 4000 + "１"
@@ -241,6 +292,54 @@ def test_secondary_citations_with_chinese_and_fullwidth_pages(
     assert strip_citation_markers(text) == "早期研究 。"
 
 
+def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
+    # Secondary citations without space after ASCII or full-width dot must preserve metadata.
+    for marker in (
+        "[Smith, 2020, cited in @S1, p.12]",
+        "（Smith, 2020, cited in @S1, p.12）",
+        "（Smith, 2020, cited in @S1, p．12）",
+    ):
+        anchors = extract_citation_anchors(f"研究指出{marker}。")
+        assert len(anchors) == 1
+        assert anchors[0].source_id == "S1"
+        assert anchors[0].page == "12"
+        assert anchors[0].primary_author == "Smith"
+        assert anchors[0].primary_year == "2020"
+        scan = parse_markers(f"研究指出{marker}。")
+        assert scan.broken == (), marker
+        assert len(scan.spans) == 1
+        assert scan.spans[0].items[0].page == "12"
+        assert scan.spans[0].items[0].primary_author == "Smith"
+        assert scan.spans[0].items[0].primary_year == "2020"
+
+    # Malformed @S-containing full-width brackets must be flagged broken instead of falling back.
+    for bad in (
+        "（@S1, p. 999; note）",
+        "［@S1, 第999頁; extra］",
+        "（@S1, p. 12-15）",
+        "（Smith, 2020, cited in @S1, bad）",
+        "【@S1, 第999頁；extra】",
+        "（@S12３）",
+    ):
+        scan = parse_markers(f"研究指出{bad}。")
+        assert scan.broken, f"Expected broken marker for {bad}"
+
+    # Legitimate prose asides inside full-width parentheses remain narrative citations.
+    aside = "政策（如 @S1 所述，香港樓價升咗三成）值得關注。"
+    aside_scan = parse_markers(aside)
+    assert aside_scan.broken == ()
+    assert len(aside_scan.spans) == 1
+    assert aside_scan.spans[0].form == "narrative"
+    assert aside_scan.ids == ("S1",)
+
+    # Valid nested full-width brackets still parse cleanly.
+    nested = "【見 ［@S1, p. 12］】"
+    nested_scan = parse_markers(nested)
+    assert nested_scan.broken == ()
+    assert nested_scan.spans[0].items[0].source_id == "S1"
+    assert nested_scan.spans[0].items[0].page == "12"
+
+
 def test_invalid_chinese_page_ranges_and_suffixes_rejected() -> None:
     for invalid in (
         "（@S1，第8至5頁）",
@@ -276,6 +375,8 @@ def test_writing_sheet_extract_normalizes_fullwidth_source_markers() -> None:
                         + "@"
                         + "s2.example.org"
                     ),
+                    "Non-ASCII email " + "山田" + "＠" + "s12.example.com",
+                    "Accented email " + "café" + "＠" + "S1.example.com",
                 ],
             }
         ]
@@ -287,13 +388,15 @@ def test_writing_sheet_extract_normalizes_fullwidth_source_markers() -> None:
         ("S1",),
         ("S12",),
         (),
+        (),
+        (),
     ]
     assert notes[0].raw_text == "香港樓價太高 ＠S1"
     assert notes[2].raw_text == "租金負擔重（＠Ｓ１，第５至８頁）"
 
 
 def test_writing_sheet_format_source_tags_normalizes_and_dedups() -> None:
-    assert _format_source_tags(["＠S1", "@S１", "＠Ｓ１", "Ｓ１", "S1", "Smith 2024"]) == [
+    assert _format_source_tags(["＠S1", "＠s1", "@S１", "＠Ｓ１", "Ｓ１", "S1", "Smith 2024"]) == [
         "@S1",
         "@Smith 2024",
     ]
@@ -477,3 +580,20 @@ def test_ai_declaration_multiple_rolled_forward_and_no_rolled_forward() -> None:
     )
     assert fresh["checkpoints_approved"] == []
     assert fresh["stages_assisted"] == []
+
+    # Stale draft_approved_for_compile must not claim final_draft_approved when student_approved=False.
+    unapproved = build_ai_use_declaration(
+        essay_id="URB9901-5",
+        question="Question?",
+        genre="essay",
+        body_words=500,
+        verified_source_count=2,
+        cited_source_count=2,
+        student_seed_count=0,
+        provenance_events=[{"event_type": "draft_approved_for_compile"}],
+        review_passed=True,
+        student_approved=False,
+    )
+    assert unapproved["student_approved"] is False
+    assert "final_draft_approved" not in unapproved["checkpoints_approved"]
+    assert "Final student review and approval remain required" in unapproved["statement"]

@@ -105,7 +105,7 @@ def build_ai_use_declaration(
         checkpoints_approved.append("writing_sheet_skipped")
     if review_passed:
         checkpoints_approved.append("independent_review_passed")
-    if student_approved or "draft_approved_for_compile" in event_types:
+    if student_approved:
         checkpoints_approved.append("final_draft_approved")
 
     word_clause = f" ({_plural(words, 'word', 'words')})" if words > 0 else ""

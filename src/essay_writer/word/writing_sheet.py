@@ -171,11 +171,11 @@ def _format_source_tags(raw: object) -> list[str]:
         token = item.strip().strip("[]").strip()
         if not token:
             continue
-        if token.startswith("＠"):
-            token = f"@{token[1:]}"
-        elif not token.startswith("@"):
+        if not token.startswith(("@", "＠")):
             token = f"@{token}"
         token = normalize_fullwidth_source_markers(token)
+        if token.startswith("＠"):
+            token = f"@{token[1:]}"
         key = token.casefold()
         if key not in seen:
             seen.add(key)

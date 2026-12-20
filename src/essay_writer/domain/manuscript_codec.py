@@ -184,7 +184,7 @@ _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
     rf"|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9０-９])))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A@S([1-9][0-9]*+)(?![0-9０-９])(?:[,，]\s*(?:(p|pp)(?:\.\s+|．\s*)({_PAGE_SPAN_PAT})"
+    rf"\A@S([1-9][0-9]*+)(?![0-9０-９])(?:[,，]\s*(?:(p|pp)[.．]\s*({_PAGE_SPAN_PAT})"
     rf"|{_CJK_PAGE_PAT}"
     rf"|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
 )
@@ -697,21 +697,47 @@ def _bracket_match_inner(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or ""
 
 
-def _is_cjk_bracket_cite_inner(inner: str) -> bool:
+def parse_cjk_bracket_citation(
+    inner: str, *, raw_marker: str = ""
+) -> tuple[CitationAnchor, ...] | None:
+    """Parse the inner text of a full-width citation bracket, returning ``None`` if invalid."""
     parts = [part.strip() for part in _CITE_SEMI_RE.split(inner) if part.strip()]
     if not parts:
-        return False
+        return None
+    anchors: list[CitationAnchor] = []
     for part in parts:
         item_match = _CITE_ITEM_RE.fullmatch(part)
         if item_match is not None:
-            valid, _page = _resolve_cite_item_page(item_match)
+            valid, page = _resolve_cite_item_page(item_match)
             if valid:
+                anchors.append(
+                    CitationAnchor(
+                        source_id=f"S{item_match.group(1)}",
+                        page=page,
+                        raw_marker=raw_marker,
+                    )
+                )
                 continue
-            return False
-        if _parse_secondary_part(part) is not None:
+            return None
+        secondary = _parse_secondary_part(part)
+        if secondary is not None:
+            sid, page, primary_author, primary_year = secondary
+            anchors.append(
+                CitationAnchor(
+                    source_id=sid,
+                    page=page,
+                    raw_marker=raw_marker,
+                    primary_author=primary_author,
+                    primary_year=primary_year,
+                )
+            )
             continue
-        return False
-    return True
+        return None
+    return tuple(anchors)
+
+
+def _is_cjk_bracket_cite_inner(inner: str) -> bool:
+    return parse_cjk_bracket_citation(inner) is not None
 
 
 def _is_cite_bracket_match(match: re.Match[str]) -> bool:

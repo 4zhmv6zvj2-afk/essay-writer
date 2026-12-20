@@ -93,8 +93,18 @@ _EMAIL = re.compile(
     r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
 _FULLWIDTH_EMAIL_TRANS = str.maketrans(
-    {**{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)}, 0xFE6B: ord("@"), 0xFE52: ord(".")}
+    {
+        **{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)},
+        0xFE6B: ord("@"),
+        0xFE52: ord("."),
+        0xFE62: ord("+"),
+        0xFE63: ord("-"),
+        0xFE6A: ord("%"),
+        0xFF61: ord("."),
+        0x3002: ord("."),
+    }
 )
+_EMAIL_ZERO_WIDTH = frozenset("\u200b\u200c\u200d\u2060\ufeff")
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(
     rf"""Bearer[ \t]+(?!{re.escape(REDACTED)})"""
@@ -327,12 +337,67 @@ def stored_secret_values() -> list[str]:
     return found
 
 
+def _fold_for_email_scan(text: str) -> tuple[str, list[int] | None]:
+    if not any(ch in text for ch in _EMAIL_ZERO_WIDTH):
+        return text.translate(_FULLWIDTH_EMAIL_TRANS), None
+    chars: list[str] = []
+    indices: list[int] = []
+    trans = _FULLWIDTH_EMAIL_TRANS
+    zw = _EMAIL_ZERO_WIDTH
+    for idx, ch in enumerate(text):
+        if ch in zw:
+            continue
+        mapped = trans.get(ord(ch))
+        chars.append(chr(mapped) if mapped is not None else ch)
+        indices.append(idx)
+    return "".join(chars), indices
+
+
+def _trim_cjk_stop_tail(
+    text: str,
+    folded: str,
+    start: int,
+    end: int,
+    indices: list[int] | None,
+    pattern: re.Pattern[str],
+) -> int:
+    at_pos = folded.find("@", start, end)
+    if at_pos < 0:
+        return end
+    for fpos in range(at_pos + 1, end):
+        orig_pos = indices[fpos] if indices is not None else fpos
+        if text[orig_pos] not in "。｡":
+            continue
+        prefix_folded = folded[start:fpos]
+        if pattern.fullmatch(prefix_folded) is None:
+            continue
+        tail_folded = folded[fpos + 1 : end]
+        if not tail_folded:
+            return fpos
+        prev_label = prefix_folded.rsplit(".", 1)[-1]
+        next_label = tail_folded.split(".", 1)[0]
+        if not next_label:
+            return fpos
+        if (prev_label.islower() and next_label[0].isupper()) or (
+            next_label.islower() and len(next_label) >= 4 and next_label != "invalid"
+        ):
+            return fpos
+    return end
+
+
 def _sub_emails(text: str, replacement: str) -> str:
-    """Replace ASCII and full-width/small-form emails without altering surrounding Unicode or paths."""
+    """Replace ASCII, full-width, small-form, and zero-width-split emails without altering prose or paths."""
     if "@" not in text and "＠" not in text and "﹫" not in text:
         return text
-    folded = text.translate(_FULLWIDTH_EMAIL_TRANS)
-    spans = [match.span() for match in _EMAIL.finditer(folded)]
+    folded, indices = _fold_for_email_scan(text)
+    spans: list[tuple[int, int]] = []
+    for match in _EMAIL.finditer(folded):
+        f_start, f_end = match.span()
+        f_end = _trim_cjk_stop_tail(text, folded, f_start, f_end, indices, _EMAIL)
+        if indices is not None:
+            spans.append((indices[f_start], indices[f_end - 1] + 1))
+        else:
+            spans.append((f_start, f_end))
     if not spans:
         return text
     parts: list[str] = []
