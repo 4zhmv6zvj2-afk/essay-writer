@@ -1702,9 +1702,9 @@ body {
 }
 
 .draft-search-input {
-  flex: 1 1 150px;
-  min-width: 120px;
-  max-width: 260px;
+  flex: 1 1 115px;
+  min-width: 105px;
+  max-width: 220px;
   padding: 5px 9px;
   border: 1px solid var(--ui-border-primary);
   border-radius: 7px;

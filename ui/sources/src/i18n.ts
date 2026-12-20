@@ -700,6 +700,7 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   "Conflicts with source": ["Conflicts with source", "與文獻內容矛盾", "与文献内容矛盾"],
   "Not covered in source": ["Not covered in source", "文獻未涵蓋", "文献未涵盖"],
   "Goes beyond source": ["Goes beyond source", "超出文獻範圍", "超出文献范围"],
+  "Needs a closer look": ["Needs a closer look", "需要進一步確認", "需要进一步确认"],
   "Claim support note": ["Claim support note", "論點支持備註", "论点支持备注"],
   "Revision needed": ["Revision needed", "需要修改", "需要修改"],
 

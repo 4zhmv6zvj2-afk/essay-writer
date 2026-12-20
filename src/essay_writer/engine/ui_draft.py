@@ -109,7 +109,7 @@ _BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
 _INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
-    frozenset("\u00ad\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
+    frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
 )
 
 _DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
@@ -174,6 +174,7 @@ def _has_forbidden_single_line_chars(text: str) -> bool:
             or code == 0x7F
             or (0x80 <= code <= 0x9F)
             or ch in _INVISIBLE_FORMAT_AND_SEP_CHARS
+            or unicodedata.category(ch) == "Cf"
         ):
             return True
     return False
@@ -187,11 +188,12 @@ def _strip_controls(text: str) -> str:
         and ord(ch) != 0x7F
         and not (0x80 <= ord(ch) <= 0x9F)
         and ch not in _INVISIBLE_FORMAT_AND_SEP_CHARS
+        and unicodedata.category(ch) != "Cf"
     )
 
 
 def _strip_cf_chars(text: str) -> str:
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf")
+    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and ch != "\u180e")
 
 
 def _contains_forged_marker(text: str) -> bool:
@@ -867,10 +869,13 @@ def load_draft_state(
             if truncated:
                 break
 
-    # Pre-plan citations strictly for the sentences being returned.
+    # Pre-plan citations using ALL manuscript spans so year-disambiguation (2022a/2022b)
+    # matches the full document deterministically across single-section loads and edits.
     spans_to_plan: list[MarkerSpan] = []
-    for _sec, _p_idx, _s_idx, sent, _s_notes in selected_rows:
-        spans_to_plan.extend(parse_markers(sent.text).spans)
+    for sec in manuscript.sections:
+        for para in sec.paragraphs:
+            for sent in para:
+                spans_to_plan.extend(parse_markers(sent.text).spans)
     plugin, plan, records_by_id = _build_citation_formatter(
         referencing_style, evidence, spans_to_plan
     )
@@ -1035,6 +1040,7 @@ def _reattach_locked_markers(
     *,
     referencing_style: str = "harvard_ctr",
     evidence: EvidenceCatalog | None = None,
+    all_manuscript_spans: Sequence[MarkerSpan] | None = None,
 ) -> str:
     """Re-attach ``target``'s locked citation marker(s) cleanly, preserving narrative spans."""
     clean_prose = " ".join(prose.split()).strip()
@@ -1046,8 +1052,9 @@ def _reattach_locked_markers(
     seen_markers: set[str] = set()
 
     if narrative_spans:
+        plan_spans = all_manuscript_spans if all_manuscript_spans is not None else narrative_spans
         plugin, plan, records_by_id = _build_citation_formatter(
-            referencing_style, evidence, narrative_spans
+            referencing_style, evidence, plan_spans
         )
         for idx, span in enumerate(narrative_spans):
             span_keys = {
@@ -1348,6 +1355,11 @@ def edit_draft_sentence(
     ref_style = (
         snapshot.contract.referencing_style if snapshot.contract is not None else "harvard_ctr"
     )
+    all_ms_spans: list[MarkerSpan] = []
+    for sec in manuscript.sections:
+        for para in sec.paragraphs:
+            for sent in para:
+                all_ms_spans.extend(parse_markers(sent.text).spans)
     target_unit: SentenceUnit | None = None
     rebuilt_saved_text = ""
     updated_sections: list[SectionIR] = []
@@ -1366,6 +1378,7 @@ def edit_draft_sentence(
                         sent,
                         referencing_style=ref_style,
                         evidence=snapshot.evidence,
+                        all_manuscript_spans=all_ms_spans,
                     )
                     rebuilt_saved_text = rebuilt_text
                     new_sents.append(
@@ -1464,6 +1477,7 @@ def edit_draft_sentence(
         target_unit,
         referencing_style=ref_style,
         evidence=snapshot.evidence,
+        all_manuscript_spans=all_ms_spans,
     )
     issue = check_writer_text(
         saved_sentence_text,

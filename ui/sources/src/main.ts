@@ -422,6 +422,7 @@ let draftSearchTimer: number | null = null;
 let draftLoading = false;
 let draftSaving = false;
 let draftSending = false;
+let draftStale = false;
 let draftLoadSeq = 0;
 let draftSaveSeq = 0;
 let draftSelectedKey: { sectionId: string; sentenceId: string } | null = null;
@@ -3014,10 +3015,14 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
   }
 }
 
+function syncRefreshBtnDisabled(): void {
+  refreshBtn.disabled = isLoading || wsLoading || draftLoading || draftSaving;
+}
+
 async function fetchWritingSheetState(essayId?: string): Promise<void> {
   const myLoadSeq = ++wsLoadSeq;
   wsLoading = true;
-  refreshBtn.disabled = true;
+  syncRefreshBtnDisabled();
   if (activeTab === "writing_sheet") {
     render();
   }
@@ -3072,7 +3077,7 @@ async function fetchWritingSheetState(essayId?: string): Promise<void> {
   } finally {
     if (myLoadSeq === wsLoadSeq) {
       wsLoading = false;
-      refreshBtn.disabled = isLoading || wsLoading;
+      syncRefreshBtnDisabled();
       if (activeTab === "writing_sheet") {
         render();
       }
@@ -3262,6 +3267,7 @@ function resetDraftForEssaySwitch(): void {
   draftFlaggedOnly = false;
   draftQuery = "";
   draftLoading = false;
+  draftStale = false;
   draftSelectedKey = null;
   draftDrawerMode = "ask";
   draftAskScope = "sentence";
@@ -3283,7 +3289,7 @@ async function fetchDraftState(
   const mySeq = ++draftLoadSeq;
   const saveSeqAtStart = draftSaveSeq;
   draftLoading = true;
-  refreshBtn.disabled = true;
+  syncRefreshBtnDisabled();
   try {
     const args: Record<string, unknown> = {};
     if (essayId) {
@@ -3325,6 +3331,7 @@ async function fetchDraftState(
     draftPayload = parsed;
     draftEssayId = parsed.active_essay_id;
     draftSectionId = parsed.selected_section_id;
+    draftStale = false;
     if (essayChanged) {
       draftSelectedKey = null;
       draftAskText = "";
@@ -3366,7 +3373,7 @@ async function fetchDraftState(
   } finally {
     if (mySeq === draftLoadSeq) {
       draftLoading = false;
-      refreshBtn.disabled = isLoading || wsLoading || draftLoading || draftSaving;
+      syncRefreshBtnDisabled();
       if (activeTab === "draft") {
         render();
       }
@@ -3431,6 +3438,7 @@ async function runDraftSaveEdit(): Promise<void> {
       draftPayload = parsed;
       draftEssayId = parsed.active_essay_id;
       draftSectionId = parsed.selected_section_id;
+      draftStale = false;
       const updatedSent = findSentenceInPayload(parsed, {
         sectionId: saveSectionId,
         sentenceId: saveSentenceId,
@@ -3458,7 +3466,7 @@ async function runDraftSaveEdit(): Promise<void> {
   } finally {
     if (mySaveSeq === draftSaveSeq) {
       draftSaving = false;
-      refreshBtn.disabled = isLoading || wsLoading || draftLoading || draftSaving;
+      syncRefreshBtnDisabled();
       if (activeTab === "draft") {
         render();
       }
@@ -3547,7 +3555,7 @@ function render(): void {
   renderProjectSelect(currentPayload);
   renderTabBar();
   renderFilterRow(currentPayload);
-  refreshBtn.disabled = isLoading || wsLoading || draftLoading || draftSaving;
+  syncRefreshBtnDisabled();
 
   const prevActive = document.activeElement;
   const restoreDraftSearch =
@@ -3772,6 +3780,8 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
   render();
   if (activeTab === "draft") {
     void fetchDraftState(parsed.active_essay_id ?? undefined);
+  } else if (draftEssayId && parsed.active_essay_id === draftEssayId) {
+    draftStale = true;
   }
 }
 
@@ -3895,7 +3905,7 @@ function switchTab(nextTab: TabKey): void {
       render();
     }
   } else if (nextTab === "draft") {
-    if (!draftPayload || draftEssayId !== (targetEssay ?? null)) {
+    if (draftStale || !draftPayload || draftEssayId !== (targetEssay ?? null)) {
       void fetchDraftState(targetEssay);
     } else {
       const stillSelected = findSentenceInPayload(draftPayload, draftSelectedKey);

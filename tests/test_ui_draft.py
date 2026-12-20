@@ -775,6 +775,10 @@ def test_citation_reattachment_edge_cases_and_idempotency(
         ("Bidi\u202e spoof.", "invalid-input"),
         ("Sep\u2028here.", "invalid-input"),
         ("ZWSP\u200bhere.", "invalid-input"),
+        ("Func\u2061app.", "invalid-input"),
+        ("Inv\u2062times.", "invalid-input"),
+        ("Mong\u180evowel.", "invalid-input"),
+        ("Arab\u0600num.", "invalid-input"),
         ("x" * 4001, "invalid-input"),
         ("Injected marker [@S9].", "citation-marker-not-allowed"),
         ("Bare marker @S2 in prose.", "citation-marker-not-allowed"),
@@ -1040,3 +1044,109 @@ def test_review_state_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     st5 = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
     assert st5.payload.review_state == "flagged"
     assert st5.payload.decision_note_count == 1
+
+
+def test_disambiguated_narrative_citation_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    # Two same-author, same-year sources force year-suffix disambiguation (2022a / 2022b).
+    ev_disambig = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Canopy Cooling Alpha",
+                authors=("Chen, Lin",),
+                year="2022",
+                journal="Urban Studies",
+                doi="10.1000/chen.alpha",
+                locator="10.1000/chen.alpha",
+                printed_pages=("10",),
+                quotes=("Canopy lowers temperatures.",),
+                key_findings=("Alpha cooling result.",),
+                retracted=False,
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Canopy Cooling Beta",
+                authors=("Chen, Lin",),
+                year="2022",
+                journal="Urban Studies",
+                doi="10.1000/chen.beta",
+                locator="10.1000/chen.beta",
+                printed_pages=("20",),
+                quotes=("Shade improves comfort.",),
+                key_findings=("Beta cooling result.",),
+                retracted=False,
+            ),
+        )
+    )
+    e_sha = store.save_evidence(ev_disambig)
+    ms = ManuscriptIR(
+        sequence_id=saved.sequence_id,
+        revision=saved.revision + 1,
+        contract_sha256=saved.contract_sha256,
+        evidence_sha256=e_sha,
+        title=saved.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Cooling Measures",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec1-s1",
+                            text="According to @S1, cooling helps.",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            SectionIR(
+                section_id="sec-2",
+                heading="Transit Equity",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec2-s1",
+                            text="Shade also improves comfort [@S2, p. 20].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S2", page="20", raw_marker="[@S2, p. 20]"
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    saved2 = store.save_manuscript(ms, actor="assistant")
+
+    loaded = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    sent_view = loaded.payload.paragraphs[0].sentences[0]
+    assert "2022a" in sent_view.prose_text
+    assert "2022a" in sent_view.display_text
+    assert sent_view.prose_text == sent_view.display_text
+
+    edited_prose = sent_view.prose_text.replace("cooling helps", "canopy cooling helps")
+    edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved2.ir_sha256,
+        text=edited_prose,
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    updated_text = latest.sections[0].paragraphs[0][0].text
+    assert updated_text == "According to @S1, canopy cooling helps."
+    assert "[@S1]" not in updated_text
+    assert "[@S2]" not in updated_text
