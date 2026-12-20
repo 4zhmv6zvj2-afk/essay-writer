@@ -33,9 +33,10 @@ from essay_writer.store.sequence_db import (
     SOURCES_NAME,
     SequenceStore,
     is_legacy_readonly_folder,
+    run_readonly_safe,
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
-from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
+from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import (
     STAGE_POINTER_REL,
     STATE_FILENAME,
@@ -77,24 +78,36 @@ _LEADING_INTENT_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:(?:改返去?|返去|回去|回到|跳去|跳到|轉去|转去|轉到|转到|去|由|從|从)\s*+)?"
 )
 _QTY_UNIT_LOOKAHEAD: Final[str] = (
-    r"(?!\d|\s*+(?:%|pages?|words?|minutes?|mins?|items?|marks?|points?|pts?|"
+    r"(?!\d|\s*+(?:(?:more|extra|additional|new|other|further)\s++)?"
+    r"(?:%|pages?|words?|minutes?|mins?|items?|marks?|points?|pts?|"
     r"refs?|references?|sources?|citations?|paragraphs?|chars?|"
     r"字|頁|页|分鐘?|分钟?|篇|個|个|份|段|節|节|條|条)(?![a-z0-9]))"
+)
+_STAGE_ORDINAL_TAIL_GUARD: Final[str] = (
+    r"(?:\s*+(?:階段|阶段|步|部分)|"
+    r"(?!\d|\s*+(?:段|段落|句|句子|頁|页|行|章|節|节|個|个|篇|條|条|項|项|次|版|號|号|"
+    r"年|月|日|周|週|題|题|字|分鐘?|分钟?|份|%)(?![a-z0-9]))(?![a-z0-9]))"
+)
+_PRE_EXPORT_TAIL_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![a-z0-9])(?:before|prior\s++to|pre[\s-])\s*+(?:final\s++)?"
+    r"(?:export(?:ing)?|submi(?:t|tting|ssion)|compil(?:e|ing)|finali[sz](?:e|ing)|deliver(?:y|ing)?)(?![a-z0-9])"
 )
 _CJK_WS_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[\u4e00-\u9fff])\s++(?=[\u4e00-\u9fff])")
 _STAGE_5_INTENT_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:導出|导出|匯出|汇出|輸出|输出|完稿|定稿|完成|交稿|交功課|交功课|"
     r"成品|(?:最後|最后)(?!(?:[\s,，、:：\-的嘅一]{0,4}"
     r"(?:檢查|检查|核對|核对|修改|審閱|审阅|審核|审核|草稿|初稿|改文|改稿|"
-    r"執|执|潤飾|润饰|潤色|润色|修訂|修订|覆核|复核|校對|校对|確認|确认)))|"
+    r"執|执|潤飾|润饰|潤色|润色|修訂|修订|覆核|复核|校對|校对|確認|确认|段|段落|句|部分)))|"
     r"出\s*+(?:word|pdf|docx|final|檔|档)|生成\s*+(?:word|pdf|docx)|"
-    r"歸檔|归档|封存|提交|最終|最终|"
+    r"歸檔|归档|封存|提交|"
+    r"(?:最終|最终)(?!\s*+(?:稿|草稿|初稿|檢查|检查|核對|核对|修改|審閱|审阅|審核|审核|"
+    r"校對|校对|覆核|复核|潤色|润色|潤飾|润饰|修訂|修订|確認|确认))|"
     r"(?<![a-z0-9])(?:export|exporting|exported|compile|compiling|compiled|"
     r"finalize|finalise|finalized|finalised|finalizing|finalising|"
     r"submit|submitting|submission|archive|archiving|archived|"
     r"finish|finished|deliver|delivery|word\s++export|export\s++word|final\s++word)(?![a-z0-9])|"
     r"(?<![a-z0-9])(?:stage|phase)[\s:\-]*+5(?![a-z0-9])|"
-    rf"(?:第\s*+[5五](?:\s*+(?:階段|阶段|步|部分))?|(?<![0-9一二三四])(?:階段|阶段)\s*+[5五]{_QTY_UNIT_LOOKAHEAD}|"
+    rf"(?:第\s*+[5五]{_STAGE_ORDINAL_TAIL_GUARD}|(?<![0-9一二三四])(?:階段|阶段)\s*+[5五]{_QTY_UNIT_LOOKAHEAD}|"
     r"(?<![0-9])[5五]\s*+(?:階段|阶段|步|部分)))"
 )
 _STAGE_5_STANDALONE_WORD_RE: Final[re.Pattern[str]] = re.compile(
@@ -103,10 +116,23 @@ _STAGE_5_STANDALONE_WORD_RE: Final[re.Pattern[str]] = re.compile(
 _STAGE_5_STANDALONE_EN_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:final|done|complete|completed|finished|word)$"
 )
+_STAGE_5_TAIL_CLAUSE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:^|[,，;；:：|=>→⇒\-–—(\[「『【\"'“”‘’]|(?<![a-z0-9])(?:then|and|or)(?![a-z0-9]))"
+    r"\s*+(?:final|done|complete|completed|finished|word)"
+    r"(?=\s*+(?:$|[,，;；.。!！?？)\]」』】\"'“”‘’]|(?<![a-z0-9])(?:then|and|or)(?![a-z0-9])))"
+)
+_STAGE_5_TAIL_END_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![a-z0-9])(?:final|done|complete|completed|finished|word)"
+    r"[.。!！?？)\]」』】\"'“”‘’\s]*+$"
+)
+_STAGE_5_TRAILING_DIGIT_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?<![0-9a-z一二三四五六七八九十零])[5五]{_QTY_UNIT_LOOKAHEAD}"
+    r"[.。!！?？)\]」』】\"'“”‘’\s]*+$"
+)
 _STAGE_LEADING_SEP_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:[-–—~～到至/／、,，.&:;；|=>→⇒\[\]()「」『』【】\"'“”‘’]++"
+    r"(?:[-–—~～到至/／、,，.&:;；|=>→⇒+\[\]()「」『』【】\"'“”‘’]++"
     r"|(?<![a-z0-9])(?:go\s++to|jump\s++to|move\s++to|skip\s++to|"
-    r"back\s++to|return\s++to|switch\s++to|to|then|and|or)(?![a-z0-9])"
+    r"back\s++to|return\s++to|switch\s++to|up\s++to|through|thru|plus|until|to|then|and|or)(?![a-z0-9])"
     r"|(?:跳去|跳到|轉去|轉到|转去|转到|返去|回去|回到|改返去?|去|或|與|与|及|同|和))\s*+"
 )
 _STAGE_BARE_DIGIT_TAIL_RE: Final[re.Pattern[str]] = re.compile(
@@ -114,7 +140,7 @@ _STAGE_BARE_DIGIT_TAIL_RE: Final[re.Pattern[str]] = re.compile(
 )
 _OTHER_STAGE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:(?<![a-z0-9])(?:stage|phase)[\s:\-]*+([1-5])(?![0-9])|"
-    r"(?:第\s*+([1-5一二三四五])(?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+([1-5一二三四五])))"
+    rf"(?:第\s*+([1-5一二三四五]){_STAGE_ORDINAL_TAIL_GUARD}|(?:階段|阶段)\s*+([1-5一二三四五])))"
 )
 _NUMERIC_STAGE_WITH_LABEL_RE: Final[re.Pattern[str]] = re.compile(
     r"^([1-5])(?:(?P<sep>\s++|[.)、,，:：;；|=>\-–—~～/／&(\[「『【→⇒])(?P<tail>.*))?$"
@@ -377,7 +403,21 @@ _FRESH_START_STAGE_NEXT_STEP: Final[str] = (
 )
 
 _EXCLUDED_COPY_DIRS: Final[frozenset[str]] = frozenset({".drafts", "backups"})
-_EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
+_EXCLUDED_COPY_ALL_DEPTH_FILES: Final[frozenset[str]] = frozenset(
+    {
+        SEQUENCE_DB_NAME,
+        f"{SEQUENCE_DB_NAME}-journal",
+        f"{SEQUENCE_DB_NAME}-wal",
+        f"{SEQUENCE_DB_NAME}-shm",
+        "debug.log",
+        "debug.log.1",
+        "ml-events.jsonl",
+        "ml-events.jsonl.1",
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
+    }
+)
+_EXCLUDED_COPY_ROOT_FILES: Final[frozenset[str]] = frozenset(
     {
         "writing-sheet.docx",
         "imported-edits.docx",
@@ -385,9 +425,10 @@ _EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
         DRAFT_JSON_NAME,
         SOURCES_NAME,
         Path(STAGE_POINTER_REL).name,
-        ".decision-audit-cache.json",
-        ".decision-audit-provenance.json",
     }
+)
+_EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = (
+    _EXCLUDED_COPY_ROOT_FILES | _EXCLUDED_COPY_ALL_DEPTH_FILES
 )
 _EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
     "-final.docx",
@@ -500,13 +541,18 @@ def _parse_cn_compositional_stage(text: str) -> int | None:
 
 def _has_stage_5_intent(text: str, *, is_label_tail: bool = False) -> bool:
     compact = _CJK_WS_RE.sub("", text)
-    if _STAGE_5_INTENT_RE.search(compact):
+    check_text = _PRE_EXPORT_TAIL_RE.sub(" ", compact) if is_label_tail else compact
+    if _STAGE_5_INTENT_RE.search(check_text):
         return True
-    if _STAGE_5_STANDALONE_WORD_RE.search(compact):
+    if _STAGE_5_STANDALONE_WORD_RE.search(check_text):
         return True
     if is_label_tail:
+        if _STAGE_5_TAIL_CLAUSE_RE.search(check_text) or _STAGE_5_TAIL_END_RE.search(check_text):
+            return True
+        if _STAGE_5_TRAILING_DIGIT_RE.search(check_text):
+            return True
         cleaned_tail = _strip_wrapping_quotes(
-            compact.lstrip(" \t-–—:：;；|=>.、").rstrip(".。!！?？")
+            check_text.lstrip(" \t-–—:：;；|=>.、").rstrip(".。!！?？")
         ).rstrip(".。!！?？")
         if _STAGE_5_STANDALONE_EN_RE.fullmatch(cleaned_tail):
             return True
@@ -531,6 +577,8 @@ def _match_stage_range_tail(compact: str) -> str | None:
 def _is_recognized_stage_tail(tail: str) -> bool:
     cleaned = _strip_wrapping_quotes(tail.strip())
     if not cleaned:
+        return True
+    if cleaned in {"開始", "开始"}:
         return True
     if _lookup_stage_alias(cleaned) is not None:
         return True
@@ -625,9 +673,6 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         if hit is not None:
             return hit
 
-    if _has_stage_5_intent(unwrapped):
-        raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
-
     cn_match = _CN_STAGE_RE.fullmatch(core)
     if cn_match is not None:
         token = cn_match.group(1) or cn_match.group(4)
@@ -655,6 +700,9 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
             require_recognized_without_delim=True,
         )
         return digit
+
+    if _has_stage_5_intent(unwrapped):
+        raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
 
     for candidate in dict.fromkeys((core, nav_stripped)):
         comp = _parse_cn_compositional_stage(candidate)
@@ -688,8 +736,10 @@ def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False)
     lowered = name.casefold()
     if lowered.endswith((".lock", ".tmp")) or lowered.startswith(".tmp-"):
         return True
+    if lowered in _EXCLUDED_COPY_ALL_DEPTH_FILES:
+        return True
     if rel_dir == Path("."):
-        if lowered in _EXCLUDED_COPY_EXACT_FILES:
+        if lowered in _EXCLUDED_COPY_ROOT_FILES:
             return True
         if any(lowered.endswith(suffix) for suffix in _EXCLUDED_DELIVERABLE_SUFFIXES):
             return True
@@ -735,7 +785,7 @@ def _copy_parent_for_roll_forward(
         dirnames[:] = [
             name
             for name in sorted(dirnames)
-            if name not in _EXCLUDED_COPY_DIRS and not (current / name).is_symlink()
+            if name.casefold() not in _EXCLUDED_COPY_DIRS and not (current / name).is_symlink()
         ]
         target_dir = staging_dir / rel
         target_dir.mkdir(parents=True, exist_ok=True)
@@ -754,6 +804,7 @@ def roll_forward_sequence(
     *,
     target_stage: int | str | None = None,
     edited_docx_path: Path | None = None,
+    edited_docx_bytes: bytes | None = None,
     child_number: int | None = None,
     fresh_start: bool = False,
 ) -> dict[str, Any]:
@@ -829,85 +880,138 @@ def roll_forward_sequence(
         edited_path_obj = Path(edited_docx_path)
         if edited_path_obj.suffix.lower() != ".docx":
             raise ValueError("Edited draft must be a Word (.docx) file.")
-        edited_bytes = read_docx_bytes_bounded(edited_path_obj)
+        if edited_docx_bytes is not None:
+            if not isinstance(edited_docx_bytes, (bytes, bytearray)):
+                raise TypeError("edited_docx_bytes must be bytes or None.")
+            edited_bytes = bytes(edited_docx_bytes)
+        else:
+            edited_bytes = read_docx_bytes_bounded(edited_path_obj)
 
-    existing_nums = sequence_numbers(module)
-    if child_number is not None:
-        if isinstance(child_number, bool) or not isinstance(child_number, int) or child_number < 1:
-            raise ValueError("child_number must be a positive integer.")
-        candidate_dir = sequence_dir(module, child_number)
-        if path_has_symlink_from(candidate_dir, ws_root):
-            raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
-        if child_number in existing_nums or candidate_dir.exists():
-            raise ValueError(f"{module}-{child_number} already exists.")
-        child_num = child_number
-    else:
-        child_num = (max(existing_nums) + 1) if existing_nums else (parent_num + 1)
-
-    child_id = f"{module}-{child_num}"
-    dst_dir = sequence_dir(module, child_num)
-    staging = dst_dir.with_name(f".{child_num}.partial")
-
-    if path_has_symlink_from(dst_dir, ws_root) or path_has_symlink_from(staging, ws_root):
-        raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
-    if dst_dir.exists():
-        raise ValueError(f"{child_id} already exists.")
-    refuse_repo_write(dst_dir)
-    refuse_repo_write(staging)
-
+    module_lock = versions_dir / ".roll-forward.lock"
     word_result: WordImportResult | None = None
-    try:
-        _remove_staging_tree(staging, ws_root)
-        _copy_parent_for_roll_forward(src_dir, staging, fresh_start=fresh_start)
+    imported_tutor_comments: list[dict[str, Any]] = []
+    with file_lock(module_lock):
+        if (
+            path_has_symlink_from(mod_dir, ws_root)
+            or path_has_symlink_from(versions_dir, ws_root)
+            or path_has_symlink_from(src_dir, ws_root)
+            or path_has_symlink_from(last_path, ws_root)
+        ):
+            raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
+        if versions_dir.is_dir():
+            for entry in versions_dir.iterdir():
+                if entry.is_symlink():
+                    raise ValueError(
+                        "Cannot roll forward through a symbolic link in the essay workspace."
+                    )
 
-        staging_db = staging / SEQUENCE_DB_NAME
-        staging_store = SequenceStore(child_id, db_path=staging_db)
+        existing_nums = sequence_numbers(module)
+        if child_number is not None:
+            if (
+                isinstance(child_number, bool)
+                or not isinstance(child_number, int)
+                or child_number < 1
+            ):
+                raise ValueError("child_number must be a positive integer.")
+            candidate_dir = sequence_dir(module, child_number)
+            if path_has_symlink_from(candidate_dir, ws_root):
+                raise ValueError(
+                    "Cannot roll forward through a symbolic link in the essay workspace."
+                )
+            if child_number in existing_nums or candidate_dir.exists():
+                raise ValueError(f"{module}-{child_number} already exists.")
+            child_num = child_number
+        else:
+            child_num = (max(existing_nums) + 1) if existing_nums else (parent_num + 1)
 
-        if edited_path_obj is not None and edited_bytes is not None:
-            contract = staging_store.load_contract()
-            evidence = staging_store.load_evidence() or EvidenceCatalog(records=())
-            parent_ms = staging_store.load_latest_manuscript()
-            word_result = import_edited_word_manuscript(
-                edited_path_obj,
-                sequence_id=child_id,
-                contract=contract,
-                evidence=evidence,
-                parent_manuscript=parent_ms,
-                docx_bytes=edited_bytes,
+        child_id = f"{module}-{child_num}"
+        dst_dir = sequence_dir(module, child_num)
+        staging = dst_dir.with_name(f".{child_num}.partial")
+
+        if path_has_symlink_from(dst_dir, ws_root) or path_has_symlink_from(staging, ws_root):
+            raise ValueError("Cannot roll forward through a symbolic link in the essay workspace.")
+        if dst_dir.exists():
+            raise ValueError(f"{child_id} already exists.")
+        refuse_repo_write(dst_dir)
+        refuse_repo_write(staging)
+
+        try:
+            _remove_staging_tree(staging, ws_root)
+            _copy_parent_for_roll_forward(src_dir, staging, fresh_start=fresh_start)
+
+            parent_db_bytes = SequenceStore.open_readonly(parent_id, db_path=src_db).read_db_bytes()
+            if not parent_db_bytes:
+                raise FileNotFoundError(src_db)
+            staging_db = staging / SEQUENCE_DB_NAME
+            replace_bytes(staging_db, parent_db_bytes)
+            staging_store = SequenceStore(child_id, db_path=staging_db)
+
+            if edited_path_obj is not None and edited_bytes is not None:
+                contract = staging_store.load_contract()
+                evidence = staging_store.load_evidence() or EvidenceCatalog(records=())
+                parent_ms = staging_store.load_latest_manuscript()
+                word_result = import_edited_word_manuscript(
+                    edited_path_obj,
+                    sequence_id=child_id,
+                    contract=contract,
+                    evidence=evidence,
+                    parent_manuscript=parent_ms,
+                    docx_bytes=edited_bytes,
+                )
+                replace_bytes(staging / "imported-edits.docx", edited_bytes)
+
+            imported_tutor_comments = (
+                [comment.to_dict() for comment in word_result.tutor_comments]
+                if word_result is not None and word_result.tutor_comments
+                else []
             )
-            replace_bytes(staging / "imported-edits.docx", edited_bytes)
+            staging_store.reset_for_roll_forward(
+                child_id,
+                target_stage=stage,
+                imported_manuscript=word_result.manuscript if word_result is not None else None,
+                parent_id=parent_id,
+                imported_docx_sha256=word_result.docx_sha256 if word_result is not None else None,
+                tutor_comments=imported_tutor_comments,
+                fresh_start=fresh_start,
+            )
 
-        imported_tutor_comments = (
-            [comment.to_dict() for comment in word_result.tutor_comments]
-            if word_result is not None and word_result.tutor_comments
-            else []
-        )
-        staging_store.reset_for_roll_forward(
-            child_id,
-            target_stage=stage,
-            imported_manuscript=word_result.manuscript if word_result is not None else None,
-            parent_id=parent_id,
-            imported_docx_sha256=word_result.docx_sha256 if word_result is not None else None,
-            tutor_comments=imported_tutor_comments,
-            fresh_start=fresh_start,
-        )
+            # Remove transient staging lock file before publishing.
+            staging_lock = staging / ".sequence.db.lock"
+            if staging_lock.is_file() and not staging_lock.is_symlink():
+                staging_lock.unlink()
 
-        # Remove transient staging lock file before publishing.
-        staging_lock = staging / ".sequence.db.lock"
-        if staging_lock.is_file() and not staging_lock.is_symlink():
-            staging_lock.unlink()
+            os.replace(staging, dst_dir)
+        except BaseException:
+            _remove_staging_tree(staging, ws_root)
+            raise
 
-        os.replace(staging, dst_dir)
-    except BaseException:
-        _remove_staging_tree(staging, ws_root)
-        raise
+    warnings: list[str] = []
+    try:
+        write_last_saved(module, child_num)
+    except (OSError, ValueError, RuntimeError) as exc:
+        warnings.append(f"Could not update last-saved version pointer: {exc}")
 
-    write_last_saved(module, child_num)
+    child_phase = "unknown"
+    persisted_tutor_comments: list[dict[str, Any]] = list(imported_tutor_comments)
+    try:
+        ro_child = SequenceStore.open_readonly(child_id)
+        try:
+            child_phase = run_readonly_safe(lambda: compute_phase(ro_child).value)
+        except (OSError, ValueError, RuntimeError) as exc:
+            warnings.append(f"Could not compute phase for {child_id}: {exc}")
+        try:
+            persisted_tutor_comments = run_readonly_safe(ro_child.load_tutor_comments)
+        except (OSError, ValueError, RuntimeError) as exc:
+            warnings.append(f"Could not read tutor comments for {child_id}: {exc}")
+    except (OSError, ValueError, RuntimeError) as exc:
+        warnings.append(f"Could not reopen {child_id} read-only: {exc}")
 
-    ro_child = SequenceStore.open_readonly(child_id)
-    ro_parent = SequenceStore.open_readonly(parent_id)
-    child_phase = compute_phase(ro_child).value
-    persisted_tutor_comments = ro_child.load_tutor_comments()
+    parent_archived = False
+    try:
+        ro_parent = SequenceStore.open_readonly(parent_id)
+        parent_archived = run_readonly_safe(ro_parent.is_version_archived)
+    except (OSError, ValueError, RuntimeError) as exc:
+        warnings.append(f"Could not read archive status for {parent_id}: {exc}")
 
     result: dict[str, Any] = {
         "parent_id": parent_id,
@@ -931,7 +1035,8 @@ def roll_forward_sequence(
         ),
         "tutor_comments": persisted_tutor_comments,
         "tutor_comment_count": len(persisted_tutor_comments),
-        "parent_archived": ro_parent.is_version_archived(),
+        "parent_archived": parent_archived,
+        "warnings": warnings,
     }
     if persisted_tutor_comments:
         result["untrusted"] = True
@@ -1233,6 +1338,7 @@ def execute_roll_forward_payload(
         )
 
     edited_path: Path | None = None
+    verified_edited_bytes: bytes | None = None
     raw_edited = payload.get("edited_docx_path")
     if (
         fresh_start
@@ -1245,10 +1351,10 @@ def execute_roll_forward_payload(
         refuse_absolute_symlink_chain(edited_path)
         if edited_path.suffix.lower() != ".docx":
             raise ValueError("Edited draft must be a Word (.docx) file.")
-        raw_bytes = read_docx_bytes_bounded(edited_path)
+        verified_edited_bytes = read_docx_bytes_bounded(edited_path)
         expected_sha = payload.get("edited_docx_sha256")
         if isinstance(expected_sha, str) and expected_sha.strip():
-            actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+            actual_sha = hashlib.sha256(verified_edited_bytes).hexdigest()
             if actual_sha != expected_sha.strip():
                 raise ValueError(
                     "Your edited Word file changed after this preview was created. "
@@ -1275,15 +1381,31 @@ def execute_roll_forward_payload(
             raise ValueError(err_msg)
         reopened_module = True
 
+    raw_child_num = payload.get("child_num")
+    expected_child_num = (
+        raw_child_num
+        if isinstance(raw_child_num, int)
+        and not isinstance(raw_child_num, bool)
+        and raw_child_num >= 1
+        else None
+    )
+    pre_existing_nums = set(sequence_numbers(module))
     try:
         rolled = roll_forward_sequence(
             parent_id,
             target_stage=effective_stage,
             edited_docx_path=edited_path,
+            edited_docx_bytes=verified_edited_bytes,
             fresh_start=fresh_start,
         )
     except BaseException:
-        if reopened_module and saved_archived_bytes is not None:
+        post_existing_nums = set(sequence_numbers(module))
+        child_published = bool(post_existing_nums - pre_existing_nums) or (
+            expected_child_num is not None
+            and expected_child_num not in pre_existing_nums
+            and sequence_dir(module, expected_child_num).exists()
+        )
+        if reopened_module and saved_archived_bytes is not None and not child_published:
             marker_path.parent.mkdir(parents=True, exist_ok=True)
             replace_bytes(marker_path, saved_archived_bytes)
         raise
