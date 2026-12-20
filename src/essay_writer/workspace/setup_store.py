@@ -159,6 +159,14 @@ def _beside_mirror_paths(
     return beside_record, app_parent / "setup.secrets.json"
 
 
+def beside_mirror_record_path(
+    record_path: Path, record_data: Mapping[str, Any] | None
+) -> Path | None:
+    """Return the safe existing beside-app ``setup.json`` mirror path, or ``None``."""
+    beside = _beside_mirror_paths(record_path, record_data)
+    return beside[0] if beside is not None else None
+
+
 def update_setup_secrets(
     mutator: Callable[[dict[str, str]], dict[str, str] | None],
     *,

@@ -15,12 +15,12 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Final, Literal
 
-from essay_writer.workspace.durable import refuse_repo_write, replace_text
+from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
 from essay_writer.workspace.paths import has_symlink_ancestor
 from essay_writer.workspace.setup_store import (
+    beside_mirror_record_path,
     canonical_record_path,
     ensure_setup_dir,
-    safe_beside_mirror_dir,
     setup_lock,
 )
 
@@ -33,14 +33,49 @@ MAX_SETUP_JSON_BYTES: Final[int] = 256 * 1024
 _MAX_RAW_LANGUAGE_LEN: Final[int] = 256
 
 _SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ \t_\-]+")
-_POSIX_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(r"(?:\.[a-z0-9_\-]+)?(?:@[a-z0-9_\-]+)?$")
+_BAD_SEP_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t_\-]|[ \t_\-]$|[ \t_\-]{2,}")
+_POSIX_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\.(?:utf-?8|big5(?:-?hkscs)?|gb(?:k|2312|18030)|ascii|iso-?8859-?\d{1,2}))?"
+    r"(?:@(?:euro|latin|valencia|posix|c))?$"
+)
 _PAREN_REGION_RE: Final[re.Pattern[str]] = re.compile(
-    r"\s*+\((?:香港|澳門|澳门|台灣|台湾|中國|中国|中國大陸|中国大陆|內地|内地|新加坡|"
+    r"\((香港|澳門|澳门|台灣|台湾|中國|中国|中國大陸|中国大陆|內地|内地|新加坡|"
     r"hk|mo|tw|cn|sg|uk|us|au|gb|ca|nz|hong kong|taiwan|macau|macao|china|singapore|australia)\)$"
 )
 _HANT_REGIONS: Final[frozenset[str]] = frozenset({"hk", "tw", "mo"})
 _HANS_REGIONS: Final[frozenset[str]] = frozenset({"cn", "sg"})
-_YUE_REGIONS: Final[frozenset[str]] = _HANT_REGIONS | _HANS_REGIONS
+_ZH_REGIONS: Final[frozenset[str]] = _HANT_REGIONS | _HANS_REGIONS
+_HANT_PAREN_REGIONS: Final[frozenset[str]] = frozenset(
+    {
+        "香港",
+        "澳門",
+        "澳门",
+        "台灣",
+        "台湾",
+        "hk",
+        "mo",
+        "tw",
+        "hong kong",
+        "taiwan",
+        "macau",
+        "macao",
+    }
+)
+_HANS_PAREN_REGIONS: Final[frozenset[str]] = frozenset(
+    {
+        "中國",
+        "中国",
+        "中國大陸",
+        "中国大陆",
+        "內地",
+        "内地",
+        "新加坡",
+        "cn",
+        "sg",
+        "china",
+        "singapore",
+    }
+)
 _EN_REGIONS: Final[frozenset[str]] = frozenset(
     {"au", "hk", "nz", "ca", "gb", "us", "sg", "ie", "uk", "in", "za"}
 )
@@ -117,7 +152,7 @@ def _parse_bcp47_subtags(subtags: list[str]) -> UiLanguage | None:
             rest = rest[1:]
         if not rest:
             return "yue"
-        if len(rest) == 1 and rest[0] in _YUE_REGIONS:
+        if len(rest) == 1 and rest[0] in _ZH_REGIONS:
             return "yue"
         return None
 
@@ -128,7 +163,7 @@ def _parse_bcp47_subtags(subtags: list[str]) -> UiLanguage | None:
             tail = rest[1:]
             if tail and tail[0] in {"hant", "hans"}:
                 tail = tail[1:]
-            if not tail or (len(tail) == 1 and tail[0] in _YUE_REGIONS):
+            if not tail or (len(tail) == 1 and tail[0] in _ZH_REGIONS):
                 return "yue"
             return None
         script: str | None = None
@@ -137,7 +172,7 @@ def _parse_bcp47_subtags(subtags: list[str]) -> UiLanguage | None:
             rest = rest[1:]
         region: str | None = None
         if rest:
-            if len(rest) != 1 or rest[0] not in _YUE_REGIONS:
+            if len(rest) != 1 or rest[0] not in _ZH_REGIONS:
                 return None
             region = rest[0]
         if script == "hant":
@@ -181,8 +216,29 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         return DEFAULT_UI_LANGUAGE
 
     stripped_posix = _POSIX_SUFFIX_RE.sub("", normalized).strip()
-    stripped = _PAREN_REGION_RE.sub("", stripped_posix).strip()
+    paren_match = _PAREN_REGION_RE.search(stripped_posix)
+    paren_region: str | None = None
+    if paren_match is not None:
+        paren_region = paren_match.group(1)
+        stripped = stripped_posix[: paren_match.start()].strip()
+    else:
+        stripped = stripped_posix
+
+    if not stripped or _BAD_SEP_RE.search(stripped):
+        if strict:
+            raise _unsupported_error()
+        return DEFAULT_UI_LANGUAGE
+
     key = _SEP_RE.sub("-", stripped)
+
+    if paren_region is not None and key in {"zh", "中文"}:
+        if paren_region in _HANS_PAREN_REGIONS:
+            return "zh-CN"
+        if paren_region in _HANT_PAREN_REGIONS:
+            return "zh-HK"
+        if strict:
+            raise _unsupported_error()
+        return DEFAULT_UI_LANGUAGE
 
     if key in _EN_ALIASES:
         return "en"
@@ -275,23 +331,31 @@ def _sync_beside_mirror_ui_language(
     app_path = Path(app_raw).expanduser()
     if not app_path.is_absolute():
         return
-    app_parent = app_path.parent
-    beside_record = app_parent / "setup.json"
-    if (
-        beside_record.is_symlink()
-        or not beside_record.is_file()
-        or has_symlink_ancestor(Path(os.path.abspath(beside_record)))
-        or not safe_beside_mirror_dir(app_parent)
-    ):
+    if has_symlink_ancestor(app_path.parent / "setup.json"):
+        return
+    beside_record = beside_mirror_record_path(record_path, data)
+    if beside_record is None:
         return
     try:
-        if beside_record.resolve() == record_path.resolve():
+        if has_symlink_ancestor(beside_record) or beside_record.resolve() == record_path.resolve():
             return
-        mirror_data = _read_regular_json_dict(beside_record)
-    except (FileNotFoundError, OSError, UnicodeDecodeError, ValueError, RecursionError):
+        with setup_lock(beside_record):
+            if has_symlink_ancestor(beside_record):
+                return
+            mirror_data = _read_regular_json_dict(beside_record)
+            mirror_data["ui_language"] = lang
+            replace_text(
+                beside_record, json.dumps(mirror_data, indent=2, ensure_ascii=False) + "\n"
+            )
+    except (
+        FileNotFoundError,
+        OSError,
+        UnicodeDecodeError,
+        ValueError,
+        RecursionError,
+        RepoSaveRefused,
+    ):
         return
-    mirror_data["ui_language"] = lang
-    replace_text(beside_record, json.dumps(mirror_data, indent=2, ensure_ascii=False) + "\n")
 
 
 def save_ui_language(raw: str) -> UiLanguage:

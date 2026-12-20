@@ -10,16 +10,13 @@ from essay_writer.citations.writer_markers import is_reference_line
 
 _LB = r"(?<![A-Za-z0-9])"
 _RB = r"(?![A-Za-z0-9])"
-_CN_ED_RE = re.compile(r"([1-9]\d?|[一二三四五六七八九十]+)\s*+版")
+_CN_ED_RE = re.compile(r"([1-9]\d?|[一二三四五六七八九十]{1,3})\s*+版")
 _CN_STYLE_SUFFIX = r"(?:格式|體例|体例|引用|引文|參考文獻|参考文献|參考|参考|標準|标准)"
-_CN_ED_TAIL = r"第?\s*+(?:[1-9]\d?|[一二三四五六七八九十]+)\s*+版"
+_CN_ED_TAIL = r"第?\s*+(?:[1-9]\d?|[一二三四五六七八九十]{1,3})\s*+版"
 _PARENS_ED_TAIL = r"\(\s*+(?:[1-9]|1\d)(?:st|nd|rd|th)?(?:\s*+ed(?:ition)?\.?)?\s*+\)"
 _CN_NUMERALS: dict[str, int] = {
-    "零": 0,
     "一": 1,
     "二": 2,
-    "兩": 2,
-    "两": 2,
     "三": 3,
     "四": 4,
     "五": 5,
@@ -66,7 +63,8 @@ _HARVARD_NON_REF = re.compile(
     r"(?:review|journal|press|school|university|institute|center|centre|college|library|publishing|case\s++stud(?:y|ies))"
     rf"|business|law|medical|kennedy|divinity|graduate"
     rf"){_RB}"
-    r"|哈佛\s*+(?:大學|大学|商學院|商学院|法學院|法学院|醫學院|医学院|商業評論|商业评论|出版社|圖書館|图书馆|肯尼迪學院|肯尼迪学院|案例))"
+    r"|哈佛\s*+(?:的\s*+)?(?:大學|大学|商學院|商学院|法學院|法学院|醫學院|医学院|商業評論|商业评论|"
+    r"出版社|圖書館|图书馆|肯尼迪學院|肯尼迪学院|案例|教授|學生|学生|校友|研究|課程|课程|歷史|历史|校園|校园))"
 )
 _HARVARD_PHRASE = re.compile(
     rf"(?i)(?:{_LB}(?:"
@@ -168,7 +166,8 @@ _AU_REF_RUBRIC_CONTEXT = re.compile(
     rf"(?i)(?:{_LB}(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
     r"harvard|rubric|marking\s++(?:criteria|guide|rubric|scheme)|style\s++guide|"
     rf"library(?:\s++guide)?|libguides?){_RB}"
-    r"|參考文獻|参考文献|引用|引文|參考資料|参考资料|格式|體例|体例|評分準則|评分准则|評核準則|评核准则|指引)"
+    r"|參考文獻|参考文献|引用|引文|參考資料|参考资料|引用格式|引文格式|參考文獻格式|参考文献格式|"
+    r"書目格式|书目格式|體例|体例|評分準則|评分准则|評核準則|评核准则|引用指引|參考指引|参考指引|評分指引|评分指引)"
 )
 _INSTITUTION_META_LABEL = re.compile(
     r"(?i)^[ \t]*+(?:\|[ \t]*+)?(?:institution|university|faculty|school|department|college|"
@@ -190,7 +189,7 @@ _REF_LINE_LABEL = re.compile(
 _REF_CONTEXT_CUE = re.compile(
     rf"(?i)(?:{_LB}(?:referenc(?:e|es|ing)|cit(?:e|ed|ing|ation|ations)|bibliograph(?:y|ies)|"
     rf"in-text|reference\s+list|style\s+guide|footnotes?){_RB}"
-    r"|引用|引文|參考文獻|参考文献|參考資料|参考资料|格式|體例|体例|標準|标准)"
+    r"|引用|引文|參考文獻|参考文献|參考資料|参考资料|引用格式|引文格式|參考文獻格式|参考文献格式|書目格式|书目格式|體例|体例)"
 )
 _URL_RE = re.compile(r"(?i)https?://\S+")
 _QUOTED_TITLE_RE = re.compile(
@@ -218,8 +217,10 @@ _STYLE_NEGATION = re.compile(
     r"(?:\s++(?:use|follow|adopt|apply|cite\s++in|format\s++in))?|"
     r"never\s++(?:use|follow|adopt|apply)"
     r")\s++(?:(?:e\.g\.|i\.e\.|for\s++example|such\s++as)\s*+)*+(?:the\s++)?"
-    r"|(?:切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准|咪)"
-    r"(?:\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))?\s*+(?:(?:例如|如|the)\s*+)*+)$"
+    r"|(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准)"
+    r"(?:\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))?"
+    r"|(?:勿|咪)\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))"
+    r"\s*+(?:(?:例如|如|the)\s*+)*+)$"
 )
 _COMPOUND_NEG_OPENER = re.compile(
     rf"(?i)(?:{_LB}(?:"
@@ -230,14 +231,16 @@ _COMPOUND_NEG_OPENER = re.compile(
     r"not|neither|without(?:\s++(?:using|following))?|"
     r"(?:rather\s++than|instead\s++of)(?:\s++(?:using|following|applying|adopting))?|unlike"
     r")\s++"
-    r"|(?:切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用)(?:\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))?\s*+)"
+    r"|(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准)"
+    r"(?:\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))?"
+    r"|(?:勿|咪)\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))\s*+)"
 )
 _COMPOUND_NEG_LIST_TAIL = re.compile(
     rf"(?i)^(?:"
     rf"{_LB}(?:e\.g\.|i\.e\.|the|an|a|or|nor|and|referencing|style|system|format|citations?|"
     r"edition|ed\.?|\d++(?:st|nd|rd|th)?|cite|them|right|australian|au|agps|unsw|uts|uk|british|ctr|"
     rf"harvard|apa|chicago|mla|ieee|vancouver|oscola|mhra|turabian|ama|bluebook|acs|asa|cse|aglc\d*+|rsc|nlm){_RB}"
-    r"|格式|體例|体例|引用|引文|版|第|及|或|和|與|与|、|，"
+    r"|[一二三四五六七八九十]{1,3}|格式|體例|体例|引用|引文|版|第|及|或|和|與|与|、|，"
     r"|[,/\s()\-]++"
     r")++$"
 )
@@ -279,7 +282,7 @@ _CITY_STYLE_VERB = re.compile(
     rf"(?i)(?:{_LB}(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|"
     r"(?:referenc(?:e|ed|es|ing)|cit(?:e|ed|ing|ations?)|bibliograph(?:y|ies)|"
     r"format(?:ted|ting)?|styled?|written)\s++(?:in|with))\s++(?:the\s++)?"
-    r"|(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用)\s*+(?:the\s++)?)$"
+    r"|(?:使用|採用|采用|遵循|依照|按照|跟從|跟从)\s*+(?:the\s++)?)$"
 )
 _CITY_STYLES = frozenset({"chicago", "vancouver"})
 _CONTEXT_VERB_STYLES = _CITY_STYLES | frozenset(
@@ -309,7 +312,7 @@ _CHOICE_CUE = re.compile(
     r"(?:may|can)\s++(?:use|follow|adopt|choose)|"
     r"either\s++style|both\s++(?:styles?\s++)?(?:are\s++)?(?:accepted|acceptable|permitted|allowed)|"
     rf"(?:are|is)\s++(?:also\s++)?(?:accepted|acceptable|permitted|allowed)){_RB}"
-    r"|可選擇|可选择|任選|任选|均可|皆可|二選一|二选一|擇一|择一)"
+    r"|可使用|可以用|可選擇|可选择|任選|任选|均可|皆可|二選一|二选一|擇一|择一)"
 )
 _CHOICE_LIST_OPENER = re.compile(
     r"(?i)\b(?:choose\s++(?:between|from)|choice\s++(?:of|between)|"

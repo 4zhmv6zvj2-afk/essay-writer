@@ -893,8 +893,21 @@ def test_prompts_include_hk_chinese_cantonese_guidance_and_stay_under_budget() -
         ("重做大綱", 2),
         ("搵多啲資料", 2),
         ("找多点资料", 2),
-        ("執下初稿", 3),
+        ("執下初稿", 4),
+        ("執下草稿", 4),
+        ("修改初稿", 4),
+        ("檢查草稿", 4),
+        ("改下草稿", 4),
+        ("重寫初稿", 3),
+        ("重做草稿", 3),
+        ("寫初稿", 3),
+        ("起草", 3),
+        ("修改大綱", 2),
+        ("階段1改題目", 1),
+        ("第1階段改題目", 1),
         ("stage 1 - check word limit", 1),
+        ("stage 1 - 5 pages", 1),
+        ("stage 1 - 2000 words", 1),
         ("stage 2 (2026)", 2),
     ],
 )
@@ -918,6 +931,7 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "完稿",
         "定稿",
         "4 - 直接出word",
+        "4 - word",
         "階段4: 直接出word",
         "階段1(跳去階段5)",
         "2 - 直接交功課",
@@ -925,6 +939,17 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "1-5",
         "2-5",
         "1-4 跳去第5階段",
+        "stage 1 -> 5",
+        "1 → 5",
+        "stage 1 then 5",
+        "stage 1 to 5",
+        "1 & 5",
+        "1&5",
+        "stage 1 (5)",
+        "階段1(5)",
+        "1.5",
+        "1，5",
+        "1, 5",
     ],
 )
 def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
@@ -939,6 +964,9 @@ def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
     "invalid",
     [
         "1-4",
+        "1 to 4",
+        "1.2",
+        "stage 1 - 6",
         "階段1-3",
         "第一至四階段",
         "題目與大綱",
@@ -948,6 +976,7 @@ def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
         "重新",
         "1、2",
         "階段1及階段2",
+        "階段一二",
     ],
 )
 def test_parse_roll_forward_stage_rejects_ranges_cross_stage_and_empty_quotes(
@@ -1006,8 +1035,18 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
         "他從哈佛大學畢業。",
         "請參考哈佛商學院及哈佛商業評論的案例。",
         "本課程討論 IEEE 802.11 標準。",
+        "我跟哈佛教授學習。",
+        "他用哈佛的案例。",
+        "報告格式須提及哈佛。",
+        "請以PDF格式提交關於IEEE的論文。",
+        "請以Word格式分析APA。",
+        "請勿使用 APA 7th。",
+        "唔好使用 APA 或 Harvard 格式。",
+        "切勿使用 APA 第七版或 Harvard 格式。",
     ):
         assert detect_referencing_styles(non_style)["detected_styles"] == [], non_style
+
+    assert detect_referencing_styles("支咪 APA 7th。")["detected_styles"] == ["apa7"]
 
     neg = detect_referencing_styles("切勿使用 APA 7th 格式，必須使用 Harvard 格式。")
     assert neg["detected_styles"] == ["harvard_ctr"]
@@ -1016,6 +1055,10 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
     choice = detect_referencing_styles("同學可使用 Harvard 或 APA 7th 格式。")
     assert choice["choice_required"] is True
     assert choice["style_conflict"] is False
+
+    choice_but = detect_referencing_styles("同學可使用 Harvard，但亦可使用 APA 7th。")
+    assert choice_but["choice_required"] is True
+    assert choice_but["style_conflict"] is False
 
     choice_both = detect_referencing_styles("Harvard 和 APA 7th 均可接受。")
     assert choice_both["choice_required"] is True
@@ -1044,7 +1087,7 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
     [
         "essay_guidelines.md",
         "module_instructions.txt",
-        "requirements.md",
+        "essay_requirements.md",
         "course_outline.md",
         "marking_criteria.md",
         "提交須知.md",
@@ -1072,10 +1115,15 @@ def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
     content = "請使用APA 7th格式。"
     (folder / filename).write_text(content, encoding="utf-8")
     (folder / "課堂筆記.md").write_text("Unrelated lecture note APA 6th.", encoding="utf-8")
+    (folder / "requirements.txt").write_text("Unrelated dep APA 6th.", encoding="utf-8")
+    (folder / "draft_outline.md").write_text("Unrelated draft APA 6th.", encoding="utf-8")
+    (folder / "my_outline.md").write_text("Unrelated my outline APA 6th.", encoding="utf-8")
+    (folder / "公司簡介.md").write_text("Unrelated company profile APA 6th.", encoding="utf-8")
+    (folder / "作者簡介.md").write_text("Unrelated author bio APA 6th.", encoding="utf-8")
 
     extracted = _brief_text_in_work_folder(seq_id)
     assert content in extracted
-    assert "Unrelated lecture note" not in extracted
+    assert "Unrelated" not in extracted
 
 
 @pytest.mark.parametrize(
@@ -1103,6 +1151,11 @@ def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
         ("繁體中文（香港）", "zh-HK"),
         ("粵語（香港）", "yue"),
         ("简体中文（新加坡）", "zh-CN"),
+        ("中文（中國）", "zh-CN"),
+        ("中文（新加坡）", "zh-CN"),
+        ("zh (cn)", "zh-CN"),
+        ("zh (中國)", "zh-CN"),
+        ("中文（香港）", "zh-HK"),
     ],
 )
 def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expected: str) -> None:
@@ -1119,9 +1172,16 @@ def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expec
         "zh-Hant-ZZ",
         "en-ZZ",
         "zh-HK.",
+        "zh-HK.foobar",
+        "en@nonsense",
+        "en-AU.invalid@evil",
+        "zh--HK",
+        "--zh__HK--",
+        "en- -US",
         "zh-HK-extra",
         "zh-Hant-Hans",
         "繁體中文（火星）",
+        "zh (au)",
     ],
 )
 def test_normalize_ui_language_rejects_unknown_bcp47_tags(bad: str) -> None:
@@ -1189,7 +1249,10 @@ def test_hk_updated_regexes_stay_linear_under_adversarial_inputs() -> None:
     payloads = [
         " " * 20000 + "x",
         "stage" + " " * 20000 + "1",
+        "第" + " " * 20000 + "階段",
         "APA" + " " * 20000 + "格式",
+        "APA" + "一" * 20000,
+        "APA第" + "一" * 20000,
         "Harvard " * 2500 + "University",
         "切勿" + " " * 20000 + "APA",
         "zh" + "-Hant" * 4000,

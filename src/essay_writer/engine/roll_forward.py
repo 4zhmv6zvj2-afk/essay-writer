@@ -79,21 +79,24 @@ _STAGE_5_INTENT_RE: Final[re.Pattern[str]] = re.compile(
     r"歸檔|归档|封存|提交|最終|最终|"
     r"(?<![a-z0-9])(?:final|compile|export|archive|archived|complete|completed|finished|done|submit|"
     r"word\s++export|export\s++word)(?![a-z0-9])|"
+    r"(?<![a-z0-9])word(?![a-z0-9])(?!\s++(?:count|limit|band|target|length|choice|choices)(?![a-z0-9]))|"
     r"(?<![a-z0-9])(?:stage|phase)[\s:\-]*+5(?![a-z0-9])|"
     r"(?:第\s*+[5五](?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+[5五]))"
 )
 _STAGE_RANGE_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:[-–—~～到至/／、,，]\s*+|(?:與|与|及|同|和|and|or)\s*+)?([1-5一二三四五])(?![0-9])"
+    r"^(?:(?:[-–—~～到至/／、,，.&]|->|→|⇒|(?<![a-z0-9])(?:to|then|and|or)(?![a-z0-9])|[與与及同和]|\()\s*+)?"
+    r"([0-9一二三四五六七八九十零])"
+    r"(?!\d|\s*+(?:pages?|words?|refs?|references?|sources?|citations?|paragraphs?|chars?|字|頁|页|篇|個|个|份|段|節|节|條|条)(?![a-z0-9]))"
 )
 _OTHER_STAGE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:(?<![a-z0-9])(?:stage|phase)[\s:\-]*+([1-5])(?![0-9])|"
     r"(?:第\s*+([1-5一二三四五])(?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+([1-5一二三四五])))"
 )
 _NUMERIC_STAGE_WITH_LABEL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^([1-5])(?:(?P<sep>\s++|[.)、:：\-–—~～/／(「『【])(?P<tail>.*))?$"
+    r"^([1-5])(?:(?P<sep>\s++|[.)、,，:：\-–—~～/／&(「『【→⇒])(?P<tail>.*))?$"
 )
 _CN_STAGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:第\s*+([1-5一二三四五])(?:\s*+(?P<unit>階段|阶段|步|部分))?|(?:階段|阶段)\s*+([1-5一二三四五]))"
+    r"^(?:第\s*+([1-5一二三四五])(?:\s*+(?P<unit>階段|阶段|步|部分))?|(?P<header>階段|阶段)\s*+([1-5一二三四五]))"
     r"(?P<tail>.*)$"
 )
 _CN_DIGIT_MAP: Final[dict[str, int]] = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
@@ -107,10 +110,15 @@ _WRAP_PAIRS: Final[tuple[tuple[str, str], ...]] = (
     ("(", ")"),
     ("【", "】"),
 )
-_CN_DELIMITERS: Final[str] = " \t.)、:：-–—~～/／(「『【"
-_CN_ACTION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:改|重做|重寫|重写|重新|再|執|执|睇|搵|找|查|核對|核对|檢查|检查)(?:下|返|多啲|多点|多點|番)?\s*+"
+_CN_DELIMITERS: Final[str] = " \t.)、,，:：-–—~～/／&(「『【→⇒"
+_CN_REVISE_VERB_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:修改|改下|改返|改動|改动|執|执|核對|核对|檢查|检查|審閱|审阅|審核|审核|校對|校对|潤色|润色|潤飾|润饰|修訂|修订|睇)"
+    r"(?:下|返|番)?\s*+"
 )
+_CN_ACTION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:改|重做|重寫|重写|重新|再|寫|写|起|搵|找|查)(?:下|返|多啲|多点|多點|番)?\s*+"
+)
+_CN_DRAFT_NOUNS: Final[frozenset[str]] = frozenset({"草稿", "初稿", "正文", "內文", "内文"})
 _CN_PAIR_SEP_RE: Final[re.Pattern[str]] = re.compile(r"(?:與|与|及|同|和|/|&)")
 _CN_STAGE_NOUN_TO_ID: Final[dict[str, int]] = {
     **dict.fromkeys(
@@ -208,18 +216,6 @@ _STAGE_1_ALIASES: Final[frozenset[str]] = frozenset(
         "contract",
         "intake",
         "一",
-        "題目",
-        "题目",
-        "要求",
-        "功課要求",
-        "作業要求",
-        "作业要求",
-        "簡介",
-        "简介",
-        "語氣",
-        "语气",
-        "文風",
-        "文风",
         "改題目",
         "改题目",
         "改要求",
@@ -242,24 +238,8 @@ _STAGE_2_ALIASES: Final[frozenset[str]] = frozenset(
         "argument plan",
         "evidence graph",
         "二",
-        "資料",
-        "资料",
-        "文獻",
-        "文献",
-        "參考資料",
-        "参考资料",
-        "計劃",
-        "计划",
-        "大綱",
-        "大纲",
-        "結構",
-        "结构",
-        "論點",
-        "论点",
         "搵料",
         "搵資料",
-        "資料同計劃",
-        "文獻同大綱",
         "重新計劃",
         "重新计划",
         "從頭計劃",
@@ -278,18 +258,9 @@ _STAGE_3_ALIASES: Final[frozenset[str]] = frozenset(
         "rewrite",
         "redraft",
         "三",
-        "寫作",
-        "写作",
-        "起草",
-        "草稿",
-        "初稿",
         "重寫",
         "重写",
         "再寫",
-        "寫作單",
-        "写作单",
-        "草稿紙",
-        "草稿纸",
     }
 )
 _STAGE_4_ALIASES: Final[frozenset[str]] = frozenset(
@@ -304,19 +275,6 @@ _STAGE_4_ALIASES: Final[frozenset[str]] = frozenset(
         "gates",
         "independent review",
         "四",
-        "檢查",
-        "检查",
-        "修改",
-        "潤色",
-        "润色",
-        "校對",
-        "校对",
-        "審閱",
-        "审阅",
-        "審核",
-        "审核",
-        "核對",
-        "核对",
         "改文",
         "改下",
         "執下",
@@ -467,18 +425,21 @@ def _stage_token_to_int(token: str) -> int:
     return _CN_DIGIT_MAP[token] if token in _CN_DIGIT_MAP else int(token)
 
 
-def _match_stage_alias(candidate: str) -> int | None:
-    if candidate in _STAGE_5_BLOCKED_ALIASES:
+_STAGE_ALIAS_TO_ID: Final[dict[str, int]] = {
+    **_CN_STAGE_NOUN_TO_ID,
+    **dict.fromkeys(_STAGE_1_ALIASES, 1),
+    **dict.fromkeys(_STAGE_2_ALIASES, 2),
+    **dict.fromkeys(_STAGE_3_ALIASES, 3),
+    **dict.fromkeys(_STAGE_4_ALIASES, 4),
+    **dict.fromkeys(_STAGE_5_BLOCKED_ALIASES, 5),
+}
+
+
+def _lookup_stage_alias(candidate: str) -> int | None:
+    stage = _STAGE_ALIAS_TO_ID.get(candidate)
+    if stage == 5:
         raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
-    if candidate in _STAGE_1_ALIASES:
-        return 1
-    if candidate in _STAGE_2_ALIASES:
-        return 2
-    if candidate in _STAGE_3_ALIASES:
-        return 3
-    if candidate in _STAGE_4_ALIASES:
-        return 4
-    return None
+    return stage
 
 
 def _match_cn_noun_or_pair(text: str) -> int | None:
@@ -498,6 +459,13 @@ def _parse_cn_compositional_stage(text: str) -> int | None:
     direct = _match_cn_noun_or_pair(text)
     if direct is not None:
         return direct
+    revise_match = _CN_REVISE_VERB_PREFIX_RE.match(text)
+    if revise_match is not None:
+        remainder = text[revise_match.end() :].strip()
+        if remainder in _CN_DRAFT_NOUNS:
+            return 4
+        if remainder:
+            return _match_cn_noun_or_pair(remainder)
     stripped = _CN_ACTION_PREFIX_RE.sub("", text, count=1).strip()
     if stripped and stripped != text:
         return _match_cn_noun_or_pair(stripped)
@@ -516,8 +484,8 @@ def _validate_stage_tail(sep: str, tail: str, *, require_delim: bool) -> None:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
     range_match = _STAGE_RANGE_TAIL_RE.match(combined)
     if range_match is not None:
-        end_digit = _stage_token_to_int(range_match.group(1))
-        if end_digit == 5:
+        end_tok = range_match.group(1)
+        if end_tok in {"5", "五"}:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
     other_match = _OTHER_STAGE_MARKER_RE.search(combined)
@@ -557,35 +525,25 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
     if not unwrapped:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
-    direct = _match_stage_alias(unwrapped)
-    if direct is not None:
-        return direct
+    nav_stripped = _LEADING_INTENT_RE.sub("", unwrapped, count=1).strip() or unwrapped
+    core = _STAGE_PREFIX_RE.sub("", nav_stripped).strip() or nav_stripped
 
-    prefixed_core = _STAGE_PREFIX_RE.sub("", unwrapped).strip() or unwrapped
-    if prefixed_core != unwrapped:
-        prefixed_hit = _match_stage_alias(prefixed_core)
-        if prefixed_hit is not None:
-            return prefixed_hit
+    for candidate in dict.fromkeys((unwrapped, core)):
+        hit = _lookup_stage_alias(candidate)
+        if hit is not None:
+            return hit
 
     if _STAGE_5_INTENT_RE.search(unwrapped):
         raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
 
-    nav_stripped = _LEADING_INTENT_RE.sub("", unwrapped, count=1).strip() or unwrapped
-    core = _STAGE_PREFIX_RE.sub("", nav_stripped).strip() or nav_stripped
-
-    core_hit = _match_stage_alias(core)
-    if core_hit is not None:
-        return core_hit
-
     cn_match = _CN_STAGE_RE.fullmatch(core)
     if cn_match is not None:
-        token = cn_match.group(1) or cn_match.group(3)
+        token = cn_match.group(1) or cn_match.group(4)
         digit = _stage_token_to_int(token)
         if digit == 5:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
-        _validate_stage_tail(
-            "", cn_match.group("tail"), require_delim=cn_match.group("unit") is None
-        )
+        has_stage_word = cn_match.group("unit") is not None or cn_match.group("header") is not None
+        _validate_stage_tail("", cn_match.group("tail"), require_delim=not has_stage_word)
         return digit
 
     num_match = _NUMERIC_STAGE_WITH_LABEL_RE.fullmatch(core)
@@ -600,13 +558,10 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         )
         return digit
 
-    comp = _parse_cn_compositional_stage(core)
-    if comp is not None:
-        return comp
-    if nav_stripped != core:
-        comp_nav = _parse_cn_compositional_stage(nav_stripped)
-        if comp_nav is not None:
-            return comp_nav
+    for candidate in dict.fromkeys((core, nav_stripped)):
+        comp = _parse_cn_compositional_stage(candidate)
+        if comp is not None:
+            return comp
 
     raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
