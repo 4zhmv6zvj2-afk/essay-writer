@@ -875,7 +875,8 @@ def handle_roll_forward_request(
                     f"Version {child_num} ({child_id}) will open at Stage {plan.target_stage} — {plan.stage_label}.",
                 ]
                 if plan.edited_docx_path is not None:
-                    preview_lines.append(f"Edited Word file: {plan.edited_docx_path.name}")
+                    safe_name = sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+                    preview_lines.append(f"Edited Word file: {safe_name}")
                 reopen_summary = (
                     f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
                     f"({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived."
@@ -955,7 +956,8 @@ def handle_roll_forward_request(
                 f"Recommended stage: Stage {plan.target_stage} — {plan.stage_label}",
             ]
             if plan.edited_docx_path is not None:
-                preview_lines.append(f"Edited Word file: {plan.edited_docx_path.name}")
+                safe_name = sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+                preview_lines.append(f"Edited Word file: {safe_name}")
             lead_summary = (
                 f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
                 f"Start Version {child_num} ({child_id}) at Stage {plan.target_stage} "

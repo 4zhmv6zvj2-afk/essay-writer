@@ -1756,3 +1756,175 @@ def test_fresh_start_from_in_progress_unarchived_v1_and_symlink_refusal(
     with pytest.raises(TypeError, match="fresh_start"):
         roll_forward_sequence(v1_id, fresh_start="true")  # type: ignore[arg-type]
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import stat
+
+    from essay_writer.engine.roll_forward import (
+        _copy_parent_for_roll_forward,
+        _read_regular_file_nofollow,
+    )
+
+    module = "URB9603"
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
+    private_sidecars = (
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
+        ".decision-audit-cache.lock",
+        ".decision-audit-provenance.lock",
+    )
+    for name in private_sidecars:
+        sidecar = v1_folder / name
+        sidecar.write_text('{"private": true}\n', encoding="utf-8")
+        os.chmod(sidecar, 0o600)
+
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # Normal roll-forward excludes all 0600 Decision AI cache/provenance sidecars and locks.
+    r2 = roll_forward_sequence(v1_id, target_stage=4, fresh_start=False)
+    v2_folder = work_dir(r2["essay_id"])
+    for name in private_sidecars:
+        assert not (v2_folder / name).exists(), f"normal roll-forward leaked {name}"
+        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+
+    # Fresh-start roll-forward also excludes all 0600 Decision AI sidecars and locks.
+    r3 = roll_forward_sequence(v1_id, fresh_start=True)
+    v3_folder = work_dir(r3["essay_id"])
+    for name in private_sidecars:
+        assert not (v3_folder / name).exists(), f"fresh_start roll-forward leaked {name}"
+        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    # _read_regular_file_nofollow reads regular files and returns None for symlinks, dirs, FIFOs, and missing paths.
+    reg_file = tmp_path / "regular.txt"
+    reg_file.write_bytes(b"hello regular")
+    assert _read_regular_file_nofollow(reg_file) == b"hello regular"
+
+    sym_file = tmp_path / "sym.txt"
+    sym_file.symlink_to(reg_file)
+    assert _read_regular_file_nofollow(sym_file) is None
+
+    dangling_sym = tmp_path / "dangling.txt"
+    dangling_sym.symlink_to(tmp_path / "missing-target.txt")
+    assert _read_regular_file_nofollow(dangling_sym) is None
+
+    assert _read_regular_file_nofollow(tmp_path) is None
+    assert _read_regular_file_nofollow(tmp_path / "does-not-exist.txt") is None
+
+    if hasattr(os, "mkfifo"):
+        fifo_path = tmp_path / "pipe.fifo"
+        os.mkfifo(fifo_path)
+        assert _read_regular_file_nofollow(fifo_path) is None
+
+    # _copy_parent_for_roll_forward copies regular files and skips symlinked files safely.
+    copy_src = tmp_path / "copy-src"
+    copy_dst = tmp_path / "copy-dst"
+    copy_src.mkdir()
+    (copy_src / "notes.txt").write_bytes(b"keep me")
+    (copy_src / "sneaky.txt").symlink_to(reg_file)
+    (copy_src / ".Decision-Audit-Cache.JSON").write_bytes(b'{"secret": true}')
+    _copy_parent_for_roll_forward(copy_src, copy_dst)
+    assert (copy_dst / "notes.txt").read_bytes() == b"keep me"
+    assert not (copy_dst / "sneaky.txt").exists()
+    assert not (copy_dst / ".Decision-Audit-Cache.JSON").exists()
+
+
+def test_execute_roll_forward_payload_checks_parent_module_before_unarchive_and_unifies_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.roll_forward import (
+        _FRESH_START_DOCX_REFUSAL_MSG,
+        execute_roll_forward_payload,
+    )
+    from essay_writer.workspace.paths import archived_path
+
+    module = "URB9604"
+    v1_id, v1_folder, v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
+    arch = archive_module_direct(module)
+    assert arch.get("ok") is True
+    assert is_archived(module) is True
+    marker = archived_path(module)
+    marker_bytes = marker.read_bytes()
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # Mismatched parent_id vs module and malformed parent_id fail BEFORE unarchiving.
+    for bad_parent in ("OTHER999-1", "not-a-sequence-id", ""):
+        with pytest.raises(ValueError, match=f"does not belong to module {module}"):
+            execute_roll_forward_payload(
+                {
+                    "kind": "reopen_module_roll_forward",
+                    "module": module,
+                    "parent_id": bad_parent,
+                    "target_stage": 4,
+                }
+            )
+        assert is_archived(module) is True
+        assert marker.read_bytes() == marker_bytes
+        assert not sequence_dir(module, 2).exists()
+
+    # Module string carrying a version suffix also mismatches parent_id[0] before unarchiving.
+    with pytest.raises(ValueError, match=f"does not belong to module {v1_id}"):
+        execute_roll_forward_payload(
+            {
+                "kind": "reopen_module_roll_forward",
+                "module": v1_id,
+                "parent_id": v1_id,
+                "target_stage": 4,
+            }
+        )
+    assert is_archived(module) is True
+    assert marker.read_bytes() == marker_bytes
+
+    # Tampered fresh_start=True + edited_docx_path raises exact unified message before unarchiving.
+    with pytest.raises(ValueError) as exc_info:
+        execute_roll_forward_payload(
+            {
+                "kind": "reopen_module_roll_forward",
+                "module": module,
+                "parent_id": v1_id,
+                "fresh_start": True,
+                "target_stage": 2,
+                "edited_docx_path": str(v1_docx),
+            }
+        )
+    assert str(exc_info.value) == _FRESH_START_DOCX_REFUSAL_MSG
+    assert is_archived(module) is True
+    assert marker.read_bytes() == marker_bytes
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+def test_reset_for_roll_forward_refuses_same_id_and_parent_db_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = "URB9605"
+    v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
+    parent_db = v1_folder / SEQUENCE_DB_NAME
+    parent_db_bytes = parent_db.read_bytes()
+
+    parent_store = SequenceStore(v1_id)
+    with pytest.raises(ValueError, match="child_sequence_id must differ from parent_id"):
+        parent_store.reset_for_roll_forward(v1_id, target_stage=2, parent_id=v1_id)
+
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        parent_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Non-canonical parent path pointing at parent's sequence.db is also refused.
+    dotdot_parent_db = v1_folder.parent / "1" / ".." / "1" / SEQUENCE_DB_NAME
+    dotdot_store = SequenceStore(f"{module}-2", db_path=dotdot_parent_db)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        dotdot_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Symlink pointing at parent's sequence.db is also refused before touching parent.
+    sym_db = tmp_path / "sym-sequence.db"
+    sym_db.symlink_to(parent_db)
+    sym_store = SequenceStore(f"{module}-2", db_path=sym_db)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        sym_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    assert parent_db.read_bytes() == parent_db_bytes
+    assert SequenceStore.open_readonly(v1_id).is_version_archived() is True

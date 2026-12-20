@@ -67,6 +67,7 @@ from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     STAGE_POINTER_REL,
     STATE_FILENAME,
+    sequence_number,
     work_dir,
     workspace_root,
 )
@@ -2009,6 +2010,18 @@ class SequenceStore:
 
         child_id = child_sequence_id.strip()
         parent_clean = parent_id.strip()
+        if child_id == parent_clean:
+            raise ValueError("child_sequence_id must differ from parent_id.")
+        if sequence_number(parent_clean) is not None:
+            parent_db = sequence_db_path(parent_clean)
+            try:
+                targets_parent_db = self._db_path.resolve() == parent_db.resolve()
+            except OSError:
+                targets_parent_db = False
+            if targets_parent_db:
+                raise ValueError(
+                    "Cannot reset parent sequence.db in place; clone into a new version first."
+                )
         from_docx = imported_manuscript is not None
         normalized_comments = (
             _normalize_tutor_comments(tutor_comments) if tutor_comments is not None else []

@@ -2029,3 +2029,93 @@ def test_fresh_start_rejects_non_boolean_values(
     assert res.structured_content is not None
     assert res.structured_content["error_code"] == "invalid-input"
     assert not sequence_dir(module, 2).exists()
+
+
+def test_roll_forward_preview_sanitizes_edited_docx_filename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.roll_forward import RollForwardPlan
+    from essay_writer.mcp import common as mcp_common
+
+    module = "URB9612"
+    v1_id, v1_folder, v1_docx = _compile_v1_via_mcp(tmp_path, monkeypatch, module=module)
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # 1. End-to-end check with a real .docx whose filename contains bidi/control/tag chars.
+    dirty_real_name = "essay\x07\x0b\x1f\u200f\u202e\u2066\U000e0041-" + ("A" * 100) + ".docx"
+    dirty_real_path = tmp_path / dirty_real_name
+    dirty_real_path.write_bytes(v1_docx.read_bytes())
+
+    e2e_res = _writer_ok(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": v1_id,
+            "file_path": str(dirty_real_path),
+            "rollForward": True,
+            "stage_preview": True,
+        },
+    )
+    e2e_preview = str(e2e_res["data"]["confirmation"]["pending"]["diff_preview"])
+    file_lines = [
+        line for line in e2e_preview.splitlines() if line.startswith("Edited Word file: ")
+    ]
+    assert len(file_lines) == 1
+    e2e_shown = file_lines[0].removeprefix("Edited Word file: ")
+    assert len(e2e_shown) <= 80
+    for forbidden in ("\x07", "\x0b", "\x1f", "\u200f", "\u202e", "\u2066", "\U000e0041"):
+        assert forbidden not in e2e_preview
+
+    # 2. Direct handle_roll_forward_request check covering newline/CR spoofing for BOTH
+    #    normal roll_forward and reopen_module_roll_forward preview paths.
+    spoofed_name = (
+        "draft\nFake line: approved\r\x07\x0b\x1f\u200f\u202e\u2066\U000e0041-"
+        + ("B" * 100)
+        + ".docx"
+    )
+    for is_mod_archived in (False, True):
+        plan = RollForwardPlan(
+            module=module,
+            parent_num=1,
+            parent_id=v1_id,
+            child_num=2,
+            child_id=f"{module}-2",
+            target_stage=4,
+            stage_label="Verify and revise",
+            has_explicit_start_stage=False,
+            edited_docx_path=Path(spoofed_name),
+            edited_docx_sha256="a" * 64,
+            parent_ir_sha256="b" * 64,
+            parent_archived=True,
+            parent_phase="COMPLETE",
+            module_archived=is_mod_archived,
+            fresh_start=False,
+        )
+        monkeypatch.setattr(mcp_common, "prepare_roll_forward_plan", lambda _p=plan, **_kw: _p)
+        res = mcp_common.handle_roll_forward_request(
+            "essay_project",
+            "clone",
+            {"module": module, "parent": v1_id, "stage_preview": True},
+            client_capabilities=None,
+            require_docx=False,
+            require_module=True,
+        )
+        assert res.is_error is False
+        assert res.structured_content is not None
+        diff_preview = str(
+            res.structured_content["data"]["confirmation"]["pending"]["diff_preview"]
+        )
+        assert not any(line.startswith("Fake line:") for line in diff_preview.splitlines()), (
+            f"newline spoofing leaked (archived={is_mod_archived}): {diff_preview!r}"
+        )
+        preview_file_lines = [
+            line for line in diff_preview.splitlines() if line.startswith("Edited Word file: ")
+        ]
+        assert len(preview_file_lines) == 1
+        shown_name = preview_file_lines[0].removeprefix("Edited Word file: ")
+        assert len(shown_name) <= 80
+        assert shown_name.endswith("...")
+        for forbidden in ("\x07", "\x0b", "\x1f", "\r", "\u200f", "\u202e", "\u2066", "\U000e0041"):
+            assert forbidden not in diff_preview
+
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes

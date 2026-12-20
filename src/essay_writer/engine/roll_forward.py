@@ -16,6 +16,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -179,6 +180,8 @@ _EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
         DRAFT_JSON_NAME,
         SOURCES_NAME,
         Path(STAGE_POINTER_REL).name,
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
     }
 )
 _EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
@@ -289,6 +292,24 @@ def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False)
     return False
 
 
+def _read_regular_file_nofollow(path: Path) -> bytes | None:
+    """Read a regular file without following symlinks, returning ``None`` on errors or non-regular files."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = -1
+    try:
+        fd = os.open(path, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def _copy_parent_for_roll_forward(
     src_dir: Path,
     staging_dir: Path,
@@ -311,9 +332,10 @@ def _copy_parent_for_roll_forward(
             if _should_exclude_file(name, rel, fresh_start=fresh_start):
                 continue
             src_file = current / name
-            if src_file.is_symlink() or not src_file.is_file():
+            data = _read_regular_file_nofollow(src_file)
+            if data is None:
                 continue
-            replace_bytes(target_dir / name, src_file.read_bytes())
+            replace_bytes(target_dir / name, data)
 
 
 def roll_forward_sequence(
@@ -780,6 +802,9 @@ def execute_roll_forward_payload(
     kind = str(payload.get("kind") or "roll_forward")
     module = str(payload["module"])
     parent_id = str(payload["parent_id"])
+    parsed_parent = parse_sequence_id(parent_id)
+    if parsed_parent is None or parsed_parent[0] != module:
+        raise ValueError(f"{parent_id} does not belong to module {module}.")
     fresh_start = _coerce_bool_arg(payload.get("fresh_start"))
     default_stage = 2 if fresh_start else 4
     raw_stage: str | int | None = (
@@ -800,7 +825,7 @@ def execute_roll_forward_payload(
     raw_edited = payload.get("edited_docx_path")
     if isinstance(raw_edited, str) and raw_edited.strip():
         if fresh_start:
-            raise ValueError("Fresh start cannot be combined with an edited Word (.docx) file.")
+            raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
         edited_path = Path(raw_edited)
         refuse_absolute_symlink_chain(edited_path)
         if edited_path.suffix.lower() != ".docx":
