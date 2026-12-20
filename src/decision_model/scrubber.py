@@ -13,7 +13,7 @@ _CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]"
 )
 _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9-])"
 )
 _CREDENTIAL_URL_RE: Final[re.Pattern[str]] = re.compile(
     r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@"""

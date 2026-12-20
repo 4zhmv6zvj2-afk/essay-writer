@@ -34,7 +34,7 @@ _FULLWIDTH_DIGIT_DASH_TRANS: Final[dict[int, int]] = str.maketrans(
 )
 _DIGIT_CHAR_PAT: Final[str] = r"[0-9０-９]"
 _DASH_CHAR_PAT: Final[str] = r"[-–—－～~〜]"
-_FULLWIDTH_DASH_WS_RE: Final[re.Pattern[str]] = re.compile(r"\s*[－～~〜]\s*")
+_FULLWIDTH_DASH_WS_RE: Final[re.Pattern[str]] = re.compile(r" ?[－～~〜] ?")
 _PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(_DASH_CHAR_PAT)
 _ROMAN_PAIRS: Final[tuple[tuple[int, str], ...]] = (
     (90, "xc"),
@@ -128,7 +128,7 @@ def is_valid_page_locator(label: str, page: str) -> bool:
 
 
 _CJK_PAGE_PAT: Final[str] = (
-    rf"第\s*({_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?)\s*[頁页]"
+    rf"第\s*({_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?)\s*[頁页](?![A-Za-z0-9０-９])"
 )
 _PAGE_SPAN_PAT: Final[str] = (
     rf"(?:{_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?"
@@ -167,6 +167,8 @@ def is_non_page_locator(text: str) -> bool:
     return bool(cleaned) and _NON_PAGE_LOCATOR_RE.fullmatch(cleaned) is not None
 
 
+# Full-width/CJK citation brackets support bilingual notes and pre-normalization;
+# citations/writer_markers.py enforces strict ASCII [@S#] markers in final English manuscripts.
 _CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；]")
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]"
@@ -177,7 +179,7 @@ _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
     rf"@S([1-9]\d*)(?:[,，]\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
     rf"|{_CJK_PAGE_PAT}"
-    rf"|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9])))?"
+    rf"|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9０-９])))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
     rf"\A@S([1-9]\d*)(?:[,，]\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})"
@@ -278,7 +280,7 @@ _SIC_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"(?i)\[sic\]")
 ZERO_WIDTH_TRANS: Final[dict[int, int | None]] = str.maketrans(
     "", "", "\u200b\u200c\u200d\u2060\ufeff"
 )
-_SENTENCE_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"[\[\].?!]")
+_SENTENCE_SCAN_RE: Final[re.Pattern[str]] = re.compile(r"[\[\]［【（.?!]")
 _TRAILING_PUNCT_SPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+([.?!,;:])")
 _PAREN_OR_BRACKET_RE: Final[re.Pattern[str]] = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 _QUOTE_NORM_TRANS: Final[dict[int, int | None]] = str.maketrans(
@@ -693,6 +695,27 @@ def _bracket_match_inner(match: re.Match[str]) -> str:
     return match.group(1) or match.group(2) or match.group(3) or match.group(4) or ""
 
 
+def _is_fullwidth_paren_cite_inner(inner: str) -> bool:
+    parts = [part.strip() for part in _CITE_SEMI_RE.split(inner) if part.strip()]
+    if not parts:
+        return False
+    return all(
+        _CITE_ITEM_RE.fullmatch(part) is not None or _parse_secondary_part(part) is not None
+        for part in parts
+    )
+
+
+def _is_cite_bracket_match(match: re.Match[str]) -> bool:
+    fw_paren_inner = match.group(4)
+    if fw_paren_inner is not None:
+        return _is_fullwidth_paren_cite_inner(fw_paren_inner)
+    return True
+
+
+def _sub_bracket_cite(match: re.Match[str]) -> str:
+    return " " if _is_cite_bracket_match(match) else match.group(0)
+
+
 def _normalize_cjk_page_digits_and_dashes(raw: str) -> str:
     collapsed = " ".join(raw.split())
     if collapsed.isascii() and "~" not in collapsed:
@@ -725,7 +748,7 @@ def strip_citation_markers(text: str) -> str:
     """Remove bracketed and narrative @S# citation markers from prose."""
     if "@S" not in text:
         return " ".join(text.split())
-    cleaned = _BRACKET_CITE_RE.sub(" ", text) if _has_cite_bracket(text) else text
+    cleaned = _BRACKET_CITE_RE.sub(_sub_bracket_cite, text) if _has_cite_bracket(text) else text
     cleaned = _NARRATIVE_CITE_RE.sub(" ", cleaned)
     return " ".join(cleaned.split())
 
@@ -750,6 +773,8 @@ def replace_citation_markers_with_slots(
         return " ".join(text.split())
 
     def _replace_bracket(match: re.Match[str]) -> str:
+        if not _is_cite_bracket_match(match):
+            return match.group(0)
         inner = _bracket_match_inner(match)
         slots: list[str] = []
         seen: set[str] = set()
@@ -875,6 +900,8 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
 
     if _has_cite_bracket(text):
         for match in _BRACKET_CITE_RE.finditer(text):
+            if not _is_cite_bracket_match(match):
+                continue
             start, end = match.span()
             raw_bracket = match.group(0)
             inner = _bracket_match_inner(match)
@@ -1060,6 +1087,13 @@ def split_sentences(paragraph: str) -> list[str]:
             bracket_depth = max(0, bracket_depth - 1)
             i += 1
             continue
+        if ch in "［【（":
+            cite_span = _BRACKET_CITE_RE.match(text, i)
+            if cite_span is not None and _is_cite_bracket_match(cite_span):
+                i = cite_span.end()
+                continue
+            i += 1
+            continue
 
         if bracket_depth == 0:
             if ch == "." and _is_abbreviation_period(text, i):
@@ -1088,7 +1122,7 @@ def split_sentences(paragraph: str) -> list[str]:
 
             # Keep a trailing bracketed citation [@S#...] attached to the sentence it cites.
             cite_match = _BRACKET_CITE_RE.match(text, next_idx)
-            if cite_match is not None:
+            if cite_match is not None and _is_cite_bracket_match(cite_match):
                 cite_end = cite_match.end()
                 if cite_end < n and text[cite_end] in ".?!":
                     i = cite_end
@@ -1139,7 +1173,7 @@ def split_sentences(paragraph: str) -> list[str]:
 def _strip_markers_raw(text: str) -> str:
     if "@S" not in text:
         return text
-    cleaned = _BRACKET_CITE_RE.sub(" ", text) if _has_cite_bracket(text) else text
+    cleaned = _BRACKET_CITE_RE.sub(_sub_bracket_cite, text) if _has_cite_bracket(text) else text
     return _NARRATIVE_CITE_RE.sub(" ", cleaned)
 
 

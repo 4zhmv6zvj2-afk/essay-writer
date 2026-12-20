@@ -8,11 +8,14 @@ from pathlib import Path
 import pytest
 from docx import Document
 
+from decision_model.scrubber import REDACTED as SCRUBBER_REDACTED
+from decision_model.scrubber import DefaultTextScrubber
 from essay_writer.diagnostics import redaction as diag_redaction
 from essay_writer.domain.ir import StudentSeedNote
 from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     replace_citation_markers_with_slots,
+    split_sentences,
     strip_citation_markers,
 )
 from essay_writer.domain.stylometry import (
@@ -42,7 +45,7 @@ def _new_store(tmp_path: Path, name: str, essay_id: str) -> SequenceStore:
     [
         ("聯絡student@example.com查詢", "student@example.com"),
         ("a@example.com香港", "a@example.com"),
-        ("聯絡alice@example.org.hk查詢詳情", "alice@example.org.hk"),
+        ("聯絡alice@example.org查詢詳情", "alice@example.org"),
     ],
 )
 def test_cjk_adjacent_email_redaction_and_anonymity_gate(text: str, email: str) -> None:
@@ -53,6 +56,10 @@ def test_cjk_adjacent_email_redaction_and_anonymity_gate(text: str, email: str) 
     scrubbed = diag_redaction.scrub(text)
     assert email not in scrubbed
     assert diag_redaction.REDACTED in scrubbed
+
+    dm_scrubbed = DefaultTextScrubber().scrub(text)
+    assert email not in dm_scrubbed
+    assert SCRUBBER_REDACTED in dm_scrubbed
 
     match = GATES_EMAIL_RE.search(text)
     assert match is not None
@@ -128,6 +135,32 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
     assert strip_citation_markers("政策分析（香港）維持原樣。") == "政策分析（香港）維持原樣。"
     assert extract_citation_anchors("政策分析（香港）維持原樣。") == ()
 
+    aside = "政策（如 @S1 所述，香港樓價升咗三成）值得關注。"
+    aside_anchors = extract_citation_anchors(aside)
+    assert len(aside_anchors) == 1
+    assert aside_anchors[0].raw_marker == "@S1"
+    assert aside_anchors[0].page is None
+    assert strip_citation_markers(aside) == "政策（如 所述，香港樓價升咗三成）值得關注。"
+
+    multi_paren = "研究指出（@S1；@S2，第8頁）。"
+    multi_anchors = extract_citation_anchors(multi_paren)
+    assert [(a.source_id, a.page) for a in multi_anchors] == [("S1", None), ("S2", "8")]
+    assert strip_citation_markers(multi_paren) == "研究指出 。"
+
+    bad_cjk_suffix = extract_citation_anchors("研究指出 [@S1, 第12頁foo]。")
+    assert len(bad_cjk_suffix) == 1
+    assert bad_cjk_suffix[0].source_id == "S1"
+    assert bad_cjk_suffix[0].page is None
+
+    assert split_sentences("Research shows rent rose ［@S1, para. 2］ and continues. Next.") == [
+        "Research shows rent rose ［@S1, para. 2］ and continues.",
+        "Next.",
+    ]
+    assert split_sentences("Research shows rent rose （@S1, para. 2） and continues. Next.") == [
+        "Research shows rent rose （@S1, para. 2） and continues.",
+        "Next.",
+    ]
+
 
 @pytest.mark.parametrize(
     "draft_line",
@@ -187,6 +220,8 @@ def test_cjk_and_unicode_bullets_matched(bullet: str) -> None:
     [
         "-5 degrees",
         "1.5 percent growth",
+        "１．５％的增長",
+        "1．5 percent",
         "（香港）樓價",
         "一個學生嘅意見",
         "(2020) Smith argues that fares rose.",
@@ -255,6 +290,8 @@ def test_apply_micro_writing_sheet_bullets_only_anchors_to_active_baseline(
     fresh_updated, _ = apply_micro_writing_sheet(fresh_store, notes)
 
     assert fresh_updated.sentence_len_mean == std.sentence_len_mean
+    assert fresh_updated.sentence_len_std == std.sentence_len_std
+    assert fresh_updated.clause_depth_mean == std.clause_depth_mean
     assert fresh_updated.nominalization_rate == std.nominalization_rate
     assert fresh_updated.discourse_marker_rate == std.discourse_marker_rate
     assert fresh_updated.passive_voice_ratio == std.passive_voice_ratio

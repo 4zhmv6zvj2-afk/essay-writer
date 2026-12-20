@@ -23,7 +23,7 @@ BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     rf"^(?:"
     rf"[-*–—]\s+"
     rf"|[•·・▪▫‣◦⁃](?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
-    rf"|{_ENUM_NUMERAL_PAT}(?:[.)](?:\s+|(?=[{_CJK_CHAR_CLASS}]))|[．）、]\s*)"
+    rf"|{_ENUM_NUMERAL_PAT}(?:[.)．](?:\s+|(?=[{_CJK_CHAR_CLASS}]))|[）、]\s*)"
     rf"|\({_ENUM_NUMERAL_PAT}\)(?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
     rf"|（{_ENUM_NUMERAL_PAT}）\s*"
     rf"|[\u2460-\u2473]\s*"
