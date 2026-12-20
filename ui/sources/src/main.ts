@@ -23,6 +23,7 @@ import {
   fmtShowCheckedItems,
   fmtVerifyTooltip,
   fmtWordingIssues,
+  fmtWsHandoffMessage,
   localizeCheckLabel,
   localizeCheckStageTitle,
   localizeDeliverableLabel,
@@ -32,6 +33,13 @@ import {
   normalizeUiLang,
   t,
 } from "./i18n";
+import {
+  type SaveChipState,
+  type WritingSheetViewPayload,
+  applyStatusChip,
+  parseWritingSheetPayload,
+  renderWritingSheetTab,
+} from "./writing_sheet";
 
 type SourceStatus = "cited" | "planned" | "unused";
 type SourceVerificationStatus =
@@ -41,7 +49,7 @@ type SourceVerificationStatus =
   | "review_outdated"
   | "unreviewed";
 type FilterKey = "all" | SourceStatus;
-type TabKey = "sources" | "progress";
+type TabKey = "progress" | "sources" | "writing_sheet";
 type FlowNodeId = "you" | "writer" | "fact_check" | "reviewer" | "final";
 type ActivityTone = "neutral" | "info" | "ok" | "warn" | "danger";
 
@@ -370,6 +378,20 @@ let selectedEssayId: string | undefined;
 let isLoading = false;
 let canOpenPdfPane = true;
 let canUpdateModelContext = false;
+let canSendMessage = false;
+
+let wsPayload: WritingSheetViewPayload | null = null;
+let wsEssayId: string | null = null;
+let wsLoading = false;
+let wsBusy = false;
+let wsSaveState: SaveChipState = "idle";
+let wsLoadSeq = 0;
+let wsSaveSeq = 0;
+let wsAutoSaveTimer: number | null = null;
+let wsStatusChipEl: HTMLElement | null = null;
+const wsDraftNotes = new Map<string, string>();
+const wsOpenExcerptByPoint = new Map<string, string | null>();
+const WS_AUTOSAVE_DEBOUNCE_MS = 1200;
 
 const projectSelectLabel = document.querySelector(
   'label[for="project-select"]',
@@ -381,6 +403,7 @@ const projectSelect = document.getElementById("project-select") as HTMLSelectEle
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
 const tabSourcesBtn = document.getElementById("tab-sources") as HTMLButtonElement;
 const tabProgressBtn = document.getElementById("tab-progress") as HTMLButtonElement;
+const tabWritingSheetBtn = document.getElementById("tab-writing-sheet") as HTMLButtonElement;
 const filterRow = document.getElementById("filter-row") as HTMLElement;
 const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
 const contentEl = document.getElementById("content") as HTMLElement;
@@ -2838,10 +2861,16 @@ function restorePendingFocus(): void {
 
 function renderTabBar(): void {
   const isProgress = activeTab === "progress";
-  tabSourcesBtn.setAttribute("aria-selected", String(!isProgress));
+  const isSources = activeTab === "sources";
+  const isWritingSheet = activeTab === "writing_sheet";
   tabProgressBtn.setAttribute("aria-selected", String(isProgress));
-  contentEl.setAttribute("aria-labelledby", isProgress ? "tab-progress" : "tab-sources");
-  filterRow.hidden = isProgress;
+  tabSourcesBtn.setAttribute("aria-selected", String(isSources));
+  tabWritingSheetBtn.setAttribute("aria-selected", String(isWritingSheet));
+  contentEl.setAttribute(
+    "aria-labelledby",
+    isProgress ? "tab-progress" : isSources ? "tab-sources" : "tab-writing-sheet",
+  );
+  filterRow.hidden = !isSources;
   toolbarInner.classList.toggle("toolbar-inner-wide", isProgress);
   contentEl.classList.toggle("content-wide", isProgress);
   noticeBar.classList.toggle("notice-bar-wide", isProgress);
@@ -2860,7 +2889,279 @@ function applyChromeI18n(): void {
   }
   tabProgressBtn.textContent = t(currentLang, "toolbar.tabProgress");
   tabSourcesBtn.textContent = t(currentLang, "toolbar.tabSources");
+  tabWritingSheetBtn.textContent = t(currentLang, "toolbar.tabWritingSheet");
   filterRow.setAttribute("aria-label", t(currentLang, "toolbar.filterLabel"));
+}
+
+function cancelWsAutoSave(): void {
+  if (wsAutoSaveTimer !== null) {
+    window.clearTimeout(wsAutoSaveTimer);
+    wsAutoSaveTimer = null;
+  }
+}
+
+function resetWsForEssaySwitch(): void {
+  cancelWsAutoSave();
+  wsSaveSeq += 1;
+  wsPayload = null;
+  wsEssayId = null;
+  wsSaveState = "idle";
+  wsBusy = false;
+  wsStatusChipEl = null;
+  wsDraftNotes.clear();
+  wsOpenExcerptByPoint.clear();
+}
+
+function collectWsNotesPayload(): Array<{ section_id: string; text: string }> {
+  if (!wsPayload) {
+    return [];
+  }
+  return wsPayload.points.map((pt) => ({
+    section_id: pt.section_id,
+    text: wsDraftNotes.has(pt.section_id) ? (wsDraftNotes.get(pt.section_id) ?? "") : pt.note_text,
+  }));
+}
+
+function updateWsChip(state: SaveChipState): void {
+  wsSaveState = state;
+  applyStatusChip(wsStatusChipEl, currentLang, wsSaveState, wsPayload);
+}
+
+function scheduleWsAutoSave(): void {
+  if (!wsPayload || !wsPayload.active_essay_id || wsPayload.read_only || !wsPayload.can_edit) {
+    return;
+  }
+  cancelWsAutoSave();
+  updateWsChip("unsaved");
+  const targetEssayId = wsPayload.active_essay_id;
+  wsAutoSaveTimer = window.setTimeout(() => {
+    wsAutoSaveTimer = null;
+    void runWsAutoSave(targetEssayId);
+  }, WS_AUTOSAVE_DEBOUNCE_MS);
+}
+
+async function runWsAutoSave(targetEssayId: string): Promise<void> {
+  if (!wsPayload || wsPayload.active_essay_id !== targetEssayId || wsBusy) {
+    return;
+  }
+  const mySaveSeq = ++wsSaveSeq;
+  const notes = collectWsNotesPayload();
+  updateWsChip("saving");
+  try {
+    const result = await app.callServerTool({
+      name: "essay_ui_writing_sheet",
+      arguments: { action: "autosave", essay_id: targetEssayId, notes },
+    });
+    if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
+      return;
+    }
+    if (result.isError) {
+      updateWsChip("failed");
+      setNotice(t(currentLang, "ws.saveError"), "error");
+      return;
+    }
+    const parsed = parseWritingSheetPayload(result.structuredContent);
+    if (!parsed) {
+      updateWsChip("failed");
+      setNotice(t(currentLang, "ws.saveError"), "error");
+      return;
+    }
+    wsPayload = parsed;
+    setNotice(null);
+    updateWsChip(parsed.writing_sheet_status === "imported" ? "autosaved" : "idle");
+  } catch {
+    if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
+      return;
+    }
+    updateWsChip("failed");
+    setNotice(t(currentLang, "ws.saveError"), "error");
+  }
+}
+
+async function fetchWritingSheetState(essayId?: string): Promise<void> {
+  const myLoadSeq = ++wsLoadSeq;
+  wsLoading = true;
+  refreshBtn.disabled = true;
+  if (activeTab === "writing_sheet") {
+    render();
+  }
+  try {
+    const args: Record<string, unknown> = { action: "load" };
+    if (essayId) {
+      args.essay_id = essayId;
+    }
+    const result = await app.callServerTool({
+      name: "essay_ui_writing_sheet",
+      arguments: args,
+    });
+    if (myLoadSeq !== wsLoadSeq) {
+      return;
+    }
+    if (result.isError) {
+      setNotice(t(currentLang, "ws.loadError"), "error");
+      return;
+    }
+    const parsed = parseWritingSheetPayload(result.structuredContent);
+    if (!parsed) {
+      setNotice(t(currentLang, "ws.loadError"), "error");
+      return;
+    }
+    const essayChanged = wsEssayId !== parsed.active_essay_id;
+    wsPayload = parsed;
+    wsEssayId = parsed.active_essay_id;
+    if (essayChanged) {
+      wsDraftNotes.clear();
+      wsOpenExcerptByPoint.clear();
+      for (const pt of parsed.points) {
+        wsDraftNotes.set(pt.section_id, pt.note_text);
+      }
+    } else if (wsSaveState === "idle" || wsSaveState === "saved" || wsSaveState === "autosaved") {
+      for (const pt of parsed.points) {
+        wsDraftNotes.set(pt.section_id, pt.note_text);
+      }
+    }
+    wsSaveState = parsed.read_only
+      ? "readonly"
+      : parsed.writing_sheet_status === "imported"
+        ? "saved"
+        : parsed.writing_sheet_status === "skipped"
+          ? "skipped"
+          : "idle";
+    setNotice(null);
+  } catch {
+    if (myLoadSeq !== wsLoadSeq) {
+      return;
+    }
+    setNotice(t(currentLang, "ws.loadError"), "error");
+  } finally {
+    if (myLoadSeq === wsLoadSeq) {
+      wsLoading = false;
+      refreshBtn.disabled = isLoading || wsLoading;
+      if (activeTab === "writing_sheet") {
+        render();
+      }
+    }
+  }
+}
+
+async function runWsSkip(): Promise<void> {
+  if (!wsPayload || !wsPayload.active_essay_id || wsBusy || wsPayload.read_only) {
+    return;
+  }
+  cancelWsAutoSave();
+  const targetEssayId = wsPayload.active_essay_id;
+  const mySaveSeq = ++wsSaveSeq;
+  wsBusy = true;
+  render();
+  try {
+    const result = await app.callServerTool({
+      name: "essay_ui_writing_sheet",
+      arguments: { action: "skip", essay_id: targetEssayId },
+    });
+    if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
+      return;
+    }
+    if (result.isError) {
+      updateWsChip("failed");
+      setNotice(t(currentLang, "ws.skipError"), "error");
+      return;
+    }
+    const parsed = parseWritingSheetPayload(result.structuredContent);
+    if (parsed) {
+      wsPayload = parsed;
+      wsSaveState = "skipped";
+    }
+    setNotice(t(currentLang, "ws.skippedHandoffReady"), "warn");
+    void fetchSourcesState(targetEssayId);
+    if (canSendMessage) {
+      try {
+        await app.sendMessage({
+          role: "user",
+          content: [{ type: "text", text: fmtWsHandoffMessage(currentLang, "skipped", targetEssayId) }],
+        });
+      } catch {
+        // Leave the notice visible so the student can continue in chat.
+      }
+    }
+  } catch {
+    if (mySaveSeq !== wsSaveSeq) {
+      return;
+    }
+    updateWsChip("failed");
+    setNotice(t(currentLang, "ws.skipError"), "error");
+  } finally {
+    if (mySaveSeq === wsSaveSeq) {
+      wsBusy = false;
+      if (activeTab === "writing_sheet") {
+        render();
+      }
+    }
+  }
+}
+
+async function runWsSaveAndDraft(): Promise<void> {
+  if (!wsPayload || !wsPayload.active_essay_id || wsBusy || wsPayload.read_only) {
+    return;
+  }
+  cancelWsAutoSave();
+  const notes = collectWsNotesPayload();
+  const hasAnyText = notes.some((n) => n.text.trim().length > 0);
+  if (!hasAnyText) {
+    setNotice(t(currentLang, "ws.saveEmptyError"), "warn");
+    return;
+  }
+  const targetEssayId = wsPayload.active_essay_id;
+  const mySaveSeq = ++wsSaveSeq;
+  wsBusy = true;
+  updateWsChip("saving");
+  render();
+  try {
+    const result = await app.callServerTool({
+      name: "essay_ui_writing_sheet",
+      arguments: { action: "save", essay_id: targetEssayId, notes },
+    });
+    if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
+      return;
+    }
+    if (result.isError) {
+      updateWsChip("failed");
+      setNotice(t(currentLang, "ws.saveError"), "error");
+      return;
+    }
+    const parsed = parseWritingSheetPayload(result.structuredContent);
+    if (parsed) {
+      wsPayload = parsed;
+      for (const pt of parsed.points) {
+        wsDraftNotes.set(pt.section_id, pt.note_text);
+      }
+      wsSaveState = "saved";
+    }
+    setNotice(t(currentLang, "ws.savedHandoffReady"), "warn");
+    void fetchSourcesState(targetEssayId);
+    if (canSendMessage) {
+      try {
+        await app.sendMessage({
+          role: "user",
+          content: [{ type: "text", text: fmtWsHandoffMessage(currentLang, "saved", targetEssayId) }],
+        });
+      } catch {
+        // Leave the notice visible so the student can continue in chat.
+      }
+    }
+  } catch {
+    if (mySaveSeq !== wsSaveSeq) {
+      return;
+    }
+    updateWsChip("failed");
+    setNotice(t(currentLang, "ws.saveError"), "error");
+  } finally {
+    if (mySaveSeq === wsSaveSeq) {
+      wsBusy = false;
+      if (activeTab === "writing_sheet") {
+        render();
+      }
+    }
+  }
 }
 
 function render(): void {
@@ -2868,9 +3169,42 @@ function render(): void {
   renderProjectSelect(currentPayload);
   renderTabBar();
   renderFilterRow(currentPayload);
-  refreshBtn.disabled = isLoading;
+  refreshBtn.disabled = isLoading || wsLoading;
 
   contentEl.textContent = "";
+  wsStatusChipEl = null;
+
+  if (activeTab === "writing_sheet") {
+    pendingFocusKey = null;
+    if (currentPayload) {
+      const essayHeader = renderEssayHeader(currentPayload);
+      if (essayHeader) {
+        contentEl.appendChild(essayHeader);
+      }
+    }
+    const { root, statusChipEl } = renderWritingSheetTab({
+      lang: currentLang,
+      payload: wsPayload,
+      draftNotes: wsDraftNotes,
+      openExcerptByPoint: wsOpenExcerptByPoint,
+      saveState: wsSaveState,
+      isLoading: wsLoading,
+      isBusy: wsBusy,
+      onNoteInput: () => {
+        scheduleWsAutoSave();
+      },
+      onSkip: () => {
+        void runWsSkip();
+      },
+      onSaveAndDraft: () => {
+        void runWsSaveAndDraft();
+      },
+    });
+    wsStatusChipEl = statusChipEl;
+    contentEl.appendChild(root);
+    return;
+  }
+
   if (!currentPayload) {
     contentEl.appendChild(
       el(
@@ -3033,7 +3367,11 @@ projectSelect.addEventListener("change", () => {
     selectedEssayId = selected;
     flowSelection = null;
     selectedEventId = null;
+    resetWsForEssaySwitch();
     void fetchSourcesState(selected, { isManualSwitch: true });
+    if (activeTab === "writing_sheet") {
+      void fetchWritingSheetState(selected);
+    }
   }
 });
 
@@ -3051,19 +3389,53 @@ tabProgressBtn.addEventListener("click", () => {
   }
 });
 
-for (const btn of [tabSourcesBtn, tabProgressBtn]) {
-  btn.addEventListener("keydown", (event) => {
+tabWritingSheetBtn.addEventListener("click", () => {
+  if (activeTab !== "writing_sheet") {
+    activeTab = "writing_sheet";
+    const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+    if (!wsPayload || wsEssayId !== (targetEssay ?? null)) {
+      void fetchWritingSheetState(targetEssay);
+    } else {
+      render();
+    }
+  }
+});
+
+const tabOrder: ReadonlyArray<{ key: TabKey; btn: HTMLButtonElement }> = [
+  { key: "progress", btn: tabProgressBtn },
+  { key: "sources", btn: tabSourcesBtn },
+  { key: "writing_sheet", btn: tabWritingSheetBtn },
+];
+
+for (const entry of tabOrder) {
+  entry.btn.addEventListener("keydown", (event) => {
     if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
       event.preventDefault();
-      activeTab = activeTab === "sources" ? "progress" : "sources";
-      render();
-      (activeTab === "sources" ? tabSourcesBtn : tabProgressBtn).focus();
+      const idx = tabOrder.findIndex((item) => item.key === activeTab);
+      const step = event.key === "ArrowRight" ? 1 : -1;
+      const next = tabOrder[(idx + step + tabOrder.length) % tabOrder.length];
+      activeTab = next.key;
+      if (activeTab === "writing_sheet") {
+        const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+        if (!wsPayload || wsEssayId !== (targetEssay ?? null)) {
+          void fetchWritingSheetState(targetEssay);
+        } else {
+          render();
+        }
+      } else {
+        render();
+      }
+      next.btn.focus();
     }
   });
 }
 
 refreshBtn.addEventListener("click", () => {
-  void fetchSourcesState(selectedEssayId ?? currentPayload?.active_essay_id ?? undefined);
+  const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
+  void fetchSourcesState(targetEssay);
+  if (activeTab === "writing_sheet") {
+    void fetchWritingSheetState(targetEssay);
+  }
 });
 
 let pendingEssayId: string | undefined;
@@ -3123,6 +3495,7 @@ async function start(): Promise<void> {
       applyHostStyleVariables(ctx.styles.variables);
     }
     canUpdateModelContext = Boolean(app.getHostCapabilities()?.updateModelContext);
+    canSendMessage = Boolean(app.getHostCapabilities()?.message);
     render();
     if (!currentPayload) {
       await fetchSourcesState();

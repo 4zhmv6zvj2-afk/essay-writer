@@ -1,0 +1,771 @@
+"""Tests for the in-app Writing Sheet view model, engine, and MCP adapter."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from pathlib import Path
+from typing import Any
+
+import anyio
+import jsonschema
+import pytest
+from helpers import setup_workspace
+from mcp import types
+from mcp.shared.exceptions import MCPError
+
+from essay_ui import (
+    WRITING_SHEET_VIEW_SCHEMA_VERSION,
+    WritingSheetPoint,
+    WritingSheetSourceRef,
+    build_writing_sheet_view,
+)
+from essay_writer.domain.ai_declaration import build_ai_use_declaration
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    ClaimNode,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    EvidenceSpanRef,
+    ManuscriptIR,
+    RubricRow,
+    StudentSeedNote,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import parse_section_markdown
+from essay_writer.engine.fsm import next_section_slice
+from essay_writer.engine.ui_writing_sheet import (
+    MAX_UI_NOTE_CHARS,
+    MAX_UI_TOTAL_NOTE_CHARS,
+    MAX_UI_WRITING_SHEET_POINTS,
+)
+from essay_writer.mcp.schemas import ALL_WRITER_TOOL_SPECS
+from essay_writer.mcp.server_vnext import (
+    build_vnext_reviewer_server,
+    dispatch_writer_tool,
+)
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir, sequence_dir
+
+
+def _make_contract(
+    *,
+    target_words: int = 2000,
+    required_headings: tuple[str, ...] = ("Introduction", "Policy Impacts", "Equity", "Conclusion"),
+    question: str = "Evaluate urban transit pricing policy.",
+) -> AssignmentContract:
+    return AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question=question,
+        referencing_style="apa7",
+        word_band=WordBand(
+            min_words=max(100, target_words - 200),
+            target_words=target_words,
+            max_words=target_words + 200,
+        ),
+        cover_spec=CoverSpec(required_fields=("module_code",), optional_fields=()),
+        required_headings=required_headings,
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=50.0,
+                top_band_description="Critically synthesises peer-reviewed sources.",
+            ),
+        ),
+        gather_floor=2,
+    )
+
+
+def _seed_project(
+    essay_id: str = "URB7010-1",
+    *,
+    target_words: int = 2000,
+    approve_plan: bool = True,
+    sections: tuple[tuple[str, str, int], ...] = (
+        ("intro", "Introduction to congestion pricing", 1),
+        ("impacts", "Peak pricing lowers rush-hour congestion by 12 percent", 2),
+        ("equity", "Equity rebates shield lower-income commuters from fees", 2),
+        ("conclusion", "Conclusion summarizing policy tradeoffs", 1),
+    ),
+    seed_notes: tuple[StudentSeedNote, ...] = (),
+    with_draft_section: bool = False,
+    archive_version: bool = False,
+    archive_module: bool = False,
+) -> tuple[SequenceStore, Path]:
+    module, num_str = essay_id.split("-")
+    seq_folder = sequence_dir(module, int(num_str))
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(essay_id)
+    store.initialize()
+
+    headings = tuple(sid.replace("_", " ").title() for sid, _desc, _cnt in sections)
+    contract = _make_contract(target_words=target_words, required_headings=headings)
+    contract_sha = store.save_contract(contract)
+
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Peak Pricing and Urban Mobility",
+                authors=("Smith, Alice",),
+                year="2023",
+                locator="sources/smith2023.pdf",
+                quotes=("Transit pricing reduced peak congestion by twelve percent.",),
+                key_findings=("Peak congestion fell after congestion pricing.",),
+                printed_pages=("14",),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Commuter Equity Under Road Pricing",
+                authors=("Jones, Bob", "Lee, Carol"),
+                year="2022",
+                locator="sources/jones2022.pdf",
+                quotes=("Equity rebates offset commuter costs in lower-income wards.",),
+                key_findings=("Targeted rebates protect low-income riders.",),
+                printed_pages=("22",),
+            ),
+        ),
+    )
+    store.save_evidence(evidence)
+
+    nodes: list[ClaimNode] = []
+    cid = 1
+    for sid, desc, count in sections:
+        for idx in range(count):
+            src_id = "S1" if idx % 2 == 0 else "S2"
+            nodes.append(
+                ClaimNode(
+                    claim_id=f"C{cid}",
+                    section_id=sid,
+                    claim_text=f"{desc} (point {idx + 1}).",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id=src_id,
+                            page="14" if src_id == "S1" else "22",
+                            quote_or_fact=(
+                                "Transit pricing reduced peak congestion by twelve percent."
+                                if src_id == "S1"
+                                else "Equity rebates offset commuter costs in lower-income wards."
+                            ),
+                        ),
+                    ),
+                )
+            )
+            cid += 1
+
+    cg = ClaimGraph(
+        thesis_or_purpose="Targeted transit pricing works best when paired with equity rebates.",
+        nodes=tuple(nodes),
+    )
+    store.save_claim_graph(cg)
+
+    if approve_plan:
+        store.approve_plan(actor="student")
+
+    if seed_notes or with_draft_section:
+        draft_sections = ()
+        if with_draft_section:
+            first_sid = sections[0][0]
+            draft_sections = (
+                parse_section_markdown(
+                    first_sid,
+                    headings[0],
+                    "Transit pricing reduces peak congestion [@S1, p. 14].",
+                ),
+            )
+        ms = ManuscriptIR(
+            sequence_id=essay_id,
+            revision=1,
+            contract_sha256=contract_sha,
+            evidence_sha256=evidence.catalog_sha256,
+            title=contract.question,
+            sections=draft_sections,
+            seed_notes=seed_notes,
+        )
+        store.save_manuscript(ms, actor="assistant")
+
+    if archive_version:
+        latest = store.load_latest_manuscript()
+        sha = latest.ir_sha256 if latest is not None else "c" * 64
+        store.mark_version_archived(sha)
+    if archive_module:
+        (essay_dir(module) / ARCHIVED_NAME).write_text("archived\n", encoding="utf-8")
+
+    return store, seq_folder
+
+
+# ---------------------------------------------------------------------------
+# 1. Pure view model tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("target_words", "expected"),
+    [
+        (800, 2),
+        (1500, 2),
+        (1501, 3),
+        (3500, 3),
+        (3501, 4),
+        (5500, 4),
+        (5501, 5),
+        (7500, 5),
+        (7501, 6),
+        (10000, 6),
+    ],
+)
+def test_build_writing_sheet_view_point_scaling(target_words: int, expected: int) -> None:
+    payload = build_writing_sheet_view(
+        active_essay_id="URB7010-1",
+        plan_approved=True,
+        target_words=target_words,
+    )
+    assert payload.schema_version == WRITING_SHEET_VIEW_SCHEMA_VERSION
+    assert payload.recommended_points == expected
+
+
+def test_build_writing_sheet_view_sanitizes_and_counts_en_and_cjk() -> None:
+    payload = build_writing_sheet_view(
+        ui_language="yue",
+        active_essay_id="URB7010-1",
+        essay_title="Title\u202e\x00 test",
+        plan_approved=True,
+        read_only=False,
+        target_words=2000,
+        points=(
+            WritingSheetPoint(
+                section_id="sec_1",
+                heading="Policy\x07 Impacts",
+                target_words=500,
+                goal="Goal\u200f " + ("x" * 400),
+                sources=(
+                    WritingSheetSourceRef(
+                        source_id="S1",
+                        short_citation="Smith (2023)",
+                        title="Peak\x00 Pricing",
+                        page="14",
+                        excerpt="Quote " + ("y" * 600),
+                    ),
+                ),
+                note_text="My point\x00\u202e line 1\n第二行筆記",
+                word_count=0,
+            ),
+        ),
+    )
+    assert payload.ui_language == "zh-HK"
+    assert payload.can_edit is True
+    assert "\x00" not in payload.essay_title
+    assert "\u202e" not in payload.essay_title
+    pt = payload.points[0]
+    assert "\x07" not in pt.heading
+    assert len(pt.goal) <= 280
+    assert len(pt.sources[0].excerpt) <= 500
+    assert "\x00" not in pt.note_text
+    assert "\u202e" not in pt.note_text
+    assert "\n" in pt.note_text
+    # "My", "point", "line", "1" (4) + "第二行筆記" (5 CJK chars) = 9
+    assert pt.word_count == 9
+    assert payload.total_note_words == 9
+
+
+def test_build_writing_sheet_view_language_and_empty_states() -> None:
+    assert build_writing_sheet_view(ui_language="zh-CN").ui_language == "zh-CN"
+    assert build_writing_sheet_view(ui_language="zh-HK").ui_language == "zh-HK"
+    assert build_writing_sheet_view(ui_language="fr").ui_language == "en"
+    assert build_writing_sheet_view(ui_language="en" * 200).ui_language == "en"
+
+    before_plan = build_writing_sheet_view(active_essay_id="URB7010-1", plan_approved=False)
+    assert before_plan.can_edit is False
+    assert before_plan.points == ()
+    assert before_plan.empty_reason == (
+        "Approve your essay plan first to unlock your guided writing sheet."
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2. Engine + MCP load / autosave / save / skip tests
+# ---------------------------------------------------------------------------
+
+
+def test_load_is_strictly_readonly_and_handles_before_plan_and_extra_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    _store, seq_folder = _seed_project("URB7010-1", approve_plan=False)
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    before_bytes = db_file.read_bytes()
+
+    before = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert before.is_error is False
+    assert before.structured_content is not None
+    data = before.structured_content["data"]
+    assert data["plan_approved"] is False
+    assert data["points"] == []
+    assert "Approve your essay plan" in data["empty_reason"]
+    assert db_file.read_bytes() == before_bytes
+
+    # Seed approved project with 4 sections (recommended = 3 for 2000 words),
+    # plus a saved note on the lowest-ranked section ("conclusion") so it stays visible.
+    _seed_project(
+        "URB7010-2",
+        target_words=2000,
+        approve_plan=True,
+        seed_notes=(
+            StudentSeedNote(
+                note_id="conclusion.note-1",
+                section_id="conclusion",
+                kind="rough_sentence",
+                raw_text="Keep conclusion grounded in equity rebates [@S2, p. 22].",
+                citation_ids=("S2",),
+            ),
+        ),
+    )
+    db_file_2 = sequence_dir("URB7010", 2) / SEQUENCE_DB_NAME
+    sha_before = hashlib.sha256(db_file_2.read_bytes()).hexdigest()
+
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-2"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    ldata = loaded.structured_content["data"]
+    assert ldata["plan_approved"] is True
+    assert ldata["recommended_points"] == 3
+    section_ids = [pt["section_id"] for pt in ldata["points"]]
+    assert "conclusion" in section_ids
+    assert "impacts" in section_ids and "equity" in section_ids
+    concl = next(pt for pt in ldata["points"] if pt["section_id"] == "conclusion")
+    assert "equity rebates" in concl["note_text"]
+    assert concl["sources"][0]["short_citation"] == "Smith (2023)"
+    assert concl["sources"][0]["excerpt"]
+    assert hashlib.sha256(db_file_2.read_bytes()).hexdigest() == sha_before
+
+
+def _ai_decl_for(store: SequenceStore, manuscript: ManuscriptIR | None) -> dict[str, Any]:
+    return build_ai_use_declaration(
+        essay_id=store.essay_id,
+        question="Evaluate urban transit pricing policy.",
+        genre="essay",
+        body_words=0,
+        verified_source_count=2,
+        cited_source_count=0,
+        student_seed_count=len(manuscript.seed_notes) if manuscript is not None else 0,
+        provenance_events=store.list_provenance_tail(50),
+        review_passed=False,
+        student_approved=False,
+    )
+
+
+def test_autosave_coalesces_replaces_clears_and_preserves_ai_declaration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", target_words=2000, approve_plan=True)
+
+    # First autosave creates revision 1 with genuine StudentSeedNote and profile.
+    res1 = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [
+                {
+                    "section_id": "impacts",
+                    "text": "Peak fees clearly reduced traffic [@S1, p. 14].",
+                },
+                {"section_id": "equity", "text": ""},
+            ],
+        },
+    )
+    assert res1.is_error is False
+    revs_after_1 = store.list_manuscript_revisions()
+    prov_after_1 = [
+        e for e in store.list_provenance_tail(50) if e["event_type"] == "writing_sheet_imported"
+    ]
+    assert len(revs_after_1) == 1
+    assert len(prov_after_1) == 1
+    assert store.get_writing_sheet_status() == "imported"
+    assert store.load_profile() is not None
+
+    # Idempotent no-op autosave with unchanged notes creates zero extra rows.
+    res_same = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [
+                {
+                    "section_id": "impacts",
+                    "text": "Peak fees clearly reduced traffic [@S1, p. 14].",
+                },
+                {"section_id": "equity", "text": ""},
+            ],
+        },
+    )
+    assert res_same.is_error is False
+    assert len(store.list_manuscript_revisions()) == 1
+    assert (
+        len(
+            [
+                e
+                for e in store.list_provenance_tail(50)
+                if e["event_type"] == "writing_sheet_imported"
+            ]
+        )
+        == 1
+    )
+
+    # Second autosave with updated text coalesces in place (still 1 revision & 1 provenance row).
+    res2 = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [
+                {
+                    "section_id": "impacts",
+                    "text": "Peak fees cut congestion by twelve percent [@S1, p. 14].",
+                },
+                {
+                    "section_id": "equity",
+                    "text": "Rebates keep fares fair for low-income riders [@S2, p. 22].",
+                },
+            ],
+        },
+    )
+    assert res2.is_error is False
+    assert len(store.list_manuscript_revisions()) == 1
+    assert (
+        len(
+            [
+                e
+                for e in store.list_provenance_tail(50)
+                if e["event_type"] == "writing_sheet_imported"
+            ]
+        )
+        == 1
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    assert len(latest.seed_notes) == 2
+    decl = _ai_decl_for(store, latest)
+    assert decl["student_voice_notes_used"] == 2
+
+    # Replacing a card with empty text removes that card's note while keeping the other.
+    res3 = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [
+                {"section_id": "impacts", "text": "Peak fees cut congestion [@S1, p. 14]."},
+                {"section_id": "equity", "text": ""},
+            ],
+        },
+    )
+    assert res3.is_error is False
+    latest3 = store.load_latest_manuscript()
+    assert latest3 is not None
+    assert [n.section_id for n in latest3.seed_notes] == ["impacts"]
+
+    # Clearing all cards via autosave resets status to 'pending' and leaves 0 notes.
+    res_clear = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [
+                {"section_id": "impacts", "text": ""},
+                {"section_id": "equity", "text": ""},
+            ],
+        },
+    )
+    assert res_clear.is_error is False
+    assert store.get_writing_sheet_status() == "pending"
+    latest_cleared = store.load_latest_manuscript()
+    assert latest_cleared is not None
+    assert latest_cleared.seed_notes == ()
+    assert _ai_decl_for(store, latest_cleared)["student_voice_notes_used"] == 0
+
+
+def test_save_preserves_revision_history_when_draft_already_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project(
+        "URB7010-1",
+        approve_plan=True,
+        with_draft_section=True,
+    )
+    before_revs = len(store.list_manuscript_revisions())
+
+    res = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": "Keep focus on rush-hour data [@S1]."}],
+        },
+    )
+    assert res.is_error is False
+    assert len(store.list_manuscript_revisions()) == before_revs + 1
+
+
+def test_skip_never_fabricates_notes_and_unlocks_next_section_slice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", approve_plan=True)
+
+    res = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {"action": "skip", "essay_id": "URB7010-1", "reason": "Ready to draft"},
+    )
+    assert res.is_error is False
+    assert res.structured_content is not None
+    assert res.structured_content["data"]["writing_sheet_status"] == "skipped"
+    assert store.get_writing_sheet_status() == "skipped"
+    assert any(e["event_type"] == "writing_sheet_skipped" for e in store.list_provenance_tail(20))
+    latest = store.load_latest_manuscript()
+    assert latest is None or latest.seed_notes == ()
+    assert _ai_decl_for(store, latest)["student_voice_notes_used"] == 0
+
+    sec_slice = next_section_slice(store)
+    assert sec_slice.section_id == "intro"
+
+
+# ---------------------------------------------------------------------------
+# 3. Security, refusal, and bounds tests
+# ---------------------------------------------------------------------------
+
+
+def test_security_refusals_and_bounds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    _seed_project("URB7010-1", approve_plan=True)
+    _seed_project("URB7010-2", approve_plan=False)
+    _seed_project("URB7010-3", approve_plan=True, archive_version=True)
+    _seed_project("ARC7010-1", approve_plan=True, archive_module=True)
+
+    # Legacy read-only folder (no sequence.db, legacy state.json)
+    legacy_dir = sequence_dir("URB7010", 5)
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    (legacy_dir / "state.json").write_text("{}", encoding="utf-8")
+
+    # Symlinked sequence.db
+    sym_dir = sequence_dir("URB7010", 6)
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    outside_db = tmp_path / "outside.db"
+    outside_db.write_bytes(b"")
+    os.symlink(outside_db, sym_dir / SEQUENCE_DB_NAME)
+
+    cases: list[tuple[dict[str, Any], str]] = [
+        (
+            {
+                "action": "save",
+                "essay_id": "../URB7010-1",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-99",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "not-found",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-2",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "plan-approval-required",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-3",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "version-archived-readonly",
+        ),
+        (
+            {"action": "skip", "essay_id": "URB7010-3"},
+            "version-archived-readonly",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "ARC7010-1",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "module-archived",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-5",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "legacy-format-readonly",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-6",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "intro", "text": "   "}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "nonexistent", "text": "ok"}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [
+                    {"section_id": "intro", "text": "a"},
+                    {"section_id": "intro", "text": "b"},
+                ],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "intro", "text": "bad\x00text"}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "intro", "text": "bad\u202etext"}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "intro", "text": "x" * (MAX_UI_NOTE_CHARS + 1)}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [
+                    {"section_id": f"s{i}", "text": "x"}
+                    for i in range(MAX_UI_WRITING_SHEET_POINTS + 1)
+                ],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [
+                    {"section_id": "intro", "text": "a" * MAX_UI_NOTE_CHARS},
+                    {"section_id": "impacts", "text": "b" * MAX_UI_NOTE_CHARS},
+                    {"section_id": "equity", "text": "c" * MAX_UI_NOTE_CHARS},
+                    {"section_id": "conclusion", "text": "d" * MAX_UI_NOTE_CHARS},
+                    {"section_id": "intro", "text": "e"},
+                ],
+            },
+            "invalid-input",
+        ),
+        (
+            {"action": "skip", "essay_id": "URB7010-1", "reason": "bad\x00reason"},
+            "invalid-input",
+        ),
+    ]
+    for args, expected_code in cases:
+        res = dispatch_writer_tool("essay_ui_writing_sheet", args)
+        assert res.is_error is True, f"Expected error for {args}"
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == expected_code, f"Wrong code for {args}"
+
+    # Verify total char bound specifically (32,001 chars across valid distinct sections).
+    _seed_project(
+        "URB7010-7",
+        approve_plan=True,
+        sections=(
+            ("s1", "One", 1),
+            ("s2", "Two", 1),
+            ("s3", "Three", 1),
+            ("s4", "Four", 1),
+            ("s5", "Five", 1),
+        ),
+    )
+    over_total = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "save",
+            "essay_id": "URB7010-7",
+            "notes": [
+                {"section_id": "s1", "text": "a" * MAX_UI_NOTE_CHARS},
+                {"section_id": "s2", "text": "b" * MAX_UI_NOTE_CHARS},
+                {"section_id": "s3", "text": "c" * MAX_UI_NOTE_CHARS},
+                {"section_id": "s4", "text": "d" * MAX_UI_NOTE_CHARS},
+                {"section_id": "s5", "text": "e"},
+            ],
+        },
+    )
+    assert MAX_UI_TOTAL_NOTE_CHARS == 32_000
+    assert over_total.is_error is True
+    assert over_total.structured_content is not None
+    assert over_total.structured_content["error_code"] == "invalid-input"
+
+    # Nonexistent essay never creates a directory or DB file.
+    assert not sequence_dir("URB7010", 99).exists()
+
+    # Schema additionalProperties rejection.
+    ws_spec = next(t for t in ALL_WRITER_TOOL_SPECS if t.name == "essay_ui_writing_sheet")
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"action": "load", "bogus": True}, ws_spec.input_schema)
+
+    # Reviewer server refuses essay_ui_writing_sheet.
+    reviewer = build_vnext_reviewer_server()
+    r_call = reviewer.get_request_handler("tools/call")
+    assert r_call is not None
+
+    async def _check_reviewer() -> None:
+        with pytest.raises(MCPError):
+            await r_call.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(
+                    name="essay_ui_writing_sheet",
+                    arguments={"action": "load", "essay_id": "URB7010-1"},
+                ),
+            )
+
+    anyio.run(_check_reviewer)
+    assert ws.exists()

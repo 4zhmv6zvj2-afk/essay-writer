@@ -1177,6 +1177,7 @@ class SequenceStore:
         *,
         actor: str = "student",
         summary: str = "",
+        coalesce_pre_draft: bool = False,
     ) -> ManuscriptIR:
         """Atomically persist calibrated voice profile, Writing Sheet seed notes, and provenance."""
         if not isinstance(profile, StylometricProfile):
@@ -1186,6 +1187,41 @@ class SequenceStore:
         now = _utc_now_iso()
         profile_json = profile.canonical_json()
         with self._write_tx() as conn:
+            latest_row = conn.execute(
+                """
+                SELECT revision, payload_json FROM manuscript_revisions
+                ORDER BY revision DESC
+                LIMIT 1
+                """
+            ).fetchone()
+            latest_ms = (
+                ManuscriptIR.from_dict(json.loads(latest_row[1]))
+                if latest_row is not None
+                else None
+            )
+            in_place_pre_draft = bool(
+                coalesce_pre_draft
+                and latest_ms is not None
+                and latest_ms.sections == ()
+                and manuscript.sections == ()
+            )
+            if in_place_pre_draft and latest_ms is not None:
+                status_row = conn.execute(
+                    "SELECT value FROM meta WHERE key = ?",
+                    (_WRITING_SHEET_STATUS_META_KEY,),
+                ).fetchone()
+                current_status = str(status_row[0]) if status_row is not None else ""
+                prof_row = conn.execute(
+                    "SELECT payload_json FROM stylometric_profiles WHERE id = 1"
+                ).fetchone()
+                existing_prof_json = str(prof_row[0]) if prof_row is not None else ""
+                if (
+                    latest_ms.seed_notes == manuscript.seed_notes
+                    and current_status == "imported"
+                    and existing_prof_json == profile_json
+                ):
+                    return latest_ms
+
             conn.execute(
                 """
                 INSERT OR REPLACE INTO stylometric_profiles (id, payload_json, updated_at)
@@ -1193,9 +1229,12 @@ class SequenceStore:
                 """,
                 (profile_json, now),
             )
-            row = conn.execute("SELECT MAX(revision) FROM manuscript_revisions").fetchone()
-            max_rev = int(row[0]) if row is not None and row[0] is not None else None
-            if max_rev is None:
+            max_rev = (
+                int(latest_row[0]) if latest_row is not None and latest_row[0] is not None else None
+            )
+            if in_place_pre_draft and latest_ms is not None:
+                target_rev = latest_ms.revision
+            elif max_rev is None:
                 target_rev = manuscript.revision if manuscript.revision >= 1 else 1
             elif manuscript.revision <= max_rev:
                 target_rev = max_rev + 1
@@ -1217,13 +1256,23 @@ class SequenceStore:
             else:
                 saved = manuscript
 
-            conn.execute(
-                """
-                INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
-                VALUES (?, ?, ?, ?)
-                """,
-                (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
-            )
+            if in_place_pre_draft:
+                conn.execute(
+                    """
+                    UPDATE manuscript_revisions
+                    SET ir_sha256 = ?, payload_json = ?, created_at = ?
+                    WHERE revision = ?
+                    """,
+                    (saved.ir_sha256, saved.canonical_json(), now, saved.revision),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
+                )
             conn.execute(
                 "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
                 (saved.ir_sha256,),
@@ -1246,20 +1295,138 @@ class SequenceStore:
                 (_WRITING_SHEET_STATUS_META_KEY, "imported"),
             )
             conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,))
-            self._insert_provenance(
-                conn,
-                event_type="writing_sheet_imported",
-                actor=actor,
-                summary=summary or f"Imported {len(saved.seed_notes)} Micro Writing Sheet note(s)",
-                details={
-                    "revision": saved.revision,
-                    "ir_sha256": saved.ir_sha256,
-                    "seed_note_count": len(saved.seed_notes),
-                    "profile_mode": profile.mode,
-                },
-                created_at=now,
+            resolved_summary = (
+                summary or f"Imported {len(saved.seed_notes)} Micro Writing Sheet note(s)"
             )
+            details = {
+                "revision": saved.revision,
+                "ir_sha256": saved.ir_sha256,
+                "seed_note_count": len(saved.seed_notes),
+                "profile_mode": profile.mode,
+            }
+            updated_provenance = False
+            if in_place_pre_draft:
+                prov_row = conn.execute(
+                    "SELECT id, event_type FROM provenance_events ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                if prov_row is not None and str(prov_row[1]) == "writing_sheet_imported":
+                    conn.execute(
+                        """
+                        UPDATE provenance_events
+                        SET summary = ?, details_json = ?, created_at = ?
+                        WHERE id = ?
+                        """,
+                        (resolved_summary, canonical_json(details), now, int(prov_row[0])),
+                    )
+                    updated_provenance = True
+            if not updated_provenance:
+                self._insert_provenance(
+                    conn,
+                    event_type="writing_sheet_imported",
+                    actor=actor,
+                    summary=resolved_summary,
+                    details=details,
+                    created_at=now,
+                )
         return saved
+
+    def clear_pre_draft_writing_sheet_notes(self, *, actor: str = "student") -> None:
+        """Clear saved seed notes on a pre-draft revision and reset status to 'pending'."""
+        now = _utc_now_iso()
+        with self._write_tx() as conn:
+            latest_row = conn.execute(
+                """
+                SELECT revision, payload_json FROM manuscript_revisions
+                ORDER BY revision DESC
+                LIMIT 1
+                """
+            ).fetchone()
+            if latest_row is None:
+                return
+            latest_ms = ManuscriptIR.from_dict(json.loads(latest_row[1]))
+            if latest_ms.sections != ():
+                return
+            status_row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?",
+                (_WRITING_SHEET_STATUS_META_KEY,),
+            ).fetchone()
+            current_status = str(status_row[0]) if status_row is not None else ""
+            if latest_ms.seed_notes == () and current_status != "imported":
+                return
+            cleared = ManuscriptIR(
+                sequence_id=latest_ms.sequence_id,
+                revision=latest_ms.revision,
+                contract_sha256=latest_ms.contract_sha256,
+                evidence_sha256=latest_ms.evidence_sha256,
+                title=latest_ms.title,
+                sections=(),
+                rejected_source_ids=latest_ms.rejected_source_ids,
+                seed_notes=(),
+                student_revision_log=latest_ms.student_revision_log,
+            )
+            conn.execute(
+                """
+                UPDATE manuscript_revisions
+                SET ir_sha256 = ?, payload_json = ?, created_at = ?
+                WHERE revision = ?
+                """,
+                (cleared.ir_sha256, cleared.canonical_json(), now, cleared.revision),
+            )
+            conn.execute(
+                "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
+                (cleared.ir_sha256,),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND value != ?",
+                (_DRAFT_APPROVED_META_KEY, cleared.ir_sha256),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND value != ?",
+                (_COMPILED_IR_META_KEY, cleared.ir_sha256),
+            )
+            conn.execute(
+                "DELETE FROM meta WHERE key = ? AND NOT EXISTS "
+                "(SELECT 1 FROM meta WHERE key = ? AND value = ?)",
+                (_COMPILED_DELIVERABLES_META_KEY, _COMPILED_IR_META_KEY, cleared.ir_sha256),
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (_WRITING_SHEET_STATUS_META_KEY, "pending"),
+            )
+            prov_row = conn.execute(
+                "SELECT id, event_type FROM provenance_events ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            details = {
+                "revision": cleared.revision,
+                "ir_sha256": cleared.ir_sha256,
+                "seed_note_count": 0,
+                "writing_sheet_status": "pending",
+            }
+            if prov_row is not None and str(prov_row[1]) == "writing_sheet_imported":
+                conn.execute(
+                    """
+                    UPDATE provenance_events
+                    SET event_type = ?, actor = ?, summary = ?, details_json = ?, created_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        "writing_sheet_status_updated",
+                        actor,
+                        "Cleared draft Micro Writing Sheet notes",
+                        canonical_json(details),
+                        now,
+                        int(prov_row[0]),
+                    ),
+                )
+            else:
+                self._insert_provenance(
+                    conn,
+                    event_type="writing_sheet_status_updated",
+                    actor=actor,
+                    summary="Cleared draft Micro Writing Sheet notes",
+                    details=details,
+                    created_at=now,
+                )
 
     def load_latest_manuscript(self) -> ManuscriptIR | None:
         with self._read_conn() as conn:

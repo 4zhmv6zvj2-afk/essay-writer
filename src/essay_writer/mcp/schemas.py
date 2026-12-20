@@ -20,7 +20,10 @@ WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (
     "camp_cite",
 )
 
-WRITER_APP_TOOL_NAMES: Final[tuple[str, ...]] = ("essay_ui_sources_state",)
+WRITER_APP_TOOL_NAMES: Final[tuple[str, ...]] = (
+    "essay_ui_sources_state",
+    "essay_ui_writing_sheet",
+)
 
 ALL_WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (*WRITER_TOOL_NAMES, *WRITER_APP_TOOL_NAMES)
 
@@ -390,7 +393,11 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "ui": {"resourceUri": UI_SOURCES_URI},
             "com.google.antigravity/ui": {
                 "entrypoints": [
-                    {"type": "aux_pane", "title": "Sources & Citations"},
+                    {
+                        "type": "aux_pane",
+                        "title": "Sources & Citations",
+                        "hideFloatingComposer": True,
+                    },
                     {"type": "global", "title": "Sources & Citations"},
                 ]
             },
@@ -735,6 +742,43 @@ WRITER_APP_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "properties": {
                 "essay_id": {"type": "string"},
             },
+            "additionalProperties": False,
+        },
+        output_schema=base_output_schema(),
+        _meta={"ui": {"visibility": ["app"]}},
+    ),
+    types.Tool(
+        name="essay_ui_writing_sheet",
+        title="Writing Sheet",
+        description="Load, save, autosave, or skip the guided Writing Sheet companion view.",
+        annotations=types.ToolAnnotations(
+            title="Writing Sheet",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["load", "save", "autosave", "skip"]},
+                "essay_id": {"type": "string", "maxLength": 128},
+                "notes": {
+                    "type": "array",
+                    "maxItems": 12,
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "section_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                            "text": {"type": "string", "maxLength": 8000},
+                        },
+                        "required": ["section_id", "text"],
+                        "additionalProperties": False,
+                    },
+                },
+                "reason": {"type": "string", "maxLength": 500},
+            },
+            "required": ["action"],
             "additionalProperties": False,
         },
         output_schema=base_output_schema(),

@@ -47,6 +47,14 @@ from essay_ui.sources_model import (
     SupportsToDict,
     build_sources_view,
 )
+from essay_ui.writing_sheet_model import (
+    WRITING_SHEET_VIEW_SCHEMA_VERSION,
+    WritingSheetPoint,
+    WritingSheetSourceRef,
+    WritingSheetStatus,
+    WritingSheetViewPayload,
+    build_writing_sheet_view,
+)
 
 __all__ = [
     "ACTIVITY_VIEW_SCHEMA_VERSION",
@@ -56,6 +64,7 @@ __all__ = [
     "UI_SOURCES_ENV_VAR",
     "UI_SOURCES_MIME",
     "UI_SOURCES_URI",
+    "WRITING_SHEET_VIEW_SCHEMA_VERSION",
     "ActivityClaimCheck",
     "ActivityDeliverable",
     "ActivityFlowEdge",
@@ -84,8 +93,13 @@ __all__ = [
     "SourcesCounts",
     "SourcesViewPayload",
     "SupportsToDict",
+    "WritingSheetPoint",
+    "WritingSheetSourceRef",
+    "WritingSheetStatus",
+    "WritingSheetViewPayload",
     "build_activity_view",
     "build_sources_view",
+    "build_writing_sheet_view",
     "load_sources_html",
     "resolve_sources_html_override",
 ]

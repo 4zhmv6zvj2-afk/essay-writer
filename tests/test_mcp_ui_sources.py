@@ -346,7 +346,7 @@ def test_resources_list_read_unknown_and_sanitized_override_error(
 def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
     by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
     assert len(WRITER_TOOL_SPECS) == 7
-    assert len(WRITER_APP_TOOL_SPECS) == 1
+    assert len(WRITER_APP_TOOL_SPECS) == 2
     assert set(by_name) == set(ALL_WRITER_TOOL_NAMES)
 
     research = by_name["essay_research"]
@@ -354,7 +354,7 @@ def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
         "ui": {"resourceUri": UI_SOURCES_URI},
         "com.google.antigravity/ui": {
             "entrypoints": [
-                {"type": "aux_pane", "title": "Sources & Citations"},
+                {"type": "aux_pane", "title": "Sources & Citations", "hideFloatingComposer": True},
                 {"type": "global", "title": "Sources & Citations"},
             ]
         },
@@ -376,6 +376,51 @@ def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
     jsonschema.validate({"essay_id": "URB7010-1"}, app_tool.input_schema)
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate({"extra": 1}, app_tool.input_schema)
+
+    ws_tool = by_name["essay_ui_writing_sheet"]
+    assert ws_tool.meta == {"ui": {"visibility": ["app"]}}
+    assert ws_tool.annotations is not None
+    assert ws_tool.annotations.read_only_hint is False
+    assert ws_tool.annotations.destructive_hint is False
+    assert ws_tool.annotations.idempotent_hint is False
+    assert ws_tool.annotations.open_world_hint is False
+    assert ws_tool.input_schema.get("additionalProperties") is False
+    jsonschema.validate({"action": "load"}, ws_tool.input_schema)
+    jsonschema.validate(
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "s1", "text": "My note"}],
+        },
+        ws_tool.input_schema,
+    )
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"action": "load", "extra": 1}, ws_tool.input_schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "s1", "text": "ok", "extra": 1}],
+            },
+            ws_tool.input_schema,
+        )
+
+    reviewer_server = build_vnext_reviewer_server()
+    reviewer_call = reviewer_server.get_request_handler("tools/call")
+    assert reviewer_call is not None
+
+    async def _call_reviewer() -> None:
+        with pytest.raises(MCPError):
+            await reviewer_call.handler(
+                None,  # type: ignore[arg-type]
+                types.CallToolRequestParams(
+                    name="essay_ui_writing_sheet",
+                    arguments={"action": "load"},
+                ),
+            )
+
+    anyio.run(_call_reviewer)
 
 
 # ---------------------------------------------------------------------------

@@ -1537,10 +1537,10 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Draft changed since the last Reviewer (AI) review.",
         "Reviewer (AI): not reviewed yet. Hover or select for details.",
         "Needs fixing",
-        "Second AI check",
-        "Second AI check:",
+        "Decision Model",
+        "Decision Model:",
         "goes further than the paper supports",
-        "with second AI check",
+        "with Decision Model",
         "AI review passed",
         "AI review notes",
         "Ready to export",
@@ -1549,12 +1549,14 @@ def test_sources_html_bundle_static_invariants() -> None:
         "document.documentElement.lang",
         "zh-HK",
         "zh-CN",
-        "第二次 AI 覆核",
-        "第二次 AI 复核",
+        "決策模型",
+        "决策模型",
         "引用與文獻",
         "引用与文献",
         "進度與審閱",
         "进度与审阅",
+        "寫作表",
+        "写作表",
         "資料查核",
         "资料核查",
         "獨立審閱",
@@ -1573,6 +1575,8 @@ def test_sources_html_bundle_static_invariants() -> None:
         html,
     ), "Missing Reviewer (AI) wording-issue attribution template in sources.html"
     for old_copy in (
+        "Second AI check",
+        "second AI check",
         "Checked against your latest draft.",
         "Decision model:",
         "Decision model ran on this essay",
@@ -1595,6 +1599,12 @@ def test_sources_html_bundle_static_invariants() -> None:
         'role="tablist"',
         "tab-sources",
         "tab-progress",
+        "tab-writing-sheet",
+        "essay_ui_writing_sheet",
+        "ws-card",
+        "ws-excerpt-peek",
+        "Auto-saved",
+        "Save & Start Drafting",
         "Citations &amp; Sources",
         "Progress &amp; Review",
         "flow-canvas",
@@ -1612,7 +1622,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "aria-labelledby",
         "filter-row[hidden]{display:none}",
         "data-focus-key",
-        "PDF checks plus second AI check",
+        "PDF checks plus Decision Model",
         "PDF & citations",
         "Source ranking",
         "Plan check",
@@ -1656,7 +1666,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         )
     # Check our own UI source files strictly (the bundled @modelcontextprotocol/ext-apps SDK
     # includes its own "[MCP Apps]" console warnings and role schema literal "assistant").
-    for ui_src in ("index.html", "main.ts", "i18n.ts", "styles.css"):
+    for ui_src in ("index.html", "main.ts", "i18n.ts", "styles.css", "writing_sheet.ts"):
         src_text = (REPO / "ui" / "sources" / "src" / ui_src).read_text(encoding="utf-8")
         for ui_jargon in (
             "ir_sha256",

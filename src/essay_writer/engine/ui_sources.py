@@ -103,13 +103,16 @@ class SourcesViewState:
 
 
 @dataclass(frozen=True)
-class _DiscoveredProject:
+class DiscoveredProject:
     option: EssayProjectOption
     is_current: bool
     is_effectively_archived: bool
     mtime_ns: int
     db_file: Path | None
     is_legacy: bool
+
+
+_DiscoveredProject = DiscoveredProject
 
 
 def _parse_version_dirname(name: str) -> int | None:
@@ -119,7 +122,7 @@ def _parse_version_dirname(name: str) -> int | None:
     return num if num >= 1 else None
 
 
-def _validate_explicit_essay_id(raw: str) -> str:
+def validate_explicit_essay_id(raw: str) -> str:
     if not isinstance(raw, str) or any(ch in raw for ch in ("\x00", "\n", "\r", "/", "\\")):
         raise ValueError("Use a valid essay ID such as URB7010-1.")
     cleaned = raw.strip()
@@ -132,7 +135,10 @@ def _validate_explicit_essay_id(raw: str) -> str:
     return cleaned
 
 
-def _fast_db_phase(
+_validate_explicit_essay_id = validate_explicit_essay_id
+
+
+def fast_db_phase(
     ro_store: SequenceStore,
     *,
     version_archived: bool,
@@ -175,12 +181,18 @@ def _fast_db_phase(
     return "VERIFY_AND_REVISE"
 
 
-def _project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
+_fast_db_phase = fast_db_phase
+
+
+def project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
     if manuscript is not None and manuscript.title.strip():
         return manuscript.title.strip()
     if contract is not None and contract.question.strip():
         return contract.question.strip()
     return ""
+
+
+_project_title = project_title
 
 
 @dataclass(frozen=True)
@@ -194,7 +206,7 @@ class _CandidateEntry:
     is_legacy: bool
 
 
-def _discover_projects_readonly() -> list[_DiscoveredProject]:
+def discover_projects_readonly() -> list[DiscoveredProject]:
     essay_root = workspace_root() / SETUP_DIRNAME
     try:
         refuse_absolute_symlink_chain(essay_root)
@@ -392,7 +404,7 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
     return found
 
 
-def _pick_default_project(projects: list[_DiscoveredProject]) -> _DiscoveredProject | None:
+def pick_default_project(projects: list[DiscoveredProject]) -> DiscoveredProject | None:
     candidates = [p for p in projects if p.is_current and p.db_file is not None]
     if not candidates:
         return None
@@ -404,6 +416,10 @@ def _pick_default_project(projects: list[_DiscoveredProject]) -> _DiscoveredProj
         )
     )
     return candidates[0]
+
+
+_discover_projects_readonly = discover_projects_readonly
+_pick_default_project = pick_default_project
 
 
 def _format_sources_references(
