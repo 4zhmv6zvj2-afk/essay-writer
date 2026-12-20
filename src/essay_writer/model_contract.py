@@ -15,23 +15,12 @@ import re
 from dataclasses import dataclass
 from typing import Literal
 
-from essay_writer.prompt_loader import text as prompt_text
-
-NORTH_STAR = prompt_text("reviewer/review.md", "north_star")
-CLAIM_CHECKS = prompt_text("reviewer/review.md", "claim_checks")
-
-# Spoken by essay_search and by store_brief_answer.
+# Spoken by essay_search.
 MISSING_QUESTION = "Name the essay question. An empty question is not searched."
-# Spoken by essay_review when the verdict is missing or not pass or fail.
-VERDICT_SHAPE = "The verdict is PASS or FAIL."
 
 SEARCH_OPERATOR_RE = re.compile(r"site:|filetype:|(?<![A-Za-z])(?:AND|OR|NOT)(?![A-Za-z])")
 _QUESTION_FIELDS = frozenset({"question"})
 _SMALLER_FIELDS = frozenset({"questions", "question"})
-_DRAFT_FIELDS = frozenset({"text", "readable"})
-_STRIP_FIELDS = frozenset({"text", "removed", "subject_gap"})
-_VERDICT_FIELDS = frozenset({"verdict", "draft_text"})
-_FINDINGS_FIELDS = frozenset({"text"})
 
 Code = Literal["missing", "malformed", "extra", "contradictory"]
 
@@ -72,36 +61,6 @@ class ConfirmedQuestion:
 @dataclass(frozen=True)
 class SmallerQuestions:
     questions: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class StageDraft:
-    text: str
-
-
-@dataclass(frozen=True)
-class StripReport:
-    """Draft text wrapper carrying ``removed`` spans and ``subject_gap`` across checks.
-
-    This is not a ``str``. Callers that store or join the sentence use
-    ``text``. ``subject_gap`` is true when an upstream check flagged a missing
-    subject.
-    """
-
-    text: str
-    removed: tuple[str, ...] = ()
-    subject_gap: bool = False
-
-
-@dataclass(frozen=True)
-class ReviewVerdict:
-    verdict: Literal["PASS", "FAIL"]
-    draft_text: str | None = None
-
-
-@dataclass(frozen=True)
-class FindingsNote:
-    text: str
 
 
 @dataclass(frozen=True)
@@ -159,157 +118,6 @@ def parse_smaller_questions(
     if any(not isinstance(item, str) for item in value):
         return _refuse("malformed", "smaller questions")
     return SmallerQuestions(tuple(value))
-
-
-def parse_stage_draft(value: object) -> StageDraft | ContractRefusal:
-    """The stage-5 look is a string. Prose quality is not scored."""
-    if isinstance(value, dict):
-        extra = set(value) - _DRAFT_FIELDS
-        if extra:
-            return _refuse("extra", "stage-5 draft")
-        if "text" not in value:
-            return _refuse("missing", "stage-5 draft")
-        if (
-            value.get("readable") is False
-            and isinstance(value.get("text"), str)
-            and value["text"].strip()
-        ):
-            return _refuse("contradictory", "stage-5 draft")
-        value = value.get("text")
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return _refuse("missing", "stage-5 draft")
-    if not isinstance(value, str):
-        return _refuse("malformed", "stage-5 draft")
-    return StageDraft(value)
-
-
-def parse_strip_report(value: object) -> StripReport | ContractRefusal:
-    """A strip report names the spans it removed, and those spans are gone."""
-    if isinstance(value, StripReport):
-        return _strip_disagreement(value)
-    if not isinstance(value, dict):
-        return _refuse("malformed", "strip report")
-    extra = set(value) - _STRIP_FIELDS
-    if extra:
-        return _refuse("extra", "strip report")
-    if "text" not in value:
-        return _refuse("missing", "strip report")
-    text = value.get("text")
-    if not isinstance(text, str):
-        return _refuse("malformed", "strip report")
-    removed = value.get("removed", ())
-    if isinstance(removed, list):
-        if any(not isinstance(item, str) for item in removed):
-            return _refuse("malformed", "strip report")
-        spans = tuple(removed)
-    elif removed == ():
-        spans = ()
-    else:
-        return _refuse("malformed", "strip report")
-    gap = value.get("subject_gap", False)
-    if not isinstance(gap, bool):
-        return _refuse("malformed", "strip report")
-    return _strip_disagreement(StripReport(text, spans, gap))
-
-
-def _strip_disagreement(report: StripReport) -> StripReport | ContractRefusal:
-    for span in report.removed:
-        if span and span in report.text:
-            return _refuse("contradictory", "strip report")
-    return report
-
-
-def parse_verdict(value: object) -> ReviewVerdict | ContractRefusal:
-    """The review verdict is pass or fail."""
-    if isinstance(value, dict):
-        extra = set(value) - _VERDICT_FIELDS
-        if extra:
-            return _refuse("extra", "review verdict")
-        if "verdict" not in value:
-            return _refuse("missing", "review verdict")
-        draft = value.get("draft_text")
-        verdict = value.get("verdict")
-        if draft is not None and verdict == "PASS" and not isinstance(draft, str):
-            return _refuse("contradictory", "review verdict")
-        if draft is not None and verdict == "FAIL" and isinstance(draft, str) and draft.strip():
-            return _refuse("contradictory", "review verdict")
-        value = verdict
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return ContractRefusal("missing", VERDICT_SHAPE)
-    if value == "PASS":
-        return ReviewVerdict("PASS")
-    if value == "FAIL":
-        return ReviewVerdict("FAIL")
-    return ContractRefusal("malformed", VERDICT_SHAPE)
-
-
-def parse_draft_tie(saved: object, tied: object) -> ReviewVerdict | ContractRefusal:
-    """The stored stage-6 tie is the saved first-draft look, character for character."""
-    if tied is None:
-        return _refuse("missing", "draft tie")
-    if not isinstance(tied, str) or not isinstance(saved, str):
-        return _refuse("malformed", "draft tie")
-    if saved != tied:
-        return _refuse("contradictory", "draft tie")
-    return ReviewVerdict("PASS", tied)
-
-
-def _shared_opening_shape(line: str) -> bool:
-    """Recognized opening shapes when the assignment id is not at hand."""
-    folded = line.casefold()
-    if folded.startswith("how to score high:"):
-        return True
-    return "mark scheme" in folded
-
-
-def findings_shape_clears(findings: object, expected_opening: str | None = None) -> bool:
-    """Pure structural check for a cleared findings note without specialist lookup."""
-    if not isinstance(findings, str):
-        return False
-    lines = [line.strip() for line in findings.splitlines() if line.strip()]
-    if not lines or lines[0] != NORTH_STAR:
-        return False
-    if CLAIM_CHECKS not in lines:
-        return False
-    body: list[str] = []
-    for line in lines[1:]:
-        if line == CLAIM_CHECKS:
-            break
-        body.append(line)
-    if len(body) < 3:
-        return False
-    opening = body[0]
-    if expected_opening is not None:
-        if opening != expected_opening:
-            return False
-    elif not _shared_opening_shape(opening):
-        return False
-    if not body[1].casefold().startswith("format:"):
-        return False
-    if "assignment" not in body[2].casefold():
-        return False
-    return True
-
-
-def parse_findings(
-    value: object,
-    expected_opening: str | None = None,
-) -> FindingsNote | ContractRefusal:
-    """The findings note has the review shape. The sentences inside are not scored."""
-    if isinstance(value, dict):
-        extra = set(value) - _FINDINGS_FIELDS
-        if extra:
-            return _refuse("extra", "findings note")
-        if "text" not in value:
-            return _refuse("missing", "findings note")
-        value = value.get("text")
-    if value is None or (isinstance(value, str) and not value.strip()):
-        return _refuse("missing", "findings note")
-    if not isinstance(value, str):
-        return _refuse("malformed", "findings note")
-    if not findings_shape_clears(value, expected_opening):
-        return _refuse("contradictory", "findings note")
-    return FindingsNote(value)
 
 
 def parse_word_title(

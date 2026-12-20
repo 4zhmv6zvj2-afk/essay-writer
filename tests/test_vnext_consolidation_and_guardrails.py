@@ -28,8 +28,9 @@ from helpers import open_sequence
 
 from essay_writer.diagnostics.pack_backup import (
     backups_dir,
-    essay_pack_restore,
-    snapshot_after_stage_save,
+    create_sequence_backup,
+    restore_sequence_backup,
+    verify_sequence_backup,
 )
 from essay_writer.diagnostics.vnext_health import vnext_essay_health as essay_health
 from essay_writer.domain.ir import (
@@ -433,8 +434,8 @@ def test_health_reports_sequence_db_status_when_present(workspace: Path) -> None
 
 
 def test_pack_backup_captures_and_restores_sequence_db_safely(workspace: Path) -> None:
-    """snapshot_after_stage_save backs up sequence.db alongside pack.json, essay_pack_restore
-    restores it cleanly, and a corrupted snapshot sequence.db is refused safely."""
+    """create_sequence_backup backs up sequence.db, restore_sequence_backup restores it cleanly,
+    and a corrupted snapshot sequence.db is refused safely."""
     seq_id = open_sequence()
     store = SequenceStore(seq_id)
     sec_v1 = parse_section_markdown("sec-1", "Introduction", "Version one body text [@S1].")
@@ -449,7 +450,7 @@ def test_pack_backup_captures_and_restores_sequence_db_safely(workspace: Path) -
         )
     )
 
-    snap_info = snapshot_after_stage_save(seq_id, "5", "Saved version one.")
+    snap_info = create_sequence_backup(seq_id, reason="saved-v1")
     assert snap_info["ok"] is True
     snap_id = snap_info["snapshot_id"]
     snap_dir = backups_dir(seq_id) / snap_id
@@ -471,19 +472,15 @@ def test_pack_backup_captures_and_restores_sequence_db_safely(workspace: Path) -
     )
     assert rev2.revision == 2
 
-    prev = essay_pack_restore(seq_id, snap_id, "preview")
-    assert prev["ok"] is True, prev
-    assert prev["wrote"] is False
-    assert prev["sequence_db"] is True
-    # Preview must not revert revision 2 yet.
+    verified = verify_sequence_backup(seq_id, snap_id)
+    assert verified["sequence_db_sha256"] == snap_info["sequence_db_sha256"]
+    # Verify must not revert revision 2 yet.
     latest_before_save = store.load_latest_manuscript()
     assert latest_before_save is not None
     assert latest_before_save.revision == 2
 
-    restored = essay_pack_restore(seq_id, snap_id, "save")
+    restored = restore_sequence_backup(seq_id, snap_id)
     assert restored["ok"] is True, restored
-    assert restored["stored"] is True
-    assert restored["sequence_db"] is True
 
     latest_after_restore = store.load_latest_manuscript()
     assert latest_after_restore is not None
@@ -491,12 +488,13 @@ def test_pack_backup_captures_and_restores_sequence_db_safely(workspace: Path) -
     assert latest_after_restore.ir_sha256 == rev1.ir_sha256
     assert _sidecar_files(work_dir(seq_id)) == []
 
-    # Corrupt sequence.db inside the snapshot -> restore MUST refuse with snapshot-corrupt
+    # Corrupt sequence.db inside the snapshot -> verify/restore MUST refuse
     # and leave the live sequence.db completely untouched!
     (snap_dir / SEQUENCE_DB_NAME).write_bytes(b"not-a-valid-sqlite-file")
-    bad = essay_pack_restore(seq_id, snap_id, "preview")
-    assert bad["ok"] is False
-    assert bad["refused"] == "snapshot-corrupt"
+    with pytest.raises(ValueError, match="corrupted"):
+        verify_sequence_backup(seq_id, snap_id)
+    with pytest.raises(ValueError, match="corrupted"):
+        restore_sequence_backup(seq_id, snap_id)
     still_intact = store.load_latest_manuscript()
     assert still_intact is not None
     assert still_intact.ir_sha256 == rev1.ir_sha256

@@ -423,7 +423,10 @@ def test_essay_draft_zip_writers_refuse_repo_and_symlinks_and_write_atomically(
 def test_pack_backup_same_second_concurrent_snapshots_do_not_collide(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+
     seq = open_sequence()
+    SequenceStore(seq).initialize()
     fixed_stamp = "20261214T120000Z"
 
     class _FixedDatetime:
@@ -444,12 +447,7 @@ def test_pack_backup_same_second_concurrent_snapshots_do_not_collide(
     monkeypatch.setattr(pack_backup, "datetime", _FixedDatetime)
 
     def _snap(idx: int) -> dict[str, Any]:
-        return pack_backup._write_snapshot(
-            seq,
-            reason=pack_backup.REASON_VALIDATE,
-            stage=None,
-            pack={"idx": idx, "title": f"Draft {idx}"},
-        )
+        return pack_backup.create_sequence_backup(seq, reason=f"concurrent-{idx}")
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = [fut.result() for fut in [pool.submit(_snap, i) for i in range(4)]]
@@ -458,7 +456,7 @@ def test_pack_backup_same_second_concurrent_snapshots_do_not_collide(
     assert len(set(ids)) == 4
     root = pack_backup.backups_dir(seq)
     for snap_id in ids:
-        assert (root / snap_id / "pack.json").is_file()
+        assert (root / snap_id / SEQUENCE_DB_NAME).is_file()
         assert (root / snap_id / "manifest.json").is_file()
     # No leftover staging temp directories.
     leftovers = [p for p in root.iterdir() if p.is_dir() and p.name.startswith(".")]

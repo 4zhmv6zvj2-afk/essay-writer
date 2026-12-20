@@ -29,9 +29,6 @@ from typing import Any
 
 from essay_writer.brief import brief_io as _brief_io
 from essay_writer.brief.brief_contract import (
-    CONTRACT_STAGES,
-    GENERIC_ENTRY_RE,
-    UNMAPPED_REASON,
     contract_for,
     contract_question,
     finalize_contract_title_page,
@@ -53,15 +50,11 @@ from essay_writer.brief.brief_io import (
 from essay_writer.brief.cover_spec import (
     CoverFieldRow,
     ResolvedCoverSpec,
-    blocked_identity_keys_from_record,
     cover_field_rows_from_resolved,
     cover_lines_from_record,
     layout_spec,
-    missing_cover_fields_from_resolved,
     resolve_cover_spec_from_record,
-    stated_alignment,
 )
-from essay_writer.brief.diary import section_word_plan
 from essay_writer.brief.referencing_detect import (
     detect_referencing_styles as detect_referencing_styles,
 )
@@ -82,14 +75,10 @@ from essay_writer.citations.textutil import (
     unmarked_labels,
     word_band_from_brief_text,
 )
-from essay_writer.model_contract import ContractRefusal, parse_confirmed_question
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import (
     refuse_repo_write,
-    replace_bytes,
     replace_text,
-    write_json,
 )
 from essay_writer.workspace.paths import (
     SCHEME_NAMES,
@@ -1503,8 +1492,6 @@ _FORMAT_ANSWERS = {
     "report": "report",
     "reflective diary": "reflective diary",
 }
-_NO_BRIEF_REASON = "There is no brief to store an answer beside."
-_STORE_REASON = "I could not store that answer beside the brief."
 
 
 def _brief_digest(text: str) -> str:
@@ -1514,16 +1501,6 @@ def _brief_digest(text: str) -> str:
 
 def _brief_meta_path(essay_id: str):
     return essay_dir(essay_id) / _BRIEF_META
-
-
-def _no_assignment_document(essay_id: str) -> bool:
-    """True when ``read_assignment`` would take the no-document return.
-
-    This does not open ``brief-meta.json``.
-    """
-    if _brief_text(essay_id):
-        return False
-    return not bool(_scheme_file(essay_id))
 
 
 _ALLOWED_FORMAT_RE = re.compile(rf"(?i)^(?:an?\s+)?{_FORMAT_KIND}$")
@@ -1620,168 +1597,6 @@ def _accepted_brief_meta(essay_id: str, brief: str) -> dict[str, Any] | None:
     if data.get("brief_sha256") != _brief_digest(brief):
         return None
     return data
-
-
-def _no_brief_refusal() -> dict[str, Any]:
-
-    return refuse(
-        "no-brief",
-        _NO_BRIEF_REASON,
-        next="Add the assignment brief, then answer the format or the question.",
-    )
-
-
-def _store_refusal() -> dict[str, Any]:
-
-    return refuse(
-        "answer",
-        _STORE_REASON,
-        next="The brief is unchanged. This stage was not saved.",
-    )
-
-
-def _rollback_brief_meta(path, before: bytes | None) -> None:
-    """Put the previous side file back. Drop a new file that is not the old bytes."""
-
-    if _linked_answer_path(path):
-        return
-    try:
-        if before is None:
-            if path.is_file() or path.is_symlink():
-                path.unlink()
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        replace_bytes(path, before)
-    except OSError:
-        if _regular_file(path):
-            try:
-                current = path.read_bytes()
-            except OSError:
-                current = b""
-            if current != before:
-                path.unlink(missing_ok=True)
-        return
-
-
-def _publish_brief_meta(path, record: dict[str, Any]) -> None:
-    """Write the side file, or leave the previous bytes when the write fails.
-
-    A symlink is refused before any read, so the link's target is not opened.
-    A folder that is itself a link is refused the same way.
-    """
-
-    if _linked_answer_path(path):
-        raise OSError("the answer file is a link")
-    before = path.read_bytes() if _regular_file(path) else None
-    try:
-        write_json(path, record, mkdir=True)
-        if not _regular_file(path):
-            raise OSError("the answer file was not complete")
-        written = path.read_bytes()
-        parsed = json.loads(written.decode("utf-8"))
-        if not isinstance(parsed, dict) or parsed.get("brief_sha256") != record["brief_sha256"]:
-            raise OSError("the answer file was not complete")
-        if parsed.get("format") != record.get("format") or parsed.get("question") != record.get(
-            "question"
-        ):
-            raise OSError("the answer file was not complete")
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        _rollback_brief_meta(path, before)
-        raise OSError("the answer file was not complete") from exc
-
-
-def _field_outcome(sent: str | None, kept: str | None, *, allowed: bool) -> str | None:
-    """What this call did to one sent field. ``None`` when the field was not sent."""
-    if not isinstance(sent, str):
-        return None
-    if sent == "":
-        return "cleared" if kept is not None else "ignored"
-    if allowed:
-        return "stored"
-    return "ignored"
-
-
-def store_brief_answer(
-    essay_id: str,
-    format_answer: str | None,
-    question_answer: str | None,
-) -> dict[str, Any] | tuple[str | None, str | None]:
-    """Write or clear the answer beside the brief. A refusal writes nothing.
-
-    Called only for a draft that sent ``formatAnswer`` or ``questionAnswer``.
-    Returns ``(format, question)``. Each side is ``stored`` when an allowed
-    value is written, ``cleared`` when an empty string removes a stored field,
-    ``ignored`` when that field was sent and nothing changes, or ``None`` when
-    the field was not sent. An empty string clears that field. Any other
-    format value is ignored. When both fields are empty the side file is
-    removed. A symlink is not followed, including a linked folder that would
-    hold the file. The brief file is not opened for writing.
-    """
-    if _linked_answer_path(_brief_meta_path(essay_id)):
-        return _store_refusal()
-    if _no_assignment_document(essay_id):
-        return _no_brief_refusal()
-    if question_answer is not None:
-        parsed_question = parse_confirmed_question(question_answer, required=False)
-        if isinstance(parsed_question, ContractRefusal):
-            return {"ok": False, "stored": False, "reason": parsed_question.reason}
-    brief = _brief_text(essay_id)
-    saved = _accepted_brief_meta(essay_id, brief)
-    kept_format = _allowed_format(saved.get("format")) if saved is not None else None
-    kept_question = None
-    if saved is not None:
-        raw_question = saved.get("question")
-        if isinstance(raw_question, str) and raw_question.strip():
-            kept_question = raw_question.strip()
-    format_outcome = _field_outcome(
-        format_answer,
-        kept_format,
-        allowed=_allowed_format(format_answer) is not None,
-    )
-    question_outcome = _field_outcome(
-        question_answer,
-        kept_question,
-        allowed=isinstance(question_answer, str) and bool(question_answer.strip()),
-    )
-    if format_outcome == "cleared":
-        kept_format = None
-    elif format_outcome == "stored" and isinstance(format_answer, str):
-        kept_format = _allowed_format(format_answer)
-    if question_outcome == "cleared":
-        kept_question = None
-    elif question_outcome == "stored" and isinstance(question_answer, str):
-        kept_question = question_answer.strip()
-    path = _brief_meta_path(essay_id)
-    if _linked_answer_path(path):
-        return _store_refusal()
-    outcome = (format_outcome, question_outcome)
-    if kept_format is None and kept_question is None:
-        if not _regular_file(path):
-            return outcome
-        before = path.read_bytes()
-        try:
-            path.unlink()
-        except OSError:
-            _rollback_brief_meta(path, before)
-            return _store_refusal()
-        return outcome
-    raw_format = saved.get("format") if isinstance(saved, dict) else None
-    raw_question = saved.get("question") if isinstance(saved, dict) else None
-    acted = format_outcome in {"stored", "cleared"} or question_outcome in {"stored", "cleared"}
-    if not acted and raw_format == kept_format and raw_question == kept_question:
-        return outcome
-    record: dict[str, Any] = {"brief_sha256": _brief_digest(brief)}
-    if kept_format is not None:
-        record["format"] = kept_format
-    if kept_question is not None:
-        record["question"] = kept_question
-    try:
-        _publish_brief_meta(path, record)
-    except OSError:
-        return _store_refusal()
-    if acted:
-        return outcome
-    return ("cleared", "cleared")
 
 
 _EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
@@ -2020,31 +1835,6 @@ def ask_word_in_text(text: str, question: str | None) -> bool:
     return any(word in folded for word in words)
 
 
-def north_star_gate(essay_id: str, text: str) -> dict[str, Any]:
-    """Mark scheme, prescribed format, and whether the draft does the assignment.
-
-    Daily use, with no brief and no mark scheme, passes. A miss does not
-    invent a scheme, a format, or a question. The same check is assignment_gate.
-    """
-    record = read_assignment(essay_id)
-    report = assignment_gate(essay_id, text, seat="writer")
-    missing = [item for item in report.get("missing") or [] if isinstance(item, str)]
-    passed = report.get("ok") is True
-    active = record.get("active") is True
-    return {
-        "passed": passed,
-        "active": active,
-        "mark_scheme": bool(record.get("mark_scheme")),
-        "mark_scheme_met": (not record.get("mark_scheme")) or ("highest_band" not in missing),
-        "format": record.get("format"),
-        "format_met": "format" not in missing and "record" not in missing,
-        "question": record.get("question"),
-        "does_assignment": "question" not in missing and "record" not in missing,
-        "missing": missing,
-        "reason": "" if passed else str(report.get("reason") or ""),
-    }
-
-
 _BAND_DASH = re.compile(r"\s*[\u2010\u2011\u2012\u2013\u2014\u2212-]\s*")
 _DIARY_REFLECTIVE_SIGNAL = re.compile(
     r"(?:\bI\b|\b(?:[Mm]y|[Mm]yself|[Rr]eflect(?:ed|ing|ion|ive)?)\b)"
@@ -2158,52 +1948,6 @@ def confirmed_question(essay_id: str) -> str:
     return ""
 
 
-def document_word_band(essay_id: str) -> dict[str, Any]:
-    """Word band the documents state. The mark scheme wins. Nothing is invented."""
-    band = assignment_requirements(essay_id).get("word_band")
-    return dict(band) if isinstance(band, dict) else {}
-
-
-def stage_contract_refusal(essay_id: str, stage: str, text: str) -> dict[str, Any] | None:
-    """Refuse an unmapped type, and Entry N when the brief named the parts."""
-    record = read_assignment(essay_id)
-    if record.get("active") is not True:
-        return None
-    if record.get("mapped") is False:
-        return refuse(
-            "brief-mapping",
-            str(record.get("reason") or UNMAPPED_REASON),
-            next="Check the assignment brief format or ask to map this task type, then try again.",
-        )
-    if stage not in CONTRACT_STAGES:
-        return None
-    if stage == "2" and record.get("named_parts_source") == "report":
-        return None
-    names = [
-        name
-        for name in (record.get("named_entries") or [])
-        if isinstance(name, str) and name.strip()
-    ]
-    if not names:
-        return None
-    body = text or ""
-    missing = [name for name in names if name.casefold() not in body.casefold()]
-    generic = GENERIC_ENTRY_RE.search(body) is not None
-    if not missing and not generic:
-        return None
-    shown = "; ".join(names)
-    if record.get("named_parts_source") == "report":
-        reason = f"The brief names these parts: {shown}. Use those report section names instead."
-    else:
-        reason = f"The brief names these parts: {shown}. Entry numbers are not those names."
-    return refuse(
-        "named-parts",
-        reason,
-        next="Use the exact part names from the assignment brief, then try this step again.",
-        named_entries=names,
-    )
-
-
 def sequence_registration(essay_id: str) -> str | None:
     """The registration number stored once on this sequence. Nothing is invented."""
     number = load_state(essay_id).get("registration_number")
@@ -2233,77 +1977,6 @@ def remember_registration(essay_id: str, number: object) -> str | None:
 
     update_state(essay_id, _store)
     return kept[0]
-
-
-def pack_with_registration(essay_id: str, pack: dict[str, Any]) -> dict[str, Any]:
-    """Copy the stored number onto a pack when the assignment record requires it."""
-    record = read_assignment(essay_id)
-    spec = record.get("title_page")
-    if not isinstance(spec, dict) or not spec.get("registration"):
-        return pack
-    filled = dict(pack)
-    stored = sequence_registration(essay_id)
-    supplied = filled.get("registration_number")
-    if supplied in (None, "", False):
-        supplied = filled.get("student_number")
-    if stored:
-        filled["registration_number"] = stored
-        return filled
-    kept = remember_registration(essay_id, supplied)
-    if kept:
-        filled["registration_number"] = kept
-    return filled
-
-
-def student_fields_label(essay_id: str, pack: dict[str, Any]) -> str:
-    """Present title-page fields the brief required. Omitted when none are present."""
-    record = read_assignment(essay_id)
-    spec = record.get("title_page")
-    if not isinstance(spec, dict):
-        return "omitted"
-    present: list[str] = []
-    number = pack.get("registration_number")
-    if number in (None, "", False):
-        number = pack.get("student_number")
-    if spec.get("registration") and number not in (None, "", False):
-        present.append("registration")
-    student = pack.get("student_name")
-    if spec.get("name") == "required" and isinstance(student, str) and student.strip():
-        present.append("name")
-    if not present:
-        return "omitted"
-    return ",".join(present)
-
-
-def section_plan_for(essay_id: str) -> dict[str, Any]:
-    """Section lengths from the assignment record, not a second parse."""
-    record = assignment_requirements(essay_id)
-    if record.get("mapped") is False:
-        return {
-            "ok": False,
-            "mapped": False,
-            "reason": record.get("reason"),
-            "sections": [],
-            "total": None,
-            "plan_not_brief_rule": False,
-            "clash": None,
-            "named_by_brief": False,
-            "unnamed_note": None,
-        }
-    stored = record.get("named_entries")
-    names = stored if isinstance(stored, list) else []
-    if record.get("lock") in {"thesis", "purpose_and_scope"}:
-        names = []
-        count = 0
-    elif isinstance(record.get("part_count"), int):
-        count = record["part_count"]
-    else:
-        count = len(names)
-    plan = section_word_plan(_brief_io.module_brief_text(essay_id), names=names, part_count=count)
-    plan["unnamed_note"] = record.get("unnamed_note")
-    plan["named_by_brief"] = record.get("named_by_brief") is True
-    plan["mapped"] = True
-    return plan
 
 
 def resolve_cover_spec(
@@ -2360,41 +2033,3 @@ def layout_for(essay_id: str) -> dict[str, Any]:
     if isinstance(stored, dict):
         return dict(stored)
     return layout_spec(_brief_io.module_brief_text(essay_id))
-
-
-def body_is_justified(essay_id: str) -> bool:
-    """Left is the house default. A stated alignment on the mark scheme wins, then the brief."""
-    scheme = stated_alignment(mark_scheme_text(essay_id))
-    if scheme == "justify":
-        return True
-    if scheme == "left":
-        return False
-    if layout_for(essay_id).get("justify") is True:
-        return True
-    return stated_alignment(_brief_io.module_brief_text(essay_id)) == "justify"
-
-
-def title_page_cover_lines(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-) -> list[str]:
-    """Title-page lines the brief asks for. A missing value stays a blank label."""
-    rows = cover_field_rows(essay_id, pack, report, essay=False)
-    return cover_lines_from_field_rows(essay_id, pack, rows)
-
-
-def missing_cover_fields(
-    essay_id: str,
-    pack: dict[str, Any],
-    report: dict[str, Any],
-) -> list[str]:
-    """Required cover fields with no stored value. Custom labels use title_page_fields."""
-    return missing_cover_fields_from_resolved(
-        resolve_cover_spec(essay_id, pack, report, fallback_to_brief_spec=False)
-    )
-
-
-def blocked_identity_keys(essay_id: str, pack: dict[str, Any]) -> list[str]:
-    """Student fields the file must not carry."""
-    return blocked_identity_keys_from_record(read_assignment(essay_id), pack)
