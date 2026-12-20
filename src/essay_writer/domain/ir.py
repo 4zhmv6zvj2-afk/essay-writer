@@ -273,7 +273,7 @@ def _require_enum(value: object, allowed: frozenset[str], name: str) -> str:
 def _require_source_id(value: object, name: str = "source_id") -> str:
     text = _require_str(value, name)
     if not SOURCE_ID_RE.match(text):
-        raise ValueError(f"{name} must match ^S[1-9]\\d*$, got {text!r}")
+        raise ValueError(f"{name} must match ^S[1-9][0-9]*$, got {text!r}")
     return text
 
 

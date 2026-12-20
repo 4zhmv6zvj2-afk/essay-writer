@@ -1259,7 +1259,7 @@ def _anchor_bullets_only_profile(
     raw_sheet_profile: StylometricProfile,
     anchor: StylometricProfile,
 ) -> StylometricProfile:
-    """Floor zeroed or undersized bullet-only Writing Sheet metrics to the active baseline."""
+    """Floor zeroed rate metrics and clamp sentence-length/clause-depth cadence to anchor."""
     return StylometricProfile(
         mode="writing_sheet",
         sample_hashes=raw_sheet_profile.sample_hashes,

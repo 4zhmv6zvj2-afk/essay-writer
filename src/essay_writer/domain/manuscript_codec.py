@@ -167,8 +167,6 @@ def is_non_page_locator(text: str) -> bool:
     return bool(cleaned) and _NON_PAGE_LOCATOR_RE.fullmatch(cleaned) is not None
 
 
-# Full-width/CJK citation brackets support bilingual notes and pre-normalization;
-# citations/writer_markers.py checks ASCII `[` brackets on drafted English manuscripts.
 _CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；]")
 _BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\[([^\[\]@]*+@S[1-9][0-9]*+[^\[\]]*+)\]"
@@ -206,7 +204,7 @@ _SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
 _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
     "and & of for the in on to at by with de del della da di du dos das la le les des los las van von der den 't wa bin".split()
 )
-_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9][0-9]*)")
+_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9][0-9]*)(?![0-9０-９])")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")

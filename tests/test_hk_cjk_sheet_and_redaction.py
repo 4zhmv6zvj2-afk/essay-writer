@@ -200,13 +200,25 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
     assert "Bloggs" not in sec_slotted
     assert "1995" not in sec_slotted
     assert "12" not in sec_slotted
+    assert split_sentences(nested_secondary) == [nested_secondary]
 
-    invalid_paren_range = "研究指出（@S1, p. 12-15）。"
-    assert strip_citation_markers(invalid_paren_range) == "研究指出（ , p. 12-15）。"
-    assert (
-        replace_citation_markers_with_slots(invalid_paren_range, {"S1": "src01"})
-        == "研究指出（[src01], p. 12-15）。"
-    )
+    assert split_sentences("（See note. Ready?） Next sentence.") == [
+        "（See note.",
+        "Ready?） Next sentence.",
+    ]
+    assert split_sentences("（見圖一。詳情如下？）下一句。") == ["（見圖一。詳情如下？）下一句。"]
+
+    for open_b, close_b in (("（", "）"), ("［", "］"), ("【", "】")):
+        invalid_range = f"研究指出{open_b}@S1, p. 12-15{close_b}。"
+        inv_anchors = extract_citation_anchors(invalid_range)
+        assert len(inv_anchors) == 1
+        assert inv_anchors[0].source_id == "S1"
+        assert inv_anchors[0].page is None
+        assert strip_citation_markers(invalid_range) == f"研究指出{open_b} , p. 12-15{close_b}。"
+        assert (
+            replace_citation_markers_with_slots(invalid_range, {"S1": "src01"})
+            == f"研究指出{open_b}[src01], p. 12-15{close_b}。"
+        )
 
     for claim_wrap, expected_stripped, expected_slotted in (
         (
@@ -228,10 +240,10 @@ def test_fullwidth_secondary_and_multi_source_citations_and_prose_parens() -> No
         assert strip_citation_markers(claim_wrap) == expected_stripped
         assert replace_citation_markers_with_slots(claim_wrap, {"S1": "src01"}) == expected_slotted
 
-    for fw_id in ("Claim @S1１.", "Claim ［@S1１］."):
-        fw_anchors = extract_citation_anchors(fw_id)
-        assert all(anchor.source_id != "S1１" for anchor in fw_anchors)
-        assert all(anchor.source_id.isascii() for anchor in fw_anchors)
+    assert extract_citation_anchors("Claim @S1１.") == ()
+    assert strip_citation_markers("Claim @S1１.") == "Claim @S1１."
+    assert extract_citation_anchors("Claim ［@S1１］.") == ()
+    assert strip_citation_markers("Claim ［@S1１］.") == "Claim ［@S1１］."
     assert "S1１" not in parse_markers("Claim @S1１.").ids
     assert "S1１" not in marker_ids("x @S1１")
     assert SOURCE_ID_RE.match("S1１") is None
@@ -306,7 +318,13 @@ def test_cjk_and_unicode_bullets_matched(bullet: str) -> None:
     ],
 )
 def test_non_bullets_not_misclassified_by_bullet_regex(non_bullet: str) -> None:
-    assert BULLET_PREFIX_RE.match(non_bullet) is None
+    doc = Document()
+    doc.add_heading("Introduction", level=1)
+    doc.add_paragraph(f"{non_bullet}\n{non_bullet}")
+    buf = io.BytesIO()
+    doc.save(buf)
+    extracted = extract_writing_sheet(buf.getvalue())
+    assert extracted["sections"][0]["paragraphs"] == [f"{non_bullet} {non_bullet}"]
 
 
 def test_fullwidth_decimals_do_not_force_bullet_classification() -> None:
