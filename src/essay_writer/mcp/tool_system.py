@@ -684,7 +684,7 @@ def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
 _LANGUAGE_SAVED_SUMMARIES: Final[dict[UiLanguage, str]] = {
     "en": "Saved popup and interface language: English (en).",
     "zh-HK": "已儲存介面及彈窗語言：繁體中文（zh-HK）。作文 Word 檔案會繼續使用學術英文。",
-    "yue": "已經幫你記低介面同彈窗語言：香港廣東話（yue）。作文 Word 檔會繼續用學術英文。",
+    "yue": "幫你記低咗介面同彈窗語言：香港廣東話（yue）。出嘅 Word 檔會繼續用學術英文。",
     "zh-CN": "已保存界面及弹窗语言：简体中文（zh-CN）。论文 Word 文件将继续使用学术英文。",
 }
 
