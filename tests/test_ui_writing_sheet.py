@@ -1157,3 +1157,59 @@ def test_security_refusals_and_bounds(tmp_path: Path, monkeypatch: pytest.Monkey
 
     anyio.run(_check_reviewer)
     assert ws.exists()
+
+
+def test_localized_claim_control_and_bidi_chars_stripped_in_sources_view(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store = SequenceStore("URB7010-1")
+    store.initialize()
+    store.save_contract(_make_contract())
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Peak Pricing and Urban Mobility",
+                    authors=("Smith, Alice",),
+                    year="2023",
+                    locator="sources/smith2023.pdf",
+                    quotes=("Transit pricing reduced peak congestion by twelve percent.",),
+                    printed_pages=("14",),
+                ),
+            )
+        )
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Targeted pricing lowers congestion.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="intro",
+                    claim_text="Congestion pricing reduces peak traffic.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="14",
+                            quote_or_fact="Transit pricing reduced peak congestion by twelve percent.",
+                        ),
+                    ),
+                    claim_text_localized="擁擠\u202e收費\x07降低\x00車流。",
+                    heading_localized="引\u200f言\x00",
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    save_ui_language("zh-HK")
+
+    src_view = load_sources_view_state(essay_id="URB7010-1").payload
+    planned = src_view.sources[0].planned_claims[0]
+    assert planned.section_heading == "引言"
+    assert planned.claim_text == "擁擠收費降低車流。"
+    for forbidden in ("\x00", "\x07", "\u200f", "\u202e"):
+        assert forbidden not in planned.section_heading
+        assert forbidden not in planned.claim_text

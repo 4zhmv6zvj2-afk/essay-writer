@@ -720,10 +720,18 @@ def _collect_planned_claims(
             continue
         claim_id = _str(node.get("claim_id")).strip()
         sec_id = _str(node.get("section_id")).strip()
-        loc_heading = _str(node.get("heading_localized")).strip() if use_localized else ""
+        loc_heading = (
+            _strip_control_and_bidi(_str(node.get("heading_localized"))).strip()
+            if use_localized
+            else ""
+        )
         heading = loc_heading or section_headings.get(sec_id, "")
         move = _str(node.get("rhetorical_move")).strip()
-        loc_claim = _str(node.get("claim_text_localized")).strip() if use_localized else ""
+        loc_claim = (
+            _strip_control_and_bidi(_str(node.get("claim_text_localized"))).strip()
+            if use_localized
+            else ""
+        )
         claim_text = loc_claim or _str(node.get("claim_text")).strip()
         for raw_ref in _as_seq(node.get("evidence_refs")):
             ref = _as_mapping(raw_ref)

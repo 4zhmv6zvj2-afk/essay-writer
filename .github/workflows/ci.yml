@@ -460,6 +460,7 @@ jobs:
                           "essay_system",
                           "camp_cite",
                           "essay_ui_sources_state",
+                          "essay_ui_writing_sheet",
                       ], w_tools
                       w_resources = (await writer.list_resources()).resources
                       assert [str(r.uri) for r in w_resources] == [
