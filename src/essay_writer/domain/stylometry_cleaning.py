@@ -403,6 +403,10 @@ def _fold_for_email_scan(text: str) -> tuple[str, list[int] | None]:
     return "".join(chars), indices
 
 
+_TERMINAL_TLDS: Final[frozenset[str]] = frozenset({"com", "org", "net", "edu", "gov", "mil", "int"})
+_NEXT_EMAIL_LOCAL_AT_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9._%+\-]{1,64}@")
+
+
 def _trim_cjk_stop_tail(
     text: str,
     folded: str,
@@ -424,12 +428,16 @@ def _trim_cjk_stop_tail(
         tail_folded = folded[fpos + 1 : end]
         if not tail_folded:
             return fpos
+        if (end < len(folded) and folded[end] == "@") or _NEXT_EMAIL_LOCAL_AT_RE.match(
+            folded, fpos + 1
+        ) is not None:
+            return fpos
         prev_label = prefix_folded.rsplit(".", 1)[-1]
         next_label = tail_folded.split(".", 1)[0]
         if not next_label:
             return fpos
         if (prev_label.islower() and next_label[0].isupper()) or (
-            next_label.islower() and len(next_label) >= 4 and next_label != "invalid"
+            prev_label in _TERMINAL_TLDS and next_label.islower()
         ):
             return fpos
     return end
@@ -453,13 +461,21 @@ def sub_folded_emails(
         return text
     folded, indices = _fold_for_email_scan(text)
     spans: list[tuple[int, int]] = []
-    for match in pattern.finditer(folded):
+    pos = 0
+    while (match := pattern.search(folded, pos)) is not None:
         f_start, f_end = match.span()
         f_end = _trim_cjk_stop_tail(text, folded, f_start, f_end, indices, pattern)
         if indices is not None:
             spans.append((indices[f_start], indices[f_end - 1] + 1))
         else:
             spans.append((f_start, f_end))
+        if f_end < len(folded) and folded[f_end] == ".":
+            orig_after = indices[f_end] if indices is not None else f_end
+            if text[orig_after] in "。｡":
+                folded = f"{folded[:f_end]} {folded[f_end + 1 :]}"
+                pos = f_end + 1
+                continue
+        pos = f_end
     if not spans:
         return text
     parts: list[str] = []

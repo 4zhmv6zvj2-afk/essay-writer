@@ -50,7 +50,7 @@ _ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]
 _FULLWIDTH_SOURCE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z\u00C0-\u024F\u1E00-\u1EFFＡ-Ｚａ-ｚ0-9０-９._%+\-＿＋－％﹒﹢﹣﹪])"
     r"[@＠][SＳｓ]([1-9１-９][0-9０-９]*)"
-    r"(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９]|[.．。｡][A-Za-zＡ-Ｚａ-ｚ])"
+    r"(?![A-Za-z0-9Ａ-Ｚａ-ｚ０-９]|[.．。｡﹒\-－﹣][A-Za-z0-9Ａ-Ｚａ-ｚ０-９])"
 )
 _FULLWIDTH_SOURCE_MARKER_TRANS: Final[dict[int, int]] = str.maketrans(
     "＠Ｓｓ０１２３４５６７８９",

@@ -165,6 +165,47 @@ def test_fullwidth_email_negative_and_boundary_cases() -> None:
     assert diag_redaction.redact_text(f"Contact {sub_cjk} today") == "Contact [redacted] today"
     cc_cjk = "alice@" + "example.co" + "。uk"
     assert diag_redaction.redact_text(f"Contact {cc_cjk} today") == "Contact [redacted] today"
+    info_cjk = "alice@" + "sub.example" + "。info"
+    assert diag_redaction.redact_text(f"Contact {info_cjk} today") == "Contact [redacted] today"
+    assert scrub_excerpt(f"Contact {info_cjk} today") == "Contact [redacted-email] today"
+    site_cjk = "alice@" + "example.co" + "。site"
+    assert diag_redaction.redact_text(f"Contact {site_cjk} today") == "Contact [redacted] today"
+    assert scrub_excerpt(f"Contact {site_cjk} today") == "Contact [redacted-email] today"
+
+    # Two emails separated by CJK full stop must both be fully redacted.
+    pair_cases = [
+        (
+            "alice@example.com。bobby@example.org",
+            "[redacted]。[redacted]",
+            "[redacted-email]。[redacted-email]",
+        ),
+        (
+            "Contact alice@example.com。Alice@example.org",
+            "Contact [redacted]。[redacted]",
+            "Contact [redacted-email]。[redacted-email]",
+        ),
+        (
+            "alice@example.com。bob@example.org",
+            "[redacted]。[redacted]",
+            "[redacted-email]。[redacted-email]",
+        ),
+        (
+            "alice@example.com。bob.smith@example.org",
+            "[redacted]。[redacted]",
+            "[redacted-email]。[redacted-email]",
+        ),
+        (
+            "alice\u200b@example.com。bobby@example.org",
+            "[redacted]。[redacted]",
+            "[redacted-email]。[redacted-email]",
+        ),
+    ]
+    for raw_pair, expected_diag, expected_scrub in pair_cases:
+        assert diag_redaction.redact_text(raw_pair) == expected_diag, raw_pair
+        assert diag_redaction.scrub(raw_pair) == expected_diag, raw_pair
+        assert scrub_excerpt(raw_pair) == expected_scrub, raw_pair
+        cleaned_voice = voice_profile._strip_inline_sensitive_tokens(raw_pair)
+        assert "example" not in cleaned_voice.casefold(), raw_pair
 
     # Zero-width chars outside the email are preserved alongside compatibility glyphs.
     mixed = "a\u200bb ﬁle ² /Users/student/doc.pdf alice\u200b@example.com"
@@ -320,9 +361,32 @@ def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
         "（Smith, 2020, cited in @S1, bad）",
         "【@S1, 第999頁；extra】",
         "（@S12３）",
+        "［@S1, p. 999; （note）］",
+        "【@S1, p. 999; ［note］】",
+        "［@S1, 第999頁; （extra）］",
+        "（Smith, 2020, cited in @S1, p. 999 ［x］）",
+        "（@S1, p. 999 []）",
+        "（Smith, 2020, cited  in @S1, Chapter 99; extra）",
+        "（Smith, 2020, cited\u3000in @S1; extra）",
+        "（Smith, 2020, cited\tin @S1; extra）",
+        "（Smith, 2020, cited  in @S1, Chapter 99",
     ):
         scan = parse_markers(f"研究指出{bad}。")
         assert scan.broken, f"Expected broken marker for {bad}"
+
+    # Unclosed repeated full-width brackets must stay linear-time.
+    for opener in ("（", "【", "［"):
+        start = time.monotonic()
+        unclosed = opener * 5000 + "@S1"
+        scan = parse_markers(unclosed)
+        assert scan.broken
+        assert time.monotonic() - start < 1.0
+
+    # Deeply nested closed full-width brackets stay linear-time.
+    start = time.monotonic()
+    deep_nested = "（" * 5000 + "@S1" + "）" * 5000
+    assert parse_markers(deep_nested).ids == ("S1",)
+    assert time.monotonic() - start < 1.0
 
     # Legitimate prose asides inside full-width parentheses remain narrative citations.
     aside = "政策（如 @S1 所述，香港樓價升咗三成）值得關注。"
@@ -377,6 +441,9 @@ def test_writing_sheet_extract_normalizes_fullwidth_source_markers() -> None:
                     ),
                     "Non-ASCII email " + "山田" + "＠" + "s12.example.com",
                     "Accented email " + "café" + "＠" + "S1.example.com",
+                    "Hyphen domain " + "山田" + "＠" + "s12-sub.example.com",
+                    "Small-dot domain " + "山田" + "＠" + "s12﹒example﹒com",
+                    "Digit-label domain " + "山田" + "＠" + "s12.123.example.com",
                 ],
             }
         ]
@@ -387,6 +454,9 @@ def test_writing_sheet_extract_normalizes_fullwidth_source_markers() -> None:
         ("S1",),
         ("S1",),
         ("S12",),
+        (),
+        (),
+        (),
         (),
         (),
         (),
