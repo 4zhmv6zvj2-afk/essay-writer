@@ -63,7 +63,8 @@ _RESUME_BRIEF_SECTION_HEADING = re.compile(
     r")"
 )
 _RESUME_DIRECTIVE_LINE = re.compile(
-    r"(?i)^[ \t]*+(?:please\s++(?:use|follow|adopt)|all\s++(?:essays|citations|references)\s++must|"
+    r"(?i)^[ \t]*+(?:[-*•·]\s*+|\d+[.)、]\s*+)?(?:please\s++(?:use|follow|adopt)|"
+    r"all\s++(?:essays|citations|references)\s++must|"
     r"(?:請|请)(?:使用|採用|采用|遵循|依照|按照)|(?:本課程|本课程|本功課|本功课|必須|必须)(?:須|须)?(?:使用|採用|采用|遵循))"
 )
 _HARVARD_NON_REF_MOD = (
@@ -316,6 +317,10 @@ _CITY_STYLE_VERB = re.compile(
     r"format(?:ted|ting)?|styled?|written)\s++(?:in|with))\s++(?:the\s++)?"
     r"|(?:使用|採用|采用|遵循|依照|按照|跟從|跟从)\s*+(?:the\s++)?)$"
 )
+_STYLE_VERB_HINT = re.compile(
+    rf"(?i)(?:{_LB}(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|in|with){_RB}"
+    r"|使用|採用|采用|遵循|依照|按照|跟從|跟从)"
+)
 _CITY_STYLES = frozenset({"chicago", "vancouver"})
 _CONTEXT_VERB_STYLES = _CITY_STYLES | frozenset(
     {"mla", "ama", "acs", "asa", "cse", "aglc", "rsc", "nlm"}
@@ -344,7 +349,7 @@ _CHOICE_CUE = re.compile(
     r"(?:may|can)\s++(?:use|follow|adopt|choose)|"
     r"either\s++style|both\s++(?:styles?\s++)?(?:are\s++)?(?:accepted|acceptable|permitted|allowed)|"
     rf"(?:are|is)\s++(?:also\s++)?(?:accepted|acceptable|permitted|allowed)){_RB}"
-    r"|可使用|可以用|可選擇|可选择|任選|任选|均可|皆可|二選一|二选一|擇一|择一)"
+    r"|可使用|可以使用|可以用|可選擇|可选择|任選|任选|均可|皆可|二選一|二选一|擇一|择一)"
 )
 _CHOICE_LIST_OPENER = re.compile(
     r"(?i)\b(?:choose\s++(?:between|from)|choice\s++(?:of|between)|"
@@ -553,14 +558,34 @@ def _scan_sentence_style_events(
 ) -> tuple[str, list[tuple[int, str, str]], bool, bool, bool]:
     """Scan one sentence for unnegated style mentions and slash clashes."""
     scan_sentence = _mask_non_instruction_spans(sentence)
-    scan_harvard = _HARVARD_NON_REF.sub(" ", scan_sentence)
+    scan_harvard = _HARVARD_NON_REF.sub(lambda m: " " * len(m.group(0)), scan_sentence)
     has_slash_clash = _SLASH_CLASH_RE.search(scan_harvard) is not None
     has_explicit_ctr = False
     has_explicit_au = False
+    has_harvard_cn_ctx: bool | None = None
+    has_cn_style_verb_anywhere: bool | None = None
     events: list[tuple[int, str, str]] = []
 
     for h_match in _HARVARD_PHRASE.finditer(scan_harvard):
         start, end = h_match.start(), h_match.end()
+        if h_match.group("bare_cn") is not None:
+            if not is_ref_label:
+                if has_harvard_cn_ctx is None:
+                    has_harvard_cn_ctx = _HARVARD_CN_STYLE_CTX.search(scan_harvard) is not None
+                if not has_harvard_cn_ctx:
+                    if has_cn_style_verb_anywhere is None:
+                        has_cn_style_verb_anywhere = (
+                            _STYLE_VERB_HINT.search(scan_harvard) is not None
+                        )
+                    if not has_cn_style_verb_anywhere:
+                        continue
+                    prefix = scan_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
+                    if not _CITY_STYLE_VERB.search(prefix):
+                        continue
+            if _is_style_negated(scan_harvard, start, end):
+                continue
+            events.append((start, "harvard", "bare"))
+            continue
         if _is_style_negated(scan_harvard, start, end):
             continue
         if (
@@ -574,14 +599,6 @@ def _scan_sentence_style_events(
         ):
             has_explicit_au = True
             events.append((start, "harvard", "explicit_au"))
-        elif h_match.group("bare_cn") is not None:
-            prefix = scan_harvard[max(0, start - _STYLE_PREFIX_WINDOW) : start]
-            if (
-                is_ref_label
-                or _HARVARD_CN_STYLE_CTX.search(scan_harvard)
-                or _CITY_STYLE_VERB.search(prefix)
-            ):
-                events.append((start, "harvard", "bare"))
         else:
             events.append((start, "harvard", "bare"))
 

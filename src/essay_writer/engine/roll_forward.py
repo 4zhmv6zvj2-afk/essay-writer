@@ -81,9 +81,11 @@ _QTY_UNIT_LOOKAHEAD: Final[str] = (
     r"refs?|references?|sources?|citations?|paragraphs?|chars?|"
     r"字|頁|页|分鐘?|分钟?|篇|個|个|份|段|節|节|條|条)(?![a-z0-9]))"
 )
+_CJK_WS_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[\u4e00-\u9fff])\s++(?=[\u4e00-\u9fff])")
 _STAGE_5_INTENT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:導\s*+出|导\s*+出|匯\s*+出|汇\s*+出|輸出|输出|完\s*+稿|定\s*+稿|完成|交稿|交功課|交功课|"
-    r"成品|最後|最后|出\s*+(?:word|pdf|docx|final|檔|档)|生成\s*+(?:word|pdf|docx)|"
+    r"(?:導出|导出|匯出|汇出|輸出|输出|完稿|定稿|完成|交稿|交功課|交功课|"
+    r"成品|(?:最後|最后)(?!(?:檢查|检查|修改|核對|核对|審閱|审阅|審核|审核|校對|校对|潤色|润色|潤飾|润饰|修訂|修订|確認|确认))|"
+    r"出\s*+(?:word|pdf|docx|final|檔|档)|生成\s*+(?:word|pdf|docx)|"
     r"歸檔|归档|封存|提交|最終|最终|"
     r"(?<![a-z0-9])(?:export|exporting|exported|compile|compiling|compiled|"
     r"finalize|finalise|finalized|finalised|finalizing|finalising|"
@@ -94,15 +96,15 @@ _STAGE_5_INTENT_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![0-9])[5五]\s*+(?:階段|阶段|步|部分)))"
 )
 _STAGE_5_STANDALONE_WORD_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[-–—:：(\s\[\]「『【])word\s*+[)\]」』】]?$"
+    r"(?:^|[-–—:：(\s\[\]「『【.、])word\s*+[)\]」』】.。]?$"
 )
 _STAGE_5_STANDALONE_EN_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:final|done|complete|completed|finished|word)$"
 )
 _STAGE_RANGE_TAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:[-–—~～到至/／、,，.&:;；|=>→⇒\[\]()「」『』【】]++|"
+    r"^(?:(?:[-–—~～到至/／、,，.&:;；|=>→⇒\[\]()「」『』【】\"'“”‘’]++|"
     r"(?<![a-z0-9])(?:go\s++to|jump\s++to|move\s++to|skip\s++to|to|then|and|or)(?![a-z0-9])|"
-    r"(?:跳去|跳到|轉去|转去|返去|去|或|與|与|及|同|和))\s*+){1,6}"
+    r"(?:跳去|跳到|轉去|轉到|转去|转到|返去|回去|回到|改返去?|去|或|與|与|及|同|和))\s*+){1,6}"
     rf"([0-9一二三四五六七八九十零]){_QTY_UNIT_LOOKAHEAD}"
 )
 _STAGE_BARE_DIGIT_TAIL_RE: Final[re.Pattern[str]] = re.compile(
@@ -495,12 +497,13 @@ def _parse_cn_compositional_stage(text: str) -> int | None:
 
 
 def _has_stage_5_intent(text: str, *, is_label_tail: bool = False) -> bool:
-    if _STAGE_5_INTENT_RE.search(text):
+    compact = _CJK_WS_RE.sub("", text)
+    if _STAGE_5_INTENT_RE.search(compact):
         return True
-    if _STAGE_5_STANDALONE_WORD_RE.search(text):
+    if _STAGE_5_STANDALONE_WORD_RE.search(compact):
         return True
     if is_label_tail:
-        cleaned_tail = _strip_wrapping_quotes(text.lstrip(" \t-–—:：;；|=>"))
+        cleaned_tail = _strip_wrapping_quotes(compact.lstrip(" \t-–—:：;；|=>.、")).rstrip(".。")
         if _STAGE_5_STANDALONE_EN_RE.fullmatch(cleaned_tail):
             return True
     return False

@@ -51,7 +51,11 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace import ui_language as ui_lang_mod
 from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.paths import work_dir
-from essay_writer.workspace.setup_store import canonical_record_path
+from essay_writer.workspace.setup_store import (
+    beside_mirror_record_path,
+    canonical_record_path,
+    update_setup_secrets,
+)
 from essay_writer.workspace.ui_language import (
     DEFAULT_UI_LANGUAGE,
     MAX_SETUP_JSON_BYTES,
@@ -928,6 +932,9 @@ def test_prompts_include_hk_chinese_cantonese_guidance_and_stay_under_budget() -
         ("stage 4 - word limit", 4),
         ("stage 4 - word-count", 4),
         ("stage 2 (2026)", 2),
+        ("4 - 最後檢查", 4),
+        ("4 - 最後修改", 4),
+        ("4 - 最後核對", 4),
     ],
 )
 def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
@@ -957,6 +964,12 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "4 - 出docx",
         "4 - 完 稿",
         "4 - 導 出",
+        "4 - 輸 出",
+        "4 - 完 成",
+        "4 - 交 稿",
+        "4 - 最 後",
+        "4 - 成 品",
+        "4 - 提 交",
         "4 - 交稿",
         "4 - 成品",
         "4 - finish",
@@ -966,6 +979,12 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "階段4 - exporting",
         "stage 4 - finalize",
         "stage 4 - final",
+        "stage 4. final",
+        "stage 4、final",
+        "stage 4. done",
+        "stage 4 - final.",
+        "stage 4.word",
+        "stage 4、word",
         "stage 4: done",
         "stage 4: complete",
         "階段4: 直接出word",
@@ -978,6 +997,10 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "stage 1 -> 5",
         "stage 1 -> (5)",
         "stage 1 - go to 5",
+        "stage 1 - 轉到 5",
+        "stage 1 - 回到 5",
+        'stage 1 - "5"',
+        "stage 1 - “5”",
         "1 → 5",
         "1 => 5",
         "1 -- 5",
@@ -1073,6 +1096,9 @@ def test_parse_roll_forward_stage_rejects_ranges_cross_stage_and_empty_quotes(
         ("請採用Chicago第17版格式", ["Chicago"]),
         ("參考文獻\nHarvard, J. (2020). Book.\n評分準則\n請使用 APA 7th 格式。", ["apa7"]),
         ("參考文獻\nHarvard, J. (2020). Book.\n請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n- 請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n1. 請使用 APA 7th 格式。", ["apa7"]),
+        ("參考文獻\nHarvard, J. (2020). Book.\n- Please use APA 7th format.", ["apa7"]),
         ("報告須引用哈佛的資料，並使用 APA 第7版格式。", ["apa7"]),
     ],
 )
@@ -1110,6 +1136,7 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
         "請參考哈佛商學院及哈佛商業評論的案例。",
         "本課程討論 IEEE 802.11 標準。",
         "本課程討論 IEEE 標準。",
+        "本課程探討建築風格與歷史。",
         "我跟哈佛教授學習。",
         "他用哈佛的案例。",
         "這篇文章引用哈佛的資料。",
@@ -1133,6 +1160,15 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
     assert set(coord_three["detected_styles"]) == {"apa7", "MLA", "harvard_ctr"}
     assert coord_three["choice_required"] is True
     assert coord_three["style_conflict"] is False
+
+    harvard_masked_offset = detect_referencing_styles(
+        "Harvard University APA格式 requires a Harvard格式"
+    )
+    assert set(harvard_masked_offset["detected_styles"]) == {"apa7", "harvard_ctr"}
+
+    choice_can_use = detect_referencing_styles("可以使用 APA 和 Harvard 格式")
+    assert choice_can_use["choice_required"] is True
+    assert choice_can_use["style_conflict"] is False
 
     assert detect_referencing_styles("支咪 APA 7th。")["detected_styles"] == ["apa7"]
 
@@ -1174,6 +1210,7 @@ def test_referencing_detect_chinese_negation_choice_hk_unis_and_negative_control
     "filename",
     [
         "essay_guidelines.md",
+        "course_specification.md",
         "module_instructions.txt",
         "essay_requirements.md",
         "course_outline.md",
@@ -1248,6 +1285,9 @@ def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
         ("zh (cn)", "zh-CN"),
         ("zh (中國)", "zh-CN"),
         ("中文（香港）", "zh-HK"),
+        ("zh-HK(hk)", "zh-HK"),
+        ("en-GB(uk)", "en"),
+        ("zh-Hant-TW(tw)", "zh-HK"),
     ],
 )
 def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expected: str) -> None:
@@ -1276,6 +1316,9 @@ def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expec
         "繁體中文（au）",
         "zh  (cn)",
         "zh (au)",
+        "zh-HK(au)",
+        "zh-CN(hk)",
+        "en-GB(cn)",
     ],
 )
 def test_normalize_ui_language_rejects_unknown_bcp47_tags(bad: str) -> None:
@@ -1342,12 +1385,21 @@ def test_save_ui_language_syncs_safe_beside_mirror_and_skips_unsafe_mirrors(
     canonical.write_text(json.dumps(canonical_data), encoding="utf-8")
     assert save_ui_language("yue") == "yue"
     assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "yue"
+    assert beside_mirror_record_path(canonical, {"app_path": "~nosuchuser_xyz/app"}) is None
+    updated, mirrored = update_setup_secrets(
+        lambda cur: {**cur, "OPENALEX_API_KEY": "example-key"},
+        record_path=canonical,
+    )
+    assert updated["OPENALEX_API_KEY"] == "example-key"
+    assert mirrored is False
 
 
 def test_hk_updated_regexes_stay_linear_under_adversarial_inputs() -> None:
     payloads = [
         " " * 20000 + "x",
         " " * 20000,
+        ":" * 20000 + "!",
+        "|" * 20000 + "!",
         "stage" + " " * 20000 + "1",
         "第" + " " * 20000 + "階段",
         "APA" + " " * 20000 + "格式",
@@ -1370,3 +1422,6 @@ def test_hk_updated_regexes_stay_linear_under_adversarial_inputs() -> None:
                 val.search(sample)
                 assert time.process_time() - started < 0.5, f"Slow regex: {name}"
     assert checked >= 20
+    started = time.process_time()
+    detect_referencing_styles("哈佛" * 10000)
+    assert time.process_time() - started < 0.5

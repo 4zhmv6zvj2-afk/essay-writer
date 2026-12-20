@@ -1607,7 +1607,7 @@ _EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
 _BRIEF_ASCII_TOKEN_RE = re.compile(
     r"(?<![a-z0-9])(?:"
     r"brief|rubric|scheme|assessment|assignment|coursework|syllabus|handbook|"
-    r"prompt|task|spec|guideline|instruction|criteria|marking|"
+    r"prompt|task|specification|spec|guideline|instruction|criteria|marking|"
     r"(?:essay|course|module|report|format) requirement|"
     r"(?:course|module|assessment|unit|subject) outline"
     r")s?(?![a-z0-9])"

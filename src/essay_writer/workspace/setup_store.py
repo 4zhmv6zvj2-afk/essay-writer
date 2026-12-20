@@ -146,9 +146,12 @@ def _beside_mirror_paths(
     if not isinstance(record_data, Mapping):
         return None
     app_raw = record_data.get("app_path") or record_data.get("app")
-    if not isinstance(app_raw, str) or not app_raw.strip():
+    if not isinstance(app_raw, str) or not app_raw.strip() or "\x00" in app_raw:
         return None
-    app_parent = Path(app_raw).expanduser().parent
+    try:
+        app_parent = Path(app_raw).expanduser().parent
+    except (OSError, RuntimeError, ValueError):
+        return None
     beside_record = app_parent / "setup.json"
     if (
         beside_record.is_symlink()

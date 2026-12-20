@@ -274,6 +274,17 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
                     raise _unsupported_error()
                 return DEFAULT_UI_LANGUAGE
         else:
+            parsed_key = _parse_bcp47_subtags([tok for tok in _SEP_RE.split(stripped) if tok])
+            if (
+                (parsed_key == "en" and paren_region in _EN_PAREN_REGIONS)
+                or (parsed_key == "zh-HK" and paren_region in _HANT_PAREN_REGIONS)
+                or (parsed_key == "zh-CN" and paren_region in _HANS_PAREN_REGIONS)
+                or (
+                    parsed_key == "yue"
+                    and paren_region in (_HANT_PAREN_REGIONS | _HANS_PAREN_REGIONS)
+                )
+            ):
+                return parsed_key
             if strict:
                 raise _unsupported_error()
             return DEFAULT_UI_LANGUAGE
