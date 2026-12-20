@@ -1,11 +1,10 @@
-"""Stage-pack snapshots. One writer for Grok Bot and Grok Build.
+"""Single-database ``sequence.db`` backups and shared snapshot helpers.
 
-A successful stage save and a successful pack validate each write
-``Essay-writer/<module>/backups/<essay_id>/<snapshot_id>/``. The snapshot
-holds pack.json, plus the annotation report and review markdown when those
-files or notes are already on the sequence. ``essay_draft_restore`` puts one
-snapshot back. A missing or damaged snapshot is refused. No review text is
-created from nothing.
+Stores verified snapshots under ``Essay-writer/<module>/backups/<essay_id>/<snapshot_id>/``
+with a SHA-256 ``manifest.json`` and integrity-checked ``sequence.db`` bytes.
+``create_sequence_backup``, ``list_sequence_backups``, ``verify_sequence_backup``,
+and ``restore_sequence_backup`` serve the live vNext backup/restore path while
+refusing symlinks, legacy read-only folders, and archived versions.
 """
 
 from __future__ import annotations

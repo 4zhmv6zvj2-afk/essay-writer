@@ -6,8 +6,8 @@ prompt.
 
 `src/essay_writer/model_contract.py` defines three live parsers for structured payloads
 (`parse_confirmed_question`, `parse_smaller_questions`, and `parse_word_title`,
-plus `SEARCH_OPERATOR_RE`), called by `brief/assignment_gate.py`,
-`research/search.py`, `research/min_sources.py`, and `word/docx_primitives.py`.
+plus `SEARCH_OPERATOR_RE`), called by `research/search.py`,
+`research/min_sources.py`, and `word/docx_primitives.py`.
 A bad shape is a `ContractRefusal`. The tool
 either returns the sentence in the refusal column or falls back to the
 documented safe value. `smallerQuestions` falls back to the confirmed question.
