@@ -1490,6 +1490,14 @@ def test_sources_html_bundle_static_invariants() -> None:
         "data-focus-key",
         "Decision AI \\xB7 Claim check",
         "PDF checks plus Decision AI",
+        "PDF & citations",
+        "Source ranking",
+        "Plan check",
+        "Claim check",
+        "PDF page check",
+        "Planned claim:",
+        "Local backup used",
+        "Papers ranked",
     ):
         assert token in html, f"Missing required Progress & Review token in sources.html: {token}"
     assert html.index('id="tab-progress"') < html.index('id="tab-sources"')
@@ -1536,10 +1544,21 @@ def test_sources_html_bundle_static_invariants() -> None:
             assert ui_jargon not in src_text, (
                 f"Engineering jargon leaked into ui/sources/src/{ui_src}: {ui_jargon}"
             )
-        for ui_word in ("MCP", "stdio", "provenance", "actor", "assistant"):
+        for ui_word in (
+            "MCP",
+            "stdio",
+            "provenance",
+            "actor",
+            "assistant",
+            "multimodal",
+            "heuristic",
+        ):
             assert not re.search(rf"\b{re.escape(ui_word)}\b", src_text), (
                 f"Technical word leaked into ui/sources/src/{ui_src}: {ui_word}"
             )
+        assert '"Rules"' not in src_text and "'Rules'" not in src_text, (
+            f"Banned label 'Rules' leaked into ui/sources/src/{ui_src}"
+        )
     assert "ref-box" not in html, (
         "Always-visible .ref-box should be replaced by Full citation toggle"
     )

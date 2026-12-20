@@ -268,6 +268,224 @@ class FinalWordReadiness:
         return _to_dict(self)
 
 
+_PLAN_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
+    "supports_claim": ("Supported", "ok"),
+    "partial_or_weak": ("Partial match", "warn"),
+    "weak_or_tangential": ("Partial match", "warn"),
+    "not_addressed": ("Not covered", "warn"),
+    "contradicts_claim": ("Contradicts paper", "danger"),
+}
+_DRAFT_CHECK_LABELS: Final[dict[str, tuple[str, Tone]]] = {
+    "supported": ("Supported", "ok"),
+    "overclaims": ("Goes further than paper", "warn"),
+    "contradicted": ("Contradicts paper", "danger"),
+    "not_addressed": ("Not covered", "warn"),
+    "uncertain": ("Needs a closer look", "neutral"),
+}
+_CHECK_STAGE_TITLES: Final[dict[str, str]] = {
+    "plan_check": "Plan check",
+    "claim_check": "Claim check",
+    "pdf_page_check": "PDF page check",
+}
+_MAX_CHECK_ITEMS: Final[int] = 40
+_MAX_CHECK_COUNT: Final[int] = 10_000
+
+
+def _strict_nonneg_int(val: object) -> int | None:
+    if type(val) is int and 0 <= val <= _MAX_CHECK_COUNT:
+        return val
+    return None
+
+
+@dataclass(frozen=True)
+class DecisionCheckPill:
+    label: str
+    count: int
+    tone: Tone
+
+    def to_dict(self) -> dict[str, Any]:
+        return _to_dict(self)
+
+
+@dataclass(frozen=True)
+class DecisionCheckItem:
+    status_label: str
+    tone: Tone
+    source_label: str
+    claim_text: str
+    source_quote: str
+    section_label: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return _to_dict(self)
+
+
+@dataclass(frozen=True)
+class DecisionCheckStageSummary:
+    stage_id: Literal["plan_check", "claim_check", "pdf_page_check"]
+    title: str
+    checked_count: int | None
+    issue_count: int
+    pills: tuple[DecisionCheckPill, ...]
+    items: tuple[DecisionCheckItem, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return _to_dict(self)
+
+
+@dataclass(frozen=True)
+class DecisionChecksSummary:
+    papers_ranked: int | None = None
+    plan_check: DecisionCheckStageSummary | None = None
+    claim_check: DecisionCheckStageSummary | None = None
+    pdf_page_check: DecisionCheckStageSummary | None = None
+    used_local_backup: bool = False
+    verified_pdf_count: int = 0
+    cited_count: int = 0
+    quote_count: int = 0
+    missing_pdf_count: int = 0
+    retracted_count: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return _to_dict(self)
+
+
+def _has_float_value(val: object) -> bool:
+    if isinstance(val, float):
+        return True
+    if isinstance(val, Mapping):
+        return any(_has_float_value(k) or _has_float_value(v) for k, v in val.items())
+    if isinstance(val, (list, tuple, set, frozenset)):
+        return any(_has_float_value(x) for x in val)
+    return False
+
+
+def _coerce_check_stage(
+    raw: object,
+    stage_id: Literal["plan_check", "claim_check", "pdf_page_check"],
+) -> DecisionCheckStageSummary | None:
+    if raw is None or _has_float_value(raw):
+        return None
+    if isinstance(raw, DecisionCheckStageSummary):
+        if raw.stage_id != stage_id:
+            return None
+        raw = raw.to_dict()
+        if _has_float_value(raw):
+            return None
+    if not isinstance(raw, Mapping):
+        return None
+    label_map = _PLAN_CHECK_LABELS if stage_id == "plan_check" else _DRAFT_CHECK_LABELS
+    allowed_labels = {lbl for lbl, _t in label_map.values()}
+    pills_out: list[DecisionCheckPill] = []
+    counts_by_label: dict[str, tuple[int, Tone]] = {}
+    items_out: list[DecisionCheckItem] = []
+
+    for raw_item in _as_seq(raw.get("items")):
+        if len(items_out) >= _MAX_CHECK_ITEMS:
+            break
+        im = _as_mapping(raw_item)
+        if im is None or _has_float_value(im):
+            continue
+        raw_lbl = _str(im.get("status_label") or im.get("label") or im.get("verdict")).strip()
+        if raw_lbl in label_map:
+            status_lbl, tone = label_map[raw_lbl]
+        elif raw_lbl in allowed_labels:
+            status_lbl = raw_lbl
+            tone = next(t for lbl, t in label_map.values() if lbl == raw_lbl)
+        else:
+            continue
+        items_out.append(
+            DecisionCheckItem(
+                status_label=status_lbl,
+                tone=tone,
+                source_label=_sanitize_student_text(im.get("source_label"), max_chars=80),
+                claim_text=_sanitize_student_text(im.get("claim_text"), max_chars=360),
+                source_quote=_sanitize_student_text(im.get("source_quote"), max_chars=360),
+                section_label=_sanitize_student_text(im.get("section_label"), max_chars=120),
+            )
+        )
+        prev_cnt, _prev_tone = counts_by_label.get(status_lbl, (0, tone))
+        counts_by_label[status_lbl] = (prev_cnt + 1, tone)
+
+    raw_counts = _as_mapping(raw.get("counts"))
+    if raw_counts is not None and not counts_by_label:
+        for k, v in raw_counts.items():
+            cnt = _strict_nonneg_int(v)
+            if cnt is None or cnt <= 0 or not isinstance(k, str):
+                continue
+            if k in label_map:
+                lbl, tone = label_map[k]
+            elif k in allowed_labels:
+                lbl = k
+                tone = next(t for lb, t in label_map.values() if lb == k)
+            else:
+                continue
+            prev_cnt, _ = counts_by_label.get(lbl, (0, tone))
+            counts_by_label[lbl] = (prev_cnt + cnt, tone)
+    elif not counts_by_label:
+        for raw_pill in _as_seq(raw.get("pills")):
+            pm = _as_mapping(raw_pill)
+            if pm is None or _has_float_value(pm):
+                continue
+            cnt = _strict_nonneg_int(pm.get("count"))
+            pill_label = pm.get("label")
+            if (
+                cnt is None
+                or cnt <= 0
+                or not isinstance(pill_label, str)
+                or pill_label not in allowed_labels
+            ):
+                continue
+            tone = next(t for lb, t in label_map.values() if lb == pill_label)
+            prev_cnt, _ = counts_by_label.get(pill_label, (0, tone))
+            counts_by_label[pill_label] = (prev_cnt + cnt, tone)
+
+    for lbl, tone in dict.fromkeys(label_map.values()):
+        if lbl in counts_by_label:
+            pills_out.append(DecisionCheckPill(lbl, counts_by_label[lbl][0], tone))
+
+    if not items_out and not pills_out:
+        return None
+    total = sum(p.count for p in pills_out)
+    issue_count = sum(p.count for p in pills_out if p.tone in ("warn", "danger"))
+    checked_count = _strict_nonneg_int(raw.get("checked_count"))
+    return DecisionCheckStageSummary(
+        stage_id=stage_id,
+        title=_CHECK_STAGE_TITLES[stage_id],
+        checked_count=checked_count if checked_count is not None and checked_count > 0 else total,
+        issue_count=issue_count,
+        pills=tuple(pills_out),
+        items=tuple(items_out),
+    )
+
+
+def _coerce_decision_checks(raw: object) -> DecisionChecksSummary | None:
+    if raw is None or _has_float_value(raw):
+        return None
+    if isinstance(raw, DecisionChecksSummary):
+        raw = raw.to_dict()
+        if _has_float_value(raw):
+            return None
+    if not isinstance(raw, Mapping):
+        return None
+    raw_ranked = raw.get("papers_ranked")
+    papers_ranked = _strict_nonneg_int(raw_ranked)
+    if papers_ranked == 0:
+        papers_ranked = None
+    return DecisionChecksSummary(
+        papers_ranked=papers_ranked,
+        plan_check=_coerce_check_stage(raw.get("plan_check"), "plan_check"),
+        claim_check=_coerce_check_stage(raw.get("claim_check"), "claim_check"),
+        pdf_page_check=_coerce_check_stage(raw.get("pdf_page_check"), "pdf_page_check"),
+        used_local_backup=raw.get("used_local_backup") is True,
+        verified_pdf_count=_strict_nonneg_int(raw.get("verified_pdf_count")) or 0,
+        cited_count=_strict_nonneg_int(raw.get("cited_count")) or 0,
+        quote_count=_strict_nonneg_int(raw.get("quote_count")) or 0,
+        missing_pdf_count=_strict_nonneg_int(raw.get("missing_pdf_count")) or 0,
+        retracted_count=_strict_nonneg_int(raw.get("retracted_count")) or 0,
+    )
+
+
 @dataclass(frozen=True)
 class ActivityViewPayload:
     schema_version: int
@@ -279,6 +497,7 @@ class ActivityViewPayload:
     latest_draft_number: int | None
     review_round_count: int
     empty_reason: str | None
+    decision_checks: DecisionChecksSummary | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return _to_dict(self)
@@ -1075,6 +1294,7 @@ def build_activity_view(
     is_compiled: bool = False,
     deliverables: Sequence[Mapping[str, Any] | object] = (),
     ui_language: str = "en",
+    decision_checks: DecisionChecksSummary | Mapping[str, Any] | None = None,
 ) -> ActivityViewPayload:
     """Build a plain-English, float-free Progress & Review view payload."""
     lang = "en"
@@ -1133,4 +1353,5 @@ def build_activity_view(
         assembler.latest_draft_number,
         assembler.review_round_count,
         empty_reason,
+        decision_checks=_coerce_decision_checks(decision_checks),
     )

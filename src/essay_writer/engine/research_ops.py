@@ -1057,6 +1057,7 @@ def run_snowball_for_sequence(
                 stage="discovery_rerank",
                 providers_used=provenance_out.get("providers_used") or (),
                 fallback_hops=provenance_out.get("fallback_hops") or (),
+                items_checked=provenance_out.get("items_checked"),
                 is_archived=store.is_version_archived(),
                 essay_id=store.essay_id,
             )

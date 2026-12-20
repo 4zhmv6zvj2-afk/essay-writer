@@ -2198,6 +2198,9 @@ def test_rerank_provenance_out_and_search_card_recording(
             "fallback_to_local": False,
         }
     ]
+    details = provenance_store.summarize_decision_check_details(seq_dir)
+    assert details is not None
+    assert details["papers_ranked"] == 1
 
 
 def test_snowball_records_discovery_rerank_provenance(
@@ -2300,3 +2303,23 @@ def test_snowball_records_discovery_rerank_provenance(
             "fallback_to_local": False,
         }
     ]
+    sb_details = provenance_store.summarize_decision_check_details(seq_dir)
+    assert sb_details is not None
+    assert sb_details["papers_ranked"] == 1
+
+
+def test_rerank_does_not_emit_items_checked_on_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.decisions import rerank
+
+    monkeypatch.setattr(rerank.adapter, "configured_providers", lambda: ())
+    prov_out: dict[str, Any] = {}
+    ctx = RelevanceContext(question="How does urban cooling reduce heat risk?")
+    out = rerank.rerank_search_candidates(
+        [{"title": "Paper A", "abstract": "Alpha"}, {"title": "Paper B", "abstract": "Beta"}],
+        ctx,
+        provenance_out=prov_out,
+    )
+    assert out is None
+    assert "items_checked" not in prov_out

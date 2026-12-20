@@ -12,7 +12,7 @@ import hmac
 import os
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,7 @@ from essay_writer.citations.camp_cite_adapter import (
 )
 from essay_writer.decisions.provenance_store import (
     summarize_decision_audit_provenance,
+    summarize_decision_check_details,
     summarize_decision_source_verdicts,
 )
 from essay_writer.diagnostics.redaction import scrub
@@ -672,6 +673,125 @@ class _SelectedSnapshot:
     deliverable_hashes: dict[str, str]
 
 
+def _build_decision_checks_dict(
+    details: Mapping[str, Any] | None,
+    *,
+    sources_payload: SourcesViewPayload,
+    claim_graph: ClaimGraph | None,
+    manuscript: ManuscriptIR | None,
+) -> dict[str, Any]:
+    """Join Decision AI check IDs/counts against scrubbed essay text and PDF quotes."""
+    short_by_sid = {s.source_id: s.short_citation for s in sources_payload.sources}
+    first_quote_by_sid = {
+        s.source_id: (s.quotes[0] if s.quotes else (s.key_findings[0] if s.key_findings else ""))
+        for s in sources_payload.sources
+    }
+    section_headings: dict[str, str] = {}
+    sentence_text_by_key: dict[tuple[str, str], str] = {}
+    if manuscript is not None:
+        for sec in manuscript.sections:
+            section_headings[sec.section_id] = sec.heading
+            for para in sec.paragraphs:
+                for unit in para:
+                    sentence_text_by_key[(sec.section_id, unit.sentence_id)] = unit.text
+
+    claim_lookup: dict[tuple[str, str], tuple[str, str, str]] = {}
+    if claim_graph is not None:
+        for node in claim_graph.nodes:
+            sec_lbl = section_headings.get(node.section_id, "")
+            for ref in node.evidence_refs:
+                claim_lookup[(node.claim_id, ref.source_id)] = (
+                    node.claim_text,
+                    ref.quote_or_fact,
+                    sec_lbl,
+                )
+
+    audit = sources_payload.decision_ai_audit
+    used_local_backup = bool(audit is not None and audit.fallback_to_local_count > 0)
+    verified_pdf_count = sum(1 for s in sources_payload.sources if s.pdf_file_uri is not None)
+    quote_count = sum(len(s.quotes) for s in sources_payload.sources)
+
+    out: dict[str, Any] = {
+        "papers_ranked": None,
+        "plan_check": None,
+        "claim_check": None,
+        "pdf_page_check": None,
+        "used_local_backup": used_local_backup,
+        "verified_pdf_count": verified_pdf_count,
+        "cited_count": sources_payload.counts.cited,
+        "quote_count": quote_count,
+        "missing_pdf_count": sources_payload.counts.missing_pdf,
+        "retracted_count": sources_payload.counts.retracted,
+    }
+    if details is None:
+        return out
+
+    out["papers_ranked"] = details.get("papers_ranked")
+
+    raw_plan = details.get("plan_items") or []
+    plan_items: list[dict[str, str]] = []
+    for entry in raw_plan:
+        if not isinstance(entry, Mapping):
+            continue
+        cid = str(entry.get("claim_id", "")).strip()
+        sid = str(entry.get("source_id", "")).strip()
+        label = str(entry.get("label", "")).strip()
+        claim_text, quote, sec_lbl = claim_lookup.get((cid, sid), ("", "", ""))
+        if not quote:
+            quote = first_quote_by_sid.get(sid, "")
+        src_lbl = short_by_sid.get(sid, f"@{sid}" if sid else "")
+        plan_items.append(
+            {
+                "label": label,
+                "source_label": scrub(src_lbl) if src_lbl else "",
+                "claim_text": scrub(claim_text) if claim_text else "",
+                "source_quote": scrub(quote) if quote else "",
+                "section_label": scrub(sec_lbl) if sec_lbl else "",
+            }
+        )
+    if plan_items:
+        out["plan_check"] = {"items": plan_items, "checked_count": len(plan_items)}
+
+    text_items: list[dict[str, str]] = []
+    visual_items: list[dict[str, str]] = []
+    for entry in details.get("draft_items") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        sec_id = str(entry.get("section_id", "")).strip()
+        sent_id = str(entry.get("sentence_id", "")).strip()
+        verdict = str(entry.get("verdict", "")).strip()
+        lane = str(entry.get("lane", "text")).strip()
+        sids = [str(s).strip() for s in (entry.get("source_ids") or ()) if str(s).strip()]
+        draft_text = sentence_text_by_key.get((sec_id, sent_id), "")
+        sec_lbl = section_headings.get(sec_id, "")
+        first_sid = sids[0] if sids else ""
+        src_lbl = ", ".join(short_by_sid.get(s, f"@{s}") for s in sids[:2])
+        quote = first_quote_by_sid.get(first_sid, "") if first_sid else ""
+        item_dict = {
+            "verdict": verdict,
+            "source_label": scrub(src_lbl) if src_lbl else "",
+            "claim_text": scrub(draft_text) if draft_text else "",
+            "source_quote": scrub(quote) if quote else "",
+            "section_label": scrub(sec_lbl) if sec_lbl else "",
+        }
+        if lane == "visual":
+            visual_items.append(item_dict)
+        else:
+            text_items.append(item_dict)
+
+    if text_items:
+        out["claim_check"] = {"items": text_items, "checked_count": len(text_items)}
+    elif details.get("cached_text_counts"):
+        out["claim_check"] = {"counts": dict(details["cached_text_counts"])}
+
+    if visual_items:
+        out["pdf_page_check"] = {"items": visual_items, "checked_count": len(visual_items)}
+    elif details.get("cached_visual_counts"):
+        out["pdf_page_check"] = {"counts": dict(details["cached_visual_counts"])}
+
+    return out
+
+
 def _empty_state(
     *,
     projects: list[_DiscoveredProject],
@@ -886,19 +1006,14 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         if snapshot.is_compiled
         else []
     )
-    activity = build_activity_view(
-        phase=phase,
-        latest_ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
-        revisions=_scrub_revision_dicts(snapshot.revisions),
-        review_verdicts=[_scrub_verdict_dict(rv.to_dict()) for rv in snapshot.review_verdicts],
-        provenance_events=_scrub_provenance_events(snapshot.provenance_events),
-        plan_approved=snapshot.plan_approved,
-        draft_approved=snapshot.draft_approved,
-        is_compiled=snapshot.is_compiled,
-        deliverables=verified_deliverables,
-        ui_language=load_ui_language(),
-    )
-    payload = build_sources_view(
+    try:
+        raw_check_details = summarize_decision_check_details(
+            selected.db_file.parent,
+            ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
+        )
+    except (OSError, ValueError):
+        raw_check_details = None
+    base_payload = build_sources_view(
         contract=contract,
         evidence=capped_evidence,
         claim_graph=claim_graph,
@@ -915,8 +1030,27 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         read_only=bool(selected.is_effectively_archived or version_archived),
         decision_ai_audit=decision_ai_audit,
         decision_verdicts_by_id=decision_verdicts,
-        activity=activity,
     )
+    decision_checks_dict = _build_decision_checks_dict(
+        raw_check_details,
+        sources_payload=base_payload,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+    )
+    activity = build_activity_view(
+        phase=phase,
+        latest_ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
+        revisions=_scrub_revision_dicts(snapshot.revisions),
+        review_verdicts=[_scrub_verdict_dict(rv.to_dict()) for rv in snapshot.review_verdicts],
+        provenance_events=_scrub_provenance_events(snapshot.provenance_events),
+        plan_approved=snapshot.plan_approved,
+        draft_approved=snapshot.draft_approved,
+        is_compiled=snapshot.is_compiled,
+        deliverables=verified_deliverables,
+        ui_language=load_ui_language(),
+        decision_checks=decision_checks_dict,
+    )
+    payload = replace(base_payload, activity=activity)
     source_count = payload.counts.total
     summary = (
         f"Loaded {source_count} source(s) for {seq_id} "

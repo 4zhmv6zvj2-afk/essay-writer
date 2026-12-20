@@ -3030,6 +3030,7 @@ def audit_draft_grounding(
         has_visual = bool(state.visual_providers_used or visual_hops)
         has_text = bool(state.text_providers_used or text_hops)
         verdicts_by_source: dict[str, dict[str, int]] = {}
+        claim_check_items: list[dict[str, Any]] = []
         for section in manuscript.sections:
             for para in section.paragraphs:
                 for unit in para:
@@ -3047,9 +3048,33 @@ def audit_draft_grounding(
                     for sid in cited_sids:
                         bucket = verdicts_by_source.setdefault(sid, {})
                         bucket[label] = bucket.get(label, 0) + 1
+                    if (
+                        cited_sids
+                        and len(claim_check_items) < provenance_store.MAX_DRAFT_CLAIM_CHECKS
+                    ):
+                        claim_check_items.append(
+                            {
+                                "section_id": section.section_id,
+                                "sentence_id": unit.sentence_id,
+                                "source_ids": sorted(cited_sids)[
+                                    : provenance_store.MAX_CHECK_SOURCES_PER_CLAIM
+                                ],
+                                "verdict": label,
+                                "lane": (
+                                    "visual"
+                                    if unit.sentence_id in state.visual_sentence_ids
+                                    else "text"
+                                ),
+                            }
+                        )
         draft_verdicts_payload: dict[str, Any] | None = (
             {"ir_sha256": manuscript.ir_sha256, "by_source": verdicts_by_source}
             if verdicts_by_source and manuscript.ir_sha256
+            else None
+        )
+        draft_claim_checks_payload: dict[str, Any] | None = (
+            {"ir_sha256": manuscript.ir_sha256, "items": claim_check_items}
+            if claim_check_items and manuscript.ir_sha256
             else None
         )
         if has_visual:
@@ -3059,6 +3084,7 @@ def audit_draft_grounding(
                 providers_used=state.visual_providers_used,
                 fallback_hops=visual_hops,
                 draft_source_verdicts=(None if has_text else draft_verdicts_payload),
+                draft_claim_checks=(None if has_text else draft_claim_checks_payload),
                 is_archived=False,
                 essay_id=essay_id,
             )
@@ -3069,14 +3095,18 @@ def audit_draft_grounding(
                 providers_used=state.text_providers_used,
                 fallback_hops=text_hops,
                 draft_source_verdicts=draft_verdicts_payload,
+                draft_claim_checks=draft_claim_checks_payload,
                 is_archived=False,
                 essay_id=essay_id,
             )
-        elif not has_visual and draft_verdicts_payload is not None:
+        elif not has_visual and (
+            draft_verdicts_payload is not None or draft_claim_checks_payload is not None
+        ):
             provenance_store.record_decision_source_verdicts(
                 resolved_dir,
                 ir_sha256=manuscript.ir_sha256,
                 verdicts_by_source=verdicts_by_source,
+                draft_claim_checks=draft_claim_checks_payload,
                 is_archived=False,
                 essay_id=essay_id,
             )
