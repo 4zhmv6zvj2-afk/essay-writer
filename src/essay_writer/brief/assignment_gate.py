@@ -1605,12 +1605,12 @@ _EXPLICIT_SCHEME_WORD_LIMIT = re.compile(
 
 
 _BRIEF_ASCII_TOKEN_RE = re.compile(
-    r"(?<![a-z0-9])(?:"
+    r"(?<![a-z])(?:"
     r"brief|rubric|scheme|assessment|assignment|coursework|syllabus|handbook|"
     r"prompt|task|specification|spec|guideline|instruction|criteria|marking|"
     r"(?:essay|course|module|report|format) requirement|"
     r"(?:course|module|assessment|unit|subject) outline"
-    r")s?(?![a-z0-9])"
+    r")s?(?![a-z])"
 )
 _BRIEF_CJK_TOKENS: tuple[str, ...] = (
     "功課",
@@ -1703,7 +1703,8 @@ def _brief_text_in_work_folder(essay_id: str) -> str:
             ".pdf",
         }:
             continue
-        normalized_stem = re.sub(r"[-_.\s]+", " ", path.stem.casefold())
+        camel_split = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", " ", path.stem)
+        normalized_stem = re.sub(r"[-_.\s]+", " ", camel_split.casefold())
         if not (
             _BRIEF_ASCII_TOKEN_RE.search(normalized_stem)
             or any(token in normalized_stem for token in _BRIEF_CJK_TOKENS)

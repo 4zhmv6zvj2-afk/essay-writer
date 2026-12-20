@@ -45,6 +45,7 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.mcp.popup_copy import restore_backup_popup_body
 from essay_writer.mcp.schemas import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
@@ -464,28 +465,34 @@ def _action_backups(ctx: _SystemContext) -> types.CallToolResult:
         snapshot_id = require_str(ctx.args, "snapshot", "the backup snapshot name to restore")
         verified = verify_sequence_backup(seq_id, snapshot_id, db_path=db_override)
         store = store_for(seq_id, ctx.args)
-        diff_preview = (
-            f"Restore verified backup snapshot {snapshot_id} for {seq_id} "
-            f"({verified['size_bytes']} bytes)."
+        lang = load_ui_language()
+        manifest = verified.get("manifest")
+        created_at = manifest.get("created_at") if isinstance(manifest, Mapping) else None
+        popup_summary, diff_preview = restore_backup_popup_body(
+            lang=lang,
+            essay_id=seq_id,
+            created_at=created_at,
         )
         pending = stage_pending_action(
             store,
             action="restore_backup",
-            summary=f"Restore backup snapshot {snapshot_id} for {seq_id}",
+            summary=popup_summary,
             diff_preview=diff_preview,
             payload={
                 "kind": "restore_backup",
                 "snapshot": snapshot_id,
+                "essay_id": seq_id,
+                "created_at": str(created_at) if isinstance(created_at, str) else "",
                 "sequence_db_sha256": verified["sequence_db_sha256"],
             },
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
+        prompt = build_confirmation_prompt(pending, ctx.client_capabilities, ui_language=lang)
         return make_result(
             tool="essay_system",
             action=ctx.action,
             ok=True,
             summary=(
-                f"Ready to restore backup snapshot {snapshot_id} for {seq_id}. "
+                f"Ready to restore backup for {seq_id}. "
                 "Confirm to overwrite the current draft state, or discard to keep your current draft."
             ),
             essay_id=seq_id,
@@ -682,10 +689,10 @@ def _action_copy_to_documents(ctx: _SystemContext) -> types.CallToolResult:
 
 
 _LANGUAGE_SAVED_SUMMARIES: Final[dict[UiLanguage, str]] = {
-    "en": "Saved popup and interface language: English (en).",
-    "zh-HK": "已儲存介面及彈窗語言：繁體中文（zh-HK）。作文 Word 檔案會繼續使用學術英文。",
-    "yue": "幫你記低咗介面同彈窗語言：香港廣東話（yue）。出嘅 Word 檔會繼續用學術英文。",
-    "zh-CN": "已保存界面及弹窗语言：简体中文（zh-CN）。论文 Word 文件将继续使用学术英文。",
+    "en": "Saved popup and interface language: English.",
+    "zh-HK": "已儲存介面及彈窗語言：繁體中文。文章 Word 檔案會繼續使用學術英文。",
+    "yue": "幫你記低咗介面同彈窗語言：香港廣東話。出嘅 Word 檔會繼續用學術英文。",
+    "zh-CN": "已保存界面及弹窗语言：简体中文。论文 Word 文件将继续使用学术英文。",
 }
 
 

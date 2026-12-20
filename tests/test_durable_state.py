@@ -461,7 +461,7 @@ def test_save_claim_graph_clears_compiled_markers_and_preserves_siblings(
     assert len(store.load_tutor_comments()) == 1
 
     # reset_for_roll_forward keeps store.essay_id unchanged when commit fails (on a cloned child DB)
-    child_db = store.db_path.parent.parent / "2" / store.db_path.name
+    child_db = store.db_path.parent.parent / ".2.partial" / store.db_path.name
     child_db.parent.mkdir(parents=True, exist_ok=True)
     child_db.write_bytes(store.db_path.read_bytes())
     child_store = SequenceStore(seq, db_path=child_db)

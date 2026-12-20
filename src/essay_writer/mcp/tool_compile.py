@@ -39,7 +39,9 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.mcp.popup_copy import approve_draft_popup_body
 from essay_writer.workspace.paths import workspace_root
+from essay_writer.workspace.ui_language import load_ui_language
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,7 +212,8 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         verdict.claim_support_notes, evidence
     )
     examiner_briefing = build_examiner_briefing(contract, verdict)
-    visual_summary, visual_lines = summarize_manuscript_visuals(manuscript)
+    lang = load_ui_language()
+    visual_summary, visual_lines = summarize_manuscript_visuals(manuscript, ui_language=lang)
 
     stage_preview = (
         coerce_bool(ctx.args.get("stage_preview"), default=False)
@@ -219,22 +222,23 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
     )
     if stage_preview:
         safe_title = sanitize_preview_line(manuscript.title, max_chars=80) or ctx.seq_id
-        preview_lines = [
-            f"Title: {safe_title}",
-            f"Body words: {gate_report.word_count}",
-            f"Sections: {len(manuscript.sections)}",
-            f"Cited verified sources: {len(gate_report.cited_ids)}",
-        ]
-        if visual_lines:
-            preview_lines.extend(visual_lines)
-        if examiner_briefing:
-            clipped = sanitize_preview_line(examiner_briefing, max_chars=360)
-            if clipped:
-                preview_lines.append(f"Examiner briefing: {clipped}")
+        clipped = (
+            sanitize_preview_line(examiner_briefing, max_chars=360) if examiner_briefing else ""
+        )
+        popup_summary, preview_lines = approve_draft_popup_body(
+            lang=lang,
+            essay_id=ctx.seq_id,
+            title=safe_title,
+            word_count=gate_report.word_count,
+            section_count=len(manuscript.sections),
+            cited_count=len(gate_report.cited_ids),
+            visual_lines=visual_lines,
+            briefing=clipped,
+        )
         pending = stage_pending_action(
             store,
             action="approve_draft",
-            summary=f"Approve reviewed draft of {ctx.seq_id} for final Word export",
+            summary=popup_summary,
             diff_preview="\n".join(preview_lines),
             payload={
                 "kind": "approve_draft",
@@ -243,7 +247,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "evidence_sha256": evidence.catalog_sha256 if evidence is not None else "",
             },
         )
-        prompt = build_confirmation_prompt(pending, ctx.client_capabilities)
+        prompt = build_confirmation_prompt(pending, ctx.client_capabilities, ui_language=lang)
         return make_result(
             tool="essay_compile",
             action=ctx.action,
