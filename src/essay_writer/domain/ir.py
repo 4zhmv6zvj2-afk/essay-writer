@@ -98,7 +98,7 @@ _VALID_TICKET_STATUSES: Final[frozenset[str]] = frozenset(
     {"open", "resolved", "accepted_as_is", "dismissed"}
 )
 
-SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d*\Z")
+SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9][0-9]*\Z")
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
 _CHART_NUMBER_BODY_RE: Final[re.Pattern[str]] = re.compile(
     r"\A(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\Z|\A\.\d+\Z"
@@ -273,7 +273,7 @@ def _require_enum(value: object, allowed: frozenset[str], name: str) -> str:
 def _require_source_id(value: object, name: str = "source_id") -> str:
     text = _require_str(value, name)
     if not SOURCE_ID_RE.match(text):
-        raise ValueError(f"{name} must match ^S[1-9]\\d*$, got {text!r}")
+        raise ValueError(f"{name} must match ^S[1-9][0-9]*$, got {text!r}")
     return text
 
 

@@ -59,7 +59,9 @@ _GUIDE_START_RE: Final[re.Pattern[str]] = re.compile(r"^\[section\s*guide\]$", r
 _GUIDE_END_RE: Final[re.Pattern[str]] = re.compile(
     r"^\[end\s*section\s*guide\]\s*(.*)$", re.IGNORECASE
 )
-_DRAFT_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^your\s*draft\s*:\s*(.*)$", re.IGNORECASE)
+_DRAFT_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^your\s*draft\s*[:：\ufe55]\s*(.*)$", re.IGNORECASE
+)
 _DRAFT_PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(
     r"\[type\s+or\s+click\s+dictate\s+here\s+to\s+write\s+this\s+section\.?\]",
     re.IGNORECASE,
