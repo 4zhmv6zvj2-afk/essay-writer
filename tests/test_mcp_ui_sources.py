@@ -763,6 +763,12 @@ def test_ui_sources_state_surfaces_decision_ai_audit_and_draft_citations_readonl
                 ],
             },
         ],
+        "draft_source_verdicts": {
+            "ir_sha256": ir_sha,
+            "by_source": {
+                "S1": {"supported": 1, "overclaims": 1},
+            },
+        },
     }
     prov_path = seq_folder / ".decision-audit-provenance.json"
     prov_bytes = (json.dumps(prov_doc) + "\n").encode("utf-8")
@@ -791,6 +797,15 @@ def test_ui_sources_state_surfaces_decision_ai_audit_and_draft_citations_readonl
     by_sid = {s["source_id"]: s for s in data["sources"]}
     s1 = by_sid["S1"]
     assert s1["verification_status"] == "review_flagged"
+    assert s1["decision_verdicts"] == {
+        "supported": 1,
+        "overclaims": 1,
+        "contradicted": 0,
+        "not_addressed": 0,
+        "uncertain": 0,
+        "total": 2,
+    }
+    assert by_sid["S2"]["decision_verdicts"] is None
     assert len(s1["draft_citations"]) == 1
     assert s1["draft_citations"][0]["backing_quote"] == "reduced peak congestion by twelve percent"
 
@@ -799,6 +814,21 @@ def test_ui_sources_state_surfaces_decision_ai_audit_and_draft_citations_readonl
     assert not (seq_folder / ".decision-audit-cache.lock").exists()
     assert prov_path.read_bytes() == prov_bytes
     assert db_path.read_bytes() == db_bytes_before
+
+    # Mismatched ir_sha256 (edited draft) returns decision_verdicts=None.
+    stale_doc = dict(prov_doc)
+    stale_doc["draft_source_verdicts"] = {
+        "ir_sha256": "0" * 64,
+        "by_source": {"S1": {"supported": 1}},
+    }
+    prov_path.write_text(json.dumps(stale_doc) + "\n", encoding="utf-8")
+    res_stale = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "PRO7001-1"})
+    assert res_stale.is_error is False
+    assert res_stale.structured_content is not None
+    stale_by_sid = {s["source_id"]: s for s in res_stale.structured_content["data"]["sources"]}
+    assert stale_by_sid["S1"]["decision_verdicts"] is None
+    assert not (seq_folder / ".decision-audit-provenance.lock").exists()
+    assert not (seq_folder / ".decision-audit-cache.lock").exists()
 
 
 def test_ui_sources_state_decision_ai_audit_fails_closed_on_bad_sidecars(
@@ -830,6 +860,9 @@ def test_ui_sources_state_decision_ai_audit_fails_closed_on_bad_sidecars(
     assert res_sym.is_error is False
     assert res_sym.structured_content is not None
     assert res_sym.structured_content["data"]["decision_ai_audit"] is None
+    assert all(
+        s["decision_verdicts"] is None for s in res_sym.structured_content["data"]["sources"]
+    )
     serialized_sym = json.dumps(res_sym.structured_content)
     assert str(secret_target) not in serialized_sym
     assert "secret-dir" not in serialized_sym
@@ -863,6 +896,9 @@ def test_ui_sources_state_decision_ai_audit_fails_closed_on_bad_sidecars(
     assert res_float.is_error is False
     assert res_float.structured_content is not None
     assert res_float.structured_content["data"]["decision_ai_audit"] is None
+    assert all(
+        s["decision_verdicts"] is None for s in res_float.structured_content["data"]["sources"]
+    )
     _assert_no_floats(res_float.structured_content["data"])
 
     assert not (seq_folder / ".decision-audit-provenance.lock").exists()

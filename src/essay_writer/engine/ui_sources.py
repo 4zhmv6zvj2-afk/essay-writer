@@ -16,7 +16,10 @@ from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     style_display_name,
 )
-from essay_writer.decisions.provenance_store import summarize_decision_audit_provenance
+from essay_writer.decisions.provenance_store import (
+    summarize_decision_audit_provenance,
+    summarize_decision_source_verdicts,
+)
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -537,6 +540,15 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         decision_ai_audit = summarize_decision_audit_provenance(selected.db_file.parent)
     except (OSError, ValueError):
         decision_ai_audit = None
+    decision_verdicts: dict[str, dict[str, int]] | None = None
+    if manuscript is not None and manuscript.ir_sha256:
+        try:
+            decision_verdicts = summarize_decision_source_verdicts(
+                selected.db_file.parent,
+                ir_sha256=manuscript.ir_sha256,
+            )
+        except (OSError, ValueError):
+            decision_verdicts = None
     payload = build_sources_view(
         contract=contract,
         evidence=capped_evidence,
@@ -553,6 +565,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         referencing_style_label=style_label,
         read_only=bool(selected.is_effectively_archived or version_archived),
         decision_ai_audit=decision_ai_audit,
+        decision_verdicts_by_id=decision_verdicts,
     )
     source_count = payload.counts.total
     summary = (

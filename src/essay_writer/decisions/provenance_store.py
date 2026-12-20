@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -14,6 +15,7 @@ from decision_model.types import ALLOWED_DIAG_OUTCOMES, ALLOWED_DIAG_PROVIDERS
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import audit_cache
 from essay_writer.diagnostics import redaction
+from essay_writer.domain.claim_audit import CLAIM_VERDICT_LABELS
 from essay_writer.workspace import durable
 from essay_writer.workspace.paths import ARCHIVED_NAME
 
@@ -22,6 +24,9 @@ PROVENANCE_RUNS_LOCK_FILENAME: Final[str] = ".decision-audit-provenance.lock"
 PROVENANCE_RUNS_SCHEMA_VERSION: Final[int] = 1
 MAX_PROVENANCE_RUNS: Final[int] = 32
 MAX_PROVENANCE_BYTES: Final[int] = 32 * 1024
+MAX_DRAFT_SOURCE_VERDICTS: Final[int] = 500
+_IR_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
+_SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d{0,9}\Z")
 
 _PROVENANCE_STAGE_ORDER: Final[tuple[str, ...]] = (
     "discovery_rerank",
@@ -212,9 +217,41 @@ def fallback_hops_from_tracker(tracker: DecisionFallbackTracker) -> list[dict[st
     return hops
 
 
-def _read_provenance_runs(cache_dir: Path) -> list[dict[str, Any]]:
+def _sanitize_draft_source_verdicts(raw: object) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping) or audit_cache.has_any_float(raw):
+        return None
+    raw_sha = raw.get("ir_sha256")
+    if not isinstance(raw_sha, str) or not _IR_SHA256_RE.fullmatch(raw_sha):
+        return None
+    raw_by_source = raw.get("by_source")
+    if not isinstance(raw_by_source, Mapping):
+        return None
+    clean_by_source: dict[str, dict[str, int]] = {}
+    for sid, raw_counts in raw_by_source.items():
+        if len(clean_by_source) >= MAX_DRAFT_SOURCE_VERDICTS:
+            break
+        if not isinstance(sid, str) or not _SOURCE_ID_RE.fullmatch(sid):
+            continue
+        if not isinstance(raw_counts, Mapping):
+            continue
+        clean_counts: dict[str, int] = {}
+        for label, count in raw_counts.items():
+            if not isinstance(label, str) or label not in CLAIM_VERDICT_LABELS:
+                continue
+            if type(count) is not int or count <= 0:
+                continue
+            clean_counts[label] = count
+        if clean_counts:
+            clean_by_source[sid] = clean_counts
+    if not clean_by_source:
+        return None
+    out: dict[str, Any] = {"ir_sha256": raw_sha, "by_source": clean_by_source}
+    return None if audit_cache.has_any_float(out) else out
+
+
+def _read_provenance_state(cache_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
     if not audit_cache.is_safe_regular_dir(cache_dir):
-        return []
+        return [], None
     payload = audit_cache.read_bounded_json_dict(
         cache_dir / PROVENANCE_RUNS_FILENAME,
         max_bytes=MAX_PROVENANCE_BYTES,
@@ -224,15 +261,32 @@ def _read_provenance_runs(cache_dir: Path) -> list[dict[str, Any]]:
         or type(payload.get("schema_version")) is not int
         or payload.get("schema_version") != PROVENANCE_RUNS_SCHEMA_VERSION
     ):
-        return []
-    return _validate_provenance_runs(payload.get("provenance_runs"))
+        return [], None
+    runs = _validate_provenance_runs(payload.get("provenance_runs"))
+    verdicts = (
+        None
+        if audit_cache.has_any_float(payload)
+        else _sanitize_draft_source_verdicts(payload.get("draft_source_verdicts"))
+    )
+    return runs, verdicts
+
+
+def _read_provenance_runs(cache_dir: Path) -> list[dict[str, Any]]:
+    return _read_provenance_state(cache_dir)[0]
 
 
 def _serialize_and_fit_provenance_runs(
     provenance_runs: Sequence[Mapping[str, Any]],
+    *,
+    draft_source_verdicts: Mapping[str, Any] | None = None,
 ) -> str | None:
     clean_runs = _validate_provenance_runs(list(provenance_runs))
-    if not clean_runs:
+    clean_verdicts = (
+        _sanitize_draft_source_verdicts(draft_source_verdicts)
+        if draft_source_verdicts is not None
+        else None
+    )
+    if not clean_runs and clean_verdicts is None:
         return None
 
     def _encode() -> str:
@@ -240,14 +294,19 @@ def _serialize_and_fit_provenance_runs(
             "schema_version": PROVENANCE_RUNS_SCHEMA_VERSION,
             "provenance_runs": clean_runs,
         }
+        if clean_verdicts is not None:
+            doc["draft_source_verdicts"] = clean_verdicts
         return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
 
     payload_text = _encode()
     while len(payload_text.encode("utf-8")) > MAX_PROVENANCE_BYTES:
-        if not clean_runs:
+        if clean_runs:
+            clean_runs.pop(0)
+        elif clean_verdicts is not None:
+            clean_verdicts = None
+        else:
             return None
-        clean_runs.pop(0)
-        if not clean_runs:
+        if not clean_runs and clean_verdicts is None:
             return None
         payload_text = _encode()
     return payload_text
@@ -268,6 +327,7 @@ def record_decision_provenance_run(
     stage: str,
     providers_used: Sequence[Mapping[str, str]] = (),
     fallback_hops: Sequence[Mapping[str, Any]] = (),
+    draft_source_verdicts: Mapping[str, Any] | None = None,
     is_archived: bool = False,
     essay_id: str | None = None,
 ) -> None:
@@ -281,7 +341,12 @@ def record_decision_provenance_run(
             "fallback_hops": list(fallback_hops),
         }
     )
-    if sanitized_run is None:
+    sanitized_verdicts = (
+        _sanitize_draft_source_verdicts(draft_source_verdicts)
+        if draft_source_verdicts is not None
+        else None
+    )
+    if sanitized_run is None and sanitized_verdicts is None:
         return
     target_dir = Path(cache_dir)
     prov_path = target_dir / PROVENANCE_RUNS_FILENAME
@@ -312,14 +377,111 @@ def record_decision_provenance_run(
                     return
             except FileNotFoundError:
                 pass
-            runs = _read_provenance_runs(target_dir)
-            runs.append(sanitized_run)
-            payload_text = _serialize_and_fit_provenance_runs(runs)
+            runs, existing_verdicts = _read_provenance_state(target_dir)
+            if sanitized_run is not None:
+                runs.append(sanitized_run)
+            payload_text = _serialize_and_fit_provenance_runs(
+                runs,
+                draft_source_verdicts=(
+                    sanitized_verdicts if sanitized_verdicts is not None else existing_verdicts
+                ),
+            )
             if payload_text is None:
                 return
             durable.replace_secret_text(prov_path, payload_text)
     except (OSError, durable.RepoSaveRefused, RuntimeError):
         return
+
+
+def record_decision_source_verdicts(
+    cache_dir: Path | None,
+    *,
+    ir_sha256: str,
+    verdicts_by_source: Mapping[str, Mapping[str, int]],
+    is_archived: bool = False,
+    essay_id: str | None = None,
+) -> None:
+    """Persist float-free per-source Decision Model verdict counts tied to ``ir_sha256``."""
+    if cache_dir is None or is_archived:
+        return
+    sanitized_verdicts = _sanitize_draft_source_verdicts(
+        {
+            "ir_sha256": ir_sha256,
+            "by_source": verdicts_by_source,
+        }
+    )
+    if sanitized_verdicts is None:
+        return
+    target_dir = Path(cache_dir)
+    prov_path = target_dir / PROVENANCE_RUNS_FILENAME
+    lock_path = target_dir / PROVENANCE_RUNS_LOCK_FILENAME
+    if (
+        _target_is_archived(target_dir, essay_id)
+        or not audit_cache.is_safe_regular_dir(target_dir)
+        or durable.repo_save_refused(prov_path)
+    ):
+        return
+    for candidate in (prov_path, lock_path):
+        try:
+            st = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            return
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return
+    try:
+        durable.refuse_repo_write(prov_path)
+        with durable.file_lock(lock_path, file_mode=0o600):
+            if not audit_cache.is_safe_regular_dir(target_dir):
+                return
+            try:
+                st_after = prov_path.lstat()
+                if stat.S_ISLNK(st_after.st_mode) or not stat.S_ISREG(st_after.st_mode):
+                    return
+            except FileNotFoundError:
+                pass
+            runs, _existing_verdicts = _read_provenance_state(target_dir)
+            payload_text = _serialize_and_fit_provenance_runs(
+                runs,
+                draft_source_verdicts=sanitized_verdicts,
+            )
+            if payload_text is None:
+                return
+            durable.replace_secret_text(prov_path, payload_text)
+    except (OSError, durable.RepoSaveRefused, RuntimeError):
+        return
+
+
+def summarize_decision_source_verdicts(
+    cache_dir: Path | None,
+    *,
+    ir_sha256: str,
+) -> dict[str, dict[str, int]] | None:
+    """Strictly read-only lookup of per-source verdict counts matching ``ir_sha256``."""
+    if cache_dir is None or not isinstance(ir_sha256, str):
+        return None
+    target_sha = ir_sha256.strip().lower()
+    if not _IR_SHA256_RE.fullmatch(target_sha):
+        return None
+    target_dir = Path(cache_dir)
+    if not audit_cache.is_safe_regular_dir(target_dir):
+        return None
+    payload = audit_cache.read_bounded_json_dict(
+        target_dir / PROVENANCE_RUNS_FILENAME,
+        max_bytes=MAX_PROVENANCE_BYTES,
+    )
+    if (
+        payload is None
+        or type(payload.get("schema_version")) is not int
+        or payload.get("schema_version") != PROVENANCE_RUNS_SCHEMA_VERSION
+        or audit_cache.has_any_float(payload)
+    ):
+        return None
+    stored = _sanitize_draft_source_verdicts(payload.get("draft_source_verdicts"))
+    if stored is None or stored["ir_sha256"] != target_sha:
+        return None
+    return {sid: dict(counts) for sid, counts in stored["by_source"].items()}
 
 
 def summarize_decision_audit_provenance(cache_dir: Path | None) -> dict[str, Any] | None:
