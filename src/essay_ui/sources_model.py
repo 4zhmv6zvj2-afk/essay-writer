@@ -130,6 +130,8 @@ class SourceDraftCitation:
     text: str
     page: str | None
     kind: Literal["sentence", "visual"] = "sentence"
+    backing_quote: str = ""
+    backing_page: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -139,6 +141,8 @@ class SourceDraftCitation:
             "text": self.text,
             "page": self.page,
             "kind": self.kind,
+            "backing_quote": self.backing_quote,
+            "backing_page": self.backing_page,
         }
 
 
@@ -708,9 +712,58 @@ def _collect_review_notes(
     return {sid: tuple(items) for sid, items in per_source.items()}
 
 
+def _split_pages(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    return tuple(token for part in raw.split(",") if (token := part.strip()))
+
+
+def _match_planned_claim_backing(
+    cit: SourceDraftCitation,
+    planned_claims: tuple[SourceUsageClaim, ...],
+) -> tuple[str, str | None]:
+    with_backing = [c for c in planned_claims if c.quote_or_fact.strip()]
+    if not with_backing:
+        return "", None
+    in_section = [c for c in with_backing if cit.section_id and c.section_id == cit.section_id]
+    cit_pages = _split_pages(cit.page)
+    if cit_pages:
+        cit_page_set = set(cit_pages)
+        for claim in in_section:
+            if cit_page_set.intersection(_split_pages(claim.page)):
+                return claim.quote_or_fact.strip(), claim.page
+        if len(in_section) == 1 and not _split_pages(in_section[0].page):
+            return in_section[0].quote_or_fact.strip(), in_section[0].page
+        if not in_section:
+            by_page = [
+                claim
+                for claim in with_backing
+                if cit_page_set.intersection(_split_pages(claim.page))
+            ]
+            if len(by_page) == 1:
+                return by_page[0].quote_or_fact.strip(), by_page[0].page
+        return "", None
+    if len(in_section) == 1:
+        return in_section[0].quote_or_fact.strip(), in_section[0].page
+    return "", None
+
+
 def _has_any_float(value: Any) -> bool:
     if isinstance(value, float):
         return True
+    if isinstance(value, DecisionAuditSummary):
+        return (
+            _has_any_float(value.lanes)
+            or _has_any_float(value.fallback_hop_count)
+            or _has_any_float(value.fallback_to_local_count)
+        )
+    if isinstance(value, DecisionAuditLane):
+        return (
+            _has_any_float(value.stage)
+            or _has_any_float(value.provider)
+            or _has_any_float(value.model)
+            or _has_any_float(value.prompt_version)
+        )
     if isinstance(value, Mapping):
         return any(_has_any_float(k) or _has_any_float(v) for k, v in value.items())
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -781,23 +834,15 @@ def _finalize_audit_summary(
 
 
 def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
-    if raw is None:
+    if raw is None or _has_any_float(raw):
         return None
     if isinstance(raw, DecisionAuditSummary):
-        raw_hop: Any = raw.fallback_hop_count
-        raw_local: Any = raw.fallback_to_local_count
-        if _has_any_float(raw_hop) or _has_any_float(raw_local):
-            return None
         lanes_from_obj: list[DecisionAuditLane] = []
         raw_lane_seq: Any = raw.lanes
         if not isinstance(raw_lane_seq, (str, bytes)) and isinstance(raw_lane_seq, Sequence):
             for entry in raw_lane_seq:
                 if not isinstance(entry, DecisionAuditLane):
                     continue
-                if _has_any_float(entry.stage) or _has_any_float(entry.provider):
-                    return None
-                if _has_any_float(entry.model) or _has_any_float(entry.prompt_version):
-                    return None
                 normalized = _normalize_audit_lane(
                     entry.stage,
                     entry.provider,
@@ -806,16 +851,14 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
                 )
                 if normalized is not None:
                     lanes_from_obj.append(normalized)
-        hop_int = _coerce_nonneg_int(raw_hop)
-        local_int = _coerce_nonneg_int(raw_local)
+        hop_int = _coerce_nonneg_int(raw.fallback_hop_count)
+        local_int = _coerce_nonneg_int(raw.fallback_to_local_count)
         return _finalize_audit_summary(
             lanes_from_obj,
             hop_int if hop_int is not None else 0,
             local_int if local_int is not None else 0,
         )
     if not isinstance(raw, Mapping):
-        return None
-    if _has_any_float(raw):
         return None
 
     lanes_out: list[DecisionAuditLane] = []
@@ -953,7 +996,21 @@ def build_sources_view(
         draft_sections = draft_by_id.get(sid, ())
         planned_claims = planned_by_id.get(sid, ())
         review_notes = review_by_id.get(sid, ())
-        draft_citations = draft_citations_by_id.get(sid, ())
+        raw_draft_citations = draft_citations_by_id.get(sid, ())
+        draft_citations = tuple(
+            SourceDraftCitation(
+                section_id=cit.section_id,
+                section_heading=cit.section_heading,
+                sentence_id=cit.sentence_id,
+                text=cit.text,
+                page=cit.page,
+                kind=cit.kind,
+                backing_quote=backing_quote,
+                backing_page=backing_page,
+            )
+            for cit in raw_draft_citations
+            for backing_quote, backing_page in (_match_planned_claim_backing(cit, planned_claims),)
+        )
         if draft_sections:
             status: SourceStatus = "cited"
         elif planned_claims:

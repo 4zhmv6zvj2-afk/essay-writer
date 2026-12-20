@@ -1011,6 +1011,272 @@ def test_build_sources_view_validates_decision_audit_summary_instance() -> None:
     assert bad_int_payload.decision_ai_audit is None
     _assert_no_floats(bad_int_payload.to_dict())
 
+    # Raw float elements mixed into raw.lanes or float inside DecisionAuditLane must fail closed.
+    valid_lane = DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1")
+    mixed_float = DecisionAuditSummary(
+        lanes=(valid_lane, 1.5),  # type: ignore[arg-type]
+        fallback_hop_count=1,
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=mixed_float, active_essay_id="MOD1001-1"
+        ).decision_ai_audit
+        is None
+    )
+
+    only_float = DecisionAuditSummary(
+        lanes=(1.5,),  # type: ignore[arg-type]
+        fallback_hop_count=1,
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=only_float, active_essay_id="MOD1001-1"
+        ).decision_ai_audit
+        is None
+    )
+
+    lane_with_float = DecisionAuditLane(
+        stage="claim_audit_text",
+        provider="typesafe",
+        model="check-1",
+        prompt_version=0.5,  # type: ignore[arg-type]
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=DecisionAuditSummary(lanes=(lane_with_float,), fallback_hop_count=1),
+            active_essay_id="MOD1001-1",
+        ).decision_ai_audit
+        is None
+    )
+
+
+def test_build_sources_view_draft_citation_backing_matching() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "Paper", "authors": ["Smith, A."], "year": "2024"},
+        ]
+    }
+    claim_graph = {
+        "thesis_or_purpose": "Verify backing pairing.",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Claim on page 7",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "7", "quote_or_fact": "Fact from p7"}
+                ],
+            },
+            {
+                "claim_id": "C2",
+                "section_id": "sec-2",
+                "claim_text": "Claim on page 11",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "11", "quote_or_fact": "Fact from p11"}
+                ],
+            },
+            {
+                "claim_id": "C3",
+                "section_id": "sec-3",
+                "claim_text": "Unpaged section claim",
+                "rhetorical_move": "synthesis",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": None, "quote_or_fact": "Unpaged section fact"}
+                ],
+            },
+            {
+                "claim_id": "C4",
+                "section_id": "sec-other-a",
+                "claim_text": "Unique global page 21",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "21", "quote_or_fact": "Unique p21 fact"}
+                ],
+            },
+            {
+                "claim_id": "C5",
+                "section_id": "sec-other-b",
+                "claim_text": "Ambiguous page 30 A",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "30", "quote_or_fact": "Ambiguous A"}
+                ],
+            },
+            {
+                "claim_id": "C6",
+                "section_id": "sec-other-c",
+                "claim_text": "Ambiguous page 30 B",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "30", "quote_or_fact": "Ambiguous B"}
+                ],
+            },
+        ],
+    }
+    manuscript = {
+        "title": "Backing Tests",
+        "ir_sha256": "a" * 64,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "One",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_exact",
+                            "text": "Exact match [@S1, p. 7].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_conflict",
+                            "text": "Conflicting explicit page [@S1, p. 11].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_overlap",
+                            "text": "Multi-page overlap [@S1, p. 7; @S1, p. 11].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"},
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_no_overlap",
+                            "text": "Multi-page conflict [@S1, p. 12; @S1, p. 13].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "12", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "13", "raw_marker": "@S1"},
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_cit_unpaged",
+                            "text": "Citation without page @S1.",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": None, "raw_marker": "@S1"}
+                            ],
+                        },
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-2",
+                "heading": "Two",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_sec2_overlap",
+                            "text": "Multi-page citing p. 7 and 11 [@S1].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"},
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-3",
+                "heading": "Three",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_claim_unpaged",
+                            "text": "Paged citation vs unpaged section claim [@S1, p. 9].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "9", "raw_marker": "@S1"}
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-4",
+                "heading": "Four",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_global_unique",
+                            "text": "Global unique page 21 [@S1, p. 21].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "21", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_global_ambig",
+                            "text": "Ambiguous global page 30 [@S1, p. 30].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "30", "raw_marker": "@S1"}
+                            ],
+                        },
+                    ]
+                ],
+                "visuals": [],
+            },
+        ],
+    }
+
+    payload = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        active_essay_id="MOD1001-1",
+    )
+    by_sid = {c.sentence_id: c for c in payload.sources[0].draft_citations}
+
+    # Same section + matching page
+    assert by_sid["s_exact"].backing_quote == "Fact from p7"
+    assert by_sid["s_exact"].backing_page == "7"
+
+    # Same section + conflicting explicit page -> NEVER paired
+    assert by_sid["s_conflict"].backing_quote == ""
+    assert by_sid["s_conflict"].backing_page is None
+
+    # Comma-separated multi-page citation overlapping claim page
+    assert by_sid["s_overlap"].backing_quote == "Fact from p7"
+    assert by_sid["s_overlap"].backing_page == "7"
+    assert by_sid["s_sec2_overlap"].backing_quote == "Fact from p11"
+    assert by_sid["s_sec2_overlap"].backing_page == "11"
+
+    # Comma-separated multi-page citation with no overlap -> not paired
+    assert by_sid["s_no_overlap"].backing_quote == ""
+    assert by_sid["s_no_overlap"].backing_page is None
+
+    # Citation without page + unique section claim with page -> paired
+    assert by_sid["s_cit_unpaged"].backing_quote == "Fact from p7"
+    assert by_sid["s_cit_unpaged"].backing_page == "7"
+
+    # Citation with page + unique section claim without page -> paired
+    assert by_sid["s_claim_unpaged"].backing_quote == "Unpaged section fact"
+    assert by_sid["s_claim_unpaged"].backing_page is None
+
+    # No section match + unique global page match -> paired; ambiguous -> not paired
+    assert by_sid["s_global_unique"].backing_quote == "Unique p21 fact"
+    assert by_sid["s_global_unique"].backing_page == "21"
+    assert by_sid["s_global_ambig"].backing_quote == ""
+    assert by_sid["s_global_ambig"].backing_page is None
+
+    _assert_no_floats(payload.to_dict())
+
 
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
@@ -1074,11 +1340,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Cited in draft",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
-
-    # Ensure matchPlannedClaim does not pair conflicting explicit page numbers.
-    main_ts = (REPO / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
-    assert "splitPages(inSection[0].page).length === 0" in main_ts
-    assert "pagesOverlap" in main_ts
 
     # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
     # Proof pairing tokens must be present in the compiled bundle.

@@ -48,6 +48,8 @@ interface SourceDraftCitation {
   text: string;
   page: string | null;
   kind: "sentence" | "visual";
+  backing_quote: string;
+  backing_page: string | null;
 }
 
 interface SourceReviewNote {
@@ -343,6 +345,8 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
             text: asString(c.text),
             page: asOptString(c.page),
             kind: c.kind === "visual" ? "visual" : "sentence",
+            backing_quote: asString(c.backing_quote).trim(),
+            backing_page: asOptString(c.backing_page),
           }))
       : [];
 
@@ -476,56 +480,6 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     review_sha_short: asString(candidate.review_sha_short).trim(),
     decision_ai_audit,
   };
-}
-
-function splitPages(page: string | null): string[] {
-  if (!page) {
-    return [];
-  }
-  return page
-    .split(",")
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-}
-
-function pagesOverlap(left: string[], right: string[]): boolean {
-  if (left.length === 0 || right.length === 0) {
-    return false;
-  }
-  const rightSet = new Set(right);
-  return left.some((p) => rightSet.has(p));
-}
-
-function matchPlannedClaim(
-  cit: SourceDraftCitation,
-  plannedClaims: SourceUsageClaim[],
-): SourceUsageClaim | null {
-  const withBacking = plannedClaims.filter((c) => c.quote_or_fact.trim().length > 0);
-  if (withBacking.length === 0) {
-    return null;
-  }
-  const inSection = withBacking.filter((c) => c.section_id && c.section_id === cit.section_id);
-  const citPages = splitPages(cit.page);
-  if (citPages.length > 0) {
-    const exactPage = inSection.filter((c) => pagesOverlap(citPages, splitPages(c.page)));
-    if (exactPage.length > 0) {
-      return exactPage[0];
-    }
-    if (inSection.length === 1 && splitPages(inSection[0].page).length === 0) {
-      return inSection[0];
-    }
-    if (inSection.length === 0) {
-      const byPage = withBacking.filter((c) => pagesOverlap(citPages, splitPages(c.page)));
-      if (byPage.length === 1) {
-        return byPage[0];
-      }
-    }
-    return null;
-  }
-  if (inSection.length === 1) {
-    return inSection[0];
-  }
-  return null;
 }
 
 const AUDIT_STAGE_LABELS: Record<string, string> = {
@@ -776,10 +730,7 @@ function buildVerificationControl(
   return wrap;
 }
 
-function buildDraftProofPair(
-  cit: SourceDraftCitation,
-  matched: SourceUsageClaim | null,
-): HTMLElement {
+function buildDraftProofPair(cit: SourceDraftCitation): HTMLElement {
   const pair = el("div", "usage-pair");
   const sectionLabel = cit.section_heading || cit.section_id || "Section";
   const kickerParts = [`In your essay · ${sectionLabel}`];
@@ -791,11 +742,11 @@ function buildDraftProofPair(
   }
   pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
   pair.appendChild(el("p", "usage-essay-text", cit.text));
-  if (matched && matched.quote_or_fact.trim()) {
+  if (cit.backing_quote) {
     const backing = el("p", "usage-backing");
-    const label = matched.page ? `From paper (p. ${matched.page}): ` : "From paper: ";
+    const label = cit.backing_page ? `From paper (p. ${cit.backing_page}): ` : "From paper: ";
     backing.appendChild(el("strong", "usage-backing-label", label));
-    backing.appendChild(document.createTextNode(`“${matched.quote_or_fact.trim()}”`));
+    backing.appendChild(document.createTextNode(`“${cit.backing_quote}”`));
     pair.appendChild(backing);
   }
   return pair;
@@ -1186,9 +1137,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
       const visible = card.draft_citations.slice(0, visibleCount);
       const rest = card.draft_citations.slice(visibleCount);
       for (const cit of visible) {
-        pairsWrap.appendChild(
-          buildDraftProofPair(cit, matchPlannedClaim(cit, card.planned_claims)),
-        );
+        pairsWrap.appendChild(buildDraftProofPair(cit));
       }
       if (rest.length > 0) {
         const moreDetails = el("details", "disclosure-inline");
@@ -1201,9 +1150,7 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         );
         const moreWrap = el("div", "usage-pairs disclosure-inline-body");
         for (const cit of rest) {
-          moreWrap.appendChild(
-            buildDraftProofPair(cit, matchPlannedClaim(cit, card.planned_claims)),
-          );
+          moreWrap.appendChild(buildDraftProofPair(cit));
         }
         moreDetails.appendChild(moreWrap);
         pairsWrap.appendChild(moreDetails);
