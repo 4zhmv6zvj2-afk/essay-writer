@@ -998,10 +998,16 @@ def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tupl
             child_num = _safe_positive_int(payload.get("child_num"), 2)
             fresh_start = payload.get("fresh_start") is True
             raw_stage = payload.get("target_stage")
+            allowed_stages = (1, 2) if fresh_start else (1, 2, 3, 4)
+            default_stage = 2 if fresh_start else 4
             stage_num = (
                 raw_stage
-                if (isinstance(raw_stage, int) and not isinstance(raw_stage, bool))
-                else (2 if fresh_start else 4)
+                if (
+                    isinstance(raw_stage, int)
+                    and not isinstance(raw_stage, bool)
+                    and raw_stage in allowed_stages
+                )
+                else default_stage
             )
             loc_summary, _, loc_lines = reopen_module_popup_body(
                 lang=lang,
@@ -1016,7 +1022,13 @@ def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tupl
             )
             return loc_summary, "\n".join(loc_lines)
 
-    return summary, preview
+    safe_summary = sanitize_popup_line(summary, max_chars=400)
+    safe_preview = "\n".join(
+        cleaned
+        for raw_ln in preview.splitlines()[:64]
+        if (cleaned := sanitize_popup_line(raw_ln, max_chars=400))
+    )
+    return safe_summary, safe_preview
 
 
 def build_elicitation_form_params(

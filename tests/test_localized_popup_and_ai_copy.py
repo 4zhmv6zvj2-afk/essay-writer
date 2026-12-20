@@ -878,3 +878,91 @@ def test_prompts_align_spoken_cantonese_vs_written_traditional_chinese() -> None
     assert "啲" in skill
     assert "唔" in skill
     assert "formal written Traditional Chinese" in skill
+
+
+def test_chat_fallback_preserves_full_roll_forward_and_reopen_summaries() -> None:
+    rf_summary = (
+        "Your finished essay (Version 1) is safely archived and won't be changed. "
+        "Start Version 2 (URB7090-2) fresh at Stage 2 (Evidence and plan), keeping your "
+        "brief, voice profile, research files, and provenance while clearing the old plan and draft?"
+    )
+    rf_pending = PendingAction(
+        tx_id="tx-6677889900aabbcc",
+        action="roll_forward",
+        summary=rf_summary,
+        diff_preview="Parent version: URB7090-1",
+        base_ir_sha256="",
+        payload={"kind": "roll_forward", "parent_num": 1, "child_num": 2, "fresh_start": True},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    rf_prompt = build_confirmation_prompt(rf_pending, None, ui_language="en")
+    assert rf_summary in rf_prompt["message"]
+    assert "clearing the old plan and draft?" in rf_prompt["message"]
+
+    reopen_summary = (
+        "URB7090 is archived. Confirm to reopen URB7090 and start Version 2 (URB7090-2) "
+        "fresh at Stage 2 (Evidence and plan) — keeping your brief, voice profile, research "
+        "files, and provenance while clearing the old plan and draft — and leaving Version 1 "
+        "(URB7090-1) permanently archived."
+    )
+    reopen_pending = PendingAction(
+        tx_id="tx-77889900aabbccdd",
+        action="reopen_module_roll_forward",
+        summary=reopen_summary,
+        diff_preview="Module URB7090 is currently archived.",
+        base_ir_sha256="",
+        payload={
+            "kind": "reopen_module_roll_forward",
+            "module": "URB7090",
+            "parent_num": 1,
+            "child_num": 2,
+            "fresh_start": True,
+            "target_stage": 999,
+        },
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    reopen_prompt = build_confirmation_prompt(reopen_pending, None, ui_language="en")
+    assert reopen_summary in reopen_prompt["message"]
+    assert "permanently archived." in reopen_prompt["message"]
+
+    reopen_hk = build_elicitation_request(reopen_pending, ui_language="zh-HK")
+    assert "999" not in reopen_hk["params"]["message"]
+    assert "999" not in reopen_hk["fallback"]["summary"]
+    assert "階段 2" in reopen_hk["fallback"]["summary"]
+
+
+def test_relocalize_and_unmatched_fallback_sanitize_safely() -> None:
+    from essay_writer.mcp.popup_copy import (
+        _format_delete_target,
+        relocalize_approve_draft_body,
+    )
+
+    assert _format_delete_target("URB7090", "0", is_module=False) == "0"
+    assert _format_delete_target("URB7090", "03", is_module=False) == "03"
+    assert _format_delete_target("URB7090", "3", is_module=False) == "URB7090-3"
+    assert _format_delete_target("URB7090", "URB7090-3", is_module=False) == "URB7090-3"
+
+    # Huge visual count outside [0-9]{1,6} must not be parsed by _VISUALS_HEADER_RE.
+    huge_res = relocalize_approve_draft_body(
+        lang="zh-HK",
+        summary="Custom summary",
+        diff_preview="Visuals (1234567890):\n- Item",
+    )
+    assert huge_res is None
+
+    # Unmatched non-English fallback sanitizes control/BiDi chars line-by-line.
+    custom = PendingAction(
+        tx_id="tx-889900aabbccddee",
+        action="custom_action",
+        summary="Custom\u202e\x07 summary",
+        diff_preview="Line 1\u202e\nLine 2\x07",
+        base_ir_sha256="",
+        payload={"kind": "custom_action"},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    res_custom = build_elicitation_request(custom, ui_language="zh-HK")
+    assert "\u202e" not in res_custom["fallback"]["summary"]
+    assert "\x07" not in res_custom["fallback"]["summary"]
+    assert "\u202e" not in res_custom["fallback"]["diff_preview"]
+    assert "\x07" not in res_custom["fallback"]["diff_preview"]
+    assert res_custom["fallback"]["diff_preview"] == "Line 1\nLine 2"

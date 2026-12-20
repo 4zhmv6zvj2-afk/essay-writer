@@ -18,15 +18,14 @@ _PREVIEW_UNSAFE_CHARS_RE: Final[re.Pattern[str]] = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069"
     r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
 )
-_SEQ_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_]+-\d+$")
 _WORD_BAND_EN_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d+)\s*[-–]\s*(\d+)\s*words\s*\(target\s*(\d+)\)$"
 )
 _VISUALS_HEADER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:Visuals \((\d+)\):|圖表（(\d+)）：|图表（(\d+)）：)$"
+    r"^(?:Visuals \(([0-9]{1,6})\):|圖表（([0-9]{1,6})）：|图表（([0-9]{1,6})）：)$"
 )
 _VISUALS_MORE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^- (?:\.\.\. and (\d+) more|……另有 (\d+) 項|……仲有 (\d+) 項|……另有 (\d+) 项)$"
+    r"^- (?:\.\.\. and ([0-9]{1,6}) more|……另有 ([0-9]{1,6}) 項|……仲有 ([0-9]{1,6}) 項|……另有 ([0-9]{1,6}) 项)$"
 )
 
 
@@ -1079,7 +1078,7 @@ def writing_sheet_skip_popup_body(
 
 
 def chat_fallback_message(summary: str, lang: PopupLanguage) -> str:
-    clean_summary = sanitize_popup_line(summary, max_chars=240)
+    clean_summary = sanitize_popup_line(summary, max_chars=400)
     if lang == "zh-HK":
         return f"預覽已就緒：{clean_summary}。請確認以儲存，或放棄以取消。"
     if lang == "yue":
@@ -1147,10 +1146,8 @@ def _format_delete_target(module: str, version: object, *, is_module: bool) -> s
     if isinstance(version, str):
         clean_ver = sanitize_popup_line(version, max_chars=80)
         if clean_ver:
-            if clean_ver.isdigit():
+            if clean_ver.isascii() and clean_ver.isdigit() and not clean_ver.startswith("0"):
                 return f"{module}-{clean_ver}"
-            if clean_ver.startswith(f"{module}-") or _SEQ_ID_RE.fullmatch(clean_ver):
-                return clean_ver
             return clean_ver
     return module
 
@@ -1352,7 +1349,7 @@ def relocalize_approve_plan_body(
     if lang == "en":
         return None
     sum_match = _PLAN_SUMMARY_RE.fullmatch(summary.strip())
-    raw_lines = diff_preview.splitlines()
+    raw_lines = diff_preview.splitlines()[:64]
     matched_any_label = any(_match_label_line(ln.strip(), _PLAN_LABEL_PAIRS) for ln in raw_lines)
     if sum_match is None and not matched_any_label:
         return None
@@ -1406,7 +1403,7 @@ def relocalize_approve_draft_body(
     if lang == "en":
         return None
     sum_match = _DRAFT_SUMMARY_RE.fullmatch(summary.strip())
-    raw_lines = diff_preview.splitlines()
+    raw_lines = diff_preview.splitlines()[:64]
     matched_any_label = any(
         _match_label_line(ln.strip(), _DRAFT_LABEL_PAIRS)
         or _VISUALS_HEADER_RE.fullmatch(ln.strip())
