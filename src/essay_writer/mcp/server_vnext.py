@@ -23,6 +23,7 @@ from mcp.server.lowlevel.server import HandlerResult, ServerRequestContext
 from mcp.server.runner import CallNext
 from mcp.shared.exceptions import MCPError
 
+from essay_ui import UI_SOURCES_MIME, UI_SOURCES_URI, load_sources_html
 from essay_writer import __version__
 from essay_writer.domain.ir import PendingAction
 from essay_writer.engine.compiler import compile_deliverables
@@ -52,9 +53,13 @@ from essay_writer.mcp.confirm_mw import (
     supports_elicitation,
 )
 from essay_writer.mcp.schemas import (
+    ALL_WRITER_TOOL_NAMES,
+    ALL_WRITER_TOOL_SPECS,
     REVIEWER_TOOL_NAMES,
     REVIEWER_TOOL_SPECS,
     VNEXT_INSTRUCTIONS_PATH,
+    WRITER_APP_TOOL_NAMES,
+    WRITER_APP_TOOL_SPECS,
     WRITER_TOOL_NAMES,
     WRITER_TOOL_SPECS,
     vnext_instructions,
@@ -68,6 +73,7 @@ from essay_writer.mcp.tool_project import handle_project
 from essay_writer.mcp.tool_research import handle_research
 from essay_writer.mcp.tool_review import handle_review
 from essay_writer.mcp.tool_system import handle_system
+from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
@@ -90,9 +96,13 @@ from essay_writer.workspace.vnext_projects import (
 from essay_writer.workspace.voice_profile import essay_voice_profile
 
 __all__ = [
+    "ALL_WRITER_TOOL_NAMES",
+    "ALL_WRITER_TOOL_SPECS",
     "REVIEWER_TOOL_NAMES",
     "REVIEWER_TOOL_SPECS",
     "VNEXT_INSTRUCTIONS_PATH",
+    "WRITER_APP_TOOL_NAMES",
+    "WRITER_APP_TOOL_SPECS",
     "WRITER_TOOL_NAMES",
     "WRITER_TOOL_SPECS",
     "build_vnext_reviewer_server",
@@ -190,6 +200,8 @@ def dispatch_writer_tool(
             )
         if name == "camp_cite":
             return handle_camp_cite(args)
+        if name == "essay_ui_sources_state":
+            return handle_ui_sources_state(args)
         return make_result(
             tool=name,
             action=action or "unknown",
@@ -797,7 +809,48 @@ def build_vnext_writer_server() -> Server[Any]:
     async def _on_list_tools(
         _ctx: Any, _params: types.PaginatedRequestParams | None
     ) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=list(WRITER_TOOL_SPECS))
+        return types.ListToolsResult(tools=list(ALL_WRITER_TOOL_SPECS))
+
+    async def _on_list_resources(
+        _ctx: Any, _params: types.PaginatedRequestParams | None
+    ) -> types.ListResourcesResult:
+        return types.ListResourcesResult(
+            resources=[
+                types.Resource(
+                    uri=UI_SOURCES_URI,
+                    name="Sources & Citations",
+                    title="Sources & Citations",
+                    description=(
+                        "Read-only companion view of cited, planned, and unused essay sources."
+                    ),
+                    mime_type=UI_SOURCES_MIME,
+                    _meta={"ui": {"prefersBorder": False}},
+                )
+            ]
+        )
+
+    async def _on_read_resource(
+        _ctx: Any, params: types.ReadResourceRequestParams
+    ) -> types.ReadResourceResult:
+        if str(params.uri) != UI_SOURCES_URI:
+            raise MCPError(-32002, "Resource not found.")
+        try:
+            html = load_sources_html()
+        except (ValueError, OSError):
+            raise MCPError(
+                types.INTERNAL_ERROR,
+                "Sources & Citations UI resource is unavailable.",
+            ) from None
+        return types.ReadResourceResult(
+            contents=[
+                types.TextResourceContents(
+                    uri=UI_SOURCES_URI,
+                    mime_type=UI_SOURCES_MIME,
+                    text=html,
+                    _meta={"ui": {"prefersBorder": False}},
+                )
+            ]
+        )
 
     async def _on_call_tool(
         ctx: Any, params: types.CallToolRequestParams
@@ -810,7 +863,7 @@ def build_vnext_writer_server() -> Server[Any]:
                     "cannot be changed during review. Call essay_review on the reviewer connection instead."
                 ),
             )
-        if params.name not in WRITER_TOOL_NAMES:
+        if params.name not in ALL_WRITER_TOOL_NAMES:
             raise MCPError(
                 types.INVALID_PARAMS,
                 (
@@ -865,6 +918,8 @@ def build_vnext_writer_server() -> Server[Any]:
         instructions=vnext_instructions(),
         on_list_tools=_on_list_tools,
         on_call_tool=_on_call_tool,
+        on_list_resources=_on_list_resources,
+        on_read_resource=_on_read_resource,
     )
     server.middleware.append(_enforce_min_protocol_version)
     return server
@@ -879,7 +934,7 @@ def build_vnext_reviewer_server() -> Server[Any]:
         return types.ListToolsResult(tools=list(REVIEWER_TOOL_SPECS))
 
     async def _on_call_tool(_ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
-        if params.name in WRITER_TOOL_NAMES:
+        if params.name in ALL_WRITER_TOOL_NAMES:
             raise MCPError(
                 types.INVALID_PARAMS,
                 (

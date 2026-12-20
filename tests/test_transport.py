@@ -9,6 +9,7 @@ from mcp.client.session import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
 
 from essay_writer.mcp.server_vnext import (
+    ALL_WRITER_TOOL_NAMES,
     WRITER_TOOL_NAMES,
     WRITER_TOOL_SPECS,
     build_vnext_writer_server,
@@ -51,7 +52,7 @@ def test_stdio_health(workspace):
 
     listed, called = asyncio.run(run())
     names = {tool.name for tool in listed.tools}
-    assert names == set(WRITER_TOOL_NAMES)
+    assert names == set(ALL_WRITER_TOOL_NAMES)
     assert "essay_review" not in names
     assert called.is_error is False
     assert called.structured_content is not None

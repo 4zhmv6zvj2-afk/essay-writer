@@ -2435,3 +2435,184 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
             store.mark_version_archived(ms.ir_sha256, actor="system")
         inspect_for_review(seq_id, include_semantic_audit=True)
         assert not (folder / provenance_store.PROVENANCE_RUNS_FILENAME).exists(), label
+
+
+def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.manuscript_codec import parse_section_markdown
+    from essay_writer.workspace.paths import work_dir
+
+    sha_a = "a" * 64
+    sha_b = "b" * 64
+    d = tmp_path / "verdicts_only"
+    d.mkdir(mode=0o700)
+
+    # Round-trip with only draft_source_verdicts: summarize_decision_audit_provenance stays None.
+    provenance_store.record_decision_source_verdicts(
+        d,
+        ir_sha256=sha_a,
+        verdicts_by_source={
+            "S1": {"supported": 2, "overclaims": 1, "bad_label": 5, "uncertain": 0},
+            "S2": {"contradicted": True, "not_addressed": -1},
+            "bad_id": {"supported": 3},
+            "S0": {"supported": 1},
+        },
+    )
+    assert provenance_store.summarize_decision_audit_provenance(d) is None
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+        "S1": {"supported": 2, "overclaims": 1}
+    }
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a.upper()) == {
+        "S1": {"supported": 2, "overclaims": 1}
+    }
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_b) is None
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256="not-a-sha") is None
+
+    # Returns a fresh dict copy (caller mutation does not leak).
+    got = provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a)
+    assert got is not None
+    got["S1"]["supported"] = 999
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+        "S1": {"supported": 2, "overclaims": 1}
+    }
+
+    # Preserved across record_decision_provenance_run.
+    provenance_store.record_decision_provenance_run(
+        d,
+        stage="claim_audit_text",
+        providers_used=[{"provider": "gemini", "model": "gemini-test"}],
+    )
+    assert provenance_store.summarize_decision_audit_provenance(d) is not None
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+        "S1": {"supported": 2, "overclaims": 1}
+    }
+
+    # Preserves existing provenance_runs when updating draft_source_verdicts.
+    provenance_store.record_decision_source_verdicts(
+        d,
+        ir_sha256=sha_b,
+        verdicts_by_source={"S3": {"not_addressed": 1}},
+    )
+    assert provenance_store.summarize_decision_audit_provenance(d) is not None
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) is None
+    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_b) == {
+        "S3": {"not_addressed": 1}
+    }
+
+    # Float rejection in record and read.
+    float_d = tmp_path / "verdicts_float"
+    float_d.mkdir(mode=0o700)
+    provenance_store.record_decision_source_verdicts(
+        float_d,
+        ir_sha256=sha_a,
+        verdicts_by_source={"S1": {"supported": 1.0}},  # type: ignore[dict-item]
+    )
+    assert not (float_d / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    (float_d / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "provenance_runs": [],
+                "extra_float": 0.1,
+                "draft_source_verdicts": {
+                    "ir_sha256": sha_a,
+                    "by_source": {"S1": {"supported": 1}},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert provenance_store.summarize_decision_source_verdicts(float_d, ir_sha256=sha_a) is None
+
+    # Archived directory and symlinked sidecar are both rejected without touching target.
+    arch_d = tmp_path / "verdicts_arch"
+    arch_d.mkdir(mode=0o700)
+    provenance_store.record_decision_source_verdicts(
+        arch_d,
+        ir_sha256=sha_a,
+        verdicts_by_source={"S1": {"supported": 1}},
+        is_archived=True,
+    )
+    assert not (arch_d / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    sym_d = tmp_path / "verdicts_sym"
+    sym_d.mkdir(mode=0o700)
+    outside = tmp_path / "outside_verdicts.json"
+    outside.write_text("{}", encoding="utf-8")
+    (sym_d / provenance_store.PROVENANCE_RUNS_FILENAME).symlink_to(outside)
+    provenance_store.record_decision_source_verdicts(
+        sym_d,
+        ir_sha256=sha_a,
+        verdicts_by_source={"S1": {"supported": 1}},
+    )
+    assert provenance_store.summarize_decision_source_verdicts(sym_d, ir_sha256=sha_a) is None
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+    # Cap enforcement: 510 valid source IDs -> capped at 500.
+    cap_d = tmp_path / "verdicts_cap"
+    cap_d.mkdir(mode=0o700)
+    many = {f"S{i}": {"supported": 1} for i in range(1, 511)}
+    provenance_store.record_decision_source_verdicts(
+        cap_d,
+        ir_sha256=sha_a,
+        verdicts_by_source=many,
+    )
+    capped = provenance_store.summarize_decision_source_verdicts(cap_d, ir_sha256=sha_a)
+    assert capped is not None
+    assert len(capped) == provenance_store.MAX_DRAFT_SOURCE_VERDICTS
+
+    # audit_draft_grounding writes draft_source_verdicts tied to manuscript.ir_sha256.
+    audit_cache.reset_audit_cache_for_tests()
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("DraftVerdicts"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    def _fake_supported(_url: str, **kwargs: Any) -> safe_url.Response:
+        body = json.loads(kwargs["data"].decode("utf-8"))
+        ans: dict[str, Any] = {}
+        for qid, spec in body["questions"].items():
+            if spec["type"] == "choice":
+                ans[qid] = {
+                    "choice": "supported",
+                    "probabilities": {
+                        "supported": 0.90,
+                        "overclaims": 0.05,
+                        "contradicted": 0.02,
+                        "not_addressed": 0.03,
+                    },
+                }
+            else:
+                ans[qid] = {"probability": 0.05}
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", _fake_supported)
+    seq_id = "DV9901-1"
+    folder = work_dir(seq_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    contract, catalog, _graph, texts = _build_minimal_plan_fixture(folder)
+    sec = parse_section_markdown(
+        "sec-1",
+        "Analysis",
+        "Peak cordon tolls reduced central car traffic [@S1, p. 1].",
+    )
+    ms = _build_manuscript(
+        seq_id,
+        (sec,),
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=catalog.catalog_sha256,
+    )
+    claim_audit.audit_draft_grounding(
+        seq_id,
+        ms,
+        evidence=catalog,
+        source_texts_by_id=texts,
+        cache_dir=folder,
+        is_archived=False,
+    )
+    assert provenance_store.summarize_decision_source_verdicts(folder, ir_sha256=ms.ir_sha256) == {
+        "S1": {"supported": 1}
+    }

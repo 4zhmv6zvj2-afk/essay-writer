@@ -31,6 +31,7 @@ from essay_writer.decisions.plan_audit import (
     normalize_carry_forward_pages,
 )
 from essay_writer.domain.claim_audit import (
+    CLAIM_VERDICT_LABELS,
     ClaimVerdictLabel,
     SemanticAuditStatus,
     build_semantic_audit_coverage,
@@ -3025,22 +3026,57 @@ def audit_draft_grounding(
         and not audit_cache.is_archived_dir(resolved_dir, essay_id)
     ):
         visual_hops = provenance_store.fallback_hops_from_tracker(state.visual_fallback_tracker)
-        if state.visual_providers_used or visual_hops:
+        text_hops = provenance_store.fallback_hops_from_tracker(state.text_fallback_tracker)
+        has_visual = bool(state.visual_providers_used or visual_hops)
+        has_text = bool(state.text_providers_used or text_hops)
+        verdicts_by_source: dict[str, dict[str, int]] = {}
+        for section in manuscript.sections:
+            for para in section.paragraphs:
+                for unit in para:
+                    label = state.statuses.get(unit.sentence_id)
+                    if label not in CLAIM_VERDICT_LABELS:
+                        continue
+                    cited_sids = {
+                        anchor.source_id
+                        for anchor in (
+                            *unit.locked_citations,
+                            *extract_citation_anchors(unit.text),
+                        )
+                        if anchor.source_id
+                    }
+                    for sid in cited_sids:
+                        bucket = verdicts_by_source.setdefault(sid, {})
+                        bucket[label] = bucket.get(label, 0) + 1
+        draft_verdicts_payload: dict[str, Any] | None = (
+            {"ir_sha256": manuscript.ir_sha256, "by_source": verdicts_by_source}
+            if verdicts_by_source and manuscript.ir_sha256
+            else None
+        )
+        if has_visual:
             provenance_store.record_decision_provenance_run(
                 resolved_dir,
                 stage="claim_audit_visual",
                 providers_used=state.visual_providers_used,
                 fallback_hops=visual_hops,
+                draft_source_verdicts=(None if has_text else draft_verdicts_payload),
                 is_archived=False,
                 essay_id=essay_id,
             )
-        text_hops = provenance_store.fallback_hops_from_tracker(state.text_fallback_tracker)
-        if state.text_providers_used or text_hops:
+        if has_text:
             provenance_store.record_decision_provenance_run(
                 resolved_dir,
                 stage="claim_audit_text",
                 providers_used=state.text_providers_used,
                 fallback_hops=text_hops,
+                draft_source_verdicts=draft_verdicts_payload,
+                is_archived=False,
+                essay_id=essay_id,
+            )
+        elif not has_visual and draft_verdicts_payload is not None:
+            provenance_store.record_decision_source_verdicts(
+                resolved_dir,
+                ir_sha256=manuscript.ir_sha256,
+                verdicts_by_source=verdicts_by_source,
                 is_archived=False,
                 essay_id=essay_id,
             )

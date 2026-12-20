@@ -52,7 +52,7 @@ from essay_writer.engine.reviewer import (
 )
 from essay_writer.engine.roll_forward import resolve_roll_forward_source_docx
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
-from essay_writer.mcp.schemas import REVIEWER_TOOL_SPECS, WRITER_TOOL_SPECS
+from essay_writer.mcp.schemas import ALL_WRITER_TOOL_SPECS, REVIEWER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import (
     build_vnext_reviewer_server,
     build_vnext_writer_server,
@@ -231,7 +231,7 @@ def test_wire_schemas_omit_db_path_and_mcp_servers_reject_db_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _setup_ws(tmp_path, monkeypatch)
-    for spec in (*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS):
+    for spec in (*ALL_WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS):
         props = spec.input_schema.get("properties", {})
         assert "db_path" not in props, f"{spec.name} still advertises db_path!"
 
@@ -241,13 +241,25 @@ def test_wire_schemas_omit_db_path_and_mcp_servers_reject_db_path(
     r_call = reviewer.get_request_handler("tools/call")
     assert w_call is not None and r_call is not None
 
-    async def _call_both() -> tuple[types.CallToolResult, types.CallToolResult]:
+    async def _call_both() -> tuple[
+        types.CallToolResult, types.CallToolResult, types.CallToolResult
+    ]:
         w_res = await w_call.handler(
             None,  # type: ignore[arg-type]
             types.CallToolRequestParams(
                 name="essay_project",
                 arguments={
                     "action": "resume",
+                    "essay_id": "SEC1001-1",
+                    "db_path": str(tmp_path / "evil.db"),
+                },
+            ),
+        )
+        ui_res = await w_call.handler(
+            None,  # type: ignore[arg-type]
+            types.CallToolRequestParams(
+                name="essay_ui_sources_state",
+                arguments={
                     "essay_id": "SEC1001-1",
                     "db_path": str(tmp_path / "evil.db"),
                 },
@@ -264,10 +276,10 @@ def test_wire_schemas_omit_db_path_and_mcp_servers_reject_db_path(
                 },
             ),
         )
-        return w_res, r_res  # type: ignore[return-value]
+        return w_res, ui_res, r_res  # type: ignore[return-value]
 
-    w_res, r_res = anyio.run(_call_both)
-    for res in (w_res, r_res):
+    w_res, ui_res, r_res = anyio.run(_call_both)
+    for res in (w_res, ui_res, r_res):
         assert res.is_error is True
         assert res.structured_content is not None
         assert res.structured_content["error_code"] == "invalid-input"

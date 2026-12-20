@@ -40,6 +40,7 @@ from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
     locator_target,
+    refuse_absolute_symlink_chain,
     uploads_dir,
     work_dir,
 )
@@ -209,6 +210,80 @@ def _resolve_evidence_path(
             f"{subject} could not be verified because the downloaded file is empty ({locator})."
         )
     return target
+
+
+def resolve_verified_pdf_uri(
+    essay_id: str,
+    locator: str,
+    *,
+    source_id: str | None = None,
+    base_dir: Path | None = None,
+) -> tuple[str | None, bool]:
+    """Return ``(pdf_file_uri, missing_on_disk)`` for a confined, non-symlink source locator.
+
+    Checks ``refuse_absolute_symlink_chain`` on the pre-``resolve()`` root (and on any
+    workspace fallback root resolved by ``locator_target``) before delegating to
+    ``_resolve_evidence_path`` so symlinked ancestors above ``base_dir`` cannot slip
+    through. Returns ``(None, False)`` for valid non-PDF files, ``(None, True)`` for
+    missing/invalid/symlinked/escaping/empty/unreadable locators, and never raises.
+    """
+    try:
+        parts = _validate_locator_parts(locator, source_id)
+        default_work = work_dir(essay_id)
+        root = Path(base_dir) if base_dir is not None else default_work
+        root_abs = root if root.is_absolute() else Path(os.path.abspath(root))
+        refuse_absolute_symlink_chain(root_abs)
+
+        if parts[0] in {"uploads", "Essay-writer", "kb1"}:
+            direct_candidate = root_abs.joinpath(*parts)
+            if not direct_candidate.exists() and not direct_candidate.is_symlink():
+                use_workspace_lookup = base_dir is None
+                if not use_workspace_lookup:
+                    try:
+                        use_workspace_lookup = root_abs.resolve() == default_work.resolve()
+                    except OSError:
+                        use_workspace_lookup = False
+                if use_workspace_lookup:
+                    kind, ws_target = locator_target(essay_id, locator)
+                    if ws_target is not None:
+                        if kind == "upload":
+                            refuse_absolute_symlink_chain(uploads_dir(essay_id))
+                        elif kind == "kb1-file":
+                            kb_root = (
+                                kb1_module_dir(essay_id)
+                                if parts[0] == "kb1"
+                                else essay_dir(essay_id) / "kb1"
+                            )
+                            refuse_absolute_symlink_chain(kb_root)
+                        elif kind == "brief":
+                            refuse_absolute_symlink_chain(essay_dir(essay_id))
+
+        target = _resolve_evidence_path(
+            essay_id,
+            locator,
+            source_id=source_id,
+            base_dir=base_dir,
+        )
+        if target.is_symlink() or not target.is_file():
+            return None, True
+        if target.stat().st_size <= 0:
+            return None, True
+        if target.suffix.lower() != ".pdf":
+            return None, False
+        open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(target, open_flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+                return None, True
+            head = os.read(fd, 1024)
+        finally:
+            os.close(fd)
+        if not pdf_magic(head):
+            return None, True
+        return target.resolve().as_uri(), False
+    except (OSError, ValueError):
+        return None, True
 
 
 def _open_verified_file(

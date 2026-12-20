@@ -33,8 +33,12 @@ from essay_writer.mcp.confirm_mw import (
     supports_elicitation,
 )
 from essay_writer.mcp.server_vnext import (
+    ALL_WRITER_TOOL_NAMES,
+    ALL_WRITER_TOOL_SPECS,
     REVIEWER_TOOL_NAMES,
     REVIEWER_TOOL_SPECS,
+    WRITER_APP_TOOL_NAMES,
+    WRITER_APP_TOOL_SPECS,
     WRITER_TOOL_NAMES,
     WRITER_TOOL_SPECS,
     build_vnext_reviewer_server,
@@ -55,6 +59,8 @@ from essay_writer.mcp.transactions import (
 )
 
 __all__ = [
+    "ALL_WRITER_TOOL_NAMES",
+    "ALL_WRITER_TOOL_SPECS",
     "MIN_PROTOCOL_VERSION",
     "MODULE_DELETE_STAGED_ACTIONS",
     "MRTR_CONFIRM_INPUT_KEY",
@@ -62,6 +68,8 @@ __all__ = [
     "REVIEWER_TOOL_SPECS",
     "ROLL_FORWARD_STAGED_ACTIONS",
     "SUPPORTED_PROTOCOL_VERSIONS",
+    "WRITER_APP_TOOL_NAMES",
+    "WRITER_APP_TOOL_SPECS",
     "WRITER_TOOL_NAMES",
     "WRITER_TOOL_SPECS",
     "ConfirmResolution",

@@ -45,8 +45,11 @@ from essay_writer.engine.reviewer import (
 )
 from essay_writer.mcp.confirm_mw import resolve_pending_action, stage_pending_action
 from essay_writer.mcp.server_vnext import (
+    ALL_WRITER_TOOL_NAMES,
+    ALL_WRITER_TOOL_SPECS,
     REVIEWER_TOOL_NAMES,
     REVIEWER_TOOL_SPECS,
+    WRITER_APP_TOOL_SPECS,
     WRITER_TOOL_NAMES,
     WRITER_TOOL_SPECS,
     build_vnext_reviewer_server,
@@ -264,7 +267,7 @@ def test_vnext_exact_tool_counts_isolation_and_valid_output_schemas() -> None:
         assert list_reviewer is not None
         w_res = await list_writer.handler(None, None)  # type: ignore[arg-type]
         r_res = await list_reviewer.handler(None, None)  # type: ignore[arg-type]
-        assert [t.name for t in w_res.tools] == list(WRITER_TOOL_NAMES)
+        assert [t.name for t in w_res.tools] == list(ALL_WRITER_TOOL_NAMES)
         assert [t.name for t in r_res.tools] == list(REVIEWER_TOOL_NAMES)
 
     anyio.run(_check_handlers)
@@ -1896,6 +1899,15 @@ def test_all_eight_tools_carry_explicit_tool_annotations() -> None:
             assert ann.destructive_hint is False
             assert ann.open_world_hint is False
     assert seen == set(expected_hints)
+    assert len(WRITER_APP_TOOL_SPECS) == 1
+    app_spec = WRITER_APP_TOOL_SPECS[0]
+    assert app_spec.annotations is not None
+    assert (
+        app_spec.annotations.read_only_hint,
+        app_spec.annotations.destructive_hint,
+        app_spec.annotations.idempotent_hint,
+        app_spec.annotations.open_world_hint,
+    ) == (True, False, True, False)
 
 
 @pytest.mark.contract
@@ -1937,7 +1949,7 @@ def test_protocol_version_floor_and_2026_07_28_wire_calls(
         return responses
 
     for label, srv_builder, expected_count, sample_tool, sample_args in (
-        ("writer", build_vnext_writer_server, 7, "camp_cite", {"action": "styles"}),
+        ("writer", build_vnext_writer_server, 8, "camp_cite", {"action": "styles"}),
         (
             "reviewer",
             build_vnext_reviewer_server,
@@ -2072,8 +2084,8 @@ def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
     """None of the 8 MCP tools expose previewFingerprint on inputSchema, and dead helper is gone."""
     from essay_writer.mcp import common as mcp_common
 
-    all_tools = [*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
-    assert len(all_tools) == 8
+    all_tools = [*ALL_WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
+    assert len(all_tools) == 9
     for tool in all_tools:
         schema_json = json.dumps(tool.input_schema)
         assert "previewFingerprint" not in schema_json, tool.name

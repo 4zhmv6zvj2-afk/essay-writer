@@ -19,7 +19,7 @@ from mcp import ClientSession, types
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.shared.exceptions import MCPError
 
-from essay_writer.mcp.server_vnext import REVIEWER_TOOL_NAMES, WRITER_TOOL_NAMES
+from essay_writer.mcp.server_vnext import ALL_WRITER_TOOL_NAMES, REVIEWER_TOOL_NAMES
 
 _REPO_SRC = str(Path(__file__).resolve().parents[1] / "src")
 _CREDENTIAL_ENV_VARS = (
@@ -232,8 +232,8 @@ def test_vnext_live_stdio_full_five_phase_workflow_and_shutdown_resume(tmp_path:
                 assert w_init.instructions is not None
                 assert len(w_init.instructions.encode("utf-8")) < 6144
                 w_tools = await writer.list_tools()
-                assert len(w_tools.tools) == 7
-                assert tuple(t.name for t in w_tools.tools) == WRITER_TOOL_NAMES
+                assert len(w_tools.tools) == len(ALL_WRITER_TOOL_NAMES)
+                assert tuple(t.name for t in w_tools.tools) == ALL_WRITER_TOOL_NAMES
 
                 # Physical seat isolation over live stdio: writer seat refuses essay_review.
                 with pytest.raises(MCPError) as review_exc:
@@ -593,7 +593,7 @@ def test_vnext_flag_remains_accepted_stdio_compatibility_alias(tmp_path: Path) -
             async with ClientSession(w_read, w_write) as writer:
                 await writer.initialize()
                 w_tools = await writer.list_tools()
-                assert tuple(t.name for t in w_tools.tools) == WRITER_TOOL_NAMES
+                assert tuple(t.name for t in w_tools.tools) == ALL_WRITER_TOOL_NAMES
 
         async with stdio_client(reviewer_alias) as (r_read, r_write):
             async with ClientSession(r_read, r_write) as reviewer:
