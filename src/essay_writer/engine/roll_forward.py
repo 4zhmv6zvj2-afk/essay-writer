@@ -16,6 +16,8 @@ import hashlib
 import os
 import re
 import shutil
+import stat
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,6 +69,10 @@ ROLL_FORWARD_STAGE_NAMES: Final[dict[int, str]] = {
 
 _STAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:stage|phase)[\s:\-]+")
 _NUMERIC_STAGE_WITH_LABEL_RE: Final[re.Pattern[str]] = re.compile(r"^([1-5])(?:\s*[-:–—(].*)?$")
+_CN_STAGE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:第\s*+([1-5一二三四五])(?:\s*+(?:階段|阶段|步|部分))?|(?:階段|阶段)\s*+([1-5一二三四五]))(?:\s*+[-:–—(]\s*+.*)?$"
+)
+_CN_DIGIT_MAP: Final[dict[str, int]] = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5}
 
 _STAGE_1_ALIASES: Final[frozenset[str]] = frozenset(
     {
@@ -79,6 +85,24 @@ _STAGE_1_ALIASES: Final[frozenset[str]] = frozenset(
         "assignment brief",
         "contract",
         "intake",
+        "一",
+        "題目",
+        "题目",
+        "要求",
+        "功課要求",
+        "作業要求",
+        "作业要求",
+        "簡介",
+        "简介",
+        "語氣",
+        "语气",
+        "文風",
+        "文风",
+        "改題目",
+        "改题目",
+        "改要求",
+        "改語氣",
+        "改语气",
     }
 )
 _STAGE_2_ALIASES: Final[frozenset[str]] = frozenset(
@@ -95,6 +119,29 @@ _STAGE_2_ALIASES: Final[frozenset[str]] = frozenset(
         "claim graph",
         "argument plan",
         "evidence graph",
+        "二",
+        "資料",
+        "资料",
+        "文獻",
+        "文献",
+        "參考資料",
+        "参考资料",
+        "計劃",
+        "计划",
+        "大綱",
+        "大纲",
+        "結構",
+        "结构",
+        "論點",
+        "论点",
+        "搵料",
+        "搵資料",
+        "資料同計劃",
+        "文獻同大綱",
+        "重新計劃",
+        "重新计划",
+        "從頭計劃",
+        "从头计划",
     }
 )
 _STAGE_3_ALIASES: Final[frozenset[str]] = frozenset(
@@ -108,6 +155,19 @@ _STAGE_3_ALIASES: Final[frozenset[str]] = frozenset(
         "writing sheet & drafting",
         "rewrite",
         "redraft",
+        "三",
+        "寫作",
+        "写作",
+        "起草",
+        "草稿",
+        "初稿",
+        "重寫",
+        "重写",
+        "再寫",
+        "寫作單",
+        "写作单",
+        "草稿紙",
+        "草稿纸",
     }
 )
 _STAGE_4_ALIASES: Final[frozenset[str]] = frozenset(
@@ -121,6 +181,24 @@ _STAGE_4_ALIASES: Final[frozenset[str]] = frozenset(
         "check",
         "gates",
         "independent review",
+        "四",
+        "檢查",
+        "检查",
+        "修改",
+        "潤色",
+        "润色",
+        "校對",
+        "校对",
+        "審閱",
+        "审阅",
+        "審核",
+        "审核",
+        "核對",
+        "核对",
+        "改文",
+        "改下",
+        "執下",
+        "睇下",
     }
 )
 _STAGE_5_BLOCKED_ALIASES: Final[frozenset[str]] = frozenset(
@@ -141,6 +219,26 @@ _STAGE_5_BLOCKED_ALIASES: Final[frozenset[str]] = frozenset(
         "archived",
         "compile and export",
         "submit",
+        "五",
+        "導出",
+        "导出",
+        "匯出",
+        "汇出",
+        "生成word",
+        "生成 word",
+        "最終",
+        "最终",
+        "完成",
+        "歸檔",
+        "归档",
+        "封存",
+        "提交",
+        "交功課",
+        "交功课",
+        "出檔",
+        "出档",
+        "出word",
+        "出 word",
     }
 )
 
@@ -157,6 +255,18 @@ _UNRECOGNIZED_STAGE_MSG: Final[str] = (
     "I didn't recognise that stage. Choose Stage 4 (Verify and revise), or type Stage 1 (brief), "
     "Stage 2 (sources and plan), or Stage 3 (drafting)."
 )
+_FRESH_START_DOCX_REFUSAL_MSG: Final[str] = (
+    "Fresh start cannot be combined with an edited Word (.docx) file. "
+    "Remove the file to start fresh, or omit fresh_start to import your Word edits."
+)
+_FRESH_START_STAGE_REFUSAL_MSG: Final[str] = (
+    "Fresh start can only begin at Stage 2 (Evidence and plan) or Stage 1 (Brief and voice). "
+    "Omit fresh_start to revise an existing draft at Stage 3 or Stage 4."
+)
+_FRESH_START_STAGE_NEXT_STEP: Final[str] = (
+    "Choose Stage 2 (Evidence and plan) or Stage 1 (Brief and voice) for a fresh start, "
+    "or omit fresh_start for Stage 3 or Stage 4."
+)
 
 _EXCLUDED_COPY_DIRS: Final[frozenset[str]] = frozenset({".drafts", "backups"})
 _EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
@@ -167,6 +277,8 @@ _EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = frozenset(
         DRAFT_JSON_NAME,
         SOURCES_NAME,
         Path(STAGE_POINTER_REL).name,
+        ".decision-audit-cache.json",
+        ".decision-audit-provenance.json",
     }
 )
 _EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
@@ -209,10 +321,11 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         if raw == 5:
             raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
-    if not isinstance(raw, str):
+    if not isinstance(raw, str) or len(raw) > 256:
         raise RollForwardStageError(_UNRECOGNIZED_STAGE_MSG)
 
-    cleaned = " ".join(raw.strip().casefold().split())
+    normalized = unicodedata.normalize("NFKC", raw)
+    cleaned = " ".join(normalized.strip().casefold().split())
     if not cleaned:
         return 4
 
@@ -227,6 +340,14 @@ def parse_roll_forward_stage(raw: str | int | None) -> int:
         return 3
     if core in _STAGE_4_ALIASES:
         return 4
+
+    cn_match = _CN_STAGE_RE.fullmatch(core)
+    if cn_match is not None:
+        token = cn_match.group(1) or cn_match.group(2)
+        digit = _CN_DIGIT_MAP[token] if token in _CN_DIGIT_MAP else int(token)
+        if digit == 5:
+            raise RollForwardStageError(_STAGE_5_REFUSAL_MSG)
+        return digit
 
     num_match = _NUMERIC_STAGE_WITH_LABEL_RE.fullmatch(core)
     if num_match is not None:
@@ -249,21 +370,58 @@ def _remove_staging_tree(staging: Path, ws_root: Path) -> None:
         shutil.rmtree(resolved)
 
 
-def _should_exclude_file(name: str, rel_dir: Path) -> bool:
-    if name.endswith(".lock") or name.startswith(".tmp-"):
-        return True
+def _coerce_bool_arg(raw: object) -> bool:
+    """Accept only strict ``bool`` (or ``None`` as ``False``) for ``fresh_start``."""
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    raise ValueError("fresh_start must be a boolean.")
+
+
+def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False) -> bool:
     lowered = name.casefold()
+    if lowered.endswith((".lock", ".tmp")) or lowered.startswith(".tmp-"):
+        return True
     if rel_dir == Path("."):
         if lowered in _EXCLUDED_COPY_EXACT_FILES:
             return True
         if any(lowered.endswith(suffix) for suffix in _EXCLUDED_DELIVERABLE_SUFFIXES):
             return True
+        if fresh_start:
+            if lowered == "first-draft.md":
+                return True
+            if "-track-changes-" in lowered and lowered.endswith(".docx"):
+                return True
     if (rel_dir / name).as_posix().casefold() == STAGE_POINTER_REL.casefold():
         return True
     return False
 
 
-def _copy_parent_for_roll_forward(src_dir: Path, staging_dir: Path) -> None:
+def _read_regular_file_nofollow(path: Path) -> bytes | None:
+    """Read a regular file without following symlinks, returning ``None`` on errors or non-regular files."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = -1
+    try:
+        fd = os.open(path, flags)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb") as handle:
+            fd = -1
+            return handle.read()
+    except OSError:
+        return None
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
+def _copy_parent_for_roll_forward(
+    src_dir: Path,
+    staging_dir: Path,
+    *,
+    fresh_start: bool = False,
+) -> None:
     """Symlink-safe copy of a parent version folder excluding compiled deliverables and legacy files."""
     staging_dir.mkdir(parents=True, exist_ok=True)
     for dirpath, dirnames, filenames in os.walk(src_dir, followlinks=False):
@@ -277,32 +435,53 @@ def _copy_parent_for_roll_forward(src_dir: Path, staging_dir: Path) -> None:
         target_dir = staging_dir / rel
         target_dir.mkdir(parents=True, exist_ok=True)
         for name in sorted(filenames):
-            if _should_exclude_file(name, rel):
+            if _should_exclude_file(name, rel, fresh_start=fresh_start):
                 continue
             src_file = current / name
-            if src_file.is_symlink() or not src_file.is_file():
+            data = _read_regular_file_nofollow(src_file)
+            if data is None:
                 continue
-            replace_bytes(target_dir / name, src_file.read_bytes())
+            replace_bytes(target_dir / name, data)
 
 
 def roll_forward_sequence(
     parent_id: str,
     *,
-    target_stage: int | str | None = 4,
+    target_stage: int | str | None = None,
     edited_docx_path: Path | None = None,
     child_number: int | None = None,
+    fresh_start: bool = False,
 ) -> dict[str, Any]:
     """Atomically create a new child version from ``parent_id`` at ``target_stage`` (1–4).
 
     Never modifies ``parent_id``'s folder or ``sequence.db``. When ``edited_docx_path`` is
     supplied, imports the student's edited Word manuscript with deterministic Harvard-to-``@S#``
     re-linking and stores a copy at ``imported-edits.docx`` inside the new child folder.
+    When ``fresh_start=True``, starts at Stage 2 by default (or Stage 1 when requested),
+    keeping brief, voice profile, research files, saved sources, and append-only provenance
+    while clearing the old claim graph, writing sheet, draft, and review verdicts.
     """
+    if not isinstance(fresh_start, bool):
+        raise TypeError("fresh_start must be a boolean.")
     parsed = parse_sequence_id(parent_id)
     if parsed is None:
         raise ValueError(f"{parent_id!r} is not a valid version ID (for example MOD101-1).")
     module, parent_num = parsed
-    stage = parse_roll_forward_stage(target_stage)
+    if fresh_start:
+        if edited_docx_path is not None:
+            raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
+        if target_stage is None or (isinstance(target_stage, str) and not target_stage.strip()):
+            stage = 2
+        else:
+            stage = parse_roll_forward_stage(target_stage)
+            if stage not in (1, 2):
+                raise RollForwardStageError(
+                    _FRESH_START_STAGE_REFUSAL_MSG,
+                    code="invalid-roll-forward-stage",
+                    next_step=_FRESH_START_STAGE_NEXT_STEP,
+                )
+    else:
+        stage = parse_roll_forward_stage(target_stage)
 
     if is_archived(module):
         raise ValueError(f"{module} is archived. Reopen {module} before starting a new version.")
@@ -374,7 +553,7 @@ def roll_forward_sequence(
     word_result: WordImportResult | None = None
     try:
         _remove_staging_tree(staging, ws_root)
-        _copy_parent_for_roll_forward(src_dir, staging)
+        _copy_parent_for_roll_forward(src_dir, staging, fresh_start=fresh_start)
 
         staging_db = staging / SEQUENCE_DB_NAME
         staging_store = SequenceStore(child_id, db_path=staging_db)
@@ -405,6 +584,7 @@ def roll_forward_sequence(
             parent_id=parent_id,
             imported_docx_sha256=word_result.docx_sha256 if word_result is not None else None,
             tutor_comments=imported_tutor_comments,
+            fresh_start=fresh_start,
         )
 
         # Remove transient staging lock file before publishing.
@@ -431,6 +611,7 @@ def roll_forward_sequence(
         "target_stage": stage,
         "stage_label": ROLL_FORWARD_STAGE_NAMES[stage],
         "phase": child_phase,
+        "fresh_start": fresh_start,
         "from_docx": word_result is not None,
         "imported_docx_sha256": word_result.docx_sha256 if word_result is not None else None,
         "relinked_citations": word_result.relinked_citations if word_result is not None else 0,
@@ -601,6 +782,7 @@ class RollForwardPlan:
     parent_archived: bool
     parent_phase: str
     module_archived: bool
+    fresh_start: bool = False
 
     def build_payload(self, *, kind: str) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -611,6 +793,7 @@ class RollForwardPlan:
             "child_id": self.child_id,
             "child_num": self.child_num,
             "target_stage": self.target_stage,
+            "fresh_start": self.fresh_start,
             "from_docx": self.edited_docx_path is not None,
             "parent_archived": self.parent_archived,
             "edited_docx_path": (
@@ -634,18 +817,43 @@ def prepare_roll_forward_plan(
     require_docx: bool,
 ) -> RollForwardPlan:
     """Validate stage, edited ``.docx`` SHA-256, workspace symlinks, and parent state without mutating disk."""
+    fresh_start = _coerce_bool_arg(args.get("fresh_start"))
+    if fresh_start:
+        if require_docx:
+            raise ValueError(
+                "Fresh start cannot be used with edited Word (.docx) uploads. "
+                "Use essay_project(action='clone', fresh_start=true) instead."
+            )
+        for key in ("source_path", "file_path", "name"):
+            raw_val = args.get(key)
+            if raw_val is not None and (not isinstance(raw_val, str) or bool(raw_val.strip())):
+                raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
+
     raw_start_stage = args.get("start_stage")
     has_explicit_start_stage = raw_start_stage is not None and (
         not isinstance(raw_start_stage, str) or bool(raw_start_stage.strip())
     )
-    parsed_stage = parse_roll_forward_stage(raw_start_stage) if has_explicit_start_stage else 4
-
-    edited_docx_path = resolve_roll_forward_source_docx(
-        args,
-        require_file=require_docx,
-        active_module=module,
-        parent_id=parent_id,
-    )
+    if fresh_start:
+        if has_explicit_start_stage:
+            parsed_stage = parse_roll_forward_stage(raw_start_stage)
+            if parsed_stage not in (1, 2):
+                raise RollForwardStageError(
+                    _FRESH_START_STAGE_REFUSAL_MSG,
+                    code="invalid-roll-forward-stage",
+                    next_step=_FRESH_START_STAGE_NEXT_STEP,
+                )
+        else:
+            parsed_stage = 2
+            has_explicit_start_stage = True
+        edited_docx_path: Path | None = None
+    else:
+        parsed_stage = parse_roll_forward_stage(raw_start_stage) if has_explicit_start_stage else 4
+        edited_docx_path = resolve_roll_forward_source_docx(
+            args,
+            require_file=require_docx,
+            active_module=module,
+            parent_id=parent_id,
+        )
     edited_docx_sha256: str | None = None
     if edited_docx_path is not None:
         edited_bytes = read_docx_bytes_bounded(edited_docx_path)
@@ -687,6 +895,7 @@ def prepare_roll_forward_plan(
         parent_archived=parent_archived,
         parent_phase=parent_phase,
         module_archived=is_archived(module),
+        fresh_start=fresh_start,
     )
 
 
@@ -699,16 +908,33 @@ def execute_roll_forward_payload(
     kind = str(payload.get("kind") or "roll_forward")
     module = str(payload["module"])
     parent_id = str(payload["parent_id"])
+    parsed_parent = parse_sequence_id(parent_id)
+    if parsed_parent is None or parsed_parent[0] != module:
+        raise ValueError(f"{parent_id} does not belong to module {module}.")
+    fresh_start = _coerce_bool_arg(payload.get("fresh_start"))
+    default_stage = 2 if fresh_start else 4
     raw_stage: str | int | None = (
         override_stage
         if override_stage is not None
         and (not isinstance(override_stage, str) or override_stage.strip())
-        else payload.get("target_stage", 4)
+        else payload.get("target_stage", default_stage)
     )
     effective_stage = parse_roll_forward_stage(raw_stage)
+    if fresh_start and effective_stage not in (1, 2):
+        raise RollForwardStageError(
+            _FRESH_START_STAGE_REFUSAL_MSG,
+            code="invalid-roll-forward-stage",
+            next_step=_FRESH_START_STAGE_NEXT_STEP,
+        )
 
     edited_path: Path | None = None
     raw_edited = payload.get("edited_docx_path")
+    if (
+        fresh_start
+        and raw_edited is not None
+        and (not isinstance(raw_edited, str) or bool(raw_edited.strip()))
+    ):
+        raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
     if isinstance(raw_edited, str) and raw_edited.strip():
         edited_path = Path(raw_edited)
         refuse_absolute_symlink_chain(edited_path)
@@ -749,6 +975,7 @@ def execute_roll_forward_payload(
             parent_id,
             target_stage=effective_stage,
             edited_docx_path=edited_path,
+            fresh_start=fresh_start,
         )
     except BaseException:
         if reopened_module and saved_archived_bytes is not None:

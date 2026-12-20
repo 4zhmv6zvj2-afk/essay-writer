@@ -1664,4 +1664,458 @@ def test_build_elicitation_request_roll_forward_and_reopen_copy_and_skill_budget
     assert "(Recommended) Stage 4 — Verify and revise" in skill_rules
     assert "Cancel — keep Version 1 as it is" in skill_rules
     assert "reopen_archived_module=true" in skill_rules
+    assert "fresh_start=true" in skill_rules
+    assert "重新做" in skill_rules
+    assert (
+        "(Recommended) Start Version <N+1> fresh from Stage 2 — Evidence & Plan "
+        "(keep brief, voice & research; clear old plan and draft)"
+    ) in skill_rules
+    assert (
+        "Revise existing draft at Stage 4 — Verify & Revise (keep current plan and draft)"
+    ) in skill_rules
     assert len(vnext_instructions().encode("utf-8")) < 6000
+
+
+# ---------------------------------------------------------------------------
+# 7. Fresh-Start Roll-Forward MCP Flows, Popups, Reopen, Refusals & Schema
+# ---------------------------------------------------------------------------
+
+
+def test_fresh_start_mcp_clone_refusals_stage_preview_reopen_and_popup_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.ir import PendingAction
+    from essay_writer.mcp.schemas import WRITER_TOOL_SPECS
+
+    # Schema exposes fresh_start only on essay_project, not essay_intake.
+    proj_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_project")
+    intake_spec = next(spec for spec in WRITER_TOOL_SPECS if spec.name == "essay_intake")
+    assert proj_spec.input_schema["properties"]["fresh_start"] == {"type": "boolean"}
+    assert "fresh_start" not in intake_spec.input_schema["properties"]
+
+    module = "URB9610"
+    v1_id, v1_folder, v1_docx = _compile_v1_via_mcp(tmp_path, monkeypatch, module=module)
+    edited_docx = _make_edited_docx(
+        v1_docx, tmp_path / "fresh-refuse.docx", include_unverified=False
+    )
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # 1. Refusals: edited docx aliases, upload_file(rollForward=True), Stages 3-5, non-bool fresh_start.
+    for bad_file_args in (
+        {"file_path": str(edited_docx)},
+        {"source_path": str(edited_docx)},
+        {"name": "edited.docx"},
+        {"file_path": 123},
+        {"source_path": ["a.docx"]},
+        {"name": 456},
+    ):
+        res_file = dispatch_writer_tool(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "fresh_start": True,
+                **bad_file_args,
+            },
+        )
+        assert res_file.is_error is True, bad_file_args
+        assert res_file.structured_content is not None
+        assert res_file.structured_content["error_code"] == "invalid-input"
+
+    res_upload = dispatch_writer_tool(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": v1_id,
+            "file_path": str(edited_docx),
+            "rollForward": True,
+            "fresh_start": True,
+        },
+    )
+    assert res_upload.is_error is True
+    assert res_upload.structured_content is not None
+    assert res_upload.structured_content["error_code"] == "invalid-input"
+
+    for bad_stage in ("3", 3, "4", 4, "5", 5, "revise", "compile"):
+        res_stage = dispatch_writer_tool(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "fresh_start": True,
+                "start_stage": bad_stage,
+            },
+        )
+        assert res_stage.is_error is True, bad_stage
+        assert res_stage.structured_content is not None
+        assert res_stage.structured_content["error_code"] == "invalid-roll-forward-stage"
+
+    from essay_writer.engine.roll_forward import execute_roll_forward_payload
+
+    with pytest.raises(ValueError, match="fresh_start must be a boolean"):
+        execute_roll_forward_payload(
+            {
+                "kind": "roll_forward",
+                "module": module,
+                "parent_id": v1_id,
+                "fresh_start": "false",
+                "target_stage": 2,
+            }
+        )
+
+    assert not sequence_dir(module, 2).exists()
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+    # 2. Direct clone(fresh_start=True) runs straight to Stage 2 (even if client supports elicitation!).
+    caps = {"elicitation": {"form": {}}}
+    r2 = _writer_ok(
+        "essay_project",
+        {"action": "clone", "module": module, "parent": v1_id, "fresh_start": True},
+    )
+    assert r2["essay_id"] == f"{module}-2"
+    assert r2["phase"] == "EVIDENCE_GRAPH"
+    assert r2["data"]["roll_forward"]["fresh_start"] is True
+    assert "fresh" in r2["summary"].casefold()
+    assert "stage 2" in r2["summary"].casefold()
+    assert "provenance" in r2["summary"].casefold()
+
+    # 3. stage_preview=True stages fresh-start roll_forward elicitation copy, confirms Stage 2 / Stage 1, refuses Stage 3/4.
+    async def _run_stage_preview() -> None:
+        sess_preview = _FakeElicitSession(
+            response=types.ElicitResult(action="accept", content={"decision": "confirm"})
+        )
+        res_prev_s2 = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "fresh_start": True,
+                "stage_preview": True,
+            },
+            client_capabilities=caps,
+            session=sess_preview,
+        )
+        assert res_prev_s2.is_error is False
+        assert res_prev_s2.structured_content is not None
+        assert res_prev_s2.structured_content["essay_id"] == f"{module}-3"
+        assert res_prev_s2.structured_content["phase"] == "EVIDENCE_GRAPH"
+        assert len(sess_preview.calls) == 1
+        props_s2 = sess_preview.calls[0]["requested_schema"]["properties"]
+        assert (
+            props_s2["decision"]["oneOf"][0]["title"] == "Stage 2 — Evidence and plan (Recommended)"
+        )
+        assert props_s2["decision"]["oneOf"][1]["title"] == "Cancel — keep Version 1 as it is"
+        assert "Stage 1" in props_s2["other_stage"]["description"]
+
+        sess_s1 = _FakeElicitSession(
+            response=types.ElicitResult(
+                action="accept", content={"decision": "confirm", "other_stage": "1"}
+            )
+        )
+        res_prev_s1 = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "fresh_start": True,
+                "stage_preview": True,
+            },
+            client_capabilities=caps,
+            session=sess_s1,
+        )
+        assert res_prev_s1.is_error is False
+        assert res_prev_s1.structured_content is not None
+        assert res_prev_s1.structured_content["essay_id"] == f"{module}-4"
+        assert res_prev_s1.structured_content["phase"] == "INGEST_CONTRACT"
+
+        for bad_override in ("3", "4"):
+            sess_bad = _FakeElicitSession(
+                response=types.ElicitResult(
+                    action="accept",
+                    content={"decision": "confirm", "other_stage": bad_override},
+                )
+            )
+            res_bad = await dispatch_writer_tool_async(
+                "essay_project",
+                {
+                    "action": "clone",
+                    "module": module,
+                    "parent": v1_id,
+                    "fresh_start": True,
+                    "stage_preview": True,
+                },
+                client_capabilities=caps,
+                session=sess_bad,
+            )
+            assert res_bad.is_error is True, bad_override
+            assert res_bad.structured_content is not None
+            assert res_bad.structured_content["error_code"] == "invalid-roll-forward-stage"
+
+        assert not sequence_dir(module, 5).exists()
+
+        # 4. Manually archived module stages reopen_module_roll_forward with fresh_start=True.
+        _writer_ok("essay_project", {"action": "archive", "module": module})
+        assert is_archived(module) is True
+        marker = archived_path(module)
+        marker_bytes = marker.read_bytes()
+
+        for bad_override in ("3", "4"):
+            sess_reopen_bad = _FakeElicitSession(
+                response=types.ElicitResult(
+                    action="accept",
+                    content={"decision": "confirm", "other_stage": bad_override},
+                )
+            )
+            res_rb = await dispatch_writer_tool_async(
+                "essay_project",
+                {
+                    "action": "clone",
+                    "module": module,
+                    "parent": v1_id,
+                    "fresh_start": True,
+                },
+                client_capabilities=caps,
+                session=sess_reopen_bad,
+            )
+            assert res_rb.is_error is True
+            assert res_rb.structured_content is not None
+            assert res_rb.structured_content["error_code"] == "invalid-roll-forward-stage"
+            assert is_archived(module) is True
+            assert marker.read_bytes() == marker_bytes
+            assert not sequence_dir(module, 5).exists()
+
+        sess_reopen_s1 = _FakeElicitSession(
+            response=types.ElicitResult(
+                action="accept", content={"decision": "confirm", "other_stage": "1"}
+            )
+        )
+        res_ro = await dispatch_writer_tool_async(
+            "essay_project",
+            {
+                "action": "clone",
+                "module": module,
+                "parent": v1_id,
+                "fresh_start": True,
+            },
+            client_capabilities=caps,
+            session=sess_reopen_s1,
+        )
+        assert res_ro.is_error is False
+        assert res_ro.structured_content is not None
+        assert res_ro.structured_content["essay_id"] == f"{module}-5"
+        assert res_ro.structured_content["phase"] == "INGEST_CONTRACT"
+        assert res_ro.structured_content["data"]["reopened_module"] is True
+        assert is_archived(module) is False
+        reopen_props = sess_reopen_s1.calls[0]["requested_schema"]["properties"]
+        assert reopen_props["decision"]["oneOf"] == [
+            {"const": "confirm", "title": f"Reopen {module} and start Version 5 (Recommended)"},
+            {"const": "discard", "title": f"Cancel — keep {module} and Version 1 archived"},
+        ]
+        assert (
+            "to keep the selected stage (Stage 1 or Stage 2; brief and voice stay as-is on Stage 2)"
+            in reopen_props["other_stage"]["description"]
+        )
+        assert "fresh start" in reopen_props["other_stage"]["description"].casefold()
+
+    anyio.run(_run_stage_preview)
+
+    # 5. Popup copy unit check for fresh_start Stage 1 and Stage 2.
+    s1_pending = PendingAction(
+        tx_id="tx-1111111111111111",
+        action="roll_forward",
+        summary="Start Version 2 fresh",
+        diff_preview="Fresh start Stage 1",
+        base_ir_sha256="a" * 64,
+        payload={
+            "kind": "roll_forward",
+            "module": module,
+            "parent_id": v1_id,
+            "parent_num": 1,
+            "child_id": f"{module}-2",
+            "child_num": 2,
+            "target_stage": 1,
+            "fresh_start": True,
+            "from_docx": False,
+            "parent_archived": True,
+        },
+        created_at="2026-07-01T00:00:00+00:00",
+    )
+    s1_req = build_elicitation_request(s1_pending)
+    assert "Stage 1" in s1_req["params"]["message"]
+    s1_props = s1_req["params"]["requestedSchema"]["properties"]
+    assert s1_props["decision"]["oneOf"][1]["title"] == "Cancel — keep Version 1 as it is"
+    assert "Stage 2" in s1_props["other_stage"]["description"]
+
+    # Tampered string fresh_start is treated as non-fresh-start; bool target_stage=True falls back to Stage 2.
+    tampered_str_pending = PendingAction(
+        tx_id="tx-2222222222222222",
+        action="roll_forward",
+        summary="Tampered fresh_start",
+        diff_preview="Tampered payload",
+        base_ir_sha256="a" * 64,
+        payload={
+            "kind": "roll_forward",
+            "module": module,
+            "parent_id": v1_id,
+            "parent_num": 1,
+            "child_id": f"{module}-2",
+            "child_num": 2,
+            "target_stage": 2,
+            "fresh_start": "false",
+            "from_docx": False,
+            "parent_archived": True,
+        },
+        created_at="2026-07-01T00:00:00+00:00",
+    )
+    tampered_str_req = build_elicitation_request(tampered_str_pending)
+    assert tampered_str_req["params"]["requestedSchema"]["properties"]["decision"]["oneOf"][0][
+        "title"
+    ] == ("Stage 4 — Verify and revise (Recommended)")
+
+    bool_stage_pending = PendingAction(
+        tx_id="tx-3333333333333333",
+        action="roll_forward",
+        summary="Bool target_stage",
+        diff_preview="Bool stage payload",
+        base_ir_sha256="a" * 64,
+        payload={
+            "kind": "roll_forward",
+            "module": module,
+            "parent_id": v1_id,
+            "parent_num": 1,
+            "child_id": f"{module}-2",
+            "child_num": 2,
+            "target_stage": True,
+            "fresh_start": True,
+            "from_docx": False,
+            "parent_archived": True,
+        },
+        created_at="2026-07-01T00:00:00+00:00",
+    )
+    bool_stage_req = build_elicitation_request(bool_stage_pending)
+    assert bool_stage_req["params"]["requestedSchema"]["properties"]["decision"]["oneOf"][0][
+        "title"
+    ] == ("Stage 2 — Evidence and plan (Recommended)")
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+@pytest.mark.parametrize(
+    "bad_bool",
+    ["true", "false", "yes", "no", "1", "0", "", "maybe", 1, 0, 2],
+)
+def test_fresh_start_rejects_non_boolean_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_bool: Any,
+) -> None:
+    module = "URB9611"
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    v1_id = f"{module}-1"
+    SequenceStore(v1_id).initialize()
+    res = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "clone",
+            "module": module,
+            "parent": v1_id,
+            "fresh_start": bad_bool,
+        },
+    )
+    assert res.is_error is True, repr(bad_bool)
+    assert res.structured_content is not None
+    assert res.structured_content["error_code"] == "invalid-input"
+    assert not sequence_dir(module, 2).exists()
+
+
+def test_roll_forward_preview_sanitizes_edited_docx_filename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.roll_forward import RollForwardPlan
+    from essay_writer.mcp import common as mcp_common
+
+    module = "URB9612"
+    v1_id, v1_folder, v1_docx = _compile_v1_via_mcp(tmp_path, monkeypatch, module=module)
+    v1_hashes = _snapshot_tree_hashes(v1_folder)
+
+    # 1. End-to-end check with a real .docx whose filename contains bidi/control/tag chars.
+    dirty_real_name = "essay\x07\x0b\x1f\u200f\u202e\u2066\U000e0041-" + ("A" * 100) + ".docx"
+    dirty_real_path = tmp_path / dirty_real_name
+    dirty_real_path.write_bytes(v1_docx.read_bytes())
+
+    e2e_res = _writer_ok(
+        "essay_intake",
+        {
+            "action": "upload_file",
+            "essay_id": v1_id,
+            "file_path": str(dirty_real_path),
+            "rollForward": True,
+            "stage_preview": True,
+        },
+    )
+    e2e_preview = str(e2e_res["data"]["confirmation"]["pending"]["diff_preview"])
+    file_lines = [
+        line for line in e2e_preview.splitlines() if line.startswith("Edited Word file: ")
+    ]
+    assert len(file_lines) == 1
+    e2e_shown = file_lines[0].removeprefix("Edited Word file: ")
+    assert len(e2e_shown) <= 80
+    for forbidden in ("\x07", "\x0b", "\x1f", "\u200f", "\u202e", "\u2066", "\U000e0041"):
+        assert forbidden not in e2e_preview
+
+    # 2. Direct handle_roll_forward_request check covering newline/CR spoofing for BOTH
+    #    normal roll_forward and reopen_module_roll_forward preview paths.
+    spoofed_name = (
+        "draft\nFake line: approved\r\x07\x0b\x1f\u200f\u202e\u2066\U000e0041-"
+        + ("B" * 100)
+        + ".docx"
+    )
+    for is_mod_archived in (False, True):
+        plan = RollForwardPlan(
+            module=module,
+            parent_num=1,
+            parent_id=v1_id,
+            child_num=2,
+            child_id=f"{module}-2",
+            target_stage=4,
+            stage_label="Verify and revise",
+            has_explicit_start_stage=False,
+            edited_docx_path=Path(spoofed_name),
+            edited_docx_sha256="a" * 64,
+            parent_ir_sha256="b" * 64,
+            parent_archived=True,
+            parent_phase="COMPLETE",
+            module_archived=is_mod_archived,
+            fresh_start=False,
+        )
+        monkeypatch.setattr(mcp_common, "prepare_roll_forward_plan", lambda _p=plan, **_kw: _p)
+        res = mcp_common.handle_roll_forward_request(
+            "essay_project",
+            "clone",
+            {"module": module, "parent": v1_id, "stage_preview": True},
+            client_capabilities=None,
+            require_docx=False,
+            require_module=True,
+        )
+        assert res.is_error is False
+        assert res.structured_content is not None
+        diff_preview = str(
+            res.structured_content["data"]["confirmation"]["pending"]["diff_preview"]
+        )
+        assert not any(line.startswith("Fake line:") for line in diff_preview.splitlines()), (
+            f"newline spoofing leaked (archived={is_mod_archived}): {diff_preview!r}"
+        )
+        preview_file_lines = [
+            line for line in diff_preview.splitlines() if line.startswith("Edited Word file: ")
+        ]
+        assert len(preview_file_lines) == 1
+        shown_name = preview_file_lines[0].removeprefix("Edited Word file: ")
+        assert len(shown_name) <= 80
+        assert shown_name.endswith("...")
+        for forbidden in ("\x07", "\x0b", "\x1f", "\r", "\u200f", "\u202e", "\u2066", "\U000e0041"):
+            assert forbidden not in diff_preview
+
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes

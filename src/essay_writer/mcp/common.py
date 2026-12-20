@@ -764,6 +764,13 @@ def format_roll_forward_summary(
     stage = int(rolled["target_stage"])
     stage_label = str(rolled["stage_label"])
     prefix = f"Reopened {rolled['module']} and started " if reopened_module else "Started "
+    if rolled.get("fresh_start"):
+        parent_state = "archived and untouched" if rolled.get("parent_archived") else "untouched"
+        return (
+            f"{prefix}{child_id} fresh from {parent_id} at Stage {stage} ({stage_label}), "
+            "keeping your brief, voice profile, research files, and provenance while clearing "
+            f"the old argument plan and draft. {parent_id} stays {parent_state}."
+        )
     if rolled.get("from_docx"):
         relinked = int(rolled.get("relinked_citations") or 0)
         unrec = rolled.get("unrecognized_citations") or []
@@ -842,20 +849,46 @@ def handle_roll_forward_request(
         reopen_confirmed = coerce_bool(args.get("reopen_archived_module"), default=False)
         payload_reopen = plan.build_payload(kind="reopen_module_roll_forward")
         if not reopen_confirmed or stage_preview:
-            preview_lines = [
-                f"Module {mod} is currently archived.",
-                f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
-                f"Version {child_num} ({child_id}) will open at Stage {plan.target_stage} — {plan.stage_label}.",
-            ]
-            if plan.edited_docx_path is not None:
-                preview_lines.append(f"Edited Word file: {plan.edited_docx_path.name}")
+            if plan.fresh_start:
+                preview_lines = [
+                    f"Module {mod} is currently archived.",
+                    f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
+                    f"Version {child_num} ({child_id}) will start fresh at Stage {plan.target_stage} — {plan.stage_label}.",
+                    "Keeps your brief, voice profile, research files, and provenance; clears the old plan and draft.",
+                ]
+                reopen_summary = (
+                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
+                    f"({child_id}) fresh at Stage {plan.target_stage} ({plan.stage_label}) — "
+                    "keeping your brief, voice profile, research files, and provenance while "
+                    "clearing the old plan and draft — and leaving "
+                    f"Version {parent_num} ({parent_id}) permanently archived."
+                )
+                reopen_return_summary = (
+                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
+                    f"fresh at Stage {plan.target_stage} ({plan.stage_label}) while keeping "
+                    f"Version {parent_num} permanently archived, or cancel to leave both untouched."
+                )
+            else:
+                preview_lines = [
+                    f"Module {mod} is currently archived.",
+                    f"Version {parent_num} ({parent_id}) will stay permanently archived and untouched.",
+                    f"Version {child_num} ({child_id}) will open at Stage {plan.target_stage} — {plan.stage_label}.",
+                ]
+                if plan.edited_docx_path is not None:
+                    safe_name = sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+                    preview_lines.append(f"Edited Word file: {safe_name}")
+                reopen_summary = (
+                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
+                    f"({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived."
+                )
+                reopen_return_summary = (
+                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
+                    f"while keeping Version {parent_num} permanently archived, or cancel to leave both untouched."
+                )
             pending = stage_roll_forward_action(
                 parent_id=parent_id,
                 action="reopen_module_roll_forward",
-                summary=(
-                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
-                    f"({child_id}) while keeping Version {parent_num} ({parent_id}) permanently archived."
-                ),
+                summary=reopen_summary,
                 diff_preview="\n".join(preview_lines),
                 base_ir_sha256=plan.parent_ir_sha256,
                 payload=payload_reopen,
@@ -865,10 +898,7 @@ def handle_roll_forward_request(
                 tool=tool,
                 action=action,
                 ok=True,
-                summary=(
-                    f"{mod} is archived. Confirm to reopen {mod} and start Version {child_num} "
-                    f"while keeping Version {parent_num} permanently archived, or cancel to leave both untouched."
-                ),
+                summary=reopen_return_summary,
                 essay_id=parent_id,
                 phase=plan.parent_phase,
                 data={
@@ -901,21 +931,41 @@ def handle_roll_forward_request(
     wants_popup = stage_preview or (not plan.has_explicit_start_stage and wants_elicitation)
     payload_rf = plan.build_payload(kind="roll_forward")
     if wants_popup:
-        preview_lines = [
-            f"Parent version: {parent_id} ({'archived and untouched' if plan.parent_archived else 'unchanged'})",
-            f"New version: {child_id}",
-            f"Recommended stage: Stage {plan.target_stage} — {plan.stage_label}",
-        ]
-        if plan.edited_docx_path is not None:
-            preview_lines.append(f"Edited Word file: {plan.edited_docx_path.name}")
-        lead_summary = (
-            f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
-            f"Start Version {child_num} ({child_id}) at Stage {plan.target_stage} "
-            f"({plan.stage_label})?"
-            if plan.parent_archived
-            else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
-            f"at Stage {plan.target_stage} ({plan.stage_label})?"
-        )
+        if plan.fresh_start:
+            preview_lines = [
+                f"Parent version: {parent_id} ({'archived and untouched' if plan.parent_archived else 'unchanged'})",
+                f"New version: {child_id}",
+                f"Starting stage: Stage {plan.target_stage} — {plan.stage_label} (fresh start)",
+                "Keeps: brief, voice profile, research files, and provenance.",
+                "Clears: old argument plan, writing sheet, draft, and review verdicts.",
+            ]
+            lead_summary = (
+                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                f"Start Version {child_num} ({child_id}) fresh at Stage {plan.target_stage} "
+                f"({plan.stage_label}), keeping your brief, voice profile, research files, and "
+                "provenance while clearing the old plan and draft?"
+                if plan.parent_archived
+                else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
+                f"fresh at Stage {plan.target_stage} ({plan.stage_label}), keeping your brief, voice "
+                "profile, research files, and provenance while clearing the old plan and draft?"
+            )
+        else:
+            preview_lines = [
+                f"Parent version: {parent_id} ({'archived and untouched' if plan.parent_archived else 'unchanged'})",
+                f"New version: {child_id}",
+                f"Recommended stage: Stage {plan.target_stage} — {plan.stage_label}",
+            ]
+            if plan.edited_docx_path is not None:
+                safe_name = sanitize_preview_line(plan.edited_docx_path.name, max_chars=80)
+                preview_lines.append(f"Edited Word file: {safe_name}")
+            lead_summary = (
+                f"Your finished essay (Version {parent_num}) is safely archived and won't be changed. "
+                f"Start Version {child_num} ({child_id}) at Stage {plan.target_stage} "
+                f"({plan.stage_label})?"
+                if plan.parent_archived
+                else f"Version {parent_num} stays untouched. Start Version {child_num} ({child_id}) "
+                f"at Stage {plan.target_stage} ({plan.stage_label})?"
+            )
         pending = stage_roll_forward_action(
             parent_id=parent_id,
             action="roll_forward",
