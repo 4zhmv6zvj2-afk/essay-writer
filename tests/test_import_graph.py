@@ -346,7 +346,8 @@ def test_the_walk_covers_vendor_and_package_inits() -> None:
     assert "install" in graph.modules
     assert "mcp" in graph.modules
     assert "research" in graph.modules
-    assert "specialists" in graph.modules
+    assert "specialists" not in graph.modules
+    assert not (PACKAGE / "specialists").exists()
     assert "store" in graph.modules
     assert "prompts" in graph.modules
     assert "word" in graph.modules
@@ -568,9 +569,9 @@ def test_search_results_json_is_owned_by_search_state() -> None:
         assert '/ "search-results.json"' not in source, rel
 
 
-def test_specialists_writer_is_retired() -> None:
-    """specialists/writer.py is retired; cover and brief rules live in brief/cover_spec.py and brief/assignment_gate.py."""
-    assert not (PACKAGE / "specialists" / "writer.py").exists()
+def test_specialists_package_is_retired() -> None:
+    """specialists/ is retired; chat language lives in install/first_run_host.py."""
+    assert not (PACKAGE / "specialists").exists()
 
 
 def test_brief_never_imports_word_and_pure_brief_leaves_stay_below_assignment_gate() -> None:

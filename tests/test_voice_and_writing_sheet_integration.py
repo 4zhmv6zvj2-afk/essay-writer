@@ -18,7 +18,6 @@ from essay_writer.install.mac_handoff import (
     sequence_mac_deliverables_dir,
 )
 from essay_writer.prompt_loader import raw as prompt_text
-from essay_writer.prompt_loader import sections as prompt_sections
 from essay_writer.word.writing_sheet import (
     DRAFT_PLACEHOLDER,
     WRITING_SHEET_NAME,
@@ -356,12 +355,8 @@ def test_writing_sheet_create_mac_mirror_edit_import_and_confinement(
     assert up_preview["total_words"] == import_preview["total_words"]
 
 
-def test_prompts_carry_voice_ceiling_and_no_banned_tools() -> None:
-    """Surviving prompts carry voice_ceiling, second-language review rules, and zero banned tools."""
-    craft = prompt_sections("craft/voice.md")
-    assert "voice_ceiling" in craft
-    assert "everyday academic vocabulary" in craft["voice_ceiling"].casefold()
-
+def test_prompts_carry_voice_rules_and_no_banned_tools() -> None:
+    """Surviving prompts carry second-language review rules and zero banned tools."""
     review_rules = prompt_text("reviewer/review.md")
     assert "second-language" in review_rules.casefold()
 
@@ -375,7 +370,6 @@ def test_prompts_carry_voice_ceiling_and_no_banned_tools() -> None:
 
     all_text = "\n".join(
         [
-            craft["voice_ceiling"],
             review_rules,
             vnext_antigravity_rules,
             prompt_text("vnext/instructions.md"),

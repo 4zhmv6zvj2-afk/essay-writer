@@ -1,4 +1,4 @@
-"""Focused unit tests for surviving shared helpers: draft_length, roll_forward, user_place, basics_opening."""
+"""Focused unit tests for surviving shared helpers: draft_length, roll_forward, basics_opening."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from essay_writer.word.draft_length import (
     student_review_text,
     trim_model_line,
 )
-from essay_writer.workspace import roll_forward, user_place
-from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace import roll_forward
+from essay_writer.workspace.paths import essay_dir
 
 
 def test_draft_length_trim_split_reopen_and_student_review_text() -> None:
@@ -140,57 +140,6 @@ def test_roll_forward_persistence_and_keeper_filtering(workspace: Path) -> None:
     assert filtered["openalex"]["hits"] == [{"doi": "10.1000/new-1"}]
     assert filtered["consensus"]["hits"] == []
     assert filtered["unpaywall"] == [{"doi": "10.1000/new-1"}]
-
-
-def test_user_place_chat_place_master_word_and_finished_copies(
-    workspace: Path, tmp_path: Path, monkeypatch
-) -> None:
-    """user_place formats safe chat places, resolves master docx choices, and lists known copies."""
-    assert user_place.chat_place(None) == user_place.CHAT_PLACE
-    assert user_place.chat_place("") == user_place.CHAT_PLACE
-    assert user_place.chat_place("/Volumes/ResearchDrive/Essay") == user_place.NAMED_PLACE
-    assert user_place.chat_place("Documents/Essays")
-
-    seq = open_sequence()
-    out = work_dir(seq) / "output"
-    out.mkdir(parents=True, exist_ok=True)
-    # Missing expected file with another docx asks the student and blocks auto-pick.
-    (out / "renamed-draft.docx").write_bytes(b"PK\x03\x04")
-    (out / "annotation.docx").write_bytes(b"PK\x03\x04")
-    asked = user_place.master_word(seq)
-    assert asked["master_ask"] is True
-    assert asked["block_confirm"] is True
-    assert asked["choices"] == ["renamed-draft.docx"]
-
-    # Naming the master explicitly selects it.
-    picked = user_place.master_word(seq, master="renamed-draft.docx")
-    assert picked["master"] == "renamed-draft.docx"
-    assert picked["master_ask"] is False
-
-    # Present expected file is selected automatically.
-    expected = out / f"{seq}.docx"
-    expected.write_bytes(b"PK\x03\x04")
-    auto = user_place.master_word(seq, named_folder=str(out))
-    assert auto["master"] == f"{seq}.docx"
-    assert auto["expected_present"] is True
-
-    # finished_word_copies includes both student output and mounted Documents copy when present.
-    docs = tmp_path / "Documents"
-    docs.mkdir()
-    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", str(docs))
-    from essay_writer.install.mac_handoff import sequence_mac_deliverables_dir
-
-    seq_mac = sequence_mac_deliverables_dir(seq)
-    assert seq_mac is not None
-    final_copy = seq_mac / f"{ESSAY}-final.docx"
-    final_copy.parent.mkdir(parents=True, exist_ok=True)
-    final_copy.write_bytes(b"PK\x03\x04")
-    copies = user_place.finished_word_copies(seq, documents=docs)
-    assert any(item["role"] == "student" for item in copies)
-    assert any(item["role"] == "documents" for item in copies)
-    assert user_place.documents_root(None) == docs
-    monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
-    assert user_place.documents_root(None) is None
 
 
 def test_basics_opening_reads_seeds_and_blocks_missing_lines(workspace: Path) -> None:
