@@ -10,7 +10,7 @@ from essay_writer.brief import assignment_gate
 from essay_writer.research.saved_sources import _file_digest, _resolve_note, attach_note, note_file
 from essay_writer.word import essay_draft
 from essay_writer.word.essay_draft import gathered_pdfs, reconcile_before_4b, ship_4b
-from essay_writer.workspace import durable, known_paths, paths, user_place
+from essay_writer.workspace import durable, known_paths, paths
 from essay_writer.workspace.confirm import guard_write_door
 from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.known_paths import (
@@ -273,9 +273,7 @@ def test_paths_rejects_traversal_and_untrusted_legacy_setup(
     assert paths._legacy_beside_setup() is None
 
 
-def test_assignment_gate_known_paths_new_version_and_user_place_confinement(
-    workspace: Path, tmp_path: Path
-) -> None:
+def test_assignment_gate_and_known_paths_confinement(workspace: Path, tmp_path: Path) -> None:
     seq1 = open_sequence()
     open_sequence()
 
@@ -295,16 +293,6 @@ def test_assignment_gate_known_paths_new_version_and_user_place_confinement(
     external_doc = tmp_path / "outside.txt"
     external_doc.write_text("outside body", encoding="utf-8")
     assert essay_draft._gathered_texts(seq1, [{"locator": str(external_doc)}]) == {}
-
-    # 5. user_place._folder refuses arbitrary host folders, hidden folders, and symlinks
-    hidden_ws = workspace / ".hidden-folder"
-    hidden_ws.mkdir()
-    sym_ws = workspace / "sym-folder"
-    sym_ws.symlink_to(workspace / "Essay-writer" / ESSAY)
-    assert user_place._folder(str(durable.repo_root() / "src")) is None
-    assert user_place._folder(str(hidden_ws)) is None
-    assert user_place._folder(str(sym_ws)) is None
-    assert user_place._folder(str(workspace / "Essay-writer" / ESSAY)) is not None
 
 
 def test_m07_m08_known_paths_repo_fallback_and_case_insensitive_versions(

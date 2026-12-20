@@ -8,7 +8,6 @@ from pathlib import Path
 from helpers import open_sequence
 
 from essay_writer.install.first_run import MAC_DELIVERABLES_NAME, copy_deliverable_to_mac
-from essay_writer.specialists.grok_bot import sequence_delete_speech
 from essay_writer.workspace.paths import (
     essay_dir,
     kb1_module_dir,
@@ -198,7 +197,7 @@ def test_sequence_both_reuses_saved_mac_path_and_explicit_local_paths_win(worksp
     assert saved1.is_file()
 
 
-def test_archive_unarchive_and_unassigned_upload_and_delete_speech(workspace, tmp_path):
+def test_archive_unarchive_and_unassigned_upload(workspace, tmp_path):
     _two_sequences()
     arch = archive_module_direct(MODULE)
     assert arch["ok"] is True
@@ -225,8 +224,3 @@ def test_archive_unarchive_and_unassigned_upload_and_delete_speech(workspace, tm
     sym = loose / "sym.md"
     sym.symlink_to(tmp_path / "outside.md")
     assert vnext_upload_unassigned("sym.md", "preview", module=MODULE)["ok"] is False
-
-    # Delete speech helper stays plain English.
-    speech = sequence_delete_speech(f"{MODULE}-2", computer=False)
-    assert f"{MODULE}-2" in speech
-    assert "invent-forbid" not in speech.casefold()

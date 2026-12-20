@@ -44,13 +44,13 @@ Essay Writer is a model-assisted, confirm-gated academic essay workflow served o
     - `downloads.py`, `download_state.py` — open-copy PDF downloading and leftover collection behind the `Fetch` port seam, with zero `python-docx` imports anywhere under `research/`.
     - `safe_url.py` — outbound network opener enforcing public http(s) addresses, redirect re-validation, and per-caller byte caps.
     - `sources.py`, `min_sources.py`, `papers_to_download.py` — canonical source identity (`SourceRecord`, `mint_source_id`, `same_source`), gather floors, cited-work counts, and download-set filtering against the saved plan.
-  - `word/` — Word document rendering, native OOXML charts, Track Changes comparison, draft primitives, draft length helpers, and Micro Writing Sheet subpackage (`docx_primitives.py`, `draft_from_review.py`, `draft_length.py`, `essay_draft.py`, `ooxml_charts.py`, `render.py`, `track_changes.py`, and `writing_sheet.py`):
+  - `word/` — Word document rendering, native OOXML charts, Track Changes comparison, draft primitives, draft length helpers, and Micro Writing Sheet subpackage (`docx_primitives.py`, `draft_length.py`, `essay_draft.py`, `ooxml_charts.py`, `render.py`, `track_changes.py`, and `writing_sheet.py`):
     - `render.py` — pure deterministic `.docx` renderer (`render_word`, `paragraph_segments`) formatting UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), and APA 7th Edition citations, alphabetical References, cover specs, and tables with zero legacy stage dependencies.
     - `ooxml_charts.py` — pure OOXML native inline editable DrawingML chart builder (`column`, `bar`, `line`) using inline `<c:strLit>` / `<c:numLit>` caches with zero external `.xlsx` dependencies.
     - `track_changes.py` — native Word Track Changes (`w:ins` / `w:del`) word-by-word comparison builder backing automatic V2+ `<module>-track-changes-v<N-1>-to-v<N>.docx` output and on-demand `essay_compile(action="track_changes")`.
     - `writing_sheet.py` — 1-page Microsoft Word Micro Writing Sheet generator and extractor (`create_writing_sheet_docx`, `read_writing_sheet_docx`, `extract_writing_sheet`) supporting typing or Microsoft Word Dictate, length-scaled point guidance, and Mac deliverable mirroring.
     - `docx_primitives.py` — shared Word formatting, title clamping, safe bounded OOXML/ZIP/XML opening and tutor-comment/anchor/reply extraction, and sequence-ID token rewriting.
-  - `workspace/` — workspace paths, durable storage, setup secret store, confirm primitives, vNext project operations, roll-forward, state, voice-profile, and handoff subpackage (`confirm.py`, `durable.py`, `files.py`, `fingerprint.py`, `known_paths.py`, `paths.py`, `roll_forward.py`, `sequence_handoff.py`, `setup_store.py`, `state.py`, `user_place.py`, `vnext_projects.py`, and `voice_profile.py`):
+  - `workspace/` — workspace paths, durable storage, setup secret store, confirm primitives, vNext project operations, roll-forward, state, voice-profile, and handoff subpackage (`confirm.py`, `durable.py`, `files.py`, `fingerprint.py`, `known_paths.py`, `paths.py`, `roll_forward.py`, `sequence_handoff.py`, `setup_store.py`, `state.py`, `vnext_projects.py`, and `voice_profile.py`):
     - `durable.py` — zero-internal-import leaf owning atomic file replacement (`replace_bytes`, `replace_text`, `replace_secret_bytes`, `replace_secret_text`), the sole POSIX `fcntl` cross-process lock primitive (`file_lock`, `try_flock_nonblocking`, `unlock_fd`, `require_fcntl`), JSON helpers (`read_json`, `write_json`), and checkout-write guards (`repo_root`, `RepoSaveRefused`, `refuse_repo_write`).
     - `paths.py` — workspace roots, module/sequence ID validation, path confinement (`confine`), shared symlink-ancestor guards (`OS_ROOT_SYMLINK_NAMES`, `has_symlink_ancestor`, `refuse_symlink_chain`, `refuse_absolute_symlink_chain`, `path_has_symlink_from`), and unified upload source validation (`validate_upload_source_path`, `resolve_upload_source_path`).
     - `setup_store.py` — single-owner leaf store for `setup.secrets.json` (`0600` atomic writes, `setup_lock`, `update_setup_secrets`, `read_setup_secret`) and Consensus status predicates.
@@ -60,7 +60,6 @@ Essay Writer is a model-assisted, confirm-gated academic essay workflow served o
     - `voice_profile.py` — standalone per-student voice-profile store (`<app_root>/voice-profile.json`), preset and scrubbed sample excerpt extraction, and stylometric baseline loading.
   - `prompts/` — packaged Markdown prompt and instruction templates (`chat/`, `craft/`, `install/`, `reviewer/`, and `vnext/`) loaded via `prompt_loader.py`.
   - `runtime/` — packaged runtime reference data (`cite-them-right.json`, `mid-status.md`, and `referencing-harvard.md`) loaded via `runtime_data.py`.
-  - `specialists/` — shared chat language and refusal helpers (`grok_bot.py`).
 - `tests/` — behaviour tests, E2E stdio & angry-path suites, contract guardrails, and synthetic fixtures.
 - `docs/` — operator, setup, writing guides, and Architecture Decision Records (`docs/adr/`).
 - `src/essay_writer/_vendor/` — Stage 2 vendored bootstrap core (`python_mcp_bootstrap.py`) pinned alongside Stage 1 starters (`bootstrap.sh`, `bootstrap.ps1`) by `src/essay_writer/_vendor/VENDOR.json`.
@@ -69,7 +68,7 @@ Essay Writer is a model-assisted, confirm-gated academic essay workflow served o
 
 Every product module under `src/essay_writer/` is named here.
 `__init__.py` is the package marker and `__main__.py` is the `python -m` entry.
-They are not product modules. `brief/`, `citations/`, `decisions/`, `diagnostics/`, `domain/`, `engine/`, `install/`, `mcp/`, `prompts/`, `research/`, `runtime/`, `specialists/`, `store/`, `word/`, and `workspace/` are subpackages, already named in Layout.
+They are not product modules. `brief/`, `citations/`, `decisions/`, `diagnostics/`, `domain/`, `engine/`, `install/`, `mcp/`, `prompts/`, `research/`, `runtime/`, `store/`, `word/`, and `workspace/` are subpackages, already named in Layout.
 
 - `model_contract.py`
 - `prompt_loader.py`

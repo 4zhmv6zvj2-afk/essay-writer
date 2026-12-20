@@ -63,8 +63,6 @@ The where column is a file name. The test owns the codes.
 | setup | Give both app_path and kb1_path, or omit both to use the cloud computer. | refuse | The reason sentence names the next step. | setup.py |
 | repo-not-save | The code checkout is not a student save. | refuse | The reason sentence names the next step. | setup.py |
 | setup | Could not create the folders. Allow file access, then try setup again. | refuse | Allow file access, then try setup again. | setup.py |
-| confirm-card | A typed reply does not save this step. Pick the card in the draft reply. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
-| confirm-card | Not yet leaves this step unsaved. | refuse | The reason sentence names the next step. | specialists/grok_bot.py |
 | state | (built at the tool) | refuse | The reason sentence names the next step. | state.py |
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | state.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |

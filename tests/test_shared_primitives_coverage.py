@@ -1,4 +1,4 @@
-"""Focused unit tests for surviving shared primitives: docx_primitives, camp_cite harvard_ctr runs, textutil, draft_from_review, files."""
+"""Focused unit tests for surviving shared primitives: docx_primitives, camp_cite harvard_ctr runs, textutil, files."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from helpers import ESSAY, open_sequence
 
 from camp_cite.styles import harvard_ctr as harvard_runs
 from essay_writer.citations import textutil
-from essay_writer.word import docx_primitives, draft_from_review
+from essay_writer.word import docx_primitives
 from essay_writer.workspace import files
 from essay_writer.workspace.paths import essay_dir, kb1_module_dir, uploads_dir, work_dir
 
@@ -226,65 +226,6 @@ def test_textutil_author_matching_completion_and_stub_lists() -> None:
     )
     assert textutil.figure_source_line({"author": "UNCTAD"}) == "Source: UNCTAD"
     assert textutil.figure_source_line({}) is None
-
-
-def test_draft_from_review_validation_reopens_and_shapes() -> None:
-    """draft_from_review validates review lists, reopens, blockers, scheme titles, and notes shapes."""
-    assert draft_from_review.reviews_by_paper([])[0] is None
-    assert draft_from_review.reviews_by_paper(["bad"])[0] is None
-    assert draft_from_review.reviews_by_paper([{"paper_id": "", "markdown": "ok"}])[0] is None
-    assert draft_from_review.reviews_by_paper([{"paper_id": "p1", "markdown": " "}])[0] is None
-    assert (
-        draft_from_review.reviews_by_paper(
-            [{"paper_id": "p1", "markdown": "a"}, {"paper_id": "p1", "markdown": "b"}]
-        )[0]
-        is None
-    )
-
-    reviews = [{"paper_id": "p1", "markdown": "Finding one is supported by port data."}]
-    # Bad reopens shapes & edge cases
-    assert draft_from_review.first_draft_blockers([], reviews, reopens="bad")
-    assert draft_from_review.first_draft_blockers(
-        [],
-        reviews,
-        reopens=[
-            "bad-item",
-            {"paper_id": "", "gap": "g", "passage": "p"},
-            {"paper_id": "unknown", "gap": "g", "passage": "p"},
-            {"paper_id": "p1", "gap": "", "passage": "p"},
-            {"paper_id": "p1", "gap": "port data", "passage": "p"},
-            {"paper_id": "p1", "gap": "missing gap", "passage": ""},
-            {"paper_id": "p1", "gap": "gap-dup", "passage": "reopened quote"},
-            {"paper_id": "p1", "gap": "gap-dup", "passage": "reopened quote"},
-        ],
-    )
-    # Invalid sources and unverified quotes
-    issues = draft_from_review.first_draft_blockers(
-        [
-            "bad-source",  # type: ignore[list-item]
-            {"id": ""},
-            {"id": "missing-paper", "quote": "q"},
-            {"id": "p1", "quote": ""},
-            {"id": "p1", "quote": "invented quote"},
-        ],
-        reviews,
-        reopens=[{"paper_id": "p1", "gap": "new gap", "passage": "different passage"}],
-    )
-    assert any(item["code"] == draft_from_review.INVENT for item in issues)
-
-    # Scheme section titles and notes_shaped
-    assert draft_from_review.scheme_section_titles("") == []
-    assert draft_from_review.scheme_section_titles(
-        "Sections:\n- Introduction\n- Methodology\n- Findings\n\nOther text."
-    ) == ["Introduction", "Methodology", "Findings"]
-    assert draft_from_review.notes_shaped("") is False
-    assert (
-        draft_from_review.notes_shaped(
-            "Author: Smith\nMethod: Survey\nFindings: Delays rose.\nLimitations: Small sample."
-        )
-        is True
-    )
-    assert draft_from_review.notes_shaped("Paper 1: A\nPaper 2: B\n") is True
 
 
 def test_workspace_files_png_encoding_and_pdf_target_confinement(workspace: Path) -> None:
