@@ -18,7 +18,7 @@ Essay Writer helps university students research real journal articles, books, an
 | **Workflow** | 5-phase flow (`INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, reaching `COMPLETE`) with 3–4 short student stops. |
 | **Output** | Microsoft Word (`.docx`) essays only (not PDF or LaTeX), alongside companion findings, comments, provenance, and (on V2+) Track Changes files. |
 
-## Quick Start on Mac
+## Quick Start
 
 ### Antigravity App (Mac, zero-terminal)
 
@@ -36,7 +36,7 @@ If you use **DeepSeek Harness**, attach the local plugin bundle with `essay-writ
 
 ### Other standard MCP hosts (macOS & Linux)
 
-Download a verified release archive and run `./bootstrap.sh` (or, from a git checkout, `uv sync --extra dev`), then point your MCP host at the absolute `.venv/bin/essay-writer` binary for both the writer server and the isolated `--reviewer` server:
+Download and extract a verified `.tar.gz` sdist release archive (`essay_writer-<version>.tar.gz`) and run `./bootstrap.sh` (which creates `.venv/bin/essay-writer`; or, from a git checkout, run `uv sync --extra dev`), then point your MCP host at the absolute `.venv/bin/essay-writer` binary for both the writer server and the isolated `--reviewer` server:
 
 ```json
 {
@@ -53,8 +53,8 @@ Download a verified release archive and run `./bootstrap.sh` (or, from a git che
 }
 ```
 
-- **Directly verified hosts:** Antigravity App (macOS, `2026-07-28`), Grok Bot (`2025-11-25`), DeepSeek Harness / `dsh` (`2026-07-28`).
-- **Standard MCP (`stdio`, `2025-11-25` floor + `2026-07-28`):** Compatible with other local stdio MCP clients (e.g. Claude Desktop, Claude Code, Codex CLI, Cherry Studio, Cursor, LM Studio).
+- **Directly verified hosts:** Antigravity App (macOS, `MCP 2026-07-28`), Grok Bot (`MCP 2025-11-25`), DeepSeek Harness / `dsh` (`MCP 2026-07-28`).
+- **Standard MCP (`stdio`, `MCP 2025-11-25` floor + `MCP 2026-07-28`):** Compatible with other local stdio MCP clients (e.g. Claude Desktop, Claude Code, Codex CLI, Cherry Studio, Cursor, LM Studio).
 
 Native Windows is not supported. To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
 
@@ -115,7 +115,7 @@ Ask in chat to check for or install updates — no Terminal needed. Your saved e
 - **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
 - **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
 - **Durable confirmations with native popups.** Stops 1, 3, and 4, plus roll-forward and archived-module reopen, open native MCP Form Elicitation popups on popup-capable hosts backed by durable `pending_tx` previews in `sequence.db` (with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`). See [docs/workflow.md](docs/workflow.md).
-- **Single-file persistence & read-only legacy safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`). Antigravity App (`--attach-antigravity`) shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install, and essays move between hosts via `essay_project(action="export" | "import")`.
+- **Single-file persistence & read-only legacy safety.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Pre-update older-format folders without `sequence.db` appear as **Previous version (read-only)** and are never altered (`legacy-format-readonly`). Antigravity App (`--attach-antigravity`), DeepSeek Harness (`--attach-dsh`), and any local Grok Bot install share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`, and essays move between hosts via `essay_project(action="export" | "import")`.
 - **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
 - **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
 - **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
