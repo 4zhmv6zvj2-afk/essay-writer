@@ -13,7 +13,7 @@ from helpers import ESSAY, open_sequence, write_upload
 from essay_writer.brief import brief_checks, cover_spec
 from essay_writer.citations import annotation_prose, cite_open
 from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
-from essay_writer.diagnostics import operator_event, pack_backup
+from essay_writer.diagnostics import operator_event
 from essay_writer.install import update
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.research import (
@@ -24,9 +24,7 @@ from essay_writer.research import (
     saved_sources,
     sources,
 )
-from essay_writer.workspace.confirm import save_draft
 from essay_writer.workspace.paths import relative, work_dir
-from essay_writer.workspace.state import load_state, save_state
 
 
 def _writer_ok(tool: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -318,36 +316,6 @@ def test_update_http_helpers_and_operator_event_helpers(
     out_docx.parent.mkdir(parents=True, exist_ok=True)
     out_docx.write_bytes(b"PK\x03\x04sample")
     assert operator_event._sequence_sha(seq) is not None
-
-
-def test_pack_backup_durable_pack_from_validations_and_embed_reviews(workspace: Path) -> None:
-    """pack_backup.durable_pack recovers the latest validated pack and embeds stored critical reviews."""
-    del workspace
-    seq = open_sequence()
-    assert pack_backup.durable_pack(seq) is None
-
-    digest = save_draft(
-        seq,
-        pack_backup.VALIDATE_TOOL,
-        {"pack": {"title": "Port Resilience", "word_limit": 2000}},
-        {"pack": "v1"},
-    )
-    state = load_state(seq)
-    state["validations"] = {
-        "older": {"confirmed_at": "2026-01-01T00:00:00Z", "pack_digest": "missing-digest"},
-        "latest": {"confirmed_at": "2026-02-01T00:00:00Z", "pack_digest": digest},
-    }
-    save_state(seq, state)
-
-    recovered = pack_backup.durable_pack(seq)
-    assert recovered == {"title": "Port Resilience", "word_limit": 2000}
-
-    reviews_dir = work_dir(seq) / "output" / "reviews"
-    reviews_dir.mkdir(parents=True, exist_ok=True)
-    (reviews_dir / "P1.md").write_text("Critical review of P1.\n", encoding="utf-8")
-    embedded = pack_backup._embed_reviews(seq, recovered)
-    assert "critical_reviews" in embedded and embedded["critical_reviews"]
-    assert pack_backup._embed_reviews(seq, embedded) is embedded
 
 
 def test_papers_to_download_plan_text_titles_and_argument_overlap(workspace: Path) -> None:

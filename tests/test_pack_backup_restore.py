@@ -164,3 +164,44 @@ def test_verify_sequence_backup_strict_sha_integrity_and_unified_root(
         verify_sequence_backup(seq, created["snapshot_id"])
     with pytest.raises(ValueError, match="corrupted"):
         restore_sequence_backup(seq, created["snapshot_id"])
+
+    # Symlinked manifest.json and symlinked sequence.db inside snapshot must be rejected
+    sym_snap = create_sequence_backup(seq)
+    sym_snap_dir = backups_dir(seq) / sym_snap["snapshot_id"]
+    orig_man = sym_snap_dir / "manifest.json"
+    orig_db = sym_snap_dir / SEQUENCE_DB_NAME
+    ext_man = tmp_path / "ext_manifest.json"
+    ext_db = tmp_path / "ext_sequence.db"
+    ext_man.write_bytes(orig_man.read_bytes())
+    ext_db.write_bytes(orig_db.read_bytes())
+
+    orig_man.unlink()
+    orig_man.symlink_to(ext_man)
+    with pytest.raises(ValueError, match="damaged"):
+        verify_sequence_backup(seq, sym_snap["snapshot_id"])
+    orig_man.unlink()
+    orig_man.write_bytes(ext_man.read_bytes())
+
+    orig_db.unlink()
+    orig_db.symlink_to(ext_db)
+    with pytest.raises(ValueError, match="damaged"):
+        verify_sequence_backup(seq, sym_snap["snapshot_id"])
+
+    # FIFO manifest.json and FIFO sequence.db inside snapshot must be rejected without blocking
+    import os
+
+    if hasattr(os, "mkfifo"):
+        orig_db.unlink()
+        orig_db.write_bytes(ext_db.read_bytes())
+
+        orig_man.unlink()
+        os.mkfifo(orig_man)
+        with pytest.raises(ValueError, match="damaged"):
+            verify_sequence_backup(seq, sym_snap["snapshot_id"])
+        orig_man.unlink()
+        orig_man.write_bytes(ext_man.read_bytes())
+
+        orig_db.unlink()
+        os.mkfifo(orig_db)
+        with pytest.raises(ValueError, match=r"damaged|could not be read"):
+            verify_sequence_backup(seq, sym_snap["snapshot_id"])

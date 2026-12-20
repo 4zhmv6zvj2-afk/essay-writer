@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -555,14 +556,32 @@ def cleanup_delete_preview_ledger(fp: Any) -> bool:
 
 
 def _sha256_file_bytes(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        while True:
-            chunk = handle.read(65536)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(f"Refusing to hash non-regular file: {path}")
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        digest = hashlib.sha256()
+        with handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 def _tree_digest_entries(root: Path, base_root: Path) -> list[dict[str, Any]]:
@@ -572,8 +591,12 @@ def _tree_digest_entries(root: Path, base_root: Path) -> list[dict[str, Any]]:
     if path_has_symlink_from(root, base_root) or root.is_symlink():
         target = os.readlink(root) if root.is_symlink() else "ancestor"
         return [{"path": ".", "symlink": True, "target": target}]
+
+    def _raise_walk_error(exc: OSError) -> None:
+        raise exc
+
     entries: list[dict[str, Any]] = []
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
         dir_p = Path(dirpath)
         dirnames.sort()
         filenames.sort()
@@ -647,11 +670,9 @@ def module_delete_snapshot_sha256(
             ms = ro.load_latest_manuscript()
             ir_sha = ms.ir_sha256 if ms is not None else ""
             wal_path = ro.db_path.with_name(f"{ro.db_path.name}-wal")
-            wal_sha = (
-                _sha256_file_bytes(wal_path)
-                if wal_path.is_file() and not wal_path.is_symlink()
-                else ""
-            )
+            if wal_path.is_symlink() or path_has_symlink_from(wal_path, ws_root):
+                raise OSError(f"Refusing to snapshot symlinked WAL file for {seq_id}.")
+            wal_sha = _sha256_file_bytes(wal_path) if wal_path.is_file() else ""
             seq_entries.append(
                 {
                     "essay_id": seq_id,
