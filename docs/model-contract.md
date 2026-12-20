@@ -37,7 +37,7 @@ in the prompt on purpose.
 | The gather keeps at most three smaller questions, drops blanks, duplicates, and search operators, and keeps the confirmed question when the list is missing or refused. | code-enforced | `min_sources.accept_smaller_questions` | `tests/test_source_floor.py` (`test_the_confirmed_question_is_split_once_and_a_caller_query_is_not_searched`) |
 | The shell asks once. | intentionally best-effort | prompt and host | `tests/test_source_floor.py` (`test_the_live_ask_uses_the_shell_field`) |
 | An in-text citation in the finished file is on the saved sources. | code-enforced | `engine/gates.py` (`run_unified_gates`) & `engine/compiler.py` | `tests/test_vnext_real_pdf_harvard_and_gates.py`, `tests/test_vnext_fsm_and_compiler.py` |
-| A review a student opens drops the model-metadata line and a line that is only the structural marker. A quoted model name stays. | code-enforced | `draft_length.student_review_text` | `tests/test_draft_length_and_shared_helpers.py` (`test_draft_length_trim_split_reopen_and_student_review_text`) |
+| A review a student opens drops the model-metadata line and a line that is only the structural marker. A quoted model name stays. | code-enforced | `draft_length.student_review_text` | `tests/test_draft_length_and_shared_helpers.py` (`test_draft_length_trim_and_student_review_text`) |
 | The source-floor note names the found count, the floor, and the OpenAlex page budget. | code-enforced | `source_floor` note strings | `tests/test_source_floor.py` (`test_the_page_budget_saves_the_cursor_or_says_pages_are_finished`) |
 | Balance, clarity, repetition, and voice. | intentionally best-effort | prompt only | none |
 

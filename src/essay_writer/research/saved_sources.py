@@ -239,9 +239,8 @@ def _save(essay_id: str, record: dict[str, Any]) -> None:
 
     Each shipped caller carries a stored short id and a stored author list into
     this save: ``receive_sources`` through ``_freeze``, and ``_store_list_official``
-    and ``receive_sources`` with the entries already on disk. So this writes what it
-    is handed. An entry's authors come from its own look-up fields, and the
-    issue count never goes backwards.
+    with the entries already on disk. So this writes what it is handed. An entry's
+    authors come from its own look-up fields, and the issue count never goes backwards.
     """
     with sources_lock(essay_id):
         previous = _raw(essay_id)

@@ -133,7 +133,7 @@ def test_saved_sources_and_ship_4b_confine_notes_to_reviews(workspace, tmp_path)
     assert note_file({"note": str(outside)}, seq) is None
     assert _file_digest(str(outside), seq) == ""
 
-    # Poisoned sources.json cannot escape output/reviews during attach_note or ship_4b
+    # Poisoned sources.json cannot escape output/reviews during ship_4b
     seq_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1"
     sources_file = seq_dir / "sources.json"
     sources_file.write_text(

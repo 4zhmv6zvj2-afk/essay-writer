@@ -5,9 +5,9 @@ Covers:
    calls ``store.save_manuscript(...)`` starting from an existing revision (actively pruning
    ``pending_tx`` before ``consume_pending_tx()`` runs).
 2. Explicit POSIX ``0o600`` permission assertion on ``essay_system(action="support_bundle")``.
-3. Single-database cutover for writing sheets: legacy ``essay_writing_sheet`` stays
-   isolated from ``sequence.db``, while vNext ``essay_draft(action="writing_sheet_create")``
-   and ``essay_draft(action="writing_sheet_import")`` persist typed ``StudentSeedNote``s
+3. Single-database cutover for writing sheets: vNext
+   ``essay_draft(action="writing_sheet_create")`` and
+   ``essay_draft(action="writing_sheet_import")`` persist typed ``StudentSeedNote``s
    and blended live Voice Anchors exclusively into ``sequence.db`` with zero legacy
    ``state.json``/``draft.json``/``.drafts/`` and zero WAL/SHM/journal sidecars.
 4. ``diagnostics/health.py`` and ``diagnostics/pack_backup.py`` awareness and safe restore

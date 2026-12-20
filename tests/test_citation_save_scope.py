@@ -1,10 +1,10 @@
 """The stage 4b save over every caller that reaches it.
 
-The shipped save callers are ``receive_sources``, ``_store_list_official``, and
-``attach_note``. Each of them already carries a stored short id and a stored
-author list into the save, so the save only stores what it is given: an id is
-kept when one arrives, and a new entry takes the next id. Authors are written
-from the entry's own look-up fields, and a non-empty saved list is kept.
+The shipped save callers are ``receive_sources`` and ``_store_list_official``.
+Each of them already carries a stored short id and a stored author list into
+the save, so the save only stores what it is given: an id is kept when one
+arrives, and a new entry takes the next id. Authors are written from the
+entry's own look-up fields, and a non-empty saved list is kept.
 
 The official refresh is the caller reached when a student opens a newer file
 for a paper already on the list. It is driven here through

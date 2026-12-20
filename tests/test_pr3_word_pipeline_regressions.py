@@ -141,7 +141,7 @@ def test_ooxml_reader_hardening_reference_headings_and_bounded_read(tmp_path: Pa
 def test_append_citation_preserves_harvard_italics_hanging_indent_dedup_and_batches(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """_append_citation preserves hanging indent + italics + dedup, and _refresh_4a batches in one pass."""
+    """_append_citations preserves hanging indent + italics + dedup and batches in one pass."""
     seq = open_sequence()
     annotation = work_dir(seq) / "output" / essay_draft.ANNOTATION_NAME
     paper1 = {
