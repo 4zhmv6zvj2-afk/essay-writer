@@ -7,6 +7,7 @@ import os
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 import anyio
 import jsonschema
@@ -435,11 +436,14 @@ def test_research_empty_entrypoint_launch_and_strict_guards(
     assert fallback.structured_content is not None
     assert fallback.structured_content["data"]["active_essay_id"] == "ARC2001-1"
 
-    # Strict guard: explicit action/essay_id keys MUST still hit validation errors.
+    # Strict guard: any non-empty args without valid action/essay_id MUST fail closed.
     for bad_args in (
         {"action": ""},
         {"action": None},
         {"essay_id": "X-1"},
+        {"query": "x"},
+        {"foo": "bar"},
+        {"action_typo": "search"},
     ):
         err = dispatch_writer_tool("essay_research", bad_args)
         assert err.is_error is True, bad_args
@@ -520,12 +524,52 @@ def test_ui_sources_state_merge_ranking_readonly_and_errors(
     assert legacy_res.structured_content["data"]["read_only"] is True
     assert not (legacy_dir / SEQUENCE_DB_NAME).exists()
 
-    # Invalid / traversal essay_id refused cleanly.
-    for bad_id in ("../escape", "URB7010-1/../../etc", "bad id!", 123):
+    # Invalid / traversal / control-char / whitespace-only essay_id refused cleanly.
+    for bad_id in (
+        "../escape",
+        "URB7010-1/../../etc",
+        "bad id!",
+        "",
+        "   ",
+        "\n",
+        "URB7010-1\n",
+        "URB7010-1\x00",
+        123,
+    ):
         bad_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": bad_id})
         assert bad_res.is_error is True, bad_id
         assert bad_res.structured_content is not None
         assert bad_res.structured_content["error_code"] == "invalid-input"
+        assert bad_res.structured_content["summary"] == "Use a valid essay ID such as URB7010-1."
+
+
+def test_discovery_skips_compute_phase_for_non_selected_essays(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine import ui_sources
+
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    _seed_rich_essay(ws, "AAA1001-1")
+    _seed_rich_essay(ws, "BBB1002-1")
+    _seed_rich_essay(ws, "CCC1003-1")
+
+    calls: list[str] = []
+    real_compute_phase = ui_sources.compute_phase
+
+    def _counting_compute_phase(store: Any, **kwargs: Any) -> Any:
+        calls.append(store.essay_id)
+        return real_compute_phase(store, **kwargs)
+
+    monkeypatch.setattr(ui_sources, "compute_phase", _counting_compute_phase)
+
+    summary = ui_sources.build_sources_entrypoint_summary()
+    assert summary["project_count"] == 3
+    assert len(calls) == 0
+
+    state = ui_sources.load_sources_view_state()
+    assert state.project_count == 3
+    assert len(calls) == 1
+    assert calls[0] == state.active_essay_id
 
 
 def test_ui_sources_state_handles_corrupt_db_gracefully(
@@ -583,6 +627,27 @@ def test_resolve_verified_pdf_uri_security_matrix(
     valid_txt = sources_dir / "notes.txt"
     valid_txt.write_text("Valid text file.", encoding="utf-8")
     assert resolve_verified_pdf_uri(essay_id, "sources/notes.txt", source_id="S3") == (None, False)
+
+    # Disguised HTML file named fake.pdf -> (None, True).
+    fake_pdf = sources_dir / "fake.pdf"
+    fake_pdf.write_text("<html>not a pdf</html>", encoding="utf-8")
+    assert resolve_verified_pdf_uri(essay_id, "sources/fake.pdf", source_id="S12") == (
+        None,
+        True,
+    )
+
+    # Filename with spaces and '#' -> properly percent-encoded file:/// URI.
+    spaced_pdf = sources_dir / "My Paper #1.pdf"
+    _write_pdf(spaced_pdf, "Spaced and hash filename.")
+    spaced_uri, spaced_missing = resolve_verified_pdf_uri(
+        essay_id, "sources/My Paper #1.pdf", source_id="S13"
+    )
+    assert spaced_missing is False
+    assert spaced_uri is not None
+    assert spaced_uri.startswith("file:///")
+    assert spaced_uri.endswith("/My%20Paper%20%231.pdf")
+    assert " " not in spaced_uri
+    assert "#" not in spaced_uri
 
     # Empty PDF -> (None, True).
     empty_pdf = sources_dir / "empty.pdf"

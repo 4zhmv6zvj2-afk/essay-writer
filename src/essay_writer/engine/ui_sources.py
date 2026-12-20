@@ -41,6 +41,8 @@ from essay_writer.workspace.paths import (
 )
 
 _DEFAULT_STYLE = "harvard_ctr"
+MAX_UI_PROJECTS = 100
+MAX_UI_SOURCES = 500
 
 
 @dataclass(frozen=True)
@@ -74,15 +76,47 @@ def _parse_version_dirname(name: str) -> int | None:
 
 
 def _validate_explicit_essay_id(raw: str) -> str:
+    if not isinstance(raw, str) or any(ch in raw for ch in ("\x00", "\n", "\r", "/", "\\")):
+        raise ValueError("Use a valid essay ID such as URB7010-1.")
     cleaned = raw.strip()
     if (
         not cleaned
-        or any(ch in cleaned for ch in ("\x00", "\n", "\r", "/", "\\"))
         or ".." in cleaned
         or not (SEQUENCE_ID.fullmatch(cleaned) or ESSAY_ID.fullmatch(cleaned))
     ):
         raise ValueError("Use a valid essay ID such as URB7010-1.")
     return cleaned
+
+
+def _fast_db_phase(
+    ro_store: SequenceStore,
+    *,
+    version_archived: bool,
+    contract: AssignmentContract | None,
+    evidence: EvidenceCatalog | None,
+    claim_graph: ClaimGraph | None,
+    manuscript: ManuscriptIR | None,
+) -> str:
+    """Derive a fast DB-only phase string without PDF extraction or gate evaluation."""
+    if version_archived:
+        return "COMPLETE"
+    if contract is None or ro_store.is_contract_reopen_required():
+        return "INGEST_CONTRACT"
+    if evidence is None or claim_graph is None or not ro_store.is_plan_approved():
+        return "EVIDENCE_GRAPH"
+    if ro_store.is_drafting_reopen_required() or manuscript is None:
+        return "MICRO_SHEET_AND_DRAFTING"
+    planned_ids = {node.section_id for node in claim_graph.nodes if node.section_id}
+    drafted_ids = {sec.section_id for sec in manuscript.sections if sec.section_id}
+    if planned_ids and any(sid not in drafted_ids for sid in planned_ids):
+        return "MICRO_SHEET_AND_DRAFTING"
+    if not planned_ids and not drafted_ids:
+        return "MICRO_SHEET_AND_DRAFTING"
+    if ro_store.is_compiled_for(manuscript.ir_sha256):
+        return "COMPLETE"
+    if ro_store.is_draft_approved_for_compile(manuscript.ir_sha256):
+        return "COMPILE"
+    return "VERIFY_AND_REVISE"
 
 
 def _project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
@@ -91,6 +125,17 @@ def _project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract
     if contract is not None and contract.question.strip():
         return contract.question.strip()
     return ""
+
+
+@dataclass(frozen=True)
+class _CandidateEntry:
+    seq_id: str
+    module: str
+    mod_archived: bool
+    is_current: bool
+    mtime_ns: int
+    db_file: Path | None
+    is_legacy: bool
 
 
 def _discover_projects_readonly() -> list[_DiscoveredProject]:
@@ -102,7 +147,7 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
     if not essay_root.is_dir():
         return []
 
-    found: list[_DiscoveredProject] = []
+    candidates: list[_CandidateEntry] = []
     seen_ids: set[str] = set()
     seen_realpaths: set[Path] = set()
 
@@ -149,39 +194,12 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
                         mtime_ns = db_file.stat().st_mtime_ns
                     except OSError:
                         continue
-                    ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
-                    try:
-
-                        def _read_meta(
-                            s: SequenceStore = ro_store,
-                        ) -> tuple[bool, str, AssignmentContract | None, ManuscriptIR | None]:
-                            return (
-                                s.is_version_archived(),
-                                compute_phase(s).value,
-                                s.load_contract(),
-                                s.load_latest_manuscript(),
-                            )
-
-                        version_archived, phase, contract, ms = run_readonly_safe(_read_meta)
-                    except (OSError, ValueError):
-                        continue
-                    effectively_archived = bool(mod_archived or version_archived)
-                    option = EssayProjectOption(
-                        essay_id=seq_id,
-                        module=mod_dir.name,
-                        title=_project_title(ms, contract),
-                        phase=phase,
-                        version_archived=bool(version_archived),
-                        status_label=(
-                            "Completed (archived)" if effectively_archived else "Current"
-                        ),
-                        read_only=effectively_archived,
-                    )
-                    found.append(
-                        _DiscoveredProject(
-                            option=option,
+                    candidates.append(
+                        _CandidateEntry(
+                            seq_id=seq_id,
+                            module=mod_dir.name,
+                            mod_archived=mod_archived,
                             is_current=True,
-                            is_effectively_archived=effectively_archived,
                             mtime_ns=mtime_ns,
                             db_file=db_file,
                             is_legacy=False,
@@ -191,20 +209,12 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
                     seen_realpaths.add(resolved_child)
                     found_versions = True
                 elif is_legacy_readonly_folder(child):
-                    option = EssayProjectOption(
-                        essay_id=seq_id,
-                        module=mod_dir.name,
-                        title="",
-                        phase="",
-                        version_archived=False,
-                        status_label="Previous version (read-only)",
-                        read_only=True,
-                    )
-                    found.append(
-                        _DiscoveredProject(
-                            option=option,
+                    candidates.append(
+                        _CandidateEntry(
+                            seq_id=seq_id,
+                            module=mod_dir.name,
+                            mod_archived=True,
                             is_current=False,
-                            is_effectively_archived=True,
                             mtime_ns=0,
                             db_file=None,
                             is_legacy=True,
@@ -220,20 +230,12 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
             except OSError:
                 continue
             if mod_dir.name not in seen_ids and resolved_mod not in seen_realpaths:
-                option = EssayProjectOption(
-                    essay_id=mod_dir.name,
-                    module=mod_dir.name,
-                    title="",
-                    phase="",
-                    version_archived=False,
-                    status_label="Previous version (read-only)",
-                    read_only=True,
-                )
-                found.append(
-                    _DiscoveredProject(
-                        option=option,
+                candidates.append(
+                    _CandidateEntry(
+                        seq_id=mod_dir.name,
+                        module=mod_dir.name,
+                        mod_archived=True,
                         is_current=False,
-                        is_effectively_archived=True,
                         mtime_ns=0,
                         db_file=None,
                         is_legacy=True,
@@ -241,6 +243,85 @@ def _discover_projects_readonly() -> list[_DiscoveredProject]:
                 )
                 seen_ids.add(mod_dir.name)
                 seen_realpaths.add(resolved_mod)
+
+    candidates.sort(
+        key=lambda item: (
+            0 if item.is_current and not item.mod_archived else (1 if item.is_current else 2),
+            -item.mtime_ns if item.is_current else 0,
+            item.seq_id,
+        )
+    )
+
+    found: list[_DiscoveredProject] = []
+    for cand in candidates:
+        if len(found) >= MAX_UI_PROJECTS:
+            break
+        if cand.is_legacy or cand.db_file is None:
+            option = EssayProjectOption(
+                essay_id=cand.seq_id,
+                module=cand.module,
+                title="",
+                phase="",
+                version_archived=False,
+                status_label="Previous version (read-only)",
+                read_only=True,
+            )
+            found.append(
+                _DiscoveredProject(
+                    option=option,
+                    is_current=False,
+                    is_effectively_archived=True,
+                    mtime_ns=0,
+                    db_file=None,
+                    is_legacy=True,
+                )
+            )
+            continue
+
+        ro_store = SequenceStore.open_readonly(cand.seq_id, db_path=cand.db_file)
+        try:
+
+            def _read_meta(
+                s: SequenceStore = ro_store,
+            ) -> tuple[bool, str, AssignmentContract | None, ManuscriptIR | None]:
+                version_archived = s.is_version_archived()
+                contract = s.load_contract()
+                evidence = s.load_evidence()
+                claim_graph = s.load_claim_graph()
+                ms = s.load_latest_manuscript()
+                fast_phase = _fast_db_phase(
+                    s,
+                    version_archived=version_archived,
+                    contract=contract,
+                    evidence=evidence,
+                    claim_graph=claim_graph,
+                    manuscript=ms,
+                )
+                return version_archived, fast_phase, contract, ms
+
+            version_archived, phase, contract, ms = run_readonly_safe(_read_meta)
+        except (OSError, ValueError):
+            continue
+        effectively_archived = bool(cand.mod_archived or version_archived)
+        option = EssayProjectOption(
+            essay_id=cand.seq_id,
+            module=cand.module,
+            title=_project_title(ms, contract),
+            phase=phase,
+            version_archived=bool(version_archived),
+            status_label=("Completed (archived)" if effectively_archived else "Current"),
+            read_only=effectively_archived,
+        )
+        found.append(
+            _DiscoveredProject(
+                option=option,
+                is_current=True,
+                is_effectively_archived=effectively_archived,
+                mtime_ns=cand.mtime_ns,
+                db_file=cand.db_file,
+                is_legacy=False,
+            )
+        )
 
     found.sort(
         key=lambda item: (
@@ -389,7 +470,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     projects = _discover_projects_readonly()
     selected: _DiscoveredProject | None
 
-    if essay_id is not None and essay_id.strip():
+    if essay_id is not None:
         req_id = _validate_explicit_essay_id(essay_id)
         selected = next((p for p in projects if p.option.essay_id == req_id), None)
         if selected is None:
@@ -444,11 +525,16 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     except ValueError:
         style_label = raw_style
 
-    formatted_refs = _format_sources_references(evidence, raw_style)
-    pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, evidence)
+    capped_evidence = (
+        EvidenceCatalog(records=evidence.records[:MAX_UI_SOURCES])
+        if evidence is not None and len(evidence.records) > MAX_UI_SOURCES
+        else evidence
+    )
+    formatted_refs = _format_sources_references(capped_evidence, raw_style)
+    pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
     payload = build_sources_view(
         contract=contract,
-        evidence=evidence,
+        evidence=capped_evidence,
         claim_graph=claim_graph,
         manuscript=manuscript,
         review_verdict=verdict,
@@ -499,9 +585,7 @@ def build_sources_entrypoint_summary() -> dict[str, Any]:
         if not selected.db_file.is_symlink():
             refuse_absolute_symlink_chain(selected.db_file)
             ro_store = SequenceStore.open_readonly(seq_id, db_path=selected.db_file)
-            evidence, phase = run_readonly_safe(
-                lambda: (ro_store.load_evidence(), compute_phase(ro_store).value)
-            )
+            evidence = run_readonly_safe(ro_store.load_evidence)
             source_count = len(evidence.records) if evidence is not None else 0
     except (OSError, ValueError):
         source_count = 0

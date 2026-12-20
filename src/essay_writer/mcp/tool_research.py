@@ -788,7 +788,7 @@ def handle_research(
     providers: ResearchProviders | None = None,
 ) -> types.CallToolResult:
     """Handle all ``essay_research`` actions."""
-    if "action" not in args and "essay_id" not in args:
+    if not args:
         info = build_sources_entrypoint_summary()
         active_id = info["active_essay_id"]
         phase = info["phase"] or None

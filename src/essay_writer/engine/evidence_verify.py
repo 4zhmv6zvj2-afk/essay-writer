@@ -270,6 +270,17 @@ def resolve_verified_pdf_uri(
             return None, True
         if target.suffix.lower() != ".pdf":
             return None, False
+        open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(target, open_flags)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+                return None, True
+            head = os.read(fd, 1024)
+        finally:
+            os.close(fd)
+        if not pdf_magic(head):
+            return None, True
         return target.resolve().as_uri(), False
     except (OSError, ValueError):
         return None, True
