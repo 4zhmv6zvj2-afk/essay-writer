@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -67,6 +68,7 @@ from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     STAGE_POINTER_REL,
     STATE_FILENAME,
+    sequence_number,
     work_dir,
     workspace_root,
 )
@@ -2009,6 +2011,30 @@ class SequenceStore:
 
         child_id = child_sequence_id.strip()
         parent_clean = parent_id.strip()
+        if child_id == parent_clean:
+            raise ValueError("child_sequence_id must differ from parent_id.")
+        protected_ids = [parent_clean]
+        if self._essay_id != child_id and self._essay_id not in protected_ids:
+            protected_ids.append(self._essay_id)
+        for protected_id in protected_ids:
+            if sequence_number(protected_id) is None:
+                continue
+            protected_db = sequence_db_path(protected_id)
+            try:
+                targets_protected_db = self._db_path.resolve() == protected_db.resolve()
+                if not targets_protected_db:
+                    try:
+                        targets_protected_db = os.path.samefile(self._db_path, protected_db)
+                    except FileNotFoundError:
+                        targets_protected_db = False
+            except (OSError, RuntimeError) as exc:
+                raise ValueError(
+                    "Cannot reset parent sequence.db in place; clone into a new version first."
+                ) from exc
+            if targets_protected_db:
+                raise ValueError(
+                    "Cannot reset parent sequence.db in place; clone into a new version first."
+                )
         from_docx = imported_manuscript is not None
         normalized_comments = (
             _normalize_tutor_comments(tutor_comments) if tutor_comments is not None else []
