@@ -1698,8 +1698,8 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
 }
 
 function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
-  const isProgress = activeTab === "progress";
-  const hasMeta = isProgress
+  const hidePhaseAndReview = activeTab === "progress" || activeTab === "draft";
+  const hasMeta = hidePhaseAndReview
     ? Boolean(payload.referencing_style_label) || payload.read_only
     : Boolean(payload.referencing_style_label) ||
       Boolean(payload.phase) ||
@@ -1727,7 +1727,7 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
         ),
       );
     }
-    if (!isProgress && payload.phase) {
+    if (!hidePhaseAndReview && payload.phase) {
       textItems.push(formatPhase(payload.phase));
     }
     textItems.forEach((item, index) => {
@@ -1739,7 +1739,7 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     if (payload.read_only) {
       meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.readOnly")));
     }
-    if (!isProgress && payload.review_passed !== null) {
+    if (!hidePhaseAndReview && payload.review_passed !== null) {
       if (!payload.review_is_current) {
         meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.reviewOutdated")));
       } else if (payload.review_passed) {
