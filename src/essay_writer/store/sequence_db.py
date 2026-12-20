@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -96,6 +97,7 @@ _MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
 _MAX_TUTOR_DATE_CHARS: Final[int] = 64
 _MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
+_PARTIAL_STAGING_DIR_RE: Final[re.Pattern[str]] = re.compile(r"^\.\d+\.partial\Z")
 
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (
@@ -2196,7 +2198,9 @@ class SequenceStore:
             protected_ids.append(self._essay_id)
         for protected_id in protected_ids:
             if sequence_number(protected_id) is None:
-                continue
+                raise ValueError(
+                    f"{protected_id!r} is not a canonical version ID (for example MOD101-1)."
+                )
             protected_db = sequence_db_path(protected_id)
             try:
                 targets_protected_db = self._db_path.resolve() == protected_db.resolve()
@@ -2213,6 +2217,11 @@ class SequenceStore:
                 raise ValueError(
                     "Cannot reset parent sequence.db in place; clone into a new version first."
                 )
+        if _PARTIAL_STAGING_DIR_RE.fullmatch(self._db_path.parent.name) is None:
+            raise ValueError(
+                "Cannot reset parent sequence.db in place; "
+                "reset_for_roll_forward requires a .N.partial staging directory."
+            )
         from_docx = imported_manuscript is not None
         normalized_comments = (
             _normalize_tutor_comments(tutor_comments) if tutor_comments is not None else []
