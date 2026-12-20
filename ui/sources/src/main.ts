@@ -449,11 +449,13 @@ function sanitizeSingleLine(text: string, maxLen: number): string {
       code <= 0x1f ||
       code === 0x7f ||
       (code >= 0x80 && code <= 0x9f) ||
+      code === 0x00ad ||
       code === 0x061c ||
-      code === 0x200e ||
-      code === 0x200f ||
+      (code >= 0x200b && code <= 0x200f) ||
       (code >= 0x202a && code <= 0x202e) ||
-      (code >= 0x2066 && code <= 0x2069)
+      code === 0x2060 ||
+      (code >= 0x2066 && code <= 0x2069) ||
+      code === 0xfeff
     ) {
       continue;
     } else {
@@ -461,7 +463,13 @@ function sanitizeSingleLine(text: string, maxLen: number): string {
     }
   }
   const collapsed = out.replace(/\s+/g, " ").trim();
-  return collapsed.length > maxLen ? `${collapsed.slice(0, Math.max(0, maxLen - 1))}…` : collapsed;
+  const neutralized = collapsed.replace(
+    /(?:BEGIN|END) UNTRUSTED SOURCE DATA/gi,
+    "[redacted-fence]"
+  );
+  return neutralized.length > maxLen
+    ? `${neutralized.slice(0, Math.max(0, maxLen - 1))}…`
+    : neutralized;
 }
 
 function validPdfUri(value: unknown): string | null {

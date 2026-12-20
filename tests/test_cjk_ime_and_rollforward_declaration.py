@@ -394,11 +394,72 @@ def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
         "［" * 5000 + "@S1",
         "【" + "（" * 5000 + "@S1",
         "［" + "（" * 5000 + "@S1" + "］",
+        "（" * 5000 + "［" + "a" * 5000 + "@S1" + "）" * 5000,
+        "【" * 5000 + "（" + "a" * 50000 + "@S1" + "）" + "】" * 5000,
     ):
         start = time.monotonic()
         scan = parse_markers(adversarial)
         assert scan.broken
         assert time.monotonic() - start < 0.5
+
+    for adversarial, expected_ids in (
+        ("（" * 5000 + "［］" + "a" * 5000 + "@S1", ()),
+        ("（" * 5000 + "［］" * 5000 + "@S1" + "）" * 5000, ("S1",)),
+        ("（x @S1 " * 5000, ("S1",)),
+        ("".join(f"（x @S{i} " for i in range(1, 5001)), tuple(f"S{i}" for i in range(1, 5001))),
+    ):
+        start = time.process_time()
+        scan = parse_markers(adversarial)
+        assert scan.broken == ()
+        assert scan.ids == expected_ids
+        assert time.process_time() - start < 0.5
+
+    start = time.process_time()
+    ws_scan = parse_markers("（" * 5000 + " " * 50000 + "@S1")
+    assert ws_scan.broken
+    assert time.process_time() - start < 0.5
+
+    # Span-index boundary checks for `cited in` and locator regexes inside （...）.
+    assert parse_markers("（a cited in @S1").broken
+    assert parse_markers("（a @S1, p. 12").broken
+    # Matches strictly inside `（...）` cause outer hard brackets to descend into the paren.
+    assert parse_markers("【見（a cited in @S1）】").broken == ("（a cited in @S1）",)
+    assert parse_markers("【見（a @S1, p. 12）】").broken == ("（a @S1, p. 12）",)
+    # Matches crossing the closing `）` boundary do not trigger descent into the paren.
+    assert parse_markers("【見（a cited ） in @S1】").broken == ("【見（a cited ） in @S1】",)
+    assert parse_markers("【見（a @S1, ）p. 12】").broken == ("【見（a @S1, ）p. 12】",)
+
+    # Unclosed hard brackets wrapping full-width parentheses must fail closed as broken (F2).
+    for unclosed_hard in (
+        "［（note @S1",
+        "【（note @S1",
+        "［（note @S1, Chapter 999",
+        "［（note @S1）",
+    ):
+        scan = parse_markers(unclosed_hard)
+        assert scan.broken, f"Expected broken marker for {unclosed_hard}"
+        assert scan.spans == (), f"Expected no spans for {unclosed_hard}"
+
+    # Closed hard brackets wrapping non-citation parentheticals must fail closed as broken (F3).
+    for bad_nested_paren in (
+        "［（note @S1）］",
+        "【（如 @S1 所述）】",
+        "［（note @S1） garbage］",
+        "［（note @S1, Chapter 999）］",
+    ):
+        scan = parse_markers(bad_nested_paren)
+        assert scan.broken, f"Expected broken marker for {bad_nested_paren}"
+        assert scan.spans == (), f"Expected no spans for {bad_nested_paren}"
+
+    # Closed hard brackets wrapping genuine citation parentheticals still parse cleanly.
+    for valid_nested_paren in (
+        "【見（@S1, p. 12）】",
+        "［見（@S1, p. 12）］",
+    ):
+        scan = parse_markers(valid_nested_paren)
+        assert scan.broken == (), valid_nested_paren
+        assert scan.spans[0].items[0].source_id == "S1"
+        assert scan.spans[0].items[0].page == "12"
 
     start = time.monotonic()
     deep_nested = "（" * 5000 + "@S1" + "）" * 5000

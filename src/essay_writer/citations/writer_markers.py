@@ -10,6 +10,7 @@ back to reading prose. Ordinary dates such as `(1922)` never block.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
@@ -638,53 +639,153 @@ def _find_next_open_bracket(
     return best
 
 
-def _build_bracket_closer_map(text: str) -> dict[int, int]:
-    """Map each bracket opener index to its same-type stack-matched closer index in O(N)."""
-    stacks: dict[str, list[int]] = {}
-    closers: dict[int, int] = {}
-    for pos, ch in enumerate(text):
-        if ch in _ALL_BRACKET_CLOSE:
-            stacks.setdefault(ch, []).append(pos)
-        elif (opener := _CLOSE_TO_OPEN.get(ch)) is not None:
-            stack = stacks.get(opener)
-            if stack:
-                closers[stack.pop()] = pos
-    return closers
+class _BracketIndex:
+    """Single-pass bracket closer index with monotonic sweep state for O(N) parsing."""
 
+    def __init__(self, text: str, active_opens: tuple[str, ...]) -> None:
+        stacks: dict[str, list[int]] = {}
+        all_opens: dict[str, list[int]] = {}
+        closers: dict[int, int] = {}
+        for pos, ch in enumerate(text):
+            if ch in _ALL_BRACKET_CLOSE:
+                stacks.setdefault(ch, []).append(pos)
+                all_opens.setdefault(ch, []).append(pos)
+            elif (opener := _CLOSE_TO_OPEN.get(ch)) is not None:
+                stack = stacks.get(opener)
+                if stack:
+                    closers[stack.pop()] = pos
+        self.closers = closers
+        self.closed_opens: dict[str, list[int]] = {}
+        self.unclosed_opens: dict[str, list[int]] = {}
+        for opener in active_opens:
+            positions = all_opens.get(opener)
+            if not positions:
+                continue
+            closed: list[int] = []
+            unclosed: list[int] = []
+            for pos in positions:
+                if pos in closers:
+                    closed.append(pos)
+                else:
+                    unclosed.append(pos)
+            if closed:
+                self.closed_opens[opener] = closed
+            if unclosed:
+                self.unclosed_opens[opener] = unclosed
+        self.sweep_idx: dict[str, int] = {opener: 0 for opener in self.closed_opens}
+        self.active_closed: dict[str, list[int]] = {opener: [] for opener in self.closed_opens}
+        self.unclosed_idx: dict[str, int] = {opener: 0 for opener in self.unclosed_opens}
+        self.last_at = -1
+        self.cjk_paren_cite_cache: dict[int, bool] = {}
+        self._cited_in_spans: tuple[tuple[int, int], ...] | None = None
+        self._cited_in_starts: tuple[int, ...] = ()
+        self._locator_spans: tuple[tuple[int, int], ...] | None = None
+        self._locator_starts: tuple[int, ...] = ()
+        self._ws_start = -1
+        self._ws_end = -1
 
-def _has_enclosing_nested_bracket(
-    text: str,
-    inner_start: int,
-    outer_end: int,
-    at: int,
-    active_opens: tuple[str, ...],
-    open_cache: dict[str, int],
-    closer_map: dict[int, int],
-) -> bool:
-    """True when a nested open bracket in ``[inner_start, at)`` actually encloses ``at``."""
-    for opener in active_opens:
-        pos = _cached_find_open(text, opener, inner_start, open_cache)
-        while 0 <= pos < at:
-            nested_end = closer_map.get(pos, -1)
-            if outer_end >= 0:
-                if at < nested_end < outer_end:
+    def _starts_with_marker_after_ws(
+        self, text: str, start: int, end: int, *, monotonic: bool
+    ) -> bool:
+        if monotonic and self._ws_start <= start < self._ws_end:
+            pos = self._ws_end
+        else:
+            limit = len(text) if monotonic else end
+            pos = start
+            while pos < limit and text[pos].isspace():
+                pos += 1
+            if monotonic:
+                self._ws_start = start
+                self._ws_end = pos
+        return pos < end and text.startswith("@S", pos, end)
+
+    def looks_like_cjk_paren_citation(
+        self,
+        text: str,
+        start: int,
+        end: int,
+        *,
+        monotonic: bool = True,
+    ) -> bool:
+        if self._starts_with_marker_after_ws(text, start, end, monotonic=monotonic):
+            return True
+        if self._cited_in_spans is None:
+            spans = tuple(m.span() for m in _CITED_IN_RE.finditer(text))
+            self._cited_in_spans = spans
+            self._cited_in_starts = tuple(s for s, _ in spans)
+        cited_idx = bisect_left(self._cited_in_starts, start)
+        if cited_idx < len(self._cited_in_spans) and self._cited_in_spans[cited_idx][1] <= end:
+            return True
+        if self._locator_spans is None:
+            spans = tuple(m.span() for m in _PAREN_CITE_LOCATOR_RE.finditer(text))
+            self._locator_spans = spans
+            self._locator_starts = tuple(s for s, _ in spans)
+        loc_idx = bisect_left(self._locator_starts, start)
+        return loc_idx < len(self._locator_spans) and self._locator_spans[loc_idx][1] <= end
+
+    def _advance(self, at: int) -> None:
+        if at == self.last_at:
+            return
+        closers = self.closers
+        for opener, closed in self.closed_opens.items():
+            active = self.active_closed[opener]
+            while active and closers[active[-1]] <= at:
+                active.pop()
+            idx = self.sweep_idx[opener]
+            length = len(closed)
+            while idx < length and closed[idx] < at:
+                pos = closed[idx]
+                idx += 1
+                if closers[pos] > at:
+                    active.append(pos)
+            self.sweep_idx[opener] = idx
+        self.last_at = at
+
+    def has_enclosing_nested(
+        self,
+        text: str,
+        outer_opener: str,
+        inner_start: int,
+        outer_end: int,
+        at: int,
+        active_opens: tuple[str, ...],
+    ) -> bool:
+        """True when a nested open bracket in ``[inner_start, at)`` encloses ``at``."""
+        self._advance(at)
+        closers = self.closers
+        for opener in active_opens:
+            if outer_opener != "（" and opener == "（":
+                if outer_end < 0:
+                    continue
+                active = self.active_closed.get(opener)
+                if active:
+                    p_inner = active[-1]
+                    if p_inner >= inner_start and closers[p_inner] < outer_end:
+                        cached = self.cjk_paren_cite_cache.get(p_inner)
+                        if cached is None:
+                            cached = self.looks_like_cjk_paren_citation(
+                                text, p_inner + 1, closers[p_inner], monotonic=False
+                            )
+                            self.cjk_paren_cite_cache[p_inner] = cached
+                        if cached:
+                            return True
+                continue
+            active = self.active_closed.get(opener)
+            if active:
+                p_inner = active[-1]
+                if p_inner >= inner_start and (outer_end < 0 or closers[p_inner] < outer_end):
                     return True
-            elif nested_end < 0 or nested_end > at:
-                return True
-            next_search = nested_end + 1 if nested_end >= 0 else pos + 1
-            if next_search >= at:
-                break
-            pos = text.find(opener, next_search, at)
-    return False
-
-
-def _looks_like_cjk_paren_citation(inner: str) -> bool:
-    stripped = inner.lstrip()
-    if stripped.startswith("@S"):
-        return True
-    if _CITED_IN_RE.search(stripped) is not None:
-        return True
-    return _PAREN_CITE_LOCATOR_RE.search(stripped) is not None
+            if outer_end < 0:
+                unclosed = self.unclosed_opens.get(opener)
+                if unclosed:
+                    u_idx = self.unclosed_idx[opener]
+                    u_len = len(unclosed)
+                    while u_idx < u_len and unclosed[u_idx] < inner_start:
+                        u_idx += 1
+                    self.unclosed_idx[opener] = u_idx
+                    if u_idx < u_len and unclosed[u_idx] < at:
+                        return True
+        return False
 
 
 def parse_markers(text: str) -> MarkerScan:
@@ -698,10 +799,10 @@ def parse_markers(text: str) -> MarkerScan:
     broken: list[str] = []
     active_opens = tuple(ch for ch in _ALL_OPEN_BRACKETS if ch in text)
     open_cache: dict[str, int] = {}
-    closer_map = (
-        _build_bracket_closer_map(text)
+    bracket_index = (
+        _BracketIndex(text, active_opens)
         if any(ch in _CJK_BRACKET_CLOSE for ch in active_opens)
-        else {}
+        else None
     )
     index, length = 0, len(text)
     at = text.find("@S", 0)
@@ -764,7 +865,7 @@ def parse_markers(text: str) -> MarkerScan:
             index = chunk_end
             continue
         inner_start = bracket + 1
-        end = closer_map.get(bracket, -1)
+        end = bracket_index.closers.get(bracket, -1) if bracket_index is not None else -1
         inner_end = length if end < 0 else end
         chunk_end = length if end < 0 else end + 1
         # `at` is already the earliest `@S` at or after `index` (and `bracket < at`).
@@ -775,19 +876,22 @@ def parse_markers(text: str) -> MarkerScan:
             index = chunk_end
             continue
         # Only descend into outer wrapper brackets when a nested bracket actually encloses `at`.
-        if _has_enclosing_nested_bracket(
-            text, inner_start, end, at, active_opens, open_cache, closer_map
+        if bracket_index is not None and bracket_index.has_enclosing_nested(
+            text, opener, inner_start, end, at, active_opens
         ):
+            index = inner_start
+            continue
+        if end < 0:
+            if opener != "（" or (
+                bracket_index is not None
+                and bracket_index.looks_like_cjk_paren_citation(text, inner_start, inner_end)
+            ):
+                broken.append(text[bracket:chunk_end])
+                break
             index = inner_start
             continue
         inner = text[inner_start:inner_end]
         chunk = text[bracket:chunk_end]
-        if end < 0:
-            if opener != "（" or _looks_like_cjk_paren_citation(inner):
-                broken.append(chunk)
-                break
-            index = inner_start
-            continue
         parsed_anchors = parse_cjk_bracket_citation(inner, raw_marker=chunk)
         if parsed_anchors is not None:
             cjk_items = tuple(
@@ -802,7 +906,10 @@ def parse_markers(text: str) -> MarkerScan:
             spans.append(MarkerSpan(bracket, chunk_end, "parenthetical", cjk_items, chunk))
             index = chunk_end
             continue
-        if opener != "（" or _looks_like_cjk_paren_citation(inner):
+        if opener != "（" or (
+            bracket_index is not None
+            and bracket_index.looks_like_cjk_paren_citation(text, inner_start, inner_end)
+        ):
             broken.append(chunk)
             index = chunk_end
             continue

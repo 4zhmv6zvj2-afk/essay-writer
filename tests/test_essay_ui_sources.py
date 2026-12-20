@@ -322,6 +322,12 @@ def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
         "file:///Users/student/.pdf",
         "file:///Users/student/a\\b.pdf",
         "file:///tmp/a\ud800.pdf",
+        "file:///tmp/a%2520b.pdf",
+        "file:////host/a.pdf",
+        "file:///%2fhost/a.pdf",
+        "file:///tmp/.ssh/a.pdf",
+        "file:///tmp/.hidden.pdf",
+        "file:///tmp/a.pdf ",
     ]
     records = [
         {"source_id": f"S{idx}", "title": f"Paper {idx}", "authors": ["Alice"], "year": "2024"}
@@ -433,6 +439,9 @@ def test_build_sources_view_ui_language_normalization() -> None:
         (" YUE\u202e ", "zh-HK"),
         ("zh-CN", "zh-CN"),
         ("zh-cn", "zh-CN"),
+        ("\x85zh-HK\x9f", "zh-HK"),
+        ("zh\t-HK", "en"),
+        ("zh-HK" + " " * 252, "en"),
         ("fr", "en"),
         ("", "en"),
     ):
@@ -1414,6 +1423,25 @@ def test_build_sources_view_decision_verdicts_coercion_and_float_guard() -> None
     _assert_no_floats(payload.to_dict())
 
 
+def test_sources_model_has_any_float_depth_limit() -> None:
+    from essay_ui.sources_model import _has_any_float
+
+    nested: object = 1
+    for _ in range(40):
+        nested = [nested]
+    assert _has_any_float(nested) is True
+
+    nested_map: object = "ok"
+    for _ in range(40):
+        nested_map = {"k": nested_map}
+    assert _has_any_float(nested_map) is True
+
+    shallow: object = 1
+    for _ in range(10):
+        shallow = {"k": [shallow]}
+    assert _has_any_float(shallow) is False
+
+
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
 
@@ -1472,6 +1500,8 @@ def test_sources_html_bundle_static_invariants() -> None:
         "--color-text-primary",
         "BEGIN UNTRUSTED SOURCE DATA",
         "END UNTRUSTED SOURCE DATA",
+        "[redacted-fence]",
+        "a===173||a===1564||a>=8203&&a<=8207||a>=8234&&a<=8238||a===8288||a>=8294&&a<=8297||a===65279",
         "hasOwnProperty",
         "Full citation",
         "select-wrap",

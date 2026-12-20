@@ -621,9 +621,9 @@ def test_ui_sources_state_includes_ui_language(
 
     for raw, expected_sources, expected_activity in (
         ("en", "en", "en"),
-        ("zh-HK", "zh-HK", "zh-hk"),
-        ("yue", "zh-HK", "zh-hk"),
-        ("zh-CN", "zh-CN", "zh-cn"),
+        ("zh-HK", "zh-HK", "zh-HK"),
+        ("yue", "zh-HK", "zh-HK"),
+        ("zh-CN", "zh-CN", "zh-CN"),
     ):
         monkeypatch.setenv("ESSAY_WRITER_UI_LANGUAGE", raw)
         res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "LNG1001-1"})
