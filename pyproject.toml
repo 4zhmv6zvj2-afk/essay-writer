@@ -156,6 +156,8 @@ omit = ["tests/*"]
 branch = true
 # PEP 669 sys.monitoring is built into Python 3.12+ and preserves line counts with lower overhead.
 core = "sysmon"
+# Python 3.12-3.13 sys.monitoring cannot measure branches and falls back to ctrace.
+disable_warnings = ["no-sysmon"]
 
 [tool.coverage.report]
 show_missing = true
