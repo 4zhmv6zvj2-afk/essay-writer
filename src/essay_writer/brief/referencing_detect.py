@@ -245,8 +245,8 @@ _PURE_STYLE_QUOTE = re.compile(
     r"|chicago|mla(?:\s*\d+(?:th)?)?|ieee|vancouver|oscola|mhra|turabian|ama|bluebook|acs|asa|cse|aglc\d*|rsc|nlm"
     r")(?:\s+(?:referencing|style|system|format|citations?)){0,2}$"
 )
-_STYLE_NEGATION = re.compile(
-    rf"(?i)(?:{_LB}(?:"
+_STYLE_NEGATION_EN_BODY = (
+    rf"{_LB}(?:"
     r"not|no|never|unlike|without(?:\s++(?:using|following))?|"
     r"avoid(?:\s++(?:using|following|adopting))?|"
     r"(?:rather\s++than|instead\s++of)(?:\s++(?:using|following|applying|adopting))?|"
@@ -255,6 +255,10 @@ _STYLE_NEGATION = re.compile(
     r"(?:\s++(?:use|follow|adopt|apply|cite\s++in|format\s++in))?|"
     r"never\s++(?:use|follow|adopt|apply)"
     r")\s++(?:(?:e\.g\.|i\.e\.|for\s++example|such\s++as)\s*+)*+(?:the\s++)?"
+)
+_STYLE_NEGATION_EN = re.compile(rf"(?i){_STYLE_NEGATION_EN_BODY}$")
+_STYLE_NEGATION = re.compile(
+    rf"(?i)(?:{_STYLE_NEGATION_EN_BODY}"
     r"|(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准|唔準|"
     r"不接受|不允許|不允许|不能|不應|不应|毋須|毋须|無需|无需|無須|无须|並非|并非|"
     r"唔接受|唔可以|唔能|唔須|唔须|唔使|唔允許|唔允许|不容許|不容许|不被|不獲|不获)"
@@ -262,8 +266,8 @@ _STYLE_NEGATION = re.compile(
     r"|(?:勿|咪)\s*+(?:使用|採用|采用|遵循|依照|按照|跟從|跟从|跟|用))"
     r"\s*+(?:(?:例如|如|the)\s*+)*+)$"
 )
-_COMPOUND_NEG_OPENER = re.compile(
-    rf"(?i)(?:{_LB}(?:"
+_COMPOUND_NEG_OPENER_EN_BODY = (
+    rf"{_LB}(?:"
     r"(?:do|must|should|shall|may|will)\s++not\s++(?:use|follow|adopt|apply)|"
     r"(?:don['’]t|mustn['’]t|shouldn['’]t|won['’]t|cannot|can['’]t)\s++(?:use|follow|adopt|apply)|"
     r"never\s++(?:use|follow|adopt|apply)|"
@@ -271,6 +275,10 @@ _COMPOUND_NEG_OPENER = re.compile(
     r"not|neither|without(?:\s++(?:using|following))?|"
     r"(?:rather\s++than|instead\s++of)(?:\s++(?:using|following|applying|adopting))?|unlike"
     r")\s++"
+)
+_COMPOUND_NEG_OPENER_EN = re.compile(rf"(?i){_COMPOUND_NEG_OPENER_EN_BODY}")
+_COMPOUND_NEG_OPENER = re.compile(
+    rf"(?i)(?:{_COMPOUND_NEG_OPENER_EN_BODY}"
     r"|(?:(?:請勿|请勿|切勿|不可|不要|不得|禁止|避免|而非|而不是|勿用|不用|唔好|唔准|唔準|"
     r"不接受|不允許|不允许|不能|不應|不应|毋須|毋须|無需|无需|無須|无须|並非|并非|"
     r"唔接受|唔可以|唔能|唔須|唔须|唔使|唔允許|唔允许|不容許|不容许|不被|不獲|不获)"
@@ -517,18 +525,20 @@ def _mask_non_instruction_spans(sentence: str) -> str:
 
 def _is_style_negated(sentence: str, start: int, end: int) -> bool:
     """True when a style mention at ``[start:end]`` is negated before or after."""
+    is_ascii = sentence.isascii()
     scan_floor = max(0, start - 160)
     semi = sentence.rfind(";", scan_floor, start)
     clause_start = semi + 1 if semi != -1 else scan_floor
     prefix = sentence[max(clause_start, start - _STYLE_PREFIX_WINDOW) : start]
-    if _STYLE_NEGATION.search(prefix):
+    if (_STYLE_NEGATION_EN if is_ascii else _STYLE_NEGATION).search(prefix):
         return True
     if _STYLE_TRAILING_NEGATION.match(sentence, end):
         return True
-    if _STYLE_TRAILING_NEGATION_CN.match(sentence, end):
+    if not is_ascii and _STYLE_TRAILING_NEGATION_CN.match(sentence, end):
         return True
     clause_before = sentence[clause_start:start]
-    for opener in _COMPOUND_NEG_OPENER.finditer(clause_before):
+    opener_re = _COMPOUND_NEG_OPENER_EN if is_ascii else _COMPOUND_NEG_OPENER
+    for opener in opener_re.finditer(clause_before):
         tail = clause_before[opener.end() :]
         if tail and _COMPOUND_NEG_LIST_TAIL.fullmatch(tail):
             return True
@@ -615,7 +625,8 @@ def _scan_sentence_style_events(
     is_ref_label: bool,
 ) -> tuple[str, list[tuple[int, str, str]], bool, bool, bool]:
     """Scan one sentence for unnegated style mentions and slash clashes."""
-    norm_sentence = sentence.translate(_FW_ALNUM_TRANS)
+    has_non_ascii = not sentence.isascii()
+    norm_sentence = sentence.translate(_FW_ALNUM_TRANS) if has_non_ascii else sentence
     scan_sentence = _mask_non_instruction_spans(norm_sentence)
     scan_harvard = _HARVARD_NON_REF.sub(lambda m: " " * len(m.group(0)), scan_sentence)
     has_slash_clash = _SLASH_CLASH_RE.search(scan_harvard) is not None
@@ -682,33 +693,34 @@ def _scan_sentence_style_events(
                 events.append((start, "other", combined_raw))
                 seen_starts.add(start)
 
-    for cn_match in _CN_NAMED_STYLE.finditer(scan_sentence):
-        start, end = cn_match.start(), cn_match.end()
-        if start in seen_starts or _is_style_negated(scan_sentence, start, end):
-            continue
-        raw = cn_match.group("cn_style")
-        if _has_invalid_cn_edition(raw):
-            continue
-        events.append((start, "other", raw))
-        seen_starts.add(start)
+    if has_non_ascii:
+        for cn_match in _CN_NAMED_STYLE.finditer(scan_sentence):
+            start, end = cn_match.start(), cn_match.end()
+            if start in seen_starts or _is_style_negated(scan_sentence, start, end):
+                continue
+            raw = cn_match.group("cn_style")
+            if _has_invalid_cn_edition(raw):
+                continue
+            events.append((start, "other", raw))
+            seen_starts.add(start)
 
-    for grp_match in _COORD_CN_STYLE_GROUP_RE.finditer(scan_sentence):
-        grp_start, grp_end = grp_match.start("group"), grp_match.end("group")
-        if _is_style_negated(scan_sentence, grp_start, grp_end):
-            continue
-        group_text = grp_match.group("group")
-        for item_match in _COORD_CN_STYLE_ITEM_RE.finditer(group_text):
-            item_raw = item_match.group("item")
-            item_start = grp_start + item_match.start("item")
-            item_end = grp_start + item_match.end("item")
-            if item_raw.casefold() in {"harvard", "哈佛"} or item_start in seen_starts:
+        for grp_match in _COORD_CN_STYLE_GROUP_RE.finditer(scan_sentence):
+            grp_start, grp_end = grp_match.start("group"), grp_match.end("group")
+            if _is_style_negated(scan_sentence, grp_start, grp_end):
                 continue
-            if _is_style_negated(scan_sentence, item_start, item_end):
-                continue
-            if _has_invalid_cn_edition(item_raw):
-                continue
-            events.append((item_start, "other", item_raw))
-            seen_starts.add(item_start)
+            group_text = grp_match.group("group")
+            for item_match in _COORD_CN_STYLE_ITEM_RE.finditer(group_text):
+                item_raw = item_match.group("item")
+                item_start = grp_start + item_match.start("item")
+                item_end = grp_start + item_match.end("item")
+                if item_raw.casefold() in {"harvard", "哈佛"} or item_start in seen_starts:
+                    continue
+                if _is_style_negated(scan_sentence, item_start, item_end):
+                    continue
+                if _has_invalid_cn_edition(item_raw):
+                    continue
+                events.append((item_start, "other", item_raw))
+                seen_starts.add(item_start)
 
     if is_ref_label or _REF_CONTEXT_CUE.search(scan_sentence):
         for match in _CONTEXT_STYLE.finditer(scan_sentence):
