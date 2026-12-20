@@ -603,18 +603,18 @@ function buildVerificationTooltip(
     Boolean(payload.decision_ai_audit?.lanes.length);
   const tail = hasDecisionCheck ? ", checked by Decision model" : "";
   if (status === "reviewed_supported") {
-    return `Supported by your latest check${tail}. Hover or select for details.`;
+    return `Reviewer (AI) supported this on your latest draft${tail}. Hover or select for details.`;
   }
   if (status === "review_no_flags") {
-    return `No issues found for @${card.source_id}${tail}. Hover or select for details.`;
+    return `Reviewer (AI) found no issues for @${card.source_id}${tail}. Hover or select for details.`;
   }
   if (status === "review_flagged") {
-    return `Check the wording for @${card.source_id}. Hover or select for details.`;
+    return `Reviewer (AI) flagged wording to check for @${card.source_id}. Hover or select for details.`;
   }
   if (status === "review_outdated") {
-    return "Your draft changed since the last check. Hover or select for details.";
+    return "Draft changed since the last Reviewer (AI) review. Hover or select for details.";
   }
-  return "Not reviewed yet. Hover or select for details.";
+  return "Reviewer (AI): not reviewed yet. Hover or select for details.";
 }
 
 function buildProofPanel(
@@ -639,31 +639,28 @@ function buildProofPanel(
     list.appendChild(li);
   };
 
-  // 1. Flagged wording issues (first when present)
+  // 1. Explicit Reviewer (AI) status line(s)
   const noteCount = card.review_notes.length;
-  if (noteCount > 0) {
-    const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
-    addItem(
-      hasBlocker ? "danger" : "warn",
-      `${noteCount} wording issue${noteCount === 1 ? "" : "s"} to check below`,
-    );
-  }
-
-  // 2. Review / draft status line
+  const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
+  const wordingIssueText = `Reviewer (AI): ${noteCount} wording issue${noteCount === 1 ? "" : "s"} to check below`;
   if (payload.review_passed === null) {
-    addItem("neutral", "Not reviewed yet");
+    if (noteCount > 0) {
+      addItem(hasBlocker ? "danger" : "warn", wordingIssueText);
+    } else {
+      addItem("neutral", "Reviewer (AI): not reviewed yet");
+    }
   } else if (!payload.review_is_current) {
-    addItem("warn", "Draft changed since last check");
+    addItem("warn", "Reviewer (AI): draft changed since last review");
+    if (noteCount > 0) {
+      addItem(hasBlocker ? "danger" : "warn", wordingIssueText);
+    }
+  } else if (noteCount > 0) {
+    addItem(hasBlocker ? "danger" : "warn", wordingIssueText);
   } else {
-    addItem("ok", "Checked against your latest draft");
+    addItem("ok", "Reviewer (AI): no issues on your latest draft");
   }
 
-  // 3. Clean result line (only when current and no issues on this source)
-  if (payload.review_is_current && noteCount === 0) {
-    addItem("ok", "No issues found");
-  }
-
-  // 4. Explicit Decision model verdict line(s)
+  // 2. Explicit Decision model verdict line(s)
   const verdicts = card.decision_verdicts;
   if (verdicts && verdicts.total > 0) {
     if (verdicts.contradicted > 0) {
@@ -706,7 +703,11 @@ function buildProofPanel(
       addItem("ok", `Decision model: ${s} of ${t} claim${t === 1 ? "" : "s"} supported`);
     }
   } else if (payload.decision_ai_audit && payload.decision_ai_audit.lanes.length > 0) {
-    addItem("neutral", "Decision model ran on this essay");
+    if (payload.review_passed !== null && !payload.review_is_current) {
+      addItem("neutral", "Decision model: ran on an earlier draft");
+    } else {
+      addItem("neutral", "Decision model: ran on this essay");
+    }
   }
 
   innerCard.appendChild(list);

@@ -1433,16 +1433,39 @@ def test_sources_html_bundle_static_invariants() -> None:
         "proof-checklist",
         "data-pinned",
         "decision_ai_audit",
-        "Checked against your latest draft",
+        "Reviewer (AI): no issues on your latest draft",
+        "Reviewer (AI): draft changed since last review",
+        "Reviewer (AI): not reviewed yet",
+        "Reviewer (AI) supported this on your latest draft",
+        "Reviewer (AI) found no issues for @",
+        "Reviewer (AI) flagged wording to check for @",
+        "Draft changed since the last Reviewer (AI) review.",
+        "Reviewer (AI): not reviewed yet. Hover or select for details.",
         "Needs fixing",
         "Decision model:",
         "goes further than the paper support",
-        "Decision model ran on this essay",
+        "Decision model: ran on an earlier draft",
+        "Decision model: ran on this essay",
         "Ready to export",
         "Supported",
         "aria-expanded",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
+    assert re.search(
+        r"Reviewer \(AI\): \$\{[A-Za-z_$][A-Za-z0-9_$]*\} wording issue"
+        r"\$\{[A-Za-z_$][A-Za-z0-9_$]*===1\?\"\":\"s\"\} to check below",
+        html,
+    ), "Missing Reviewer (AI) wording-issue attribution template in sources.html"
+    for old_copy in (
+        "Checked against your latest draft",
+        "Decision model ran on this essay",
+        "Supported by your latest check",
+        "No issues found for @",
+        "Check the wording for @",
+        "Your draft changed since the last check.",
+        "Not reviewed yet. Hover or select for details.",
+    ):
+        assert old_copy not in html, f"Old passive phrasing leaked into sources.html: {old_copy}"
     for jargon in (
         "sealed review",
         "support flags",
