@@ -279,8 +279,12 @@ class HardenedFileCacheStore:
         scrubber: TextScrubber | None = None,
     ) -> None:
         raw_root: object = root_dir
-        if not isinstance(raw_root, Path):
-            root_dir = Path(str(raw_root))
+        if not isinstance(raw_root, (str, os.PathLike)):
+            raise TypeError("Cache root directory must be a string or PathLike.")
+        root_fspath = os.fspath(raw_root)
+        if not isinstance(root_fspath, str):
+            raise TypeError("Cache root directory must be a string path.")
+        root_dir = Path(root_fspath)
         if not str(root_dir).strip() or not root_dir.is_absolute():
             raise ValueError("HardenedFileCacheStore requires an explicit absolute root_dir")
         if not filename or "/" in filename or "\\" in filename or filename in {".", ".."}:

@@ -121,10 +121,10 @@ jobs:
       - name: Mypy
         if: matrix.python-version == '3.12'
         run: python -m mypy src
-      # Coverage is measured once, on the lowest supported interpreter and one
-      # platform, so the number is comparable between runs. The floor is 85
-      # (see [tool.coverage.report] in pyproject.toml); the current baseline is
-      # ~87%.
+      # Coverage (branch = true) is measured once, on the lowest supported
+      # interpreter and one platform, so the number is comparable between runs.
+      # The floor is 83 (see [tool.coverage.report] in pyproject.toml); the
+      # current branch-coverage baseline is ~85%.
       - name: Pytest
         if: matrix.python-version != '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
         env:

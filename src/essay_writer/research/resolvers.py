@@ -2123,7 +2123,10 @@ def _backfill_fetch_one(
     ) as exc:
         rate_limited = _is_rate_limit_signal(None, exc)
         if isinstance(exc, urllib.error.HTTPError):
-            exc.close()
+            try:
+                exc.close()
+            except OSError:
+                pass
         return None, rate_limited
     if isinstance(raw, tuple) and len(raw) == 2:
         raw_payload, raw_err = raw
