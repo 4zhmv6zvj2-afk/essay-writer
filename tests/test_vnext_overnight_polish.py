@@ -444,7 +444,7 @@ def test_project_list_deduplicates_noncanonical_versions_and_mixed_legacy_roots(
         alias_dir.mkdir(parents=True, exist_ok=True)
         SequenceStore(f"{mod_cur}-1", db_path=alias_dir / SEQUENCE_DB_NAME).initialize()
 
-    # 4b. Legacy module with versions/1/state.json AND module-root .drafts/ + state.json -> single URB9606-1!
+    # 4b. Non-DB module with versions/1/state.json AND module-root .drafts/ + state.json is ignored.
     mod_leg_ver = "URB9606"
     leg_ver_dir = sequence_dir(mod_leg_ver, 1)
     leg_ver_dir.mkdir(parents=True, exist_ok=True)
@@ -456,7 +456,7 @@ def test_project_list_deduplicates_noncanonical_versions_and_mixed_legacy_roots(
         json.dumps({"essay_id": mod_leg_ver}), encoding="utf-8"
     )
 
-    # 4c. True bare-root legacy module (NO versions/ dir) is still discovered once!
+    # 4c. Bare-root non-DB module (no sequence.db) is also ignored.
     mod_bare = "URB9607"
     bare_root = essay_dir(mod_bare)
     bare_root.mkdir(parents=True, exist_ok=True)
@@ -466,7 +466,7 @@ def test_project_list_deduplicates_noncanonical_versions_and_mixed_legacy_roots(
     projects = listed["projects"]
     ids = [p["essay_id"] for p in projects]
     assert len(ids) == len(set(ids)), f"Duplicate essay_ids found: {ids}"
-    assert ids == [f"{mod_cur}-1", f"{mod_leg_ver}-1", mod_bare]
+    assert ids == [f"{mod_cur}-1"]
     assert listed["data"]["projects"] == projects
 
 

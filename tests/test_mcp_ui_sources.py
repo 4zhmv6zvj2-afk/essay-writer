@@ -562,11 +562,15 @@ def test_ui_sources_state_merge_ranking_readonly_and_errors(
     assert explicit.structured_content["data"]["active_essay_id"] == "OLD1001-1"
     assert explicit.structured_content["data"]["referencing_style"] == "harvard_ctr"
 
-    # Legacy folder handled cleanly without modifying disk.
+    # Non-DB folder is cleanly ignored without modifying disk.
     legacy_res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "LEG3003"})
     assert legacy_res.is_error is False
     assert legacy_res.structured_content is not None
-    assert legacy_res.structured_content["data"]["read_only"] is True
+    legacy_data = legacy_res.structured_content["data"]
+    assert legacy_data["active_essay_id"] is None
+    assert all(p["essay_id"] != "LEG3003" for p in legacy_data["projects"])
+    assert "no readable essay project found" in legacy_res.structured_content["summary"].casefold()
+    assert "no readable essay project found" in legacy_data["empty_reason"].casefold()
     assert not (legacy_dir / SEQUENCE_DB_NAME).exists()
 
     # Invalid / traversal / control-char / whitespace-only essay_id refused cleanly.
