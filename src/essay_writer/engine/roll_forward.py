@@ -274,9 +274,9 @@ def _coerce_bool_arg(raw: object) -> bool:
 
 
 def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False) -> bool:
-    if name.endswith(".lock") or name.startswith(".tmp-"):
-        return True
     lowered = name.casefold()
+    if lowered.endswith((".lock", ".tmp")) or lowered.startswith(".tmp-"):
+        return True
     if rel_dir == Path("."):
         if lowered in _EXCLUDED_COPY_EXACT_FILES:
             return True
@@ -823,9 +823,13 @@ def execute_roll_forward_payload(
 
     edited_path: Path | None = None
     raw_edited = payload.get("edited_docx_path")
+    if (
+        fresh_start
+        and raw_edited is not None
+        and (not isinstance(raw_edited, str) or bool(raw_edited.strip()))
+    ):
+        raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
     if isinstance(raw_edited, str) and raw_edited.strip():
-        if fresh_start:
-            raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
         edited_path = Path(raw_edited)
         refuse_absolute_symlink_chain(edited_path)
         if edited_path.suffix.lower() != ".docx":

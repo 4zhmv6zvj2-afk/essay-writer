@@ -1776,6 +1776,10 @@ def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
         ".decision-audit-provenance.json",
         ".decision-audit-cache.lock",
         ".decision-audit-provenance.lock",
+        ".decision-audit-cache.LOCK",
+        "..decision-audit-cache.json.abc123.tmp",
+        "..decision-audit-provenance.json.def456.tmp",
+        ".sequence.db.abc123.TMP",
     )
     for name in private_sidecars:
         sidecar = v1_folder / name
@@ -1880,27 +1884,30 @@ def test_execute_roll_forward_payload_checks_parent_module_before_unarchive_and_
     assert is_archived(module) is True
     assert marker.read_bytes() == marker_bytes
 
-    # Tampered fresh_start=True + edited_docx_path raises exact unified message before unarchiving.
-    with pytest.raises(ValueError) as exc_info:
-        execute_roll_forward_payload(
-            {
-                "kind": "reopen_module_roll_forward",
-                "module": module,
-                "parent_id": v1_id,
-                "fresh_start": True,
-                "target_stage": 2,
-                "edited_docx_path": str(v1_docx),
-            }
-        )
-    assert str(exc_info.value) == _FRESH_START_DOCX_REFUSAL_MSG
-    assert is_archived(module) is True
-    assert marker.read_bytes() == marker_bytes
+    # Tampered fresh_start=True + edited_docx_path (string or non-string) raises exact unified message before unarchiving.
+    for bad_edited in (str(v1_docx), 123):
+        with pytest.raises(ValueError) as exc_info:
+            execute_roll_forward_payload(
+                {
+                    "kind": "reopen_module_roll_forward",
+                    "module": module,
+                    "parent_id": v1_id,
+                    "fresh_start": True,
+                    "target_stage": 2,
+                    "edited_docx_path": bad_edited,
+                }
+            )
+        assert str(exc_info.value) == _FRESH_START_DOCX_REFUSAL_MSG
+        assert is_archived(module) is True
+        assert marker.read_bytes() == marker_bytes
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
 
 
 def test_reset_for_roll_forward_refuses_same_id_and_parent_db_in_place(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import os
+
     module = "URB9605"
     v1_id, v1_folder, _v1_docx = _seed_compiled_v1(tmp_path, monkeypatch, module=module)
     parent_db = v1_folder / SEQUENCE_DB_NAME
@@ -1912,6 +1919,10 @@ def test_reset_for_roll_forward_refuses_same_id_and_parent_db_in_place(
 
     with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
         parent_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Calling on SequenceStore(v1_id) with a mismatched parent_id is also refused.
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        parent_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=f"{module}-99")
 
     # Non-canonical parent path pointing at parent's sequence.db is also refused.
     dotdot_parent_db = v1_folder.parent / "1" / ".." / "1" / SEQUENCE_DB_NAME
@@ -1925,6 +1936,25 @@ def test_reset_for_roll_forward_refuses_same_id_and_parent_db_in_place(
     sym_store = SequenceStore(f"{module}-2", db_path=sym_db)
     with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
         sym_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Hard link pointing at parent's sequence.db is also refused before touching parent.
+    hardlink_db = tmp_path / "hardlink-sequence.db"
+    os.link(parent_db, hardlink_db)
+    hardlink_store = SequenceStore(f"{module}-2", db_path=hardlink_db)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        hardlink_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
+
+    # Resolution failure fails closed instead of bypassing the parent DB guard.
+    orig_resolve = Path.resolve
+
+    def _boom_resolve(self: Path, strict: bool = False) -> Path:
+        if self == hardlink_db:
+            raise OSError("resolve failed")
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _boom_resolve)
+    with pytest.raises(ValueError, match=r"Cannot reset parent sequence\.db in place"):
+        hardlink_store.reset_for_roll_forward(f"{module}-2", target_stage=2, parent_id=v1_id)
 
     assert parent_db.read_bytes() == parent_db_bytes
     assert SequenceStore.open_readonly(v1_id).is_version_archived() is True
