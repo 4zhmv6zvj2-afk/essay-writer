@@ -567,6 +567,8 @@ def _scrub_provenance_events(events: list[dict[str, Any]]) -> list[dict[str, Any
     for ev in events:
         item = dict(ev)
         item["summary"] = _scrub_text(item.get("summary", ""))
+        if isinstance(item.get("created_at"), str):
+            item["created_at"] = scrub(item["created_at"])
         raw_details = item.get("details")
         if isinstance(raw_details, Mapping):
             details = dict(raw_details)
@@ -583,11 +585,15 @@ def _scrub_revision_dicts(revisions: list[dict[str, Any]]) -> list[dict[str, Any
         item = dict(rev)
         if isinstance(item.get("title"), str):
             item["title"] = scrub(item["title"])
+        if isinstance(item.get("created_at"), str):
+            item["created_at"] = scrub(item["created_at"])
         sections_out: list[dict[str, Any]] = []
         for raw_sec in item.get("sections", ()):
             if not isinstance(raw_sec, Mapping):
                 continue
             sec = dict(raw_sec)
+            if isinstance(sec.get("section_id"), str):
+                sec["section_id"] = scrub(sec["section_id"])
             if isinstance(sec.get("heading"), str):
                 sec["heading"] = scrub(sec["heading"])
             sections_out.append(sec)
@@ -597,6 +603,8 @@ def _scrub_revision_dicts(revisions: list[dict[str, Any]]) -> list[dict[str, Any
             if not isinstance(raw_diff, Mapping):
                 continue
             diff = dict(raw_diff)
+            if isinstance(diff.get("section_id"), str):
+                diff["section_id"] = scrub(diff["section_id"])
             if isinstance(diff.get("summary"), str):
                 diff["summary"] = scrub(diff["summary"])
             diffs_out.append(diff)
@@ -608,12 +616,14 @@ def _scrub_revision_dicts(revisions: list[dict[str, Any]]) -> list[dict[str, Any
 def _scrub_verdict_dict(verdict: dict[str, Any]) -> dict[str, Any]:
     out = dict(verdict)
     out["examiner_summary"] = _scrub_text(out.get("examiner_summary", ""))
+    if isinstance(out.get("created_at"), str):
+        out["created_at"] = scrub(out["created_at"])
     tickets_out: list[dict[str, Any]] = []
     for raw in out.get("revision_tickets", ()):
         if not isinstance(raw, Mapping):
             continue
         t = dict(raw)
-        for field in ("reason", "excerpt", "suggested_action", "student_response"):
+        for field in ("section_id", "reason", "excerpt", "suggested_action", "student_response"):
             if isinstance(t.get(field), str):
                 t[field] = scrub(t[field])
         tickets_out.append(t)
@@ -624,7 +634,7 @@ def _scrub_verdict_dict(verdict: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw, Mapping):
             continue
         f = dict(raw)
-        for field in ("message", "excerpt", "remediation"):
+        for field in ("section_id", "message", "excerpt", "remediation"):
             if isinstance(f.get(field), str):
                 f[field] = scrub(f[field])
         findings_out.append(f)
@@ -635,7 +645,7 @@ def _scrub_verdict_dict(verdict: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(raw, Mapping):
             continue
         n = dict(raw)
-        for field in ("essay_claim", "source_says", "suggested_fix"):
+        for field in ("section_id", "essay_claim", "source_says", "suggested_fix"):
             if isinstance(n.get(field), str):
                 n[field] = scrub(n[field])
         notes_out.append(n)

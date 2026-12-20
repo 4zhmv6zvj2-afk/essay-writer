@@ -1038,6 +1038,58 @@ def test_ui_sources_state_returns_activity_multi_round_readonly_and_deliverable_
         ),
         details={"comment_count": 1},
     )
+    # Direct unit test proving section_id and created_at are scrubbed in all three helpers.
+    from essay_writer.engine.ui_sources import (
+        _scrub_provenance_events,
+        _scrub_revision_dicts,
+        _scrub_verdict_dict,
+    )
+
+    dirty = "alice@example.com /Users/student/secret sk_test_1234567890abcdef"
+    scrubbed_prov = _scrub_provenance_events(
+        [
+            {
+                "event_type": "gate_blockers",
+                "summary": "ok",
+                "created_at": dirty,
+                "details": {"section_id": dirty},
+            }
+        ]
+    )
+    scrubbed_rev = _scrub_revision_dicts(
+        [
+            {
+                "revision": 1,
+                "created_at": dirty,
+                "sections": [{"section_id": dirty, "heading": "Intro"}],
+                "student_revision_log": [{"section_id": dirty, "summary": "ok"}],
+            }
+        ]
+    )
+    scrubbed_verdict = _scrub_verdict_dict(
+        {
+            "created_at": dirty,
+            "examiner_summary": "ok",
+            "revision_tickets": [
+                {"section_id": dirty, "reason": "ok", "excerpt": "", "suggested_action": "ok"}
+            ],
+            "craft_findings": [
+                {"section_id": dirty, "message": "ok", "excerpt": "", "remediation": "ok"}
+            ],
+            "claim_support_notes": [
+                {
+                    "section_id": dirty,
+                    "essay_claim": "ok",
+                    "source_says": "ok",
+                    "suggested_fix": "ok",
+                }
+            ],
+        }
+    )
+    for blob in (json.dumps(scrubbed_prov), json.dumps(scrubbed_rev), json.dumps(scrubbed_verdict)):
+        assert "alice@example.com" not in blob
+        assert "/Users/student/secret" not in blob
+        assert "sk_test_1234567890abcdef" not in blob
 
     db_path = seq_folder / SEQUENCE_DB_NAME
     before_bytes = db_path.read_bytes()

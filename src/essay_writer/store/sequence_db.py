@@ -2055,7 +2055,7 @@ class SequenceStore:
                     details = None
                 if isinstance(details, dict):
                     ev_ir = details.get("ir_sha256")
-                    if not target_sha or not isinstance(ev_ir, str) or ev_ir.strip() == target_sha:
+                    if isinstance(ev_ir, str) and bool(target_sha) and ev_ir.strip() == target_sha:
                         for file_key, sha_key in (
                             ("docx_file", "docx_sha256"),
                             ("findings_file", "findings_sha256"),

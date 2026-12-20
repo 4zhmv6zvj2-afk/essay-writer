@@ -403,6 +403,20 @@ def test_sequence_store_load_compiled_deliverable_hashes_sources(
         h_prov_docx
     )
 
+    # 3. Fail closed when the latest 'compiled' provenance event omits or corrupts ir_sha256.
+    for bad_details in (
+        {"docx_file": f"{seq_id}-final.docx", "docx_sha256": "d" * 64},
+        {"ir_sha256": 123, "docx_file": f"{seq_id}-final.docx", "docx_sha256": "e" * 64},
+        {"ir_sha256": None, "docx_file": f"{seq_id}-final.docx", "docx_sha256": "f" * 64},
+    ):
+        store.append_provenance(
+            "compiled",
+            actor="system",
+            summary="Compiled without valid ir_sha256",
+            details=bad_details,
+        )
+        assert store.load_compiled_deliverable_hashes(ms.ir_sha256) == {}
+
 
 def test_sequence_store_refuses_repo_writes_and_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

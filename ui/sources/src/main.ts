@@ -1699,7 +1699,7 @@ function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVG
     writer_to_fact_check: "M 357 108 L 392 108",
     fact_check_to_reviewer: "M 546 108 L 581 108",
     reviewer_to_final: "M 735 108 L 770 108",
-    reviewer_to_writer: "M 659 164 C 659 224, 281 224, 281 167",
+    reviewer_to_writer: "M 659 170 C 659 224, 281 224, 281 173",
   };
 
   for (const edge of edges) {
@@ -1818,7 +1818,7 @@ function buildFlowGraph(
       id: "fact_check",
       left: 394,
       title: roleById.get("fact_check")?.label || "Fact Check",
-      subtitle: "Checks quotes, page numbers & references · No AI",
+      subtitle: "Checks quotes, pages & references",
       badge: roleById.get("fact_check")?.status_label || "Waiting for draft",
       tone: roleById.get("fact_check")?.tone || "neutral",
       tag: "No AI",
@@ -1860,10 +1860,10 @@ function buildFlowGraph(
     card.setAttribute("aria-pressed", String(isSelected));
 
     const head = el("div", "flow-node-head");
-    head.appendChild(el("span", "flow-node-title", node.title));
     if (node.tag) {
       head.appendChild(el("span", "flow-node-tag", node.tag));
     }
+    head.appendChild(el("span", "flow-node-title", node.title));
     card.appendChild(head);
     card.appendChild(el("p", "flow-node-sub", node.subtitle));
 
