@@ -61,6 +61,7 @@ include .github/workflows/osv-scanner.yml
 graft tests
 graft docs
 graft tools
+graft ui
 
 # Local build and cache byproducts must never reach the distribution.
 # setuptools appends <egg_info>/SOURCES.txt after MANIFEST.in is processed, so
@@ -68,6 +69,7 @@ graft tools
 # *.egg-info (plus VCS/cache dirs) when it normalizes the released sdist.
 prune src/essay_writer.egg-info
 prune local-references
+prune ui/sources/node_modules
 prune tests/__pycache__
 prune docs/__pycache__
 prune tools/__pycache__

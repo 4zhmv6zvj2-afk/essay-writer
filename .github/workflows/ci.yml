@@ -134,7 +134,7 @@ jobs:
         if: matrix.python-version == '3.12' && (github.event_name != 'pull_request' || needs.changes.outputs.docs_only != 'true')
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
-        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term --cov-fail-under=83
+        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term --cov-fail-under=83
       - name: Docs-truth tests
         if: matrix.python-version == '3.12' && github.event_name == 'pull_request' && needs.changes.outputs.docs_only == 'true'
         run: python -m pytest -q tests/test_docs_truth.py
@@ -231,7 +231,9 @@ jobs:
                 src/camp_cite/py.typed|\
                 src/camp_cite/styles/*/*.json|\
                 src/decision_model/py.typed|\
-                src/decision_model/README.md)
+                src/decision_model/README.md|\
+                src/essay_ui/py.typed|\
+                src/essay_ui/assets/*)
                   artifacts=true
                   ;;
               esac
@@ -373,6 +375,7 @@ jobs:
 
           import camp_cite
           import decision_model
+          import essay_ui
           import essay_writer
           from essay_writer.runtime_data import tip_sheet_text
           from essay_writer.citations.referencing_guide import read_handbook
@@ -399,6 +402,12 @@ jobs:
               mode="binary",
               instructions="Smoke check?",
           ).to_question().kind == "noul"
+
+          ui_pkg = pathlib.Path(essay_ui.__file__).parent
+          for name in ("py.typed", "assets/sources.html"):
+              assert (ui_pkg / name).is_file(), f"wheel is missing essay_ui/{name}"
+          ui_html = essay_ui.load_sources_html(env={})
+          assert 0 < len(ui_html.encode("utf-8")) <= essay_ui.MAX_UI_HTML_BYTES
 
           package = pathlib.Path(essay_writer.__file__).parent
           for name in (

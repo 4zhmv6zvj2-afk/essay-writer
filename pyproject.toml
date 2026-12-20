@@ -78,6 +78,10 @@ decision_model = [
   "py.typed",
   "README.md",
 ]
+essay_ui = [
+  "py.typed",
+  "assets/*.html",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -124,7 +128,7 @@ exclude = ["src/essay_writer/_vendor/**"]
 
 [tool.mypy]
 python_version = "3.12"
-packages = ["essay_writer", "camp_cite", "decision_model"]
+packages = ["essay_writer", "camp_cite", "decision_model", "essay_ui"]
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_redundant_casts = true
@@ -136,6 +140,7 @@ module = [
   "essay_writer.domain.*",
   "decision_model.*",
   "camp_cite.*",
+  "essay_ui.*",
 ]
 # Expand --strict explicitly: mypy 2.4.1 applies `strict = true` globally
 # even inside [[tool.mypy.overrides]].
@@ -151,7 +156,7 @@ strict_equality = true
 extra_checks = true
 
 [tool.coverage.run]
-source = ["essay_writer", "camp_cite", "decision_model"]
+source = ["essay_writer", "camp_cite", "decision_model", "essay_ui"]
 omit = ["tests/*"]
 branch = true
 # PEP 669 sys.monitoring is built into Python 3.12+ and preserves line counts with lower overhead.

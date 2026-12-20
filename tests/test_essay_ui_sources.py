@@ -1,0 +1,1533 @@
+"""Unit tests for the standalone ``essay_ui`` package and bundled MCP App HTML."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+ASSETS_HTML = REPO / "src" / "essay_ui" / "assets" / "sources.html"
+
+
+class _FakeModel:
+    """Minimal duck-typed model exposing only ``to_dict()``."""
+
+    def __init__(self, data: dict[str, Any]) -> None:
+        self._data = data
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._data
+
+
+def _sample_evidence() -> dict[str, Any]:
+    return {
+        "records": [
+            {
+                "source_id": "S1",
+                "title": "Urban Heat Mitigation",
+                "authors": ["Smith, Alice", "Jones, Bob"],
+                "year": "2024",
+                "doi": "10.1000/heat.2024",
+                "journal": "Urban Studies",
+                "locator": "10.1000/heat.2024",
+                "printed_pages": ["12", "13"],
+                "quotes": ["Green canopies lower peak surface temperatures."],
+                "key_findings": ["Tree canopy lowers peak temperatures by 2-4 C."],
+                "retracted": False,
+            },
+            {
+                "source_id": "S2",
+                "title": "Transit Density and Emissions",
+                "authors": ["Patel, Priya"],
+                "year": "2023",
+                "doi": "10.1000/transit.2023",
+                "journal": "Transport Policy",
+                "locator": "10.1000/transit.2023",
+                "printed_pages": ["45"],
+                "quotes": ["Higher rail access correlates with lower car trips."],
+                "key_findings": ["Rail corridors reduce household car use."],
+                "retracted": False,
+            },
+            {
+                "source_id": "S3",
+                "title": "Retracted Study on Solar Pavements",
+                "authors": ["Brown, Chris", "Lee, Dana", "Kim, Min"],
+                "year": "2021",
+                "doi": None,
+                "journal": "Energy Notes",
+                "locator": "local/s3.pdf",
+                "printed_pages": [],
+                "quotes": [],
+                "key_findings": ["Withdrawn due to dataset error."],
+                "retracted": True,
+            },
+            {
+                "source_id": "S4",
+                "title": "Coastal Flood Adaptation",
+                "authors": ["WHO"],
+                "year": "",
+                "doi": None,
+                "journal": None,
+                "locator": "local/s4.pdf",
+                "printed_pages": ["8"],
+                "quotes": ["Early warning saves lives."],
+                "key_findings": ["Flood barriers need maintenance budgets."],
+                "retracted": False,
+            },
+        ]
+    }
+
+
+def _sample_claim_graph() -> dict[str, Any]:
+    return {
+        "thesis_or_purpose": "Evaluate urban climate interventions.",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Canopy cools dense districts.",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {
+                        "source_id": "S1",
+                        "page": "12",
+                        "quote_or_fact": "2-4 C drop",
+                    }
+                ],
+            },
+            {
+                "claim_id": "C2",
+                "section_id": "sec-2",
+                "claim_text": "Rail corridors curb transport emissions.",
+                "rhetorical_move": "synthesis",
+                "evidence_refs": [
+                    {
+                        "source_id": "S2",
+                        "page": "45",
+                        "quote_or_fact": "lower car trips",
+                    }
+                ],
+            },
+        ],
+    }
+
+
+def _sample_manuscript(ir_sha256: str = "a" * 64) -> dict[str, Any]:
+    return {
+        "sequence_id": "URB7010-1",
+        "revision": 2,
+        "title": "Urban Climate Interventions",
+        "ir_sha256": ir_sha256,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "Cooling Measures",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s1",
+                            "text": "Canopies cool streets [@S1, p. 12].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "12", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s2",
+                            "text": "Also noted by @S4 in coastal reviews.",
+                            "origin": "assistant",
+                            "locked_citations": [],
+                        },
+                    ]
+                ],
+                "visuals": [
+                    {
+                        "visual_id": "tbl-1",
+                        "kind": "table",
+                        "label": "Summary [@S1, p. 13]",
+                        "label_citations": [{"source_id": "S1", "page": "13", "raw_marker": "@S1"}],
+                        "caption": "Also compared with @S4.",
+                        "source_note": "",
+                    }
+                ],
+            },
+            {
+                "section_id": "sec-2",
+                "heading": "Transport",
+                "paragraphs": [],
+                "visuals": [],
+            },
+        ],
+    }
+
+
+def test_build_sources_view_classifies_statuses_and_counts() -> None:
+    from essay_ui import build_sources_view
+
+    payload = build_sources_view(
+        contract=_FakeModel(
+            {
+                "question": "How can cities reduce heat and emissions?",
+                "referencing_style": "harvard_ctr",
+            }
+        ),
+        evidence=_FakeModel(_sample_evidence()),
+        claim_graph=_FakeModel(_sample_claim_graph()),
+        manuscript=_FakeModel(_sample_manuscript()),
+        review_verdict=_FakeModel(
+            {
+                "ir_sha256": "a" * 64,
+                "passed": False,
+                "claim_support_notes": [
+                    {
+                        "section_id": "sec-1",
+                        "sentence_id": "s1",
+                        "source_id": "S1",
+                        "essay_claim": "Canopies cool all streets equally.",
+                        "source_says": "Peak surface temperatures dropped in shaded blocks.",
+                        "suggested_fix": "Qualify to shaded streets.",
+                        "severity": "advisory",
+                    }
+                ],
+            }
+        ),
+        projects=[
+            {
+                "essay_id": "URB7010-1",
+                "module": "URB7010",
+                "title": "Urban Climate Interventions",
+                "phase": "VERIFY_AND_REVISE",
+                "version_archived": False,
+                "status_label": "In progress",
+                "read_only": False,
+            }
+        ],
+        formatted_references_by_id={
+            "S1": "Smith, A. and Jones, B. (2024) 'Urban Heat Mitigation', Urban Studies.",
+        },
+        pdf_file_uris_by_id={
+            "S1": "file:///Users/student/Documents/Essay%20Bot/URB7010/s1.pdf",
+            "S2": "file:///Users/student/Documents/Essay%20Bot/URB7010/s2.pdf",
+            "S3": "file:///Users/student/Documents/Essay%20Bot/URB7010/s3.pdf",
+        },
+        missing_pdf_ids={"S3", "S4"},
+        active_essay_id="URB7010-1",
+        phase="VERIFY_AND_REVISE",
+        referencing_style="harvard_ctr",
+        referencing_style_label="Harvard (Cite Them Right)",
+        read_only=False,
+    )
+
+    assert payload.schema_version == 1
+    assert payload.active_essay_id == "URB7010-1"
+    assert payload.essay_title == "Urban Climate Interventions"
+    assert payload.essay_question == "How can cities reduce heat and emissions?"
+    assert payload.phase == "VERIFY_AND_REVISE"
+    assert payload.referencing_style == "harvard_ctr"
+    assert payload.referencing_style_label == "Harvard (Cite Them Right)"
+    assert payload.review_passed is False
+    assert payload.review_is_current is True
+    assert payload.empty_reason is None
+
+    by_id = {card.source_id: card for card in payload.sources}
+    assert list(by_id) == ["S1", "S2", "S3", "S4"]
+
+    # S1: cited via locked_citations and visual label_citations (not double-counted with text marker)
+    s1 = by_id["S1"]
+    assert s1.status == "cited"
+    assert s1.retracted is False
+    assert s1.missing_pdf is False
+    assert s1.pdf_file_uri == "file:///Users/student/Documents/Essay%20Bot/URB7010/s1.pdf"
+    assert s1.short_citation == "Smith & Jones (2024)"
+    assert s1.formatted_reference == (
+        "Smith, A. and Jones, B. (2024) 'Urban Heat Mitigation', Urban Studies."
+    )
+    assert len(s1.draft_sections) == 1
+    assert s1.draft_sections[0].section_id == "sec-1"
+    assert s1.draft_sections[0].heading == "Cooling Measures"
+    assert s1.draft_sections[0].pages == ("12", "13")
+    assert s1.draft_sections[0].citation_count == 2
+    assert len(s1.planned_claims) == 1
+    assert s1.planned_claims[0].section_heading == "Cooling Measures"
+    assert len(s1.review_notes) == 1
+    assert s1.review_notes[0].severity == "advisory"
+    assert s1.review_notes[0].suggested_fix == "Qualify to shaded streets."
+
+    # S2: planned only
+    s2 = by_id["S2"]
+    assert s2.status == "planned"
+    assert s2.short_citation == "Patel (2023)"
+    assert len(s2.planned_claims) == 1
+    assert s2.planned_claims[0].section_heading == "Transport"
+    assert s2.draft_sections == ()
+
+    # S3: unused + retracted + missing PDF (URI suppressed when missing)
+    s3 = by_id["S3"]
+    assert s3.status == "unused"
+    assert s3.retracted is True
+    assert s3.missing_pdf is True
+    assert s3.pdf_file_uri is None
+    assert s3.short_citation == "Brown et al. (2021)"
+
+    # S4: cited via raw @S4 marker in sentence text and visual caption
+    s4 = by_id["S4"]
+    assert s4.status == "cited"
+    assert s4.missing_pdf is True
+    assert s4.short_citation == "WHO (n.d.)"
+    assert s4.draft_sections[0].citation_count == 2
+
+    assert payload.counts.total == 4
+    assert payload.counts.cited == 2
+    assert payload.counts.planned == 1
+    assert payload.counts.unused == 1
+    assert payload.counts.retracted == 1
+    assert payload.counts.missing_pdf == 2
+
+    # Round-trips strictly as JSON-safe primitives.
+    raw = payload.to_dict()
+    encoded = json.dumps(raw)
+    assert json.loads(encoded) == raw
+
+
+def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
+    from essay_ui import build_sources_view
+
+    bad_uris = [
+        "https://example.com/paper.pdf",
+        "javascript:alert(1)",
+        "file:///Users/student/a.pdf\nfile:///evil",
+        "file:///Users/student/a.pdf\x00.pdf",
+        "file://",
+        "file://attacker.example/share/a.pdf",
+        "file://localhost/tmp/a.pdf",
+        "file://\\\\attacker\\share\\a.pdf",
+        "file:///",
+        "file:///a/../b.pdf",
+        "file:///a/%2e%2e/b.pdf",
+        "file:///a/%00.pdf",
+        "file:///a/%ZZ.pdf",
+        "file:///Users/student/setup.secrets.json",
+        "file:///Users/student/a\x7f.pdf",
+        "file:///Users/student/a\u0085.pdf",
+        "file:///Users/student/a\u009b.pdf",
+        "file:///Users/student/a\u202e.pdf",
+        "file:///Users/student/a.pdf?x=1",
+        "file:///Users/student/a.pdf#page=1",
+        "file:///Users/student/.pdf",
+        "file:///Users/student/a\\b.pdf",
+        "file:///tmp/a\ud800.pdf",
+    ]
+    records = [
+        {"source_id": f"S{idx}", "title": f"Paper {idx}", "authors": ["Alice"], "year": "2024"}
+        for idx in range(1, len(bad_uris) + 2)
+    ]
+    uri_map = {f"S{idx}": uri for idx, uri in enumerate(bad_uris, start=1)}
+    valid_id = f"S{len(bad_uris) + 1}"
+    valid_uri = "file:///Users/student/My%20Paper.pdf"
+    uri_map[valid_id] = valid_uri
+
+    payload = build_sources_view(
+        evidence={"records": records},
+        manuscript={"title": "Test", "ir_sha256": "a" * 64, "sections": []},
+        review_verdict={"ir_sha256": "b" * 64, "passed": True, "claim_support_notes": []},
+        pdf_file_uris_by_id=uri_map,
+        active_essay_id="MOD1001-1",
+    )
+    assert payload.review_passed is True
+    assert payload.review_is_current is False
+    by_id = {card.source_id: card for card in payload.sources}
+    for idx in range(1, len(bad_uris) + 1):
+        assert by_id[f"S{idx}"].pdf_file_uri is None, (
+            f"Expected rejection for {bad_uris[idx - 1]!r}"
+        )
+    assert by_id[valid_id].pdf_file_uri == valid_uri
+
+
+def test_build_sources_view_rejects_str_missing_pdf_ids_and_bounds_source_id_int() -> None:
+    from essay_ui import build_sources_view
+
+    with pytest.raises(TypeError):
+        build_sources_view(missing_pdf_ids="S1")
+
+    with pytest.raises(TypeError):
+        build_sources_view(missing_pdf_ids=b"S1")
+
+    huge_id = "S" + "9" * 5000
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": huge_id, "title": "Huge", "authors": ["A"], "year": "2024"},
+                {"source_id": "S2", "title": "Two", "authors": ["B"], "year": "2024"},
+            ]
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert [c.source_id for c in payload.sources] == ["S2", huge_id]
+
+
+def test_build_sources_view_review_current_false_when_either_sha_missing() -> None:
+    from essay_ui import build_sources_view
+
+    p1 = build_sources_view(
+        manuscript={"title": "T", "ir_sha256": "", "sections": []},
+        review_verdict={"ir_sha256": "a" * 64, "passed": True},
+        active_essay_id="MOD1001-1",
+    )
+    assert p1.review_is_current is False
+    p2 = build_sources_view(
+        manuscript={"title": "T", "ir_sha256": "a" * 64, "sections": []},
+        review_verdict={"ir_sha256": "", "passed": True},
+        active_essay_id="MOD1001-1",
+    )
+    assert p2.review_is_current is False
+    p3 = build_sources_view(
+        manuscript=None,
+        review_verdict={"ir_sha256": "a" * 64, "passed": True},
+        active_essay_id="MOD1001-1",
+    )
+    assert p3.review_is_current is False
+
+
+def test_build_sources_view_empty_states() -> None:
+    from essay_ui import build_sources_view
+
+    no_projects = build_sources_view()
+    assert no_projects.sources == ()
+    assert no_projects.counts.total == 0
+    assert no_projects.empty_reason is not None
+
+    has_projects = build_sources_view(
+        projects=[
+            {
+                "essay_id": "MOD1001-1",
+                "module": "MOD1001",
+                "title": "Draft",
+                "phase": "INGEST_CONTRACT",
+                "version_archived": False,
+                "status_label": "In progress",
+                "read_only": False,
+            }
+        ]
+    )
+    assert has_projects.empty_reason is not None
+    assert has_projects.empty_reason != no_projects.empty_reason
+
+    active_empty = build_sources_view(active_essay_id="MOD1001-1")
+    assert active_empty.empty_reason is not None
+
+
+def test_build_sources_view_sorts_source_ids_numerically() -> None:
+    from essay_ui import build_sources_view
+
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": "S10", "title": "Ten", "authors": ["Z"], "year": "2020"},
+                {"source_id": "S2", "title": "Two", "authors": ["B"], "year": "2020"},
+                {"source_id": "S1", "title": "One", "authors": ["A"], "year": "2020"},
+            ]
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert [c.source_id for c in payload.sources] == ["S1", "S2", "S10"]
+
+
+def test_load_sources_html_bundled_default() -> None:
+    from essay_ui import (
+        MAX_UI_HTML_BYTES,
+        UI_SOURCES_MIME,
+        UI_SOURCES_URI,
+        load_sources_html,
+    )
+
+    assert UI_SOURCES_URI == "ui://essay-writer/sources.html"
+    assert UI_SOURCES_MIME == "text/html;profile=mcp-app"
+    html = load_sources_html(env={})
+    assert html
+    encoded = html.encode("utf-8")
+    assert 0 < len(encoded) <= MAX_UI_HTML_BYTES
+    assert "<html" in html.lower()
+
+
+def test_load_sources_html_valid_override(tmp_path: Path) -> None:
+    from essay_ui import UI_SOURCES_ENV_VAR, load_sources_html, resolve_sources_html_override
+
+    subdir = tmp_path / "ui_override"
+    subdir.mkdir()
+    html_file = subdir / "sources.html"
+    content = "<!doctype html><html><body>Hello</body></html>"
+    html_file.write_text(content, encoding="utf-8")
+
+    resolved = resolve_sources_html_override(str(html_file))
+    assert resolved == html_file
+    loaded = load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_file)})
+    assert loaded == content
+
+
+def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
+    from essay_ui import (
+        MAX_UI_HTML_BYTES,
+        UI_SOURCES_ENV_VAR,
+        load_sources_html,
+        resolve_sources_html_override,
+    )
+
+    base = tmp_path / "override_sec"
+    base.mkdir()
+    real_html = base / "real.html"
+    real_html.write_text("<html></html>", encoding="utf-8")
+
+    # Control characters / newlines / NUL
+    for bad in (
+        f"{real_html}\x00",
+        f"{real_html}\n",
+        f"{real_html}\r",
+        "~/sources.html",
+        str(base / ".." / "sources.html"),
+        "relative/sources.html",
+        str(base / "sources.txt"),
+        str(base / "sources.html.bak"),
+        str(base / "sources"),
+    ):
+        with pytest.raises(ValueError):
+            resolve_sources_html_override(bad)
+        with pytest.raises(ValueError):
+            load_sources_html(env={UI_SOURCES_ENV_VAR: bad})
+
+    # Symlink target file (error must not leak symlink name or host path)
+    sym_file = base / "link.html"
+    os.symlink(real_html, sym_file)
+    with pytest.raises(ValueError) as sym_exc:
+        resolve_sources_html_override(str(sym_file))
+    assert str(base) not in str(sym_exc.value)
+    assert "link.html" not in str(sym_exc.value)
+    with pytest.raises(ValueError):
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(sym_file)})
+
+    # Symlink ancestor directory
+    real_dir = base / "real_dir"
+    real_dir.mkdir()
+    nested_html = real_dir / "sources.html"
+    nested_html.write_text("<html></html>", encoding="utf-8")
+    sym_dir = base / "sym_dir"
+    os.symlink(real_dir, sym_dir)
+    with pytest.raises(ValueError) as sym_dir_exc:
+        resolve_sources_html_override(str(sym_dir / "sources.html"))
+    assert str(base) not in str(sym_dir_exc.value)
+    assert "sym_dir" not in str(sym_dir_exc.value)
+    with pytest.raises(ValueError):
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(sym_dir / "sources.html")})
+
+    # Non-root symlink named tmp/var/etc must still be rejected
+    for os_name in ("tmp", "var", "etc"):
+        non_root_link = base / os_name
+        os.symlink(real_dir, non_root_link)
+        with pytest.raises(ValueError):
+            resolve_sources_html_override(str(non_root_link / "sources.html"))
+        with pytest.raises(ValueError):
+            load_sources_html(env={UI_SOURCES_ENV_VAR: str(non_root_link / "sources.html")})
+
+    # Missing file (error must not leak host path)
+    missing_path = base / "missing.html"
+    with pytest.raises(ValueError) as missing_exc:
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(missing_path)})
+    assert str(base) not in str(missing_exc.value)
+    assert "missing.html" not in str(missing_exc.value)
+
+    # Trailing slash directory ending in .html/
+    dir_html = base / "dir.html"
+    dir_html.mkdir()
+    with pytest.raises(ValueError):
+        resolve_sources_html_override(f"{dir_html}/")
+    with pytest.raises(ValueError):
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(dir_html)})
+
+    # FIFO named pipe must be rejected without blocking
+    if hasattr(os, "mkfifo"):
+        fifo_path = base / "pipe.html"
+        os.mkfifo(fifo_path)
+        with pytest.raises(ValueError):
+            load_sources_html(env={UI_SOURCES_ENV_VAR: str(fifo_path)})
+
+    # Exact MAX_UI_HTML_BYTES boundary succeeds
+    exact_html = base / "exact.html"
+    exact_prefix = b"<!doctype html>"
+    exact_body = exact_prefix + (b" " * (MAX_UI_HTML_BYTES - len(exact_prefix)))
+    assert len(exact_body) == MAX_UI_HTML_BYTES
+    exact_html.write_bytes(exact_body)
+    assert (
+        len(load_sources_html(env={UI_SOURCES_ENV_VAR: str(exact_html)}).encode("utf-8"))
+        == MAX_UI_HTML_BYTES
+    )
+
+    # Empty file
+    empty_html = base / "empty.html"
+    empty_html.write_bytes(b"")
+    with pytest.raises(ValueError):
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(empty_html)})
+
+    # Invalid UTF-8
+    bad_utf8 = base / "bad_utf8.html"
+    bad_utf8.write_bytes(b"\xff\xfe\xfd")
+    with pytest.raises(ValueError):
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(bad_utf8)})
+
+    # Oversized (> MAX_UI_HTML_BYTES) via sparse file
+    big_html = base / "big.html"
+    with big_html.open("wb") as fh:
+        fh.seek(MAX_UI_HTML_BYTES)
+        fh.write(b"x")
+    assert big_html.stat().st_size == MAX_UI_HTML_BYTES + 1
+    with pytest.raises(ValueError):
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(big_html)})
+
+    # Empty and whitespace-only env vars fall back to bundled asset
+    assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: ""}).lower()
+    assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: "   "}).lower()
+
+
+def _assert_no_floats(value: Any, path: str = "$") -> None:
+    if isinstance(value, float):
+        raise AssertionError(f"Unexpected float at {path}: {value!r}")
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _assert_no_floats(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            _assert_no_floats(item, f"{path}[{i}]")
+
+
+def test_build_sources_view_extracts_draft_citations_with_bounds() -> None:
+    from essay_ui import SourceDraftCitation, build_sources_view
+
+    long_sentence = "Word   " * 80 + "[@S1, p. 12]."
+    many_sentences = [
+        {
+            "sentence_id": f"m{i}",
+            "text": f"Sentence {i} citing @S2.",
+            "origin": "assistant",
+            "locked_citations": [{"source_id": "S2", "page": str(i), "raw_marker": "@S2"}],
+        }
+        for i in range(1, 16)
+    ]
+
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": "S1", "title": "One", "authors": ["Smith, A."], "year": "2024"},
+                {"source_id": "S2", "title": "Two", "authors": ["Jones, B."], "year": "2023"},
+                {"source_id": "S3", "title": "Three", "authors": ["Lee, C."], "year": "2022"},
+            ]
+        },
+        manuscript={
+            "title": "Proof Pairing",
+            "ir_sha256": "a" * 64,
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Analysis",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "s1",
+                                "text": "  Multi-page   claim\nwith spaces [@S1, p. 4; @S1, p. 7; @S1, p. 4].  ",
+                                "origin": "assistant",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "4", "raw_marker": "@S1"},
+                                    {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                    {"source_id": "S1", "page": "4", "raw_marker": "@S1"},
+                                ],
+                            },
+                            {
+                                "sentence_id": "s2",
+                                "text": "Fallback marker @S3 without locked anchor.",
+                                "origin": "assistant",
+                                "locked_citations": [],
+                            },
+                            {
+                                "sentence_id": "s3",
+                                "text": long_sentence,
+                                "origin": "assistant",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "12", "raw_marker": "@S1"}
+                                ],
+                            },
+                            *many_sentences,
+                        ]
+                    ],
+                    "visuals": [
+                        {
+                            "visual_id": "fig-1",
+                            "kind": "figure",
+                            "label": "Figure label [@S1]",
+                            "label_citations": [
+                                {"source_id": "S1", "page": "9", "raw_marker": "@S1"}
+                            ],
+                            "caption": "Preferred caption text.",
+                            "source_note": "Fallback source note.",
+                        },
+                        {
+                            "visual_id": "tbl-1",
+                            "kind": "table",
+                            "label": "Table label with @S3.",
+                            "label_citations": [],
+                            "caption": "   ",
+                            "source_note": "Source note fallback.",
+                        },
+                        {
+                            "visual_id": "tbl-2",
+                            "kind": "table",
+                            "label": "",
+                            "label_citations": [
+                                {"source_id": "S3", "page": "15", "raw_marker": "@S3"}
+                            ],
+                            "caption": "",
+                            "source_note": "Only source note.",
+                        },
+                    ],
+                }
+            ],
+        },
+        active_essay_id="MOD1001-1",
+    )
+
+    by_id = {c.source_id: c for c in payload.sources}
+
+    s1_cits = by_id["S1"].draft_citations
+    assert len(s1_cits) == 3
+    assert isinstance(s1_cits[0], SourceDraftCitation)
+    assert s1_cits[0].section_id == "sec-1"
+    assert s1_cits[0].section_heading == "Analysis"
+    assert s1_cits[0].sentence_id == "s1"
+    assert s1_cits[0].page == "4, 7"
+    assert s1_cits[0].kind == "sentence"
+    assert s1_cits[0].text == "Multi-page claim with spaces [@S1, p. 4; @S1, p. 7; @S1, p. 4]."
+
+    # Long text collapsed and capped at 400 chars ending with ellipsis.
+    assert len(s1_cits[1].text) == 400
+    assert s1_cits[1].text.endswith("…")
+    assert "  " not in s1_cits[1].text
+
+    # Visual prefers caption over label and source_note.
+    assert s1_cits[2].kind == "visual"
+    assert s1_cits[2].sentence_id == "fig-1"
+    assert s1_cits[2].page == "9"
+    assert s1_cits[2].text == "Preferred caption text."
+
+    # Capped at 12 draft citations per source.
+    assert len(by_id["S2"].draft_citations) == 12
+    assert by_id["S2"].draft_citations[0].sentence_id == "m1"
+    assert by_id["S2"].draft_citations[-1].sentence_id == "m12"
+
+    # Fallback raw @S3 markers in sentence and visuals.
+    s3_cits = by_id["S3"].draft_citations
+    assert [c.kind for c in s3_cits] == ["sentence", "visual", "visual"]
+    assert s3_cits[0].page is None
+    assert s3_cits[1].text == "Table label with @S3."
+    assert s3_cits[2].text == "Only source note."
+    assert s3_cits[2].page == "15"
+
+    # Zero floats anywhere in serialized payload.
+    _assert_no_floats(payload.to_dict())
+
+
+def test_build_sources_view_verification_statuses_all_states() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "Cited clean", "authors": ["A"], "year": "2024"},
+            {"source_id": "S2", "title": "Cited flagged", "authors": ["B"], "year": "2024"},
+            {"source_id": "S3", "title": "Planned only", "authors": ["C"], "year": "2024"},
+            {"source_id": "S4", "title": "Unused", "authors": ["D"], "year": "2024"},
+        ]
+    }
+    claim_graph = {
+        "thesis_or_purpose": "Test",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Planned claim",
+                "rhetorical_move": "argument",
+                "evidence_refs": [{"source_id": "S3", "page": "2", "quote_or_fact": "Fact"}],
+            }
+        ],
+    }
+    manuscript = {
+        "title": "Test",
+        "ir_sha256": "a" * 64,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "Body",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s1",
+                            "text": "Claim one @S1 and two @S2.",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "1", "raw_marker": "@S1"},
+                                {"source_id": "S2", "page": "2", "raw_marker": "@S2"},
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            }
+        ],
+    }
+    flag_note = {
+        "section_id": "sec-1",
+        "sentence_id": "s1",
+        "source_id": "S2",
+        "essay_claim": "Overstated claim",
+        "source_says": "Modest effect",
+        "suggested_fix": "Hedge claim",
+        "severity": "advisory",
+    }
+
+    # 1. No review verdict yet -> unreviewed for cited, None for planned/unused
+    p_unrev = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict=None,
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_unrev.sources}
+    assert by_id["S1"].verification_status == "unreviewed"
+    assert by_id["S2"].verification_status == "unreviewed"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 2. Outdated verdict -> review_outdated for cited clean, review_flagged for flagged
+    p_outdated = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "b" * 64,
+            "passed": True,
+            "claim_support_notes": [flag_note],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_outdated.sources}
+    assert by_id["S1"].verification_status == "review_outdated"
+    assert by_id["S2"].verification_status == "review_flagged"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 3. Current passing verdict -> reviewed_supported for cited clean
+    p_pass = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={"ir_sha256": "a" * 64, "passed": True, "claim_support_notes": []},
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_pass.sources}
+    assert by_id["S1"].verification_status == "reviewed_supported"
+    assert by_id["S2"].verification_status == "reviewed_supported"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 4. Current failing verdict with note on S2 only -> S1 review_no_flags, S2 review_flagged
+    p_fail = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "a" * 64,
+            "passed": False,
+            "claim_support_notes": [flag_note],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_fail.sources}
+    assert by_id["S1"].verification_status == "review_no_flags"
+    assert by_id["S2"].verification_status == "review_flagged"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 5. Review note on a non-cited source still yields review_flagged
+    p_noncited_note = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "a" * 64,
+            "passed": False,
+            "claim_support_notes": [{**flag_note, "source_id": "S3"}],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_noncited_note.sources}
+    assert by_id["S3"].verification_status == "review_flagged"
+    _assert_no_floats(p_noncited_note.to_dict())
+
+
+def test_build_sources_view_decision_ai_audit_and_revision_metadata() -> None:
+    from essay_ui import DecisionAuditLane, DecisionAuditSummary, build_sources_view
+
+    full_ms_sha = "0123456789abcdef" * 4
+    full_rv_sha = "fedcba9876543210" * 4
+
+    payload = build_sources_view(
+        evidence={"records": [{"source_id": "S1", "title": "A", "authors": ["X"], "year": "2024"}]},
+        manuscript={"title": "T", "revision": 3, "ir_sha256": full_ms_sha, "sections": []},
+        review_verdict={"ir_sha256": full_rv_sha, "passed": True, "claim_support_notes": []},
+        decision_ai_audit={
+            "lanes": {
+                "discovery_rerank": [
+                    {"provider": "google", "model": "gemini-3", "prompt_version": "v1"}
+                ],
+                "unknown_stage": [{"provider": "evil", "model": "bad"}],
+                "claim_audit_visual": [
+                    {"provider": "openrouter", "model": "gpt-vision", "prompt_version": "v2"},
+                    {"provider": "bad\u202eprov", "model": "skipped"},
+                    {"provider": "", "model": "skipped"},
+                ],
+                "claim_audit_text": [
+                    {"provider": "typesafe", "model": "check-1", "prompt_version": "v3"}
+                ],
+                "plan_audit": [{"provider": "google", "model": "gemini-plan"}],
+            },
+            "fallback_hops": [
+                {"from": "a", "to": "b", "fallback_to_local": False},
+                {"from": "b", "to": "local", "fallback_to_local": True},
+                "not-a-mapping",
+            ],
+        },
+        active_essay_id="MOD1001-1",
+    )
+
+    assert payload.manuscript_revision == 3
+    assert payload.manuscript_sha_short == "01234567"
+    assert payload.review_sha_short == "fedcba98"
+    assert isinstance(payload.decision_ai_audit, DecisionAuditSummary)
+    assert payload.decision_ai_audit.fallback_hop_count == 2
+    assert payload.decision_ai_audit.fallback_to_local_count == 1
+    assert [lane.stage for lane in payload.decision_ai_audit.lanes] == [
+        "claim_audit_text",
+        "claim_audit_visual",
+        "plan_audit",
+        "discovery_rerank",
+    ]
+    assert isinstance(payload.decision_ai_audit.lanes[0], DecisionAuditLane)
+    assert payload.decision_ai_audit.lanes[0].provider == "typesafe"
+    assert payload.decision_ai_audit.lanes[0].model == "check-1"
+    assert payload.decision_ai_audit.lanes[0].prompt_version == "v3"
+    _assert_no_floats(payload.to_dict())
+
+    # Rejects floats anywhere in decision_ai_audit
+    with_float = build_sources_view(
+        decision_ai_audit={
+            "lanes": {"claim_audit_text": [{"provider": "g", "model": "m", "score": 0.91}]},
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert with_float.decision_ai_audit is None
+
+    # Empty / all-invalid decision_ai_audit -> None
+    empty_audit = build_sources_view(
+        decision_ai_audit={
+            "lanes": {"bogus": [{"provider": "x", "model": "y"}]},
+            "fallback_hops": [],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert empty_audit.decision_ai_audit is None
+
+    # Rejects bool/float/negative revision and non-hex or too-short SHAs
+    for bad_rev in (True, False, 1.5, -1, "3"):
+        p = build_sources_view(
+            manuscript={"title": "T", "revision": bad_rev, "ir_sha256": "zzzzzzzz", "sections": []},
+            review_verdict={"ir_sha256": "abc123", "passed": True},
+            active_essay_id="MOD1001-1",
+        )
+        assert p.manuscript_revision is None
+        assert p.manuscript_sha_short == ""
+        assert p.review_sha_short == ""
+
+
+def test_build_sources_view_validates_decision_audit_summary_instance() -> None:
+    from essay_ui import DecisionAuditLane, DecisionAuditSummary, build_sources_view
+
+    # Unknown stage, BiDi chars, duplicates, and non-canonical order must all be normalized.
+    raw_summary = DecisionAuditSummary(
+        lanes=(
+            DecisionAuditLane(stage="discovery_rerank", provider="google", model="gemini-3"),
+            DecisionAuditLane(stage="bogus_stage", provider="evil", model="bad"),
+            DecisionAuditLane(stage="claim_audit_text", provider="bad\u202e", model="skipped"),
+            DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),
+            DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),
+            DecisionAuditLane(
+                stage="plan_audit", provider="google", model="gemini-plan", prompt_version="v1"
+            ),
+        ),
+        fallback_hop_count=2,
+        fallback_to_local_count=5,
+    )
+    payload = build_sources_view(decision_ai_audit=raw_summary, active_essay_id="MOD1001-1")
+    assert payload.decision_ai_audit is not None
+    assert [
+        (lane.stage, lane.provider, lane.model) for lane in payload.decision_ai_audit.lanes
+    ] == [
+        ("claim_audit_text", "typesafe", "check-1"),
+        ("plan_audit", "google", "gemini-plan"),
+        ("discovery_rerank", "google", "gemini-3"),
+    ]
+    assert payload.decision_ai_audit.fallback_hop_count == 2
+    assert payload.decision_ai_audit.fallback_to_local_count == 2
+    _assert_no_floats(payload.to_dict())
+
+    # Float count fails closed to None with zero floats leaked into to_dict().
+    float_summary = DecisionAuditSummary(
+        lanes=(DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),),
+        fallback_hop_count=1.5,  # type: ignore[arg-type]
+        fallback_to_local_count=0,
+    )
+    float_payload = build_sources_view(decision_ai_audit=float_summary, active_essay_id="MOD1001-1")
+    assert float_payload.decision_ai_audit is None
+    _assert_no_floats(float_payload.to_dict())
+
+    # Bool or negative count fails closed cleanly (0).
+    bad_int_summary = DecisionAuditSummary(
+        lanes=(),
+        fallback_hop_count=True,
+        fallback_to_local_count=-3,
+    )
+    bad_int_payload = build_sources_view(
+        decision_ai_audit=bad_int_summary, active_essay_id="MOD1001-1"
+    )
+    assert bad_int_payload.decision_ai_audit is None
+    _assert_no_floats(bad_int_payload.to_dict())
+
+    # Raw float elements mixed into raw.lanes or float inside DecisionAuditLane must fail closed.
+    valid_lane = DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1")
+    mixed_float = DecisionAuditSummary(
+        lanes=(valid_lane, 1.5),  # type: ignore[arg-type]
+        fallback_hop_count=1,
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=mixed_float, active_essay_id="MOD1001-1"
+        ).decision_ai_audit
+        is None
+    )
+
+    only_float = DecisionAuditSummary(
+        lanes=(1.5,),  # type: ignore[arg-type]
+        fallback_hop_count=1,
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=only_float, active_essay_id="MOD1001-1"
+        ).decision_ai_audit
+        is None
+    )
+
+    lane_with_float = DecisionAuditLane(
+        stage="claim_audit_text",
+        provider="typesafe",
+        model="check-1",
+        prompt_version=0.5,  # type: ignore[arg-type]
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=DecisionAuditSummary(lanes=(lane_with_float,), fallback_hop_count=1),
+            active_essay_id="MOD1001-1",
+        ).decision_ai_audit
+        is None
+    )
+
+
+def test_build_sources_view_draft_citation_backing_matching() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "Paper", "authors": ["Smith, A."], "year": "2024"},
+        ]
+    }
+    claim_graph = {
+        "thesis_or_purpose": "Verify backing pairing.",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Claim on page 7",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "7", "quote_or_fact": "Fact from p7"}
+                ],
+            },
+            {
+                "claim_id": "C2",
+                "section_id": "sec-2",
+                "claim_text": "Claim on page 11",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "11", "quote_or_fact": "Fact from p11"}
+                ],
+            },
+            {
+                "claim_id": "C3",
+                "section_id": "sec-3",
+                "claim_text": "Unpaged section claim",
+                "rhetorical_move": "synthesis",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": None, "quote_or_fact": "Unpaged section fact"}
+                ],
+            },
+            {
+                "claim_id": "C4",
+                "section_id": "sec-other-a",
+                "claim_text": "Unique global page 21",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "21", "quote_or_fact": "Unique p21 fact"}
+                ],
+            },
+            {
+                "claim_id": "C5",
+                "section_id": "sec-other-b",
+                "claim_text": "Ambiguous page 30 A",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "30", "quote_or_fact": "Ambiguous A"}
+                ],
+            },
+            {
+                "claim_id": "C6",
+                "section_id": "sec-other-c",
+                "claim_text": "Ambiguous page 30 B",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "30", "quote_or_fact": "Ambiguous B"}
+                ],
+            },
+        ],
+    }
+    manuscript = {
+        "title": "Backing Tests",
+        "ir_sha256": "a" * 64,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "One",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_exact",
+                            "text": "Exact match [@S1, p. 7].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_conflict",
+                            "text": "Conflicting explicit page [@S1, p. 11].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_overlap",
+                            "text": "Multi-page overlap [@S1, p. 7; @S1, p. 11].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"},
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_no_overlap",
+                            "text": "Multi-page conflict [@S1, p. 12; @S1, p. 13].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "12", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "13", "raw_marker": "@S1"},
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_cit_unpaged",
+                            "text": "Citation without page @S1.",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": None, "raw_marker": "@S1"}
+                            ],
+                        },
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-2",
+                "heading": "Two",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_sec2_overlap",
+                            "text": "Multi-page citing p. 7 and 11 [@S1].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"},
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-3",
+                "heading": "Three",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_claim_unpaged",
+                            "text": "Paged citation vs unpaged section claim [@S1, p. 9].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "9", "raw_marker": "@S1"}
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-4",
+                "heading": "Four",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_global_unique",
+                            "text": "Global unique page 21 [@S1, p. 21].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "21", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_global_ambig",
+                            "text": "Ambiguous global page 30 [@S1, p. 30].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "30", "raw_marker": "@S1"}
+                            ],
+                        },
+                    ]
+                ],
+                "visuals": [],
+            },
+        ],
+    }
+
+    payload = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        active_essay_id="MOD1001-1",
+    )
+    by_sid = {c.sentence_id: c for c in payload.sources[0].draft_citations}
+
+    # Same section + matching page
+    assert by_sid["s_exact"].backing_quote == "Fact from p7"
+    assert by_sid["s_exact"].backing_page == "7"
+
+    # Same section + conflicting explicit page -> NEVER paired
+    assert by_sid["s_conflict"].backing_quote == ""
+    assert by_sid["s_conflict"].backing_page is None
+
+    # Comma-separated multi-page citation overlapping claim page
+    assert by_sid["s_overlap"].backing_quote == "Fact from p7"
+    assert by_sid["s_overlap"].backing_page == "7"
+    assert by_sid["s_sec2_overlap"].backing_quote == "Fact from p11"
+    assert by_sid["s_sec2_overlap"].backing_page == "11"
+
+    # Comma-separated multi-page citation with no overlap -> not paired
+    assert by_sid["s_no_overlap"].backing_quote == ""
+    assert by_sid["s_no_overlap"].backing_page is None
+
+    # Citation without page + unique section claim with page -> paired
+    assert by_sid["s_cit_unpaged"].backing_quote == "Fact from p7"
+    assert by_sid["s_cit_unpaged"].backing_page == "7"
+
+    # Citation with page + unique section claim without page -> paired
+    assert by_sid["s_claim_unpaged"].backing_quote == "Unpaged section fact"
+    assert by_sid["s_claim_unpaged"].backing_page is None
+
+    # No section match + unique global page match -> paired; ambiguous -> not paired
+    assert by_sid["s_global_unique"].backing_quote == "Unique p21 fact"
+    assert by_sid["s_global_unique"].backing_page == "21"
+    assert by_sid["s_global_ambig"].backing_quote == ""
+    assert by_sid["s_global_ambig"].backing_page is None
+
+    _assert_no_floats(payload.to_dict())
+
+
+def test_build_sources_view_decision_verdicts_coercion_and_float_guard() -> None:
+    from essay_ui import SourceDecisionVerdicts, build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "One", "authors": ["A"], "year": "2024"},
+            {"source_id": "S2", "title": "Two", "authors": ["B"], "year": "2024"},
+            {"source_id": "S3", "title": "Three", "authors": ["C"], "year": "2024"},
+            {"source_id": "S4", "title": "Four", "authors": ["D"], "year": "2024"},
+            {"source_id": "S5", "title": "Five", "authors": ["E"], "year": "2024"},
+            {"source_id": "S6", "title": "Six", "authors": ["F"], "year": "2024"},
+        ]
+    }
+    payload = build_sources_view(
+        evidence=evidence,
+        decision_verdicts_by_id={
+            "S1": {"supported": 3, "overclaims": 1, "total": 999},
+            "S2": SourceDecisionVerdicts(
+                supported=2, overclaims=0, contradicted=1, not_addressed=1, uncertain=1
+            ),
+            "S3": {
+                "supported": 0,
+                "overclaims": 0,
+                "contradicted": 0,
+                "not_addressed": 0,
+                "uncertain": 0,
+            },
+            "S4": {"supported": 1.0, "overclaims": 0},
+            "S5": SourceDecisionVerdicts(
+                supported=1,
+                overclaims=0.5,  # type: ignore[arg-type]
+            ),
+            "S6": {"supported": True, "overclaims": -2, "uncertain": 1},
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in payload.sources}
+
+    s1 = by_id["S1"].decision_verdicts
+    assert isinstance(s1, SourceDecisionVerdicts)
+    assert s1.supported == 3
+    assert s1.overclaims == 1
+    assert s1.total == 4
+    assert s1.to_dict() == {
+        "supported": 3,
+        "overclaims": 1,
+        "contradicted": 0,
+        "not_addressed": 0,
+        "uncertain": 0,
+        "total": 4,
+    }
+
+    s2 = by_id["S2"].decision_verdicts
+    assert isinstance(s2, SourceDecisionVerdicts)
+    assert s2.total == 5
+    assert s2.contradicted == 1
+    assert s2.not_addressed == 1
+    assert s2.uncertain == 1
+
+    # Zero-total -> None
+    assert by_id["S3"].decision_verdicts is None
+
+    # Float in dict OR instance -> fail closed to None
+    assert by_id["S4"].decision_verdicts is None
+    assert by_id["S5"].decision_verdicts is None
+
+    # Bool / negative coerced to 0; remaining valid count kept
+    s6 = by_id["S6"].decision_verdicts
+    assert isinstance(s6, SourceDecisionVerdicts)
+    assert s6.supported == 0
+    assert s6.overclaims == 0
+    assert s6.uncertain == 1
+    assert s6.total == 1
+
+    _assert_no_floats(payload.to_dict())
+
+
+def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
+    import tempfile
+
+    from essay_ui import UI_SOURCES_ENV_VAR, load_sources_html
+    from essay_ui.resources import _step_dir_nofollow
+
+    # Real path through /tmp (which is a symlink to private/tmp on macOS and returns ENOTDIR
+    # on open(..., O_DIRECTORY | O_NOFOLLOW)).
+    content = "<!doctype html><html><body>Root link ok</body></html>"
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ew-ui-rootlink-") as td:
+        html_path = Path(td) / "sources.html"
+        html_path.write_text(content, encoding="utf-8")
+        assert load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_path)}) == content
+
+    # A non-symlink regular file that causes ENOTDIR must still fail closed even when named "tmp".
+    fake_root = tmp_path / "fake_root"
+    fake_root.mkdir()
+    not_a_dir = fake_root / "tmp"
+    not_a_dir.write_text("not a directory", encoding="utf-8")
+    root_fd = os.open(fake_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        with pytest.raises(ValueError) as exc_info:
+            _step_dir_nofollow(root_fd, "tmp", allow_os_root_link=True)
+        assert str(fake_root) not in str(exc_info.value)
+    finally:
+        os.close(root_fd)
+
+    # A regular file used as an ancestor directory in a full path must also fail closed.
+    parent_file = tmp_path / "parent_file"
+    parent_file.write_text("not a dir", encoding="utf-8")
+    with pytest.raises(ValueError) as path_exc:
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(parent_file / "sources.html")})
+    assert str(tmp_path) not in str(path_exc.value)
+
+
+def test_sources_html_bundle_static_invariants() -> None:
+    from essay_ui import MAX_UI_HTML_BYTES
+
+    assert ASSETS_HTML.is_file(), "src/essay_ui/assets/sources.html must be committed"
+    raw = ASSETS_HTML.read_bytes()
+    assert 0 < len(raw) <= MAX_UI_HTML_BYTES
+    html = raw.decode("utf-8", errors="strict")
+
+    # Required MCP App hooks, protocol strings, layout structure, and hardening guards
+    for token in (
+        "com.google.antigravity/toggle-aux-pane",
+        "updateModelContext",
+        "essay_ui_sources_state",
+        "--color-background-primary",
+        "--color-text-primary",
+        "BEGIN UNTRUSTED SOURCE DATA",
+        "END UNTRUSTED SOURCE DATA",
+        "hasOwnProperty",
+        "Full citation",
+        "select-wrap",
+        "select-chevron",
+        "card-disclosures",
+        "essay-header",
+        "max-width:760px",
+        "Cited in draft",
+    ):
+        assert token in html, f"Missing required token in sources.html: {token}"
+
+    # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
+    # Plain-English proof checklist tokens must be present in the compiled bundle.
+    for token in (
+        "usage-pair",
+        "usage-backing",
+        "Not reviewed yet",
+        "From paper",
+        "draft_citations",
+        "verify-pill-btn",
+        "verify-proof-wrap",
+        "proof-panel",
+        "proof-panel-card",
+        "proof-checklist",
+        "data-pinned",
+        "decision_ai_audit",
+        "Checked against your latest draft",
+        "Needs fixing",
+        "Decision model:",
+        "goes further than the paper support",
+        "Decision model ran on this essay",
+        "Ready to export",
+        "Supported",
+        "aria-expanded",
+    ):
+        assert token in html, f"Missing required token in sources.html: {token}"
+    for jargon in (
+        "sealed review",
+        "support flags",
+        "Essay-level provenance",
+        "Local heuristic fallback",
+        "Ready to compile",
+        "unexpected sources payload",
+        "PDF matched",
+        "PDF file missing",
+        "Double-checked against text & PDF pages",
+    ):
+        assert jargon not in html, f"Engineering jargon leaked into sources.html: {jargon}"
+    assert "ref-box" not in html, (
+        "Always-visible .ref-box should be replaced by Full citation toggle"
+    )
+    header_start = html.find('<header class="toolbar">')
+    header_end = html.find("</header>")
+    assert header_start != -1 and header_end > header_start
+    toolbar_html = html[header_start:header_end]
+    assert 'id="meta-row"' not in toolbar_html, "Metadata pills must move out of the sticky toolbar"
+    assert "<svg" in toolbar_html and 'aria-hidden="true"' in toolbar_html
+    assert "pointer-events:none" in html
+
+    # Forbidden generative_ui, external CDN, browser storage, dangerous sinks, and sourcemap patterns
+    for forbidden in (
+        "<agent-embed",
+        "--card",
+        "--foreground",
+        "cdn.jsdelivr.net",
+        "cdnjs.cloudflare.com",
+        "unpkg.com",
+        "fonts.googleapis.com",
+        "tailwindcss",
+        "localStorage",
+        "sessionStorage",
+        "IndexedDB",
+        "document.cookie",
+        "sourceMappingURL",
+        ".innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "createContextualFragment",
+        "eval(",
+        "fetch(",
+        "XMLHttpRequest",
+        "sendBeacon",
+        "window.open",
+        "location.href",
+        "javascript:",
+        "data:text/html",
+        "srcdoc",
+    ):
+        assert forbidden not in html, f"Forbidden token found in sources.html: {forbidden}"
+
+    # Exactly one </style and </script tag, zero CSS url(, and zero HTML comment openers inside <script>
+    lower_html = html.lower()
+    assert lower_html.count("</style") == 1
+    assert lower_html.count("</script") == 1
+    style_start = lower_html.find("<style>")
+    style_end = lower_html.find("</style>")
+    assert style_start != -1 and style_end > style_start
+    style_body = lower_html[style_start + len("<style>") : style_end]
+    assert "url(" not in style_body
+    script_start = lower_html.find("<script>")
+    script_end = lower_html.rfind("</script>")
+    assert script_start != -1 and script_end > script_start
+    script_body = html[script_start + len("<script>") : script_end]
+    assert "<!--" not in script_body
+
+    # Zero external script/link/img URLs
+    assert not re.search(r"""<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["']https?:""", html, re.I)
+
+    # Zero machine-local paths
+    allowed_segments = {
+        "student",
+        "example",
+        "alice",
+        "bob",
+        "user",
+        "you",
+        "ResearchDrive",
+        "ArchiveDrive",
+        "workspace",
+        "Data",
+    }
+    for match in re.finditer(r"/(Users|Volumes|home)/([A-Za-z0-9][A-Za-z0-9._-]*)", html):
+        assert match.group(2) in allowed_segments, f"Machine path leaked: {match.group(0)}"

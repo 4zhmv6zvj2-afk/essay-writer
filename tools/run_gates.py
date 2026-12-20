@@ -325,6 +325,7 @@ def _run_coverage(root: Path) -> tuple[int, str]:
                 "--cov=essay_writer",
                 "--cov=camp_cite",
                 "--cov=decision_model",
+                "--cov=essay_ui",
                 "--cov-report=term",
                 "--cov-fail-under=83",
             ],
