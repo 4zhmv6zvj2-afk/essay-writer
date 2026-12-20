@@ -1243,11 +1243,13 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
 }
 
 function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
-  const hasMeta =
-    Boolean(payload.referencing_style_label) ||
-    Boolean(payload.phase) ||
-    payload.read_only ||
-    payload.review_passed !== null;
+  const isProgress = activeTab === "progress";
+  const hasMeta = isProgress
+    ? Boolean(payload.referencing_style_label) || payload.read_only
+    : Boolean(payload.referencing_style_label) ||
+      Boolean(payload.phase) ||
+      payload.read_only ||
+      payload.review_passed !== null;
   if (!payload.essay_title && !payload.essay_question && !hasMeta) {
     return null;
   }
@@ -1264,7 +1266,7 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     if (payload.referencing_style_label) {
       textItems.push(payload.referencing_style_label);
     }
-    if (payload.phase) {
+    if (!isProgress && payload.phase) {
       textItems.push(formatPhase(payload.phase));
     }
     textItems.forEach((item, index) => {
@@ -1276,7 +1278,7 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     if (payload.read_only) {
       meta.appendChild(el("span", "pill pill-warning", "Read-only"));
     }
-    if (payload.review_passed !== null) {
+    if (!isProgress && payload.review_passed !== null) {
       if (!payload.review_is_current) {
         meta.appendChild(el("span", "pill pill-warning", "Review outdated"));
       } else if (payload.review_passed) {
@@ -1666,7 +1668,7 @@ function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVG
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("class", "flow-svg");
-  svg.setAttribute("viewBox", "0 0 940 244");
+  svg.setAttribute("viewBox", "0 0 940 216");
   svg.setAttribute("aria-hidden", "true");
 
   const defs = document.createElementNS(ns, "defs");
@@ -1695,11 +1697,11 @@ function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVG
   svg.appendChild(defs);
 
   const paths: Record<string, string> = {
-    you_to_writer: "M 168 108 L 203 108",
-    writer_to_fact_check: "M 357 108 L 392 108",
-    fact_check_to_reviewer: "M 546 108 L 581 108",
-    reviewer_to_final: "M 735 108 L 770 108",
-    reviewer_to_writer: "M 659 170 C 659 224, 281 224, 281 173",
+    you_to_writer: "M 168 94 L 201 94",
+    writer_to_fact_check: "M 357 94 L 390 94",
+    fact_check_to_reviewer: "M 546 94 L 579 94",
+    reviewer_to_final: "M 735 94 L 768 94",
+    reviewer_to_writer: "M 659 142 C 659 196, 281 196, 281 145",
   };
 
   for (const edge of edges) {
@@ -1744,11 +1746,11 @@ function buildFlowGraph(
   canvas.appendChild(createFlowSvg(activity.flow_edges, selection));
 
   const edgePositions: Record<string, { left: number; top: number }> = {
-    you_to_writer: { left: 186, top: 18 },
-    writer_to_fact_check: { left: 375, top: 18 },
-    fact_check_to_reviewer: { left: 564, top: 18 },
-    reviewer_to_final: { left: 753, top: 18 },
-    reviewer_to_writer: { left: 470, top: 201 },
+    you_to_writer: { left: 186, top: 14 },
+    writer_to_fact_check: { left: 375, top: 14 },
+    fact_check_to_reviewer: { left: 564, top: 14 },
+    reviewer_to_final: { left: 753, top: 14 },
+    reviewer_to_writer: { left: 470, top: 178 },
   };
   for (const edge of activity.flow_edges) {
     if (!Object.prototype.hasOwnProperty.call(edgePositions, edge.edge_id)) {
@@ -1793,16 +1795,19 @@ function buildFlowGraph(
     id: FlowNodeId;
     left: number;
     title: string;
-    subtitle: string;
+    ariaLabel?: string;
+    tooltip?: string;
+    subtitle?: string;
     badge: string;
     tone: ActivityTone;
     tag?: string;
+    tagTooltip?: string;
   }> = [
     {
       id: "you",
       left: 16,
       title: roleById.get("you")?.label || "You",
-      subtitle: roleById.get("you")?.description || "Your notes & approvals",
+      tooltip: roleById.get("you")?.description || "Your notes & approvals",
       badge: roleById.get("you")?.status_label || "Ready to approve",
       tone: roleById.get("you")?.tone || "neutral",
     },
@@ -1810,7 +1815,7 @@ function buildFlowGraph(
       id: "writer",
       left: 205,
       title: roleById.get("writer")?.label || "Writer",
-      subtitle: roleById.get("writer")?.description || "Researches & drafts your essay",
+      tooltip: roleById.get("writer")?.description || "Researches & drafts your essay",
       badge: roleById.get("writer")?.status_label || "Waiting for plan",
       tone: roleById.get("writer")?.tone || "neutral",
     },
@@ -1818,25 +1823,34 @@ function buildFlowGraph(
       id: "fact_check",
       left: 394,
       title: roleById.get("fact_check")?.label || "Fact Check",
-      subtitle: "Checks quotes, pages & references",
+      tooltip:
+        roleById.get("fact_check")?.description ||
+        "Checks quotes, page numbers & references against your PDFs (no AI)",
       badge: roleById.get("fact_check")?.status_label || "Waiting for draft",
       tone: roleById.get("fact_check")?.tone || "neutral",
       tag: "No AI",
+      tagTooltip: "Checks quotes, page numbers & references against your PDFs (no AI)",
     },
     {
       id: "reviewer",
       left: 583,
-      title: roleById.get("reviewer")?.label || "Independent Reviewer",
-      subtitle: "Cannot edit draft",
+      title: "Reviewer",
+      ariaLabel: "Independent Reviewer",
+      tooltip:
+        roleById.get("reviewer")?.description ||
+        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
       badge: roleById.get("reviewer")?.status_label || "Waiting for checks",
       tone: roleById.get("reviewer")?.tone || "neutral",
-      tag: "Separate",
+      tag: "Separate · Read-only",
+      tagTooltip:
+        "Separate checker who reads your draft and sends back feedback, but cannot edit your essay",
     },
     {
       id: "final",
       left: 772,
       title: "Final Word",
-      subtitle: primaryDocx || "Your finished .docx essay",
+      subtitle: primaryDocx || undefined,
+      tooltip: activity.readiness.headline,
       badge: activity.readiness.status_label,
       tone: activity.readiness.tone,
     },
@@ -1858,14 +1872,28 @@ function buildFlowGraph(
     card.dataset.focusKey = focusKey;
     card.style.left = `${node.left}px`;
     card.setAttribute("aria-pressed", String(isSelected));
+    if (node.ariaLabel) {
+      card.setAttribute("aria-label", `${node.ariaLabel}: ${node.badge}`);
+    }
+    if (node.tooltip) {
+      card.title = node.tooltip;
+    }
 
     const head = el("div", "flow-node-head");
     if (node.tag) {
-      head.appendChild(el("span", "flow-node-tag", node.tag));
+      const tagEl = el("span", "flow-node-tag", node.tag);
+      if (node.tagTooltip) {
+        tagEl.title = node.tagTooltip;
+      }
+      head.appendChild(tagEl);
     }
     head.appendChild(el("span", "flow-node-title", node.title));
+    if (node.subtitle) {
+      const subEl = el("p", "flow-node-sub", node.subtitle);
+      subEl.title = node.subtitle;
+      head.appendChild(subEl);
+    }
     card.appendChild(head);
-    card.appendChild(el("p", "flow-node-sub", node.subtitle));
 
     const badgeClasses = ["flow-node-badge"];
     if (node.tone !== "neutral") {
@@ -1944,7 +1972,10 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
   if (ev.status_label) {
     statusRow.appendChild(el("span", tonePillClass(ev.tone), ev.status_label));
   }
-  statusRow.appendChild(el("span", "pill pill-planned", "Separate checker · Cannot edit"));
+  const sepPill = el("span", "pill pill-planned", "Separate · Read-only");
+  sepPill.title =
+    "Separate checker who reads your draft and sends back feedback, but cannot edit your essay";
+  statusRow.appendChild(sepPill);
   wrap.appendChild(statusRow);
 
   if (ev.examiner_summary) {
@@ -2092,8 +2123,7 @@ function buildSelectedDetailPanel(
     edgeById.set(e.edge_id, e);
   }
 
-  let heading = "Selected: Progress & Review";
-  let subtitle = "";
+  let heading = "Progress & Review";
   let badgeText = "";
   let badgeTone: ActivityTone = "neutral";
   let matchingEvents: ActivityTimelineEvent[] = [];
@@ -2104,19 +2134,16 @@ function buildSelectedDetailPanel(
     const edge = edgeById.get(selection.id);
     if (edge) {
       const fromLabel =
-        roleById.get(edge.from_node)?.label ??
-        (edge.from_node === "final" ? "Final Word" : edge.from_node);
+        edge.from_node === "reviewer"
+          ? "Reviewer"
+          : (roleById.get(edge.from_node)?.label ??
+            (edge.from_node === "final" ? "Final Word" : edge.from_node));
       const toLabel =
-        roleById.get(edge.to_node)?.label ??
-        (edge.to_node === "final" ? "Final Word" : edge.to_node);
-      heading =
-        edge.edge_id === "reviewer_to_writer"
-          ? "Selected: Feedback loop (Independent Reviewer → Writer)"
-          : `Selected: ${fromLabel} → ${toLabel}`;
-      subtitle =
-        edge.edge_id === "reviewer_to_writer"
-          ? "When the Independent Reviewer spots issues, feedback goes back to the Writer to fix in a new draft."
-          : `Handoff between ${fromLabel} and ${toLabel}.`;
+        edge.to_node === "reviewer"
+          ? "Reviewer"
+          : (roleById.get(edge.to_node)?.label ??
+            (edge.to_node === "final" ? "Final Word" : edge.to_node));
+      heading = `${fromLabel} → ${toLabel}`;
       badgeText = edge.label;
       badgeTone = edge.tone;
       const idSet = new Set(edge.event_ids);
@@ -2127,17 +2154,15 @@ function buildSelectedDetailPanel(
     }
   } else if (selection.id === "final") {
     isFinalNode = true;
-    heading = "Selected: Final Word";
-    subtitle = activity.readiness.detail;
+    heading = "Final Word";
     badgeText = activity.readiness.status_label;
     badgeTone = activity.readiness.tone;
     matchingEvents = activity.events.filter((ev) => ev.kind === "final_ready");
   } else {
     const role = roleById.get(selection.id);
     if (role) {
-      heading = `Selected: ${role.label}`;
-      subtitle = role.description;
-      badgeText = role.badge;
+      heading = role.label;
+      badgeText = role.status_label;
       badgeTone = role.tone;
       matchingEvents = activity.events.filter((ev) => ev.sender_role === role.role_id);
       isReviewView = role.role_id === "reviewer";
@@ -2147,11 +2172,8 @@ function buildSelectedDetailPanel(
   const header = el("div", "detail-header");
   const titleGroup = el("div", "detail-title-group");
   titleGroup.appendChild(el("h3", "detail-title", heading));
-  if (subtitle) {
-    titleGroup.appendChild(el("p", "detail-subtitle", subtitle));
-  }
   header.appendChild(titleGroup);
-  if (badgeText) {
+  if (badgeText && !isReviewView) {
     const badges = el("div", "detail-badges");
     badges.appendChild(el("span", tonePillClass(badgeTone), badgeText));
     header.appendChild(badges);
@@ -2276,16 +2298,6 @@ function renderProgressTab(payload: SourcesViewPayload): HTMLElement {
     );
     return wrap;
   }
-  const intro = el("div", "progress-intro");
-  intro.appendChild(
-    el(
-      "p",
-      "progress-hint",
-      "Select any card or arrow to see what happened, why the Independent Reviewer is separate, and whether your final Word file is ready.",
-    ),
-  );
-  wrap.appendChild(intro);
-
   const selection = ensureFlowSelection(payload.active_essay_id, activity);
   wrap.appendChild(buildFlowGraph(activity, selection));
   wrap.appendChild(buildSelectedDetailPanel(activity, selection));
