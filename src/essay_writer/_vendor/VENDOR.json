@@ -1,5 +1,5 @@
 {
-  "commit": "a08dacb018a7dbc589e44fd0ff1f6c196be506b8",
+  "commit": "bbde0b9e4d23fb5a89f9debed23ce838e48720de",
   "file": "python_mcp_bootstrap.py",
   "files": {
     "bootstrap.ps1": "606e8bce3d06c56f1c83e364857d771003076665d668012b6be2be8003c792eb",
@@ -9,6 +9,6 @@
   "name": "python-mcp-bootstrap",
   "sha256": "189eae564966086453f4ac44d6f8a24eb62a7a7220e9343e47ed010bff98f005",
   "source": "https://github.com/4zhmv6zvj2-afk/python-mcp-bootstrap",
-  "tag": "v0.5.0",
-  "version": "0.5.0"
+  "tag": "v0.5.1",
+  "version": "0.5.1"
 }

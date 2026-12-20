@@ -264,9 +264,9 @@ def test_vendored_core_matches_its_manifest() -> None:
     manifest = json.loads((vendor / "VENDOR.json").read_text(encoding="utf-8"))
     digest = hashlib.sha256((vendor / "python_mcp_bootstrap.py").read_bytes()).hexdigest()
     assert manifest["name"] == "python-mcp-bootstrap"
-    assert manifest["version"] == "0.5.0"
-    assert manifest["tag"] == "v0.5.0"
-    assert manifest["commit"].startswith("a08dacb")
+    assert manifest["version"] == "0.5.1"
+    assert manifest["tag"] == "v0.5.1"
+    assert manifest["commit"].startswith("bbde0b9")
     assert manifest["sha256"] == digest
     assert "local_patch" not in manifest
     expected_files = {
@@ -456,7 +456,7 @@ def test_handoff_preserves_double_dash_boundary_across_reexec(tmp_path, monkeypa
 
 
 def test_credential_redaction_masks_url_userinfo_headers_and_bearer():
-    """The v0.5.0 core redacts URL userinfo, auth/cookie headers, and Bearer tokens."""
+    """The v0.5.1 core redacts URL userinfo, auth/cookie headers, and Bearer tokens."""
     from essay_writer._vendor import python_mcp_bootstrap as core
 
     redacted_url = core._redact("https://alice:topsecret@example.com/pkg.tgz")
