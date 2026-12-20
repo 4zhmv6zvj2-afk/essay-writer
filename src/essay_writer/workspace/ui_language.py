@@ -40,7 +40,7 @@ _POSIX_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
 )
 _PAREN_REGION_RE: Final[re.Pattern[str]] = re.compile(
     r"\((香港|澳門|澳门|台灣|台湾|中國|中国|中國大陸|中国大陆|內地|内地|新加坡|"
-    r"hk|mo|tw|cn|sg|uk|us|au|gb|ca|nz|hong kong|taiwan|macau|macao|china|singapore|australia)\)$"
+    r"hk|mo|tw|cn|sg|uk|us|au|gb|ca|nz|ie|in|za|hong kong|taiwan|macau|macao|china|singapore|australia)\)$"
 )
 _HANT_REGIONS: Final[frozenset[str]] = frozenset({"hk", "tw", "mo"})
 _HANS_REGIONS: Final[frozenset[str]] = frozenset({"cn", "sg"})
@@ -76,25 +76,11 @@ _HANS_PAREN_REGIONS: Final[frozenset[str]] = frozenset(
         "singapore",
     }
 )
-_EN_PAREN_REGIONS: Final[frozenset[str]] = frozenset(
-    {
-        "hk",
-        "mo",
-        "tw",
-        "sg",
-        "uk",
-        "us",
-        "au",
-        "gb",
-        "ca",
-        "nz",
-        "hong kong",
-        "singapore",
-        "australia",
-    }
-)
 _EN_REGIONS: Final[frozenset[str]] = frozenset(
     {"au", "hk", "nz", "ca", "gb", "us", "sg", "ie", "uk", "in", "za"}
+)
+_EN_PAREN_REGIONS: Final[frozenset[str]] = _EN_REGIONS | frozenset(
+    {"mo", "tw", "hong kong", "singapore", "australia"}
 )
 
 _EN_ALIASES: Final[frozenset[str]] = frozenset({"en", "english", "英文", "英語", "英语"})
@@ -268,7 +254,17 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
             if strict:
                 raise _unsupported_error()
             return DEFAULT_UI_LANGUAGE
-        if key in (_ZH_HK_ALIASES | _YUE_ALIASES | _ZH_CN_ALIASES):
+        if key in _ZH_HK_ALIASES:
+            if paren_region not in _HANT_PAREN_REGIONS:
+                if strict:
+                    raise _unsupported_error()
+                return DEFAULT_UI_LANGUAGE
+        elif key in _ZH_CN_ALIASES:
+            if paren_region not in _HANS_PAREN_REGIONS:
+                if strict:
+                    raise _unsupported_error()
+                return DEFAULT_UI_LANGUAGE
+        elif key in _YUE_ALIASES:
             if paren_region not in (_HANT_PAREN_REGIONS | _HANS_PAREN_REGIONS):
                 if strict:
                     raise _unsupported_error()

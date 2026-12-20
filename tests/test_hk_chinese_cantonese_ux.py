@@ -933,6 +933,9 @@ def test_prompts_include_hk_chinese_cantonese_guidance_and_stay_under_budget() -
         ("stage 4 - word-count", 4),
         ("stage 2 (2026)", 2),
         ("4 - 最後檢查", 4),
+        ("4 - 最後，檢查", 4),
+        ("4 - 最後的檢查", 4),
+        ("4 - 最後改文", 4),
         ("4 - 最後修改", 4),
         ("4 - 最後核對", 4),
     ],
@@ -983,6 +986,11 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "stage 4、final",
         "stage 4. done",
         "stage 4 - final.",
+        'stage 4 - "final."',
+        "stage 4 - 「final。」",
+        "stage 4 - (word.)",
+        "stage 4 - final!",
+        "stage 4 - word!",
         "stage 4.word",
         "stage 4、word",
         "stage 4: done",
@@ -997,8 +1005,15 @@ def test_parse_roll_forward_stage_hk_phrases_quotes_delimiters_and_nav_verbs(
         "stage 1 -> 5",
         "stage 1 -> (5)",
         "stage 1 - go to 5",
+        "stage 1 - back to 5",
+        "stage 1 - return to 5",
+        "stage 1 - switch to 5",
+        "stage 1 - - - - - - - 5",
         "stage 1 - 轉到 5",
+        "stage 1 - 轉 到 5",
         "stage 1 - 回到 5",
+        "stage 1 - 回 到 5",
+        "stage 1 - 跳 去 5",
         'stage 1 - "5"',
         "stage 1 - “5”",
         "1 → 5",
@@ -1056,6 +1071,7 @@ def test_parse_roll_forward_stage_refuses_stage5_intent_with_specific_message(
         "3 apples",
         "4 is hard",
         "stage 4 is hard",
+        "stage 1 - 階 段 2",
         "第一階段好難",
         "第1階段有咩要做",
         "第1階段 5頁",
@@ -1287,6 +1303,9 @@ def test_brief_detection_accepts_hk_moodle_canvas_filename_categories(
         ("中文（香港）", "zh-HK"),
         ("zh-HK(hk)", "zh-HK"),
         ("en-GB(uk)", "en"),
+        ("en-IE(ie)", "en"),
+        ("en-IN(in)", "en"),
+        ("en-ZA(za)", "en"),
         ("zh-Hant-TW(tw)", "zh-HK"),
     ],
 )
@@ -1314,6 +1333,10 @@ def test_normalize_ui_language_bcp47_posix_and_region_qualifiers(raw: str, expec
         "zh-Hant-Hans",
         "繁體中文（火星）",
         "繁體中文（au）",
+        "繁體中文（中國）",
+        "繁體中文（新加坡）",
+        "简体中文（香港）",
+        "简体中文（台灣）",
         "zh  (cn)",
         "zh (au)",
         "zh-HK(au)",
@@ -1386,6 +1409,7 @@ def test_save_ui_language_syncs_safe_beside_mirror_and_skips_unsafe_mirrors(
     assert save_ui_language("yue") == "yue"
     assert json.loads(canonical.read_text(encoding="utf-8"))["ui_language"] == "yue"
     assert beside_mirror_record_path(canonical, {"app_path": "~nosuchuser_xyz/app"}) is None
+    assert beside_mirror_record_path(canonical, {"app_path": "relative/app"}) is None
     updated, mirrored = update_setup_secrets(
         lambda cur: {**cur, "OPENALEX_API_KEY": "example-key"},
         record_path=canonical,
@@ -1424,4 +1448,10 @@ def test_hk_updated_regexes_stay_linear_under_adversarial_inputs() -> None:
     assert checked >= 20
     started = time.process_time()
     detect_referencing_styles("哈佛" * 10000)
+    assert time.process_time() - started < 0.5
+    started = time.process_time()
+    with pytest.raises(RollForwardStageError):
+        parse_roll_forward_stage("stage 1 " + "- " * 20000 + "5")
+    with pytest.raises(RollForwardStageError):
+        rf_mod._validate_stage_tail("", "- " * 20000 + "5", require_delim=False)
     assert time.process_time() - started < 0.5
