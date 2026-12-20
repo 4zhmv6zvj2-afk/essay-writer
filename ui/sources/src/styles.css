@@ -203,7 +203,6 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
 .filter-pill:hover {
@@ -235,7 +234,6 @@ body {
   background: var(--ui-bg-primary);
   color: var(--ui-text-primary);
   white-space: nowrap;
-  transition: background 120ms ease, border-color 120ms ease;
 }
 
 .btn:hover:not(:disabled) {

@@ -240,11 +240,22 @@ function validPdfUri(value: unknown): string | null {
 }
 
 function parsePayload(raw: unknown): SourcesViewPayload | null {
-  if (!isRecord(raw) || !Array.isArray(raw.sources) || !Array.isArray(raw.projects)) {
+  let candidate: unknown = raw;
+  if (isRecord(raw) && !Array.isArray(raw.sources) && isRecord(raw.data)) {
+    if (raw.ok === false) {
+      return null;
+    }
+    candidate = raw.data;
+  }
+  if (
+    !isRecord(candidate) ||
+    !Array.isArray(candidate.sources) ||
+    !Array.isArray(candidate.projects)
+  ) {
     return null;
   }
   const projects: EssayProjectOption[] = [];
-  for (const entry of raw.projects) {
+  for (const entry of candidate.projects) {
     if (!isRecord(entry) || typeof entry.essay_id !== "string") {
       continue;
     }
@@ -260,7 +271,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
   }
 
   const sources: SourceCardView[] = [];
-  for (const entry of raw.sources) {
+  for (const entry of candidate.sources) {
     if (!isRecord(entry) || typeof entry.source_id !== "string") {
       continue;
     }
@@ -323,7 +334,7 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     });
   }
 
-  const rawCounts = isRecord(raw.counts) ? raw.counts : {};
+  const rawCounts = isRecord(candidate.counts) ? candidate.counts : {};
   const counts: SourcesCounts = {
     total: asInt(rawCounts.total, sources.length),
     cited: asInt(
@@ -349,20 +360,20 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
   };
 
   return {
-    schema_version: asInt(raw.schema_version, 1),
-    active_essay_id: asOptString(raw.active_essay_id),
-    essay_title: asString(raw.essay_title),
-    essay_question: asString(raw.essay_question),
-    phase: asString(raw.phase),
-    referencing_style: asString(raw.referencing_style),
-    referencing_style_label: asString(raw.referencing_style_label),
-    read_only: asBool(raw.read_only),
-    review_passed: typeof raw.review_passed === "boolean" ? raw.review_passed : null,
-    review_is_current: asBool(raw.review_is_current),
+    schema_version: asInt(candidate.schema_version, 1),
+    active_essay_id: asOptString(candidate.active_essay_id),
+    essay_title: asString(candidate.essay_title),
+    essay_question: asString(candidate.essay_question),
+    phase: asString(candidate.phase),
+    referencing_style: asString(candidate.referencing_style),
+    referencing_style_label: asString(candidate.referencing_style_label),
+    read_only: asBool(candidate.read_only),
+    review_passed: typeof candidate.review_passed === "boolean" ? candidate.review_passed : null,
+    review_is_current: asBool(candidate.review_is_current),
     projects,
     counts,
     sources,
-    empty_reason: asOptString(raw.empty_reason),
+    empty_reason: asOptString(candidate.empty_reason),
   };
 }
 
@@ -884,8 +895,15 @@ refreshBtn.addEventListener("click", () => {
   void fetchSourcesState(currentPayload?.active_essay_id ?? undefined);
 });
 
+let pendingEssayId: string | undefined;
+
 // Register handlers BEFORE connect() so no host notification is missed.
-app.ontoolinput = () => {
+app.ontoolinput = (params) => {
+  const args = isRecord(params?.arguments) ? params.arguments : null;
+  const hinted = args ? asOptString(args.essay_id) : null;
+  if (hinted) {
+    pendingEssayId = hinted;
+  }
   if (!currentPayload) {
     isLoading = true;
     render();
@@ -895,11 +913,15 @@ app.ontoolinput = () => {
 app.ontoolresult = (result) => {
   const parsed = parsePayload(result.structuredContent);
   if (parsed) {
+    pendingEssayId = undefined;
     requestSeq += 1;
     isLoading = false;
     applyToolPayload(result.structuredContent);
   } else {
-    void fetchSourcesState(currentPayload?.active_essay_id ?? undefined);
+    const structured = isRecord(result.structuredContent) ? result.structuredContent : null;
+    const hinted = (structured ? asOptString(structured.essay_id) : null) ?? pendingEssayId;
+    pendingEssayId = undefined;
+    void fetchSourcesState(hinted ?? currentPayload?.active_essay_id ?? undefined);
   }
 };
 
