@@ -165,3 +165,84 @@ def test_gate_and_ci_pin_ceiling_ratchet_match_checkout() -> None:
     summary = result.stdout.splitlines()[-1]
     assert summary.startswith("pins: ")
     assert int(summary.split()[1]) <= max_pins
+
+
+def test_frontend_source_reads_are_reported_and_fail_max_pins(tmp_path: Path) -> None:
+    """Raw .ts/.tsx/.js/.mjs/.css reads with literal checks count as source-string pins."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "sample_frontend.py").write_text(
+        "\n".join(
+            (
+                "from pathlib import Path",
+                "",
+                "def test_frontend_pins():",
+                "    main_ts = Path('ui/sources/src/main.ts').read_text(encoding='utf-8')",
+                "    assert 'manualSwitchSeq' in main_ts",
+                "    view_tsx = Path('ui/sources/src/View.tsx').read_text(encoding='utf-8')",
+                "    assert 'LegacyBanner' not in view_tsx",
+                "    helper_js = Path('ui/sources/src/helper.js').read_text(encoding='utf-8')",
+                "    assert helper_js.find('eval(') == -1",
+                "    build_mjs = Path('ui/sources/build.mjs').read_text(encoding='utf-8')",
+                "    assert 'sourcemap' in build_mjs",
+                "    styles_css = Path('ui/sources/src/styles.css').read_text(encoding='utf-8')",
+                "    assert '.ref-box' not in styles_css",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    result = _run(str(tests), "--max-pins", "0")
+    assert result.returncode == 1
+    assert "exceeds --max-pins 0" in result.stderr
+    assert "observable outputs or compiled artifacts" in result.stderr
+    lines = result.stdout.splitlines()
+    rows = lines[:-1]
+    assert len(rows) == 5
+    targets: set[str] = set()
+    for line in rows:
+        path, kind, target = (part.strip() for part in line.split("|", 2))
+        assert path.startswith("tests/sample_frontend.py:")
+        assert kind == "source-string"
+        targets.add(target)
+    assert targets == {"manualSwitchSeq", "LegacyBanner", "eval(", "sourcemap", ".ref-box"}
+    assert lines[-1].startswith("pins: 5 (")
+    assert "source-string 5" in lines[-1]
+
+
+def test_non_source_reads_and_compiled_html_are_ignored(tmp_path: Path) -> None:
+    """Reads of .json, .pyc, and compiled HTML artifacts are not flagged as source-string pins."""
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "sample_non_source.py").write_text(
+        "\n".join(
+            (
+                "from pathlib import Path",
+                "",
+                "def load_sources_html(env=None):",
+                "    return '<div>Decision Model</div>'",
+                "",
+                "def test_allowed_reads():",
+                "    fixture_json = Path('fixtures/sample.json').read_text(encoding='utf-8')",
+                "    assert 'entries' in fixture_json",
+                "    bytecode_pyc = Path('__pycache__/sample.pyc').read_text(encoding='latin-1')",
+                "    assert 'code' not in bytecode_pyc",
+                "    test_pyc = Path('tests/test_other.pyc').read_text(encoding='latin-1')",
+                "    assert 'test' not in test_pyc",
+                "    html = load_sources_html(env={})",
+                "    assert 'Decision Model' in html",
+                "    assert html.find('ref-box') == -1",
+                "    built = Path('src/essay_ui/assets/sources.html').read_text(encoding='utf-8')",
+                "    assert 'tab-sources' in built",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+    result = _run(str(tests), "--max-pins", "0")
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert (
+        result.stdout
+        == "pins: 0 (getsource 0, docstring 0, source-string 0, test-of-test 0, filename-pin 0)\n"
+    )
