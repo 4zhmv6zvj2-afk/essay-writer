@@ -20,6 +20,17 @@ _BANNED_TERMS = (
     "ClaimSupportNote",
     "ManuscriptIR",
     "provenance",
+    "plan_audit",
+    "claim_audit",
+    "discovery_rerank",
+    "multimodal",
+    "rerank",
+    "verdict",
+    "heuristic",
+    "fallback",
+    "cache",
+    "sentence_id",
+    "claim_id",
     "actor",
     "assistant",
 )
@@ -815,3 +826,224 @@ def test_sanitize_student_text_is_linear_on_adversarial_inputs() -> None:
     assert "ir_sha256" not in _sanitize_student_text("ir_sha256 abc")
     assert "contract_sha256" not in _sanitize_student_text("contract_sha256 abc")
     assert "alpha_beta_sha256" not in _sanitize_student_text("alpha_beta_sha256 abc")
+
+
+def test_build_activity_view_decision_checks_mapping_bounds_and_no_jargon() -> None:
+    from essay_ui import (
+        DecisionCheckPill,
+        DecisionChecksSummary,
+        DecisionCheckStageSummary,
+        build_activity_view,
+    )
+
+    payload = build_activity_view(
+        decision_checks={
+            "papers_ranked": 24,
+            "used_local_backup": True,
+            "verified_pdf_count": 3,
+            "cited_count": 2,
+            "quote_count": 5,
+            "missing_pdf_count": 1,
+            "retracted_count": 0,
+            "plan_check": {
+                "items": [
+                    {
+                        "label": "supports_claim",
+                        "source_label": "Smith (2024)",
+                        "claim_text": "plan_audit supports claim_id C1 via cache",
+                        "source_quote": "Peak delays fell by 12%.",
+                        "section_label": "Introduction",
+                    },
+                    {
+                        "label": "weak_or_tangential",
+                        "source_label": "Jones (2023)",
+                        "claim_text": "Partial coverage heuristic fallback.",
+                        "source_quote": "Some delays eased.",
+                        "section_label": "Analysis",
+                    },
+                    {
+                        "label": "not_addressed",
+                        "source_label": "Lee (2022)",
+                        "claim_text": "Not covered in paper.",
+                        "source_quote": "",
+                        "section_label": "Analysis",
+                    },
+                    {
+                        "label": "contradicts_claim",
+                        "source_label": "Patel (2021)",
+                        "claim_text": "Contradictory claim.",
+                        "source_quote": "Delays increased.",
+                        "section_label": "Analysis",
+                    },
+                ]
+            },
+            "claim_check": {
+                "items": [
+                    {
+                        "verdict": "supported",
+                        "source_label": "Smith (2024)",
+                        "claim_text": "Supported claim.",
+                        "source_quote": "Quote 1.",
+                    },
+                    {
+                        "verdict": "overclaims",
+                        "source_label": "Smith (2024)",
+                        "claim_text": "Overclaim verdict from claim_audit_text.",
+                        "source_quote": "Quote 2.",
+                    },
+                    {
+                        "verdict": "contradicted",
+                        "source_label": "Patel (2021)",
+                        "claim_text": "Contradicted claim.",
+                        "source_quote": "Quote 3.",
+                    },
+                    {
+                        "verdict": "not_addressed",
+                        "source_label": "Lee (2022)",
+                        "claim_text": "Not covered claim.",
+                        "source_quote": "Quote 4.",
+                    },
+                    {
+                        "verdict": "uncertain",
+                        "source_label": "Jones (2023)",
+                        "claim_text": "Needs a closer look.",
+                        "source_quote": "Quote 5.",
+                    },
+                    {
+                        "verdict": "unknown_internal_code",
+                        "source_label": "X",
+                        "claim_text": "Should be dropped.",
+                    },
+                ]
+            },
+            "pdf_page_check": {
+                "counts": {"supported": 2, "uncertain": 1, "bad_key": 99},
+            },
+        }
+    )
+    dc = payload.decision_checks
+    assert dc is not None
+    assert dc.papers_ranked == 24
+    assert dc.used_local_backup is True
+    assert dc.verified_pdf_count == 3
+    assert dc.plan_check is not None
+    assert [it.status_label for it in dc.plan_check.items] == [
+        "Supported",
+        "Partial match",
+        "Not covered",
+        "Contradicts paper",
+    ]
+    assert dc.claim_check is not None
+    assert [it.status_label for it in dc.claim_check.items] == [
+        "Supported",
+        "Goes further than paper",
+        "Contradicts paper",
+        "Not covered",
+        "Needs a closer look",
+    ]
+    assert dc.claim_check.issue_count == 3
+    assert dc.pdf_page_check is not None
+    assert [(p.label, p.count) for p in dc.pdf_page_check.pills] == [
+        ("Supported", 2),
+        ("Needs a closer look", 1),
+    ]
+    as_dict = payload.to_dict()
+    _assert_no_floats(as_dict)
+    _assert_no_jargon_or_hashes(as_dict)
+    assert "Rules" not in json.dumps(as_dict)
+
+    # Fail-closed on floats, bools, and negatives (both dict and dataclass forms).
+    assert build_activity_view(decision_checks={"papers_ranked": 1.5}).decision_checks is None
+    assert build_activity_view(decision_checks={"papers_ranked": True}).decision_checks is not None
+    assert (
+        build_activity_view(decision_checks={"papers_ranked": True}).decision_checks.papers_ranked
+        is None
+    )  # type: ignore[union-attr]
+    assert (
+        build_activity_view(decision_checks={"papers_ranked": -3}).decision_checks.papers_ranked
+        is None
+    )  # type: ignore[union-attr]
+    bad_dc = DecisionChecksSummary(
+        papers_ranked=1.5,  # type: ignore[arg-type]
+        plan_check=DecisionCheckStageSummary(
+            stage_id="plan_check",
+            title="Plan check",
+            checked_count=1,
+            issue_count=0,
+            pills=(DecisionCheckPill("Supported", 1, "ok"),),
+            items=(),
+        ),
+    )
+    assert build_activity_view(decision_checks=bad_dc).decision_checks is None
+
+    # Valid dataclass with pills-only stage round-trips cleanly.
+    good_dc = DecisionChecksSummary(
+        papers_ranked=5,
+        plan_check=DecisionCheckStageSummary(
+            stage_id="plan_check",
+            title="Plan check",
+            checked_count=2,
+            issue_count=0,
+            pills=(DecisionCheckPill("Supported", 2, "ok"),),
+            items=(),
+        ),
+    )
+    rt = build_activity_view(decision_checks=good_dc).decision_checks
+    assert rt is not None
+    assert rt.papers_ranked == 5
+    assert rt.plan_check is not None
+    assert [(p.label, p.count) for p in rt.plan_check.pills] == [("Supported", 2)]
+
+    # Dataclass stage_id mismatch fails closed instead of silently coercing.
+    mismatched_dc = DecisionChecksSummary(
+        papers_ranked=3,
+        plan_check=DecisionCheckStageSummary(
+            stage_id="claim_check",
+            title="Claim check",
+            checked_count=1,
+            issue_count=0,
+            pills=(DecisionCheckPill("Supported", 1, "ok"),),
+            items=(),
+        ),
+    )
+    assert build_activity_view(decision_checks=mismatched_dc).decision_checks.plan_check is None  # type: ignore[union-attr]
+
+    # Broadened banned-jargon regex variants are scrubbed cleanly.
+    from essay_ui.activity_text import sanitize_student_text
+
+    for variant in (
+        "cached",
+        "caching",
+        "reranker",
+        "claim_ids",
+        "sentence_ids",
+        "discovery_reranked",
+    ):
+        cleaned = sanitize_student_text(f"note about {variant} here")
+        assert variant not in cleaned.lower(), f"Expected {variant!r} scrubbed from {cleaned!r}"
+
+    # Deeply nested structure (>1500 levels) fails closed without RecursionError.
+    deep_obj: Any = 1
+    for _ in range(1600):
+        deep_obj = [deep_obj]
+    assert build_activity_view(decision_checks=deep_obj).decision_checks is None
+
+    # Count clamping (>10_000) and pill cap.
+    clamped = build_activity_view(
+        decision_checks={
+            "claim_check": {
+                "counts": {
+                    "supported": 8000,
+                    "Supported": 5000,
+                    "overclaims": 2,
+                    "contradicted": 1,
+                    "not_addressed": 1,
+                    "uncertain": 1,
+                }
+            }
+        }
+    ).decision_checks
+    assert clamped is not None and clamped.claim_check is not None
+    sup_pill = next(p for p in clamped.claim_check.pills if p.label == "Supported")
+    assert sup_pill.count == 10_000
+    assert len(clamped.claim_check.pills) <= 8

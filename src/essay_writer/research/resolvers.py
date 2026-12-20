@@ -1216,6 +1216,14 @@ def _rank_snowball_bucket(
         for hop in bucket_provenance.get("fallback_hops") or ():
             if hop not in hop_items:
                 hop_items.append(hop)
+        bucket_checked = bucket_provenance.get("items_checked")
+        if type(bucket_checked) is int and bucket_checked > 0:
+            prev_checked = provenance_out.get("items_checked")
+            provenance_out["items_checked"] = (
+                prev_checked + bucket_checked
+                if type(prev_checked) is int and prev_checked > 0
+                else bucket_checked
+            )
     if reranked is not None:
         out: list[dict[str, Any]] = []
         for cand, outcome in reranked[:limit]:

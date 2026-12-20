@@ -1295,3 +1295,66 @@ body {
   font-size: 11.5px;
   color: var(--ui-text-tertiary);
 }
+
+.check-scorecard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check-row {
+  border: 1px solid var(--ui-border-secondary);
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: var(--ui-bg-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.check-row-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.check-row-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.check-items-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.check-item-card {
+  border: 1px solid var(--ui-border-secondary);
+  border-radius: 8px;
+  padding: 9px 11px;
+  background: var(--ui-bg-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+
+.check-item-card p {
+  margin: 0;
+  color: var(--ui-text-primary);
+  overflow-wrap: anywhere;
+}

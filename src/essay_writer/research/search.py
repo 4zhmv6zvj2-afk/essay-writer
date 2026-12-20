@@ -1924,6 +1924,7 @@ def _apply_decision_rerank_to_card(
                 stage="discovery_rerank",
                 providers_used=provenance_out.get("providers_used") or (),
                 fallback_hops=provenance_out.get("fallback_hops") or (),
+                items_checked=provenance_out.get("items_checked"),
                 is_archived=is_archived_dir(target_dir, essay_id),
                 essay_id=essay_id,
             )

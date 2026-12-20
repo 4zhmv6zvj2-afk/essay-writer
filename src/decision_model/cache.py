@@ -37,14 +37,24 @@ except ImportError:  # pragma: no cover - POSIX
     _msvcrt = None  # type: ignore[assignment]
 
 
-def has_any_float(obj: Any) -> bool:
-    """True when ``obj`` contains any Python ``float`` recursively."""
-    if isinstance(obj, float):
-        return True
-    if isinstance(obj, Mapping):
-        return any(has_any_float(k) or has_any_float(v) for k, v in obj.items())
-    if isinstance(obj, (list, tuple)):
-        return any(has_any_float(item) for item in obj)
+def has_any_float(obj: Any, *, max_depth: int = 32) -> bool:
+    """True when ``obj`` contains any Python ``float`` or exceeds ``max_depth``."""
+    stack: list[tuple[Any, int]] = [(obj, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if isinstance(current, float):
+            return True
+        if isinstance(current, Mapping):
+            if depth >= max_depth:
+                return True
+            for k, v in current.items():
+                stack.append((k, depth + 1))
+                stack.append((v, depth + 1))
+        elif isinstance(current, (list, tuple, set, frozenset)):
+            if depth >= max_depth:
+                return True
+            for item in current:
+                stack.append((item, depth + 1))
     return False
 
 

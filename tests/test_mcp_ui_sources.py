@@ -1257,3 +1257,172 @@ def test_live_stdio_ui_sources_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPat
                     await reviewer.call_tool("essay_ui_sources_state", {})
 
     anyio.run(_run)
+
+
+def test_ui_sources_state_decision_checks_end_to_end_readonly_and_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.decisions import audit_cache, provenance_store
+
+    ws = setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_folder, _pdf, ir_sha = _seed_rich_essay(ws, "CHK9001-1")
+    store = SequenceStore("CHK9001-1")
+    ms = store.load_latest_manuscript()
+    assert ms is not None
+    cg = store.load_claim_graph()
+    assert cg is not None
+    first_node = cg.nodes[0]
+    first_sec = ms.sections[0]
+    first_sent = first_sec.paragraphs[0][0]
+
+    # Inject a fake email/path/token into the claim quote to verify redaction on join.
+    db_path = seq_folder / "sequence.db"
+    prov_doc = {
+        "schema_version": provenance_store.PROVENANCE_RUNS_SCHEMA_VERSION,
+        "provenance_runs": [
+            {
+                "stage": "discovery_rerank",
+                "providers_used": [{"provider": "gemini", "model": "gemini-test"}],
+                "items_checked": 14,
+            },
+            {
+                "stage": "claim_audit_text",
+                "providers_used": [{"provider": "gemini", "model": "gemini-test"}],
+                "fallback_hops": [
+                    {
+                        "failed_provider": "gemini",
+                        "outcome": "rate_limited",
+                        "backup_used": None,
+                        "fallback_to_local": True,
+                    }
+                ],
+            },
+        ],
+        "draft_claim_checks": {
+            "ir_sha256": ir_sha,
+            "items": [
+                {
+                    "section_id": first_sec.section_id,
+                    "sentence_id": first_sent.sentence_id,
+                    "source_ids": ["S1"],
+                    "verdict": "overclaims",
+                    "lane": "text",
+                },
+                {
+                    "section_id": first_sec.section_id,
+                    "sentence_id": first_sent.sentence_id,
+                    "source_ids": ["S1"],
+                    "verdict": "supported",
+                    "lane": "visual",
+                },
+            ],
+        },
+    }
+    cache_doc = {
+        "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
+        "namespaces": {
+            "plan": {
+                "entries": {
+                    "plan-k1": {
+                        "audit_kind": "plan",
+                        "resolved_provider": "gemini",
+                        "verdicts": {
+                            f"{first_node.claim_id}::S1": "weak_or_tangential",
+                        },
+                    }
+                },
+                "order": ["plan-k1"],
+            }
+        },
+    }
+    prov_path = seq_folder / provenance_store.PROVENANCE_RUNS_FILENAME
+    cache_path = seq_folder / audit_cache.AUDIT_CACHE_FILENAME
+    prov_path.write_text(json.dumps(prov_doc) + "\n", encoding="utf-8")
+    cache_path.write_text(json.dumps(cache_doc) + "\n", encoding="utf-8")
+
+    # Add a fake secret email/path/token in a fresh revision sentence to verify scrubbing.
+    dirty_sec = parse_section_markdown(
+        section_id=first_sec.section_id,
+        heading=first_sec.heading,
+        body_markdown=(
+            "Contact alice@example.com about /Users/student/secret-note.txt "
+            "sk-live-secret12345678901234567890 @S1."
+        ),
+    )
+    ms_dirty = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id="CHK9001-1",
+            revision=2,
+            contract_sha256=ms.contract_sha256,
+            evidence_sha256=ms.evidence_sha256,
+            title=ms.title,
+            sections=(dirty_sec,),
+        )
+    )
+    prov_doc["draft_claim_checks"]["ir_sha256"] = ms_dirty.ir_sha256  # type: ignore[index]
+    prov_doc["draft_claim_checks"]["items"][0]["sentence_id"] = dirty_sec.paragraphs[0][
+        0
+    ].sentence_id  # type: ignore[index]
+    prov_doc["draft_claim_checks"]["items"][1]["sentence_id"] = dirty_sec.paragraphs[0][
+        0
+    ].sentence_id  # type: ignore[index]
+    prov_path.write_text(json.dumps(prov_doc) + "\n", encoding="utf-8")
+
+    db_bytes_before = db_path.read_bytes()
+    prov_bytes_before = prov_path.read_bytes()
+    cache_bytes_before = cache_path.read_bytes()
+
+    res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "CHK9001-1"})
+    assert res.is_error is False
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    _assert_no_floats(data)
+    dc = data["activity"]["decision_checks"]
+    assert dc is not None
+    assert dc["papers_ranked"] == 14
+    assert dc["used_local_backup"] is True
+    assert dc["plan_check"]["items"][0]["status_label"] == "Partial match"
+    assert dc["plan_check"]["items"][0]["claim_text"] == first_node.claim_text
+    assert dc["claim_check"]["items"][0]["status_label"] == "Goes further than paper"
+    assert dc["claim_check"]["issue_count"] == 1
+    assert dc["pdf_page_check"]["items"][0]["status_label"] == "Supported"
+
+    # Scrubbing removed email, home path, and token from joined sentence text.
+    joined_claim = dc["claim_check"]["items"][0]["claim_text"]
+    assert "alice@example.com" not in joined_claim
+    assert "/Users/student/secret-note.txt" not in joined_claim
+    assert "sk-live-secret" not in joined_claim
+
+    # Strictly read-only: zero lock sidecars created, zero byte delta.
+    assert not (seq_folder / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+    assert not (seq_folder / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
+    assert db_path.read_bytes() == db_bytes_before
+    assert prov_path.read_bytes() == prov_bytes_before
+    assert cache_path.read_bytes() == cache_bytes_before
+
+    # Symlinked cache file fails closed cleanly without leaking host path.
+    secret_cache = tmp_path / "secret-cache-dir" / "target.json"
+    secret_cache.parent.mkdir(parents=True, exist_ok=True)
+    secret_cache.write_text(json.dumps(cache_doc), encoding="utf-8")
+    cache_path.unlink()
+    cache_path.symlink_to(secret_cache)
+    res_sym = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "CHK9001-1"})
+    assert res_sym.is_error is False
+    assert res_sym.structured_content is not None
+    assert res_sym.structured_content["data"]["activity"]["decision_checks"]["plan_check"] is None
+    assert "secret-cache-dir" not in json.dumps(res_sym.structured_content)
+    cache_path.unlink()
+
+    # Float in provenance sidecar fails closed on draft_claim_checks and papers_ranked.
+    bad_prov = dict(prov_doc)
+    bad_prov["extra_float"] = 0.25
+    prov_path.write_text(json.dumps(bad_prov), encoding="utf-8")
+    res_float = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": "CHK9001-1"})
+    assert res_float.is_error is False
+    assert res_float.structured_content is not None
+    _assert_no_floats(res_float.structured_content["data"])
+    dc_float = res_float.structured_content["data"]["activity"]["decision_checks"]
+    assert dc_float["claim_check"] is None
+    assert dc_float["pdf_page_check"] is None
+    assert not (seq_folder / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+    assert not (seq_folder / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()

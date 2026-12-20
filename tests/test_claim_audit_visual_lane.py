@@ -2124,3 +2124,8 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
             "fallback_to_local": False,
         }
     ]
+    details = provenance_store.summarize_decision_check_details(seq_folder, ir_sha256=ms.ir_sha256)
+    assert details is not None
+    assert len(details["draft_items"]) == 1
+    assert details["draft_items"][0]["lane"] == "visual"
+    assert details["draft_items"][0]["source_ids"] == ["S1"]

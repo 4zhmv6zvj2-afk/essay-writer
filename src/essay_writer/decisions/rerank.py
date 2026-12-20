@@ -356,7 +356,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
             if hint is not None:
                 fallback_out.update(hint)
 
-    def _emit_provenance_out() -> None:
+    def _emit_provenance_out(*, items_checked: int | None = None) -> None:
         if provenance_out is None:
             return
         providers_used: list[dict[str, str]] = []
@@ -366,6 +366,12 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         if providers_used or hops:
             provenance_out["providers_used"] = providers_used
             provenance_out["fallback_hops"] = hops
+            if (
+                isinstance(items_checked, int)
+                and not isinstance(items_checked, bool)
+                and items_checked > 0
+            ):
+                provenance_out["items_checked"] = items_checked
 
     providers, session_excluded = adapter.partition_session_excluded_providers(
         configured,
@@ -489,7 +495,7 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         return None
 
     _emit_fallback_out()
-    _emit_provenance_out()
+    _emit_provenance_out(items_checked=len(active_prefix_map) if active_prefix_map else None)
     return apply_decision_verdicts(
         candidates,
         verdicts_by_index,

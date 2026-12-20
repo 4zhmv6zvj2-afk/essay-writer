@@ -2616,3 +2616,313 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
     assert provenance_store.summarize_decision_source_verdicts(folder, ir_sha256=ms.ir_sha256) == {
         "S1": {"supported": 1}
     }
+    check_details = provenance_store.summarize_decision_check_details(
+        folder, ir_sha256=ms.ir_sha256
+    )
+    assert check_details is not None
+    assert check_details["draft_items"] == [
+        {
+            "section_id": "sec-1",
+            "sentence_id": sec.paragraphs[0][0].sentence_id,
+            "source_ids": ["S1"],
+            "verdict": "supported",
+            "lane": "text",
+        }
+    ]
+
+
+def test_provenance_store_check_details_validation_bounds_and_readonly(
+    tmp_path: Path,
+) -> None:
+    from essay_writer.decisions import audit_cache, provenance_store
+
+    sha_a = "a" * 64
+    sha_b = "b" * 64
+    d = tmp_path / "check_details"
+    d.mkdir(mode=0o700)
+
+    # items_checked validation: positive int kept; bool/float/0/negative/over-cap omitted.
+    provenance_store.record_decision_provenance_run(
+        d,
+        stage="discovery_rerank",
+        providers_used=[{"provider": "gemini", "model": "gemini-test"}],
+        items_checked=18,
+    )
+    for bad_items in (True, False, 0, -5, 10_001, 4.5, "12"):
+        provenance_store.record_decision_provenance_run(
+            d,
+            stage="discovery_rerank",
+            providers_used=[{"provider": "gemini", "model": "gemini-test"}],
+            items_checked=bad_items,  # type: ignore[arg-type]
+        )
+    # Latest valid items_checked (18) still returned; summarize_decision_audit_provenance unchanged.
+    details = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_a)
+    assert details is not None
+    assert details["papers_ranked"] == 18
+    legacy = provenance_store.summarize_decision_audit_provenance(d)
+    assert legacy is not None
+    assert set(legacy.keys()) == {"lanes"}
+
+    # draft_claim_checks validation, cap at 40, and preservation across unrelated calls.
+    raw_items = [
+        {
+            "section_id": "sec-1",
+            "sentence_id": f"sec-1-s{i}",
+            "source_ids": ["S1", "S1", "bad-id"],
+            "verdict": "supported" if i % 2 == 0 else "overclaims",
+            "lane": "visual" if i == 1 else "text",
+        }
+        for i in range(1, 46)
+    ]
+    raw_items.append(
+        {
+            "section_id": "sec-1",
+            "sentence_id": "bad-verdict",
+            "source_ids": ["S1"],
+            "verdict": "not_a_label",
+            "lane": "text",
+        }
+    )
+    raw_items.append(
+        {
+            "section_id": "sec-1",
+            "sentence_id": "bad-lane",
+            "source_ids": ["S1"],
+            "verdict": "supported",
+            "lane": "audio",
+        }
+    )
+    provenance_store.record_decision_source_verdicts(
+        d,
+        ir_sha256=sha_a,
+        verdicts_by_source={"S1": {"supported": 2}},
+        draft_claim_checks={"ir_sha256": sha_a, "items": raw_items},
+    )
+    # Unrelated run preserves draft_claim_checks.
+    provenance_store.record_decision_provenance_run(
+        d,
+        stage="plan_audit",
+        providers_used=[{"provider": "typesafe", "model": "typesafe-test"}],
+    )
+    # Mismatched ir_sha256 hides draft_items; matching sha returns capped 40 items.
+    mismatched = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_b)
+    assert mismatched is not None
+    assert mismatched["draft_items"] == []
+    matched = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_a)
+    assert matched is not None
+    assert len(matched["draft_items"]) == provenance_store.MAX_DRAFT_CLAIM_CHECKS
+    assert matched["draft_items"][0]["source_ids"] == ["S1"]
+    assert matched["draft_items"][0]["lane"] == "visual"
+    assert not audit_cache.has_any_float(matched)
+
+    # Size-drop over MAX_PROVENANCE_BYTES drops oldest runs then oversized draft_source_verdicts,
+    # preserving valid draft_claim_checks whenever they fit.
+    big_d = tmp_path / "check_details_big"
+    big_d.mkdir(mode=0o700)
+    oversized_verdicts = {
+        f"S{i}": {
+            "supported": 1,
+            "overclaims": 1,
+            "contradicted": 1,
+            "not_addressed": 1,
+            "uncertain": 1,
+        }
+        for i in range(1, 501)
+    }
+    big_runs = [
+        {
+            "stage": "plan_audit",
+            "providers_used": [
+                {"provider": "gemini", "model": f"m-{i}-" + ("x" * 70)} for i in range(12)
+            ],
+        }
+        for i in range(32)
+    ]
+    kept_checks = [
+        {
+            "section_id": "sec-1",
+            "sentence_id": f"sec-1.p1.s{i}",
+            "source_ids": ["S1"],
+            "verdict": "supported",
+            "lane": "text",
+        }
+        for i in range(1, 5)
+    ]
+    raw_combined = json.dumps(
+        {
+            "schema_version": provenance_store.PROVENANCE_RUNS_SCHEMA_VERSION,
+            "provenance_runs": big_runs,
+            "draft_source_verdicts": {"ir_sha256": sha_a, "by_source": oversized_verdicts},
+            "draft_claim_checks": {"ir_sha256": sha_a, "items": kept_checks},
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    assert len(raw_combined.encode("utf-8")) > provenance_store.MAX_PROVENANCE_BYTES
+    fitted_text = provenance_store._serialize_and_fit_provenance_runs(
+        big_runs,
+        draft_source_verdicts={"ir_sha256": sha_a, "by_source": oversized_verdicts},
+        draft_claim_checks={"ir_sha256": sha_a, "items": kept_checks},
+    )
+    assert fitted_text is not None
+    assert len(fitted_text.encode("utf-8")) <= provenance_store.MAX_PROVENANCE_BYTES
+    fitted_doc = json.loads(fitted_text)
+    assert fitted_doc["draft_claim_checks"]["items"] == kept_checks
+    assert "draft_source_verdicts" not in fitted_doc
+
+    # Write through the public API too and verify bounded size + kept claim checks.
+    for run in big_runs[:2]:
+        provenance_store.record_decision_provenance_run(
+            big_d,
+            stage=run["stage"],
+            providers_used=run["providers_used"],
+        )
+    provenance_store.record_decision_source_verdicts(
+        big_d,
+        ir_sha256=sha_a,
+        verdicts_by_source=oversized_verdicts,
+        draft_claim_checks={"ir_sha256": sha_a, "items": kept_checks},
+    )
+    prov_file = big_d / provenance_store.PROVENANCE_RUNS_FILENAME
+    assert prov_file.exists()
+    assert len(prov_file.read_bytes()) <= provenance_store.MAX_PROVENANCE_BYTES
+
+    # _clean_check_id allowlist: accepts sec-1.p1.s1, rejects prose/spaces/paths/BiDi/control.
+    assert provenance_store._clean_check_id("sec-1.p1.s1") == "sec-1.p1.s1"
+    for bad_cid in (
+        "has space",
+        "path/to/file",
+        "bad\\slash",
+        "line\nbreak",
+        "bidi\u202etest",
+        "-starts-dash",
+        "a" * 81,
+        "",
+    ):
+        assert provenance_store._clean_check_id(bad_cid) is None
+
+    # Mapping branch of record_decision_source_verdicts rejects mismatched ir_sha256.
+    mm_d = tmp_path / "check_mismatch"
+    mm_d.mkdir(mode=0o700)
+    provenance_store.record_decision_source_verdicts(
+        mm_d,
+        ir_sha256=sha_a,
+        verdicts_by_source={},
+        draft_claim_checks={"ir_sha256": sha_b, "items": kept_checks},
+    )
+    assert not (mm_d / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Cache plan_items legacy alias normalization + fallback cached lane counts (both shapes).
+    cache_d = tmp_path / "check_details_cache"
+    cache_d.mkdir(mode=0o700)
+    cache_doc = {
+        "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
+        "namespaces": {
+            "plan": {
+                "entries": {
+                    "k-plan": {
+                        "audit_kind": "plan",
+                        "resolved_provider": "gemini",
+                        "verdicts": {
+                            "C1::S1": "supports_claim",
+                            "C2::S2": "weak_or_tangential",
+                        },
+                    }
+                },
+                "order": ["k-plan"],
+            },
+            "claim": {
+                "entries": {
+                    "k-claim-map": {
+                        "audit_kind": "claim",
+                        "resolved_provider": "gemini",
+                        "verdicts": {"sec-1-s1::S1": "overclaims"},
+                    }
+                },
+                "order": ["k-claim-map"],
+            },
+            "claim_multimodal": {
+                "entries": {
+                    "k-vis-single": {
+                        "audit_kind": "claim_multimodal",
+                        "resolved_provider": "gemini",
+                        "verdict": "uncertain",
+                    }
+                },
+                "order": ["k-vis-single"],
+            },
+        },
+    }
+    (cache_d / audit_cache.AUDIT_CACHE_FILENAME).write_text(json.dumps(cache_doc), encoding="utf-8")
+    from_cache = provenance_store.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    assert from_cache is not None
+    assert from_cache["plan_items"] == [
+        {"claim_id": "C1", "source_id": "S1", "label": "supports_claim"},
+        {"claim_id": "C2", "source_id": "S2", "label": "partial_or_weak"},
+    ]
+    assert from_cache["cached_text_counts"] == {"overclaims": 1}
+    assert from_cache["cached_visual_counts"] == {"uncertain": 1}
+    assert not (cache_d / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+    assert not (cache_d / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
+
+    # When draft_items already cover text lane, cached_text_counts stays empty while visual falls back.
+    provenance_store.record_decision_source_verdicts(
+        cache_d,
+        ir_sha256=sha_a,
+        verdicts_by_source={"S1": {"supported": 1}},
+        draft_claim_checks={
+            "ir_sha256": sha_a,
+            "items": [
+                {
+                    "section_id": "sec-1",
+                    "sentence_id": "sec-1-s1",
+                    "source_ids": ["S1"],
+                    "verdict": "supported",
+                    "lane": "text",
+                }
+            ],
+        },
+    )
+    merged = provenance_store.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    assert merged is not None
+    assert merged["cached_text_counts"] == {}
+    assert merged["cached_visual_counts"] == {"uncertain": 1}
+
+    # Symlink, symlinked parent, deep nesting (>1500), float, and corrupt JSON fail closed.
+    sym_d = tmp_path / "sym_check_dir"
+    sym_d.symlink_to(cache_d)
+    assert provenance_store.summarize_decision_check_details(sym_d, ir_sha256=sha_a) is None
+
+    sym_parent = tmp_path / "sym_parent"
+    sym_parent.symlink_to(cache_d.parent)
+    assert (
+        provenance_store.summarize_decision_check_details(
+            sym_parent / cache_d.name, ir_sha256=sha_a
+        )
+        is None
+    )
+
+    deep_d = tmp_path / "deep_check_dir"
+    deep_d.mkdir(mode=0o700)
+    deep_json = ("[" * 1600) + "1" + ("]" * 1600)
+    (deep_d / audit_cache.AUDIT_CACHE_FILENAME).write_text(deep_json, encoding="utf-8")
+    assert (
+        audit_cache.read_bounded_json_dict(
+            deep_d / audit_cache.AUDIT_CACHE_FILENAME,
+            max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
+        )
+        is None
+    )
+    deep_obj: Any = 1
+    for _ in range(1600):
+        deep_obj = [deep_obj]
+    assert audit_cache.has_any_float(deep_obj) is True
+
+    bad_d = tmp_path / "bad_check_dir"
+    bad_d.mkdir(mode=0o700)
+    (bad_d / provenance_store.PROVENANCE_RUNS_FILENAME).write_text("{corrupt", encoding="utf-8")
+    (bad_d / audit_cache.AUDIT_CACHE_FILENAME).write_text('{"x": 0.5}', encoding="utf-8")
+    assert provenance_store.summarize_decision_check_details(bad_d, ir_sha256=sha_a) is None
+    assert not (bad_d / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+    assert not (bad_d / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()

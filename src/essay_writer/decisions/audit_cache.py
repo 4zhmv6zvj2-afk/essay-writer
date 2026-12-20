@@ -511,9 +511,20 @@ def _sanitize_sentinel_entry_for_write(
     return out
 
 
-def _read_bounded_json_dict(path: Path, *, max_bytes: int) -> dict[str, Any] | None:
+def _read_bounded_json_dict(
+    path: Path | str,
+    *,
+    max_bytes: int,
+    dir_fd: int | None = None,
+) -> dict[str, Any] | None:
     try:
-        st = path.lstat()
+        if dir_fd is not None:
+            name = path.name if isinstance(path, Path) else path
+            if not name or "/" in name or "\\" in name or name in {".", ".."}:
+                return None
+            st = os.lstat(name, dir_fd=dir_fd)
+        else:
+            st = Path(path).lstat()
     except OSError:
         return None
     if (
@@ -525,7 +536,11 @@ def _read_bounded_json_dict(path: Path, *, max_bytes: int) -> dict[str, Any] | N
         return None
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
-        fd = os.open(path, flags)
+        fd = (
+            os.open(path.name if isinstance(path, Path) else path, flags, dir_fd=dir_fd)
+            if dir_fd is not None
+            else os.open(path, flags)
+        )
     except OSError:
         return None
     try:
@@ -549,20 +564,14 @@ def _read_bounded_json_dict(path: Path, *, max_bytes: int) -> dict[str, Any] | N
         os.close(fd)
     try:
         payload = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(payload, dict) or _has_any_float(payload):
         return None
     return payload
 
 
-def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
-    if not _is_safe_regular_dir(cache_dir):
-        return None
-    payload = _read_bounded_json_dict(
-        cache_dir / AUDIT_CACHE_FILENAME,
-        max_bytes=MAX_AUDIT_CACHE_BYTES,
-    )
+def parse_disk_cache_payload(payload: dict[str, Any] | None) -> _LoadedDiskCache | None:
     if payload is None or payload.get("schema_version") != AUDIT_CACHE_SCHEMA_VERSION:
         return None
     raw_namespaces = payload.get("namespaces")
@@ -587,6 +596,16 @@ def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
         if isinstance(s_entries, dict) and isinstance(s_order, list):
             sentinel_state = _prune_cache_state(s_entries, s_order)
     return _LoadedDiskCache(parsed, sentinel_state)
+
+
+def _read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
+    if not _is_safe_regular_dir(cache_dir):
+        return None
+    payload = _read_bounded_json_dict(
+        cache_dir / AUDIT_CACHE_FILENAME,
+        max_bytes=MAX_AUDIT_CACHE_BYTES,
+    )
+    return parse_disk_cache_payload(payload)
 
 
 def _evict_one_sentinel_entry(

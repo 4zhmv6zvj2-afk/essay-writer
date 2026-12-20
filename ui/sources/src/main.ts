@@ -95,6 +95,43 @@ interface FinalWordReadiness {
   deliverables: ActivityDeliverable[];
 }
 
+interface DecisionCheckPill {
+  label: string;
+  count: number;
+  tone: ActivityTone;
+}
+
+interface DecisionCheckItem {
+  status_label: string;
+  tone: ActivityTone;
+  source_label: string;
+  claim_text: string;
+  source_quote: string;
+  section_label: string;
+}
+
+interface DecisionCheckStageSummary {
+  stage_id: "plan_check" | "claim_check" | "pdf_page_check";
+  title: string;
+  checked_count: number | null;
+  issue_count: number;
+  pills: DecisionCheckPill[];
+  items: DecisionCheckItem[];
+}
+
+interface DecisionChecksSummary {
+  papers_ranked: number | null;
+  plan_check: DecisionCheckStageSummary | null;
+  claim_check: DecisionCheckStageSummary | null;
+  pdf_page_check: DecisionCheckStageSummary | null;
+  used_local_backup: boolean;
+  verified_pdf_count: number;
+  cited_count: number;
+  quote_count: number;
+  missing_pdf_count: number;
+  retracted_count: number;
+}
+
 interface ActivityViewPayload {
   schema_version: number;
   ui_language: string;
@@ -105,6 +142,7 @@ interface ActivityViewPayload {
   latest_draft_number: number | null;
   review_round_count: number;
   empty_reason: string | null;
+  decision_checks: DecisionChecksSummary | null;
 }
 
 type FlowSelection =
@@ -320,6 +358,7 @@ let flowSelection: FlowSelection | null = null;
 let selectedEventId: string | null = null;
 let selectedForEssayId: string | null = null;
 let pendingFocusKey: string | null = null;
+const checkStageOpenByEssay = new Map<string, boolean>();
 let requestSeq = 0;
 let isLoading = false;
 let canOpenPdfPane = true;
@@ -600,7 +639,377 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
         : null,
     review_round_count: parseNonNegInt(raw.review_round_count),
     empty_reason: asOptString(raw.empty_reason),
+    decision_checks: parseDecisionChecks(raw.decision_checks),
   };
+}
+
+const MAX_CHECK_ITEMS = 40;
+const MAX_CHECK_PILLS = 8;
+const MAX_CHECK_COUNT = 10_000;
+
+const CHECK_STAGE_TITLES: Record<"plan_check" | "claim_check" | "pdf_page_check", string> = {
+  plan_check: "Plan check",
+  claim_check: "Claim check",
+  pdf_page_check: "PDF page check",
+};
+
+const PLAN_CHECK_LABELS: Record<string, { label: string; tone: ActivityTone }> = {
+  supports_claim: { label: "Supported", tone: "ok" },
+  partial_or_weak: { label: "Partial match", tone: "warn" },
+  weak_or_tangential: { label: "Partial match", tone: "warn" },
+  not_addressed: { label: "Not covered", tone: "warn" },
+  contradicts_claim: { label: "Contradicts paper", tone: "danger" },
+  Supported: { label: "Supported", tone: "ok" },
+  "Partial match": { label: "Partial match", tone: "warn" },
+  "Not covered": { label: "Not covered", tone: "warn" },
+  "Contradicts paper": { label: "Contradicts paper", tone: "danger" },
+};
+
+const DRAFT_CHECK_LABELS: Record<string, { label: string; tone: ActivityTone }> = {
+  supported: { label: "Supported", tone: "ok" },
+  overclaims: { label: "Goes further than paper", tone: "warn" },
+  contradicted: { label: "Contradicts paper", tone: "danger" },
+  not_addressed: { label: "Not covered", tone: "warn" },
+  uncertain: { label: "Needs a closer look", tone: "neutral" },
+  Supported: { label: "Supported", tone: "ok" },
+  "Goes further than paper": { label: "Goes further than paper", tone: "warn" },
+  "Contradicts paper": { label: "Contradicts paper", tone: "danger" },
+  "Not covered": { label: "Not covered", tone: "warn" },
+  "Needs a closer look": { label: "Needs a closer look", tone: "neutral" },
+};
+
+function parseCappedPosInt(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isInteger(raw) && raw > 0
+    ? Math.min(raw, MAX_CHECK_COUNT)
+    : null;
+}
+
+function parseCappedNonNegInt(raw: unknown): number | null {
+  return typeof raw === "number" && Number.isInteger(raw) && raw >= 0
+    ? Math.min(raw, MAX_CHECK_COUNT)
+    : null;
+}
+
+function canonicalCheckLabel(
+  raw: unknown,
+  stageId: "plan_check" | "claim_check" | "pdf_page_check",
+): { label: string; tone: ActivityTone } | null {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const key = raw.trim();
+  const table = stageId === "plan_check" ? PLAN_CHECK_LABELS : DRAFT_CHECK_LABELS;
+  if (!Object.prototype.hasOwnProperty.call(table, key)) {
+    return null;
+  }
+  return table[key];
+}
+
+function parseCheckStage(
+  raw: unknown,
+  stageId: "plan_check" | "claim_check" | "pdf_page_check",
+): DecisionCheckStageSummary | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const pills: DecisionCheckPill[] = [];
+  if (Array.isArray(raw.pills)) {
+    for (const p of raw.pills) {
+      if (pills.length >= MAX_CHECK_PILLS) {
+        break;
+      }
+      if (!isRecord(p)) {
+        continue;
+      }
+      const canon = canonicalCheckLabel(p.label, stageId);
+      const count = parseCappedPosInt(p.count);
+      if (!canon || count === null) {
+        continue;
+      }
+      pills.push({ label: canon.label, count, tone: canon.tone });
+    }
+  }
+  const items: DecisionCheckItem[] = [];
+  if (Array.isArray(raw.items)) {
+    for (const it of raw.items) {
+      if (items.length >= MAX_CHECK_ITEMS) {
+        break;
+      }
+      if (!isRecord(it)) {
+        continue;
+      }
+      const canon = canonicalCheckLabel(it.status_label, stageId);
+      if (!canon) {
+        continue;
+      }
+      items.push({
+        status_label: canon.label,
+        tone: canon.tone,
+        source_label: asString(it.source_label).trim(),
+        claim_text: asString(it.claim_text).trim(),
+        source_quote: asString(it.source_quote).trim(),
+        section_label: asString(it.section_label).trim(),
+      });
+    }
+  }
+  if (pills.length === 0 && items.length === 0) {
+    return null;
+  }
+  const checked_count = parseCappedPosInt(raw.checked_count);
+  const issueCountRaw = parseCappedNonNegInt(raw.issue_count);
+  return {
+    stage_id: stageId,
+    title: CHECK_STAGE_TITLES[stageId],
+    checked_count,
+    issue_count: issueCountRaw ?? 0,
+    pills,
+    items,
+  };
+}
+
+function parseDecisionChecks(raw: unknown): DecisionChecksSummary | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const papers_ranked = parseCappedPosInt(raw.papers_ranked);
+  const plan_check = parseCheckStage(raw.plan_check, "plan_check");
+  const claim_check = parseCheckStage(raw.claim_check, "claim_check");
+  const pdf_page_check = parseCheckStage(raw.pdf_page_check, "pdf_page_check");
+  const hasBackup = typeof raw.used_local_backup === "boolean";
+  const verifiedPdf = parseCappedNonNegInt(raw.verified_pdf_count);
+  const cited = parseCappedNonNegInt(raw.cited_count);
+  const quotes = parseCappedNonNegInt(raw.quote_count);
+  const missingPdf = parseCappedNonNegInt(raw.missing_pdf_count);
+  const retracted = parseCappedNonNegInt(raw.retracted_count);
+  if (
+    papers_ranked === null &&
+    plan_check === null &&
+    claim_check === null &&
+    pdf_page_check === null &&
+    !hasBackup &&
+    verifiedPdf === null &&
+    cited === null &&
+    quotes === null &&
+    missingPdf === null &&
+    retracted === null
+  ) {
+    return null;
+  }
+  return {
+    papers_ranked,
+    plan_check,
+    claim_check,
+    pdf_page_check,
+    used_local_backup: raw.used_local_backup === true,
+    verified_pdf_count: verifiedPdf ?? 0,
+    cited_count: cited ?? 0,
+    quote_count: quotes ?? 0,
+    missing_pdf_count: missingPdf ?? 0,
+    retracted_count: retracted ?? 0,
+  };
+}
+
+function buildCheckStageRow(
+  stage: DecisionCheckStageSummary,
+  options: {
+    essayId: string | null;
+    summaryLabel: string;
+    claimPrefix: string;
+    showPaperQuote: boolean;
+    autoOpen: boolean;
+  },
+): HTMLElement {
+  const row = el("div", "check-row");
+  const head = el("div", "check-row-head");
+  const titleGroup = el("div", "check-row-title-group");
+  titleGroup.appendChild(el("span", "check-row-title", stage.title));
+  titleGroup.appendChild(el("span", "pill pill-planned", "Decision AI"));
+  head.appendChild(titleGroup);
+
+  const pillsWrap = el("div", "detail-badges");
+  for (const p of stage.pills) {
+    pillsWrap.appendChild(el("span", tonePillClass(p.tone), `${p.count} ${p.label}`));
+  }
+  head.appendChild(pillsWrap);
+  row.appendChild(head);
+
+  if (stage.items.length > 0) {
+    const details = el("details", "disclosure");
+    const openKey = `${options.essayId ?? ""}:${stage.stage_id}`;
+    const focusKey = `check-stage:${stage.stage_id}`;
+    const savedOpen = checkStageOpenByEssay.get(openKey);
+    const shouldOpen = savedOpen !== undefined ? savedOpen : options.autoOpen;
+    if (shouldOpen) {
+      details.open = true;
+    }
+    const summary = el("summary", "details-summary", options.summaryLabel);
+    summary.dataset.focusKey = focusKey;
+    summary.addEventListener("click", () => {
+      pendingFocusKey = focusKey;
+    });
+    summary.addEventListener("focus", () => {
+      pendingFocusKey = focusKey;
+    });
+    details.addEventListener("toggle", () => {
+      checkStageOpenByEssay.set(openKey, details.open);
+    });
+    details.appendChild(summary);
+    const list = el("div", "check-items-list");
+    for (const item of stage.items) {
+      const card = el("div", "check-item-card");
+      const itemHead = el("div", "detail-badges");
+      itemHead.appendChild(el("span", tonePillClass(item.tone), item.status_label));
+      if (item.source_label) {
+        itemHead.appendChild(el("span", "pill pill-unused", item.source_label));
+      }
+      if (item.section_label) {
+        itemHead.appendChild(el("span", "bullet-meta", item.section_label));
+      }
+      card.appendChild(itemHead);
+      if (item.claim_text) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", `${options.claimPrefix} `));
+        p.appendChild(document.createTextNode(item.claim_text));
+        card.appendChild(p);
+      }
+      if (options.showPaperQuote && item.source_quote) {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", "Paper says: "));
+        p.appendChild(document.createTextNode(item.source_quote));
+        card.appendChild(p);
+      }
+      list.appendChild(card);
+    }
+    details.appendChild(list);
+    row.appendChild(details);
+  }
+  return row;
+}
+
+function buildFactCheckScorecard(
+  payload: SourcesViewPayload,
+  checks: DecisionChecksSummary | null,
+  decisionAi: DecisionAiSummary,
+): HTMLElement {
+  const wrap = el("div", "check-scorecard");
+
+  const pdfCount = checks
+    ? checks.verified_pdf_count
+    : payload.sources.filter((s) => s.pdf_file_uri !== null).length;
+  const citedCount = checks ? checks.cited_count : payload.counts.cited;
+  const quoteCount = checks
+    ? checks.quote_count
+    : payload.sources.reduce((sum, s) => sum + s.quotes.length, 0);
+  const missingPdfCount = checks ? checks.missing_pdf_count : payload.counts.missing_pdf;
+  const retractedCount = checks ? checks.retracted_count : payload.counts.retracted;
+
+  // Row 1: PDF & citations (No AI)
+  const pdfRow = el("div", "check-row");
+  const pdfHead = el("div", "check-row-head");
+  const pdfTitle = el("div", "check-row-title-group");
+  pdfTitle.appendChild(el("span", "check-row-title", "PDF & citations"));
+  pdfTitle.appendChild(el("span", "pill pill-unused", "No AI"));
+  pdfHead.appendChild(pdfTitle);
+  const pdfPills = el("div", "detail-badges");
+  pdfPills.appendChild(el("span", "pill pill-unused", `${pdfCount} PDFs checked`));
+  pdfPills.appendChild(el("span", "pill pill-unused", `${citedCount} cited`));
+  pdfPills.appendChild(el("span", "pill pill-unused", `${quoteCount} quotes matched`));
+  if (missingPdfCount > 0) {
+    pdfPills.appendChild(el("span", "pill pill-warning", `${missingPdfCount} PDF missing`));
+  }
+  if (retractedCount > 0) {
+    pdfPills.appendChild(el("span", "pill pill-danger", `${retractedCount} retracted`));
+  }
+  pdfHead.appendChild(pdfPills);
+  pdfRow.appendChild(pdfHead);
+  wrap.appendChild(pdfRow);
+
+  // Row 2: Source ranking (only if ran)
+  const rankedRan = (checks?.papers_ranked ?? null) !== null || decisionAi.sourceRankingRan;
+  if (rankedRan) {
+    const rankRow = el("div", "check-row");
+    const rankHead = el("div", "check-row-head");
+    const rankTitle = el("div", "check-row-title-group");
+    rankTitle.appendChild(el("span", "check-row-title", "Source ranking"));
+    rankTitle.appendChild(el("span", "pill pill-planned", "Decision AI"));
+    rankHead.appendChild(rankTitle);
+    const rankPills = el("div", "detail-badges");
+    const count = checks?.papers_ranked ?? null;
+    rankPills.appendChild(
+      el(
+        "span",
+        "pill pill-cited",
+        count !== null ? `${count} paper${count === 1 ? "" : "s"} ranked` : "Papers ranked",
+      ),
+    );
+    rankHead.appendChild(rankPills);
+    rankRow.appendChild(rankHead);
+    wrap.appendChild(rankRow);
+  }
+
+  // Row 3: Plan check (only if ran)
+  if (checks?.plan_check) {
+    const n = checks.plan_check.items.length;
+    wrap.appendChild(
+      buildCheckStageRow(checks.plan_check, {
+        essayId: payload.active_essay_id,
+        summaryLabel: `Show ${n} checked plan claim${n === 1 ? "" : "s"}`,
+        claimPrefix: "Planned claim:",
+        showPaperQuote: true,
+        autoOpen: false,
+      }),
+    );
+  }
+
+  // Row 4: Claim check (detailed stage, or legacy aggregated source verdicts)
+  if (checks?.claim_check) {
+    const n = checks.claim_check.items.length;
+    wrap.appendChild(
+      buildCheckStageRow(checks.claim_check, {
+        essayId: payload.active_essay_id,
+        summaryLabel: `Show ${n} checked draft claim${n === 1 ? "" : "s"}`,
+        claimPrefix: "In your draft:",
+        showPaperQuote: true,
+        autoOpen: checks.claim_check.issue_count > 0,
+      }),
+    );
+  } else if (decisionAi.legacyClaimPills.length > 0) {
+    const legacyRow = el("div", "check-row");
+    const legacyHead = el("div", "check-row-head");
+    const legacyTitle = el("div", "check-row-title-group");
+    legacyTitle.appendChild(el("span", "check-row-title", "Claim check"));
+    legacyTitle.appendChild(el("span", "pill pill-planned", "Decision AI"));
+    legacyHead.appendChild(legacyTitle);
+    const legacyPills = el("div", "detail-badges");
+    for (const p of decisionAi.legacyClaimPills) {
+      legacyPills.appendChild(el("span", tonePillClass(p.tone), `${p.count} ${p.label}`));
+    }
+    legacyHead.appendChild(legacyPills);
+    legacyRow.appendChild(legacyHead);
+    wrap.appendChild(legacyRow);
+  }
+
+  // Row 5: PDF page check (only if ran)
+  if (checks?.pdf_page_check) {
+    const n = checks.pdf_page_check.items.length;
+    wrap.appendChild(
+      buildCheckStageRow(checks.pdf_page_check, {
+        essayId: payload.active_essay_id,
+        summaryLabel: `Show ${n} checked PDF page claim${n === 1 ? "" : "s"}`,
+        claimPrefix: "In your draft:",
+        showPaperQuote: false,
+        autoOpen: false,
+      }),
+    );
+  }
+
+  if (checks?.used_local_backup || decisionAi.usedLocalBackup) {
+    const backupRow = el("div", "detail-badges");
+    backupRow.appendChild(el("span", "pill pill-unused", "Local backup used"));
+    wrap.appendChild(backupRow);
+  }
+
+  return wrap;
 }
 
 function parseNonNegInt(value: unknown): number {
@@ -1733,23 +2142,17 @@ function createFlowSvg(edges: ActivityFlowEdge[], selection: FlowSelection): SVG
   return svg;
 }
 
-const DECISION_STAGE_LABELS: Record<string, string> = {
-  claim_audit_text: "Decision AI · Claim check",
-  claim_audit_visual: "Decision AI · PDF page check",
-  plan_audit: "Decision AI · Plan check",
-  discovery_rerank: "Decision AI · Source ranking",
-};
-
 interface DecisionAiSummary {
   hasDecisionAi: boolean;
-  stagePills: string[];
-  verdictPill: { label: string; tone: ActivityTone } | null;
+  sourceRankingRan: boolean;
+  legacyClaimPills: DecisionCheckPill[];
   usedLocalBackup: boolean;
 }
 
 function summarizeDecisionAi(payload: SourcesViewPayload): DecisionAiSummary {
   const lanes = payload.decision_ai_audit?.lanes ?? [];
   const usedLocalBackup = (payload.decision_ai_audit?.fallback_to_local_count ?? 0) > 0;
+  const sourceRankingRan = lanes.some((lane) => lane.stage === "discovery_rerank");
 
   let supported = 0;
   let contradicted = 0;
@@ -1770,43 +2173,22 @@ function summarizeDecisionAi(payload: SourcesViewPayload): DecisionAiSummary {
     totalVerdicts += v.total;
   }
 
-  const seenStages = new Set<string>();
-  const stagePills: string[] = [];
-  for (const lane of lanes) {
-    if (
-      !seenStages.has(lane.stage) &&
-      Object.prototype.hasOwnProperty.call(DECISION_STAGE_LABELS, lane.stage)
-    ) {
-      seenStages.add(lane.stage);
-      stagePills.push(DECISION_STAGE_LABELS[lane.stage]);
+  const legacyClaimPills: DecisionCheckPill[] = [];
+  const pushPill = (label: string, count: number, tone: ActivityTone): void => {
+    if (count > 0 && legacyClaimPills.length < MAX_CHECK_PILLS) {
+      legacyClaimPills.push({ label, count: Math.min(count, MAX_CHECK_COUNT), tone });
     }
-  }
-
-  let verdictPill: { label: string; tone: ActivityTone } | null = null;
-  if (totalVerdicts > 0) {
-    const flagged = contradicted + overclaims + notAddressed;
-    if (flagged > 0) {
-      verdictPill = {
-        label: `${flagged} claim${flagged === 1 ? "" : "s"} to check`,
-        tone: contradicted > 0 ? "danger" : "warn",
-      };
-    } else if (uncertain > 0) {
-      verdictPill = {
-        label: `${uncertain} claim${uncertain === 1 ? "" : "s"} uncertain`,
-        tone: "neutral",
-      };
-    } else if (supported > 0) {
-      verdictPill = {
-        label: `${supported} claim${supported === 1 ? "" : "s"} supported`,
-        tone: "ok",
-      };
-    }
-  }
+  };
+  pushPill("Supported", supported, "ok");
+  pushPill("Goes further than paper", overclaims, "warn");
+  pushPill("Not covered", notAddressed, "warn");
+  pushPill("Contradicts paper", contradicted, "danger");
+  pushPill("Needs a closer look", uncertain, "neutral");
 
   return {
     hasDecisionAi: lanes.length > 0 || totalVerdicts > 0,
-    stagePills,
-    verdictPill,
+    sourceRankingRan,
+    legacyClaimPills,
     usedLocalBackup,
   };
 }
@@ -2268,24 +2650,7 @@ function buildSelectedDetailPanel(
 
   if (isFactCheckView) {
     const decisionAi = summarizeDecisionAi(payload);
-    const strip = el("div", "detail-badges");
-    if (decisionAi.hasDecisionAi) {
-      strip.appendChild(el("span", "pill pill-unused", "PDF checks"));
-      for (const stageLabel of decisionAi.stagePills) {
-        strip.appendChild(el("span", "pill pill-planned", stageLabel));
-      }
-      if (decisionAi.verdictPill) {
-        strip.appendChild(
-          el("span", tonePillClass(decisionAi.verdictPill.tone), decisionAi.verdictPill.label),
-        );
-      }
-      if (decisionAi.usedLocalBackup) {
-        strip.appendChild(el("span", "pill pill-unused", "Local backup used"));
-      }
-    } else {
-      strip.appendChild(el("span", "pill pill-unused", "No AI"));
-    }
-    panel.appendChild(strip);
+    panel.appendChild(buildFactCheckScorecard(payload, activity.decision_checks, decisionAi));
   }
 
   if (isFinalNode) {
