@@ -10,6 +10,16 @@ from typing import Any, Final, Literal, Protocol
 SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
 
 SourceStatus = Literal["cited", "planned", "unused"]
+SourceVerificationStatus = Literal[
+    "reviewed_supported",
+    "review_no_flags",
+    "review_flagged",
+    "review_outdated",
+    "unreviewed",
+]
+
+MAX_DRAFT_CITATIONS_PER_SOURCE: Final[int] = 12
+MAX_DRAFT_CITATION_CHARS: Final[int] = 400
 
 _SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d{0,9})\Z")
 _MARKER_RE: Final[re.Pattern[str]] = re.compile(r"@(S[1-9]\d*)(?![0-9A-Za-z_])")
@@ -36,6 +46,14 @@ _STYLE_LABELS: Final[dict[str, str]] = {
     "harvard_au": "Harvard (Australian / UNSW)",
     "apa7": "APA 7th Edition",
 }
+_AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
+    "claim_audit_text",
+    "claim_audit_visual",
+    "plan_audit",
+    "discovery_rerank",
+)
+_HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
+_MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
 
 
 class SupportsToDict(Protocol):
@@ -105,6 +123,30 @@ class SourceUsageSection:
 
 
 @dataclass(frozen=True)
+class SourceDraftCitation:
+    section_id: str
+    section_heading: str
+    sentence_id: str | None
+    text: str
+    page: str | None
+    kind: Literal["sentence", "visual"] = "sentence"
+    backing_quote: str = ""
+    backing_page: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "section_id": self.section_id,
+            "section_heading": self.section_heading,
+            "sentence_id": self.sentence_id,
+            "text": self.text,
+            "page": self.page,
+            "kind": self.kind,
+            "backing_quote": self.backing_quote,
+            "backing_page": self.backing_page,
+        }
+
+
+@dataclass(frozen=True)
 class SourceReviewNote:
     section_id: str
     sentence_id: str | None
@@ -145,6 +187,8 @@ class SourceCardView:
     review_notes: tuple[SourceReviewNote, ...]
     quotes: tuple[str, ...]
     printed_pages: tuple[str, ...]
+    draft_citations: tuple[SourceDraftCitation, ...] = ()
+    verification_status: SourceVerificationStatus | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -167,6 +211,8 @@ class SourceCardView:
             "review_notes": [n.to_dict() for n in self.review_notes],
             "quotes": list(self.quotes),
             "printed_pages": list(self.printed_pages),
+            "draft_citations": [c.to_dict() for c in self.draft_citations],
+            "verification_status": self.verification_status,
         }
 
 
@@ -191,6 +237,36 @@ class SourcesCounts:
 
 
 @dataclass(frozen=True)
+class DecisionAuditLane:
+    stage: str
+    provider: str
+    model: str
+    prompt_version: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "stage": self.stage,
+            "provider": self.provider,
+            "model": self.model,
+            "prompt_version": self.prompt_version,
+        }
+
+
+@dataclass(frozen=True)
+class DecisionAuditSummary:
+    lanes: tuple[DecisionAuditLane, ...] = ()
+    fallback_hop_count: int = 0
+    fallback_to_local_count: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "lanes": [lane.to_dict() for lane in self.lanes],
+            "fallback_hop_count": self.fallback_hop_count,
+            "fallback_to_local_count": self.fallback_to_local_count,
+        }
+
+
+@dataclass(frozen=True)
 class SourcesViewPayload:
     schema_version: int
     active_essay_id: str | None
@@ -206,6 +282,10 @@ class SourcesViewPayload:
     counts: SourcesCounts
     sources: tuple[SourceCardView, ...]
     empty_reason: str | None
+    manuscript_revision: int | None = None
+    manuscript_sha_short: str = ""
+    review_sha_short: str = ""
+    decision_ai_audit: DecisionAuditSummary | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -223,6 +303,12 @@ class SourcesViewPayload:
             "counts": self.counts.to_dict(),
             "sources": [s.to_dict() for s in self.sources],
             "empty_reason": self.empty_reason,
+            "manuscript_revision": self.manuscript_revision,
+            "manuscript_sha_short": self.manuscript_sha_short,
+            "review_sha_short": self.review_sha_short,
+            "decision_ai_audit": (
+                self.decision_ai_audit.to_dict() if self.decision_ai_audit is not None else None
+            ),
         }
 
 
@@ -381,15 +467,27 @@ def _coerce_project(
     )
 
 
+def _bound_citation_text(raw: str) -> str:
+    collapsed = " ".join(raw.split())
+    if len(collapsed) > MAX_DRAFT_CITATION_CHARS:
+        return f"{collapsed[: MAX_DRAFT_CITATION_CHARS - 1]}…"
+    return collapsed
+
+
 def _collect_draft_usage(
     manuscript_map: Mapping[str, Any] | None,
-) -> tuple[dict[str, tuple[SourceUsageSection, ...]], dict[str, str]]:
+) -> tuple[
+    dict[str, tuple[SourceUsageSection, ...]],
+    dict[str, str],
+    dict[str, tuple[SourceDraftCitation, ...]],
+]:
     if manuscript_map is None:
-        return {}, {}
+        return {}, {}, {}
 
     section_headings: dict[str, str] = {}
-    # source_id -> section_id -> [heading, pages_list, pages_seen, count]
+    # source_id -> section_id -> (heading, pages_list, pages_seen, counter)
     per_source: dict[str, dict[str, tuple[str, list[str], set[str], list[int]]]] = {}
+    citations_by_source: dict[str, list[SourceDraftCitation]] = {}
 
     def _record(source_id: str, sec_id: str, heading: str, page: str | None) -> None:
         sec_map = per_source.setdefault(source_id, {})
@@ -406,6 +504,37 @@ def _collect_draft_usage(
             seen.add(page)
             pages.append(page)
 
+    def _append_citation(
+        source_id: str,
+        sec_id: str,
+        heading: str,
+        sentence_id: str | None,
+        text: str,
+        pages: list[str],
+        kind: Literal["sentence", "visual"],
+    ) -> None:
+        if not text:
+            return
+        bucket = citations_by_source.setdefault(source_id, [])
+        if len(bucket) >= MAX_DRAFT_CITATIONS_PER_SOURCE:
+            return
+        joined_pages = ", ".join(pages) if pages else None
+        bucket.append(
+            SourceDraftCitation(
+                section_id=sec_id,
+                section_heading=heading,
+                sentence_id=sentence_id,
+                text=text,
+                page=joined_pages,
+                kind=kind,
+            )
+        )
+
+    def _record_page_order(pages_by_sid: dict[str, list[str]], sid: str, page: str | None) -> None:
+        sid_pages = pages_by_sid.setdefault(sid, [])
+        if page is not None and page not in sid_pages:
+            sid_pages.append(page)
+
     for raw_sec in _as_seq(manuscript_map.get("sections")):
         sec = _as_mapping(raw_sec)
         if sec is None:
@@ -421,44 +550,67 @@ def _collect_draft_usage(
                 if unit is None:
                     continue
                 locked_ids: set[str] = set()
+                unit_pages_by_sid: dict[str, list[str]] = {}
                 for raw_anchor in _as_seq(unit.get("locked_citations")):
                     anchor = _as_mapping(raw_anchor)
                     if anchor is None:
                         continue
                     sid = _str(anchor.get("source_id")).strip()
                     if sid:
+                        page = _opt_str(anchor.get("page"))
                         locked_ids.add(sid)
-                        _record(sid, sec_id, heading, _opt_str(anchor.get("page")))
+                        _record(sid, sec_id, heading, page)
+                        _record_page_order(unit_pages_by_sid, sid, page)
                 text = _str(unit.get("text"))
                 for match in _MARKER_RE.finditer(text):
                     sid = match.group(1)
                     if sid not in locked_ids:
                         _record(sid, sec_id, heading, None)
+                        _record_page_order(unit_pages_by_sid, sid, None)
+                cleaned_text = _bound_citation_text(text)
+                if cleaned_text:
+                    unit_id = _opt_str(unit.get("sentence_id"))
+                    for sid, sid_pages in unit_pages_by_sid.items():
+                        _append_citation(
+                            sid, sec_id, heading, unit_id, cleaned_text, sid_pages, "sentence"
+                        )
 
         for raw_visual in _as_seq(sec.get("visuals")):
             visual = _as_mapping(raw_visual)
             if visual is None:
                 continue
             label_ids: set[str] = set()
+            visual_pages_by_sid: dict[str, list[str]] = {}
             for raw_anchor in _as_seq(visual.get("label_citations")):
                 anchor = _as_mapping(raw_anchor)
                 if anchor is None:
                     continue
                 sid = _str(anchor.get("source_id")).strip()
                 if sid:
+                    page = _opt_str(anchor.get("page"))
                     label_ids.add(sid)
-                    _record(sid, sec_id, heading, _opt_str(anchor.get("page")))
-            visual_text = " ".join(
-                (
-                    _str(visual.get("label")),
-                    _str(visual.get("caption")),
-                    _str(visual.get("source_note")),
-                )
-            )
+                    _record(sid, sec_id, heading, page)
+                    _record_page_order(visual_pages_by_sid, sid, page)
+            caption = _str(visual.get("caption"))
+            label = _str(visual.get("label"))
+            source_note = _str(visual.get("source_note"))
+            visual_text = " ".join((label, caption, source_note))
             for match in _MARKER_RE.finditer(visual_text):
                 sid = match.group(1)
                 if sid not in label_ids:
                     _record(sid, sec_id, heading, None)
+                    _record_page_order(visual_pages_by_sid, sid, None)
+            chosen_raw = next(
+                (part for part in (caption, label, source_note) if part.strip()),
+                "",
+            )
+            cleaned_visual = _bound_citation_text(chosen_raw)
+            if cleaned_visual:
+                visual_id = _opt_str(visual.get("visual_id"))
+                for sid, sid_pages in visual_pages_by_sid.items():
+                    _append_citation(
+                        sid, sec_id, heading, visual_id, cleaned_visual, sid_pages, "visual"
+                    )
 
     result: dict[str, tuple[SourceUsageSection, ...]] = {}
     for sid, sec_map in per_source.items():
@@ -471,7 +623,28 @@ def _collect_draft_usage(
             )
             for sec_id, (heading, pages, _seen, counter) in sec_map.items()
         )
-    return result, section_headings
+    citations_tuple_map = {sid: tuple(items) for sid, items in citations_by_source.items()}
+    return result, section_headings, citations_tuple_map
+
+
+def _compute_verification_status(
+    *,
+    status: SourceStatus,
+    review_notes: tuple[SourceReviewNote, ...],
+    review_passed: bool | None,
+    review_is_current: bool,
+) -> SourceVerificationStatus | None:
+    if review_notes:
+        return "review_flagged"
+    if status != "cited":
+        return None
+    if review_passed is None:
+        return "unreviewed"
+    if not review_is_current:
+        return "review_outdated"
+    if review_passed:
+        return "reviewed_supported"
+    return "review_no_flags"
 
 
 def _collect_planned_claims(
@@ -539,6 +712,203 @@ def _collect_review_notes(
     return {sid: tuple(items) for sid, items in per_source.items()}
 
 
+def _split_pages(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return ()
+    return tuple(token for part in raw.split(",") if (token := part.strip()))
+
+
+def _match_planned_claim_backing(
+    cit: SourceDraftCitation,
+    planned_claims: tuple[SourceUsageClaim, ...],
+) -> tuple[str, str | None]:
+    with_backing = [c for c in planned_claims if c.quote_or_fact.strip()]
+    if not with_backing:
+        return "", None
+    in_section = [c for c in with_backing if cit.section_id and c.section_id == cit.section_id]
+    cit_pages = _split_pages(cit.page)
+    if cit_pages:
+        cit_page_set = set(cit_pages)
+        for claim in in_section:
+            if cit_page_set.intersection(_split_pages(claim.page)):
+                return claim.quote_or_fact.strip(), claim.page
+        if len(in_section) == 1 and not _split_pages(in_section[0].page):
+            return in_section[0].quote_or_fact.strip(), in_section[0].page
+        if not in_section:
+            by_page = [
+                claim
+                for claim in with_backing
+                if cit_page_set.intersection(_split_pages(claim.page))
+            ]
+            if len(by_page) == 1:
+                return by_page[0].quote_or_fact.strip(), by_page[0].page
+        return "", None
+    if len(in_section) == 1:
+        return in_section[0].quote_or_fact.strip(), in_section[0].page
+    return "", None
+
+
+def _has_any_float(value: Any) -> bool:
+    if isinstance(value, float):
+        return True
+    if isinstance(value, DecisionAuditSummary):
+        return (
+            _has_any_float(value.lanes)
+            or _has_any_float(value.fallback_hop_count)
+            or _has_any_float(value.fallback_to_local_count)
+        )
+    if isinstance(value, DecisionAuditLane):
+        return (
+            _has_any_float(value.stage)
+            or _has_any_float(value.provider)
+            or _has_any_float(value.model)
+            or _has_any_float(value.prompt_version)
+        )
+    if isinstance(value, Mapping):
+        return any(_has_any_float(k) or _has_any_float(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_has_any_float(item) for item in value)
+    return False
+
+
+def _clean_audit_token(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    if _has_forbidden_control_or_bidi(raw):
+        return ""
+    cleaned = raw.strip()
+    if len(cleaned) > _MAX_AUDIT_TOKEN_CHARS:
+        return cleaned[:_MAX_AUDIT_TOKEN_CHARS]
+    return cleaned
+
+
+_AUDIT_STAGE_RANK: Final[dict[str, int]] = {
+    stage: idx for idx, stage in enumerate(_AUDIT_STAGE_ORDER)
+}
+
+
+def _normalize_audit_lane(
+    stage: object,
+    provider: object,
+    model: object,
+    prompt_version: object = "",
+) -> DecisionAuditLane | None:
+    if not isinstance(stage, str) or stage not in _AUDIT_STAGE_RANK:
+        return None
+    clean_provider = _clean_audit_token(provider)
+    clean_model = _clean_audit_token(model)
+    if not clean_provider or not clean_model:
+        return None
+    clean_prompt = _clean_audit_token(prompt_version)
+    return DecisionAuditLane(
+        stage=stage,
+        provider=clean_provider,
+        model=clean_model,
+        prompt_version=clean_prompt,
+    )
+
+
+def _finalize_audit_summary(
+    raw_lanes: list[DecisionAuditLane],
+    hop_count: int,
+    local_count: int,
+) -> DecisionAuditSummary | None:
+    deduped: list[DecisionAuditLane] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for lane in raw_lanes:
+        key = (lane.stage, lane.provider, lane.model, lane.prompt_version)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(lane)
+    deduped.sort(key=lambda lane: _AUDIT_STAGE_RANK[lane.stage])
+    safe_hop = max(0, hop_count)
+    safe_local = min(max(0, local_count), safe_hop)
+    if not deduped and safe_hop == 0:
+        return None
+    return DecisionAuditSummary(
+        lanes=tuple(deduped),
+        fallback_hop_count=safe_hop,
+        fallback_to_local_count=safe_local,
+    )
+
+
+def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
+    if raw is None or _has_any_float(raw):
+        return None
+    if isinstance(raw, DecisionAuditSummary):
+        lanes_from_obj: list[DecisionAuditLane] = []
+        raw_lane_seq: Any = raw.lanes
+        if not isinstance(raw_lane_seq, (str, bytes)) and isinstance(raw_lane_seq, Sequence):
+            for entry in raw_lane_seq:
+                if not isinstance(entry, DecisionAuditLane):
+                    continue
+                normalized = _normalize_audit_lane(
+                    entry.stage,
+                    entry.provider,
+                    entry.model,
+                    entry.prompt_version,
+                )
+                if normalized is not None:
+                    lanes_from_obj.append(normalized)
+        hop_int = _coerce_nonneg_int(raw.fallback_hop_count)
+        local_int = _coerce_nonneg_int(raw.fallback_to_local_count)
+        return _finalize_audit_summary(
+            lanes_from_obj,
+            hop_int if hop_int is not None else 0,
+            local_int if local_int is not None else 0,
+        )
+    if not isinstance(raw, Mapping):
+        return None
+
+    lanes_out: list[DecisionAuditLane] = []
+    raw_lanes = raw.get("lanes")
+    if isinstance(raw_lanes, Mapping):
+        for stage in _AUDIT_STAGE_ORDER:
+            raw_entries = raw_lanes.get(stage)
+            if isinstance(raw_entries, (str, bytes)) or not isinstance(raw_entries, Sequence):
+                continue
+            for item in raw_entries:
+                if not isinstance(item, Mapping):
+                    continue
+                normalized = _normalize_audit_lane(
+                    stage,
+                    item.get("provider"),
+                    item.get("model"),
+                    item.get("prompt_version"),
+                )
+                if normalized is not None:
+                    lanes_out.append(normalized)
+
+    hop_count = 0
+    local_count = 0
+    raw_hops = raw.get("fallback_hops")
+    if not isinstance(raw_hops, (str, bytes)) and isinstance(raw_hops, Sequence):
+        for hop in raw_hops:
+            if not isinstance(hop, Mapping):
+                continue
+            hop_count += 1
+            if hop.get("fallback_to_local") is True:
+                local_count += 1
+
+    return _finalize_audit_summary(lanes_out, hop_count, local_count)
+
+
+def _short_hex_sha(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if _HEX_PREFIX_RE.match(cleaned):
+        return cleaned[:8]
+    return ""
+
+
+def _coerce_nonneg_int(raw: object) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
 def build_sources_view(
     *,
     contract: SupportsToDict | Mapping[str, Any] | None = None,
@@ -555,6 +925,7 @@ def build_sources_view(
     referencing_style: str | None = None,
     referencing_style_label: str | None = None,
     read_only: bool = False,
+    decision_ai_audit: DecisionAuditSummary | Mapping[str, Any] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -600,7 +971,7 @@ def build_sources_view(
     )
     review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
 
-    draft_by_id, section_headings = _collect_draft_usage(manuscript_map)
+    draft_by_id, section_headings, draft_citations_by_id = _collect_draft_usage(manuscript_map)
     planned_by_id = _collect_planned_claims(claim_graph_map, section_headings)
     review_by_id = _collect_review_notes(verdict_map)
 
@@ -624,12 +995,34 @@ def build_sources_view(
         year = _str(rec.get("year")).strip()
         draft_sections = draft_by_id.get(sid, ())
         planned_claims = planned_by_id.get(sid, ())
+        review_notes = review_by_id.get(sid, ())
+        raw_draft_citations = draft_citations_by_id.get(sid, ())
+        draft_citations = tuple(
+            SourceDraftCitation(
+                section_id=cit.section_id,
+                section_heading=cit.section_heading,
+                sentence_id=cit.sentence_id,
+                text=cit.text,
+                page=cit.page,
+                kind=cit.kind,
+                backing_quote=backing_quote,
+                backing_page=backing_page,
+            )
+            for cit in raw_draft_citations
+            for backing_quote, backing_page in (_match_planned_claim_backing(cit, planned_claims),)
+        )
         if draft_sections:
             status: SourceStatus = "cited"
         elif planned_claims:
             status = "planned"
         else:
             status = "unused"
+        verification_status = _compute_verification_status(
+            status=status,
+            review_notes=review_notes,
+            review_passed=review_passed,
+            review_is_current=review_is_current,
+        )
         is_missing = sid in missing_set
         pdf_uri = None if is_missing else _validate_pdf_file_uri(uris_map.get(sid))
         cards.append(
@@ -650,9 +1043,11 @@ def build_sources_view(
                 key_findings=_str_tuple(rec.get("key_findings")),
                 planned_claims=planned_claims,
                 draft_sections=draft_sections,
-                review_notes=review_by_id.get(sid, ()),
+                review_notes=review_notes,
                 quotes=_str_tuple(rec.get("quotes")),
                 printed_pages=_str_tuple(rec.get("printed_pages")),
+                draft_citations=draft_citations,
+                verification_status=verification_status,
             )
         )
 
@@ -676,6 +1071,13 @@ def build_sources_view(
         else:
             empty_reason = "No verified sources have been saved for this essay yet."
 
+    manuscript_revision = (
+        _coerce_nonneg_int(manuscript_map.get("revision")) if manuscript_map is not None else None
+    )
+    manuscript_sha_short = _short_hex_sha(manuscript_sha)
+    review_sha_short = _short_hex_sha(verdict_sha)
+    audit_summary = _coerce_decision_ai_audit(decision_ai_audit)
+
     return SourcesViewPayload(
         schema_version=SOURCES_VIEW_SCHEMA_VERSION,
         active_essay_id=active_id,
@@ -691,4 +1093,8 @@ def build_sources_view(
         counts=counts,
         sources=sources_tuple,
         empty_reason=empty_reason,
+        manuscript_revision=manuscript_revision,
+        manuscript_sha_short=manuscript_sha_short,
+        review_sha_short=review_sha_short,
+        decision_ai_audit=audit_summary,
     )

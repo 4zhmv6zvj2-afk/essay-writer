@@ -591,6 +591,693 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: "   "}).lower()
 
 
+def _assert_no_floats(value: Any, path: str = "$") -> None:
+    if isinstance(value, float):
+        raise AssertionError(f"Unexpected float at {path}: {value!r}")
+    if isinstance(value, dict):
+        for k, v in value.items():
+            _assert_no_floats(v, f"{path}.{k}")
+    elif isinstance(value, list):
+        for i, item in enumerate(value):
+            _assert_no_floats(item, f"{path}[{i}]")
+
+
+def test_build_sources_view_extracts_draft_citations_with_bounds() -> None:
+    from essay_ui import SourceDraftCitation, build_sources_view
+
+    long_sentence = "Word   " * 80 + "[@S1, p. 12]."
+    many_sentences = [
+        {
+            "sentence_id": f"m{i}",
+            "text": f"Sentence {i} citing @S2.",
+            "origin": "assistant",
+            "locked_citations": [{"source_id": "S2", "page": str(i), "raw_marker": "@S2"}],
+        }
+        for i in range(1, 16)
+    ]
+
+    payload = build_sources_view(
+        evidence={
+            "records": [
+                {"source_id": "S1", "title": "One", "authors": ["Smith, A."], "year": "2024"},
+                {"source_id": "S2", "title": "Two", "authors": ["Jones, B."], "year": "2023"},
+                {"source_id": "S3", "title": "Three", "authors": ["Lee, C."], "year": "2022"},
+            ]
+        },
+        manuscript={
+            "title": "Proof Pairing",
+            "ir_sha256": "a" * 64,
+            "sections": [
+                {
+                    "section_id": "sec-1",
+                    "heading": "Analysis",
+                    "paragraphs": [
+                        [
+                            {
+                                "sentence_id": "s1",
+                                "text": "  Multi-page   claim\nwith spaces [@S1, p. 4; @S1, p. 7; @S1, p. 4].  ",
+                                "origin": "assistant",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "4", "raw_marker": "@S1"},
+                                    {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                    {"source_id": "S1", "page": "4", "raw_marker": "@S1"},
+                                ],
+                            },
+                            {
+                                "sentence_id": "s2",
+                                "text": "Fallback marker @S3 without locked anchor.",
+                                "origin": "assistant",
+                                "locked_citations": [],
+                            },
+                            {
+                                "sentence_id": "s3",
+                                "text": long_sentence,
+                                "origin": "assistant",
+                                "locked_citations": [
+                                    {"source_id": "S1", "page": "12", "raw_marker": "@S1"}
+                                ],
+                            },
+                            *many_sentences,
+                        ]
+                    ],
+                    "visuals": [
+                        {
+                            "visual_id": "fig-1",
+                            "kind": "figure",
+                            "label": "Figure label [@S1]",
+                            "label_citations": [
+                                {"source_id": "S1", "page": "9", "raw_marker": "@S1"}
+                            ],
+                            "caption": "Preferred caption text.",
+                            "source_note": "Fallback source note.",
+                        },
+                        {
+                            "visual_id": "tbl-1",
+                            "kind": "table",
+                            "label": "Table label with @S3.",
+                            "label_citations": [],
+                            "caption": "   ",
+                            "source_note": "Source note fallback.",
+                        },
+                        {
+                            "visual_id": "tbl-2",
+                            "kind": "table",
+                            "label": "",
+                            "label_citations": [
+                                {"source_id": "S3", "page": "15", "raw_marker": "@S3"}
+                            ],
+                            "caption": "",
+                            "source_note": "Only source note.",
+                        },
+                    ],
+                }
+            ],
+        },
+        active_essay_id="MOD1001-1",
+    )
+
+    by_id = {c.source_id: c for c in payload.sources}
+
+    s1_cits = by_id["S1"].draft_citations
+    assert len(s1_cits) == 3
+    assert isinstance(s1_cits[0], SourceDraftCitation)
+    assert s1_cits[0].section_id == "sec-1"
+    assert s1_cits[0].section_heading == "Analysis"
+    assert s1_cits[0].sentence_id == "s1"
+    assert s1_cits[0].page == "4, 7"
+    assert s1_cits[0].kind == "sentence"
+    assert s1_cits[0].text == "Multi-page claim with spaces [@S1, p. 4; @S1, p. 7; @S1, p. 4]."
+
+    # Long text collapsed and capped at 400 chars ending with ellipsis.
+    assert len(s1_cits[1].text) == 400
+    assert s1_cits[1].text.endswith("…")
+    assert "  " not in s1_cits[1].text
+
+    # Visual prefers caption over label and source_note.
+    assert s1_cits[2].kind == "visual"
+    assert s1_cits[2].sentence_id == "fig-1"
+    assert s1_cits[2].page == "9"
+    assert s1_cits[2].text == "Preferred caption text."
+
+    # Capped at 12 draft citations per source.
+    assert len(by_id["S2"].draft_citations) == 12
+    assert by_id["S2"].draft_citations[0].sentence_id == "m1"
+    assert by_id["S2"].draft_citations[-1].sentence_id == "m12"
+
+    # Fallback raw @S3 markers in sentence and visuals.
+    s3_cits = by_id["S3"].draft_citations
+    assert [c.kind for c in s3_cits] == ["sentence", "visual", "visual"]
+    assert s3_cits[0].page is None
+    assert s3_cits[1].text == "Table label with @S3."
+    assert s3_cits[2].text == "Only source note."
+    assert s3_cits[2].page == "15"
+
+    # Zero floats anywhere in serialized payload.
+    _assert_no_floats(payload.to_dict())
+
+
+def test_build_sources_view_verification_statuses_all_states() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "Cited clean", "authors": ["A"], "year": "2024"},
+            {"source_id": "S2", "title": "Cited flagged", "authors": ["B"], "year": "2024"},
+            {"source_id": "S3", "title": "Planned only", "authors": ["C"], "year": "2024"},
+            {"source_id": "S4", "title": "Unused", "authors": ["D"], "year": "2024"},
+        ]
+    }
+    claim_graph = {
+        "thesis_or_purpose": "Test",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Planned claim",
+                "rhetorical_move": "argument",
+                "evidence_refs": [{"source_id": "S3", "page": "2", "quote_or_fact": "Fact"}],
+            }
+        ],
+    }
+    manuscript = {
+        "title": "Test",
+        "ir_sha256": "a" * 64,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "Body",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s1",
+                            "text": "Claim one @S1 and two @S2.",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "1", "raw_marker": "@S1"},
+                                {"source_id": "S2", "page": "2", "raw_marker": "@S2"},
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            }
+        ],
+    }
+    flag_note = {
+        "section_id": "sec-1",
+        "sentence_id": "s1",
+        "source_id": "S2",
+        "essay_claim": "Overstated claim",
+        "source_says": "Modest effect",
+        "suggested_fix": "Hedge claim",
+        "severity": "advisory",
+    }
+
+    # 1. No review verdict yet -> unreviewed for cited, None for planned/unused
+    p_unrev = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict=None,
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_unrev.sources}
+    assert by_id["S1"].verification_status == "unreviewed"
+    assert by_id["S2"].verification_status == "unreviewed"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 2. Outdated verdict -> review_outdated for cited clean, review_flagged for flagged
+    p_outdated = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "b" * 64,
+            "passed": True,
+            "claim_support_notes": [flag_note],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_outdated.sources}
+    assert by_id["S1"].verification_status == "review_outdated"
+    assert by_id["S2"].verification_status == "review_flagged"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 3. Current passing verdict -> reviewed_supported for cited clean
+    p_pass = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={"ir_sha256": "a" * 64, "passed": True, "claim_support_notes": []},
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_pass.sources}
+    assert by_id["S1"].verification_status == "reviewed_supported"
+    assert by_id["S2"].verification_status == "reviewed_supported"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 4. Current failing verdict with note on S2 only -> S1 review_no_flags, S2 review_flagged
+    p_fail = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "a" * 64,
+            "passed": False,
+            "claim_support_notes": [flag_note],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_fail.sources}
+    assert by_id["S1"].verification_status == "review_no_flags"
+    assert by_id["S2"].verification_status == "review_flagged"
+    assert by_id["S3"].verification_status is None
+    assert by_id["S4"].verification_status is None
+
+    # 5. Review note on a non-cited source still yields review_flagged
+    p_noncited_note = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        review_verdict={
+            "ir_sha256": "a" * 64,
+            "passed": False,
+            "claim_support_notes": [{**flag_note, "source_id": "S3"}],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    by_id = {c.source_id: c for c in p_noncited_note.sources}
+    assert by_id["S3"].verification_status == "review_flagged"
+    _assert_no_floats(p_noncited_note.to_dict())
+
+
+def test_build_sources_view_decision_ai_audit_and_revision_metadata() -> None:
+    from essay_ui import DecisionAuditLane, DecisionAuditSummary, build_sources_view
+
+    full_ms_sha = "0123456789abcdef" * 4
+    full_rv_sha = "fedcba9876543210" * 4
+
+    payload = build_sources_view(
+        evidence={"records": [{"source_id": "S1", "title": "A", "authors": ["X"], "year": "2024"}]},
+        manuscript={"title": "T", "revision": 3, "ir_sha256": full_ms_sha, "sections": []},
+        review_verdict={"ir_sha256": full_rv_sha, "passed": True, "claim_support_notes": []},
+        decision_ai_audit={
+            "lanes": {
+                "discovery_rerank": [
+                    {"provider": "google", "model": "gemini-3", "prompt_version": "v1"}
+                ],
+                "unknown_stage": [{"provider": "evil", "model": "bad"}],
+                "claim_audit_visual": [
+                    {"provider": "openrouter", "model": "gpt-vision", "prompt_version": "v2"},
+                    {"provider": "bad\u202eprov", "model": "skipped"},
+                    {"provider": "", "model": "skipped"},
+                ],
+                "claim_audit_text": [
+                    {"provider": "typesafe", "model": "check-1", "prompt_version": "v3"}
+                ],
+                "plan_audit": [{"provider": "google", "model": "gemini-plan"}],
+            },
+            "fallback_hops": [
+                {"from": "a", "to": "b", "fallback_to_local": False},
+                {"from": "b", "to": "local", "fallback_to_local": True},
+                "not-a-mapping",
+            ],
+        },
+        active_essay_id="MOD1001-1",
+    )
+
+    assert payload.manuscript_revision == 3
+    assert payload.manuscript_sha_short == "01234567"
+    assert payload.review_sha_short == "fedcba98"
+    assert isinstance(payload.decision_ai_audit, DecisionAuditSummary)
+    assert payload.decision_ai_audit.fallback_hop_count == 2
+    assert payload.decision_ai_audit.fallback_to_local_count == 1
+    assert [lane.stage for lane in payload.decision_ai_audit.lanes] == [
+        "claim_audit_text",
+        "claim_audit_visual",
+        "plan_audit",
+        "discovery_rerank",
+    ]
+    assert isinstance(payload.decision_ai_audit.lanes[0], DecisionAuditLane)
+    assert payload.decision_ai_audit.lanes[0].provider == "typesafe"
+    assert payload.decision_ai_audit.lanes[0].model == "check-1"
+    assert payload.decision_ai_audit.lanes[0].prompt_version == "v3"
+    _assert_no_floats(payload.to_dict())
+
+    # Rejects floats anywhere in decision_ai_audit
+    with_float = build_sources_view(
+        decision_ai_audit={
+            "lanes": {"claim_audit_text": [{"provider": "g", "model": "m", "score": 0.91}]},
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert with_float.decision_ai_audit is None
+
+    # Empty / all-invalid decision_ai_audit -> None
+    empty_audit = build_sources_view(
+        decision_ai_audit={
+            "lanes": {"bogus": [{"provider": "x", "model": "y"}]},
+            "fallback_hops": [],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert empty_audit.decision_ai_audit is None
+
+    # Rejects bool/float/negative revision and non-hex or too-short SHAs
+    for bad_rev in (True, False, 1.5, -1, "3"):
+        p = build_sources_view(
+            manuscript={"title": "T", "revision": bad_rev, "ir_sha256": "zzzzzzzz", "sections": []},
+            review_verdict={"ir_sha256": "abc123", "passed": True},
+            active_essay_id="MOD1001-1",
+        )
+        assert p.manuscript_revision is None
+        assert p.manuscript_sha_short == ""
+        assert p.review_sha_short == ""
+
+
+def test_build_sources_view_validates_decision_audit_summary_instance() -> None:
+    from essay_ui import DecisionAuditLane, DecisionAuditSummary, build_sources_view
+
+    # Unknown stage, BiDi chars, duplicates, and non-canonical order must all be normalized.
+    raw_summary = DecisionAuditSummary(
+        lanes=(
+            DecisionAuditLane(stage="discovery_rerank", provider="google", model="gemini-3"),
+            DecisionAuditLane(stage="bogus_stage", provider="evil", model="bad"),
+            DecisionAuditLane(stage="claim_audit_text", provider="bad\u202e", model="skipped"),
+            DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),
+            DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),
+            DecisionAuditLane(
+                stage="plan_audit", provider="google", model="gemini-plan", prompt_version="v1"
+            ),
+        ),
+        fallback_hop_count=2,
+        fallback_to_local_count=5,
+    )
+    payload = build_sources_view(decision_ai_audit=raw_summary, active_essay_id="MOD1001-1")
+    assert payload.decision_ai_audit is not None
+    assert [
+        (lane.stage, lane.provider, lane.model) for lane in payload.decision_ai_audit.lanes
+    ] == [
+        ("claim_audit_text", "typesafe", "check-1"),
+        ("plan_audit", "google", "gemini-plan"),
+        ("discovery_rerank", "google", "gemini-3"),
+    ]
+    assert payload.decision_ai_audit.fallback_hop_count == 2
+    assert payload.decision_ai_audit.fallback_to_local_count == 2
+    _assert_no_floats(payload.to_dict())
+
+    # Float count fails closed to None with zero floats leaked into to_dict().
+    float_summary = DecisionAuditSummary(
+        lanes=(DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),),
+        fallback_hop_count=1.5,  # type: ignore[arg-type]
+        fallback_to_local_count=0,
+    )
+    float_payload = build_sources_view(decision_ai_audit=float_summary, active_essay_id="MOD1001-1")
+    assert float_payload.decision_ai_audit is None
+    _assert_no_floats(float_payload.to_dict())
+
+    # Bool or negative count fails closed cleanly (0).
+    bad_int_summary = DecisionAuditSummary(
+        lanes=(),
+        fallback_hop_count=True,
+        fallback_to_local_count=-3,
+    )
+    bad_int_payload = build_sources_view(
+        decision_ai_audit=bad_int_summary, active_essay_id="MOD1001-1"
+    )
+    assert bad_int_payload.decision_ai_audit is None
+    _assert_no_floats(bad_int_payload.to_dict())
+
+    # Raw float elements mixed into raw.lanes or float inside DecisionAuditLane must fail closed.
+    valid_lane = DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1")
+    mixed_float = DecisionAuditSummary(
+        lanes=(valid_lane, 1.5),  # type: ignore[arg-type]
+        fallback_hop_count=1,
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=mixed_float, active_essay_id="MOD1001-1"
+        ).decision_ai_audit
+        is None
+    )
+
+    only_float = DecisionAuditSummary(
+        lanes=(1.5,),  # type: ignore[arg-type]
+        fallback_hop_count=1,
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=only_float, active_essay_id="MOD1001-1"
+        ).decision_ai_audit
+        is None
+    )
+
+    lane_with_float = DecisionAuditLane(
+        stage="claim_audit_text",
+        provider="typesafe",
+        model="check-1",
+        prompt_version=0.5,  # type: ignore[arg-type]
+    )
+    assert (
+        build_sources_view(
+            decision_ai_audit=DecisionAuditSummary(lanes=(lane_with_float,), fallback_hop_count=1),
+            active_essay_id="MOD1001-1",
+        ).decision_ai_audit
+        is None
+    )
+
+
+def test_build_sources_view_draft_citation_backing_matching() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {"source_id": "S1", "title": "Paper", "authors": ["Smith, A."], "year": "2024"},
+        ]
+    }
+    claim_graph = {
+        "thesis_or_purpose": "Verify backing pairing.",
+        "nodes": [
+            {
+                "claim_id": "C1",
+                "section_id": "sec-1",
+                "claim_text": "Claim on page 7",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "7", "quote_or_fact": "Fact from p7"}
+                ],
+            },
+            {
+                "claim_id": "C2",
+                "section_id": "sec-2",
+                "claim_text": "Claim on page 11",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "11", "quote_or_fact": "Fact from p11"}
+                ],
+            },
+            {
+                "claim_id": "C3",
+                "section_id": "sec-3",
+                "claim_text": "Unpaged section claim",
+                "rhetorical_move": "synthesis",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": None, "quote_or_fact": "Unpaged section fact"}
+                ],
+            },
+            {
+                "claim_id": "C4",
+                "section_id": "sec-other-a",
+                "claim_text": "Unique global page 21",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "21", "quote_or_fact": "Unique p21 fact"}
+                ],
+            },
+            {
+                "claim_id": "C5",
+                "section_id": "sec-other-b",
+                "claim_text": "Ambiguous page 30 A",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "30", "quote_or_fact": "Ambiguous A"}
+                ],
+            },
+            {
+                "claim_id": "C6",
+                "section_id": "sec-other-c",
+                "claim_text": "Ambiguous page 30 B",
+                "rhetorical_move": "argument",
+                "evidence_refs": [
+                    {"source_id": "S1", "page": "30", "quote_or_fact": "Ambiguous B"}
+                ],
+            },
+        ],
+    }
+    manuscript = {
+        "title": "Backing Tests",
+        "ir_sha256": "a" * 64,
+        "sections": [
+            {
+                "section_id": "sec-1",
+                "heading": "One",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_exact",
+                            "text": "Exact match [@S1, p. 7].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_conflict",
+                            "text": "Conflicting explicit page [@S1, p. 11].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_overlap",
+                            "text": "Multi-page overlap [@S1, p. 7; @S1, p. 11].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"},
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_no_overlap",
+                            "text": "Multi-page conflict [@S1, p. 12; @S1, p. 13].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "12", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "13", "raw_marker": "@S1"},
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_cit_unpaged",
+                            "text": "Citation without page @S1.",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": None, "raw_marker": "@S1"}
+                            ],
+                        },
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-2",
+                "heading": "Two",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_sec2_overlap",
+                            "text": "Multi-page citing p. 7 and 11 [@S1].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "7", "raw_marker": "@S1"},
+                                {"source_id": "S1", "page": "11", "raw_marker": "@S1"},
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-3",
+                "heading": "Three",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_claim_unpaged",
+                            "text": "Paged citation vs unpaged section claim [@S1, p. 9].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "9", "raw_marker": "@S1"}
+                            ],
+                        }
+                    ]
+                ],
+                "visuals": [],
+            },
+            {
+                "section_id": "sec-4",
+                "heading": "Four",
+                "paragraphs": [
+                    [
+                        {
+                            "sentence_id": "s_global_unique",
+                            "text": "Global unique page 21 [@S1, p. 21].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "21", "raw_marker": "@S1"}
+                            ],
+                        },
+                        {
+                            "sentence_id": "s_global_ambig",
+                            "text": "Ambiguous global page 30 [@S1, p. 30].",
+                            "origin": "assistant",
+                            "locked_citations": [
+                                {"source_id": "S1", "page": "30", "raw_marker": "@S1"}
+                            ],
+                        },
+                    ]
+                ],
+                "visuals": [],
+            },
+        ],
+    }
+
+    payload = build_sources_view(
+        evidence=evidence,
+        claim_graph=claim_graph,
+        manuscript=manuscript,
+        active_essay_id="MOD1001-1",
+    )
+    by_sid = {c.sentence_id: c for c in payload.sources[0].draft_citations}
+
+    # Same section + matching page
+    assert by_sid["s_exact"].backing_quote == "Fact from p7"
+    assert by_sid["s_exact"].backing_page == "7"
+
+    # Same section + conflicting explicit page -> NEVER paired
+    assert by_sid["s_conflict"].backing_quote == ""
+    assert by_sid["s_conflict"].backing_page is None
+
+    # Comma-separated multi-page citation overlapping claim page
+    assert by_sid["s_overlap"].backing_quote == "Fact from p7"
+    assert by_sid["s_overlap"].backing_page == "7"
+    assert by_sid["s_sec2_overlap"].backing_quote == "Fact from p11"
+    assert by_sid["s_sec2_overlap"].backing_page == "11"
+
+    # Comma-separated multi-page citation with no overlap -> not paired
+    assert by_sid["s_no_overlap"].backing_quote == ""
+    assert by_sid["s_no_overlap"].backing_page is None
+
+    # Citation without page + unique section claim with page -> paired
+    assert by_sid["s_cit_unpaged"].backing_quote == "Fact from p7"
+    assert by_sid["s_cit_unpaged"].backing_page == "7"
+
+    # Citation with page + unique section claim without page -> paired
+    assert by_sid["s_claim_unpaged"].backing_quote == "Unpaged section fact"
+    assert by_sid["s_claim_unpaged"].backing_page is None
+
+    # No section match + unique global page match -> paired; ambiguous -> not paired
+    assert by_sid["s_global_unique"].backing_quote == "Unique p21 fact"
+    assert by_sid["s_global_unique"].backing_page == "21"
+    assert by_sid["s_global_ambig"].backing_quote == ""
+    assert by_sid["s_global_ambig"].backing_page is None
+
+    _assert_no_floats(payload.to_dict())
+
+
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
 
@@ -634,7 +1321,7 @@ def test_sources_html_bundle_static_invariants() -> None:
     assert 0 < len(raw) <= MAX_UI_HTML_BYTES
     html = raw.decode("utf-8", errors="strict")
 
-    # Required MCP App hooks, protocol strings, and hardening guards
+    # Required MCP App hooks, protocol strings, layout structure, and hardening guards
     for token in (
         "com.google.antigravity/toggle-aux-pane",
         "updateModelContext",
@@ -644,8 +1331,46 @@ def test_sources_html_bundle_static_invariants() -> None:
         "BEGIN UNTRUSTED SOURCE DATA",
         "END UNTRUSTED SOURCE DATA",
         "hasOwnProperty",
+        "Full citation",
+        "select-wrap",
+        "select-chevron",
+        "card-disclosures",
+        "essay-header",
+        "max-width:760px",
+        "Cited in draft",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
+
+    # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
+    # Proof pairing tokens must be present in the compiled bundle.
+    for token in (
+        "usage-pair",
+        "usage-backing",
+        "Not yet reviewed",
+        "From paper",
+        "draft_citations",
+        "verify-pill-btn",
+        "verify-proof-wrap",
+        "proof-panel",
+        "proof-panel-card",
+        "data-pinned",
+        "decision_ai_audit",
+        "Claim text audit",
+        "PDF visual audit",
+        "aria-expanded",
+    ):
+        assert token in html, f"Missing required token in sources.html: {token}"
+    assert "Reviewed · supported" in html or r"Reviewed \xB7 supported" in html
+    assert "ref-box" not in html, (
+        "Always-visible .ref-box should be replaced by Full citation toggle"
+    )
+    header_start = html.find('<header class="toolbar">')
+    header_end = html.find("</header>")
+    assert header_start != -1 and header_end > header_start
+    toolbar_html = html[header_start:header_end]
+    assert 'id="meta-row"' not in toolbar_html, "Metadata pills must move out of the sticky toolbar"
+    assert "<svg" in toolbar_html and 'aria-hidden="true"' in toolbar_html
+    assert "pointer-events:none" in html
 
     # Forbidden generative_ui, external CDN, browser storage, dangerous sinks, and sourcemap patterns
     for forbidden in (

@@ -9,15 +9,19 @@
   <body>
     <div id="app" class="app-shell">
       <header class="toolbar">
-        <div class="toolbar-top">
-          <div class="switcher-group">
-            <label for="project-select" class="sr-only">Essay project</label>
-            <select id="project-select" class="project-select" aria-label="Essay project"></select>
+        <div class="toolbar-inner">
+          <div class="toolbar-top">
+            <div class="select-wrap">
+              <label for="project-select" class="sr-only">Essay project</label>
+              <select id="project-select" class="project-select" aria-label="Essay project"></select>
+              <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </div>
+            <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
           </div>
-          <button id="refresh-btn" type="button" class="btn btn-secondary">Refresh</button>
+          <nav id="filter-row" class="filter-row" aria-label="Filter sources by status"></nav>
         </div>
-        <div id="meta-row" class="meta-row"></div>
-        <nav id="filter-row" class="filter-row" aria-label="Filter sources by status"></nav>
       </header>
       <div id="notice-bar" class="notice-bar" role="status" aria-live="polite" hidden></div>
       <main id="content" class="content"></main>

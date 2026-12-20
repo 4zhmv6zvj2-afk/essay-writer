@@ -6,6 +6,12 @@ import {
 import { z } from "zod";
 
 type SourceStatus = "cited" | "planned" | "unused";
+type SourceVerificationStatus =
+  | "reviewed_supported"
+  | "review_no_flags"
+  | "review_flagged"
+  | "review_outdated"
+  | "unreviewed";
 type FilterKey = "all" | SourceStatus;
 
 interface EssayProjectOption {
@@ -35,6 +41,17 @@ interface SourceUsageSection {
   citation_count: number;
 }
 
+interface SourceDraftCitation {
+  section_id: string;
+  section_heading: string;
+  sentence_id: string | null;
+  text: string;
+  page: string | null;
+  kind: "sentence" | "visual";
+  backing_quote: string;
+  backing_page: string | null;
+}
+
 interface SourceReviewNote {
   section_id: string;
   sentence_id: string | null;
@@ -61,7 +78,9 @@ interface SourceCardView {
   key_findings: string[];
   planned_claims: SourceUsageClaim[];
   draft_sections: SourceUsageSection[];
+  draft_citations: SourceDraftCitation[];
   review_notes: SourceReviewNote[];
+  verification_status: SourceVerificationStatus | null;
   quotes: string[];
   printed_pages: string[];
 }
@@ -73,6 +92,19 @@ interface SourcesCounts {
   unused: number;
   retracted: number;
   missing_pdf: number;
+}
+
+interface DecisionAuditLane {
+  stage: string;
+  provider: string;
+  model: string;
+  prompt_version: string;
+}
+
+interface DecisionAuditSummary {
+  lanes: DecisionAuditLane[];
+  fallback_hop_count: number;
+  fallback_to_local_count: number;
 }
 
 interface SourcesViewPayload {
@@ -90,6 +122,10 @@ interface SourcesViewPayload {
   counts: SourcesCounts;
   sources: SourceCardView[];
   empty_reason: string | null;
+  manuscript_revision: number | null;
+  manuscript_sha_short: string;
+  review_sha_short: string;
+  decision_ai_audit: DecisionAuditSummary | null;
 }
 
 const ToggleAuxPaneResultSchema = z
@@ -124,7 +160,6 @@ let canUpdateModelContext = false;
 
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
-const metaRow = document.getElementById("meta-row") as HTMLDivElement;
 const filterRow = document.getElementById("filter-row") as HTMLElement;
 const noticeBar = document.getElementById("notice-bar") as HTMLDivElement;
 const contentEl = document.getElementById("content") as HTMLElement;
@@ -300,6 +335,31 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
         }))
       : [];
 
+    const draft_citations: SourceDraftCitation[] = Array.isArray(entry.draft_citations)
+      ? entry.draft_citations
+          .filter((c): c is Record<string, unknown> => isRecord(c) && typeof c.text === "string")
+          .map((c) => ({
+            section_id: asString(c.section_id),
+            section_heading: asString(c.section_heading),
+            sentence_id: asOptString(c.sentence_id),
+            text: asString(c.text),
+            page: asOptString(c.page),
+            kind: c.kind === "visual" ? "visual" : "sentence",
+            backing_quote: asString(c.backing_quote).trim(),
+            backing_page: asOptString(c.backing_page),
+          }))
+      : [];
+
+    const verStatusRaw = entry.verification_status;
+    const verification_status: SourceVerificationStatus | null =
+      verStatusRaw === "reviewed_supported" ||
+      verStatusRaw === "review_no_flags" ||
+      verStatusRaw === "review_flagged" ||
+      verStatusRaw === "review_outdated" ||
+      verStatusRaw === "unreviewed"
+        ? verStatusRaw
+        : null;
+
     const review_notes: SourceReviewNote[] = Array.isArray(entry.review_notes)
       ? entry.review_notes.filter(isRecord).map((n) => ({
           section_id: asString(n.section_id),
@@ -328,7 +388,9 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
       key_findings: asStringArray(entry.key_findings),
       planned_claims,
       draft_sections,
+      draft_citations,
       review_notes,
+      verification_status,
       quotes: asStringArray(entry.quotes),
       printed_pages: asStringArray(entry.printed_pages),
     });
@@ -359,6 +421,45 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     ),
   };
 
+  const rawAudit = isRecord(candidate.decision_ai_audit) ? candidate.decision_ai_audit : null;
+  let decision_ai_audit: DecisionAuditSummary | null = null;
+  if (rawAudit) {
+    const allowedStages = new Set([
+      "claim_audit_text",
+      "claim_audit_visual",
+      "plan_audit",
+      "discovery_rerank",
+    ]);
+    const lanes: DecisionAuditLane[] = Array.isArray(rawAudit.lanes)
+      ? rawAudit.lanes
+          .filter(
+            (l): l is Record<string, unknown> =>
+              isRecord(l) &&
+              typeof l.stage === "string" &&
+              allowedStages.has(l.stage) &&
+              typeof l.provider === "string" &&
+              l.provider.trim().length > 0 &&
+              typeof l.model === "string" &&
+              l.model.trim().length > 0,
+          )
+          .map((l) => ({
+            stage: asString(l.stage),
+            provider: asString(l.provider).trim(),
+            model: asString(l.model).trim(),
+            prompt_version: asString(l.prompt_version).trim(),
+          }))
+      : [];
+    const fallback_hop_count = Math.max(0, asInt(rawAudit.fallback_hop_count, 0));
+    const fallback_to_local_count = Math.max(0, asInt(rawAudit.fallback_to_local_count, 0));
+    if (lanes.length > 0 || fallback_hop_count > 0) {
+      decision_ai_audit = { lanes, fallback_hop_count, fallback_to_local_count };
+    }
+  }
+
+  const rawRev = candidate.manuscript_revision;
+  const manuscript_revision =
+    typeof rawRev === "number" && Number.isInteger(rawRev) && rawRev >= 0 ? rawRev : null;
+
   return {
     schema_version: asInt(candidate.schema_version, 1),
     active_essay_id: asOptString(candidate.active_essay_id),
@@ -374,7 +475,308 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     counts,
     sources,
     empty_reason: asOptString(candidate.empty_reason),
+    manuscript_revision,
+    manuscript_sha_short: asString(candidate.manuscript_sha_short).trim(),
+    review_sha_short: asString(candidate.review_sha_short).trim(),
+    decision_ai_audit,
   };
+}
+
+const AUDIT_STAGE_LABELS: Record<string, string> = {
+  claim_audit_text: "Claim text audit",
+  claim_audit_visual: "PDF visual audit",
+  plan_audit: "Plan audit",
+  discovery_rerank: "Discovery rerank",
+};
+
+function createVerifyChevron(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "verify-chevron");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M4 6l4 4 4-4");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.7");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+  return svg;
+}
+
+function buildVerificationTooltip(
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): string {
+  const status = card.verification_status;
+  const hasClaimAudit = Boolean(
+    payload.decision_ai_audit?.lanes.some(
+      (lane) => lane.stage === "claim_audit_text" || lane.stage === "claim_audit_visual",
+    ),
+  );
+  const auditTail = hasClaimAudit ? " · Decision AI claim audit ran" : "";
+  if (status === "reviewed_supported") {
+    return `Matches sealed Phase 4 review${auditTail} — click for proof`;
+  }
+  if (status === "review_no_flags") {
+    return `No support flags on @${card.source_id}${auditTail} — click for proof`;
+  }
+  if (status === "review_flagged") {
+    return `Support flag recorded on @${card.source_id} — click for proof`;
+  }
+  if (status === "review_outdated") {
+    return "Draft edited since last Phase 4 review — click for proof";
+  }
+  return "Not yet reviewed in Phase 4 — click for details";
+}
+
+function buildProofPanel(
+  panelId: string,
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): HTMLElement {
+  const panel = el("div", "proof-panel");
+  panel.id = panelId;
+  panel.setAttribute("role", "region");
+  panel.setAttribute("aria-label", `Verification proof for @${card.source_id}`);
+  const innerCard = el("div", "proof-panel-card");
+  const dl = el("dl", "proof-list");
+
+  const addRow = (term: string, valueNode: Node | string): void => {
+    dl.appendChild(el("dt", "proof-term", term));
+    const dd = el("dd", "proof-detail");
+    if (typeof valueNode === "string") {
+      dd.textContent = valueNode;
+    } else {
+      dd.appendChild(valueNode);
+    }
+    dl.appendChild(dd);
+  };
+
+  // 1. Draft & review
+  const draftMetaParts: string[] = [];
+  if (payload.manuscript_revision !== null) {
+    draftMetaParts.push(`rev ${payload.manuscript_revision}`);
+  }
+  if (payload.manuscript_sha_short) {
+    draftMetaParts.push(payload.manuscript_sha_short);
+  }
+  if (payload.review_passed === null) {
+    const suffix =
+      draftMetaParts.length > 0 ? ` (draft ${draftMetaParts.join(" · ")})` : "";
+    addRow("Draft & review", `No Phase 4 review sealed yet${suffix}`);
+  } else if (payload.review_is_current) {
+    const suffix = draftMetaParts.length > 0 ? ` (${draftMetaParts.join(" · ")})` : "";
+    addRow("Draft & review", `Current draft matches sealed review${suffix}`);
+  } else {
+    const shaSuffix =
+      payload.manuscript_sha_short && payload.review_sha_short
+        ? ` (draft ${payload.manuscript_sha_short} vs review ${payload.review_sha_short})`
+        : "";
+    addRow("Draft & review", `Draft edited since last review${shaSuffix}`);
+  }
+
+  // 2. Claim support
+  const noteCount = card.review_notes.length;
+  if (noteCount === 0) {
+    addRow("Claim support", `0 support flags on @${card.source_id}`);
+  } else {
+    const blockerCount = card.review_notes.filter((n) => n.severity === "blocker").length;
+    if (blockerCount > 0 && blockerCount === noteCount) {
+      addRow(
+        "Claim support",
+        `${blockerCount} blocker flag${blockerCount === 1 ? "" : "s"} on @${card.source_id} (see note${blockerCount === 1 ? "" : "s"} below)`,
+      );
+    } else if (blockerCount > 0) {
+      addRow(
+        "Claim support",
+        `${noteCount} support flags (${blockerCount} blocker) on @${card.source_id} (see notes below)`,
+      );
+    } else {
+      addRow(
+        "Claim support",
+        `${noteCount} support flag${noteCount === 1 ? "" : "s"} on @${card.source_id} (see note${noteCount === 1 ? "" : "s"} below)`,
+      );
+    }
+  }
+
+  // 3. Local PDF
+  const pagesTail =
+    card.printed_pages.length > 0 ? ` (pp. ${card.printed_pages.join(", ")})` : "";
+  const excerptLabel = `${card.quotes.length} excerpt${card.quotes.length === 1 ? "" : "s"}`;
+  if (card.missing_pdf) {
+    addRow("Local PDF", "Local PDF file missing on disk");
+  } else if (card.pdf_file_uri) {
+    addRow("Local PDF", `Verified PDF on disk · ${excerptLabel}${pagesTail}`);
+  } else {
+    addRow("Local PDF", `${card.quotes.length} verified excerpt${card.quotes.length === 1 ? "" : "s"} saved${pagesTail}`);
+  }
+
+  // 4. Decision AI audit
+  const audit = payload.decision_ai_audit;
+  if (audit && audit.lanes.length > 0) {
+    const auditWrap = el("div", "proof-audit-wrap");
+    const laneList = el("ul", "proof-lane-list");
+    for (const lane of audit.lanes) {
+      const stageLabel = Object.prototype.hasOwnProperty.call(AUDIT_STAGE_LABELS, lane.stage)
+        ? AUDIT_STAGE_LABELS[lane.stage]
+        : lane.stage;
+      laneList.appendChild(
+        el("li", undefined, `${stageLabel}: ${lane.model} (${lane.provider})`),
+      );
+    }
+    auditWrap.appendChild(laneList);
+    if (audit.fallback_to_local_count > 0) {
+      const n = audit.fallback_to_local_count;
+      auditWrap.appendChild(
+        el(
+          "div",
+          "proof-subnote",
+          `Local heuristic fallback used on ${n} check${n === 1 ? "" : "s"}.`,
+        ),
+      );
+    }
+    auditWrap.appendChild(
+      el(
+        "div",
+        "proof-subnote",
+        "Essay-level provenance (no numeric scores); sentence-level backing is shown below.",
+      ),
+    );
+    addRow("Decision AI audit", auditWrap);
+  } else {
+    addRow(
+      "Decision AI audit",
+      "Not run on this essay (verified via Phase 4 review and local PDF checks).",
+    );
+  }
+
+  innerCard.appendChild(dl);
+  panel.appendChild(innerCard);
+  return panel;
+}
+
+function unpinAllProofPanels(exceptWrap?: HTMLElement): void {
+  const pinned = document.querySelectorAll('.verify-proof-wrap[data-pinned="true"]');
+  for (const node of pinned) {
+    if (exceptWrap && node === exceptWrap) {
+      continue;
+    }
+    if (node instanceof HTMLElement) {
+      delete node.dataset.pinned;
+      const btn = node.querySelector(".verify-pill-btn");
+      if (btn) {
+        btn.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
+}
+
+function buildVerificationControl(
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): HTMLElement | null {
+  const status = card.verification_status;
+  if (!status) {
+    return null;
+  }
+  let toneClass = "pill-unused";
+  let label = "Not yet reviewed";
+  if (status === "reviewed_supported") {
+    toneClass = "pill-cited";
+    label = "Reviewed · supported";
+  } else if (status === "review_no_flags") {
+    toneClass = "pill-no-flags";
+    label = "No flags in review";
+  } else if (status === "review_flagged") {
+    const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
+    toneClass = hasBlocker ? "pill-danger" : "pill-warning";
+    label = "Check claim";
+  } else if (status === "review_outdated") {
+    toneClass = "pill-warning";
+    label = "Review outdated";
+  }
+
+  const safeId = card.source_id.replace(/[^A-Za-z0-9_-]/g, "");
+  const panelId = `proof-panel-${safeId || "source"}`;
+  const wrap = el("div", "verify-proof-wrap");
+  const panel = buildProofPanel(panelId, card, payload);
+
+  const btn = el("button", `pill ${toneClass} verify-pill-btn`);
+  btn.type = "button";
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-controls", panelId);
+  btn.setAttribute("aria-label", `${label} — ${buildVerificationTooltip(card, payload)}`);
+  btn.appendChild(document.createTextNode(label));
+  btn.appendChild(createVerifyChevron());
+  btn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const isPinned = wrap.dataset.pinned === "true";
+    unpinAllProofPanels(wrap);
+    if (isPinned) {
+      delete wrap.dataset.pinned;
+      btn.setAttribute("aria-expanded", "false");
+    } else {
+      wrap.dataset.pinned = "true";
+      btn.setAttribute("aria-expanded", "true");
+    }
+  });
+  wrap.appendChild(btn);
+  wrap.appendChild(panel);
+  return wrap;
+}
+
+function buildDraftProofPair(cit: SourceDraftCitation): HTMLElement {
+  const pair = el("div", "usage-pair");
+  const sectionLabel = cit.section_heading || cit.section_id || "Section";
+  const kickerParts = [`In your essay · ${sectionLabel}`];
+  if (cit.page) {
+    kickerParts.push(`p. ${cit.page}`);
+  }
+  if (cit.kind === "visual") {
+    kickerParts.push("Visual");
+  }
+  pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
+  pair.appendChild(el("p", "usage-essay-text", cit.text));
+  if (cit.backing_quote) {
+    const backing = el("p", "usage-backing");
+    const label = cit.backing_page ? `From paper (p. ${cit.backing_page}): ` : "From paper: ";
+    backing.appendChild(el("strong", "usage-backing-label", label));
+    backing.appendChild(document.createTextNode(`“${cit.backing_quote}”`));
+    pair.appendChild(backing);
+  }
+  return pair;
+}
+
+function buildPlannedProofPair(claim: SourceUsageClaim): HTMLElement {
+  const pair = el("div", "usage-pair");
+  const kickerParts: string[] = [];
+  const sectionLabel = claim.section_heading || claim.section_id;
+  if (sectionLabel) {
+    kickerParts.push(sectionLabel);
+  }
+  if (claim.rhetorical_move) {
+    kickerParts.push(claim.rhetorical_move);
+  }
+  if (claim.page) {
+    kickerParts.push(`p. ${claim.page}`);
+  }
+  if (kickerParts.length > 0) {
+    pair.appendChild(el("div", "usage-kicker", kickerParts.join(" · ")));
+  }
+  pair.appendChild(el("p", "usage-essay-text", claim.claim_text));
+  if (claim.quote_or_fact.trim()) {
+    const backing = el("p", "usage-backing");
+    const label = claim.page ? `From paper (p. ${claim.page}): ` : "From paper: ";
+    backing.appendChild(el("strong", "usage-backing-label", label));
+    backing.appendChild(document.createTextNode(`“${claim.quote_or_fact.trim()}”`));
+    pair.appendChild(backing);
+  }
+  return pair;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -457,7 +859,18 @@ function buildAskContextText(card: SourceCardView): string {
       }
     }
   }
-  if (card.draft_sections.length > 0) {
+  if (card.draft_citations.length > 0) {
+    bodyLines.push("Draft citations:");
+    for (const cit of card.draft_citations.slice(0, 2)) {
+      const label = sanitizeSingleLine(cit.section_heading || cit.section_id, 120);
+      const page = cit.page ? ` (p. ${sanitizeSingleLine(cit.page, 40)})` : "";
+      const kind = cit.kind === "visual" ? " [visual]" : "";
+      const snippet = sanitizeSingleLine(cit.text, 300);
+      if (snippet) {
+        bodyLines.push(`- ${label}${page}${kind}: ${snippet}`);
+      }
+    }
+  } else if (card.draft_sections.length > 0) {
     bodyLines.push("Cited in sections:");
     for (const sec of card.draft_sections) {
       const label = sanitizeSingleLine(sec.heading || sec.section_id, 200);
@@ -483,45 +896,77 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
     opt.value = "";
     opt.textContent = payload ? "No essay projects" : "Loading projects…";
     projectSelect.appendChild(opt);
+    projectSelect.title = "";
     projectSelect.disabled = true;
     return;
   }
   projectSelect.disabled = isLoading;
+  let activeTooltip = "";
+  const showTitleInOption = projects.length > 1;
   for (const project of projects) {
     const opt = document.createElement("option");
     opt.value = project.essay_id;
-    const labelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
-    opt.textContent = project.status_label ? `${labelBase} (${project.status_label})` : labelBase;
+    const base =
+      showTitleInOption && project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
+    const showStatus = (project.version_archived || project.read_only) && Boolean(project.status_label);
+    opt.textContent = showStatus ? `${base} · ${project.status_label}` : base;
+    const fullLabelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
+    const fullLabel = project.status_label ? `${fullLabelBase} (${project.status_label})` : fullLabelBase;
     if (project.essay_id === payload?.active_essay_id) {
       opt.selected = true;
+      activeTooltip = fullLabel;
     }
     projectSelect.appendChild(opt);
   }
+  projectSelect.title = activeTooltip;
 }
 
-function renderMetaRow(payload: SourcesViewPayload | null): void {
-  metaRow.textContent = "";
-  if (!payload) {
-    return;
+function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
+  const hasMeta =
+    Boolean(payload.referencing_style_label) ||
+    Boolean(payload.phase) ||
+    payload.read_only ||
+    payload.review_passed !== null;
+  if (!payload.essay_title && !payload.essay_question && !hasMeta) {
+    return null;
   }
-  if (payload.referencing_style_label) {
-    metaRow.appendChild(el("span", "pill", payload.referencing_style_label));
+  const header = el("section", "essay-header");
+  if (payload.essay_title) {
+    header.appendChild(el("h2", "essay-title", payload.essay_title));
   }
-  if (payload.phase) {
-    metaRow.appendChild(el("span", "pill", formatPhase(payload.phase)));
+  if (payload.essay_question) {
+    header.appendChild(el("p", "essay-question", payload.essay_question));
   }
-  if (payload.read_only) {
-    metaRow.appendChild(el("span", "pill pill-warning", "Read-only"));
-  }
-  if (payload.review_passed !== null) {
-    if (!payload.review_is_current) {
-      metaRow.appendChild(el("span", "pill pill-warning", "Review outdated"));
-    } else if (payload.review_passed) {
-      metaRow.appendChild(el("span", "pill pill-cited", "Review passed"));
-    } else {
-      metaRow.appendChild(el("span", "pill pill-danger", "Review notes"));
+  if (hasMeta) {
+    const meta = el("div", "essay-meta");
+    const textItems: string[] = [];
+    if (payload.referencing_style_label) {
+      textItems.push(payload.referencing_style_label);
     }
+    if (payload.phase) {
+      textItems.push(formatPhase(payload.phase));
+    }
+    textItems.forEach((item, index) => {
+      if (index > 0) {
+        meta.appendChild(el("span", "essay-meta-sep", "·"));
+      }
+      meta.appendChild(el("span", undefined, item));
+    });
+    if (payload.read_only) {
+      meta.appendChild(el("span", "pill pill-warning", "Read-only"));
+    }
+    if (payload.review_passed !== null) {
+      if (!payload.review_is_current) {
+        meta.appendChild(el("span", "pill pill-warning", "Review outdated"));
+      } else if (payload.review_passed) {
+        meta.appendChild(el("span", "pill pill-cited", "Review passed"));
+      } else {
+        meta.appendChild(el("span", "pill pill-danger", "Review notes"));
+      }
+    }
+    header.appendChild(meta);
   }
+  return header;
 }
 
 function renderFilterRow(payload: SourcesViewPayload | null): void {
@@ -534,9 +979,9 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     retracted: 0,
     missing_pdf: 0,
   };
-  const items: Array<{ key: FilterKey; label: string; count: number }> = [
+  const items: Array<{ key: FilterKey; label: string; ariaLabel?: string; count: number }> = [
     { key: "all", label: "All", count: counts.total },
-    { key: "cited", label: "Cited in draft", count: counts.cited },
+    { key: "cited", label: "Cited", ariaLabel: "Cited in draft", count: counts.cited },
     { key: "planned", label: "Planned", count: counts.planned },
     { key: "unused", label: "Unused", count: counts.unused },
   ];
@@ -544,6 +989,9 @@ function renderFilterRow(payload: SourcesViewPayload | null): void {
     const btn = el("button", "filter-pill");
     btn.type = "button";
     btn.setAttribute("aria-pressed", String(activeFilter === item.key));
+    if (item.ariaLabel) {
+      btn.setAttribute("aria-label", item.ariaLabel);
+    }
     btn.appendChild(document.createTextNode(item.label));
     btn.appendChild(el("span", "filter-count", String(item.count)));
     btn.addEventListener("click", () => {
@@ -575,17 +1023,10 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   const heading = el("div", "card-heading");
   heading.appendChild(el("div", "card-citation", card.short_citation));
   heading.appendChild(el("h3", "card-title", card.title || card.source_id));
-  const metaParts: string[] = [];
   if (card.journal) {
-    metaParts.push(card.journal);
-  }
-  if (card.doi) {
-    metaParts.push(`DOI: ${card.doi}`);
-  } else if (card.locator) {
-    metaParts.push(card.locator);
-  }
-  if (metaParts.length > 0) {
-    heading.appendChild(el("div", "card-meta", metaParts.join(" · ")));
+    heading.appendChild(el("div", "card-meta", card.journal));
+  } else if (!card.formatted_reference && card.locator) {
+    heading.appendChild(el("div", "card-meta", card.locator));
   }
   article.appendChild(heading);
 
@@ -664,22 +1105,6 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
     article.appendChild(actions);
   }
 
-  if (card.formatted_reference) {
-    const refBox = el("div", "ref-box");
-    refBox.appendChild(el("p", "ref-text", card.formatted_reference));
-    const copyBtn = el("button", "btn btn-compact", "Copy");
-    copyBtn.type = "button";
-    copyBtn.addEventListener("click", async () => {
-      const ok = await copyText(card.formatted_reference);
-      copyBtn.textContent = ok ? "Copied" : "Copy failed";
-      window.setTimeout(() => {
-        copyBtn.textContent = "Copy";
-      }, 1500);
-    });
-    refBox.appendChild(copyBtn);
-    article.appendChild(refBox);
-  }
-
   if (card.key_findings.length > 0) {
     const findingsBlock = el("div", "section-block");
     findingsBlock.appendChild(el("h4", "section-label", "What this paper says"));
@@ -692,36 +1117,89 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
   }
 
   const hasUsage =
+    card.draft_citations.length > 0 ||
     card.draft_sections.length > 0 ||
     card.planned_claims.length > 0 ||
     card.review_notes.length > 0;
   if (hasUsage) {
     const usageBlock = el("div", "section-block");
-    usageBlock.appendChild(el("h4", "section-label", "Used in your essay"));
+    const headerRow = el("div", "section-header-row");
+    headerRow.appendChild(el("h4", "section-label", "Used in your essay"));
+    const verifyControl = buildVerificationControl(card, payload);
+    if (verifyControl) {
+      headerRow.appendChild(verifyControl);
+    }
+    usageBlock.appendChild(headerRow);
 
-    if (card.draft_sections.length > 0 || card.planned_claims.length > 0) {
+    if (card.draft_citations.length > 0) {
+      const pairsWrap = el("div", "usage-pairs");
+      const visibleCount = 3;
+      const visible = card.draft_citations.slice(0, visibleCount);
+      const rest = card.draft_citations.slice(visibleCount);
+      for (const cit of visible) {
+        pairsWrap.appendChild(buildDraftProofPair(cit));
+      }
+      if (rest.length > 0) {
+        const moreDetails = el("details", "disclosure-inline");
+        moreDetails.appendChild(
+          el(
+            "summary",
+            "details-summary",
+            `Show ${rest.length} more draft citation${rest.length === 1 ? "" : "s"}`,
+          ),
+        );
+        const moreWrap = el("div", "usage-pairs disclosure-inline-body");
+        for (const cit of rest) {
+          moreWrap.appendChild(buildDraftProofPair(cit));
+        }
+        moreDetails.appendChild(moreWrap);
+        pairsWrap.appendChild(moreDetails);
+      }
+      usageBlock.appendChild(pairsWrap);
+
+      const draftedSectionIds = new Set(card.draft_citations.map((c) => c.section_id));
+      const remainingPlanned = card.planned_claims.filter(
+        (claim) => !draftedSectionIds.has(claim.section_id),
+      );
+      if (remainingPlanned.length > 0) {
+        usageBlock.appendChild(el("div", "usage-sublabel", "Planned"));
+        const plannedWrap = el("div", "usage-pairs");
+        for (const claim of remainingPlanned) {
+          plannedWrap.appendChild(buildPlannedProofPair(claim));
+        }
+        usageBlock.appendChild(plannedWrap);
+      }
+    } else if (card.draft_sections.length > 0) {
       const list = el("ul", "bullet-list");
       for (const sec of card.draft_sections) {
         const li = document.createElement("li");
         const label = sec.heading || sec.section_id || "Section";
-        li.appendChild(document.createTextNode(`${label} — ${sec.citation_count} citation${sec.citation_count === 1 ? "" : "s"}`));
+        li.appendChild(el("span", "usage-section-name", label));
+        li.appendChild(
+          document.createTextNode(
+            ` — ${sec.citation_count} citation${sec.citation_count === 1 ? "" : "s"}`,
+          ),
+        );
         if (sec.pages.length > 0) {
-          li.appendChild(el("span", "bullet-meta", ` (p. ${sec.pages.join(", ")})`));
-        }
-        list.appendChild(li);
-      }
-      for (const claim of card.planned_claims) {
-        const li = document.createElement("li");
-        const label = claim.section_heading || claim.section_id;
-        const prefixParts = [claim.claim_id, label, claim.rhetorical_move].filter(Boolean);
-        li.appendChild(el("span", "bullet-meta", `[${prefixParts.join(" · ")}] `));
-        li.appendChild(document.createTextNode(claim.claim_text));
-        if (claim.page) {
-          li.appendChild(el("span", "bullet-meta", ` (p. ${claim.page})`));
+          li.appendChild(el("span", "bullet-meta", ` · p. ${sec.pages.join(", ")}`));
         }
         list.appendChild(li);
       }
       usageBlock.appendChild(list);
+      if (card.planned_claims.length > 0) {
+        usageBlock.appendChild(el("div", "usage-sublabel", "Planned"));
+        const plannedWrap = el("div", "usage-pairs");
+        for (const claim of card.planned_claims) {
+          plannedWrap.appendChild(buildPlannedProofPair(claim));
+        }
+        usageBlock.appendChild(plannedWrap);
+      }
+    } else if (card.planned_claims.length > 0) {
+      const plannedWrap = el("div", "usage-pairs");
+      for (const claim of card.planned_claims) {
+        plannedWrap.appendChild(buildPlannedProofPair(claim));
+      }
+      usageBlock.appendChild(plannedWrap);
     }
 
     for (const note of card.review_notes) {
@@ -745,36 +1223,68 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
         header.appendChild(el("span", "bullet-meta", "Outdated review"));
       }
       callout.appendChild(header);
+      const addNoteLine = (label: string, text: string): void => {
+        const p = document.createElement("p");
+        p.appendChild(el("strong", "review-label", `${label} `));
+        p.appendChild(document.createTextNode(text));
+        callout.appendChild(p);
+      };
       if (note.essay_claim) {
-        callout.appendChild(el("p", undefined, `Draft claim: ${note.essay_claim}`));
+        addNoteLine("Draft claim:", note.essay_claim);
       }
       if (note.source_says) {
-        callout.appendChild(el("p", undefined, `Source says: ${note.source_says}`));
+        addNoteLine("Source says:", note.source_says);
       }
       if (note.suggested_fix) {
-        callout.appendChild(el("p", undefined, `Suggested fix: ${note.suggested_fix}`));
+        addNoteLine("Suggested fix:", note.suggested_fix);
       }
       usageBlock.appendChild(callout);
     }
     article.appendChild(usageBlock);
   }
 
-  if (card.quotes.length > 0 || card.printed_pages.length > 0) {
-    const details = el("details", "excerpts-details");
-    const summaryLabel =
-      card.quotes.length > 0
-        ? `Verified PDF excerpts (${card.quotes.length})`
-        : "Verified PDF excerpts";
-    details.appendChild(el("summary", "details-summary", summaryLabel));
-    const body = el("div", "excerpts-body");
-    if (card.printed_pages.length > 0) {
-      body.appendChild(el("div", "card-meta", `Verified pages: ${card.printed_pages.join(", ")}`));
+  const hasExcerpts = card.quotes.length > 0 || card.printed_pages.length > 0;
+  if (card.formatted_reference || hasExcerpts) {
+    const disclosures = el("div", "card-disclosures");
+
+    if (card.formatted_reference) {
+      const citationDetails = el("details", "disclosure");
+      citationDetails.appendChild(el("summary", "details-summary", "Full citation"));
+      const citationBody = el("div", "citation-disclosure-body");
+      citationBody.appendChild(el("p", "citation-text", card.formatted_reference));
+      const copyBtn = el("button", "btn btn-compact", "Copy");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", async () => {
+        const ok = await copyText(card.formatted_reference);
+        copyBtn.textContent = ok ? "Copied" : "Copy failed";
+        window.setTimeout(() => {
+          copyBtn.textContent = "Copy";
+        }, 1500);
+      });
+      citationBody.appendChild(copyBtn);
+      citationDetails.appendChild(citationBody);
+      disclosures.appendChild(citationDetails);
     }
-    for (const quote of card.quotes) {
-      body.appendChild(el("blockquote", "excerpt-quote", quote));
+
+    if (hasExcerpts) {
+      const details = el("details", "disclosure");
+      const summaryLabel =
+        card.quotes.length > 0
+          ? `Verified PDF excerpts (${card.quotes.length})`
+          : "Verified PDF excerpts";
+      details.appendChild(el("summary", "details-summary", summaryLabel));
+      const body = el("div", "excerpts-body");
+      if (card.printed_pages.length > 0) {
+        body.appendChild(el("div", "card-meta", `Verified pages: ${card.printed_pages.join(", ")}`));
+      }
+      for (const quote of card.quotes) {
+        body.appendChild(el("blockquote", "excerpt-quote", quote));
+      }
+      details.appendChild(body);
+      disclosures.appendChild(details);
     }
-    details.appendChild(body);
-    article.appendChild(details);
+
+    article.appendChild(disclosures);
   }
 
   return article;
@@ -782,7 +1292,6 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
 
 function render(): void {
   renderProjectSelect(currentPayload);
-  renderMetaRow(currentPayload);
   renderFilterRow(currentPayload);
   refreshBtn.disabled = isLoading;
 
@@ -794,15 +1303,9 @@ function render(): void {
     return;
   }
 
-  if (currentPayload.essay_title || currentPayload.essay_question) {
-    const summary = el("section", "essay-summary");
-    if (currentPayload.essay_title) {
-      summary.appendChild(el("h2", "essay-title", currentPayload.essay_title));
-    }
-    if (currentPayload.essay_question) {
-      summary.appendChild(el("p", "essay-question", currentPayload.essay_question));
-    }
-    contentEl.appendChild(summary);
+  const essayHeader = renderEssayHeader(currentPayload);
+  if (essayHeader) {
+    contentEl.appendChild(essayHeader);
   }
 
   if (currentPayload.sources.length === 0) {
@@ -883,6 +1386,33 @@ async function fetchSourcesState(essayId?: string): Promise<void> {
     }
   }
 }
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (target instanceof Node) {
+    const wraps = document.querySelectorAll('.verify-proof-wrap[data-pinned="true"]');
+    for (const node of wraps) {
+      if (node instanceof HTMLElement && !node.contains(target)) {
+        delete node.dataset.pinned;
+        const btn = node.querySelector(".verify-pill-btn");
+        if (btn) {
+          btn.setAttribute("aria-expanded", "false");
+        }
+      }
+    }
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") {
+    return;
+  }
+  unpinAllProofPanels();
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.closest(".verify-proof-wrap")) {
+    active.blur();
+  }
+});
 
 projectSelect.addEventListener("change", () => {
   const selected = projectSelect.value.trim();
