@@ -958,6 +958,60 @@ def test_build_sources_view_decision_ai_audit_and_revision_metadata() -> None:
         assert p.review_sha_short == ""
 
 
+def test_build_sources_view_validates_decision_audit_summary_instance() -> None:
+    from essay_ui import DecisionAuditLane, DecisionAuditSummary, build_sources_view
+
+    # Unknown stage, BiDi chars, duplicates, and non-canonical order must all be normalized.
+    raw_summary = DecisionAuditSummary(
+        lanes=(
+            DecisionAuditLane(stage="discovery_rerank", provider="google", model="gemini-3"),
+            DecisionAuditLane(stage="bogus_stage", provider="evil", model="bad"),
+            DecisionAuditLane(stage="claim_audit_text", provider="bad\u202e", model="skipped"),
+            DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),
+            DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),
+            DecisionAuditLane(
+                stage="plan_audit", provider="google", model="gemini-plan", prompt_version="v1"
+            ),
+        ),
+        fallback_hop_count=2,
+        fallback_to_local_count=5,
+    )
+    payload = build_sources_view(decision_ai_audit=raw_summary, active_essay_id="MOD1001-1")
+    assert payload.decision_ai_audit is not None
+    assert [
+        (lane.stage, lane.provider, lane.model) for lane in payload.decision_ai_audit.lanes
+    ] == [
+        ("claim_audit_text", "typesafe", "check-1"),
+        ("plan_audit", "google", "gemini-plan"),
+        ("discovery_rerank", "google", "gemini-3"),
+    ]
+    assert payload.decision_ai_audit.fallback_hop_count == 2
+    assert payload.decision_ai_audit.fallback_to_local_count == 2
+    _assert_no_floats(payload.to_dict())
+
+    # Float count fails closed to None with zero floats leaked into to_dict().
+    float_summary = DecisionAuditSummary(
+        lanes=(DecisionAuditLane(stage="claim_audit_text", provider="typesafe", model="check-1"),),
+        fallback_hop_count=1.5,  # type: ignore[arg-type]
+        fallback_to_local_count=0,
+    )
+    float_payload = build_sources_view(decision_ai_audit=float_summary, active_essay_id="MOD1001-1")
+    assert float_payload.decision_ai_audit is None
+    _assert_no_floats(float_payload.to_dict())
+
+    # Bool or negative count fails closed cleanly (0).
+    bad_int_summary = DecisionAuditSummary(
+        lanes=(),
+        fallback_hop_count=True,
+        fallback_to_local_count=-3,
+    )
+    bad_int_payload = build_sources_view(
+        decision_ai_audit=bad_int_summary, active_essay_id="MOD1001-1"
+    )
+    assert bad_int_payload.decision_ai_audit is None
+    _assert_no_floats(bad_int_payload.to_dict())
+
+
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
 
@@ -1020,6 +1074,11 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Cited in draft",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
+
+    # Ensure matchPlannedClaim does not pair conflicting explicit page numbers.
+    main_ts = (REPO / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
+    assert "splitPages(inSection[0].page).length === 0" in main_ts
+    assert "pagesOverlap" in main_ts
 
     # Always-visible .ref-box must be gone; metadata row must live outside the sticky toolbar.
     # Proof pairing tokens must be present in the compiled bundle.

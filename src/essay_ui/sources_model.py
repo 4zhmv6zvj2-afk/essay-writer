@@ -729,13 +729,90 @@ def _clean_audit_token(raw: object) -> str:
     return cleaned
 
 
+_AUDIT_STAGE_RANK: Final[dict[str, int]] = {
+    stage: idx for idx, stage in enumerate(_AUDIT_STAGE_ORDER)
+}
+
+
+def _normalize_audit_lane(
+    stage: object,
+    provider: object,
+    model: object,
+    prompt_version: object = "",
+) -> DecisionAuditLane | None:
+    if not isinstance(stage, str) or stage not in _AUDIT_STAGE_RANK:
+        return None
+    clean_provider = _clean_audit_token(provider)
+    clean_model = _clean_audit_token(model)
+    if not clean_provider or not clean_model:
+        return None
+    clean_prompt = _clean_audit_token(prompt_version)
+    return DecisionAuditLane(
+        stage=stage,
+        provider=clean_provider,
+        model=clean_model,
+        prompt_version=clean_prompt,
+    )
+
+
+def _finalize_audit_summary(
+    raw_lanes: list[DecisionAuditLane],
+    hop_count: int,
+    local_count: int,
+) -> DecisionAuditSummary | None:
+    deduped: list[DecisionAuditLane] = []
+    seen: set[tuple[str, str, str, str]] = set()
+    for lane in raw_lanes:
+        key = (lane.stage, lane.provider, lane.model, lane.prompt_version)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(lane)
+    deduped.sort(key=lambda lane: _AUDIT_STAGE_RANK[lane.stage])
+    safe_hop = max(0, hop_count)
+    safe_local = min(max(0, local_count), safe_hop)
+    if not deduped and safe_hop == 0:
+        return None
+    return DecisionAuditSummary(
+        lanes=tuple(deduped),
+        fallback_hop_count=safe_hop,
+        fallback_to_local_count=safe_local,
+    )
+
+
 def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
     if raw is None:
         return None
     if isinstance(raw, DecisionAuditSummary):
-        if not raw.lanes and raw.fallback_hop_count == 0:
+        raw_hop: Any = raw.fallback_hop_count
+        raw_local: Any = raw.fallback_to_local_count
+        if _has_any_float(raw_hop) or _has_any_float(raw_local):
             return None
-        return raw
+        lanes_from_obj: list[DecisionAuditLane] = []
+        raw_lane_seq: Any = raw.lanes
+        if not isinstance(raw_lane_seq, (str, bytes)) and isinstance(raw_lane_seq, Sequence):
+            for entry in raw_lane_seq:
+                if not isinstance(entry, DecisionAuditLane):
+                    continue
+                if _has_any_float(entry.stage) or _has_any_float(entry.provider):
+                    return None
+                if _has_any_float(entry.model) or _has_any_float(entry.prompt_version):
+                    return None
+                normalized = _normalize_audit_lane(
+                    entry.stage,
+                    entry.provider,
+                    entry.model,
+                    entry.prompt_version,
+                )
+                if normalized is not None:
+                    lanes_from_obj.append(normalized)
+        hop_int = _coerce_nonneg_int(raw_hop)
+        local_int = _coerce_nonneg_int(raw_local)
+        return _finalize_audit_summary(
+            lanes_from_obj,
+            hop_int if hop_int is not None else 0,
+            local_int if local_int is not None else 0,
+        )
     if not isinstance(raw, Mapping):
         return None
     if _has_any_float(raw):
@@ -751,19 +828,14 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
             for item in raw_entries:
                 if not isinstance(item, Mapping):
                     continue
-                provider = _clean_audit_token(item.get("provider"))
-                model = _clean_audit_token(item.get("model"))
-                if not provider or not model:
-                    continue
-                prompt_version = _clean_audit_token(item.get("prompt_version"))
-                lanes_out.append(
-                    DecisionAuditLane(
-                        stage=stage,
-                        provider=provider,
-                        model=model,
-                        prompt_version=prompt_version,
-                    )
+                normalized = _normalize_audit_lane(
+                    stage,
+                    item.get("provider"),
+                    item.get("model"),
+                    item.get("prompt_version"),
                 )
+                if normalized is not None:
+                    lanes_out.append(normalized)
 
     hop_count = 0
     local_count = 0
@@ -776,13 +848,7 @@ def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
             if hop.get("fallback_to_local") is True:
                 local_count += 1
 
-    if not lanes_out and hop_count == 0:
-        return None
-    return DecisionAuditSummary(
-        lanes=tuple(lanes_out),
-        fallback_hop_count=hop_count,
-        fallback_to_local_count=local_count,
-    )
+    return _finalize_audit_summary(lanes_out, hop_count, local_count)
 
 
 def _short_hex_sha(raw: object) -> str:

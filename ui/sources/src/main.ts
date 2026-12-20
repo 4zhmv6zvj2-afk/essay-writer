@@ -478,43 +478,52 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
   };
 }
 
-function pagesMatch(citPage: string | null, claimPage: string | null): boolean {
-  if (!citPage || !claimPage) {
-    return false;
+function splitPages(page: string | null): string[] {
+  if (!page) {
+    return [];
   }
-  const target = claimPage.trim();
-  if (!target) {
-    return false;
-  }
-  return citPage
+  return page
     .split(",")
     .map((p) => p.trim())
-    .includes(target);
+    .filter((p) => p.length > 0);
+}
+
+function pagesOverlap(left: string[], right: string[]): boolean {
+  if (left.length === 0 || right.length === 0) {
+    return false;
+  }
+  const rightSet = new Set(right);
+  return left.some((p) => rightSet.has(p));
 }
 
 function matchPlannedClaim(
   cit: SourceDraftCitation,
   plannedClaims: SourceUsageClaim[],
 ): SourceUsageClaim | null {
-  const withQuote = plannedClaims.filter((c) => c.quote_or_fact.trim().length > 0);
-  if (withQuote.length === 0) {
+  const withBacking = plannedClaims.filter((c) => c.quote_or_fact.trim().length > 0);
+  if (withBacking.length === 0) {
     return null;
   }
-  const inSection = withQuote.filter((c) => c.section_id && c.section_id === cit.section_id);
-  if (cit.page) {
-    const exactPage = inSection.filter((c) => pagesMatch(cit.page, c.page));
+  const inSection = withBacking.filter((c) => c.section_id && c.section_id === cit.section_id);
+  const citPages = splitPages(cit.page);
+  if (citPages.length > 0) {
+    const exactPage = inSection.filter((c) => pagesOverlap(citPages, splitPages(c.page)));
     if (exactPage.length > 0) {
       return exactPage[0];
     }
+    if (inSection.length === 1 && splitPages(inSection[0].page).length === 0) {
+      return inSection[0];
+    }
+    if (inSection.length === 0) {
+      const byPage = withBacking.filter((c) => pagesOverlap(citPages, splitPages(c.page)));
+      if (byPage.length === 1) {
+        return byPage[0];
+      }
+    }
+    return null;
   }
   if (inSection.length === 1) {
     return inSection[0];
-  }
-  if (inSection.length === 0 && cit.page) {
-    const byPage = withQuote.filter((c) => pagesMatch(cit.page, c.page));
-    if (byPage.length === 1) {
-      return byPage[0];
-    }
   }
   return null;
 }
