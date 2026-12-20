@@ -160,7 +160,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   ],
   "empty.noWordYet": [
     "Your finished Word file will appear here once approved and exported.",
-    "最終核准並匯出後，完成的 Word 檔會顯示在這裡。",
+    "最終確認並匯出後，完成的 Word 檔會顯示在這裡。",
     "最终批准并导出后，完成的 Word 文件会显示在这里。",
   ],
   "empty.noRevisionRounds": [
@@ -216,7 +216,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "flow.node.reviewer": ["Reviewer", "審閱", "审阅"],
   "flow.node.reviewerFull": ["Independent Reviewer", "獨立審閱", "独立审阅"],
   "flow.node.final": ["Final Word", "匯出 Word 檔", "导出 Word 文件"],
-  "flow.desc.you": ["Your notes & approvals", "你的筆記與核准", "你的笔记与批准"],
+  "flow.desc.you": ["Your notes & approvals", "你的筆記與確認", "你的笔记与批准"],
   "flow.desc.writer": ["Researches & drafts your essay", "檢索資料並撰寫論文草稿", "检索资料并撰写论文草稿"],
   "flow.desc.fact_check_no_ai": [
     "Checks quotes, page numbers & references against your PDFs (no AI)",
@@ -341,12 +341,12 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   // Role descriptions & badges
   "Final say · Approves plan & draft": [
     "Final say · Approves plan & draft",
-    "最終決定 · 核准大綱與草稿",
+    "最終決定 · 確認大綱與草稿",
     "最终决定 · 批准大纲与草稿",
   ],
   "Drafts essay · Cannot self-approve": [
     "Drafts essay · Cannot self-approve",
-    "撰寫論文 · 不可自行核准",
+    "撰寫論文 · 不可自行確認",
     "撰写论文 · 不可自行批准",
   ],
   "Automatic checks · No AI": ["Automatic checks · No AI", "自動查核 · 非 AI", "自动核查 · 非 AI"],
@@ -357,9 +357,9 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   ],
 
   // Role & edge status pills
-  "Ready to approve": ["Ready to approve", "待你核准", "待你批准"],
-  "Plan approved": ["Plan approved", "大綱已核准", "大纲已批准"],
-  "Draft approved": ["Draft approved", "草稿已核准", "草稿已批准"],
+  "Ready to approve": ["Ready to approve", "待你確認", "待你批准"],
+  "Plan approved": ["Plan approved", "大綱已確認", "大纲已批准"],
+  "Draft approved": ["Draft approved", "草稿已確認", "草稿已批准"],
   "Notes added": ["Notes added", "已加入筆記", "已加入笔记"],
   "Notes shared": ["Notes shared", "已分享筆記", "已分享笔记"],
   "Feedback added": ["Feedback added", "已加入回饋", "已加入反馈"],
@@ -386,7 +386,7 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   "Final Word ready ✓": ["Final Word ready ✓", "Word 檔已就緒 ✓", "Word 文件已就绪 ✓"],
   "Ready ✓": ["Ready ✓", "已就緒 ✓", "已就绪 ✓"],
   "Ready to export": ["Ready to export", "準備匯出", "准备导出"],
-  "Needs approval": ["Needs approval", "需要核准", "需要批准"],
+  "Needs approval": ["Needs approval", "需要確認", "需要批准"],
   "In review": ["In review", "審閱中", "审阅中"],
   Drafting: ["Drafting", "撰寫中", "撰写中"],
   "Not started": ["Not started", "尚未開始", "尚未开始"],
@@ -419,17 +419,17 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   ],
   "You approved the final draft. Export it to Word whenever you are ready.": [
     "You approved the final draft. Export it to Word whenever you are ready.",
-    "你已核准最終草稿，隨時可以匯出為 Word 檔。",
+    "你已確認最終草稿，隨時可以匯出為 Word 檔。",
     "你已批准最终草稿，随时可以导出为 Word 文件。",
   ],
   "Waiting for your final approval": [
     "Waiting for your final approval",
-    "等待你的最終核准",
+    "等待你的最終確認",
     "等待你的最终批准",
   ],
   "The Independent Reviewer approved your latest draft. Look it over and approve when ready.": [
     "The Independent Reviewer approved your latest draft. Look it over and approve when ready.",
-    "獨立審閱已通過你的最新草稿，檢查無誤後即可核准。",
+    "獨立審閱已通過你的最新草稿，檢查無誤後即可確認。",
     "独立审阅已通过你的最新草稿，检查无误后即可批准。",
   ],
   "Revisions in progress": ["Revisions in progress", "正在修訂草稿", "正在修订草稿"],
@@ -453,12 +453,12 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   "Not ready yet": ["Not ready yet", "尚未就緒", "尚未就绪"],
   "Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.": [
     "Your final Word file will appear here once your plan is approved, drafted, reviewed, and exported.",
-    "完成大綱核准、撰寫、審閱並匯出後，最終 Word 檔會顯示在這裡。",
+    "完成大綱確認、撰寫、審閱並匯出後，最終 Word 檔會顯示在這裡。",
     "完成大纲批准、撰写、审阅并导出后，最终 Word 文件会显示在这里。",
   ],
 
   // Common timeline event titles & summaries
-  "You approved the essay plan": ["You approved the essay plan", "你已核准論文大綱", "你已批准论文大纲"],
+  "You approved the essay plan": ["You approved the essay plan", "你已確認論文大綱", "你已批准论文大纲"],
   "You gave the go-ahead for the Writer to start drafting.": [
     "You gave the go-ahead for the Writer to start drafting.",
     "你已確認可以開始撰寫草稿。",
@@ -477,7 +477,7 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   ],
   "Moved straight to drafting with your approved essay plan.": [
     "Moved straight to drafting with your approved essay plan.",
-    "已根據已核准的論文大綱直接進入撰寫階段。",
+    "已根據已確認的論文大綱直接進入撰寫階段。",
     "已根据已批准的论文大纲直接进入撰写阶段。",
   ],
   "You shared tutor feedback": ["You shared tutor feedback", "你已分享導師回饋", "你已分享导师反馈"],
@@ -528,7 +528,7 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
     "獨立審閱已送出回饋供撰寫修改。",
     "独立审阅已发送反馈供撰写修改。",
   ],
-  "You approved the final draft": ["You approved the final draft", "你已核准最終草稿", "你已批准最终草稿"],
+  "You approved the final draft": ["You approved the final draft", "你已確認最終草稿", "你已批准最终草稿"],
   "You confirmed this draft is ready to export to Word.": [
     "You confirmed this draft is ready to export to Word.",
     "你已確認此草稿可匯出為 Word 檔。",
@@ -552,14 +552,14 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   ],
   "Please revise this section before final approval.": [
     "Please revise this section before final approval.",
-    "最終核准前請修訂此章節。",
+    "最終確認前請修訂此章節。",
     "最终批准前请修订此章节。",
   ],
 
   // Empty reasons
   "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here.": [
     "No activity saved yet. Approve your essay plan to see drafting, automatic checks, and independent review appear here.",
-    "尚未儲存進度紀錄。核准論文大綱後，撰寫、自動查核與獨立審閱流程會顯示在這裡。",
+    "尚未儲存進度紀錄。確認論文大綱後，撰寫、自動查核與獨立審閱流程會顯示在這裡。",
     "尚未保存进度记录。批准论文大纲后，撰写、自动核查与独立审阅流程会显示在这里。",
   ],
   "No essay projects found yet.": ["No essay projects found yet.", "尚未找到論文項目。", "尚未找到论文项目。"],
