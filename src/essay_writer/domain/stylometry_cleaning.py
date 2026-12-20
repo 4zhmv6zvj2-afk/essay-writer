@@ -16,9 +16,11 @@ _ENUM_NUMERAL_PAT: Final[str] = (
 )
 CJK_RE: Final[re.Pattern[str]] = re.compile(rf"[{_CJK_CHAR_CLASS}]")
 INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”')
-EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
+_EMAIL_BODY: Final[str] = (
+    r"[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
+EMAIL_RE: Final[re.Pattern[str]] = re.compile(rf"(?<![A-Za-z0-9._%+\-]){_EMAIL_BODY}")
+_EMAIL_AFTER_STOP_RE: Final[re.Pattern[str]] = re.compile(_EMAIL_BODY)
 _FULLWIDTH_EMAIL_TRANS: Final[dict[int, int]] = str.maketrans(
     {
         **{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)},
@@ -455,14 +457,30 @@ def sub_folded_emails(
     text: str,
     replacement: str,
     pattern: re.Pattern[str] = EMAIL_RE,
+    *,
+    after_stop_pattern: re.Pattern[str] | None = None,
 ) -> str:
     """Replace ASCII, full-width, small-form, and zero-width-split emails preserving prose and paths."""
     if "@" not in text and "＠" not in text and "﹫" not in text:
         return text
+    active_after_stop = after_stop_pattern
+    if active_after_stop is None and pattern.pattern == EMAIL_RE.pattern:
+        active_after_stop = _EMAIL_AFTER_STOP_RE
     folded, indices = _fold_for_email_scan(text)
     spans: list[tuple[int, int]] = []
     pos = 0
-    while (match := pattern.search(folded, pos)) is not None:
+    after_stop = False
+    while True:
+        match = (
+            active_after_stop.match(folded, pos)
+            if after_stop and active_after_stop is not None
+            else None
+        )
+        if match is None:
+            match = pattern.search(folded, pos)
+        after_stop = False
+        if match is None:
+            break
         f_start, f_end = match.span()
         f_end = _trim_cjk_stop_tail(text, folded, f_start, f_end, indices, pattern)
         if indices is not None:
@@ -472,8 +490,8 @@ def sub_folded_emails(
         if f_end < len(folded) and folded[f_end] == ".":
             orig_after = indices[f_end] if indices is not None else f_end
             if text[orig_after] in "。｡":
-                folded = f"{folded[:f_end]} {folded[f_end + 1 :]}"
                 pos = f_end + 1
+                after_stop = True
                 continue
         pos = f_end
     if not spans:

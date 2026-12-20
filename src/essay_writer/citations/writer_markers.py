@@ -27,6 +27,8 @@ _ITEM = re.compile(
 )
 _CJK_BRACKET_CLOSE = {"［": "］", "【": "】", "（": "）"}
 _ALL_OPEN_BRACKETS = ("[", "［", "【", "（")
+_ALL_BRACKET_CLOSE = {"[": "]", **_CJK_BRACKET_CLOSE}
+_CLOSE_TO_OPEN = {close_ch: open_ch for open_ch, close_ch in _ALL_BRACKET_CLOSE.items()}
 _CITED_IN_RE = re.compile(r"cited\s+in", re.IGNORECASE)
 _PAREN_CITE_LOCATOR_RE = re.compile(r"@S[1-9][0-9]*\s*[,，]\s*(?:pp?[.．]|第|[頁页])")
 _NARRATIVE_MARKER = re.compile(r"@S([1-9][0-9]*)")
@@ -608,18 +610,72 @@ _REF_QUICK_GATE_RE = re.compile(
 )
 
 
+def _cached_find_open(
+    text: str,
+    opener: str,
+    start: int,
+    open_cache: dict[str, int],
+) -> int:
+    cached = open_cache.get(opener)
+    if cached == -1 or (cached is not None and cached >= start):
+        return cached
+    pos = text.find(opener, start)
+    open_cache[opener] = pos
+    return pos
+
+
 def _find_next_open_bracket(
     text: str,
     start: int,
     active_opens: tuple[str, ...],
-    stop: int | None = None,
+    open_cache: dict[str, int],
 ) -> int:
     best = -1
     for opener in active_opens:
-        pos = text.find(opener, start) if stop is None else text.find(opener, start, stop)
+        pos = _cached_find_open(text, opener, start, open_cache)
         if pos >= 0 and (best < 0 or pos < best):
             best = pos
     return best
+
+
+def _build_bracket_closer_map(text: str) -> dict[int, int]:
+    """Map each bracket opener index to its same-type stack-matched closer index in O(N)."""
+    stacks: dict[str, list[int]] = {}
+    closers: dict[int, int] = {}
+    for pos, ch in enumerate(text):
+        if ch in _ALL_BRACKET_CLOSE:
+            stacks.setdefault(ch, []).append(pos)
+        elif (opener := _CLOSE_TO_OPEN.get(ch)) is not None:
+            stack = stacks.get(opener)
+            if stack:
+                closers[stack.pop()] = pos
+    return closers
+
+
+def _has_enclosing_nested_bracket(
+    text: str,
+    inner_start: int,
+    outer_end: int,
+    at: int,
+    active_opens: tuple[str, ...],
+    open_cache: dict[str, int],
+    closer_map: dict[int, int],
+) -> bool:
+    """True when a nested open bracket in ``[inner_start, at)`` actually encloses ``at``."""
+    for opener in active_opens:
+        pos = _cached_find_open(text, opener, inner_start, open_cache)
+        while 0 <= pos < at:
+            nested_end = closer_map.get(pos, -1)
+            if outer_end >= 0:
+                if at < nested_end < outer_end:
+                    return True
+            elif nested_end < 0 or nested_end > at:
+                return True
+            next_search = nested_end + 1 if nested_end >= 0 else pos + 1
+            if next_search >= at:
+                break
+            pos = text.find(opener, next_search, at)
+    return False
 
 
 def _looks_like_cjk_paren_citation(inner: str) -> bool:
@@ -641,11 +697,20 @@ def parse_markers(text: str) -> MarkerScan:
     spans: list[MarkerSpan] = []
     broken: list[str] = []
     active_opens = tuple(ch for ch in _ALL_OPEN_BRACKETS if ch in text)
-    closer_cache: dict[str, int] = {}
+    open_cache: dict[str, int] = {}
+    closer_map = (
+        _build_bracket_closer_map(text)
+        if any(ch in _CJK_BRACKET_CLOSE for ch in active_opens)
+        else {}
+    )
     index, length = 0, len(text)
+    at = text.find("@S", 0)
     while index < length:
-        bracket = _find_next_open_bracket(text, index, active_opens) if active_opens else -1
-        at = text.find("@S", index)
+        if at >= 0 and at < index:
+            at = text.find("@S", index)
+        bracket = (
+            _find_next_open_bracket(text, index, active_opens, open_cache) if active_opens else -1
+        )
         if bracket < 0 and at < 0:
             break
         if at >= 0 and (bracket < 0 or at < bracket):
@@ -698,14 +763,8 @@ def parse_markers(text: str) -> MarkerScan:
                 spans.append(MarkerSpan(bracket, chunk_end, "parenthetical", items, chunk))
             index = chunk_end
             continue
-        closer = _CJK_BRACKET_CLOSE[opener]
         inner_start = bracket + 1
-        cached = closer_cache.get(opener)
-        if cached == -1 or (cached is not None and cached >= inner_start):
-            end = cached
-        else:
-            end = text.find(closer, inner_start)
-            closer_cache[opener] = end
+        end = closer_map.get(bracket, -1)
         inner_end = length if end < 0 else end
         chunk_end = length if end < 0 else end + 1
         # `at` is already the earliest `@S` at or after `index` (and `bracket < at`).
@@ -715,8 +774,10 @@ def parse_markers(text: str) -> MarkerScan:
                 continue
             index = chunk_end
             continue
-        # Only descend into outer wrapper brackets when a nested open bracket precedes `@S`.
-        if _find_next_open_bracket(text, inner_start, active_opens, at) >= 0:
+        # Only descend into outer wrapper brackets when a nested bracket actually encloses `at`.
+        if _has_enclosing_nested_bracket(
+            text, inner_start, end, at, active_opens, open_cache, closer_map
+        ):
             index = inner_start
             continue
         inner = text[inner_start:inner_end]

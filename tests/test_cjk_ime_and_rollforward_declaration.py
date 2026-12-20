@@ -222,6 +222,15 @@ def test_fullwidth_email_negative_and_boundary_cases() -> None:
     assert voice_profile._strip_inline_sensitive_tokens(adversarial) == adversarial
     assert time.monotonic() - start < 1.0
 
+    # Long CJK-full-stop-chained email stream must stay strictly linear-time.
+    chained = "a@example.com。" * 5000
+    expected_diag = "[redacted]。" * 5000
+    expected_excerpt = "[redacted-email]。" * 5000
+    start = time.monotonic()
+    assert diag_redaction.redact_text(chained) == expected_diag
+    assert scrub_excerpt(chained, max_chars=len(expected_excerpt) + 10) == expected_excerpt
+    assert time.monotonic() - start < 0.5
+
 
 def test_anonymous_marking_front_text_blocks_fullwidth_email() -> None:
     contract = AssignmentContract(
@@ -370,23 +379,31 @@ def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
         "（Smith, 2020, cited\u3000in @S1; extra）",
         "（Smith, 2020, cited\tin @S1; extra）",
         "（Smith, 2020, cited  in @S1, Chapter 99",
+        "［（note） @S1, p. 999］",
+        "【[] @S1, p. 999】",
+        "（Smith, 2020, （a）, cited in @S1, p. 999）",
+        "［［note］ @S1, p. 999］",
     ):
         scan = parse_markers(f"研究指出{bad}。")
         assert scan.broken, f"Expected broken marker for {bad}"
 
-    # Unclosed repeated full-width brackets must stay linear-time.
-    for opener in ("（", "【", "［"):
+    # Repeated unclosed / deeply nested full-width brackets must stay linear-time.
+    for adversarial in (
+        "（" * 5000 + "@S1",
+        "【" * 5000 + "@S1",
+        "［" * 5000 + "@S1",
+        "【" + "（" * 5000 + "@S1",
+        "［" + "（" * 5000 + "@S1" + "］",
+    ):
         start = time.monotonic()
-        unclosed = opener * 5000 + "@S1"
-        scan = parse_markers(unclosed)
+        scan = parse_markers(adversarial)
         assert scan.broken
-        assert time.monotonic() - start < 1.0
+        assert time.monotonic() - start < 0.5
 
-    # Deeply nested closed full-width brackets stay linear-time.
     start = time.monotonic()
     deep_nested = "（" * 5000 + "@S1" + "）" * 5000
     assert parse_markers(deep_nested).ids == ("S1",)
-    assert time.monotonic() - start < 1.0
+    assert time.monotonic() - start < 0.5
 
     # Legitimate prose asides inside full-width parentheses remain narrative citations.
     aside = "政策（如 @S1 所述，香港樓價升咗三成）值得關注。"

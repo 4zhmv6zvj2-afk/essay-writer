@@ -89,9 +89,9 @@ _ENV_SECRETS = (
     "TYPESAFE_API_KEY",
     "XAI_API_KEY",
 )
-_EMAIL = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
-)
+_EMAIL_BODY = r"[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
+_EMAIL = re.compile(rf"(?<![A-Za-z0-9._%+\-]){_EMAIL_BODY}")
+_EMAIL_AFTER_STOP = re.compile(_EMAIL_BODY)
 _FULLWIDTH_EMAIL_TRANS = str.maketrans(
     {
         **{cp: cp - 0xFEE0 for cp in range(0xFF01, 0xFF5F)},
@@ -400,7 +400,14 @@ def _sub_emails(text: str, replacement: str) -> str:
     folded, indices = _fold_for_email_scan(text)
     spans: list[tuple[int, int]] = []
     pos = 0
-    while (match := _EMAIL.search(folded, pos)) is not None:
+    after_stop = False
+    while True:
+        match = _EMAIL_AFTER_STOP.match(folded, pos) if after_stop else None
+        if match is None:
+            match = _EMAIL.search(folded, pos)
+        after_stop = False
+        if match is None:
+            break
         f_start, f_end = match.span()
         f_end = _trim_cjk_stop_tail(text, folded, f_start, f_end, indices, _EMAIL)
         if indices is not None:
@@ -410,8 +417,8 @@ def _sub_emails(text: str, replacement: str) -> str:
         if f_end < len(folded) and folded[f_end] == ".":
             orig_after = indices[f_end] if indices is not None else f_end
             if text[orig_after] in "。｡":
-                folded = f"{folded[:f_end]} {folded[f_end + 1 :]}"
                 pos = f_end + 1
+                after_stop = True
                 continue
         pos = f_end
     if not spans:
