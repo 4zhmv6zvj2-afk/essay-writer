@@ -157,6 +157,10 @@ _UNRECOGNIZED_STAGE_MSG: Final[str] = (
     "I didn't recognise that stage. Choose Stage 4 (Verify and revise), or type Stage 1 (brief), "
     "Stage 2 (sources and plan), or Stage 3 (drafting)."
 )
+_FRESH_START_DOCX_REFUSAL_MSG: Final[str] = (
+    "Fresh start cannot be combined with an edited Word (.docx) file. "
+    "Remove the file to start fresh, or omit fresh_start to import your Word edits."
+)
 _FRESH_START_STAGE_REFUSAL_MSG: Final[str] = (
     "Fresh start can only begin at Stage 2 (Evidence and plan) or Stage 1 (Brief and voice). "
     "Omit fresh_start to revise an existing draft at Stage 3 or Stage 4."
@@ -258,17 +262,11 @@ def _remove_staging_tree(staging: Path, ws_root: Path) -> None:
 
 
 def _coerce_bool_arg(raw: object) -> bool:
-    """Parse a boolean ``fresh_start`` argument locally without importing from ``essay_writer.mcp``."""
+    """Accept only strict ``bool`` (or ``None`` as ``False``) for ``fresh_start``."""
     if raw is None:
         return False
     if isinstance(raw, bool):
         return raw
-    if isinstance(raw, str):
-        lowered = raw.strip().casefold()
-        if lowered in {"true", "1", "yes"}:
-            return True
-        if lowered in {"", "false", "0", "no"}:
-            return False
     raise ValueError("fresh_start must be a boolean.")
 
 
@@ -343,10 +341,7 @@ def roll_forward_sequence(
     module, parent_num = parsed
     if fresh_start:
         if edited_docx_path is not None:
-            raise ValueError(
-                "Fresh start cannot be combined with an edited Word (.docx) file. "
-                "Remove the file to start fresh, or omit fresh_start to import your Word edits."
-            )
+            raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
         if target_stage is None or (isinstance(target_stage, str) and not target_stage.strip()):
             stage = 2
         else:
@@ -701,15 +696,10 @@ def prepare_roll_forward_plan(
                 "Fresh start cannot be used with edited Word (.docx) uploads. "
                 "Use essay_project(action='clone', fresh_start=true) instead."
             )
-        if (
-            _optional_str(args, "source_path")
-            or _optional_str(args, "file_path")
-            or _optional_str(args, "name")
-        ):
-            raise ValueError(
-                "Fresh start cannot be combined with an edited Word (.docx) file. "
-                "Remove the file to start fresh, or omit fresh_start to import your Word edits."
-            )
+        for key in ("source_path", "file_path", "name"):
+            raw_val = args.get(key)
+            if raw_val is not None and (not isinstance(raw_val, str) or bool(raw_val.strip())):
+                raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
 
     raw_start_stage = args.get("start_stage")
     has_explicit_start_stage = raw_start_stage is not None and (

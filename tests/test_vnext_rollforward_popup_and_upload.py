@@ -1705,6 +1705,9 @@ def test_fresh_start_mcp_clone_refusals_stage_preview_reopen_and_popup_copy(
         {"file_path": str(edited_docx)},
         {"source_path": str(edited_docx)},
         {"name": "edited.docx"},
+        {"file_path": 123},
+        {"source_path": ["a.docx"]},
+        {"name": 456},
     ):
         res_file = dispatch_writer_tool(
             "essay_project",
@@ -1749,19 +1752,18 @@ def test_fresh_start_mcp_clone_refusals_stage_preview_reopen_and_popup_copy(
         assert res_stage.structured_content is not None
         assert res_stage.structured_content["error_code"] == "invalid-roll-forward-stage"
 
-    for bad_bool in ("maybe", 2, 1):
-        res_bool = dispatch_writer_tool(
-            "essay_project",
+    from essay_writer.engine.roll_forward import execute_roll_forward_payload
+
+    with pytest.raises(ValueError, match="fresh_start must be a boolean"):
+        execute_roll_forward_payload(
             {
-                "action": "clone",
+                "kind": "roll_forward",
                 "module": module,
-                "parent": v1_id,
-                "fresh_start": bad_bool,
-            },
+                "parent_id": v1_id,
+                "fresh_start": "false",
+                "target_stage": 2,
+            }
         )
-        assert res_bool.is_error is True, bad_bool
-        assert res_bool.structured_content is not None
-        assert res_bool.structured_content["error_code"] == "invalid-input"
 
     assert not sequence_dir(module, 2).exists()
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
@@ -1913,7 +1915,11 @@ def test_fresh_start_mcp_clone_refusals_stage_preview_reopen_and_popup_copy(
             {"const": "confirm", "title": f"Reopen {module} and start Version 5 (Recommended)"},
             {"const": "discard", "title": f"Cancel — keep {module} and Version 1 archived"},
         ]
-        assert "fresh-start" in reopen_props["other_stage"]["description"].casefold()
+        assert (
+            "to keep the selected stage (Stage 1 or Stage 2; brief and voice stay as-is on Stage 2)"
+            in reopen_props["other_stage"]["description"]
+        )
+        assert "fresh start" in reopen_props["other_stage"]["description"].casefold()
 
     anyio.run(_run_stage_preview)
 
@@ -1943,4 +1949,83 @@ def test_fresh_start_mcp_clone_refusals_stage_preview_reopen_and_popup_copy(
     s1_props = s1_req["params"]["requestedSchema"]["properties"]
     assert s1_props["decision"]["oneOf"][1]["title"] == "Cancel — keep Version 1 as it is"
     assert "Stage 2" in s1_props["other_stage"]["description"]
+
+    # Tampered string fresh_start is treated as non-fresh-start; bool target_stage=True falls back to Stage 2.
+    tampered_str_pending = PendingAction(
+        tx_id="tx-2222222222222222",
+        action="roll_forward",
+        summary="Tampered fresh_start",
+        diff_preview="Tampered payload",
+        base_ir_sha256="a" * 64,
+        payload={
+            "kind": "roll_forward",
+            "module": module,
+            "parent_id": v1_id,
+            "parent_num": 1,
+            "child_id": f"{module}-2",
+            "child_num": 2,
+            "target_stage": 2,
+            "fresh_start": "false",
+            "from_docx": False,
+            "parent_archived": True,
+        },
+        created_at="2026-07-01T00:00:00+00:00",
+    )
+    tampered_str_req = build_elicitation_request(tampered_str_pending)
+    assert tampered_str_req["params"]["requestedSchema"]["properties"]["decision"]["oneOf"][0][
+        "title"
+    ] == ("Stage 4 — Verify and revise (Recommended)")
+
+    bool_stage_pending = PendingAction(
+        tx_id="tx-3333333333333333",
+        action="roll_forward",
+        summary="Bool target_stage",
+        diff_preview="Bool stage payload",
+        base_ir_sha256="a" * 64,
+        payload={
+            "kind": "roll_forward",
+            "module": module,
+            "parent_id": v1_id,
+            "parent_num": 1,
+            "child_id": f"{module}-2",
+            "child_num": 2,
+            "target_stage": True,
+            "fresh_start": True,
+            "from_docx": False,
+            "parent_archived": True,
+        },
+        created_at="2026-07-01T00:00:00+00:00",
+    )
+    bool_stage_req = build_elicitation_request(bool_stage_pending)
+    assert bool_stage_req["params"]["requestedSchema"]["properties"]["decision"]["oneOf"][0][
+        "title"
+    ] == ("Stage 2 — Evidence and plan (Recommended)")
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
+
+
+@pytest.mark.parametrize(
+    "bad_bool",
+    ["true", "false", "yes", "no", "1", "0", "", "maybe", 1, 0, 2],
+)
+def test_fresh_start_rejects_non_boolean_values(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_bool: Any,
+) -> None:
+    module = "URB9611"
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    v1_id = f"{module}-1"
+    SequenceStore(v1_id).initialize()
+    res = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "clone",
+            "module": module,
+            "parent": v1_id,
+            "fresh_start": bad_bool,
+        },
+    )
+    assert res.is_error is True, repr(bad_bool)
+    assert res.structured_content is not None
+    assert res.structured_content["error_code"] == "invalid-input"
+    assert not sequence_dir(module, 2).exists()

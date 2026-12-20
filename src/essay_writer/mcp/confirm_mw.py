@@ -943,10 +943,11 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
         from_docx = bool(pending.payload.get("from_docx"))
-        fresh_start = bool(pending.payload.get("fresh_start"))
+        fresh_start = pending.payload.get("fresh_start") is True
         parent_archived = bool(pending.payload.get("parent_archived", True))
         if fresh_start:
-            target_stage = 1 if pending.payload.get("target_stage") == 1 else 2
+            raw_target = pending.payload.get("target_stage")
+            target_stage = 1 if (not isinstance(raw_target, bool) and raw_target == 1) else 2
             header = f"Start Version {child_num} (Fresh start)"
             if target_stage == 1:
                 lead = (
@@ -1058,10 +1059,11 @@ def build_elicitation_form_params(pending: PendingAction) -> types.ElicitRequest
         module = str(pending.payload.get("module") or "this module")
         parent_num = pending.payload.get("parent_num") or 1
         child_num = pending.payload.get("child_num") or 2
-        fresh_start = bool(pending.payload.get("fresh_start"))
+        fresh_start = pending.payload.get("fresh_start") is True
         other_desc = (
-            "Optional: leave blank for the selected fresh-start stage (default Stage 2), "
-            "or type Stage 1 (brief and voice) to change those too. "
+            "Optional: leave blank to keep the selected stage "
+            "(Stage 1 or Stage 2; brief and voice stay as-is on Stage 2), "
+            "or type Stage 1 if you also want to change the brief or voice. "
             "Stages 3–5 are not available for a fresh start."
             if fresh_start
             else "Optional: leave blank for the selected stage (default Stage 4), "
