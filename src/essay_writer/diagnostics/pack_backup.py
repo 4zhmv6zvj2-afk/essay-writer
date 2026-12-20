@@ -23,7 +23,6 @@ from typing import Any
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
     is_version_archived_readonly,
     sequence_db_path,
     validate_sequence_db_bytes,
@@ -36,7 +35,6 @@ from essay_writer.workspace.paths import (
     essay_dir,
     has_symlink_ancestor,
     refuse_absolute_symlink_chain,
-    work_dir,
 )
 
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
@@ -202,11 +200,6 @@ def create_sequence_backup(
 ) -> dict[str, Any]:
     """Create a native single-database backup snapshot of ``sequence.db`` with SHA-256 manifest."""
     validated_db = _validate_sequence_backup_db_path(essay_id, db_path)
-    folder = validated_db.parent if validated_db is not None else work_dir(essay_id)
-    if is_legacy_readonly_folder(folder):
-        raise PermissionError(
-            "This folder was created in a previous version of Essay Writer and is read-only."
-        )
     if is_version_archived_readonly(essay_id, db_path=validated_db):
         raise PermissionError("This completed essay version is archived and read-only.")
     store = SequenceStore(essay_id, db_path=validated_db)
@@ -350,11 +343,6 @@ def restore_sequence_backup(
 ) -> dict[str, Any]:
     """Verify and atomically restore ``sequence.db`` from a snapshot with zero legacy file writes."""
     validated_db = _validate_sequence_backup_db_path(essay_id, db_path)
-    folder = validated_db.parent if validated_db is not None else work_dir(essay_id)
-    if is_legacy_readonly_folder(folder):
-        raise PermissionError(
-            "This folder was created in a previous version of Essay Writer and is read-only."
-        )
     if is_version_archived_readonly(essay_id, db_path=validated_db):
         raise PermissionError("This completed essay version is archived and read-only.")
     verified = verify_sequence_backup(

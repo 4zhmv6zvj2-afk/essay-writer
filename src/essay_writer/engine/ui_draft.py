@@ -75,7 +75,6 @@ from essay_writer.store.sequence_db import (
     ArchivedSequenceError,
     ManuscriptHashMismatchError,
     SequenceStore,
-    is_legacy_readonly_folder,
     run_readonly_safe,
 )
 from essay_writer.workspace.paths import (
@@ -678,15 +677,9 @@ def load_draft_state(
                 active_essay_id=None,
                 summary=f"No readable essay project found for {req_id}.",
             )
-        if selected.is_legacy or selected.db_file is None:
-            return _empty_draft_state(
-                active_essay_id=req_id,
-                read_only=True,
-                summary=f"{req_id} uses a previous version format and is read-only.",
-            )
     else:
         selected = pick_default_project(projects)
-        if selected is None or selected.db_file is None:
+        if selected is None:
             return _empty_draft_state(summary="No essay projects found yet.")
 
     seq_id = selected.option.essay_id
@@ -1185,14 +1178,6 @@ def _validate_writable_essay(
             "invalid-input",
             "This essay database path cannot be a symlink.",
             "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        )
-
-    if is_legacy_readonly_folder(seq_folder):
-        raise DraftActionError(
-            "legacy-format-readonly",
-            "This project uses a previous version format and is read-only.",
-            "Create a new essay version to edit your draft.",
             essay_id=cleaned,
         )
 

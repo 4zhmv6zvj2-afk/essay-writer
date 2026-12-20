@@ -32,7 +32,6 @@ from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SOURCES_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
     run_readonly_safe,
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
@@ -861,12 +860,6 @@ def roll_forward_sequence(
                 raise ValueError(
                     "Cannot roll forward through a symbolic link in the essay workspace."
                 )
-
-    if is_legacy_readonly_folder(src_dir):
-        raise ValueError(
-            f"{parent_id} was created in a previous version of Essay Writer (read-only) "
-            "and cannot be rolled forward directly."
-        )
 
     src_db = src_dir / SEQUENCE_DB_NAME
     if src_db.is_symlink():

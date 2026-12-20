@@ -25,8 +25,6 @@ A response over the byte cap is not returned in part. A redirect stops after thr
 
 ## A sequence saved by an earlier 0.9 or 0.10 release
 
-Pre-update folders that have `state.json`, `draft.json`, `sources.json`, `tracking/stage.json`, or `.drafts/` without `sequence.db` are detected as **Previous version (read-only)** (`legacy-format-readonly`). Current vNext tools never alter those folders: existing PDFs and Word drafts remain safely untouched so students can finish them directly in Microsoft Word or start a fresh sequence in `sequence.db` format using the same brief and PDFs.
-
 When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loaders fill missing known fields in memory (`state-field-filled`), preserve unknown fields (`state-unknown-field`), and never rewrite damaged files (`state-damaged`).
 
 ## Verify a release in five minutes

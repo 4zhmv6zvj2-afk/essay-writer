@@ -1470,7 +1470,7 @@ def test_whole_module_delete_rematch1_binding_legacy_and_atomic_claim(
 ) -> None:
     """Rematch 1 regressions: strict preview-to-delete binding (no auto_save bypass),
     complete snapshot (uploads, sequence.db bytes, local_files), ledger cleanup on discard/stale,
-    legacy-format-readonly re-check on confirm, and atomic claim under concurrent confirms."""
+    and atomic claim under concurrent confirms."""
     import json
     import threading
 
@@ -1589,31 +1589,6 @@ def test_whole_module_delete_rematch1_binding_legacy_and_atomic_claim(
     assert res_disc.is_error is False
     assert essay_dir("PR6216").is_dir()
     assert not (ledger_dir / f"{fp_disc}.json").exists()
-
-    # 5. Legacy-format-readonly re-check on confirm: introducing a legacy folder under the module
-    #    between preview and confirm MUST refuse with legacy-format-readonly and clean up both tx & ledger!
-    _seed_sequence("PR6213", 1)
-    st_leg = dispatch_writer_tool("essay_project", {"action": "delete", "module": "PR6213"})
-    assert st_leg.is_error is False and st_leg.structured_content is not None
-    tx_leg = st_leg.structured_content["data"]["tx_id"]
-    pending_leg = load_module_delete_action(tx_leg)
-    assert pending_leg is not None
-    fp_leg = pending_leg.payload.get("internal_preview_fp")
-    assert isinstance(fp_leg, str) and (ledger_dir / f"{fp_leg}.json").is_file()
-    legacy_ver_dir = sequence_dir("PR6213", 2)
-    legacy_ver_dir.mkdir(parents=True, exist_ok=True)
-    (legacy_ver_dir / "state.json").write_text('{"stage": "brief"}\n', encoding="utf-8")
-
-    res_leg = dispatch_writer_tool(
-        "essay_draft",
-        {"action": "confirm_action", "essay_id": "PR6213", "tx_id": tx_leg},
-    )
-    assert res_leg.is_error is True and res_leg.structured_content is not None
-    assert res_leg.structured_content["error_code"] == "legacy-format-readonly"
-    assert essay_dir("PR6213").is_dir()
-    assert legacy_ver_dir.is_dir()
-    assert load_module_delete_action(tx_leg) is None
-    assert not (ledger_dir / f"{fp_leg}.json").exists()
 
     # 6. Atomic claim: concurrent confirms invoke on_confirm strictly once.
     _seed_sequence("PR6214", 1)

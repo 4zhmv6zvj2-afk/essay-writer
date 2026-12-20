@@ -25,7 +25,6 @@ from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.mcp.common import (
     coerce_bool,
-    legacy_readonly_refusal,
     make_result,
     optional_str,
     require_str,
@@ -476,9 +475,6 @@ def handle_compile(
     """Handle all ``essay_compile`` actions."""
     action = require_str(args, "action")
     seq_id = require_str(args, "essay_id", "an essay ID")
-    refused = legacy_readonly_refusal("essay_compile", action, seq_id, args)
-    if refused is not None:
-        return refused
     if action in _ARCHIVED_GUARDED_ACTIONS:
         archived_refused = version_archived_refusal("essay_compile", action, seq_id, args)
         if archived_refused is not None:

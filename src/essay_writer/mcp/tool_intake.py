@@ -35,7 +35,6 @@ from essay_writer.mcp.common import (
     handle_roll_forward_request,
     has_non_docx_upload_hint,
     legacy_next_step,
-    legacy_readonly_refusal,
     legacy_summary,
     make_result,
     optional_db_path,
@@ -856,16 +855,6 @@ def handle_intake(
     action = require_str(args, "action")
     essay_id = optional_str(args, "essay_id")
     module_arg = optional_str(args, "module")
-    refused = legacy_readonly_refusal(
-        "essay_intake",
-        action,
-        essay_id,
-        args,
-        extra_ids=(module_arg,),
-        check_module_versions=module_arg if essay_id is None else None,
-    )
-    if refused is not None:
-        return refused
     is_roll_forward_upload = action == "upload_file" and coerce_bool(
         args.get("rollForward"), default=False
     )

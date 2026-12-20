@@ -941,7 +941,7 @@ def test_security_refusals_and_bounds(tmp_path: Path, monkeypatch: pytest.Monkey
     _seed_project("URB7010-3", approve_plan=True, archive_version=True)
     _seed_project("ARC7010-1", approve_plan=True, archive_module=True)
 
-    # Legacy read-only folder (no sequence.db, legacy state.json)
+    # Folder without sequence.db (even with stale state.json) is treated as not-found
     legacy_dir = sequence_dir("URB7010", 5)
     legacy_dir.mkdir(parents=True, exist_ok=True)
     (legacy_dir / "state.json").write_text("{}", encoding="utf-8")
@@ -1004,7 +1004,7 @@ def test_security_refusals_and_bounds(tmp_path: Path, monkeypatch: pytest.Monkey
                 "essay_id": "URB7010-5",
                 "notes": [{"section_id": "intro", "text": "x"}],
             },
-            "legacy-format-readonly",
+            "not-found",
         ),
         (
             {

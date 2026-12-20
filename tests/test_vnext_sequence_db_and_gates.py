@@ -36,7 +36,6 @@ from essay_writer.engine.gates import count_manuscript_words, run_unified_gates
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
-    is_legacy_readonly_folder,
     sequence_db_path,
 )
 from essay_writer.word.render import render_word
@@ -516,26 +515,11 @@ def test_pending_tx_survives_multiday_pause_and_invalidates_only_on_ir_change(
     assert reopened.discard_pending_tx("tx-discard") is False
 
 
-def test_legacy_readonly_folder_detection_and_export_debug_snapshot(
+def test_export_debug_snapshot_includes_persisted_records(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = setup_workspace(tmp_path, monkeypatch)
-    legacy_id, legacy_folder = _make_sequence_folder(root, number=1)
-
-    # Empty folder is not a legacy folder.
-    assert is_legacy_readonly_folder(legacy_folder) is False
-
-    # Seed legacy state.json and sources.json without sequence.db -> strictly read-only legacy folder.
-    (legacy_folder / "sources.json").write_text(json.dumps({"entries": []}), encoding="utf-8")
-    (legacy_folder / "state.json").write_text(
-        json.dumps({"essay_id": legacy_id, "saved_pack": {"title": "Legacy Essay Title"}}),
-        encoding="utf-8",
-    )
-    assert is_legacy_readonly_folder(legacy_folder) is True
-    assert not (legacy_folder / SEQUENCE_DB_NAME).exists()
-
-    # A current vNext folder with sequence.db is NOT read-only legacy, and exports a clean debug snapshot.
-    seq_id, folder = _make_sequence_folder(root, number=2)
+    seq_id, _folder = _make_sequence_folder(root, number=2)
     store = SequenceStore(seq_id)
     store.save_evidence(_sample_evidence())
     saved_ms = store.save_manuscript(_sample_manuscript(seq_id))
@@ -550,7 +534,6 @@ def test_legacy_readonly_folder_detection_and_export_debug_snapshot(
             created_at="2026-12-10T10:00:00+00:00",
         )
     )
-    assert is_legacy_readonly_folder(folder) is False
 
     ro_store = SequenceStore.open_readonly(seq_id)
     snapshot = ro_store.export_debug_snapshot()
@@ -567,9 +550,8 @@ def test_export_debug_snapshot_handles_empty_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     root = setup_workspace(tmp_path, monkeypatch)
-    seq_id, folder = _make_sequence_folder(root, number=3)
+    seq_id, _folder = _make_sequence_folder(root, number=3)
 
-    assert is_legacy_readonly_folder(folder) is False
     empty_snap = SequenceStore.open_readonly(seq_id).export_debug_snapshot()
     assert empty_snap["exists"] is False
     assert empty_snap["manuscript_revisions"] == []
