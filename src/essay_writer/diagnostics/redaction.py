@@ -90,7 +90,7 @@ _ENV_SECRETS = (
     "XAI_API_KEY",
 )
 _EMAIL = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9-])"
 )
 _CREDENTIAL_URL = re.compile(r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@""")
 _BEARER = re.compile(

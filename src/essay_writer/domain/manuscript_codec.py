@@ -28,7 +28,14 @@ from essay_writer.domain.quote_grounding import (
 
 _MAX_PRINTED_PAGE_RANGE_SPAN: Final[int] = 512
 
-_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
+_FULLWIDTH_DIGIT_DASH_TRANS: Final[dict[int, int]] = str.maketrans(
+    "０１２３４５６７８９－～~〜",
+    "0123456789----",
+)
+_DIGIT_CHAR_PAT: Final[str] = r"[0-9０-９]"
+_DASH_CHAR_PAT: Final[str] = r"[-–—－～~〜]"
+_FULLWIDTH_DASH_WS_RE: Final[re.Pattern[str]] = re.compile(r"\s*[－～~〜]\s*")
+_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(_DASH_CHAR_PAT)
 _ROMAN_PAIRS: Final[tuple[tuple[int, str], ...]] = (
     (90, "xc"),
     (50, "l"),
@@ -120,7 +127,13 @@ def is_valid_page_locator(label: str, page: str) -> bool:
     return False
 
 
-_PAGE_SPAN_PAT: Final[str] = r"(?:\d+(?:\s*[-–—]\s*\d+)?|[ivxlc]{1,9}(?:\s*[-–—]\s*[ivxlc]{1,9})?)"
+_CJK_PAGE_PAT: Final[str] = (
+    rf"第\s*({_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?)\s*[頁页]"
+)
+_PAGE_SPAN_PAT: Final[str] = (
+    rf"(?:{_DIGIT_CHAR_PAT}+(?:\s*{_DASH_CHAR_PAT}\s*{_DIGIT_CHAR_PAT}+)?"
+    rf"|[ivxlc]{{1,9}}(?:\s*{_DASH_CHAR_PAT}\s*[ivxlc]{{1,9}})?)"
+)
 STRICT_ROMAN_PAT: Final[str] = (
     r"(?:m{1,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
     r"|(?:cm|cd|dc{0,3}|c{1,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})"
@@ -154,14 +167,26 @@ def is_non_page_locator(text: str) -> bool:
     return bool(cleaned) and _NON_PAGE_LOCATOR_RE.fullmatch(cleaned) is not None
 
 
-_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]")
+_CITE_SEMI_RE: Final[re.Pattern[str]] = re.compile(r"[;；]")
+_BRACKET_CITE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\[([^\[\]@]*+@S[1-9]\d*+[^\[\]]*+)\]"
+    r"|［([^［］@]*+@S[1-9]\d*+[^［］]*+)］"
+    r"|【([^【】@]*+@S[1-9]\d*+[^【】]*+)】"
+    r"|（([^（）@]*+@S[1-9]\d*+[^（）]*+)）"
+)
 _CITE_ITEM_RE: Final[re.Pattern[str]] = re.compile(
-    rf"@S([1-9]\d*)(?:,\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9])|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9])))?"
+    rf"@S([1-9]\d*)(?:[,，]\s*(?:(pp?)\.\s*({_PAGE_SPAN_PAT})(?![A-Za-z0-9０-９])"
+    rf"|{_CJK_PAGE_PAT}"
+    rf"|(?i:({NON_PAGE_LOCATOR_PAT}))(?![A-Za-z0-9])))?"
 )
 _CITE_ITEM_EXACT_RE: Final[re.Pattern[str]] = re.compile(
-    rf"\A@S([1-9]\d*)(?:,\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
+    rf"\A@S([1-9]\d*)(?:[,，]\s*(?:(p|pp)\.\s+({_PAGE_SPAN_PAT})"
+    rf"|{_CJK_PAGE_PAT}"
+    rf"|(?i:({NON_PAGE_LOCATOR_PAT}))))?\Z"
 )
-_CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(r",\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE)
+_CITED_IN_SEP_RE: Final[re.Pattern[str]] = re.compile(
+    r"[,，]\s*(?:as\s+)?cited\s+in\s+", re.IGNORECASE
+)
 _SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:,\s*|\s+)et\s+al\.?\Z", re.IGNORECASE
 )
@@ -660,11 +685,47 @@ _STOPWORDS: Final[frozenset[str]] = frozenset(
 )
 
 
+def _has_cite_bracket(text: str) -> bool:
+    return "[" in text or "［" in text or "【" in text or "（" in text
+
+
+def _bracket_match_inner(match: re.Match[str]) -> str:
+    return match.group(1) or match.group(2) or match.group(3) or match.group(4) or ""
+
+
+def _normalize_cjk_page_digits_and_dashes(raw: str) -> str:
+    collapsed = " ".join(raw.split())
+    if collapsed.isascii() and "~" not in collapsed:
+        return collapsed
+    return _FULLWIDTH_DASH_WS_RE.sub("-", collapsed).translate(_FULLWIDTH_DIGIT_DASH_TRANS)
+
+
+def _resolve_cite_item_page(item_match: re.Match[str]) -> tuple[bool, str | None]:
+    label = item_match.group(2)
+    page = item_match.group(3)
+    cjk_page = item_match.group(4)
+    non_page = item_match.group(5)
+    if page is not None:
+        norm_page = _normalize_cjk_page_digits_and_dashes(page)
+        if label is not None and not is_valid_page_locator(label, norm_page):
+            return False, None
+        return True, norm_page
+    if cjk_page is not None:
+        norm_page = _normalize_cjk_page_digits_and_dashes(cjk_page)
+        cjk_label = "pp" if _PAGE_RANGE_SEP_RE.search(norm_page) else "p"
+        if not is_valid_page_locator(cjk_label, norm_page):
+            return False, None
+        return True, norm_page
+    if non_page is not None:
+        return True, " ".join(non_page.split())
+    return True, None
+
+
 def strip_citation_markers(text: str) -> str:
     """Remove bracketed and narrative @S# citation markers from prose."""
     if "@S" not in text:
         return " ".join(text.split())
-    cleaned = _BRACKET_CITE_RE.sub(" ", text) if "[" in text else text
+    cleaned = _BRACKET_CITE_RE.sub(" ", text) if _has_cite_bracket(text) else text
     cleaned = _NARRATIVE_CITE_RE.sub(" ", cleaned)
     return " ".join(cleaned.split())
 
@@ -689,7 +750,7 @@ def replace_citation_markers_with_slots(
         return " ".join(text.split())
 
     def _replace_bracket(match: re.Match[str]) -> str:
-        inner = match.group(1)
+        inner = _bracket_match_inner(match)
         slots: list[str] = []
         seen: set[str] = set()
         if not mark_secondary:
@@ -700,7 +761,7 @@ def replace_citation_markers_with_slots(
                     seen.add(slot)
                     slots.append(slot)
         else:
-            for raw_part in inner.split(";"):
+            for raw_part in _CITE_SEMI_RE.split(inner):
                 stripped_part = raw_part.strip()
                 if not stripped_part:
                     continue
@@ -731,7 +792,7 @@ def replace_citation_markers_with_slots(
             return f"[{slot}]"
         return " "
 
-    replaced = _BRACKET_CITE_RE.sub(_replace_bracket, text) if "[" in text else text
+    replaced = _BRACKET_CITE_RE.sub(_replace_bracket, text) if _has_cite_bracket(text) else text
     replaced = _NARRATIVE_CITE_RE.sub(_replace_narrative, replaced)
     return " ".join(replaced.split())
 
@@ -785,9 +846,10 @@ def _parse_secondary_part(part: str) -> tuple[str, str | None, str, str] | None:
     left, right = halves[0].strip(), halves[1].strip()
     if not left or not right:
         return None
-    author_raw, sep, year_raw = left.rpartition(",")
-    if not sep:
+    sep_idx = max(left.rfind(","), left.rfind("，"))
+    if sep_idx < 0:
         return None
+    author_raw, year_raw = left[:sep_idx], left[sep_idx + 1 :]
     primary_author = " ".join(author_raw.strip().split())
     primary_year = " ".join(year_raw.strip().split())
     if not _is_valid_secondary_author(primary_author):
@@ -797,11 +859,9 @@ def _parse_secondary_part(part: str) -> tuple[str, str | None, str, str] | None:
     item_match = _CITE_ITEM_EXACT_RE.fullmatch(right)
     if item_match is None:
         return None
-    label, page, non_page = item_match.group(2), item_match.group(3), item_match.group(4)
-    if label is not None and (page is None or not is_valid_page_locator(label, page)):
+    valid, norm_page = _resolve_cite_item_page(item_match)
+    if not valid:
         return None
-    raw_loc = page if page is not None else non_page
-    norm_page = " ".join(raw_loc.split()) if raw_loc is not None else None
     return f"S{item_match.group(1)}", norm_page, primary_author, primary_year
 
 
@@ -813,13 +873,13 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
     events: list[tuple[int, CitationAnchor]] = []
     chars: list[str] | None = None
 
-    if "[" in text:
+    if _has_cite_bracket(text):
         for match in _BRACKET_CITE_RE.finditer(text):
             start, end = match.span()
             raw_bracket = match.group(0)
-            inner = match.group(1)
+            inner = _bracket_match_inner(match)
             offset = 0
-            for raw_part in inner.split(";"):
+            for raw_part in _CITE_SEMI_RE.split(inner):
                 part_start = start + 1 + offset
                 offset += len(raw_part) + 1
                 stripped_part = raw_part.strip()
@@ -843,15 +903,7 @@ def extract_citation_anchors(text: str) -> tuple[CitationAnchor, ...]:
                     continue
                 for item_match in _CITE_ITEM_RE.finditer(raw_part):
                     sid = f"S{item_match.group(1)}"
-                    label = item_match.group(2)
-                    page = item_match.group(3)
-                    non_page = item_match.group(4)
-                    if page is not None:
-                        page = " ".join(page.split())
-                        if label is not None and not is_valid_page_locator(label, page):
-                            page = None
-                    elif non_page is not None:
-                        page = " ".join(non_page.split())
+                    _valid, page = _resolve_cite_item_page(item_match)
                     events.append(
                         (
                             part_start + item_match.start(),
@@ -1087,7 +1139,7 @@ def split_sentences(paragraph: str) -> list[str]:
 def _strip_markers_raw(text: str) -> str:
     if "@S" not in text:
         return text
-    cleaned = _BRACKET_CITE_RE.sub(" ", text) if "[" in text else text
+    cleaned = _BRACKET_CITE_RE.sub(" ", text) if _has_cite_bracket(text) else text
     return _NARRATIVE_CITE_RE.sub(" ", cleaned)
 
 

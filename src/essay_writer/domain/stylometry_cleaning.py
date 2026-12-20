@@ -10,14 +10,25 @@ from essay_writer.domain.ir import SeedKind
 from essay_writer.domain.manuscript_codec import strip_citation_markers
 
 WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'\u2019][A-Za-z]+)*")
-CJK_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
+_CJK_CHAR_CLASS: Final[str] = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af"
+_ENUM_NUMERAL_PAT: Final[str] = (
+    r"(?:[0-9０-９]{1,2}|[一二三四五六七八九十百零〇壹貳贰參参肆伍陸陆柒捌玖拾]{1,3})"
 )
+CJK_RE: Final[re.Pattern[str]] = re.compile(rf"[{_CJK_CHAR_CLASS}]")
 INLINE_QUOTE_RE: Final[re.Pattern[str]] = re.compile(r'"[^"\n]{1,600}"|“[^”\n]{1,600}”')
 EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}\b"
+    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9-])"
 )
-BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[-*•–—]\s+|\d{1,2}[.)]\s+)")
+BULLET_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    rf"^(?:"
+    rf"[-*–—]\s+"
+    rf"|[•·・▪▫‣◦⁃](?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
+    rf"|{_ENUM_NUMERAL_PAT}(?:[.)](?:\s+|(?=[{_CJK_CHAR_CLASS}]))|[．）、]\s*)"
+    rf"|\({_ENUM_NUMERAL_PAT}\)(?:\s+|(?=[{_CJK_CHAR_CLASS}]))"
+    rf"|（{_ENUM_NUMERAL_PAT}）\s*"
+    rf"|[\u2460-\u2473]\s*"
+    rf")"
+)
 SHORTHAND_ARROW_RE: Final[re.Pattern[str]] = re.compile(r"(?:->|=>|\s/\s)")
 
 _PAREN_SPAN_RE: Final[re.Pattern[str]] = re.compile(r"\(([^()\n]{2,180})\)")
