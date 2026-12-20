@@ -239,14 +239,15 @@ def _render_mcp_row(
     return [
         f"    - id: {row_id}",
         "      name: '@deepseek-ai/dsh-mcp-client'",
-        f"      serverName: {server_name}",
-        "      transport: stdio",
-        f"      command: {command}",
-        f"      args: [{args_list}]",
-        "      env: !!js >-",
-        f"        {_render_dsh_env_js()}",
-        "      failOnStartupError: true",
-        f"      toolCallTimeoutMs: {timeout_ms}",
+        "      config:",
+        f"        serverName: {server_name}",
+        "        transport: stdio",
+        f"        command: {command}",
+        f"        args: [{args_list}]",
+        "        env: !!js >-",
+        f"          {_render_dsh_env_js()}",
+        "        failOnStartupError: true",
+        f"        toolCallTimeoutMs: {timeout_ms}",
     ]
 
 
@@ -648,10 +649,16 @@ def attach_dsh_plugin(
             "next_step": _manual_add_next_step(target),
         }
 
+    next_step = (
+        "If DeepSeek Harness Desktop was already running, reload the Essay Writer "
+        "plugin or restart DeepSeek Harness Desktop so the updated tools load."
+        if resolved_profile == "desktop"
+        else ""
+    )
     return {
         **base_result,
         "registered": True,
         "registration_status": "registered",
         "cli_path": str(cli),
-        "next_step": "",
+        "next_step": next_step,
     }

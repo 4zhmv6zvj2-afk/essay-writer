@@ -216,7 +216,11 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
 def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.install.dsh_plugin import dsh_launch_entry, render_dsh_cordis_patch
+    from essay_writer.install.dsh_plugin import (
+        _render_dsh_env_js,
+        dsh_launch_entry,
+        render_dsh_cordis_patch,
+    )
 
     quoted_dir = tmp_path / "student's venv" / "bin"
     quoted_dir.mkdir(parents=True)
@@ -236,6 +240,36 @@ def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     assert "id: essay-writer-mcp" in patch
     assert "id: essay-writer-reviewer-mcp" in patch
     assert "name: '@deepseek-ai/dsh-mcp-client'" in patch
+    # mcp-client plugin rows read their options from ``config``; flat row
+    # fields leave ``config`` undefined and fail activation on DSH 0.3.0-rc.4.
+    assert "      config:\n        serverName: essay_writer" in patch
+    assert "      config:\n        serverName: essay_reviewer" in patch
+    env_js = _render_dsh_env_js()
+    for server_name, args_list, timeout_ms in (
+        ("essay_writer", "['-m', 'essay_writer']", 300000),
+        ("essay_reviewer", "['-m', 'essay_writer', '--reviewer']", 120000),
+    ):
+        assert (
+            "      config:\n"
+            f"        serverName: {server_name}\n"
+            "        transport: stdio\n"
+            f"        command: {expected_escaped}\n"
+            f"        args: {args_list}\n"
+            "        env: !!js >-\n"
+            f"          {env_js}\n"
+            "        failOnStartupError: true\n"
+            f"        toolCallTimeoutMs: {timeout_ms}\n"
+        ) in patch
+    for flat_field in (
+        "serverName",
+        "transport",
+        "command",
+        "args",
+        "env",
+        "failOnStartupError",
+        "toolCallTimeoutMs",
+    ):
+        assert f"\n      {flat_field}:" not in patch
     assert "serverName: essay_writer" in patch
     assert "serverName: essay_reviewer" in patch
     assert "transport: stdio" in patch
@@ -448,6 +482,10 @@ def test_attach_dsh_plugin_writes_registers_verifies_and_is_idempotent(
     assert res["profile"] == "desktop"
     assert res["servers"] == ["essay_writer", "essay_reviewer"]
     assert len(res["written"]) == 5
+    assert res["next_step"] == (
+        "If DeepSeek Harness Desktop was already running, reload the Essay Writer "
+        "plugin or restart DeepSeek Harness Desktop so the updated tools load."
+    )
 
     written_files = sorted(
         p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()
@@ -477,6 +515,24 @@ def test_attach_dsh_plugin_writes_registers_verifies_and_is_idempotent(
     assert res2["registered"] is True
     assert res2["servers"] == ["essay_writer"]
     assert dsh_reviewer_enabled(target) is False
+
+    # Non-desktop profiles omit the desktop reload/restart reminder.
+    def fake_web_runner(argv: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        _write_registered_profile(dsh_home_dir, "web", target=target)
+        return subprocess.CompletedProcess(argv, 0, stdout="added\n", stderr="")
+
+    res_web = attach_dsh_plugin(
+        reviewer=True,
+        profile="web",
+        plugin_dir=target,
+        dsh_home_dir=dsh_home_dir,
+        which=lambda _n: str(cli),
+        runner=fake_web_runner,
+    )
+    assert res_web["ok"] is True
+    assert res_web["registered"] is True
+    assert res_web["profile"] == "web"
+    assert res_web["next_step"] == ""
 
     # Facade exports.
     assert first_run.attach_dsh_plugin is attach_dsh_plugin
@@ -845,6 +901,7 @@ def test_dsh_setup_guide_and_readme_link() -> None:
     assert "invoke_subagent" not in doc
     assert "|| undefined" not in doc
     assert re.search(r"\bsubagent\b|\bworkflow\b", doc, re.IGNORECASE)
+    assert "reload the Essay Writer plugin or restart DeepSeek Harness Desktop" in doc
 
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "docs/dsh-setup.md" in readme
