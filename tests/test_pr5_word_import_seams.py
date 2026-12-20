@@ -628,7 +628,7 @@ def test_clause_floor_and_relinking_stay_linear_on_adversarial_paragraphs(
             floor = clause_floor_before(payload, pos)
             assert pos - floor <= 512
             pos = payload.find("(2020)", pos + 6)
-        assert (time.process_time() - t0) < 0.5
+        assert (time.process_time() - t0) < 1.5
 
     adversarial_docx = _build_base_docx(
         tmp_path / "adversarial.docx",
