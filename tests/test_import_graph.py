@@ -772,7 +772,6 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
     {
         ("brief.brief_io", "citations.cite_open"),
         ("citations.cite_open", "word.docx_primitives"),
-        ("diagnostics.build_status", "diagnostics.debug_log"),
         ("install.first_run_install", "diagnostics.vnext_health"),
         ("install.python_bootstrap", "install.first_run"),
         ("server", "brief.vision"),

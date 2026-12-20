@@ -149,7 +149,7 @@ jobs:
           import pathlib
 
           import essay_writer
-          from essay_writer.diagnostics.build_status import tip_sheet
+          from essay_writer.runtime_data import tip_sheet_text
           from essay_writer.citations.referencing_guide import read_handbook
 
           package = pathlib.Path(essay_writer.__file__).parent
@@ -160,7 +160,7 @@ jobs:
               "runtime/referencing-harvard.md",
           ):
               assert (package / name).is_file(), f"wheel is missing {name}"
-          assert tip_sheet()["any"]["start"]
+          assert "start:" in tip_sheet_text()
           checked = read_handbook()
           assert checked["checked"] is True, checked
           print("wheel import ok:", essay_writer.__version__, package)

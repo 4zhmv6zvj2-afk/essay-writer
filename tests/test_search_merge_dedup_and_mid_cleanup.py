@@ -1,17 +1,11 @@
 """Targeted tests for search pdf_files merge, HTML entity decoding, PDF dedup,
-leftover filtering, Consensus quota-cap 429 handling, and mid-office process cleanup.
+leftover filtering, and Consensus quota-cap 429 handling.
 """
 
 from __future__ import annotations
 
-import atexit
 import io
 import json
-import os
-import signal
-import subprocess
-import sys
-import time
 import urllib.error
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,13 +20,6 @@ from helpers import (
     plant_gathered_source,
 )
 
-from essay_writer.diagnostics import build_status
-from essay_writer.diagnostics.build_status import (
-    complete_job,
-    finish_step,
-    join_mid_readers,
-    reset_status,
-)
 from essay_writer.research import downloads, safe_url, search
 from essay_writer.research.downloads import leftover_addresses, run_downloads
 from essay_writer.research.search import essay_dig
@@ -76,23 +63,6 @@ def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         safe_url, "_resolve_addresses", lambda host, port, clock=None: ["93.184.216.34"]
     )
-
-
-def _pid_alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        return False
-    return True
-
-
-def _wait_dead(pid: int, timeout: float = 3.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not _pid_alive(pid):
-            return True
-        time.sleep(0.05)
-    return not _pid_alive(pid)
 
 
 # ---------------------------------------------------------------------------
@@ -696,136 +666,6 @@ def test_consensus_quota_cap_429_redacts_secrets_and_short_circuits_remaining_sl
     assert len(slots) == 4
     for slot in slots:
         assert slot["consensus"]["refused"] == refused
-
-
-# ---------------------------------------------------------------------------
-# 6. Mid-office child process cleanup in build_status.py and stage_launch.py
-# ---------------------------------------------------------------------------
-
-
-def _spawn_sleeper(ignore_sigterm: bool = False) -> subprocess.Popen[bytes]:
-    if ignore_sigterm:
-        code = (
-            "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(60)\n"
-        )
-    else:
-        code = "import time; time.sleep(60)\n"
-    return subprocess.Popen(
-        [sys.executable, "-c", code],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-        close_fds=True,
-    )
-
-
-def test_mid_office_process_cleanup_on_complete_job_replacement_and_sigkill_fallback(
-    workspace: Path,
-) -> None:
-    del workspace
-    reset_status()
-    procs: list[subprocess.Popen[bytes]] = []
-    try:
-        seq = open_sequence()
-
-        # 1. complete_job terminates active child process group cleanly
-        p1 = _spawn_sleeper()
-        procs.append(p1)
-        assert _pid_alive(p1.pid)
-        build_status.begin_mid_build(seq, "gathering")
-        build_status.bind_job(seq, pid=p1.pid, stage="annotated-bibliography", shell="grok")
-        build_status.register_mid_process(seq, p1)
-        complete_job(seq)
-        assert _wait_dead(p1.pid), "complete_job did not terminate child process"
-
-        # 2. Replacement launch after finish_step (session closed, old child lingering) kills old child
-        p_old = _spawn_sleeper()
-        p_new = _spawn_sleeper()
-        procs.extend([p_old, p_new])
-        assert _pid_alive(p_old.pid) and _pid_alive(p_new.pid)
-
-        build_status.register_mid_process(seq, p_old)
-        # finish_step closes session WITHOUT killing p_old
-        finish_step(seq, "draft")
-        assert _pid_alive(p_old.pid)
-
-        # Registering a replacement process on the same sequence terminates lingering p_old
-        build_status.terminate_mid_process(seq, grace_seconds=0.2)
-        build_status.register_mid_process(seq, p_new)
-        assert _wait_dead(p_old.pid), "replacement launch did not terminate previous child"
-        assert _pid_alive(p_new.pid)
-
-        # 3. atexit cleanup helper terminates remaining active processes (including SIGTERM-ignoring)
-        p_stubborn = _spawn_sleeper(ignore_sigterm=True)
-        procs.append(p_stubborn)
-        seq2 = open_sequence()
-        build_status.register_mid_process(seq2, p_stubborn)
-        # Give child a brief moment to install SIG_IGN before terminating
-        time.sleep(0.15)
-        terminated = build_status.terminate_all_mid_processes(grace_seconds=0.2)
-        assert terminated >= 2
-        assert _wait_dead(p_new.pid)
-        assert _wait_dead(p_stubborn.pid)
-
-        # 4. Already-exited PID and mocked test Popen doubles never raise or kill real OS PIDs
-        build_status.register_mid_process(seq, p_old)  # already exited
-        assert build_status.terminate_mid_process(seq) is False
-
-        class _MinimalMockProc:
-            pid = 99999999
-            stdout = None
-
-        build_status.register_mid_process(seq, _MinimalMockProc())
-        assert build_status.terminate_mid_process(seq) is False
-
-        class _RichMockProc:
-            pid = 99999998
-
-            def __init__(self) -> None:
-                self.terminated = False
-                self.killed = False
-
-            def poll(self) -> int | None:
-                return 0 if self.killed else None
-
-            def terminate(self) -> None:
-                self.terminated = True
-
-            def wait(self, timeout: float | None = None) -> int:
-                del timeout
-                if not self.killed:
-                    raise subprocess.TimeoutExpired(cmd="mock", timeout=0.1)
-                return -9
-
-            def kill(self) -> None:
-                self.killed = True
-
-        rich = _RichMockProc()
-        build_status.register_mid_process(seq, rich)
-        assert build_status.terminate_mid_process(seq, grace_seconds=0.05) is True
-        assert rich.terminated is True
-        assert rich.killed is True
-    finally:
-        for proc in procs:
-            if proc.poll() is None:
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except OSError:
-                    pass
-                try:
-                    proc.wait(timeout=1.0)
-                except (subprocess.TimeoutExpired, OSError):
-                    pass
-        join_mid_readers(2.0)
-        reset_status()
-
-
-def test_build_status_registers_atexit_cleanup() -> None:
-    """build_status registers terminate_all_mid_processes with atexit."""
-    src = Path(build_status.__file__).read_text(encoding="utf-8")
-    assert "atexit.register(terminate_all_mid_processes)" in src
-    assert callable(atexit.register)
 
 
 # ---------------------------------------------------------------------------

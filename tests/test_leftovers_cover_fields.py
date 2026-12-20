@@ -19,7 +19,6 @@ from essay_writer.brief.assignment_gate import (
     study_defaults_allowed,
     title_page_cover_lines,
 )
-from essay_writer.brief.basics_opening import basics_pass_lines
 from essay_writer.brief.brief_checks import (
     BRIEF_GENRE,
     BRIEF_WORD_RULES,
@@ -54,7 +53,7 @@ def _silent_brief(module: str) -> str:
 
 
 def _stage_look(seq: str) -> str:
-    return "\n".join(basics_pass_lines(seq)) + "\nInitial notes on the task."
+    return "\n".join(assignment_silence_gaps(seq)) + "\nInitial notes on the task."
 
 
 def test_essay_cover_prints_custom_field_in_word_bytes(workspace):

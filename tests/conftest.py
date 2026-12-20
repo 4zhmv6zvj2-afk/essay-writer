@@ -76,7 +76,6 @@ def workspace(tmp_path):
     """One run folder. A mid-office reader still finishing stays on the previous folder."""
     from essay_writer.decisions.adapter import clear_decision_token_cache
     from essay_writer.decisions.audit_cache import reset_audit_cache_for_tests
-    from essay_writer.diagnostics.build_status import reset_status
     from essay_writer.workspace.paths import workspace_root_lock
 
     real_which = shutil.which
@@ -107,7 +106,6 @@ def workspace(tmp_path):
                     None if name in {"agent", "grok"} else real_which(name, *args, **kwargs)
                 ),
             )
-            reset_status()
         (tmp_path / "uploads").mkdir()
         (tmp_path / "Essay-writer").mkdir()
         try:
@@ -115,8 +113,6 @@ def workspace(tmp_path):
         finally:
             clear_decision_token_cache()
             reset_audit_cache_for_tests()
-            with workspace_root_lock():
-                reset_status()
 
 
 @pytest.fixture

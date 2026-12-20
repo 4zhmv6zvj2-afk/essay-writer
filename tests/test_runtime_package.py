@@ -6,7 +6,6 @@ import hashlib
 from pathlib import Path
 
 from essay_writer.citations.referencing_guide import read_handbook
-from essay_writer.diagnostics.build_status import tip_sheet
 from essay_writer.runtime_data import HANDBOOK, TIP_SHEET, handbook_text, tip_sheet_text
 
 REPO = Path(__file__).resolve().parents[1]
@@ -35,8 +34,8 @@ def test_tip_sheet_and_handbook_load_without_checkout_docs(monkeypatch, tmp_path
         "essay_writer.workspace.durable.repo_root",
         lambda: tmp_path / "not-a-checkout",
     )
-    loaded = tip_sheet()
-    assert loaded["any"]["start"]
+    loaded = tip_sheet_text()
+    assert "start:" in loaded
     checked = read_handbook()
     assert checked["checked"] is True
     assert checked["endnote"] == "Harvard"

@@ -192,7 +192,6 @@ def test_one_host_words_describe_grok_build_only() -> None:
         "docs/templates/bot.md",
         "docs/templates/mid-status.md",
         "src/essay_writer/runtime/mid-status.md",
-        "src/essay_writer/prompts/status/working.md",
         "src/essay_writer/prompts/install/operator.md",
         "src/essay_writer/prompts/vnext/instructions.md",
         "src/essay_writer/prompts/vnext/antigravity_skill.md",

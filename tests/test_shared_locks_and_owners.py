@@ -18,7 +18,6 @@ from helpers import ESSAY, open_sequence
 from essay_writer.brief import assignment_gate
 from essay_writer.citations import cite_open
 from essay_writer.diagnostics import (
-    build_status,
     debug_log,
     incident,
     operator_event,
@@ -203,38 +202,6 @@ def test_operator_and_incident_logs_handle_concurrent_emit_and_wipe(
     t1.join(5)
     t2.join(5)
     assert errors == []
-
-
-def test_build_status_prunes_exited_readers_and_bounds_delivered(workspace: Path) -> None:
-    build_status.reset_status()
-    try:
-        seq = open_sequence()
-        proc = subprocess.Popen(
-            [sys.executable, "-c", "print('mid-phase: sources')"],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-        )
-        build_status.follow_mid_process(
-            seq,
-            proc,
-            shell="Build",
-            report=lambda _eid, _kind: ["Found papers."],
-        )
-        build_status.join_mid_readers(5.0)
-        assert build_status._readers == []
-
-        # Bound _delivered across > _MAX_DELIVERED_SEQUENCES closed sequences while preserving recent inbox.
-        total = build_status._MAX_DELIVERED_SEQUENCES + 15
-        for idx in range(total):
-            sid = f"MOD9999AA-{idx + 1}"
-            build_status.deliver_student(sid, [f"Line {idx}"])
-            build_status._mark_closed(sid)
-        assert len(build_status._delivered) <= build_status._MAX_DELIVERED_SEQUENCES
-        last_id = f"MOD9999AA-{total}"
-        assert build_status.student_inbox(last_id) == [f"Line {total - 1}"]
-    finally:
-        build_status.reset_status()
 
 
 def test_mac_keys_dialog_preserves_concurrent_secret_update(

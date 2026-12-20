@@ -1,4 +1,4 @@
-"""Focused unit tests for surviving shared helpers: draft_length, roll_forward, user_place, basics_opening."""
+"""Focused unit tests for surviving shared helpers: draft_length, roll_forward, user_place."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ from pathlib import Path
 
 from helpers import ESSAY, open_sequence
 
-from essay_writer.brief import basics_opening
 from essay_writer.word.draft_length import (
     MODEL_LINE,
     fit_critical_reviews,
@@ -15,7 +14,7 @@ from essay_writer.word.draft_length import (
     trim_model_line,
 )
 from essay_writer.workspace import roll_forward, user_place
-from essay_writer.workspace.paths import essay_dir, work_dir
+from essay_writer.workspace.paths import work_dir
 
 
 def test_draft_length_trim_split_reopen_and_student_review_text() -> None:
@@ -191,28 +190,3 @@ def test_user_place_chat_place_master_word_and_finished_copies(
     assert user_place.documents_root(None) == docs
     monkeypatch.setenv("ESSAY_WRITER_MAC_DIR", "open")
     assert user_place.documents_root(None) is None
-
-
-def test_basics_opening_reads_seeds_and_blocks_missing_lines(workspace: Path) -> None:
-    """basics_opening reads assignment once, seeds missing lines, and blocks missing opening."""
-    del workspace
-    folder = essay_dir(ESSAY)
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "brief.md").write_text(
-        "Genre: report\nQuestion: How do maritime corridors manage congestion?\n",
-        encoding="utf-8",
-    )
-    seq = open_sequence()
-    opening = basics_opening.read_basics_opening(seq)
-    assert opening.active is True
-    assert any("report" in line.casefold() for line in opening.lines)
-    assert basics_opening.basics_pass_lines(seq) == opening.lines
-    assert basics_opening.standard_opening(seq)
-
-    text, seeded, seen = basics_opening.maybe_seed_basics_on_draft(
-        seq, "1", "preview", "Initial draft note.", minting=False
-    )
-    assert seeded is True and seen is not None
-    assert "\n".join(opening.lines) in text
-    assert basics_opening.basics_pass_block(seq, "Missing opening.") is not None
-    assert basics_opening.basics_pass_block(seq, text) is None
