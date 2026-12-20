@@ -1,0 +1,1152 @@
+"""Comprehensive tests for the interactive Draft tab backend, model, and MCP tools."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+import pytest
+from helpers import setup_workspace
+
+from essay_ui import build_draft_view
+from essay_writer.decisions.provenance_store import PROVENANCE_RUNS_FILENAME
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    CitationAnchor,
+    ClaimGraph,
+    ClaimNode,
+    ClaimSupportNote,
+    CoverSpec,
+    EvidenceCatalog,
+    EvidenceRecord,
+    EvidenceSpanRef,
+    ManuscriptIR,
+    ReviewVerdict,
+    RevisionTicket,
+    RubricRow,
+    SectionIR,
+    SentenceUnit,
+    WordBand,
+)
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
+from essay_writer.engine.ui_draft import (
+    MAX_FILTERED_SENTENCES,
+    DraftActionError,
+    edit_draft_sentence,
+    load_draft_state,
+)
+from essay_writer.mcp.schemas import (
+    ALL_WRITER_TOOL_SPECS,
+    REVIEWER_TOOL_SPECS,
+    WRITER_APP_TOOL_SPECS,
+    WRITER_TOOL_SPECS,
+)
+from essay_writer.mcp.server_vnext import dispatch_writer_tool
+from essay_writer.store.sequence_db import (
+    ArchivedSequenceError,
+    ManuscriptHashMismatchError,
+    SequenceStore,
+)
+from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir, sequence_dir
+
+
+def _make_contract() -> AssignmentContract:
+    return AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate urban greening policy.",
+        referencing_style="apa7",
+        word_band=WordBand(min_words=800, target_words=1000, max_words=1200),
+        cover_spec=CoverSpec(required_fields=("module_code",), optional_fields=()),
+        required_headings=("Introduction", "Analysis", "Conclusion"),
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=50.0,
+                top_band_description="Uses peer-reviewed sources accurately.",
+            ),
+        ),
+        gather_floor=2,
+    )
+
+
+def _make_evidence() -> EvidenceCatalog:
+    return EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Urban Canopy Cooling",
+                authors=("Chen, Lin", "Patel, Priya"),
+                year="2022",
+                journal="Urban Studies",
+                doi="10.1000/canopy.2022",
+                locator="10.1000/canopy.2022",
+                printed_pages=("44", "45"),
+                quotes=("Tree canopy lowers afternoon air temperatures by two degrees.",),
+                key_findings=("Urban canopies reduce peak heat.",),
+                retracted=False,
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Transit Equity Review",
+                authors=("Smith, Alice",),
+                year="2023",
+                journal="Transport Policy",
+                doi="10.1000/transit.2023",
+                locator="10.1000/transit.2023",
+                printed_pages=("12",),
+                quotes=("Fare rebates help low-income commuters.",),
+                key_findings=("Rebates support equitable access.",),
+                retracted=False,
+            ),
+        )
+    )
+
+
+def _seed_project(
+    ws: Path,
+    essay_id: str = "URB7010-1",
+    *,
+    num_extra_sentences: int = 0,
+    archive_version: bool = False,
+    archive_module: bool = False,
+) -> tuple[SequenceStore, ManuscriptIR, Path]:
+    del ws
+    module, num_str = essay_id.split("-")
+    seq_folder = sequence_dir(module, int(num_str))
+    seq_folder.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(essay_id)
+    store.initialize()
+    contract = _make_contract()
+    c_sha = store.save_contract(contract)
+    evidence = _make_evidence()
+    e_sha = store.save_evidence(evidence)
+    cg = ClaimGraph(
+        thesis_or_purpose="Evaluate urban greening and transit equity.",
+        nodes=(
+            ClaimNode(
+                claim_id="C1",
+                section_id="sec-1",
+                claim_text="Tree canopies cool dense neighbourhoods.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S1", page="44", quote_or_fact="two degrees"),
+                ),
+            ),
+            ClaimNode(
+                claim_id="C2",
+                section_id="sec-2",
+                claim_text="Fare rebates support equitable transit.",
+                rhetorical_move="synthesis",
+                evidence_refs=(
+                    EvidenceSpanRef(source_id="S2", page="12", quote_or_fact="low-income"),
+                ),
+            ),
+        ),
+    )
+    store.save_claim_graph(cg)
+    store.approve_plan(actor="student")
+
+    s1_units = [
+        SentenceUnit(
+            sentence_id="sec1-s1",
+            text="Tree canopy cools dense streets [@S1, p. 44].",
+            origin="assistant",
+            locked_citations=(
+                CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),
+            ),
+        ),
+        SentenceUnit(
+            sentence_id="sec1-s2",
+            text="District planners therefore expand shade corridors.",
+            origin="assistant",
+            locked_citations=(),
+        ),
+    ]
+    s2_units = [
+        SentenceUnit(
+            sentence_id="sec2-s1",
+            text="Fare rebates ease costs for commuters [@S2, p. 12].",
+            origin="assistant",
+            locked_citations=(
+                CitationAnchor(source_id="S2", page="12", raw_marker="[@S2, p. 12]"),
+            ),
+        ),
+    ]
+    for i in range(num_extra_sentences):
+        s2_units.append(
+            SentenceUnit(
+                sentence_id=f"sec2-x{i}",
+                text=f"Additional transit policy sentence number {i} mentions urban equity.",
+                origin="assistant",
+                locked_citations=(),
+            )
+        )
+
+    ms = ManuscriptIR(
+        sequence_id=essay_id,
+        revision=1,
+        contract_sha256=c_sha,
+        evidence_sha256=e_sha,
+        title="Urban Greening Policy",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Cooling Measures",
+                heading_locked_by_outline=True,
+                paragraphs=(tuple(s1_units),),
+            ),
+            SectionIR(
+                section_id="sec-2",
+                heading="Transit Equity",
+                heading_locked_by_outline=True,
+                paragraphs=(tuple(s2_units),),
+            ),
+        ),
+    )
+    saved = store.save_manuscript(ms, actor="assistant", summary="Initial draft")
+    if archive_version:
+        store.mark_version_archived(saved.ir_sha256, actor="system")
+    if archive_module:
+        (essay_dir(module) / ARCHIVED_NAME).write_text("archived\n", encoding="utf-8")
+    return store, saved, seq_folder
+
+
+def _write_decision_checks(seq_folder: Path, ir_sha256: str, items: list[dict[str, Any]]) -> None:
+    payload = {
+        "schema_version": 1,
+        "runs": [],
+        "verdicts": [],
+        "draft_claim_checks": {
+            "ir_sha256": ir_sha256,
+            "items": items,
+        },
+    }
+    (seq_folder / PROVENANCE_RUNS_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_draft_model_sanitizes_control_and_bidi_chars() -> None:
+    payload = build_draft_view(
+        active_essay_id="URB7010-1",
+        essay_title="Hello\u202e World\x07",
+        review_state="INVALID",
+        filter_mode="INVALID",
+        sections=[
+            {
+                "section_id": "sec-1",
+                "index": 1,
+                "heading": "Intro\x00",
+                "heading_subtitle": "Intro",
+                "word_count": 10,
+                "note_count": 0,
+                "drafted": True,
+            }
+        ],
+    )
+    assert payload.essay_title == "Hello World"
+    assert payload.review_state == "unreviewed"
+    assert payload.filter_mode == "section"
+    assert payload.sections[0].heading == "Intro"
+    assert payload.sections[0].heading_subtitle == ""
+
+
+def test_on_demand_single_section_loading_excludes_unselected_prose(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _seed_project(ws)
+
+    state = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert state.payload.selected_section_id == "sec-1"
+    assert len(state.payload.sections) == 2
+    assert len(state.payload.paragraphs) == 1
+
+    serialized = json.dumps(state.payload_dict)
+    assert "Tree canopy cools dense streets" in serialized
+    assert "Fare rebates ease costs for commuters" not in serialized
+    # Formatted APA 7 citation is rendered, raw marker removed from prose_text.
+    first = state.payload.paragraphs[0].sentences[0]
+    assert "[@S1" not in first.prose_text
+    assert "Chen" in first.display_text
+    assert "2022" in first.display_text
+    assert first.citation_summary != ""
+
+
+def test_cross_section_flagged_and_search_filtering_and_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws, num_extra_sentences=MAX_FILTERED_SENTENCES + 10)
+
+    verdict = ReviewVerdict(
+        ir_sha256=saved.ir_sha256,
+        passed=False,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(
+            RevisionTicket(
+                ticket_id="t1",
+                section_id="sec-2",
+                sentence_id="sec2-s1",
+                reason="Clarify commuter group.",
+                excerpt="Fare rebates",
+                suggested_action="Specify lower-income households.",
+                status="open",
+            ),
+        ),
+    )
+    store.save_review_verdict(verdict)
+
+    flagged = load_draft_state(essay_id="URB7010-1", flagged_only=True)
+    assert flagged.payload.filter_mode == "flagged"
+    assert flagged.payload.total_note_count == 1
+    assert flagged.payload.reviewer_note_count == 1
+    assert len(flagged.payload.paragraphs) == 1
+    assert flagged.payload.paragraphs[0].sentences[0].sentence_id == "sec2-s1"
+
+    searched = load_draft_state(essay_id="URB7010-1", query="urban equity")
+    assert searched.payload.filter_mode == "search"
+    assert searched.payload.truncated is True
+    total_returned = sum(len(p.sentences) for p in searched.payload.paragraphs)
+    assert total_returned == MAX_FILTERED_SENTENCES
+
+
+def test_exact_hash_gating_for_reviewer_and_decision_model_notes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, seq_folder = _seed_project(ws)
+
+    stale_sha = "f" * 64
+    # Record stale Reviewer verdict and stale Decision Model checks -> must NOT show.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=stale_sha,
+            passed=False,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            claim_support_notes=(
+                ClaimSupportNote(
+                    section_id="sec-1",
+                    sentence_id="sec1-s1",
+                    source_id="S1",
+                    essay_claim="Overstated claim.",
+                    source_says="Two degrees only.",
+                    severity="blocker",
+                ),
+            ),
+        )
+    )
+    _write_decision_checks(
+        seq_folder,
+        stale_sha,
+        [
+            {
+                "section_id": "sec-1",
+                "sentence_id": "sec1-s1",
+                "verdict": "overclaims",
+                "lane": "text",
+                "source_ids": ["S1"],
+            }
+        ],
+    )
+    stale_state = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert stale_state.payload.review_state == "unreviewed"
+    assert stale_state.payload.total_note_count == 0
+    assert stale_state.payload.paragraphs[0].sentences[0].notes == ()
+
+    # Now record BOTH on the exact current ir_sha256 -> MUST show.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=False,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            claim_support_notes=(
+                ClaimSupportNote(
+                    section_id="sec-1",
+                    sentence_id="sec1-s1",
+                    source_id="S1",
+                    essay_claim="Canopy effect overstated.",
+                    source_says="Afternoon drop of 2 C.",
+                    suggested_fix="Note afternoon temperatures.",
+                    severity="advisory",
+                ),
+            ),
+        )
+    )
+    _write_decision_checks(
+        seq_folder,
+        saved.ir_sha256,
+        [
+            {
+                "section_id": "sec-1",
+                "sentence_id": "sec1-s1",
+                "verdict": "contradicted",
+                "lane": "text",
+                "source_ids": ["S1"],
+            },
+            {
+                "section_id": "sec-1",
+                "sentence_id": "sec1-s2",
+                "verdict": "supported",
+                "lane": "text",
+                "source_ids": ["S1"],
+            },
+        ],
+    )
+    current_state = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert current_state.payload.review_state == "flagged"
+    assert current_state.payload.reviewer_note_count == 1
+    assert current_state.payload.decision_note_count == 1
+    assert current_state.payload.total_note_count == 2
+    s1_notes = current_state.payload.paragraphs[0].sentences[0].notes
+    assert {n.source_kind for n in s1_notes} == {"reviewer", "decision_model"}
+    # Supported Decision Model items do NOT become notes.
+    assert current_state.payload.paragraphs[0].sentences[1].notes == ()
+
+
+def test_edit_preserves_citation_lock_and_auto_invalidates_review_and_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, seq_folder = _seed_project(ws)
+
+    # Mark draft reviewed (clear) and approved for compile.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    store.approve_draft_for_compile(ir_sha256=saved.ir_sha256, actor="student")
+    _write_decision_checks(
+        seq_folder,
+        saved.ir_sha256,
+        [
+            {
+                "section_id": "sec-1",
+                "sentence_id": "sec1-s1",
+                "verdict": "overclaims",
+                "lane": "text",
+                "source_ids": ["S1"],
+            }
+        ],
+    )
+    before = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert before.payload.draft_approved_for_compile is True
+    assert before.payload.decision_note_count == 1
+
+    # Clear notes test: check clear state when zero notes + passing verdict.
+    _write_decision_checks(seq_folder, saved.ir_sha256, [])
+    clear_state = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert clear_state.payload.review_state == "clear"
+
+    # Edit sentence prose (without markers) -> preserves locked citation & invalidates approval/review.
+    after = edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved.ir_sha256,
+        text="Urban tree canopy cools dense neighbourhood streets.",
+    )
+    assert after.payload.ir_sha256 != saved.ir_sha256
+    assert after.payload.review_state == "unreviewed"
+    assert after.payload.draft_approved_for_compile is False
+    assert after.payload.decision_note_count == 0
+    assert store.is_draft_approved_for_compile(after.payload.ir_sha256) is False
+
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    updated_sent = latest.sections[0].paragraphs[0][0]
+    assert updated_sent.origin == "student_repaired"
+    assert updated_sent.text == "Urban tree canopy cools dense neighbourhood streets [@S1, p. 44]."
+    assert extract_citation_anchors(updated_sent.text) == updated_sent.locked_citations
+    assert latest.student_revision_log[-1].actor == "student"
+
+
+@pytest.mark.parametrize(
+    "bad_text",
+    [
+        "",
+        "   ",
+        "Injected marker [@S9].",
+        "Bare marker @S2 in prose.",
+        "Other marker @R1 in prose.",
+        "Bad control\x07 char.",
+        "Line\nbreak inside sentence.",
+        "Bidi\u202e spoof.",
+        "x" * 4001,
+    ],
+)
+def test_edit_rejects_invalid_and_injected_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_text: str
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _store, saved, _seq_folder = _seed_project(ws)
+
+    with pytest.raises(DraftActionError) as exc_info:
+        edit_draft_sentence(
+            essay_id="URB7010-1",
+            section_id="sec-1",
+            sentence_id="sec1-s1",
+            expected_ir_sha256=saved.ir_sha256,
+            text=bad_text,
+        )
+    assert exc_info.value.code in {"invalid-input", "citation-marker-not-allowed"}
+
+
+def test_optimistic_concurrency_and_archive_locks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+
+    # Stale hash at engine layer.
+    with pytest.raises(DraftActionError) as exc_info:
+        edit_draft_sentence(
+            essay_id="URB7010-1",
+            section_id="sec-1",
+            sentence_id="sec1-s1",
+            expected_ir_sha256="0" * 64,
+            text="Trying stale edit.",
+        )
+    assert exc_info.value.code == "stale-draft"
+
+    # Stale hash at store layer.
+    with pytest.raises(ManuscriptHashMismatchError):
+        store.save_manuscript_if_hash_matches(
+            saved,
+            expected_ir_sha256="1" * 64,
+            actor="student",
+        )
+
+    # Version archived refuses both store and engine.
+    store.mark_version_archived(saved.ir_sha256, actor="system")
+    with pytest.raises(ArchivedSequenceError):
+        store.save_manuscript_if_hash_matches(
+            saved,
+            expected_ir_sha256=saved.ir_sha256,
+            actor="student",
+        )
+    with pytest.raises(DraftActionError) as exc_arch:
+        edit_draft_sentence(
+            essay_id="URB7010-1",
+            section_id="sec-1",
+            sentence_id="sec1-s1",
+            expected_ir_sha256=saved.ir_sha256,
+            text="Should not save.",
+        )
+    assert exc_arch.value.code == "version-archived-readonly"
+
+    # Module archived refuses edit.
+    _seed_project(ws, essay_id="URB7020-1", archive_module=True)
+    m_state = load_draft_state(essay_id="URB7020-1")
+    assert m_state.payload.read_only is True
+    with pytest.raises(DraftActionError) as exc_mod:
+        edit_draft_sentence(
+            essay_id="URB7020-1",
+            section_id="sec-1",
+            sentence_id="sec1-s1",
+            expected_ir_sha256=m_state.payload.ir_sha256,
+            text="Should not save.",
+        )
+    assert exc_mod.value.code == "module-archived"
+
+
+def test_mcp_draft_tools_visibility_and_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert len(WRITER_TOOL_SPECS) == 7
+    assert len(REVIEWER_TOOL_SPECS) == 1
+    assert len(WRITER_APP_TOOL_SPECS) == 4
+
+    by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
+    for name in ("essay_ui_draft_state", "essay_ui_draft_edit_sentence"):
+        spec = by_name[name]
+        assert spec.meta == {"ui": {"visibility": ["app"]}}
+        assert spec.input_schema.get("additionalProperties") is False
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate({"unexpected": True}, spec.input_schema)
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _store, saved, _seq_folder = _seed_project(ws)
+
+    res_load = dispatch_writer_tool(
+        "essay_ui_draft_state",
+        {"essay_id": "URB7010-1", "section_id": "sec-1"},
+    )
+    assert res_load.is_error is False
+    assert isinstance(res_load.structured_content, dict)
+    data = res_load.structured_content["data"]
+    assert data["draft_version"] == saved.ir_sha256
+    assert data["selected_section_id"] == "sec-1"
+
+    # Edit via expected_version alias (used by bundled companion UI).
+    res_edit = dispatch_writer_tool(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "sentence_id": "sec1-s1",
+            "expected_version": saved.ir_sha256,
+            "text": "City canopy cools urban avenues.",
+        },
+    )
+    assert res_edit.is_error is False
+    assert isinstance(res_edit.structured_content, dict)
+    updated_data = res_edit.structured_content["data"]
+    assert updated_data["draft_version"] != saved.ir_sha256
+    assert updated_data["review_state"] == "unreviewed"
+
+    # Conflicting aliases must be rejected without echoing an unvalidated essay_id.
+    res_conflict = dispatch_writer_tool(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "BAD_ID/..",
+            "section_id": "sec-1",
+            "sentence_id": "sec1-s1",
+            "expected_ir_sha256": updated_data["draft_version"],
+            "expected_version": "0" * 64,
+            "text": "Should fail.",
+        },
+    )
+    assert res_conflict.is_error is True
+    assert res_conflict.structured_content["error_code"] == "invalid-input"
+    assert res_conflict.structured_content["essay_id"] is None
+
+    # Falsy alias must be rejected even when canonical is valid.
+    res_falsy = dispatch_writer_tool(
+        "essay_ui_draft_edit_sentence",
+        {
+            "essay_id": "URB7010-1",
+            "section_id": "sec-1",
+            "sentence_id": "sec1-s1",
+            "expected_ir_sha256": updated_data["draft_version"],
+            "expected_version": "",
+            "text": "Should fail.",
+        },
+    )
+    assert res_falsy.is_error is True
+    assert res_falsy.structured_content["error_code"] == "invalid-input"
+    assert res_falsy.structured_content["essay_id"] is None
+
+    # Reviewer seat refuses both app-only Draft tools.
+    from essay_writer.mcp.server_vnext import dispatch_reviewer_tool
+
+    for tool_name in ("essay_ui_draft_state", "essay_ui_draft_edit_sentence"):
+        r_res = dispatch_reviewer_tool(tool_name, {"essay_id": "URB7010-1"})
+        assert r_res.is_error is True
+        assert r_res.structured_content["error_code"] == "writer-seat-only"
+
+
+@pytest.mark.parametrize(
+    ("orig_text", "locked", "edited_prose", "expected_saved"),
+    [
+        (
+            "Cooling matters [@S1, p. 44] [@S2, p. 12].",
+            (
+                CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),
+                CitationAnchor(source_id="S2", page="12", raw_marker="[@S2, p. 12]"),
+            ),
+            "Shade and transit both matter.",
+            "Shade and transit both matter [@S1, p. 44] [@S2, p. 12].",
+        ),
+        (
+            "According to @S1, trees cool streets.",
+            (CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+            "According to Chen & Patel (2022), canopies cool avenues.",
+            "According to @S1, canopies cool avenues.",
+        ),
+        (
+            "According to @S1, trees cool streets.",
+            (CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+            "Canopies cool avenues.",
+            "Canopies cool avenues [@S1].",
+        ),
+        (
+            'He said "go." [@S1, p. 44]',
+            (CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),),
+            'She said "stay."',
+            'She said "stay." [@S1, p. 44]',
+        ),
+        (
+            "他說「好。」 [@S1, p. 44]",
+            (CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),),
+            "她說「可以。」",
+            "她說「可以。」 [@S1, p. 44]",
+        ),
+        (
+            "Wait... [@S1, p. 44]",
+            (CitationAnchor(source_id="S1", page="44", raw_marker="[@S1, p. 44]"),),
+            "Pause...",
+            "Pause... [@S1, p. 44]",
+        ),
+        (
+            "Duplicate @S1 and [@S1].",
+            (CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+            "Updated claim without duplicate markers.",
+            "Updated claim without duplicate markers [@S1].",
+        ),
+        (
+            "Markerless locked sentence.",
+            (CitationAnchor(source_id="S1", page="44", raw_marker=""),),
+            "Revised markerless sentence.",
+            "Revised markerless sentence [@S1, p. 44].",
+        ),
+    ],
+)
+def test_citation_reattachment_edge_cases_and_idempotency(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    orig_text: str,
+    locked: tuple[CitationAnchor, ...],
+    edited_prose: str,
+    expected_saved: str,
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    custom_ms = ManuscriptIR(
+        sequence_id=saved.sequence_id,
+        revision=saved.revision + 1,
+        contract_sha256=saved.contract_sha256,
+        evidence_sha256=saved.evidence_sha256,
+        title=saved.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Cooling Measures",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec1-s1",
+                            text=orig_text,
+                            origin="assistant",
+                            locked_citations=locked,
+                        ),
+                    ),
+                ),
+            ),
+            saved.sections[1],
+        ),
+    )
+    saved2 = store.save_manuscript(custom_ms, actor="assistant")
+
+    after = edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved2.ir_sha256,
+        text=edited_prose,
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    assert latest.sections[0].paragraphs[0][0].text == expected_saved
+
+    # Re-editing with the same prose is idempotent (no duplicate markers or periods).
+    edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=after.payload.ir_sha256,
+        text=edited_prose,
+    )
+    latest_again = store.load_latest_manuscript()
+    assert latest_again is not None
+    assert latest_again.sections[0].paragraphs[0][0].text == expected_saved
+
+
+@pytest.mark.parametrize(
+    ("bad_text", "expected_code"),
+    [
+        ("", "invalid-input"),
+        ("   ", "invalid-input"),
+        ("Bad control\x07 char.", "invalid-input"),
+        ("Line\nbreak inside sentence.", "invalid-input"),
+        ("Bidi\u202e spoof.", "invalid-input"),
+        ("Sep\u2028here.", "invalid-input"),
+        ("ZWSP\u200bhere.", "invalid-input"),
+        ("Func\u2061app.", "invalid-input"),
+        ("Inv\u2062times.", "invalid-input"),
+        ("Mong\u180evowel.", "invalid-input"),
+        ("Arab\u0600num.", "invalid-input"),
+        ("x" * 4001, "invalid-input"),
+        ("Injected marker [@S9].", "citation-marker-not-allowed"),
+        ("Bare marker @S2 in prose.", "citation-marker-not-allowed"),
+        ("Other marker @R1 in prose.", "citation-marker-not-allowed"),
+        ("Zero width @\u200bS99 marker.", "citation-marker-not-allowed"),
+        ("Bracket zw [\u200b@S99] marker.", "citation-marker-not-allowed"),
+        ("Fullwidth ＠Ｓ９ marker.", "citation-marker-not-allowed"),
+        ("Bare @S marker.", "citation-marker-not-allowed"),
+        ("Spaced @S 1 marker.", "citation-marker-not-allowed"),
+    ],
+)
+def test_exact_error_codes_and_unchanged_db_on_refusal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_text: str,
+    expected_code: str,
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+
+    with pytest.raises(DraftActionError) as exc_info:
+        edit_draft_sentence(
+            essay_id="URB7010-1",
+            section_id="sec-1",
+            sentence_id="sec1-s1",
+            expected_ir_sha256=saved.ir_sha256,
+            text=bad_text,
+        )
+    assert exc_info.value.code == expected_code
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    assert latest.ir_sha256 == saved.ir_sha256
+    assert latest.revision == saved.revision
+
+
+def test_legitimate_email_allowed_and_oversized_query_or_section_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _store, saved, _seq_folder = _seed_project(ws)
+
+    sample_email = "bob" + "@" + "x1.com"
+    ok_state = edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved.ir_sha256,
+        text=f"Contact {sample_email} for dataset access.",
+    )
+    assert ok_state.payload.ir_sha256 != saved.ir_sha256
+
+    with pytest.raises(DraftActionError) as q_exc:
+        load_draft_state(essay_id="URB7010-1", query="q" * 201)
+    assert q_exc.value.code == "invalid-input"
+
+    with pytest.raises(DraftActionError) as s_exc:
+        load_draft_state(essay_id="URB7010-1", section_id="s" * 129)
+    assert s_exc.value.code == "invalid-input"
+
+
+def test_concurrent_edits_and_stale_metadata_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+
+    # Seed stale approval/compile/reopen/pending_tx metadata.
+    store.approve_draft_for_compile(ir_sha256=saved.ir_sha256, actor="student")
+    store.record_compiled(
+        saved.ir_sha256,
+        deliverables={"docx_path": "essay.docx"},
+    )
+    store.set_meta("drafting_reopen_required", "1")
+    from essay_writer.domain.ir import PendingAction
+
+    store.save_pending_tx(
+        PendingAction(
+            tx_id="tx-stale-1",
+            action="approve_draft",
+            summary="Stale approval",
+            diff_preview="Old preview",
+            base_ir_sha256=saved.ir_sha256,
+            payload={"kind": "approve_draft"},
+            created_at="2026-01-01T00:00:00Z",
+        )
+    )
+
+    def _variant(label: str) -> ManuscriptIR:
+        return ManuscriptIR(
+            sequence_id=saved.sequence_id,
+            revision=saved.revision + 1,
+            contract_sha256=saved.contract_sha256,
+            evidence_sha256=saved.evidence_sha256,
+            title=f"Title {label}",
+            sections=saved.sections,
+        )
+
+    barrier = threading.Barrier(2)
+    results: list[str] = []
+    errors: list[Exception] = []
+    lock = threading.Lock()
+
+    def _worker(label: str) -> None:
+        barrier.wait()
+        try:
+            res = store.save_manuscript_if_hash_matches(
+                _variant(label),
+                expected_ir_sha256=saved.ir_sha256,
+                actor="student",
+                summary=f"Concurrent edit {label}",
+            )
+            with lock:
+                results.append(res.ir_sha256)
+        except Exception as exc:
+            with lock:
+                errors.append(exc)
+
+    t1 = threading.Thread(target=_worker, args=("A",))
+    t2 = threading.Thread(target=_worker, args=("B",))
+    t1.start()
+    t2.start()
+    t1.join()
+    t2.join()
+
+    assert len(results) == 1
+    assert len(errors) == 1
+    assert isinstance(errors[0], ManuscriptHashMismatchError)
+    new_sha = results[0]
+    assert store.is_draft_approved_for_compile(new_sha) is False
+    assert store.is_compiled_for(new_sha) is False
+    assert store.get_meta("compiled_deliverables_json") is None
+    assert store.get_meta("drafting_reopen_required") is None
+    assert store.list_pending_tx() == []
+    events = store.list_provenance_tail(10)
+    assert events[-1]["event_type"] == "manuscript_saved"
+    assert events[-1]["actor"] == "student"
+
+    # Module archive marker checked inside _write_tx().
+    (essay_dir("URB7010") / ARCHIVED_NAME).write_text("archived\n", encoding="utf-8")
+    with pytest.raises(ArchivedSequenceError):
+        store.save_manuscript_if_hash_matches(
+            _variant("C"),
+            expected_ir_sha256=new_sha,
+            actor="student",
+        )
+
+
+def test_review_state_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, seq_folder = _seed_project(ws)
+
+    # 1. Passing verdict with open ticket -> flagged.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(
+                RevisionTicket(
+                    ticket_id="t-open",
+                    section_id="sec-1",
+                    sentence_id="sec1-s1",
+                    reason="Clarify scope.",
+                    excerpt="",
+                    suggested_action="Tighten claim.",
+                    status="open",
+                ),
+            ),
+        )
+    )
+    st1 = load_draft_state(essay_id="URB7010-1")
+    assert st1.payload.review_state == "flagged"
+    assert st1.payload.reviewer_note_count == 1
+
+    # 2. Resolved ticket + passing verdict -> clear.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(
+                RevisionTicket(
+                    ticket_id="t-res",
+                    section_id="sec-1",
+                    sentence_id="sec1-s1",
+                    reason="Old issue.",
+                    excerpt="",
+                    suggested_action="Done.",
+                    status="resolved",
+                ),
+            ),
+        )
+    )
+    st2 = load_draft_state(essay_id="URB7010-1")
+    assert st2.payload.review_state == "clear"
+    assert st2.payload.total_note_count == 0
+
+    # 3. Failing verdict with 0 sentence notes -> flagged (never unreviewed).
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=False,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    st3 = load_draft_state(essay_id="URB7010-1")
+    assert st3.payload.review_state == "flagged"
+
+    # 4. Unknown-target ClaimSupportNote never silently dropped & blocks clear.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            claim_support_notes=(
+                ClaimSupportNote(
+                    section_id="sec-missing",
+                    sentence_id="sent-missing",
+                    source_id="S1",
+                    essay_claim="Orphaned claim note.",
+                    source_says="Check wording.",
+                    severity="advisory",
+                ),
+            ),
+        )
+    )
+    st4 = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert st4.payload.review_state == "flagged"
+    assert st4.payload.reviewer_note_count == 1
+    assert len(st4.payload.paragraphs[0].sentences[0].notes) == 1
+
+    # 5. Current-hash Decision Model mismatch blocks clear even with passing verdict.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+        )
+    )
+    _write_decision_checks(
+        seq_folder,
+        saved.ir_sha256,
+        [
+            {
+                "section_id": "sec-1",
+                "sentence_id": "sec1-s1",
+                "verdict": "overclaims",
+                "lane": "text",
+                "source_ids": ["S1"],
+            }
+        ],
+    )
+    st5 = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    assert st5.payload.review_state == "flagged"
+    assert st5.payload.decision_note_count == 1
+
+
+def test_disambiguated_narrative_citation_round_trip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    # Two same-author, same-year sources force year-suffix disambiguation (2022a / 2022b).
+    ev_disambig = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Canopy Cooling Alpha",
+                authors=("Chen, Lin",),
+                year="2022",
+                journal="Urban Studies",
+                doi="10.1000/chen.alpha",
+                locator="10.1000/chen.alpha",
+                printed_pages=("10",),
+                quotes=("Canopy lowers temperatures.",),
+                key_findings=("Alpha cooling result.",),
+                retracted=False,
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Canopy Cooling Beta",
+                authors=("Chen, Lin",),
+                year="2022",
+                journal="Urban Studies",
+                doi="10.1000/chen.beta",
+                locator="10.1000/chen.beta",
+                printed_pages=("20",),
+                quotes=("Shade improves comfort.",),
+                key_findings=("Beta cooling result.",),
+                retracted=False,
+            ),
+        )
+    )
+    e_sha = store.save_evidence(ev_disambig)
+    ms = ManuscriptIR(
+        sequence_id=saved.sequence_id,
+        revision=saved.revision + 1,
+        contract_sha256=saved.contract_sha256,
+        evidence_sha256=e_sha,
+        title=saved.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Cooling Measures",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec1-s1",
+                            text="According to @S1, cooling helps.",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            SectionIR(
+                section_id="sec-2",
+                heading="Transit Equity",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec2-s1",
+                            text="Shade also improves comfort [@S2, p. 20].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S2", page="20", raw_marker="[@S2, p. 20]"
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    saved2 = store.save_manuscript(ms, actor="assistant")
+
+    loaded = load_draft_state(essay_id="URB7010-1", section_id="sec-1")
+    sent_view = loaded.payload.paragraphs[0].sentences[0]
+    assert "2022a" in sent_view.prose_text
+    assert "2022a" in sent_view.display_text
+    assert sent_view.prose_text == sent_view.display_text
+
+    edited_prose = sent_view.prose_text.replace("cooling helps", "canopy cooling helps")
+    edit_draft_sentence(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        sentence_id="sec1-s1",
+        expected_ir_sha256=saved2.ir_sha256,
+        text=edited_prose,
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    updated_text = latest.sections[0].paragraphs[0][0].text
+    assert updated_text == "According to @S1, canopy cooling helps."
+    assert "[@S1]" not in updated_text
+    assert "[@S2]" not in updated_text

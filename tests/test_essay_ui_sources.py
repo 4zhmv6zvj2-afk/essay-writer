@@ -1669,7 +1669,14 @@ def test_sources_html_bundle_static_invariants() -> None:
         )
     # Check our own UI source files strictly (the bundled @modelcontextprotocol/ext-apps SDK
     # includes its own "[MCP Apps]" console warnings and role schema literal "assistant").
-    for ui_src in ("index.html", "main.ts", "i18n.ts", "styles.css", "writing_sheet.ts"):
+    for ui_src in (
+        "index.html",
+        "main.ts",
+        "i18n.ts",
+        "styles.css",
+        "writing_sheet.ts",
+        "draft.ts",
+    ):
         src_text = (REPO / "ui" / "sources" / "src" / ui_src).read_text(encoding="utf-8")
         for ui_jargon in (
             "ir_sha256",
@@ -1701,6 +1708,25 @@ def test_sources_html_bundle_static_invariants() -> None:
         )
     main_ts = (REPO / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
     assert "manualSwitchSeq" in main_ts and "selectedEssayId" in main_ts
+    draft_ts = (REPO / "ui" / "sources" / "src" / "draft.ts").read_text(encoding="utf-8")
+    assert "UNTRUSTED_FENCE_OPEN" in draft_ts
+    assert "UNTRUSTED_FENCE_CLOSE" in draft_ts
+    assert "sanitizeSingleLine(" in draft_ts
+    for draft_forbidden in (
+        ".innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "fetch(",
+        "localStorage",
+        "sessionStorage",
+        "http://",
+        "https://",
+    ):
+        assert draft_forbidden not in draft_ts, (
+            f"Forbidden pattern found in ui/sources/src/draft.ts: {draft_forbidden}"
+        )
     assert (
         "decision_ai_audit?.lanes"
         not in main_ts.split("function buildProofPanel")[0].split(

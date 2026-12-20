@@ -67,6 +67,7 @@ from essay_writer.store.sequence_db_recovery import (
 )
 from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
     STAGE_POINTER_REL,
     STATE_FILENAME,
     sequence_number,
@@ -99,6 +100,14 @@ _MAX_TUTOR_DATE_CHARS: Final[int] = 64
 _MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
 _PARTIAL_STAGING_DIR_RE: Final[re.Pattern[str]] = re.compile(r"^\.[1-9][0-9]*\.partial\Z")
+
+
+class ManuscriptHashMismatchError(ValueError):
+    """Raised when a conditional manuscript write observes a stale revision hash."""
+
+
+class ArchivedSequenceError(ValueError):
+    """Raised when a write targets an archived, read-only essay version."""
 
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (
@@ -1170,6 +1179,114 @@ class SequenceStore:
                 },
                 created_at=now,
             )
+        return saved
+
+    def save_manuscript_if_hash_matches(
+        self,
+        manuscript: ManuscriptIR,
+        *,
+        expected_ir_sha256: str,
+        actor: str = "student",
+        summary: str = "",
+    ) -> ManuscriptIR:
+        """Atomically persist a manuscript revision only if the latest hash still matches.
+
+        Inside a single write transaction this verifies the version is not archived,
+        checks the latest stored ``ir_sha256`` equals ``expected_ir_sha256``, writes
+        ``max_rev + 1``, clears stale approval/compile/reopen metadata tied to old
+        hashes, and records a ``manuscript_saved`` provenance event.
+        """
+        if not isinstance(manuscript, ManuscriptIR):
+            raise TypeError(f"manuscript must be ManuscriptIR, got {type(manuscript).__name__}")
+        expected = expected_ir_sha256.strip().lower() if isinstance(expected_ir_sha256, str) else ""
+        if not expected:
+            raise ManuscriptHashMismatchError("Expected draft version hash is required.")
+        now = _utc_now_iso()
+        try:
+            with self._write_tx() as conn:
+                archived_row = conn.execute(
+                    "SELECT value FROM meta WHERE key = ?",
+                    (_VERSION_ARCHIVED_META_KEY,),
+                ).fetchone()
+                if archived_row is not None and str(archived_row[0]) == "1":
+                    raise ArchivedSequenceError(
+                        "This completed essay version is archived and read-only."
+                    )
+                archive_dirs = [self._db_path.parent]
+                if self._db_path.parent.parent.name == "versions":
+                    archive_dirs.append(self._db_path.parent.parent.parent)
+                for candidate_dir in archive_dirs:
+                    marker = candidate_dir / ARCHIVED_NAME
+                    if marker.is_symlink() or marker.exists():
+                        raise ArchivedSequenceError("This module is archived and read-only.")
+
+                latest_row = conn.execute(
+                    "SELECT revision, ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
+                ).fetchone()
+                if latest_row is None:
+                    raise ManuscriptHashMismatchError("No saved draft exists yet.")
+                max_rev = int(latest_row[0])
+                latest_sha = str(latest_row[1]).strip().lower()
+                if latest_sha != expected:
+                    raise ManuscriptHashMismatchError(
+                        "The draft was updated since you opened it. Refresh and try again."
+                    )
+
+                target_rev = max_rev + 1
+                saved = ManuscriptIR(
+                    sequence_id=manuscript.sequence_id,
+                    revision=target_rev,
+                    contract_sha256=manuscript.contract_sha256,
+                    evidence_sha256=manuscript.evidence_sha256,
+                    title=manuscript.title,
+                    sections=manuscript.sections,
+                    rejected_source_ids=manuscript.rejected_source_ids,
+                    seed_notes=manuscript.seed_notes,
+                    student_revision_log=manuscript.student_revision_log,
+                )
+                conn.execute(
+                    """
+                    INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    (saved.revision, saved.ir_sha256, saved.canonical_json(), now),
+                )
+                conn.execute(
+                    "DELETE FROM pending_tx WHERE base_ir_sha256 != '' AND base_ir_sha256 != ?",
+                    (saved.ir_sha256,),
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ? AND value != ?",
+                    (_DRAFT_APPROVED_META_KEY, saved.ir_sha256),
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ? AND value != ?",
+                    (_COMPILED_IR_META_KEY, saved.ir_sha256),
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ? AND NOT EXISTS "
+                    "(SELECT 1 FROM meta WHERE key = ? AND value = ?)",
+                    (_COMPILED_DELIVERABLES_META_KEY, _COMPILED_IR_META_KEY, saved.ir_sha256),
+                )
+                conn.execute(
+                    "DELETE FROM meta WHERE key = ?", (_DRAFTING_REOPEN_REQUIRED_META_KEY,)
+                )
+                self._insert_provenance(
+                    conn,
+                    event_type="manuscript_saved",
+                    actor=actor,
+                    summary=summary or f"Saved manuscript revision {saved.revision}",
+                    details={
+                        "revision": saved.revision,
+                        "ir_sha256": saved.ir_sha256,
+                        "section_count": len(saved.sections),
+                    },
+                    created_at=now,
+                )
+        except PermissionError as exc:
+            if "archived" in str(exc).lower():
+                raise ArchivedSequenceError(str(exc)) from exc
+            raise
         return saved
 
     @staticmethod

@@ -20,6 +20,20 @@ from essay_ui.activity_model import (
     RoleId,
     build_activity_view,
 )
+from essay_ui.draft_model import (
+    DRAFT_VIEW_SCHEMA_VERSION,
+    DraftCitationRef,
+    DraftFilterMode,
+    DraftNoteSeverity,
+    DraftNoteSourceKind,
+    DraftParagraphView,
+    DraftReviewState,
+    DraftSectionSummary,
+    DraftSentenceNote,
+    DraftSentenceView,
+    DraftViewPayload,
+    build_draft_view,
+)
 from essay_ui.resources import (
     MAX_UI_HTML_BYTES,
     OS_ROOT_SYMLINK_NAMES,
@@ -58,6 +72,7 @@ from essay_ui.writing_sheet_model import (
 
 __all__ = [
     "ACTIVITY_VIEW_SCHEMA_VERSION",
+    "DRAFT_VIEW_SCHEMA_VERSION",
     "MAX_UI_HTML_BYTES",
     "OS_ROOT_SYMLINK_NAMES",
     "SOURCES_VIEW_SCHEMA_VERSION",
@@ -78,6 +93,16 @@ __all__ = [
     "DecisionCheckPill",
     "DecisionCheckStageSummary",
     "DecisionChecksSummary",
+    "DraftCitationRef",
+    "DraftFilterMode",
+    "DraftNoteSeverity",
+    "DraftNoteSourceKind",
+    "DraftParagraphView",
+    "DraftReviewState",
+    "DraftSectionSummary",
+    "DraftSentenceNote",
+    "DraftSentenceView",
+    "DraftViewPayload",
     "EssayProjectOption",
     "FinalWordReadiness",
     "FlowNodeId",
@@ -98,6 +123,7 @@ __all__ = [
     "WritingSheetStatus",
     "WritingSheetViewPayload",
     "build_activity_view",
+    "build_draft_view",
     "build_sources_view",
     "build_writing_sheet_view",
     "load_sources_html",

@@ -73,6 +73,10 @@ from essay_writer.mcp.tool_project import handle_project
 from essay_writer.mcp.tool_research import handle_research
 from essay_writer.mcp.tool_review import handle_review
 from essay_writer.mcp.tool_system import handle_system
+from essay_writer.mcp.tool_ui_draft import (
+    handle_ui_draft_edit_sentence,
+    handle_ui_draft_state,
+)
 from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
 from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
@@ -205,6 +209,10 @@ def dispatch_writer_tool(
             return handle_ui_sources_state(args)
         if name == "essay_ui_writing_sheet":
             return handle_ui_writing_sheet(args, client_capabilities=client_capabilities)
+        if name == "essay_ui_draft_state":
+            return handle_ui_draft_state(args)
+        if name == "essay_ui_draft_edit_sentence":
+            return handle_ui_draft_edit_sentence(args)
         return make_result(
             tool=name,
             action=action or "unknown",

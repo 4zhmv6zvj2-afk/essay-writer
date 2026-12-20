@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Final
 
 _BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+_INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
+    frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
 )
 _HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 
@@ -95,25 +99,29 @@ _WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
 _REDUNDANT_COMMA_RE: Final[re.Pattern[str]] = re.compile(r",\s*,+")
 
 
+def _is_forbidden_format_or_sep(ch: str) -> bool:
+    code = ord(ch)
+    return (
+        code <= 0x1F
+        or code == 0x7F
+        or (0x80 <= code <= 0x9F)
+        or ch in _INVISIBLE_FORMAT_AND_SEP_CHARS
+        or unicodedata.category(ch) == "Cf"
+    )
+
+
 def strip_control_and_bidi(text: str) -> str:
     return "".join(
-        " " if ord(ch) in (0x09, 0x0A, 0x0D) else ch
+        " " if ord(ch) in (0x09, 0x0A, 0x0D) or ch in ("\u2028", "\u2029") else ch
         for ch in text
         if ord(ch) in (0x09, 0x0A, 0x0D)
-        or (
-            ord(ch) > 0x1F
-            and ord(ch) != 0x7F
-            and not (0x80 <= ord(ch) <= 0x9F)
-            and ch not in _BIDI_CONTROL_CHARS
-        )
+        or ch in ("\u2028", "\u2029")
+        or not _is_forbidden_format_or_sep(ch)
     )
 
 
 def has_forbidden_control_or_bidi(text: str) -> bool:
-    return any(
-        ord(ch) <= 0x1F or ord(ch) == 0x7F or (0x80 <= ord(ch) <= 0x9F) or ch in _BIDI_CONTROL_CHARS
-        for ch in text
-    )
+    return any(_is_forbidden_format_or_sep(ch) for ch in text)
 
 
 def sanitize_student_text(text: object, *, max_chars: int = MAX_TEXT_CHARS) -> str:
