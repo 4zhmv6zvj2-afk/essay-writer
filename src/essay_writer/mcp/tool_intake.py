@@ -737,7 +737,6 @@ def _action_voice_profile_clear(ctx: _IntakeContext) -> types.CallToolResult:
             previewFingerprint=fp,
         ),
         requested_step=optional_str(ctx.args, "step"),
-        preview_fingerprint=optional_str(ctx.args, "previewFingerprint"),
         auto_save=True,
     )
     ok = res.get("ok") is True

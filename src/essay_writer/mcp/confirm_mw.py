@@ -8,9 +8,12 @@ with clean structured fallback.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
-from collections.abc import Callable, Mapping
+import secrets
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,7 +24,17 @@ from mcp import types
 from essay_writer.domain.ir import PendingAction, content_sha256
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import refuse_repo_write, replace_text
-from essay_writer.workspace.paths import path_has_symlink_from, workspace_root
+from essay_writer.workspace.paths import (
+    essay_id_error,
+    kb1_module_dir,
+    kb1_root,
+    path_has_symlink_from,
+    sequence_dir,
+    sequence_number,
+    sequence_numbers,
+    uploads_dir,
+    workspace_root,
+)
 
 MIN_PROTOCOL_VERSION: Final[str] = "2025-11-25"
 SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-11-25")
@@ -29,8 +42,12 @@ MRTR_CONFIRM_INPUT_KEY: Final[str] = "confirm"
 ROLL_FORWARD_STAGED_ACTIONS: Final[frozenset[str]] = frozenset(
     {"roll_forward", "reopen_module_roll_forward"}
 )
+MODULE_DELETE_STAGED_ACTIONS: Final[frozenset[str]] = frozenset({"delete_module"})
 _ROLL_FORWARD_PENDING_DIRNAME: Final[str] = ".pending-rollforward"
+_MODULE_DELETE_PENDING_DIRNAME: Final[str] = ".pending-module-delete"
+_DELETE_PREVIEW_DIRNAME: Final[str] = ".pending-delete"
 _TX_ID_RE: Final[re.Pattern[str]] = re.compile(r"^tx-[0-9a-f]{16}$")
+_PREVIEW_FP_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{32}$")
 
 
 def is_valid_tx_id(tx_id: Any) -> bool:
@@ -338,6 +355,16 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
         option_titles=("Permanently delete essay", "Cancel — keep essay"),
         note_description="Optional note.",
     ),
+    "delete_module": _CheckpointPopupCopy(
+        header="Delete Module",
+        decision_title="Delete module confirmation",
+        decision_description=(
+            "Permanently delete this entire module and all its unarchived versions, "
+            "or cancel to keep it."
+        ),
+        option_titles=("Permanently delete module", "Cancel — keep module"),
+        note_description="Optional note.",
+    ),
     "restore_backup": _CheckpointPopupCopy(
         header="Restore Backup Snapshot",
         decision_title="Restore confirmation",
@@ -354,31 +381,29 @@ _CHECKPOINT_POPUP_COPY: Final[dict[str, _CheckpointPopupCopy]] = {
 }
 
 
-def _roll_forward_pending_dir() -> Path:
-    return workspace_root() / _ROLL_FORWARD_PENDING_DIRNAME
+def _workspace_pending_dir(dirname: str) -> Path:
+    return workspace_root() / dirname
 
 
-def stage_roll_forward_action(
+def _stage_workspace_action(
     *,
-    parent_id: str,
+    dirname: str,
+    allowed_actions: frozenset[str],
+    scope_id: str,
     action: str,
     summary: str,
     diff_preview: str,
     base_ir_sha256: str,
     payload: dict[str, Any],
+    label: str,
     created_at: str | None = None,
 ) -> PendingAction:
-    """Stage a durable roll-forward or module-reopen preview without touching ``versions/N/``.
-
-    Stored outside ``Essay-writer/<module>/`` so frozen archived versions and module archive
-    markers remain byte-for-byte untouched throughout preview, cancel, and refusal flows.
-    """
-    if action not in ROLL_FORWARD_STAGED_ACTIONS:
-        raise ValueError(f"Unsupported roll-forward staged action: {action!r}")
+    if action not in allowed_actions:
+        raise ValueError(f"Unsupported {label} staged action: {action!r}")
     if not isinstance(payload, Mapping):
         raise TypeError(f"payload must be a mapping, got {type(payload).__name__}")
     tx_id = _deterministic_tx_id(
-        parent_id,
+        scope_id,
         action=action,
         summary=summary,
         diff_preview=diff_preview,
@@ -398,10 +423,10 @@ def stage_roll_forward_action(
         created_at=timestamp,
     )
     ws_root = workspace_root()
-    pending_dir = _roll_forward_pending_dir()
+    pending_dir = _workspace_pending_dir(dirname)
     target = pending_dir / f"{tx_id}.json"
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
-        raise OSError("Roll-forward preview folder cannot be or sit inside a symlink.")
+        raise OSError(f"{label} preview folder cannot be or sit inside a symlink.")
     refuse_repo_write(target)
     replace_text(
         target,
@@ -411,18 +436,23 @@ def stage_roll_forward_action(
     return pending
 
 
-def load_roll_forward_action(tx_id: str) -> PendingAction | None:
-    """Load a staged non-mutating roll-forward preview by ``tx_id``, or return None."""
+def _load_workspace_action(
+    tx_id: str,
+    *,
+    dirname: str,
+    allowed_actions: frozenset[str],
+    label: str,
+) -> PendingAction | None:
     if not isinstance(tx_id, str):
         return None
     cleaned = tx_id.strip()
     if not _TX_ID_RE.fullmatch(cleaned):
         return None
     ws_root = workspace_root()
-    pending_dir = _roll_forward_pending_dir()
+    pending_dir = _workspace_pending_dir(dirname)
     target = pending_dir / f"{cleaned}.json"
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
-        raise OSError("Roll-forward preview folder cannot be or sit inside a symlink.")
+        raise OSError(f"{label} preview folder cannot be or sit inside a symlink.")
     if not target.is_file():
         return None
     try:
@@ -430,20 +460,19 @@ def load_roll_forward_action(tx_id: str) -> PendingAction | None:
         pending = PendingAction.from_dict(raw)
     except (OSError, ValueError, TypeError):
         return None
-    if pending.tx_id != cleaned or pending.action not in ROLL_FORWARD_STAGED_ACTIONS:
+    if pending.tx_id != cleaned or pending.action not in allowed_actions:
         return None
     return pending
 
 
-def delete_roll_forward_action(tx_id: str) -> bool:
-    """Remove a staged roll-forward preview cleanly without touching any essay folder."""
+def _delete_workspace_action(tx_id: str, *, dirname: str) -> bool:
     if not isinstance(tx_id, str):
         return False
     cleaned = tx_id.strip()
     if not _TX_ID_RE.fullmatch(cleaned):
         return False
     ws_root = workspace_root()
-    pending_dir = _roll_forward_pending_dir()
+    pending_dir = _workspace_pending_dir(dirname)
     target = pending_dir / f"{cleaned}.json"
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         return False
@@ -456,6 +485,327 @@ def delete_roll_forward_action(tx_id: str) -> bool:
     except OSError:
         pass
     return True
+
+
+def stage_roll_forward_action(
+    *,
+    parent_id: str,
+    action: str,
+    summary: str,
+    diff_preview: str,
+    base_ir_sha256: str,
+    payload: dict[str, Any],
+    created_at: str | None = None,
+) -> PendingAction:
+    """Stage a durable roll-forward or module-reopen preview without touching ``versions/N/``.
+
+    Stored outside ``Essay-writer/<module>/`` so frozen archived versions and module archive
+    markers remain byte-for-byte untouched throughout preview, cancel, and refusal flows.
+    """
+    return _stage_workspace_action(
+        dirname=_ROLL_FORWARD_PENDING_DIRNAME,
+        allowed_actions=ROLL_FORWARD_STAGED_ACTIONS,
+        scope_id=parent_id,
+        action=action,
+        summary=summary,
+        diff_preview=diff_preview,
+        base_ir_sha256=base_ir_sha256,
+        payload=payload,
+        label="Roll-forward",
+        created_at=created_at,
+    )
+
+
+def load_roll_forward_action(tx_id: str) -> PendingAction | None:
+    """Load a staged non-mutating roll-forward preview by ``tx_id``, or return None."""
+    return _load_workspace_action(
+        tx_id,
+        dirname=_ROLL_FORWARD_PENDING_DIRNAME,
+        allowed_actions=ROLL_FORWARD_STAGED_ACTIONS,
+        label="Roll-forward",
+    )
+
+
+def delete_roll_forward_action(tx_id: str) -> bool:
+    """Remove a staged roll-forward preview cleanly without touching any essay folder."""
+    return _delete_workspace_action(tx_id, dirname=_ROLL_FORWARD_PENDING_DIRNAME)
+
+
+def cleanup_delete_preview_ledger(fp: Any) -> bool:
+    """Safely remove a workspace ``.pending-delete/<fp>.json`` ledger if confined and not symlinked."""
+    if not isinstance(fp, str):
+        return False
+    cleaned = fp.strip().casefold()
+    if not _PREVIEW_FP_RE.fullmatch(cleaned):
+        return False
+    ws_root = workspace_root()
+    pending_dir = ws_root / _DELETE_PREVIEW_DIRNAME
+    target = pending_dir / f"{cleaned}.json"
+    if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
+        return False
+    if not target.is_file():
+        return False
+    target.unlink(missing_ok=True)
+    try:
+        if pending_dir.is_dir() and not any(pending_dir.iterdir()):
+            pending_dir.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+def _sha256_file_bytes(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _tree_digest_entries(root: Path, base_root: Path) -> list[dict[str, Any]]:
+    """Hash relative paths, sizes, sha256 digests, and symlink markers without following symlinks."""
+    if not root.exists() and not root.is_symlink():
+        return []
+    if path_has_symlink_from(root, base_root) or root.is_symlink():
+        target = os.readlink(root) if root.is_symlink() else "ancestor"
+        return [{"path": ".", "symlink": True, "target": target}]
+    entries: list[dict[str, Any]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dir_p = Path(dirpath)
+        dirnames.sort()
+        filenames.sort()
+        for dname in list(dirnames):
+            full_d = dir_p / dname
+            rel_d = full_d.relative_to(root).as_posix()
+            if full_d.is_symlink():
+                entries.append({"path": rel_d, "symlink": True, "target": os.readlink(full_d)})
+        for fname in filenames:
+            full_f = dir_p / fname
+            rel_f = full_f.relative_to(root).as_posix()
+            if full_f.is_symlink():
+                entries.append({"path": rel_f, "symlink": True, "target": os.readlink(full_f)})
+            else:
+                st = full_f.stat()
+                entries.append(
+                    {
+                        "path": rel_f,
+                        "symlink": False,
+                        "size": st.st_size,
+                        "sha256": _sha256_file_bytes(full_f),
+                    }
+                )
+    entries.sort(key=lambda item: str(item["path"]))
+    return entries
+
+
+def _local_files_digest_entries(local_files: Sequence[str] | None) -> list[dict[str, Any]]:
+    if not local_files:
+        return []
+    entries: list[dict[str, Any]] = []
+    for raw in sorted(set(str(p) for p in local_files)):
+        path = Path(raw)
+        if path.is_symlink():
+            entries.append({"path": raw, "symlink": True, "target": os.readlink(path)})
+        elif path.is_file():
+            st = path.stat()
+            entries.append(
+                {
+                    "path": raw,
+                    "exists": True,
+                    "symlink": False,
+                    "size": st.st_size,
+                    "sha256": _sha256_file_bytes(path),
+                }
+            )
+        else:
+            entries.append({"path": raw, "exists": path.exists(), "symlink": False})
+    return entries
+
+
+def module_delete_snapshot_sha256(
+    module: str,
+    *,
+    local_files: Sequence[str] | None = None,
+) -> str:
+    """Compute a fail-closed snapshot hash covering sequence DBs, uploads, KB1, and local files."""
+    clean_module = module.strip()
+    if sequence_number(clean_module) is not None or essay_id_error(clean_module) is not None:
+        raise ValueError(f"Invalid module code for delete snapshot: {module!r}")
+    ws_root = workspace_root()
+    kb_root = kb1_root()
+    seq_entries: list[dict[str, Any]] = []
+    for num in sequence_numbers(clean_module):
+        seq_id = f"{clean_module}-{num}"
+        seq_folder = sequence_dir(clean_module, num)
+        ro = SequenceStore.open_readonly(seq_id)
+        if ro.exists():
+            if ro.db_path.is_symlink() or path_has_symlink_from(ro.db_path, ws_root):
+                raise OSError(f"Refusing to snapshot symlinked database for {seq_id}.")
+            ms = ro.load_latest_manuscript()
+            ir_sha = ms.ir_sha256 if ms is not None else ""
+            wal_path = ro.db_path.with_name(f"{ro.db_path.name}-wal")
+            wal_sha = (
+                _sha256_file_bytes(wal_path)
+                if wal_path.is_file() and not wal_path.is_symlink()
+                else ""
+            )
+            seq_entries.append(
+                {
+                    "essay_id": seq_id,
+                    "db_exists": True,
+                    "ir_sha256": ir_sha,
+                    "db_sha256": _sha256_file_bytes(ro.db_path),
+                    "wal_sha256": wal_sha,
+                }
+            )
+        else:
+            seq_entries.append(
+                {
+                    "essay_id": seq_id,
+                    "db_exists": False,
+                    "entries": _tree_digest_entries(seq_folder, ws_root),
+                }
+            )
+    return content_sha256(
+        {
+            "module": clean_module,
+            "sequences": seq_entries,
+            "uploads": _tree_digest_entries(uploads_dir(clean_module), ws_root),
+            "kb1": _tree_digest_entries(kb1_module_dir(clean_module), kb_root),
+            "local_files": _local_files_digest_entries(local_files),
+        }
+    )
+
+
+def stage_module_delete_action(
+    *,
+    module: str,
+    summary: str,
+    diff_preview: str,
+    base_ir_sha256: str,
+    payload: dict[str, Any],
+    created_at: str | None = None,
+) -> PendingAction:
+    """Stage a durable whole-module delete preview outside ``Essay-writer/<module>/``."""
+    clean_module = module.strip() if isinstance(module, str) else ""
+    if sequence_number(clean_module) is not None or essay_id_error(clean_module) is not None:
+        raise ValueError(f"Invalid module code for delete preview: {module!r}")
+    return _stage_workspace_action(
+        dirname=_MODULE_DELETE_PENDING_DIRNAME,
+        allowed_actions=MODULE_DELETE_STAGED_ACTIONS,
+        scope_id=clean_module,
+        action="delete_module",
+        summary=summary,
+        diff_preview=diff_preview,
+        base_ir_sha256=base_ir_sha256,
+        payload=payload,
+        label="Module delete",
+        created_at=created_at,
+    )
+
+
+def load_module_delete_action(tx_id: str) -> PendingAction | None:
+    """Load a staged whole-module delete preview by ``tx_id``, or return None."""
+    return _load_workspace_action(
+        tx_id,
+        dirname=_MODULE_DELETE_PENDING_DIRNAME,
+        allowed_actions=MODULE_DELETE_STAGED_ACTIONS,
+        label="Module delete",
+    )
+
+
+def delete_module_delete_action(tx_id: str) -> bool:
+    """Remove a staged whole-module delete preview cleanly without touching any module folder."""
+    return _delete_workspace_action(tx_id, dirname=_MODULE_DELETE_PENDING_DIRNAME)
+
+
+def resolve_module_delete_action[T](
+    tx_id: str,
+    *,
+    expected_module: str,
+    current_snapshot_sha256: str,
+    decision: ConfirmDecision,
+    on_confirm: Callable[[dict[str, Any]], T],
+) -> ConfirmResolution[T]:
+    """Resolve a staged whole-module delete preview with strict module and snapshot checks."""
+    if decision not in ("confirm", "discard"):
+        raise ValueError(f"decision must be 'confirm' or 'discard', got {decision!r}")
+    if not isinstance(tx_id, str) or not tx_id.strip():
+        return ConfirmResolution(
+            status="missing",
+            tx_id=str(tx_id),
+            message="No preview ID was supplied. Preview the delete request again to continue.",
+        )
+
+    cleaned_tx_id = tx_id.strip()
+    pending = load_module_delete_action(cleaned_tx_id)
+    if pending is None or str(pending.payload.get("module") or "") != expected_module:
+        return ConfirmResolution(
+            status="missing",
+            tx_id=cleaned_tx_id,
+            message="That preview is no longer waiting. Preview the delete request again to continue.",
+        )
+
+    preview_fp = pending.payload.get("internal_preview_fp")
+    if decision == "discard":
+        delete_module_delete_action(cleaned_tx_id)
+        cleanup_delete_preview_ledger(preview_fp)
+        return ConfirmResolution(
+            status="discarded",
+            tx_id=cleaned_tx_id,
+            action=pending,
+            message=f"Cancelled: kept {expected_module} as it is. Nothing was changed.",
+        )
+
+    if pending.base_ir_sha256 != current_snapshot_sha256:
+        delete_module_delete_action(cleaned_tx_id)
+        cleanup_delete_preview_ledger(preview_fp)
+        return ConfirmResolution(
+            status="stale",
+            tx_id=cleaned_tx_id,
+            action=pending,
+            message=(
+                f"{expected_module} changed since this delete preview was created, so the old "
+                "preview was cleared. Preview the delete request again to continue."
+            ),
+        )
+
+    ws_root = workspace_root()
+    pending_dir = _workspace_pending_dir(_MODULE_DELETE_PENDING_DIRNAME)
+    target = pending_dir / f"{cleaned_tx_id}.json"
+    claim_path = pending_dir / f".claimed-{cleaned_tx_id}-{os.getpid()}-{secrets.token_hex(4)}.json"
+    if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
+        raise OSError("Module delete preview folder cannot be or sit inside a symlink.")
+    try:
+        os.replace(target, claim_path)
+    except FileNotFoundError:
+        return ConfirmResolution(
+            status="missing",
+            tx_id=cleaned_tx_id,
+            message="That preview is no longer waiting. Preview the delete request again to continue.",
+        )
+
+    unwrapped_payload = pending.to_dict()["payload"]
+    try:
+        result = on_confirm(unwrapped_payload)
+    finally:
+        claim_path.unlink(missing_ok=True)
+        cleanup_delete_preview_ledger(preview_fp)
+        try:
+            if pending_dir.is_dir() and not any(pending_dir.iterdir()):
+                pending_dir.rmdir()
+        except OSError:
+            pass
+    return ConfirmResolution(
+        status="confirmed",
+        tx_id=pending.tx_id,
+        action=pending,
+        result=result,
+        message=f"Deleted {expected_module}.",
+    )
 
 
 def resolve_roll_forward_action[T](

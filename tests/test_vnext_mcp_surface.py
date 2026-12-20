@@ -1107,6 +1107,12 @@ def test_vnext_delegated_actions_and_edge_branches(
         res = dispatch_writer_tool("essay_project", {"action": act, **extra})
         assert res.is_error is False, act
         _assert_plain_english(res)
+        if act == "delete":
+            assert res.structured_content is not None
+            assert res.structured_content["data"]["staged"] is True
+            assert res.structured_content["data"]["tx_id"].startswith("tx-")
+            assert res.structured_content["essay_id"] == "URB7010"
+            assert "previewFingerprint" not in json.dumps(res.structured_content)
 
     # essay_intake: voice_profile_save preset, voice_profile_clear, upload_file, unknown action
     assert (
@@ -2060,3 +2066,17 @@ def test_on_call_tool_rejects_wrong_seat_and_unknown_tools_with_invalid_params()
         assert "essay_review" in r_unk.value.message
 
     anyio.run(_run)
+
+
+def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
+    """None of the 8 MCP tools expose previewFingerprint on inputSchema, and dead helper is gone."""
+    from essay_writer.mcp import common as mcp_common
+
+    all_tools = [*WRITER_TOOL_SPECS, *REVIEWER_TOOL_SPECS]
+    assert len(all_tools) == 8
+    for tool in all_tools:
+        schema_json = json.dumps(tool.input_schema)
+        assert "previewFingerprint" not in schema_json, tool.name
+        props = tool.input_schema.get("properties") or {}
+        assert "previewFingerprint" not in props, tool.name
+    assert not hasattr(mcp_common, "strip_legacy_fingerprint_keys")
