@@ -6,11 +6,40 @@ English strings stay byte-for-byte identical to the original prompt wording.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
 
 PopupLanguage = Literal["en", "zh-HK", "yue", "zh-CN"]
+
+_PREVIEW_WHITESPACE_CTRL_RE: Final[re.Pattern[str]] = re.compile(r"[\t\n\r]+")
+_PREVIEW_UNSAFE_CHARS_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069"
+    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
+)
+_SEQ_ID_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_]+-\d+$")
+_WORD_BAND_EN_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(\d+)\s*[-–]\s*(\d+)\s*words\s*\(target\s*(\d+)\)$"
+)
+_VISUALS_HEADER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:Visuals \((\d+)\):|圖表（(\d+)）：|图表（(\d+)）：)$"
+)
+_VISUALS_MORE_RE: Final[re.Pattern[str]] = re.compile(
+    r"^- (?:\.\.\. and (\d+) more|……另有 (\d+) 項|……仲有 (\d+) 項|……另有 (\d+) 项)$"
+)
+
+
+def sanitize_popup_line(text: str, *, max_chars: int = 80) -> str:
+    """Sanitize untrusted text into a single bounded line safe for confirmation popups."""
+    if not isinstance(text, str) or not text:
+        return ""
+    spaced = _PREVIEW_WHITESPACE_CTRL_RE.sub(" ", text)
+    cleaned = _PREVIEW_UNSAFE_CHARS_RE.sub("", spaced)
+    collapsed = " ".join(cleaned.split()).strip()
+    if max_chars > 3 and len(collapsed) > max_chars:
+        return collapsed[: max_chars - 3].rstrip() + "..."
+    return collapsed[:max_chars]
 
 
 @dataclass(frozen=True)
@@ -1011,7 +1040,7 @@ def writing_sheet_skip_popup_body(
     lang: PopupLanguage,
     reason: str = "",
 ) -> tuple[str, list[str]]:
-    clean_reason = reason.strip()
+    clean_reason = sanitize_popup_line(reason, max_chars=180)
     if lang == "zh-HK":
         summary = "略過微型寫作單並開始起草"
         lines = [
@@ -1049,15 +1078,27 @@ def writing_sheet_skip_popup_body(
     return summary, lines
 
 
+def chat_fallback_message(summary: str, lang: PopupLanguage) -> str:
+    clean_summary = sanitize_popup_line(summary, max_chars=240)
+    if lang == "zh-HK":
+        return f"預覽已就緒：{clean_summary}。請確認以儲存，或放棄以取消。"
+    if lang == "yue":
+        return f"預覽準備好：{clean_summary}。確認就 save 低，或者取消就唔改。"
+    if lang == "zh-CN":
+        return f"预览已就绪：{clean_summary}。请确认以保存，或放弃以取消。"
+    return f"Preview ready: {clean_summary}. Confirm to save or discard to cancel."
+
+
 def restore_backup_popup_body(
     *,
     lang: PopupLanguage,
     essay_id: str,
     created_at: object = None,
 ) -> tuple[str, str]:
+    clean_id = sanitize_popup_line(essay_id, max_chars=80) if isinstance(essay_id, str) else ""
     saved_label = format_backup_timestamp(created_at)
     if lang == "zh-HK":
-        target = f"{essay_id} " if essay_id else ""
+        target = f"{clean_id} " if clean_id else ""
         if saved_label:
             summary = f"還原 {target}在 {saved_label} 儲存的備份"
             preview = f"這將還原 {target}於 {saved_label} 建立的已驗證備份，並覆寫目前的草稿進度。"
@@ -1066,7 +1107,7 @@ def restore_backup_popup_body(
             preview = f"這將還原 {target}的已驗證備份，並覆寫目前的草稿進度。"
         return summary, preview
     if lang == "yue":
-        target = f"{essay_id} " if essay_id else ""
+        target = f"{clean_id} " if clean_id else ""
         if saved_label:
             summary = f"還原 {target}喺 {saved_label} save 低嘅 backup"
             preview = (
@@ -1077,7 +1118,7 @@ def restore_backup_popup_body(
             preview = f"呢個會還原 {target}嘅 backup，會蓋過依家份 draft 進度。"
         return summary, preview
     if lang == "zh-CN":
-        target = f"{essay_id} " if essay_id else ""
+        target = f"{clean_id} " if clean_id else ""
         if saved_label:
             summary = f"还原 {target}在 {saved_label} 保存的备份"
             preview = f"这将还原 {target}于 {saved_label} 创建的已验证备份，并覆盖当前的草稿进度。"
@@ -1085,7 +1126,7 @@ def restore_backup_popup_body(
             summary = f"还原 {target}已保存的备份"
             preview = f"这将还原 {target}的已验证备份，并覆盖当前的草稿进度。"
         return summary, preview
-    target = f"for {essay_id}" if essay_id else "for this essay"
+    target = f"for {clean_id}" if clean_id else "for this essay"
     if saved_label:
         summary = f"Restore saved backup {target} ({saved_label})"
         preview = (
@@ -1098,52 +1139,316 @@ def restore_backup_popup_body(
     return summary, preview
 
 
+def _format_delete_target(module: str, version: object, *, is_module: bool) -> str:
+    if is_module:
+        return module
+    if isinstance(version, int) and not isinstance(version, bool) and version >= 1:
+        return f"{module}-{version}"
+    if isinstance(version, str):
+        clean_ver = sanitize_popup_line(version, max_chars=80)
+        if clean_ver:
+            if clean_ver.isdigit():
+                return f"{module}-{clean_ver}"
+            if clean_ver.startswith(f"{module}-") or _SEQ_ID_RE.fullmatch(clean_ver):
+                return clean_ver
+            return clean_ver
+    return module
+
+
 def delete_popup_body(
     *,
     lang: PopupLanguage,
     module: str,
     version: object = None,
     is_module: bool = False,
+    scope_preview: str = "",
 ) -> tuple[str, str]:
-    clean_mod = module.strip() if module else default_module_label(lang)
-    target = (
-        f"{clean_mod}-{version}"
-        if (not is_module and isinstance(version, int) and not isinstance(version, bool))
-        else clean_mod
-    )
+    clean_mod = sanitize_popup_line(module, max_chars=80) if isinstance(module, str) else ""
+    if not clean_mod:
+        clean_mod = default_module_label(lang)
+    target = _format_delete_target(clean_mod, version, is_module=is_module)
+    scope_lines = [
+        cleaned
+        for raw_ln in scope_preview.splitlines()[:6]
+        if (cleaned := sanitize_popup_line(raw_ln, max_chars=160))
+    ]
     if lang == "zh-HK":
         if is_module:
-            return (
-                f"刪除科目 {clean_mod}",
-                f"永久刪除科目 {clean_mod} 及其所有未封存的版本。",
-            )
-        return (
-            f"刪除 {target}",
-            f"永久刪除文章版本 {target}。",
-        )
+            summary = f"刪除科目 {clean_mod}"
+            base = f"永久刪除科目 {clean_mod} 及其所有未封存的版本。"
+        else:
+            summary = f"刪除 {target}"
+            base = f"永久刪除文章版本 {target}。"
+        if scope_lines:
+            return summary, "\n".join([base, "刪除範圍：", *scope_lines])
+        return summary, base
     if lang == "yue":
         if is_module:
-            return (
-                f"刪走成科 {clean_mod}",
-                f"永久刪走 {clean_mod} 成科同入面所有未封存嘅版本。",
-            )
-        return (
-            f"刪走 {target}",
-            f"永久刪走呢份文（{target}）。",
-        )
+            summary = f"刪走成科 {clean_mod}"
+            base = f"永久刪走 {clean_mod} 成科同入面所有未封存嘅版本。"
+        else:
+            summary = f"刪走 {target}"
+            base = f"永久刪走呢份文（{target}）。"
+        if scope_lines:
+            return summary, "\n".join([base, "刪除範圍：", *scope_lines])
+        return summary, base
     if lang == "zh-CN":
         if is_module:
-            return (
-                f"删除课程 {clean_mod}",
-                f"永久删除课程 {clean_mod} 及其所有未归档的版本。",
-            )
-        return (
-            f"删除 {target}",
-            f"永久删除论文版本 {target}。",
-        )
+            summary = f"删除课程 {clean_mod}"
+            base = f"永久删除课程 {clean_mod} 及其所有未归档的版本。"
+        else:
+            summary = f"删除 {target}"
+            base = f"永久删除论文版本 {target}。"
+        if scope_lines:
+            return summary, "\n".join([base, "删除范围：", *scope_lines])
+        return summary, base
     if is_module:
-        return (f"Delete module {clean_mod}", f"Permanently delete module {clean_mod}.")
-    return (f"Delete {target}", f"Permanently delete {target}.")
+        summary = f"Delete module {clean_mod}"
+        base = f"Permanently delete module {clean_mod}."
+    else:
+        summary = f"Delete {target}"
+        base = f"Permanently delete {target}."
+    if scope_lines:
+        return summary, "\n".join([base, "Scope:", *scope_lines])
+    return summary, base
+
+
+_PLAN_SUMMARY_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:Approve brief and argument plan for (.+?)"
+    r"|確認 (.+?) 的題目要求與論點計劃"
+    r"|確認 (.+?) 嘅題目要求同 plan"
+    r"|确认 (.+?) 的题目要求与论点计划)$"
+)
+_DRAFT_SUMMARY_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:Approve (?:AI-)?reviewed draft of (.+?) for final Word export"
+    r"|確認 (.+?) 已由 AI 審閱的草稿並匯出最終 Word 檔案"
+    r"|確認 (.+?) 由 AI reviewer check 完嘅 draft 並出 Word 檔"
+    r"|确认 (.+?) 已由 AI 审阅的草稿并导出最终 Word 文件)$"
+)
+
+_PLAN_LABEL_PAIRS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("question", ("Question:", "題目：", "题目：")),
+    ("word_band", ("Word band:", "字數範圍：", "字数范围：")),
+    (
+        "thesis",
+        ("Thesis / purpose:", "中心論點／目的：", "中心論點／方向：", "中心论点／目的："),
+    ),
+    ("claims", ("Planned claims:", "計劃論點數：", "计划论点数：")),
+    (
+        "disagree",
+        (
+            "Where opened papers disagree:",
+            "已開啟文獻的分歧：",
+            "已開文獻有分歧嘅地方：",
+            "已打开文献的分歧：",
+        ),
+    ),
+    (
+        "warnings",
+        (
+            "Plan evidence checks to review:",
+            "需檢視的計劃證據提示：",
+            "plan 證據提提你：",
+            "需检查的计划证据提示：",
+        ),
+    ),
+)
+
+_PLAN_TARGET_LABELS: Final[dict[PopupLanguage, dict[str, str]]] = {
+    "zh-HK": {
+        "question": "題目：",
+        "word_band": "字數範圍：",
+        "thesis": "中心論點／目的：",
+        "claims": "計劃論點數：",
+        "disagree": "已開啟文獻的分歧：",
+        "warnings": "需檢視的計劃證據提示：",
+    },
+    "yue": {
+        "question": "題目：",
+        "word_band": "字數範圍：",
+        "thesis": "中心論點／方向：",
+        "claims": "計劃論點數：",
+        "disagree": "已開文獻有分歧嘅地方：",
+        "warnings": "plan 證據提提你：",
+    },
+    "zh-CN": {
+        "question": "题目：",
+        "word_band": "字数范围：",
+        "thesis": "中心论点／目的：",
+        "claims": "计划论点数：",
+        "disagree": "已打开文献的分歧：",
+        "warnings": "需检查的计划证据提示：",
+    },
+}
+
+_DRAFT_LABEL_PAIRS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
+    ("title", ("Title:", "標題：", "标题：")),
+    ("words", ("Body words:", "正文字數：", "正文字数：")),
+    ("sections", ("Sections:", "章節數：", "章节数：")),
+    ("cited", ("Cited verified sources:", "已引用驗證文獻：", "已引用验证文献：")),
+    (
+        "briefing",
+        (
+            "Examiner briefing:",
+            "AI rubric briefing (not a grade):",
+            "AI 評分準則簡報（非評分）：",
+            "AI rubric 簡報（唔係分數）：",
+            "AI 评分标准简报（非评分）：",
+        ),
+    ),
+)
+
+_DRAFT_TARGET_LABELS: Final[dict[PopupLanguage, dict[str, str]]] = {
+    "zh-HK": {
+        "title": "標題：",
+        "words": "正文字數：",
+        "sections": "章節數：",
+        "cited": "已引用驗證文獻：",
+        "briefing": "AI 評分準則簡報（非評分）：",
+    },
+    "yue": {
+        "title": "標題：",
+        "words": "正文字數：",
+        "sections": "章節數：",
+        "cited": "已引用驗證文獻：",
+        "briefing": "AI rubric 簡報（唔係分數）：",
+    },
+    "zh-CN": {
+        "title": "标题：",
+        "words": "正文字数：",
+        "sections": "章节数：",
+        "cited": "已引用验证文献：",
+        "briefing": "AI 评分标准简报（非评分）：",
+    },
+}
+
+
+def _match_label_line(
+    line: str, pairs: tuple[tuple[str, tuple[str, ...]], ...]
+) -> tuple[str, str] | None:
+    for key, prefixes in pairs:
+        for prefix in prefixes:
+            if line.startswith(prefix):
+                return key, sanitize_popup_line(line[len(prefix) :].strip(), max_chars=360)
+    return None
+
+
+def _first_match_group(match: re.Match[str] | None) -> str:
+    if match is None:
+        return ""
+    for grp in match.groups():
+        if isinstance(grp, str) and grp.strip():
+            return sanitize_popup_line(grp, max_chars=80)
+    return ""
+
+
+def relocalize_approve_plan_body(
+    *,
+    lang: PopupLanguage,
+    summary: str,
+    diff_preview: str,
+) -> tuple[str, str] | None:
+    """Re-localize a recognized ``approve_plan`` summary/preview when switching languages."""
+    if lang == "en":
+        return None
+    sum_match = _PLAN_SUMMARY_RE.fullmatch(summary.strip())
+    raw_lines = diff_preview.splitlines()
+    matched_any_label = any(_match_label_line(ln.strip(), _PLAN_LABEL_PAIRS) for ln in raw_lines)
+    if sum_match is None and not matched_any_label:
+        return None
+
+    essay_id = _first_match_group(sum_match)
+    if essay_id:
+        if lang == "zh-HK":
+            new_summary = f"確認 {essay_id} 的題目要求與論點計劃"
+        elif lang == "yue":
+            new_summary = f"確認 {essay_id} 嘅題目要求同 plan"
+        else:
+            new_summary = f"确认 {essay_id} 的题目要求与论点计划"
+    else:
+        new_summary = sanitize_popup_line(summary, max_chars=200)
+
+    labels = _PLAN_TARGET_LABELS[lang]
+    new_lines: list[str] = []
+    for raw_ln in raw_lines:
+        stripped = raw_ln.strip()
+        if not stripped:
+            continue
+        hit = _match_label_line(stripped, _PLAN_LABEL_PAIRS)
+        if hit is not None:
+            key, val = hit
+            if key in {"disagree", "warnings"}:
+                new_lines.append(labels[key])
+            elif key == "word_band":
+                wb = _WORD_BAND_EN_RE.fullmatch(val)
+                if wb is not None:
+                    lo, hi, tgt = wb.groups()
+                    if lang == "zh-CN":
+                        new_lines.append(f"{labels[key]}{lo}–{hi} 字（目标 {tgt} 字）")
+                    else:
+                        new_lines.append(f"{labels[key]}{lo}–{hi} 字（目標 {tgt} 字）")
+                else:
+                    new_lines.append(f"{labels[key]}{val}")
+            else:
+                new_lines.append(f"{labels[key]}{val}")
+        else:
+            new_lines.append(sanitize_popup_line(stripped, max_chars=180))
+    return new_summary, "\n".join(new_lines)
+
+
+def relocalize_approve_draft_body(
+    *,
+    lang: PopupLanguage,
+    summary: str,
+    diff_preview: str,
+) -> tuple[str, str] | None:
+    """Re-localize a recognized ``approve_draft`` summary/preview when switching languages."""
+    if lang == "en":
+        return None
+    sum_match = _DRAFT_SUMMARY_RE.fullmatch(summary.strip())
+    raw_lines = diff_preview.splitlines()
+    matched_any_label = any(
+        _match_label_line(ln.strip(), _DRAFT_LABEL_PAIRS)
+        or _VISUALS_HEADER_RE.fullmatch(ln.strip())
+        for ln in raw_lines
+    )
+    if sum_match is None and not matched_any_label:
+        return None
+
+    essay_id = _first_match_group(sum_match)
+    if essay_id:
+        if lang == "zh-HK":
+            new_summary = f"確認 {essay_id} 已由 AI 審閱的草稿並匯出最終 Word 檔案"
+        elif lang == "yue":
+            new_summary = f"確認 {essay_id} 由 AI reviewer check 完嘅 draft 並出 Word 檔"
+        else:
+            new_summary = f"确认 {essay_id} 已由 AI 审阅的草稿并导出最终 Word 文件"
+    else:
+        new_summary = sanitize_popup_line(summary, max_chars=200)
+
+    labels = _DRAFT_TARGET_LABELS[lang]
+    new_lines: list[str] = []
+    for raw_ln in raw_lines:
+        stripped = raw_ln.strip()
+        if not stripped:
+            continue
+        vis_hdr = _VISUALS_HEADER_RE.fullmatch(stripped)
+        if vis_hdr is not None:
+            count_str = next((g for g in vis_hdr.groups() if g is not None), "0")
+            new_lines.append(visual_preview_header(int(count_str), lang))
+            continue
+        vis_more = _VISUALS_MORE_RE.fullmatch(stripped)
+        if vis_more is not None:
+            rem_str = next((g for g in vis_more.groups() if g is not None), "0")
+            new_lines.append(visual_preview_more(int(rem_str), lang))
+            continue
+        hit = _match_label_line(stripped, _DRAFT_LABEL_PAIRS)
+        if hit is not None:
+            key, val = hit
+            new_lines.append(f"{labels[key]}{val}")
+        else:
+            new_lines.append(sanitize_popup_line(stripped, max_chars=180))
+    return new_summary, "\n".join(new_lines)
 
 
 def reopen_module_popup_body(

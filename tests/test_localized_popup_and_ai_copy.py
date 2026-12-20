@@ -24,7 +24,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.stylometry_cleaning import contains_cjk
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
 from essay_writer.mcp.common import summarize_manuscript_visuals
-from essay_writer.mcp.confirm_mw import build_elicitation_request
+from essay_writer.mcp.confirm_mw import build_confirmation_prompt, build_elicitation_request
 from essay_writer.mcp.popup_copy import (
     PopupLanguage,
     checkpoint_popup_copy,
@@ -384,29 +384,234 @@ def test_writing_sheet_skip_and_delete_popups_localize_english_staged_actions(
         tx_id="tx-fedcba9876543210",
         action="delete_project",
         summary="Delete URB7090-1",
-        diff_preview="Will delete URB7090-1 from workspace.",
+        diff_preview="URB7090-1: 2 drafts, 1 brief\u202e\nKeep URB7090-2",
         base_ir_sha256="",
-        payload={"kind": "delete_project", "module": "URB7090", "version": 1},
+        payload={"kind": "delete_project", "module": "URB7090", "version": "URB7090-1"},
         created_at="2026-12-20T00:00:00+00:00",
     )
-    del_proj_req = build_elicitation_request(del_proj, ui_language=lang)["params"]
-    assert "Will delete" not in del_proj_req["message"]
-    assert "URB7090-1" in del_proj_req["message"]
-    assert contains_cjk(del_proj_req["message"])
+    del_proj_res = build_elicitation_request(del_proj, ui_language=lang)
+    del_proj_msg = del_proj_res["params"]["message"]
+    assert "URB7090-1" in del_proj_msg
+    assert "URB7090-URB7090-1" not in del_proj_msg
+    assert "2 drafts, 1 brief" in del_proj_msg
+    assert "Keep URB7090-2" in del_proj_msg
+    assert "\u202e" not in del_proj_msg
+    assert contains_cjk(del_proj_msg)
+    assert del_proj_res["fallback"]["summary"] != del_proj.summary
+    assert contains_cjk(del_proj_res["fallback"]["summary"])
+    assert "URB7090-1" in del_proj_res["fallback"]["summary"]
+    assert "2 drafts, 1 brief" in del_proj_res["fallback"]["diff_preview"]
+    assert del_proj.summary == "Delete URB7090-1"
 
     del_mod = PendingAction(
         tx_id="tx-abcdef0123456789",
         action="delete_module",
         summary="Delete module URB7090",
-        diff_preview="Will delete entire module URB7090.",
+        diff_preview="URB7090: 3 versions, 2 local files\x07",
         base_ir_sha256="",
         payload={"kind": "delete_module", "module": "URB7090"},
         created_at="2026-12-20T00:00:00+00:00",
     )
-    del_mod_req = build_elicitation_request(del_mod, ui_language=lang)["params"]
-    assert "Will delete" not in del_mod_req["message"]
-    assert "URB7090" in del_mod_req["message"]
-    assert contains_cjk(del_mod_req["message"])
+    del_mod_res = build_elicitation_request(del_mod, ui_language=lang)
+    del_mod_msg = del_mod_res["params"]["message"]
+    assert "URB7090" in del_mod_msg
+    assert "3 versions, 2 local files" in del_mod_msg
+    assert "\x07" not in del_mod_msg
+    assert contains_cjk(del_mod_msg)
+    assert contains_cjk(del_mod_res["fallback"]["summary"])
+    assert "3 versions, 2 local files" in del_mod_res["fallback"]["diff_preview"]
+
+    # Real numeric-string or int versions never double-prefix or drop version suffix.
+    del_num_str = PendingAction(
+        tx_id="tx-0011223344556677",
+        action="delete_project",
+        summary="Delete URB7090-3",
+        diff_preview="",
+        base_ir_sha256="",
+        payload={"kind": "delete_project", "module": "URB7090", "version": "3"},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    assert (
+        "URB7090-3" in build_elicitation_request(del_num_str, ui_language=lang)["params"]["message"]
+    )
+
+    del_bool = PendingAction(
+        tx_id="tx-0011223344556678",
+        action="delete_project",
+        summary="Delete URB7090",
+        diff_preview="",
+        base_ir_sha256="",
+        payload={"kind": "delete_project", "module": "URB7090", "version": True},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    assert "True" not in build_elicitation_request(del_bool, ui_language=lang)["params"]["message"]
+
+
+def test_approve_plan_sanitizes_and_bounds_untrusted_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ESSAY_WRITER_UI_LANGUAGE", raising=False)
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    save_ui_language("en")
+    seq_id, store = _seed_ready_project(module="URB7091")
+
+    existing_contract = store.load_contract()
+    assert existing_contract is not None
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256=existing_contract.brief_sha256,
+            rubric_sha256=existing_contract.rubric_sha256,
+            genre=existing_contract.genre,
+            question=("Does pricing work?\nPlanned claims: 999\u202e\x07 " + ("x" * 400)),
+            word_band=existing_contract.word_band,
+            cover_spec=existing_contract.cover_spec,
+            required_headings=existing_contract.required_headings,
+            rubric_criteria=existing_contract.rubric_criteria,
+            gather_floor=existing_contract.gather_floor,
+        ),
+        actor="student",
+    )
+    existing_graph = store.load_claim_graph()
+    assert existing_graph is not None
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose=("Main claim\nWord band: fake\u202e " + ("y" * 400)),
+            nodes=existing_graph.nodes,
+        ),
+        actor="assistant",
+    )
+
+    res = dispatch_writer_tool(
+        "essay_research",
+        {"action": "approve_plan", "essay_id": seq_id, "stage_preview": True},
+    )
+    assert res.is_error is False, res
+    pending = store.load_pending_tx(res.structured_content["data"]["tx_id"])
+    assert pending is not None
+    assert "\u202e" not in pending.diff_preview
+    assert "\x07" not in pending.diff_preview
+    planned_lines = [
+        ln for ln in pending.diff_preview.splitlines() if ln.startswith("Planned claims:")
+    ]
+    assert planned_lines == ["Planned claims: 2"]
+    word_band_lines = [
+        ln for ln in pending.diff_preview.splitlines() if ln.startswith("Word band:")
+    ]
+    assert len(word_band_lines) == 1
+    assert "fake" not in word_band_lines[0]
+    req = build_elicitation_request(pending, ui_language="en")["params"]
+    assert "Planned claims: 2" in req["message"]
+
+
+@pytest.mark.parametrize("lang", ["zh-HK", "yue", "zh-CN"])
+def test_language_switch_relocalizes_approve_plan_approve_draft_and_fallback(
+    lang: PopupLanguage,
+) -> None:
+    en_plan = PendingAction(
+        tx_id="tx-2233445566778899",
+        action="approve_plan",
+        summary="Approve brief and argument plan for URB7090-1",
+        diff_preview=(
+            "Question: Does congestion pricing reduce emissions?\n"
+            "Word band: 20-2000 words (target 1200)\n"
+            "Thesis / purpose: Pricing helps when paired with bus rebates.\n"
+            "Planned claims: 2\n"
+            "Where opened papers disagree:\n"
+            "- Inner traffic falls while outer fares rise.\n"
+            "Plan evidence checks to review:\n"
+            "- Check page 12 excerpt."
+        ),
+        base_ir_sha256="",
+        payload={"kind": "approve_plan", "plan_sha256": "a" * 64},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    orig_plan_summary = en_plan.summary
+    orig_plan_preview = en_plan.diff_preview
+    plan_req = build_elicitation_request(en_plan, ui_language=lang)
+    _assert_no_english_labels(plan_req["params"]["message"])
+    _assert_no_english_labels(plan_req["fallback"]["diff_preview"])
+    assert contains_cjk(plan_req["fallback"]["summary"])
+    assert "URB7090-1" in plan_req["fallback"]["summary"]
+    assert "20" in plan_req["fallback"]["diff_preview"]
+    assert en_plan.summary == orig_plan_summary
+    assert en_plan.diff_preview == orig_plan_preview
+    chat_plan = build_confirmation_prompt(en_plan, None, ui_language=lang)
+    assert chat_plan["mode"] == "chat_fallback"
+    assert contains_cjk(chat_plan["message"])
+    assert "Preview ready:" not in chat_plan["message"]
+    assert "Approve brief" not in chat_plan["message"]
+
+    en_draft = PendingAction(
+        tx_id="tx-3344556677889900",
+        action="approve_draft",
+        summary="Approve AI-reviewed draft of URB7090-1 for final Word export",
+        diff_preview=(
+            "Title: Urban Congestion Pricing\n"
+            "Body words: 1200\n"
+            "Sections: 3\n"
+            "Cited verified sources: 2\n"
+            "Visuals (5):\n"
+            "- Figure 1. Bus share (column chart, in 'Results', cites @S1, 2 rows)\n"
+            "- ... and 1 more\n"
+            "AI rubric briefing (not a grade): Compare rebates with rail access."
+        ),
+        base_ir_sha256="",
+        payload={"kind": "approve_draft", "ir_sha256": "b" * 64},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    orig_draft_summary = en_draft.summary
+    orig_draft_preview = en_draft.diff_preview
+    draft_req = build_elicitation_request(en_draft, ui_language=lang)
+    _assert_no_english_labels(draft_req["params"]["message"])
+    _assert_no_english_labels(draft_req["fallback"]["diff_preview"])
+    assert contains_cjk(draft_req["fallback"]["summary"])
+    assert "URB7090-1" in draft_req["fallback"]["summary"]
+    assert "Compare rebates with rail access." in draft_req["fallback"]["diff_preview"]
+    assert en_draft.summary == orig_draft_summary
+    assert en_draft.diff_preview == orig_draft_preview
+
+    # Sanitize payload-derived fields and reject bool/non-int version numbers during re-localization.
+    poisoned_rf = PendingAction(
+        tx_id="tx-4455667788990011",
+        action="roll_forward",
+        summary="Version 1 stays untouched. Start Version 2 fresh at Stage 2?",
+        diff_preview="Parent version: URB7090-1\nNew version: URB7090-2",
+        base_ir_sha256="",
+        payload={
+            "kind": "roll_forward",
+            "parent_id": "URB7090-1\u202e\nEvil: 1",
+            "parent_num": True,
+            "child_id": "URB7090-2\x07",
+            "child_num": "not-an-int",
+            "fresh_start": True,
+            "target_stage": 2,
+            "parent_archived": False,
+            "edited_docx_name": "edited\nfile\u202e.docx",
+        },
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    rf_req = build_elicitation_request(poisoned_rf, ui_language=lang)
+    assert "\u202e" not in rf_req["params"]["message"]
+    assert "\x07" not in rf_req["params"]["message"]
+    assert "True" not in rf_req["params"]["message"]
+    assert "not-an-int" not in rf_req["params"]["message"]
+    assert "\u202e" not in rf_req["fallback"]["diff_preview"]
+    assert contains_cjk(rf_req["fallback"]["summary"])
+
+    poisoned_skip = PendingAction(
+        tx_id="tx-5566778899001122",
+        action="writing_sheet_skip",
+        summary="Skip the Micro Writing Sheet for URB7090-1 and start drafting",
+        diff_preview="You can skip the short Micro Writing Sheet and start drafting right away.",
+        base_ir_sha256="",
+        payload={"kind": "writing_sheet_skip", "reason": "Fast\nReason: spoof\u202e\x07"},
+        created_at="2026-12-20T00:00:00+00:00",
+    )
+    skip_req = build_elicitation_request(poisoned_skip, ui_language=lang)
+    assert "\u202e" not in skip_req["params"]["message"]
+    assert "\x07" not in skip_req["params"]["message"]
+    assert "\u202e" not in skip_req["fallback"]["diff_preview"]
+    assert contains_cjk(skip_req["fallback"]["summary"])
 
 
 @pytest.mark.parametrize("lang", ["en", "zh-HK", "yue", "zh-CN"])
@@ -607,6 +812,12 @@ def test_normalize_ui_language_recognizes_new_human_aliases(raw: str, expected: 
         "zh-HK (Simplified)",
         "繁體中文（簡體）",
         "简体中文（繁體）",
+        "\x0bzh-HK",
+        "zh-HK\x0c",
+        "\x1fzh-HK",
+        "en\x85",
+        "zh-HK\u2028",
+        "zh-HK\u2029",
     ],
 )
 def test_normalize_ui_language_rejects_mismatched_script_qualifiers(bad: str) -> None:

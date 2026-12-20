@@ -47,6 +47,7 @@ from essay_writer.mcp.common import (
     optional_str,
     require_str,
     run_two_step_action,
+    sanitize_preview_line,
     store_for,
     version_archived_refusal,
 )
@@ -651,28 +652,26 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
     if stage_preview:
         current_plan_sha = store.current_plan_sha256()
         lang = load_ui_language()
+        safe_question = sanitize_preview_line(contract.question, max_chars=180)
+        safe_thesis = sanitize_preview_line(loaded_graph.thesis_or_purpose, max_chars=180)
         disagreement_lines: list[str] = []
         for item in disagreements[:2]:
-            line = str(item.get("summary") or "").strip()
+            line = sanitize_preview_line(str(item.get("summary") or ""), max_chars=140)
             if line:
-                if len(line) > 190:
-                    line = line[:187].rstrip() + "..."
                 disagreement_lines.append(line)
         warning_lines: list[str] = []
         for warning in plan_evidence_warnings[:3]:
-            line = " ".join(warning.message.split())
+            line = sanitize_preview_line(warning.message, max_chars=140)
             if line:
-                if len(line) > 190:
-                    line = line[:187].rstrip() + "..."
                 warning_lines.append(line)
         popup_summary, preview_lines = approve_plan_popup_body(
             lang=lang,
             essay_id=ctx.seq_id,
-            question=contract.question,
+            question=safe_question,
             min_words=contract.word_band.min_words,
             max_words=contract.word_band.max_words,
             target_words=contract.word_band.target_words,
-            thesis_or_purpose=loaded_graph.thesis_or_purpose,
+            thesis_or_purpose=safe_thesis,
             claim_count=len(loaded_graph.nodes),
             disagreement_lines=disagreement_lines,
             warning_lines=warning_lines,

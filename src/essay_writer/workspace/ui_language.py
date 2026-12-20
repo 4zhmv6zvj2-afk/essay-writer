@@ -31,6 +31,9 @@ SUPPORTED_UI_LANGUAGES: Final[tuple[UiLanguage, ...]] = ("en", "zh-HK", "yue", "
 ENV_UI_LANGUAGE: Final[str] = "ESSAY_WRITER_UI_LANGUAGE"
 MAX_SETUP_JSON_BYTES: Final[int] = 256 * 1024
 _MAX_RAW_LANGUAGE_LEN: Final[int] = 256
+_CTRL_CHAR_RE: Final[re.Pattern[str]] = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029]"
+)
 
 _SEP_RE: Final[re.Pattern[str]] = re.compile(r"[ \t_\-]+")
 _BAD_SEP_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t_\-]|[ \t_\-]$|[ \t_\-]{2,}")
@@ -214,7 +217,13 @@ def normalize_ui_language(raw: object, *, strict: bool = False) -> UiLanguage:
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE
-    if "\x00" in raw or "\n" in raw or "\r" in raw or len(raw) > _MAX_RAW_LANGUAGE_LEN:
+    if (
+        "\x00" in raw
+        or "\n" in raw
+        or "\r" in raw
+        or _CTRL_CHAR_RE.search(raw) is not None
+        or len(raw) > _MAX_RAW_LANGUAGE_LEN
+    ):
         if strict:
             raise _unsupported_error()
         return DEFAULT_UI_LANGUAGE

@@ -33,6 +33,7 @@ from essay_writer.mcp.confirm_mw import (
 from essay_writer.mcp.popup_copy import (
     reopen_module_popup_body,
     roll_forward_popup_body,
+    sanitize_popup_line,
     visual_preview_bullet,
     visual_preview_header,
     visual_preview_more,
@@ -979,25 +980,13 @@ def handle_roll_forward_request(
     )
 
 
-_PREVIEW_WHITESPACE_CTRL_RE: Final[re.Pattern[str]] = re.compile(r"[\t\n\r]+")
-_PREVIEW_UNSAFE_CHARS_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
-    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
-)
 _MAX_PREVIEW_VISUAL_LINES: Final[int] = 4
 _MAX_PREVIEW_BULLET_CHARS: Final[int] = 85
 
 
 def sanitize_preview_line(text: str, *, max_chars: int = 80) -> str:
     """Sanitize untrusted text into a single bounded plain-English line safe for confirmation popups."""
-    if not isinstance(text, str) or not text:
-        return ""
-    spaced = _PREVIEW_WHITESPACE_CTRL_RE.sub(" ", text)
-    cleaned = _PREVIEW_UNSAFE_CHARS_RE.sub("", spaced)
-    collapsed = " ".join(cleaned.split()).strip()
-    if max_chars > 3 and len(collapsed) > max_chars:
-        return collapsed[: max_chars - 3].rstrip() + "..."
-    return collapsed[:max_chars]
+    return sanitize_popup_line(text, max_chars=max_chars)
 
 
 def summarize_manuscript_visuals(
