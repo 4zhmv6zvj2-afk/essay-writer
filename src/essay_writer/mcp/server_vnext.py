@@ -204,7 +204,7 @@ def dispatch_writer_tool(
         if name == "essay_ui_sources_state":
             return handle_ui_sources_state(args)
         if name == "essay_ui_writing_sheet":
-            return handle_ui_writing_sheet(args)
+            return handle_ui_writing_sheet(args, client_capabilities=client_capabilities)
         return make_result(
             tool=name,
             action=action or "unknown",
@@ -229,6 +229,7 @@ def dispatch_writer_tool(
 _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("essay_draft", "commit_section"): frozenset({"commit_section"}),
     ("essay_draft", "writing_sheet_skip"): frozenset({"writing_sheet_skip"}),
+    ("essay_ui_writing_sheet", "skip"): frozenset({"writing_sheet_skip"}),
     ("essay_research", "approve_plan"): frozenset({"approve_plan"}),
     ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
     ("essay_system", "backups"): frozenset({"restore_backup"}),

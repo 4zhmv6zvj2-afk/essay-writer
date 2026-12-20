@@ -448,14 +448,8 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
         if node.section_id:
             claims_by_section.setdefault(node.section_id, []).append(node)
 
-    general_notes = [
-        note
-        for note in seed_notes
-        if note.section_id.strip().casefold() in {"general", "unassigned"}
-    ]
-
     points: list[WritingSheetPoint] = []
-    for idx, sec_id in enumerate(selected_ids):
+    for sec_id in selected_ids:
         heading, _locked = resolve_section_heading(
             sec_id,
             existing_section=existing_by_id.get(sec_id),
@@ -469,8 +463,6 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
         matched_notes = [
             note for note in seed_notes if _exact_note_matches_section(note, sec_id, heading)
         ]
-        if idx == 0 and general_notes:
-            matched_notes = [*general_notes, *matched_notes]
         note_text = "\n".join(
             _scrub_opt(note.raw_text).strip() for note in matched_notes if note.raw_text.strip()
         )
@@ -827,8 +819,12 @@ def save_writing_sheet_notes(
     return load_writing_sheet_state(essay_id=cleaned_id)
 
 
-def skip_writing_sheet(*, essay_id: str, reason: str = "") -> WritingSheetState:
-    """Explicitly skip the Writing Sheet without creating synthetic student notes."""
+def validate_skip_writing_sheet(
+    *,
+    essay_id: object,
+    reason: object = "",
+) -> tuple[str, SequenceStore, str, str]:
+    """Validate essay state and reason for skipping the Writing Sheet without writing."""
     cleaned_id, _db_file, store, snapshot = _validate_writable_essay(essay_id)
     if (
         not isinstance(reason, str)
@@ -842,14 +838,22 @@ def skip_writing_sheet(*, essay_id: str, reason: str = "") -> WritingSheetState:
             essay_id=cleaned_id,
             phase=snapshot.phase,
         )
+    return cleaned_id, store, snapshot.phase, reason.strip()
+
+
+def skip_writing_sheet(*, essay_id: str, reason: str = "") -> WritingSheetState:
+    """Explicitly skip the Writing Sheet without creating synthetic student notes."""
+    cleaned_id, store, phase, clean_reason = validate_skip_writing_sheet(
+        essay_id=essay_id, reason=reason
+    )
     try:
-        skip_micro_writing_sheet(store, actor="student", reason=reason.strip())
+        skip_micro_writing_sheet(store, actor="student", reason=clean_reason)
     except PermissionError as exc:
         raise WritingSheetActionError(
             "version-archived-readonly",
             "This essay version is read-only and cannot be edited.",
             "Start a new version if you want to update your Writing Sheet.",
             essay_id=cleaned_id,
-            phase=snapshot.phase,
+            phase=phase,
         ) from exc
     return load_writing_sheet_state(essay_id=cleaned_id)

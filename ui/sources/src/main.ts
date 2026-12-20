@@ -3066,11 +3066,20 @@ async function runWsSkip(): Promise<void> {
       setNotice(t(currentLang, "ws.skipError"), "error");
       return;
     }
-    const parsed = parseWritingSheetPayload(result.structuredContent);
-    if (parsed) {
-      wsPayload = parsed;
-      wsSaveState = "skipped";
+    const rawStructured = isRecord(result.structuredContent) ? result.structuredContent : null;
+    const rawData =
+      rawStructured && isRecord(rawStructured.data) ? rawStructured.data : rawStructured;
+    if (rawData && rawData.staged === true) {
+      void fetchWritingSheetState(targetEssayId);
+      return;
     }
+    const parsed = parseWritingSheetPayload(result.structuredContent);
+    if (!parsed || parsed.writing_sheet_status !== "skipped") {
+      void fetchWritingSheetState(targetEssayId);
+      return;
+    }
+    wsPayload = parsed;
+    wsSaveState = "skipped";
     setNotice(t(currentLang, "ws.skippedHandoffReady"), "warn");
     void fetchSourcesState(targetEssayId);
     if (canSendMessage) {

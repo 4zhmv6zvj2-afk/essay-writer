@@ -46,6 +46,7 @@ from essay_writer.mcp.server_vnext import (
     build_vnext_reviewer_server,
     dispatch_writer_tool,
 )
+from essay_writer.mcp.transactions import resolve_staged_tx
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir, sequence_dir
 
@@ -392,7 +393,7 @@ def test_autosave_coalesces_replaces_clears_and_preserves_ai_declaration(
     assert len(revs_after_1) == 1
     assert len(prov_after_1) == 1
     assert store.get_writing_sheet_status() == "imported"
-    assert store.load_profile() is not None
+    assert store.load_profile() is None
 
     # Idempotent no-op autosave with unchanged notes creates zero extra rows.
     res_same = dispatch_writer_tool(
@@ -539,6 +540,184 @@ def test_skip_never_fabricates_notes_and_unlocks_next_section_slice(
 
     sec_slice = next_section_slice(store)
     assert sec_slice.section_id == "intro"
+
+
+def test_skip_stages_confirmation_for_elicitation_clients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", approve_plan=True)
+
+    staged = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {"action": "skip", "essay_id": "URB7010-1", "reason": "Draft from outline"},
+        client_capabilities={"elicitation": {"form": {}}},
+    )
+    assert staged.is_error is False
+    assert staged.structured_content is not None
+    sdata = staged.structured_content["data"]
+    assert sdata["staged"] is True
+    assert isinstance(sdata["tx_id"], str) and sdata["tx_id"]
+    assert store.get_writing_sheet_status() == "pending"
+
+    confirmed = resolve_staged_tx(
+        tool="essay_ui_writing_sheet",
+        action="skip",
+        essay_id="URB7010-1",
+        tx_id=sdata["tx_id"],
+        decision="confirm",
+        elicitation_resolved=True,
+    )
+    assert confirmed.is_error is False
+    assert store.get_writing_sheet_status() == "skipped"
+
+
+def test_explicit_save_protected_from_autosave_overwrite_and_profile_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7010-1", target_words=2000, approve_plan=True)
+
+    # Provisional autosave + clear leaves stylometric_profiles untouched.
+    a1 = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": "Draft thought [@S1]."}],
+        },
+    )
+    assert a1.is_error is False
+    assert store.load_profile() is None
+    aclear = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": ""}],
+        },
+    )
+    assert aclear.is_error is False
+    assert store.load_profile() is None
+    assert store.get_writing_sheet_status() == "pending"
+
+    # Explicit save inserts a committed revision, provenance event, and live voice profile.
+    explicit = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [
+                {
+                    "section_id": "impacts",
+                    "text": "Peak congestion charges demonstrably lowered rush-hour traffic volumes [@S1, p. 14].",
+                }
+            ],
+        },
+    )
+    assert explicit.is_error is False
+    assert store.load_profile() is not None
+    explicit_revs = store.list_manuscript_revisions()
+    explicit_rev_num = explicit_revs[-1][0]
+    explicit_rev_sha = explicit_revs[-1][1]
+    explicit_prov = [
+        e for e in store.list_provenance_tail(50) if e["event_type"] == "writing_sheet_imported"
+    ]
+    explicit_prov_count = len(explicit_prov)
+
+    # Subsequent autosave with changed notes must INSERT a new revision & provenance event.
+    after_edit = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": "Updated peak traffic note [@S1, p. 14]."}],
+        },
+    )
+    assert after_edit.is_error is False
+    revs_after_edit = store.list_manuscript_revisions()
+    assert len(revs_after_edit) == len(explicit_revs) + 1
+    assert revs_after_edit[-2][0] == explicit_rev_num
+    assert revs_after_edit[-2][1] == explicit_rev_sha
+    prov_after_edit = [
+        e for e in store.list_provenance_tail(50) if e["event_type"] == "writing_sheet_imported"
+    ]
+    assert len(prov_after_edit) == explicit_prov_count + 1
+
+    # Explicit save followed immediately by autosave clear must INSERT rather than overwrite.
+    explicit2 = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": "Committed note two [@S1, p. 14]."}],
+        },
+    )
+    assert explicit2.is_error is False
+    revs_before_clear = store.list_manuscript_revisions()
+    prov_before_clear = store.list_provenance_tail(50)
+
+    cleared = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "impacts", "text": ""}],
+        },
+    )
+    assert cleared.is_error is False
+    revs_after_clear = store.list_manuscript_revisions()
+    assert len(revs_after_clear) == len(revs_before_clear) + 1
+    assert revs_after_clear[-2] == revs_before_clear[-1]
+    assert len(store.list_provenance_tail(50)) == len(prov_before_clear) + 1
+    assert store.get_writing_sheet_status() == "pending"
+
+
+def test_general_seed_note_not_merged_into_card_one_or_duplicated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project(
+        "URB7010-1",
+        target_words=2000,
+        approve_plan=True,
+        seed_notes=(
+            StudentSeedNote(
+                note_id="general.note-1",
+                section_id="general",
+                kind="rough_sentence",
+                raw_text="Overall thesis connects pricing to fairness.",
+                citation_ids=(),
+            ),
+        ),
+    )
+
+    loaded = dispatch_writer_tool(
+        "essay_ui_writing_sheet", {"action": "load", "essay_id": "URB7010-1"}
+    )
+    assert loaded.is_error is False
+    assert loaded.structured_content is not None
+    points = loaded.structured_content["data"]["points"]
+    assert all(
+        "Overall thesis connects pricing to fairness." not in pt["note_text"] for pt in points
+    )
+
+    first_sid = points[0]["section_id"]
+    saved = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "autosave",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": first_sid, "text": "Specific point for card one [@S1]."}],
+        },
+    )
+    assert saved.is_error is False
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    general_notes = [n for n in latest.seed_notes if n.section_id == "general"]
+    assert len(general_notes) == 1
+    sec_notes = [n for n in latest.seed_notes if n.section_id == first_sid]
+    assert len(sec_notes) == 1
 
 
 # ---------------------------------------------------------------------------
