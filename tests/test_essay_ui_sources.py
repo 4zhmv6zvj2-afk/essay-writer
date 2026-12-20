@@ -320,6 +320,7 @@ def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
         "file:///Users/student/a.pdf#page=1",
         "file:///Users/student/.pdf",
         "file:///Users/student/a\\b.pdf",
+        "file:///tmp/a\ud800.pdf",
     ]
     records = [
         {"source_id": f"S{idx}", "title": f"Paper {idx}", "authors": ["Alice"], "year": "2024"}
@@ -588,6 +589,41 @@ def test_load_sources_html_override_security_rejections(tmp_path: Path) -> None:
     # Empty and whitespace-only env vars fall back to bundled asset
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: ""}).lower()
     assert "<html" in load_sources_html(env={UI_SOURCES_ENV_VAR: "   "}).lower()
+
+
+def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
+    import tempfile
+
+    from essay_ui import UI_SOURCES_ENV_VAR, load_sources_html
+    from essay_ui.resources import _step_dir_nofollow
+
+    # Real path through /tmp (which is a symlink to private/tmp on macOS and returns ENOTDIR
+    # on open(..., O_DIRECTORY | O_NOFOLLOW)).
+    content = "<!doctype html><html><body>Root link ok</body></html>"
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ew-ui-rootlink-") as td:
+        html_path = Path(td) / "sources.html"
+        html_path.write_text(content, encoding="utf-8")
+        assert load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_path)}) == content
+
+    # A non-symlink regular file that causes ENOTDIR must still fail closed even when named "tmp".
+    fake_root = tmp_path / "fake_root"
+    fake_root.mkdir()
+    not_a_dir = fake_root / "tmp"
+    not_a_dir.write_text("not a directory", encoding="utf-8")
+    root_fd = os.open(fake_root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        with pytest.raises(ValueError) as exc_info:
+            _step_dir_nofollow(root_fd, "tmp", allow_os_root_link=True)
+        assert str(fake_root) not in str(exc_info.value)
+    finally:
+        os.close(root_fd)
+
+    # A regular file used as an ancestor directory in a full path must also fail closed.
+    parent_file = tmp_path / "parent_file"
+    parent_file.write_text("not a dir", encoding="utf-8")
+    with pytest.raises(ValueError) as path_exc:
+        load_sources_html(env={UI_SOURCES_ENV_VAR: str(parent_file / "sources.html")})
+    assert str(tmp_path) not in str(path_exc.value)
 
 
 def test_sources_html_bundle_static_invariants() -> None:

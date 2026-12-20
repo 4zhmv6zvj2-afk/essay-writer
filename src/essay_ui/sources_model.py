@@ -290,7 +290,12 @@ def _percent_decode_strict(raw_path: str) -> str | None:
             out.append(int(h1 + h2, 16))
             i += 3
         else:
-            out.extend(ch.encode("utf-8"))
+            if 0xD800 <= ord(ch) <= 0xDFFF:
+                return None
+            try:
+                out.extend(ch.encode("utf-8"))
+            except UnicodeEncodeError:
+                return None
             i += 1
     try:
         return out.decode("utf-8", errors="strict")

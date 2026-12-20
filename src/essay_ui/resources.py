@@ -70,7 +70,24 @@ def _step_dir_nofollow(parent_fd: int, segment: str, *, allow_os_root_link: bool
     try:
         return os.open(segment, dir_flags, dir_fd=parent_fd)
     except OSError as exc:
-        if allow_os_root_link and exc.errno == errno.ELOOP and segment in OS_ROOT_SYMLINK_NAMES:
+        if (
+            allow_os_root_link
+            and exc.errno in (errno.ELOOP, errno.ENOTDIR)
+            and segment in OS_ROOT_SYMLINK_NAMES
+        ):
+            is_symlink = exc.errno == errno.ELOOP
+            if not is_symlink:
+                try:
+                    st = os.lstat(segment, dir_fd=parent_fd)
+                    is_symlink = stat.S_ISLNK(st.st_mode)
+                except OSError as stat_exc:
+                    raise ValueError(
+                        f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(stat_exc)})"
+                    ) from stat_exc
+            if not is_symlink:
+                raise ValueError(
+                    f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+                ) from exc
             try:
                 target = os.readlink(segment, dir_fd=parent_fd)
             except OSError as read_exc:
