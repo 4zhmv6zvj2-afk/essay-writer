@@ -13,6 +13,8 @@ from essay_ui.resources import (
 )
 from essay_ui.sources_model import (
     SOURCES_VIEW_SCHEMA_VERSION,
+    DecisionAuditLane,
+    DecisionAuditSummary,
     EssayProjectOption,
     SourceCardView,
     SourceDraftCitation,
@@ -34,6 +36,8 @@ __all__ = [
     "UI_SOURCES_ENV_VAR",
     "UI_SOURCES_MIME",
     "UI_SOURCES_URI",
+    "DecisionAuditLane",
+    "DecisionAuditSummary",
     "EssayProjectOption",
     "SourceCardView",
     "SourceDraftCitation",

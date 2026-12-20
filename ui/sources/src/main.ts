@@ -92,6 +92,19 @@ interface SourcesCounts {
   missing_pdf: number;
 }
 
+interface DecisionAuditLane {
+  stage: string;
+  provider: string;
+  model: string;
+  prompt_version: string;
+}
+
+interface DecisionAuditSummary {
+  lanes: DecisionAuditLane[];
+  fallback_hop_count: number;
+  fallback_to_local_count: number;
+}
+
 interface SourcesViewPayload {
   schema_version: number;
   active_essay_id: string | null;
@@ -107,6 +120,10 @@ interface SourcesViewPayload {
   counts: SourcesCounts;
   sources: SourceCardView[];
   empty_reason: string | null;
+  manuscript_revision: number | null;
+  manuscript_sha_short: string;
+  review_sha_short: string;
+  decision_ai_audit: DecisionAuditSummary | null;
 }
 
 const ToggleAuxPaneResultSchema = z
@@ -400,6 +417,45 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     ),
   };
 
+  const rawAudit = isRecord(candidate.decision_ai_audit) ? candidate.decision_ai_audit : null;
+  let decision_ai_audit: DecisionAuditSummary | null = null;
+  if (rawAudit) {
+    const allowedStages = new Set([
+      "claim_audit_text",
+      "claim_audit_visual",
+      "plan_audit",
+      "discovery_rerank",
+    ]);
+    const lanes: DecisionAuditLane[] = Array.isArray(rawAudit.lanes)
+      ? rawAudit.lanes
+          .filter(
+            (l): l is Record<string, unknown> =>
+              isRecord(l) &&
+              typeof l.stage === "string" &&
+              allowedStages.has(l.stage) &&
+              typeof l.provider === "string" &&
+              l.provider.trim().length > 0 &&
+              typeof l.model === "string" &&
+              l.model.trim().length > 0,
+          )
+          .map((l) => ({
+            stage: asString(l.stage),
+            provider: asString(l.provider).trim(),
+            model: asString(l.model).trim(),
+            prompt_version: asString(l.prompt_version).trim(),
+          }))
+      : [];
+    const fallback_hop_count = Math.max(0, asInt(rawAudit.fallback_hop_count, 0));
+    const fallback_to_local_count = Math.max(0, asInt(rawAudit.fallback_to_local_count, 0));
+    if (lanes.length > 0 || fallback_hop_count > 0) {
+      decision_ai_audit = { lanes, fallback_hop_count, fallback_to_local_count };
+    }
+  }
+
+  const rawRev = candidate.manuscript_revision;
+  const manuscript_revision =
+    typeof rawRev === "number" && Number.isInteger(rawRev) && rawRev >= 0 ? rawRev : null;
+
   return {
     schema_version: asInt(candidate.schema_version, 1),
     active_essay_id: asOptString(candidate.active_essay_id),
@@ -415,6 +471,10 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     counts,
     sources,
     empty_reason: asOptString(candidate.empty_reason),
+    manuscript_revision,
+    manuscript_sha_short: asString(candidate.manuscript_sha_short).trim(),
+    review_sha_short: asString(candidate.review_sha_short).trim(),
+    decision_ai_audit,
   };
 }
 
@@ -459,25 +519,223 @@ function matchPlannedClaim(
   return null;
 }
 
-function buildVerificationPill(card: SourceCardView): HTMLElement | null {
+const AUDIT_STAGE_LABELS: Record<string, string> = {
+  claim_audit_text: "Claim text audit",
+  claim_audit_visual: "PDF visual audit",
+  plan_audit: "Plan audit",
+  discovery_rerank: "Discovery rerank",
+};
+
+function createVerifyChevron(): SVGSVGElement {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "verify-chevron");
+  svg.setAttribute("width", "12");
+  svg.setAttribute("height", "12");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", "M4 6l4 4 4-4");
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.7");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+  return svg;
+}
+
+function buildVerificationTooltip(
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): string {
+  const status = card.verification_status;
+  const hasClaimAudit = Boolean(
+    payload.decision_ai_audit?.lanes.some(
+      (lane) => lane.stage === "claim_audit_text" || lane.stage === "claim_audit_visual",
+    ),
+  );
+  const auditTail = hasClaimAudit ? " · Decision AI claim audit ran" : "";
+  if (status === "reviewed_supported") {
+    return `Matches sealed Phase 4 review${auditTail} — click for proof`;
+  }
+  if (status === "review_no_flags") {
+    return `No support flags on @${card.source_id}${auditTail} — click for proof`;
+  }
+  if (status === "review_flagged") {
+    return `Support flag recorded on @${card.source_id} — click for proof`;
+  }
+  if (status === "review_outdated") {
+    return "Draft edited since last Phase 4 review — click for proof";
+  }
+  return "Not yet reviewed in Phase 4 — click for details";
+}
+
+function buildProofPanel(
+  panelId: string,
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): HTMLElement {
+  const panel = el("div", "proof-panel");
+  panel.id = panelId;
+  panel.hidden = true;
+  const dl = el("dl", "proof-list");
+
+  const addRow = (term: string, valueNode: Node | string): void => {
+    dl.appendChild(el("dt", "proof-term", term));
+    const dd = el("dd", "proof-detail");
+    if (typeof valueNode === "string") {
+      dd.textContent = valueNode;
+    } else {
+      dd.appendChild(valueNode);
+    }
+    dl.appendChild(dd);
+  };
+
+  // 1. Draft & review
+  const draftMetaParts: string[] = [];
+  if (payload.manuscript_revision !== null) {
+    draftMetaParts.push(`rev ${payload.manuscript_revision}`);
+  }
+  if (payload.manuscript_sha_short) {
+    draftMetaParts.push(payload.manuscript_sha_short);
+  }
+  if (payload.review_passed === null) {
+    const suffix =
+      draftMetaParts.length > 0 ? ` (draft ${draftMetaParts.join(" · ")})` : "";
+    addRow("Draft & review", `No Phase 4 review sealed yet${suffix}`);
+  } else if (payload.review_is_current) {
+    const suffix = draftMetaParts.length > 0 ? ` (${draftMetaParts.join(" · ")})` : "";
+    addRow("Draft & review", `Current draft matches sealed review${suffix}`);
+  } else {
+    const shaSuffix =
+      payload.manuscript_sha_short && payload.review_sha_short
+        ? ` (draft ${payload.manuscript_sha_short} vs review ${payload.review_sha_short})`
+        : "";
+    addRow("Draft & review", `Draft edited since last review${shaSuffix}`);
+  }
+
+  // 2. Claim support
+  const noteCount = card.review_notes.length;
+  if (noteCount === 0) {
+    addRow("Claim support", `0 support flags on @${card.source_id}`);
+  } else {
+    const blockerCount = card.review_notes.filter((n) => n.severity === "blocker").length;
+    if (blockerCount > 0 && blockerCount === noteCount) {
+      addRow(
+        "Claim support",
+        `${blockerCount} blocker flag${blockerCount === 1 ? "" : "s"} on @${card.source_id} (see note${blockerCount === 1 ? "" : "s"} below)`,
+      );
+    } else if (blockerCount > 0) {
+      addRow(
+        "Claim support",
+        `${noteCount} support flags (${blockerCount} blocker) on @${card.source_id} (see notes below)`,
+      );
+    } else {
+      addRow(
+        "Claim support",
+        `${noteCount} support flag${noteCount === 1 ? "" : "s"} on @${card.source_id} (see note${noteCount === 1 ? "" : "s"} below)`,
+      );
+    }
+  }
+
+  // 3. Local PDF
+  const pagesTail =
+    card.printed_pages.length > 0 ? ` (pp. ${card.printed_pages.join(", ")})` : "";
+  const excerptLabel = `${card.quotes.length} excerpt${card.quotes.length === 1 ? "" : "s"}`;
+  if (card.missing_pdf) {
+    addRow("Local PDF", "Local PDF file missing on disk");
+  } else if (card.pdf_file_uri) {
+    addRow("Local PDF", `Verified PDF on disk · ${excerptLabel}${pagesTail}`);
+  } else {
+    addRow("Local PDF", `${card.quotes.length} verified excerpt${card.quotes.length === 1 ? "" : "s"} saved${pagesTail}`);
+  }
+
+  // 4. Decision AI audit
+  const audit = payload.decision_ai_audit;
+  if (audit && audit.lanes.length > 0) {
+    const auditWrap = el("div", "proof-audit-wrap");
+    const laneList = el("ul", "proof-lane-list");
+    for (const lane of audit.lanes) {
+      const stageLabel = Object.prototype.hasOwnProperty.call(AUDIT_STAGE_LABELS, lane.stage)
+        ? AUDIT_STAGE_LABELS[lane.stage]
+        : lane.stage;
+      laneList.appendChild(
+        el("li", undefined, `${stageLabel}: ${lane.model} (${lane.provider})`),
+      );
+    }
+    auditWrap.appendChild(laneList);
+    if (audit.fallback_to_local_count > 0) {
+      const n = audit.fallback_to_local_count;
+      auditWrap.appendChild(
+        el(
+          "div",
+          "proof-subnote",
+          `Local heuristic fallback used on ${n} check${n === 1 ? "" : "s"}.`,
+        ),
+      );
+    }
+    auditWrap.appendChild(
+      el(
+        "div",
+        "proof-subnote",
+        "Essay-level provenance (no numeric scores); sentence-level backing is shown below.",
+      ),
+    );
+    addRow("Decision AI audit", auditWrap);
+  } else {
+    addRow(
+      "Decision AI audit",
+      "Not run on this essay (verified via Phase 4 review and local PDF checks).",
+    );
+  }
+
+  panel.appendChild(dl);
+  return panel;
+}
+
+function buildVerificationControl(
+  card: SourceCardView,
+  payload: SourcesViewPayload,
+): { button: HTMLButtonElement; panel: HTMLElement } | null {
   const status = card.verification_status;
   if (!status) {
     return null;
   }
+  let toneClass = "pill-unused";
+  let label = "Not yet reviewed";
   if (status === "reviewed_supported") {
-    return el("span", "pill pill-cited", "Reviewed · supported");
-  }
-  if (status === "review_no_flags") {
-    return el("span", "pill pill-no-flags", "No flags in review");
-  }
-  if (status === "review_flagged") {
+    toneClass = "pill-cited";
+    label = "Reviewed · supported";
+  } else if (status === "review_no_flags") {
+    toneClass = "pill-no-flags";
+    label = "No flags in review";
+  } else if (status === "review_flagged") {
     const hasBlocker = card.review_notes.some((n) => n.severity === "blocker");
-    return el("span", hasBlocker ? "pill pill-danger" : "pill pill-warning", "Check claim");
+    toneClass = hasBlocker ? "pill-danger" : "pill-warning";
+    label = "Check claim";
+  } else if (status === "review_outdated") {
+    toneClass = "pill-warning";
+    label = "Review outdated";
   }
-  if (status === "review_outdated") {
-    return el("span", "pill pill-warning", "Review outdated");
-  }
-  return el("span", "pill pill-unused", "Not yet reviewed");
+
+  const safeId = card.source_id.replace(/[^A-Za-z0-9_-]/g, "");
+  const panelId = `proof-panel-${safeId || "source"}`;
+  const panel = buildProofPanel(panelId, card, payload);
+
+  const btn = el("button", `pill ${toneClass} verify-pill-btn`);
+  btn.type = "button";
+  btn.setAttribute("aria-expanded", "false");
+  btn.setAttribute("aria-controls", panelId);
+  btn.title = buildVerificationTooltip(card, payload);
+  btn.appendChild(document.createTextNode(label));
+  btn.appendChild(createVerifyChevron());
+  btn.addEventListener("click", () => {
+    const nextOpen = panel.hidden;
+    panel.hidden = !nextOpen;
+    btn.setAttribute("aria-expanded", String(nextOpen));
+  });
+  return { button: btn, panel };
 }
 
 function buildDraftProofPair(
@@ -878,11 +1136,14 @@ function renderSourceCard(card: SourceCardView, payload: SourcesViewPayload): HT
     const usageBlock = el("div", "section-block");
     const headerRow = el("div", "section-header-row");
     headerRow.appendChild(el("h4", "section-label", "Used in your essay"));
-    const verPill = buildVerificationPill(card);
-    if (verPill) {
-      headerRow.appendChild(verPill);
+    const verifyControl = buildVerificationControl(card, payload);
+    if (verifyControl) {
+      headerRow.appendChild(verifyControl.button);
     }
     usageBlock.appendChild(headerRow);
+    if (verifyControl) {
+      usageBlock.appendChild(verifyControl.panel);
+    }
 
     if (card.draft_citations.length > 0) {
       const pairsWrap = el("div", "usage-pairs");

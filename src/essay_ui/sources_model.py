@@ -46,6 +46,14 @@ _STYLE_LABELS: Final[dict[str, str]] = {
     "harvard_au": "Harvard (Australian / UNSW)",
     "apa7": "APA 7th Edition",
 }
+_AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
+    "claim_audit_text",
+    "claim_audit_visual",
+    "plan_audit",
+    "discovery_rerank",
+)
+_HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
+_MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
 
 
 class SupportsToDict(Protocol):
@@ -225,6 +233,36 @@ class SourcesCounts:
 
 
 @dataclass(frozen=True)
+class DecisionAuditLane:
+    stage: str
+    provider: str
+    model: str
+    prompt_version: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "stage": self.stage,
+            "provider": self.provider,
+            "model": self.model,
+            "prompt_version": self.prompt_version,
+        }
+
+
+@dataclass(frozen=True)
+class DecisionAuditSummary:
+    lanes: tuple[DecisionAuditLane, ...] = ()
+    fallback_hop_count: int = 0
+    fallback_to_local_count: int = 0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "lanes": [lane.to_dict() for lane in self.lanes],
+            "fallback_hop_count": self.fallback_hop_count,
+            "fallback_to_local_count": self.fallback_to_local_count,
+        }
+
+
+@dataclass(frozen=True)
 class SourcesViewPayload:
     schema_version: int
     active_essay_id: str | None
@@ -240,6 +278,10 @@ class SourcesViewPayload:
     counts: SourcesCounts
     sources: tuple[SourceCardView, ...]
     empty_reason: str | None
+    manuscript_revision: int | None = None
+    manuscript_sha_short: str = ""
+    review_sha_short: str = ""
+    decision_ai_audit: DecisionAuditSummary | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -257,6 +299,12 @@ class SourcesViewPayload:
             "counts": self.counts.to_dict(),
             "sources": [s.to_dict() for s in self.sources],
             "empty_reason": self.empty_reason,
+            "manuscript_revision": self.manuscript_revision,
+            "manuscript_sha_short": self.manuscript_sha_short,
+            "review_sha_short": self.review_sha_short,
+            "decision_ai_audit": (
+                self.decision_ai_audit.to_dict() if self.decision_ai_audit is not None else None
+            ),
         }
 
 
@@ -660,6 +708,98 @@ def _collect_review_notes(
     return {sid: tuple(items) for sid, items in per_source.items()}
 
 
+def _has_any_float(value: Any) -> bool:
+    if isinstance(value, float):
+        return True
+    if isinstance(value, Mapping):
+        return any(_has_any_float(k) or _has_any_float(v) for k, v in value.items())
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return any(_has_any_float(item) for item in value)
+    return False
+
+
+def _clean_audit_token(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    if _has_forbidden_control_or_bidi(raw):
+        return ""
+    cleaned = raw.strip()
+    if len(cleaned) > _MAX_AUDIT_TOKEN_CHARS:
+        return cleaned[:_MAX_AUDIT_TOKEN_CHARS]
+    return cleaned
+
+
+def _coerce_decision_ai_audit(raw: object) -> DecisionAuditSummary | None:
+    if raw is None:
+        return None
+    if isinstance(raw, DecisionAuditSummary):
+        if not raw.lanes and raw.fallback_hop_count == 0:
+            return None
+        return raw
+    if not isinstance(raw, Mapping):
+        return None
+    if _has_any_float(raw):
+        return None
+
+    lanes_out: list[DecisionAuditLane] = []
+    raw_lanes = raw.get("lanes")
+    if isinstance(raw_lanes, Mapping):
+        for stage in _AUDIT_STAGE_ORDER:
+            raw_entries = raw_lanes.get(stage)
+            if isinstance(raw_entries, (str, bytes)) or not isinstance(raw_entries, Sequence):
+                continue
+            for item in raw_entries:
+                if not isinstance(item, Mapping):
+                    continue
+                provider = _clean_audit_token(item.get("provider"))
+                model = _clean_audit_token(item.get("model"))
+                if not provider or not model:
+                    continue
+                prompt_version = _clean_audit_token(item.get("prompt_version"))
+                lanes_out.append(
+                    DecisionAuditLane(
+                        stage=stage,
+                        provider=provider,
+                        model=model,
+                        prompt_version=prompt_version,
+                    )
+                )
+
+    hop_count = 0
+    local_count = 0
+    raw_hops = raw.get("fallback_hops")
+    if not isinstance(raw_hops, (str, bytes)) and isinstance(raw_hops, Sequence):
+        for hop in raw_hops:
+            if not isinstance(hop, Mapping):
+                continue
+            hop_count += 1
+            if hop.get("fallback_to_local") is True:
+                local_count += 1
+
+    if not lanes_out and hop_count == 0:
+        return None
+    return DecisionAuditSummary(
+        lanes=tuple(lanes_out),
+        fallback_hop_count=hop_count,
+        fallback_to_local_count=local_count,
+    )
+
+
+def _short_hex_sha(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip()
+    if _HEX_PREFIX_RE.match(cleaned):
+        return cleaned[:8]
+    return ""
+
+
+def _coerce_nonneg_int(raw: object) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+        return None
+    return raw
+
+
 def build_sources_view(
     *,
     contract: SupportsToDict | Mapping[str, Any] | None = None,
@@ -676,6 +816,7 @@ def build_sources_view(
     referencing_style: str | None = None,
     referencing_style_label: str | None = None,
     read_only: bool = False,
+    decision_ai_audit: DecisionAuditSummary | Mapping[str, Any] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -807,6 +948,13 @@ def build_sources_view(
         else:
             empty_reason = "No verified sources have been saved for this essay yet."
 
+    manuscript_revision = (
+        _coerce_nonneg_int(manuscript_map.get("revision")) if manuscript_map is not None else None
+    )
+    manuscript_sha_short = _short_hex_sha(manuscript_sha)
+    review_sha_short = _short_hex_sha(verdict_sha)
+    audit_summary = _coerce_decision_ai_audit(decision_ai_audit)
+
     return SourcesViewPayload(
         schema_version=SOURCES_VIEW_SCHEMA_VERSION,
         active_essay_id=active_id,
@@ -822,4 +970,8 @@ def build_sources_view(
         counts=counts,
         sources=sources_tuple,
         empty_reason=empty_reason,
+        manuscript_revision=manuscript_revision,
+        manuscript_sha_short=manuscript_sha_short,
+        review_sha_short=review_sha_short,
+        decision_ai_audit=audit_summary,
     )

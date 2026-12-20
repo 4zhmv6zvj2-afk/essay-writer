@@ -874,6 +874,90 @@ def test_build_sources_view_verification_statuses_all_states() -> None:
     _assert_no_floats(p_noncited_note.to_dict())
 
 
+def test_build_sources_view_decision_ai_audit_and_revision_metadata() -> None:
+    from essay_ui import DecisionAuditLane, DecisionAuditSummary, build_sources_view
+
+    full_ms_sha = "0123456789abcdef" * 4
+    full_rv_sha = "fedcba9876543210" * 4
+
+    payload = build_sources_view(
+        evidence={"records": [{"source_id": "S1", "title": "A", "authors": ["X"], "year": "2024"}]},
+        manuscript={"title": "T", "revision": 3, "ir_sha256": full_ms_sha, "sections": []},
+        review_verdict={"ir_sha256": full_rv_sha, "passed": True, "claim_support_notes": []},
+        decision_ai_audit={
+            "lanes": {
+                "discovery_rerank": [
+                    {"provider": "google", "model": "gemini-3", "prompt_version": "v1"}
+                ],
+                "unknown_stage": [{"provider": "evil", "model": "bad"}],
+                "claim_audit_visual": [
+                    {"provider": "openrouter", "model": "gpt-vision", "prompt_version": "v2"},
+                    {"provider": "bad\u202eprov", "model": "skipped"},
+                    {"provider": "", "model": "skipped"},
+                ],
+                "claim_audit_text": [
+                    {"provider": "typesafe", "model": "check-1", "prompt_version": "v3"}
+                ],
+                "plan_audit": [{"provider": "google", "model": "gemini-plan"}],
+            },
+            "fallback_hops": [
+                {"from": "a", "to": "b", "fallback_to_local": False},
+                {"from": "b", "to": "local", "fallback_to_local": True},
+                "not-a-mapping",
+            ],
+        },
+        active_essay_id="MOD1001-1",
+    )
+
+    assert payload.manuscript_revision == 3
+    assert payload.manuscript_sha_short == "01234567"
+    assert payload.review_sha_short == "fedcba98"
+    assert isinstance(payload.decision_ai_audit, DecisionAuditSummary)
+    assert payload.decision_ai_audit.fallback_hop_count == 2
+    assert payload.decision_ai_audit.fallback_to_local_count == 1
+    assert [lane.stage for lane in payload.decision_ai_audit.lanes] == [
+        "claim_audit_text",
+        "claim_audit_visual",
+        "plan_audit",
+        "discovery_rerank",
+    ]
+    assert isinstance(payload.decision_ai_audit.lanes[0], DecisionAuditLane)
+    assert payload.decision_ai_audit.lanes[0].provider == "typesafe"
+    assert payload.decision_ai_audit.lanes[0].model == "check-1"
+    assert payload.decision_ai_audit.lanes[0].prompt_version == "v3"
+    _assert_no_floats(payload.to_dict())
+
+    # Rejects floats anywhere in decision_ai_audit
+    with_float = build_sources_view(
+        decision_ai_audit={
+            "lanes": {"claim_audit_text": [{"provider": "g", "model": "m", "score": 0.91}]},
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert with_float.decision_ai_audit is None
+
+    # Empty / all-invalid decision_ai_audit -> None
+    empty_audit = build_sources_view(
+        decision_ai_audit={
+            "lanes": {"bogus": [{"provider": "x", "model": "y"}]},
+            "fallback_hops": [],
+        },
+        active_essay_id="MOD1001-1",
+    )
+    assert empty_audit.decision_ai_audit is None
+
+    # Rejects bool/float/negative revision and non-hex or too-short SHAs
+    for bad_rev in (True, False, 1.5, -1, "3"):
+        p = build_sources_view(
+            manuscript={"title": "T", "revision": bad_rev, "ir_sha256": "zzzzzzzz", "sections": []},
+            review_verdict={"ir_sha256": "abc123", "passed": True},
+            active_essay_id="MOD1001-1",
+        )
+        assert p.manuscript_revision is None
+        assert p.manuscript_sha_short == ""
+        assert p.review_sha_short == ""
+
+
 def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Path) -> None:
     import tempfile
 
@@ -945,6 +1029,12 @@ def test_sources_html_bundle_static_invariants() -> None:
         "Not yet reviewed",
         "From paper",
         "draft_citations",
+        "verify-pill-btn",
+        "proof-panel",
+        "decision_ai_audit",
+        "Claim text audit",
+        "PDF visual audit",
+        "aria-expanded",
     ):
         assert token in html, f"Missing required token in sources.html: {token}"
     assert "Reviewed · supported" in html or r"Reviewed \xB7 supported" in html
