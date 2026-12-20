@@ -115,6 +115,32 @@ body {
   align-items: center;
 }
 
+.select-wrap[hidden] {
+  display: none;
+}
+
+.select-wrap-module {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.select-wrap-version {
+  flex: 0 0 auto;
+  max-width: 44%;
+  min-width: 0;
+}
+
+.version-select {
+  width: auto;
+  max-width: 100%;
+  padding: 7px 30px 7px 10px;
+}
+
+#refresh-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .project-select {
   width: 100%;
   min-width: 0;
@@ -2290,6 +2316,23 @@ body {
 @media (max-width: 440px) {
   .toolbar-inner {
     padding: 10px 12px 8px;
+  }
+
+  .toolbar-top {
+    gap: 6px;
+  }
+
+  .select-wrap-version {
+    max-width: 42%;
+  }
+
+  .version-select {
+    padding: 6px 24px 6px 8px;
+    font-size: 12px;
+  }
+
+  .select-wrap-version .select-chevron {
+    right: 7px;
   }
 
   .tab-row {

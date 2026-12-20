@@ -22,6 +22,8 @@ import {
   fmtSectionCitationCount,
   fmtShowCheckedItems,
   fmtVerifyTooltip,
+  fmtVersionCurrent,
+  fmtVersionReadOnly,
   fmtWordingIssues,
   fmtWsHandoffMessage,
   localizeCheckLabel,
@@ -442,10 +444,15 @@ let lastSrAnnouncement = "";
 const projectSelectLabel = document.querySelector(
   'label[for="project-select"]',
 ) as HTMLLabelElement | null;
+const versionSelectWrap = document.getElementById("version-select-wrap") as HTMLElement;
+const versionSelectLabel = document.querySelector(
+  'label[for="version-select"]',
+) as HTMLLabelElement | null;
 const tabRowEl = document.getElementById("tab-row") as HTMLElement | null;
 
 const toolbarInner = document.getElementById("toolbar-inner") as HTMLElement;
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
+const versionSelect = document.getElementById("version-select") as HTMLSelectElement;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
 const tabSourcesBtn = document.getElementById("tab-sources") as HTMLButtonElement;
 const tabProgressBtn = document.getElementById("tab-progress") as HTMLButtonElement;
@@ -1731,8 +1738,110 @@ function statusLabel(status: SourceStatus): string {
   return t(currentLang, `filter.${status}`);
 }
 
+interface ModuleProjectGroup {
+  module: string;
+  displayTitle: string;
+  versions: EssayProjectOption[];
+  defaultVersion: EssayProjectOption;
+  allArchived: boolean;
+}
+
+function parseVersionNumber(essayId: string): number | null {
+  const match = /-(\d+)$/.exec(essayId.trim());
+  if (!match) {
+    return null;
+  }
+  const num = Number.parseInt(match[1], 10);
+  return Number.isSafeInteger(num) && num >= 1 ? num : null;
+}
+
+function isArchivedProject(project: EssayProjectOption): boolean {
+  return Boolean(project.version_archived || project.read_only);
+}
+
+function groupProjectsByModule(projects: EssayProjectOption[]): {
+  groups: ModuleProjectGroup[];
+  activeModules: ModuleProjectGroup[];
+  archivedModules: ModuleProjectGroup[];
+} {
+  const byModule = new Map<string, Array<{ project: EssayProjectOption; index: number }>>();
+  const moduleOrder: string[] = [];
+  for (let i = 0; i < projects.length; i += 1) {
+    const project = projects[i];
+    const key = project.module.trim() || project.essay_id;
+    let bucket = byModule.get(key);
+    if (!bucket) {
+      bucket = [];
+      byModule.set(key, bucket);
+      moduleOrder.push(key);
+    }
+    bucket.push({ project, index: i });
+  }
+
+  const groups: ModuleProjectGroup[] = [];
+  const activeModules: ModuleProjectGroup[] = [];
+  const archivedModules: ModuleProjectGroup[] = [];
+
+  for (const moduleKey of moduleOrder) {
+    const entries = byModule.get(moduleKey) ?? [];
+    entries.sort((a, b) => {
+      const va = parseVersionNumber(a.project.essay_id);
+      const vb = parseVersionNumber(b.project.essay_id);
+      if (va !== null && vb !== null && va !== vb) {
+        return vb - va;
+      }
+      if (va !== null && vb === null) {
+        return -1;
+      }
+      if (va === null && vb !== null) {
+        return 1;
+      }
+      return a.index - b.index;
+    });
+    const versions = entries.map((e) => e.project);
+    const allArchived = versions.every(isArchivedProject);
+    const defaultVersion = versions.find((v) => !isArchivedProject(v)) ?? versions[0];
+    const displayTitle =
+      defaultVersion.title.trim() || versions.map((v) => v.title.trim()).find(Boolean) || "";
+    const group: ModuleProjectGroup = {
+      module: moduleKey,
+      displayTitle,
+      versions,
+      defaultVersion,
+      allArchived,
+    };
+    groups.push(group);
+    if (allArchived) {
+      archivedModules.push(group);
+    } else {
+      activeModules.push(group);
+    }
+  }
+
+  return { groups, activeModules, archivedModules };
+}
+
+function appendModuleOption(
+  parent: HTMLElement,
+  group: ModuleProjectGroup,
+  showTitleInOption: boolean,
+  activeModuleKey: string,
+): void {
+  const opt = document.createElement("option");
+  opt.value = group.module;
+  opt.textContent =
+    showTitleInOption && group.displayTitle
+      ? `${group.module} — ${group.displayTitle}`
+      : group.module;
+  if (group.module === activeModuleKey) {
+    opt.selected = true;
+  }
+  parent.appendChild(opt);
+}
+
 function renderProjectSelect(payload: SourcesViewPayload | null): void {
   projectSelect.textContent = "";
+  versionSelect.textContent = "";
   const projects = payload?.projects ?? [];
   if (projects.length === 0) {
     const opt = document.createElement("option");
@@ -1742,30 +1851,83 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
       : t(currentLang, "toolbar.loadingEssays");
     projectSelect.appendChild(opt);
     projectSelect.title = "";
-    projectSelect.disabled = true;
+    versionSelectWrap.hidden = true;
+    versionSelect.title = "";
+    syncRefreshBtnDisabled();
     return;
   }
-  projectSelect.disabled = isLoading;
-  let activeTooltip = "";
+
+  const { groups, activeModules, archivedModules } = groupProjectsByModule(projects);
+  const orderedGroups = [...activeModules, ...archivedModules];
   const desiredEssayId = selectedEssayId ?? payload?.active_essay_id ?? null;
-  const showTitleInOption = projects.length > 1;
-  for (const project of projects) {
-    const opt = document.createElement("option");
-    opt.value = project.essay_id;
-    const base =
-      showTitleInOption && project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
-    const localizedStatus = localizeKnownText(currentLang, project.status_label);
-    const showStatus = (project.version_archived || project.read_only) && Boolean(localizedStatus);
-    opt.textContent = showStatus ? `${base} · ${localizedStatus}` : base;
-    const fullLabelBase = project.title ? `${project.essay_id} — ${project.title}` : project.essay_id;
-    const fullLabel = localizedStatus ? `${fullLabelBase} (${localizedStatus})` : fullLabelBase;
-    if (project.essay_id === desiredEssayId) {
-      opt.selected = true;
-      activeTooltip = fullLabel;
+  const activeGroup =
+    orderedGroups.find((g) => g.versions.some((v) => v.essay_id === desiredEssayId)) ??
+    orderedGroups[0];
+  const activeVersion =
+    activeGroup.versions.find((v) => v.essay_id === desiredEssayId) ?? activeGroup.defaultVersion;
+  const showTitleInOption = groups.length > 1;
+  const useOptGroups = activeModules.length > 0 && archivedModules.length > 0;
+
+  if (useOptGroups) {
+    const currentGroup = document.createElement("optgroup");
+    currentGroup.label = t(currentLang, "toolbar.groupCurrent");
+    for (const group of activeModules) {
+      appendModuleOption(currentGroup, group, showTitleInOption, activeGroup.module);
     }
-    projectSelect.appendChild(opt);
+    projectSelect.appendChild(currentGroup);
+
+    const archivedGroup = document.createElement("optgroup");
+    archivedGroup.label = t(currentLang, "toolbar.groupArchived");
+    for (const group of archivedModules) {
+      appendModuleOption(archivedGroup, group, showTitleInOption, activeGroup.module);
+    }
+    projectSelect.appendChild(archivedGroup);
+  } else {
+    for (const group of orderedGroups) {
+      appendModuleOption(projectSelect, group, showTitleInOption, activeGroup.module);
+    }
   }
-  projectSelect.title = activeTooltip;
+  projectSelect.title = activeGroup.displayTitle
+    ? `${activeGroup.module} — ${activeGroup.displayTitle}`
+    : activeGroup.module;
+
+  if (activeGroup.versions.length <= 1) {
+    versionSelectWrap.hidden = true;
+    versionSelect.title = "";
+  } else {
+    versionSelectWrap.hidden = false;
+    const hasMixed =
+      activeGroup.versions.some((v) => !isArchivedProject(v)) &&
+      activeGroup.versions.some(isArchivedProject);
+    let activeVersionTooltip = "";
+    for (const ver of activeGroup.versions) {
+      const opt = document.createElement("option");
+      opt.value = ver.essay_id;
+      const verNum = parseVersionNumber(ver.essay_id);
+      const baseLabel = verNum !== null ? `v${verNum}` : ver.essay_id;
+      const archived = isArchivedProject(ver);
+      opt.textContent = archived
+        ? fmtVersionReadOnly(currentLang, baseLabel)
+        : hasMixed
+          ? fmtVersionCurrent(currentLang, baseLabel)
+          : baseLabel;
+      if (ver.essay_id === activeVersion.essay_id) {
+        opt.selected = true;
+        const verTitle = ver.title.trim();
+        const tooltipBase = verTitle ? `${ver.essay_id} — ${verTitle}` : ver.essay_id;
+        const verBadge = archived
+          ? t(currentLang, "badge.readOnly")
+          : hasMixed
+            ? t(currentLang, "toolbar.groupCurrent")
+            : "";
+        activeVersionTooltip = verBadge ? `${tooltipBase} (${verBadge})` : tooltipBase;
+      }
+      versionSelect.appendChild(opt);
+    }
+    versionSelect.title = activeVersionTooltip;
+  }
+
+  syncRefreshBtnDisabled();
 }
 
 function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
@@ -3161,9 +3323,13 @@ function applyChromeI18n(): void {
   document.documentElement.lang = currentLang;
   document.title = t(currentLang, "app.title");
   if (projectSelectLabel) {
-    projectSelectLabel.textContent = t(currentLang, "toolbar.projectLabel");
+    projectSelectLabel.textContent = t(currentLang, "toolbar.moduleLabel");
   }
-  projectSelect.setAttribute("aria-label", t(currentLang, "toolbar.projectLabel"));
+  projectSelect.setAttribute("aria-label", t(currentLang, "toolbar.moduleLabel"));
+  if (versionSelectLabel) {
+    versionSelectLabel.textContent = t(currentLang, "toolbar.versionLabel");
+  }
+  versionSelect.setAttribute("aria-label", t(currentLang, "toolbar.versionLabel"));
   refreshBtn.textContent = t(currentLang, "toolbar.refresh");
   if (tabRowEl) {
     tabRowEl.setAttribute("aria-label", t(currentLang, "toolbar.tabsLabel"));
@@ -3267,7 +3433,11 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
 }
 
 function syncRefreshBtnDisabled(): void {
-  refreshBtn.disabled = isLoading || wsLoading || draftLoading || draftSaving;
+  const busy = isLoading || wsLoading || draftLoading || draftSaving;
+  const hasProjects = (currentPayload?.projects.length ?? 0) > 0;
+  refreshBtn.disabled = busy;
+  projectSelect.disabled = busy || !hasProjects;
+  versionSelect.disabled = busy || !hasProjects || versionSelectWrap.hidden;
 }
 
 async function fetchWritingSheetState(
@@ -4220,7 +4390,6 @@ async function fetchSourcesState(
   }
   isLoading = true;
   syncRefreshBtnDisabled();
-  projectSelect.disabled = true;
   try {
     const args: Record<string, unknown> = {};
     if (essayId) {
@@ -4325,20 +4494,41 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+function switchSelectedEssay(targetEssayId: string): void {
+  const cleaned = targetEssayId.trim();
+  if (!cleaned) {
+    return;
+  }
+  selectedEssayId = cleaned;
+  flowSelection = null;
+  selectedEventId = null;
+  resetWsForEssaySwitch();
+  resetDraftForEssaySwitch();
+  renderProjectSelect(currentPayload);
+  void fetchSourcesState(cleaned, { isManualSwitch: true });
+  if (activeTab === "writing_sheet") {
+    void fetchWritingSheetState(cleaned);
+  } else if (activeTab === "draft") {
+    void fetchDraftState(cleaned);
+  }
+}
+
 projectSelect.addEventListener("change", () => {
-  const selected = projectSelect.value.trim();
+  const selectedModule = projectSelect.value.trim();
+  if (!selectedModule || !currentPayload) {
+    return;
+  }
+  const { groups } = groupProjectsByModule(currentPayload.projects);
+  const group = groups.find((g) => g.module === selectedModule);
+  if (group) {
+    switchSelectedEssay(group.defaultVersion.essay_id);
+  }
+});
+
+versionSelect.addEventListener("change", () => {
+  const selected = versionSelect.value.trim();
   if (selected) {
-    selectedEssayId = selected;
-    flowSelection = null;
-    selectedEventId = null;
-    resetWsForEssaySwitch();
-    resetDraftForEssaySwitch();
-    void fetchSourcesState(selected, { isManualSwitch: true });
-    if (activeTab === "writing_sheet") {
-      void fetchWritingSheetState(selected);
-    } else if (activeTab === "draft") {
-      void fetchDraftState(selected);
-    }
+    switchSelectedEssay(selected);
   }
 });
 

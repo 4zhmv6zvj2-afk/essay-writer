@@ -55,7 +55,10 @@ function pick(lang: UiLang, tuple: LangTuple): string {
 
 const UI_STRINGS: Record<string, LangTuple> = {
   "app.title": ["Sources & Citations", "引用與文獻", "引用与文献"],
-  "toolbar.projectLabel": ["Essay project", "論文項目", "论文项目"],
+  "toolbar.moduleLabel": ["Essay module", "論文科目", "论文科目"],
+  "toolbar.versionLabel": ["Essay version", "論文版本", "论文版本"],
+  "toolbar.groupCurrent": ["Current", "目前使用", "当前使用"],
+  "toolbar.groupArchived": ["Archived", "已封存", "已归档"],
   "toolbar.refresh": ["Refresh", "重新整理", "刷新"],
   "toolbar.tabsLabel": ["Essay companion views", "論文輔助檢視", "论文辅助视图"],
   "toolbar.tabProgress": ["Progress & Review", "進度與審閱", "进度与审阅"],
@@ -484,7 +487,6 @@ const KNOWN_TEXT: Record<string, LangTuple> = {
   // Project option statuses
   Current: ["Current", "目前使用", "当前使用"],
   "Completed (archived)": ["Completed (archived)", "已完成（已封存）", "已完成（已归档）"],
-  "Previous version (read-only)": ["Previous version (read-only)", "舊版本（唯讀）", "旧版本（只读）"],
 
   // Role descriptions & badges
   "Final say · Approves plan & draft": [
@@ -1023,6 +1025,26 @@ export function localizeKnownText(lang: UiLang, text: string): string {
       : `无法读取 ${m[1]} 的已保存数据。`;
   }
   return text;
+}
+
+export function fmtVersionCurrent(lang: UiLang, versionLabel: string): string {
+  if (lang === "zh-HK") {
+    return `${versionLabel} · 目前`;
+  }
+  if (lang === "zh-CN") {
+    return `${versionLabel} · 当前`;
+  }
+  return `${versionLabel} · Current`;
+}
+
+export function fmtVersionReadOnly(lang: UiLang, versionLabel: string): string {
+  if (lang === "zh-HK") {
+    return `${versionLabel}（唯讀）`;
+  }
+  if (lang === "zh-CN") {
+    return `${versionLabel}（只读）`;
+  }
+  return `${versionLabel} (read-only)`;
 }
 
 export function fmtWordingIssues(lang: UiLang, n: number): string {
