@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import re
 import stat
@@ -732,10 +733,8 @@ def user_documents_dir() -> Path:
     home = Path.home()
     if sys.platform == "win32":
         known_docs = _durable.windows_documents_dir()
-        if known_docs is not None:
-            known_profile = _durable.windows_profile_dir()
-            if known_profile is None:
-                return known_docs
+        known_profile = _durable.windows_profile_dir()
+        if known_docs is not None and known_profile is not None:
             try:
                 home_norm = os.path.normcase(os.path.normpath(str(home.resolve())))
                 profile_norm = os.path.normcase(os.path.normpath(str(known_profile.resolve())))
@@ -816,23 +815,41 @@ def _win_user_documents_chat_label(stripped_text: str) -> str | None:
 
 
 def _same_path_norm(first: Path, second: Path) -> bool:
-    """Compare two paths case-insensitively on Windows (including raw drive-letter strings)."""
+    """Compare two paths case-insensitively on Windows (including device prefixes)."""
+    first_exp = first.expanduser()
+    second_exp = second.expanduser()
     try:
-        first_resolved = first.expanduser().resolve()
+        first_resolved = first_exp.resolve()
     except OSError:
-        first_resolved = first.expanduser()
+        first_resolved = first_exp
     try:
-        second_resolved = second.expanduser().resolve()
+        second_resolved = second_exp.resolve()
     except OSError:
-        second_resolved = second.expanduser()
+        second_resolved = second_exp
     first_norm = os.path.normcase(os.path.normpath(str(first_resolved)))
     second_norm = os.path.normcase(os.path.normpath(str(second_resolved)))
     if first_norm == second_norm:
         return True
-    if sys.platform == "win32":
-        first_raw = str(first).strip().replace("\\", "/").rstrip("/").casefold()
-        second_raw = str(second).strip().replace("\\", "/").rstrip("/").casefold()
-        if first_raw and first_raw == second_raw and re.match(r"^[a-z]:/", first_raw):
+    platform_name: str = sys.platform
+    if platform_name == "win32":
+        first_stripped, first_unc = _strip_win_device_prefix(str(first_exp))
+        second_stripped, second_unc = _strip_win_device_prefix(str(second_exp))
+        first_raw = (
+            ntpath.normpath(first_stripped.strip()).replace("\\", "/").rstrip("/").casefold()
+        )
+        second_raw = (
+            ntpath.normpath(second_stripped.strip()).replace("\\", "/").rstrip("/").casefold()
+        )
+        if (
+            first_raw
+            and first_raw == second_raw
+            and (
+                first_unc
+                or second_unc
+                or first_raw.startswith("//")
+                or re.match(r"^[a-z]:/", first_raw)
+            )
+        ):
             return True
     return False
 

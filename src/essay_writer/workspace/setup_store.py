@@ -429,21 +429,32 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         home_docs = (Path.home() / "Documents").resolve()
         if resolved == home_docs or resolved.is_relative_to(home_docs):
             return False
-        user_docs_raw = _paths.user_documents_dir()
-        user_docs = user_docs_raw.resolve()
-        if resolved == user_docs or resolved.is_relative_to(user_docs):
-            return False
-        if sys.platform == "win32":
-            cand_win = PureWindowsPath(ntpath.normpath(str(app_parent)))
-            docs_win = PureWindowsPath(ntpath.normpath(str(user_docs_raw)))
-            if (
-                len(cand_win.drive) == 2
-                and cand_win.drive[1] == ":"
-                and len(docs_win.drive) == 2
-                and docs_win.drive[1] == ":"
-                and (cand_win == docs_win or cand_win.is_relative_to(docs_win))
-            ):
+        user_docs_raw = _paths.user_documents_dir().expanduser()
+        blocked_roots: list[Path] = [user_docs_raw]
+        parent_name = user_docs_raw.parent.name.casefold()
+        if parent_name == "onedrive" or parent_name.startswith("onedrive - "):
+            blocked_roots.append(user_docs_raw.parent)
+        cand_stripped, cand_unc = _paths._strip_win_device_prefix(str(app_parent.expanduser()))
+        cand_win = PureWindowsPath(ntpath.normpath(cand_stripped))
+        cand_is_win = (
+            cand_unc
+            or cand_win.drive.startswith("\\\\")
+            or (len(cand_win.drive) == 2 and cand_win.drive[1] == ":")
+        )
+        for blocked_raw in blocked_roots:
+            blocked_resolved = blocked_raw.resolve()
+            if resolved == blocked_resolved or resolved.is_relative_to(blocked_resolved):
                 return False
+            if sys.platform == "win32" and cand_is_win:
+                root_stripped, root_unc = _paths._strip_win_device_prefix(str(blocked_raw))
+                root_win = PureWindowsPath(ntpath.normpath(root_stripped))
+                root_is_win = (
+                    root_unc
+                    or root_win.drive.startswith("\\\\")
+                    or (len(root_win.drive) == 2 and root_win.drive[1] == ":")
+                )
+                if root_is_win and (cand_win == root_win or cand_win.is_relative_to(root_win)):
+                    return False
     except OSError:
         return False
     try:

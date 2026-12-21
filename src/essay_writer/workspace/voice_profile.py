@@ -57,7 +57,12 @@ from essay_writer.workspace.durable import (
     repo_save_refused,
 )
 from essay_writer.workspace.known_paths import is_roam_root
-from essay_writer.workspace.paths import documents_root, user_documents_dir, workspace_root
+from essay_writer.workspace.paths import (
+    documents_root,
+    has_symlink_ancestor,
+    user_documents_dir,
+    workspace_root,
+)
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_FILENAMES
 
 VOICE_PROFILE_TOOL = "essay_voice_profile"
@@ -1033,22 +1038,21 @@ def _sample_allowed_roots() -> list[tuple[Path, Path]]:
     if mac is not None:
         candidates.append(mac)
     user_docs = user_documents_dir()
-    try:
-        if user_docs.exists() and not is_link(user_docs) and user_docs.is_dir():
-            candidates.append(user_docs)
-    except OSError:
-        pass
+    candidates.append(user_docs)
     home_docs = Path.home() / "Documents"
     if home_docs != user_docs:
-        try:
-            if home_docs.exists() and not is_link(home_docs) and home_docs.is_dir():
-                candidates.append(home_docs)
-        except OSError:
-            pass
+        candidates.append(home_docs)
     roots: list[tuple[Path, Path]] = []
     seen: set[Path] = set()
     for base in candidates:
         try:
+            if (
+                not base.exists()
+                or is_link(base)
+                or has_symlink_ancestor(base)
+                or not base.is_dir()
+            ):
+                continue
             resolved = base.resolve()
         except OSError:
             continue
@@ -1165,7 +1169,7 @@ def _validate_sample_path(raw: object) -> tuple[Path | None, dict[str, Any] | No
                 next="Choose a regular .docx, .md, or .txt sample file.",
             )
         current = current / part
-        if current.is_symlink():
+        if is_link(current):
             return None, refuse(
                 "voice-profile",
                 "Sample files cannot pass through symbolic links.",

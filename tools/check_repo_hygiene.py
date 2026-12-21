@@ -37,7 +37,10 @@ _WIN_UNC_PATH_PATTERN = re.compile(
     r"(?<![A-Za-z0-9._:}-])(?:(?:\\\\|\\{4})\?(?:\\+|/)UNC(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)|(?:\\\\|\\{4})([A-Za-z0-9][A-Za-z0-9._-]{1,}))(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
     re.IGNORECASE,
 )
-_WIN_ENV_PREFIX_PATTERN = re.compile(r"%[A-Za-z0-9_]+%$")
+_WIN_ENV_PREFIX_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9_%])%(?:LOCALAPPDATA|APPDATA|USERPROFILE|PROGRAMDATA|PROGRAMFILES|SYSTEMROOT|WINDIR|TEMP|TMP)%$",
+    re.IGNORECASE,
+)
 _ALLOWED_LIST_TEXT = ", ".join(sorted(ALLOWED_PATH_SEGMENTS))
 _SECRET_PATTERN = re.compile(
     r"BEGIN ([A-Z]+ )?PRIVATE KEY"
@@ -137,7 +140,9 @@ def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
                     )
             for match in _WIN_UNC_PATH_PATTERN.finditer(line):
                 prefix = line[max(0, match.start() - 5) : match.start()]
-                if prefix.endswith("#58;") or _WIN_ENV_PREFIX_PATTERN.search(line[: match.start()]):
+                if prefix.endswith("#58;") or (
+                    match.group(1) is None and _WIN_ENV_PREFIX_PATTERN.search(line[: match.start()])
+                ):
                     continue
                 server = match.group(1) or match.group(2)
                 if server not in ALLOWED_PATH_SEGMENTS:

@@ -594,7 +594,10 @@ def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
     assert not (project / ".cursor" / "mcp.json").exists()
     project_config = (project / ".grok" / "config.toml").read_text(encoding="utf-8")
     assert "[mcp_servers.essay-writer]" in project_config
-    assert "args = []" in project_config
+    if sys.platform == "win32":
+        assert 'args = ["-P", "-m", "essay_writer"]' in project_config
+    else:
+        assert "args = []" in project_config
     assert "essay-reviewer" not in project_config
 
     enabled.clear()
@@ -604,8 +607,13 @@ def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
     loaded = user.read_text(encoding="utf-8")
     assert "[mcp_servers.other]" in loaded
     assert 'command = "other"' in loaded
-    assert 'args = ["--reviewer"]' in loaded
-    assert f'command = "{mcp_launch_command()}"' in loaded
+    if sys.platform == "win32":
+        expected_cmd = json.dumps(str(Path(sys.executable).resolve()))
+        assert 'args = ["-P", "-m", "essay_writer", "--reviewer"]' in loaded
+        assert f"command = {expected_cmd}" in loaded
+    else:
+        assert 'args = ["--reviewer"]' in loaded
+        assert f'command = "{mcp_launch_command()}"' in loaded
 
 
 def test_copy_to_mac_takes_word_and_zip_only(tmp_path, monkeypatch):

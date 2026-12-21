@@ -212,10 +212,10 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         reviewer_win = antigravity_launch_entry(
             "essay-reviewer", reviewer_entry, which=lambda _name: str(real_bin)
         )
-        assert writer_win == {"command": expected_exe, "args": ["-m", "essay_writer"]}
+        assert writer_win == {"command": expected_exe, "args": ["-P", "-m", "essay_writer"]}
         assert reviewer_win == {
             "command": expected_exe,
-            "args": ["-m", "essay_writer", "--reviewer"],
+            "args": ["-P", "-m", "essay_writer", "--reviewer"],
         }
         return
 
@@ -271,9 +271,9 @@ def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
     script.parent.mkdir()
     script.write_text("#!/bin/sh\n", encoding="utf-8")
 
-    expected_writer_args = ["-m", "essay_writer"] if sys.platform == "win32" else []
+    expected_writer_args = ["-P", "-m", "essay_writer"] if sys.platform == "win32" else []
     expected_reviewer_args = (
-        ["-m", "essay_writer", "--reviewer"] if sys.platform == "win32" else ["--reviewer"]
+        ["-P", "-m", "essay_writer", "--reviewer"] if sys.platform == "win32" else ["--reviewer"]
     )
     with_reviewer = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script))
     assert list(with_reviewer["mcpServers"]) == ["essay-writer", "essay-reviewer"]
@@ -334,9 +334,9 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     )
     assert written_files == ["mcp_config.json", "plugin.json", "skills/essay-writer/SKILL.md"]
 
-    expected_writer_args = ["-m", "essay_writer"] if sys.platform == "win32" else []
+    expected_writer_args = ["-P", "-m", "essay_writer"] if sys.platform == "win32" else []
     expected_reviewer_args = (
-        ["-m", "essay_writer", "--reviewer"] if sys.platform == "win32" else ["--reviewer"]
+        ["-P", "-m", "essay_writer", "--reviewer"] if sys.platform == "win32" else ["--reviewer"]
     )
     mcp_json = json.loads(mcp_path.read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer", "essay-reviewer"]

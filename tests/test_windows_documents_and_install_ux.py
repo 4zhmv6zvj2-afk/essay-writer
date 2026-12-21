@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
 import io
+import json
 import os
+import subprocess
 import sys
 import tarfile
 from pathlib import Path
@@ -130,9 +134,9 @@ def test_user_documents_dir_and_documents_root_onedrive_and_isolation(
     assert paths.user_documents_dir() == isolated_home / "Documents"
     assert paths.documents_root() == isolated_home / "Documents"
 
-    # known_profile is None -> trusts known_docs.
+    # known_profile is None -> fail closed to home / "Documents" (never leak host docs).
     _mock_win32_known_folders(monkeypatch, docs=redirected, profile=None)
-    assert paths.user_documents_dir() == redirected
+    assert paths.user_documents_dir() == isolated_home / "Documents"
 
     # known_docs is None -> falls back to home / "Documents".
     _mock_win32_known_folders(monkeypatch, docs=None, profile=real_home)
@@ -157,6 +161,7 @@ def test_is_roam_root_and_student_chat_path_for_redirected_documents(
     _mock_win32_known_folders(monkeypatch, docs=win_docs, profile=home)
 
     assert paths.is_roam_root(win_docs) is True
+    assert paths.is_roam_root(Path(r"\\?\D:\OneDrive - Contoso\Documents")) is True
     assert paths.is_roam_root(Path("d:/onedrive - contoso/documents/")) is True
     assert paths.is_roam_root(Path(r"D:\OneDrive - Contoso\Documents\Essay Bot")) is False
 
@@ -220,11 +225,17 @@ def test_safe_beside_mirror_dir_rejects_redirected_documents_on_any_drive(
     assert setup_store.safe_beside_mirror_dir(redirected_local / "nested") is False
     assert setup_store.safe_beside_mirror_dir(safe_dir) is True
 
-    # Also reject cross-drive Windows paths (C: and D:) when reported by Known Folders.
-    for drive_docs in (r"C:\SyncedDocs\Documents", r"D:\SyncedDocs\Documents"):
+    # Also reject cross-drive Windows paths (C: and D:), device-prefixed paths,
+    # and OneDrive sibling folders even when OneDrive env vars are unset.
+    monkeypatch.delenv("OneDrive", raising=False)
+    for drive_docs in (r"C:\OneDrive - Uni\Documents", r"D:\OneDrive\Documents"):
         _mock_win32_known_folders(monkeypatch, docs=Path(drive_docs), profile=home)
+        parent = Path(drive_docs).parent
         assert setup_store.safe_beside_mirror_dir(Path(drive_docs)) is False
         assert setup_store.safe_beside_mirror_dir(Path(f"{drive_docs}\\Essay")) is False
+        assert setup_store.safe_beside_mirror_dir(Path(f"\\\\?\\{drive_docs}")) is False
+        assert setup_store.safe_beside_mirror_dir(parent / "EssayWriter") is False
+        assert setup_store.safe_beside_mirror_dir(Path(f"\\\\?\\{parent}\\EssayWriter")) is False
 
 
 def test_voice_profile_sample_allowed_roots_includes_redirected_documents(
@@ -235,6 +246,10 @@ def test_voice_profile_sample_allowed_roots_includes_redirected_documents(
     home_docs.mkdir(parents=True)
     redirected = tmp_path / "OneDrive - Uni" / "Documents"
     redirected.mkdir(parents=True)
+    sample_file = redirected / "sample.txt"
+    sample_file.write_text(
+        "This is a sample writing excerpt for voice profiling.", encoding="utf-8"
+    )
     ws = tmp_path / "workspace"
     ws.mkdir()
 
@@ -249,7 +264,8 @@ def test_voice_profile_sample_allowed_roots_includes_redirected_documents(
     assert redirected.resolve() in resolved_roots
     assert home_docs.resolve() in resolved_roots
 
-    # Untrusted symlink/junction at user_documents_dir must be excluded.
+    # Untrusted symlink/junction at user_documents_dir must be excluded even when
+    # documents_root() returns it directly, and _validate_sample_path must refuse it.
     real_is_junction = getattr(Path, "is_junction", None)
     target_norm = os.path.normcase(os.path.normpath(str(redirected)))
 
@@ -261,10 +277,33 @@ def test_voice_profile_sample_allowed_roots_includes_redirected_documents(
         return False
 
     monkeypatch.setattr(Path, "is_junction", _fake_is_junction, raising=False)
-    monkeypatch.setattr(voice_profile, "documents_root", lambda: None)
+    assert voice_profile.documents_root() == redirected
     after_link = {resolved for _raw, resolved in voice_profile._sample_allowed_roots()}
     assert redirected.resolve() not in after_link
     assert home_docs.resolve() in after_link
+    validated, refusal = voice_profile._validate_sample_path(str(sample_file))
+    assert validated is None
+    assert refusal is not None
+
+    # A junction beneath an allowed root must also be refused by _validate_sample_path.
+    monkeypatch.setattr(Path, "is_junction", real_is_junction, raising=False)
+    nested_dir = home_docs / "linked-sub"
+    nested_dir.mkdir()
+    nested_sample = nested_dir / "nested.txt"
+    nested_sample.write_text("Nested writing sample text for junction check.", encoding="utf-8")
+    nested_norm = os.path.normcase(os.path.normpath(str(nested_dir)))
+
+    def _fake_nested_junction(self: Path) -> bool:
+        if os.path.normcase(os.path.normpath(str(self))) == nested_norm:
+            return True
+        if callable(real_is_junction):
+            return bool(real_is_junction(self))
+        return False
+
+    monkeypatch.setattr(Path, "is_junction", _fake_nested_junction, raising=False)
+    nested_validated, nested_refusal = voice_profile._validate_sample_path(str(nested_sample))
+    assert nested_validated is None
+    assert nested_refusal is not None
 
 
 def test_host_env_and_mac_handoff_windows_documents(
@@ -324,28 +363,32 @@ def test_windows_launch_entries_use_python_module_and_no_symlinks(
 
     assert antigravity_plugin.antigravity_launch_entry(
         "essay-writer", writer_entry, which=lambda _name: str(fake_exe)
-    ) == {"command": expected_py, "args": ["-m", "essay_writer"]}
+    ) == {"command": expected_py, "args": ["-P", "-m", "essay_writer"]}
     assert antigravity_plugin.antigravity_launch_entry(
         "essay-reviewer", reviewer_entry, which=lambda _name: str(fake_exe)
-    ) == {"command": expected_py, "args": ["-m", "essay_writer", "--reviewer"]}
+    ) == {"command": expected_py, "args": ["-P", "-m", "essay_writer", "--reviewer"]}
 
     assert first_run_host._launch_entry("essay-writer", writer_entry) == {
         "command": expected_py,
-        "args": ["-m", "essay_writer"],
+        "args": ["-P", "-m", "essay_writer"],
     }
     assert first_run_host._launch_entry("essay-reviewer", reviewer_entry) == {
         "command": expected_py,
-        "args": ["-m", "essay_writer", "--reviewer"],
+        "args": ["-P", "-m", "essay_writer", "--reviewer"],
     }
 
-    # Explicit ESSAY_WRITER_INTERPRETER still wins on win32.
+    # Explicit ESSAY_WRITER_INTERPRETER still wins on win32 (and keeps -P).
     interp = tmp_path / "venv" / "Scripts" / "python.exe"
     interp.parent.mkdir(parents=True)
     interp.write_bytes(b"MZ")
     monkeypatch.setenv("ESSAY_WRITER_INTERPRETER", str(interp))
     assert antigravity_plugin.antigravity_launch_entry(
         "essay-writer", writer_entry, which=lambda _name: str(fake_exe)
-    ) == {"command": str(interp), "args": ["-m", "essay_writer"]}
+    ) == {"command": str(interp), "args": ["-P", "-m", "essay_writer"]}
+    assert first_run_host._launch_entry("essay-writer", writer_entry) == {
+        "command": str(interp),
+        "args": ["-P", "-m", "essay_writer"],
+    }
 
     # _writer_script_candidates includes essay-writer.exe on win32.
     candidates = first_run_host._writer_script_candidates()
@@ -438,11 +481,14 @@ def test_update_apply_reports_windows_file_lock_guidance(
     if expect_lock:
         calls = 0
         monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(install_update, "_update_lock", contextlib.nullcontext)
         posix_body = install_update.apply_update(
             fetcher=lambda _url: _fake_release(),
             downloader=_download,
             pip_runner=_run_pip,
         )
+        assert posix_body.get("ok") is False
+        assert "the release install did not finish" in posix_body.get("reason", "")
         assert "windows_file_lock" not in posix_body
         assert "quit and reopen Antigravity" not in posix_body["reason"]
 
@@ -453,9 +499,10 @@ def test_antigravity_skill_includes_windows_paths_and_keeps_macos_strings() -> N
         # Windows additions
         r"%LOCALAPPDATA%\EssayWriter\app",
         r"%LOCALAPPDATA%\EssayWriter\KB1",
-        r"%LOCALAPPDATA%\EssayWriter\install\.venv\Scripts\python.exe -m essay_writer",
+        r"%LOCALAPPDATA%\EssayWriter\install\.venv\Scripts\python.exe -P -m essay_writer",
         "Start-Process",
         "explorer.exe /select",
+        "single-quoted paths",
         "Show in Explorer",
         # Preserved macOS strings
         "~/Library/Application Support/EssayWriter/app",
@@ -465,3 +512,39 @@ def test_antigravity_skill_includes_windows_paths_and_keeps_macos_strings() -> N
         "Show in Finder",
     ):
         assert expected in skill, expected
+
+
+def test_check_repo_hygiene_env_var_prefix_allowlist(tmp_path: Path) -> None:
+    hygiene_path = Path(__file__).resolve().parents[1] / "tools" / "check_repo_hygiene.py"
+    spec = importlib.util.spec_from_file_location("_test_win_ux_hygiene", hygiene_path)
+    assert spec is not None and spec.loader is not None
+    hygiene = importlib.util.module_from_spec(spec)
+    sys.modules["_test_win_ux_hygiene"] = hygiene
+    spec.loader.exec_module(hygiene)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+
+    allowed = repo / "allowed.json"
+    allowed.write_text(
+        json.dumps({"p": r"%LOCALAPPDATA%\EssayWriter\app"}) + "\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "add", "allowed.json"], cwd=repo, check=True)
+    assert hygiene.scan_repo(repo) == []
+
+    # Construct a non-allowlisted server name dynamically so this test file stays clean.
+    host = "real" + "server"
+    bs2 = "\\\\"
+    for bad in (
+        f"{bs2}{host}\\share",
+        f"%{bs2}{host}\\share",
+        f"foo%1%{bs2}{host}\\share",
+        f"%foo%{bs2}{host}\\share",
+        f"%LOCALAPPDATA%{bs2}?\\UNC\\{host}\\share",
+    ):
+        bad_file = repo / "bad.txt"
+        bad_file.write_text(bad + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "bad.txt"], cwd=repo, check=True)
+        violations = hygiene.scan_repo(repo)
+        assert violations, f"expected hygiene violation for {bad!r}"

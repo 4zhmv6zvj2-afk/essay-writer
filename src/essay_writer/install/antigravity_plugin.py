@@ -52,7 +52,7 @@ def antigravity_launch_entry(
     if sys.platform == "win32":
         return {
             "command": str(interpreter or Path(sys.executable).resolve()),
-            "args": module_args,
+            "args": ["-P", *module_args],
         }
     if interpreter is not None:
         return {"command": str(interpreter), "args": module_args}

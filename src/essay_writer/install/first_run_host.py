@@ -157,7 +157,7 @@ def serving_interpreter() -> Path | None:
 def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
     interpreter = serving_interpreter()
     if interpreter is not None:
-        args = ["-m", "essay_writer"]
+        args = ["-P", "-m", "essay_writer"] if sys.platform == "win32" else ["-m", "essay_writer"]
         if name == "essay-reviewer":
             args.append("--reviewer")
         cmd, valid_args = _validate_launch_argv(str(interpreter), args, name)
@@ -169,7 +169,7 @@ def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
             extra_args = [arg for arg in raw_args if arg != "--vnext"]
         else:
             extra_args = ["--reviewer"] if name == "essay-reviewer" else []
-        args = ["-m", "essay_writer", *extra_args]
+        args = ["-P", "-m", "essay_writer", *extra_args]
         cmd, valid_args = _validate_launch_argv(str(Path(sys.executable).resolve()), args, name)
         return {"command": cmd, "args": valid_args}
     if copied.get("command") == "essay-writer":
