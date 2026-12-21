@@ -12,14 +12,20 @@ import os
 import shutil
 import subprocess
 import sys
-import sysconfig
 import tomllib
 from collections.abc import Callable
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from essay_writer.install.host_env import RESIDUALS, Enable
+from essay_writer.install.host_env import (
+    RESIDUALS,
+    Enable,
+    has_unsafe_argv_char,
+    mcp_template,
+    serving_interpreter,
+    writer_script,
+    writer_script_candidates,
+)
 from essay_writer.workspace.durable import replace_text
 
 # Canonical client-language rule. Shells and the bot sheet use this text.
@@ -72,43 +78,8 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _writer_script_candidates() -> list[Path]:
-    """Places pip may have written the essay-writer script."""
-
-    script_names = (
-        ("essay-writer.exe", "essay-writer") if sys.platform == "win32" else ("essay-writer",)
-    )
-    found: list[Path] = []
-    for scheme in ("posix_user", "nt_user", None):
-        try:
-            scripts = (
-                sysconfig.get_path("scripts")
-                if scheme is None
-                else sysconfig.get_path("scripts", scheme)
-            )
-        except (KeyError, TypeError):
-            scripts = None
-        if scripts:
-            for script_name in script_names:
-                found.append(Path(scripts) / script_name)
-    found.append(Path.home() / ".local" / "bin" / "essay-writer")
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for path in found:
-        key = str(path)
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(path)
-    return unique
-
-
-def writer_script() -> Path | None:
-    """Installed essay-writer script, including one sitting off PATH."""
-    for path in _writer_script_candidates():
-        if path.is_file():
-            return path.resolve()
-    return None
+_writer_script_candidates = writer_script_candidates
+_has_unsafe_argv_char = has_unsafe_argv_char
 
 
 def mcp_launch_command() -> str:
@@ -125,10 +96,6 @@ def mcp_launch_command() -> str:
     return "essay-writer"
 
 
-def _has_unsafe_argv_char(value: str) -> bool:
-    return "\r" in value or "\n" in value or "\x00" in value
-
-
 def _validate_launch_argv(command: object, args: object, label: str) -> tuple[str, list[str]]:
     if (
         not isinstance(command, str)
@@ -139,19 +106,6 @@ def _validate_launch_argv(command: object, args: object, label: str) -> tuple[st
     ):
         raise ValueError(f"Invalid launch command or arguments for {label}.")
     return command, args
-
-
-def serving_interpreter() -> Path | None:
-    """Interpreter the bootstrap chose when it replaced the bare command.
-
-    Set only when bootstrap had to change interpreters (a provisioned 3.15 or
-    an explicit --python). The absolute path keeps the host off an old Python.
-    """
-    raw = os.environ.get("ESSAY_WRITER_INTERPRETER", "").strip()
-    if not raw or _has_unsafe_argv_char(raw):
-        return None
-    path = Path(raw)
-    return path if path.is_file() else None
 
 
 def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
@@ -220,16 +174,6 @@ def expose_writer_on_path(
         if dest.exists():
             return "essay-writer"
     return None
-
-
-def mcp_template() -> dict[str, Any]:
-    """Server entries declared in packaged runtime/mcp.config.json. Reviewer stays optional."""
-    raw = files("essay_writer.runtime").joinpath("mcp.config.json").read_text(encoding="utf-8")
-    data = json.loads(raw)
-    servers = data.get("mcpServers") if isinstance(data, dict) else None
-    if not isinstance(servers, dict) or "essay-writer" not in servers:
-        raise ValueError("runtime/mcp.config.json is missing the essay-writer server")
-    return servers
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
