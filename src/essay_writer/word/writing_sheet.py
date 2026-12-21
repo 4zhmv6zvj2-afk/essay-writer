@@ -90,22 +90,11 @@ _LEADING_HASHES = LEADING_HASHES_RE
 _MUTED_RGB = RGBColor(*MUTED_RGB_TUPLE)
 _PLACEHOLDER_RGB = RGBColor(0x6B, 0x72, 0x80)
 
-_REEXPORTED_EXTRACT = (
-    DRAFT_LABEL,
-    DRAFT_PLACEHOLDER,
-    GUIDE_END_MARKER,
-    GUIDE_START_MARKER,
-    INSTRUCTIONS_END_MARKER,
-    INSTRUCTIONS_START_MARKER,
-    MAX_WRITING_SHEET_HEADING_CHARS,
-)
-
 _BANNED_TERMS = re.compile(
     r"\b(?:gptzero|zerogpt|turnitin|grammarly|humanizer|quillbot|copyleaks|originality\.ai|pangram|ai-score)\b"
     r"|detector\s*%",
     re.IGNORECASE,
 )
-_MULTI_SPACE = re.compile(r"[ \t]{2,}")
 _SPACE_BEFORE_PUNCT = re.compile(r" +([.,;:])")
 _WORD_TARGET_INT_RE = re.compile(r"\b(\d{1,2}(?:,\d{3})+|\d{3,6})\b")
 

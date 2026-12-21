@@ -100,13 +100,6 @@ FIELD_CONFLICT = (
 )
 NOTE_DETAIL_GAP = "The research note for {label} is missing a stored detail."
 EMPTY_GAP = "No gathered source was saved."
-NOT_WRITTEN = (
-    "The citation list has not been written. The first draft waits until that list is saved."
-)
-NOTE_UNLISTED = (
-    "A gathered research note is not on the citation list. "
-    "The first draft waits until every note is listed."
-)
 ALREADY = "This source was already on the citation list: {label}."
 
 
@@ -385,13 +378,6 @@ def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
 
 def review_dir(essay_id: str) -> Path:
     return work_dir(essay_id) / "output" / "reviews"
-
-
-def note_files(essay_id: str) -> list[Path]:
-    folder = review_dir(essay_id)
-    if not folder.is_dir():
-        return []
-    return sorted(path for path in folder.glob("*.md") if path.is_file())
 
 
 def _read_note(path: Path | None) -> str:
@@ -1215,16 +1201,6 @@ def receive_sources(
     presented = load_citation_list(essay_id)
     presented["already"] = already
     return presented
-
-
-def uncovered_notes(essay_id: str) -> list[str]:
-    """Research notes on disk that no list entry points at."""
-    listed = {
-        Path(_text(entry.get("note"))).name
-        for entry in _raw(essay_id).get("entries") or []
-        if _text(entry.get("note"))
-    }
-    return [path.name for path in note_files(essay_id) if path.name not in listed]
 
 
 def _usable(essay_id: str) -> list[dict[str, Any]] | None:

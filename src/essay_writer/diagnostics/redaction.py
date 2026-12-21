@@ -38,7 +38,6 @@ DEBUG_RECORD_KEY = "debug"
 OPERATOR_E2E_ENV = "ESSAY_WRITER_OPERATOR_E2E"
 OPERATOR_E2E_RECORD = "operator_e2e"
 DEBUG_WIPE_TOOL = "essay_debug_wipe"
-DEBUG_EXPORT_TOOL = "essay_debug_export"
 REDACTED = "[redacted]"
 FERRY_ZIP_TIP = (
     'For a Grok Build research run, use zip-for-ferry: call essay_system(action="support_bundle") '

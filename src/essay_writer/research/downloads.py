@@ -41,7 +41,6 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import (
-    BUCKET_LABELS,
     DownloadCandidate,
     DownloadFailureRow,
     DownloadRunSummary,
@@ -138,7 +137,6 @@ _PAYWALL_MARKERS = (
     "institutional access required",
     "sign in via your institution",
 )
-BUCKET_LABELS = BUCKET_LABELS
 
 
 def content_type_base(value: str | None) -> str:

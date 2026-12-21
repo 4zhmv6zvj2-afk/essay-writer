@@ -40,7 +40,6 @@ from camp_cite.names import (
     is_initial_token,
     is_initials_only,
     is_personal_given_token,
-    strip_accents,
 )
 from camp_cite.names import (
     author_year_present as author_year_present,
@@ -100,7 +99,6 @@ from essay_writer.domain.source_identity import (
 
 _ORG_EXACT = KNOWN_ORGANISATIONS
 _fold_name = fold_name
-_strip_accents = strip_accents
 _is_initial = is_initial_token
 _is_initials_only = is_initials_only
 _is_personal_given_token = is_personal_given_token

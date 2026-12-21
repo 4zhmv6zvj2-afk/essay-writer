@@ -19,32 +19,6 @@ from essay_writer.citations.cite_open import (
 from essay_writer.citations.textutil import WORD, bare_surname, family_name, span_in_gathered_text
 from essay_writer.citations.writer_markers import is_reference_line
 
-JOURNAL_SHAPE = (
-    "Surname, Initial. (Year) 'Article title', Journal Title, "
-    "volume(issue), pp. start\u2013end. Available at: https://doi.org/10.xxxx/xxxxx"
-)
-BOOK_SHAPE = "Surname, Initial. (Year) Title. Publisher."
-WEB_SHAPE = "Organisation (Year) Title. Available at: URL (Accessed: date)."
-
-ANNOTATION_SENTENCES = (
-    "Each annotation is a few full sentences after the citation, written so a student can read them aloud: "
-    "what the paper did, what it found, and how it helps this assignment. "
-    "Keep mark-scheme words the brief uses, and gloss each one in plain English the first time. "
-    "Do not delete those words."
-)
-
-ANNOTATION_PARTS = (
-    "Harvard Referencing annotated bibliography format: the citation line stays exact, then the annotation sentences "
-    "(what the paper did, what it found, and how it helps this assignment).",
-    "Do not delete those words.",
-    "Do not replace that paragraph with a shortened bibliography or a citation line that has no sentences.",
-    f"Journal: {JOURNAL_SHAPE}. Book: {BOOK_SHAPE} Web page: {WEB_SHAPE}",
-    "A missing page, DOI, volume, journal, publisher, or access date stays blank.",
-    "Do not invent it.",
-    "The full reference pass is stage 9.",
-)
-ANNOTATION_FORMAT = " ".join(ANNOTATION_PARTS)
-
 _QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 _PAGE = re.compile(r"\bpp?\.\s*([0-9]+(?:\s*[-–—]\s*[0-9]+)?)")
 _INITIAL = re.compile(r"\b([A-Z])\.")

@@ -51,7 +51,6 @@ from essay_writer.research.sources import (
 )
 from essay_writer.workspace import setup_store
 
-openalex_oa_url = registry_parse.openalex_oa_url
 _MAX_REGISTRY_TITLE_CHARS = registry_parse.MAX_REGISTRY_TITLE_CHARS
 _exact_crossref_title = registry_parse.exact_crossref_title
 _first_clean_str = registry_parse.first_clean_str
