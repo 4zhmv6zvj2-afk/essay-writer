@@ -203,7 +203,50 @@ def test_symlinked_or_missing_powershell_refused_before_execution(
     assert res_anc["ok"] is False
     assert res_anc["secret_file_written"] is False
 
+    # Directory (non-regular file) at powershell.exe path.
+    dir_win = tmp_path / "DirWin"
+    ps_dir = dir_win / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps_dir.mkdir(parents=True)
+    monkeypatch.setenv("SystemRoot", str(dir_win))
+    res_dir = set_keys_via_mac_dialog(only="openalex", runner=_forbid, platform="win32")
+    assert res_dir["ok"] is False
+    assert res_dir["secret_file_written"] is False
+
+    # UNC, device-prefix, and traversal SystemRoot values.
+    for bad_root in (
+        r"\\example\share\Windows",
+        "//example/share/Windows",
+        r"\\?\C:\Windows",
+        r"C:\Windows\..\Evil",
+        str(tmp_path / "a" / ".." / "Windows"),
+    ):
+        monkeypatch.setenv("SystemRoot", bad_root)
+        res_bad = set_keys_via_mac_dialog(only="openalex", runner=_forbid, platform="win32")
+        assert res_bad["ok"] is False, bad_root
+        assert res_bad["secret_file_written"] is False, bad_root
+
     assert not (isolated_home / ".essay-writer").exists()
+
+
+def test_win32_strict_ancestor_link_walk_has_no_exemptions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    win_root = tmp_path / "StrictWin"
+    ps_exe = win_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    ps_exe.parent.mkdir(parents=True)
+    ps_exe.write_bytes(b"")
+    monkeypatch.setenv("SystemRoot", str(win_root))
+    monkeypatch.setattr(keys_dialog_win.sys, "platform", "win32")
+    flagged_ancestor = win_root / "System32"
+    monkeypatch.setattr(
+        keys_dialog_win,
+        "is_link",
+        lambda path: Path(path) == flagged_ancestor,
+    )
+
+    with pytest.raises(OSError, match="safety check"):
+        keys_dialog_win.resolve_powershell_exe()
 
 
 @pytest.mark.parametrize(
@@ -442,6 +485,34 @@ def test_win_timeout_nonzero_and_malformed_framing_never_leak_secrets(
             _frame({"status": "ok", "value": secret}) + _frame({"status": "ok", "value": secret}),
             "",
         ),
+        # Spoofed inner marker injection.
+        (
+            0,
+            keys_dialog_win.JSON_START_MARKER
+            + json.dumps(
+                {
+                    "status": "ok",
+                    "value": f"{secret}{keys_dialog_win.JSON_END_MARKER}",
+                }
+            )
+            + keys_dialog_win.JSON_END_MARKER,
+            "",
+        ),
+        (
+            0,
+            keys_dialog_win.JSON_START_MARKER
+            + json.dumps(
+                {
+                    "status": "ok",
+                    "value": f"{keys_dialog_win.JSON_START_MARKER}{secret}",
+                }
+            )
+            + keys_dialog_win.JSON_END_MARKER,
+            "",
+        ),
+        # Outer non-whitespace leading/trailing garbage outside markers.
+        (0, f"banner-{secret}\n" + _frame({"status": "ok", "value": secret}), ""),
+        (0, _frame({"status": "ok", "value": secret}) + f"\ntrailing-{secret}", ""),
         (0, _frame({"status": "weird", "value": secret}), ""),
         (0, _frame({"status": "error", "code": "unknown_code", "message": secret}), stderr_secret),
         FileNotFoundError(str(fake_windows_root)),
@@ -483,6 +554,42 @@ def test_win_no_ctypes_or_winreg_imports() -> None:
     assert "from winreg" not in src
 
 
+def test_win_encoded_command_lengths_under_createprocess_limit() -> None:
+    ps_exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+    production: dict[str, tuple[str, str, tuple[str, ...]]] = {
+        "picker_empty": (
+            keys_dialog_win.build_picker_script({}),
+            "function New-EwPickerForm",
+            ("function New-EwInputForm", "function New-EwConsensusPlanForm"),
+        ),
+        "picker_all_saved": (
+            keys_dialog_win.build_picker_script({c: True for c in VALID_KEY_CHOICES}),
+            "function New-EwPickerForm",
+            ("function New-EwInputForm", "function New-EwConsensusPlanForm"),
+        ),
+        "consensus_plan": (
+            keys_dialog_win.build_consensus_plan_script(),
+            "function New-EwConsensusPlanForm",
+            ("function New-EwPickerForm", "function New-EwInputForm"),
+        ),
+    }
+    for choice in VALID_KEY_CHOICES:
+        production[f"input_{choice}"] = (
+            keys_dialog_win.build_input_script(choice),
+            "function New-EwInputForm",
+            ("function New-EwPickerForm", "function New-EwConsensusPlanForm"),
+        )
+
+    for name, (script, required_helper, forbidden_helpers) in production.items():
+        assert required_helper in script, name
+        for forbidden in forbidden_helpers:
+            assert forbidden not in script, f"{name} must not bundle {forbidden}"
+        argv = keys_dialog_win.build_powershell_argv(ps_exe, script)
+        encoded_b64 = argv[-1]
+        assert len(encoded_b64) < 20_000, f"{name} b64={len(encoded_b64)}"
+        assert len(" ".join(argv)) < 20_000, f"{name} argv={len(' '.join(argv))}"
+
+
 def _all_generated_scripts() -> dict[str, str]:
     scripts: dict[str, str] = {
         "picker_empty": keys_dialog_win.build_picker_script({}),
@@ -498,24 +605,42 @@ def _all_generated_scripts() -> dict[str, str]:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell AST check runs on win32")
-def test_windows_powershell_ast_parses_all_generated_scripts() -> None:
+def test_windows_powershell_ast_parses_all_generated_scripts(tmp_path: Path) -> None:
     ps_exe = keys_dialog_win.resolve_powershell_exe()
-    env = keys_dialog_win.build_child_env()
+    base_env = keys_dialog_win.build_child_env()
+    assert all(k.casefold() != "psmodulepath" for k in base_env)
+    check_script = (
+        "$ErrorActionPreference = 'Stop'\n"
+        "$tokens = $null\n"
+        "$errors = $null\n"
+        "[System.Management.Automation.Language.Parser]::ParseFile("
+        "$env:EW_CHECK_SCRIPT_PATH, [ref]$tokens, [ref]$errors) | Out-Null\n"
+        "if ($errors -and $errors.Count -gt 0) {\n"
+        "    $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }\n"
+        "    exit 1\n"
+        "}\n"
+    )
+    check_file = tmp_path / "ast_check.ps1"
+    check_file.write_text(check_script, encoding="utf-8")
     for name, script in _all_generated_scripts().items():
-        b64 = keys_dialog_win.encode_powershell_command(script)
-        check_script = (
-            "$ErrorActionPreference = 'Stop'\n"
-            f"$src = [System.Text.Encoding]::Unicode.GetString([Convert]::FromBase64String('{b64}'))\n"
-            "$tokens = $null\n"
-            "$errors = $null\n"
-            "[System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$tokens, [ref]$errors) | Out-Null\n"
-            "if ($errors -and $errors.Count -gt 0) {\n"
-            "    $errors | ForEach-Object { [Console]::Error.WriteLine($_.Message) }\n"
-            "    exit 1\n"
-            "}\n"
-        )
+        script_file = tmp_path / f"{name}.ps1"
+        script_file.write_text(script, encoding="utf-8")
+        env = dict(base_env)
+        env["EW_CHECK_SCRIPT_PATH"] = str(script_file)
         completed = subprocess.run(
-            keys_dialog_win.build_powershell_argv(ps_exe, check_script),
+            [
+                str(ps_exe),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-WindowStyle",
+                "Hidden",
+                "-STA",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(check_file),
+            ],
             shell=False,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -531,13 +656,26 @@ def test_windows_powershell_ast_parses_all_generated_scripts() -> None:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Live WinForms self-test runs on win32")
-def test_windows_live_winforms_selftest_roundtrip() -> None:
+def test_windows_live_winforms_selftest_roundtrip(tmp_path: Path) -> None:
     ps_exe = keys_dialog_win.resolve_powershell_exe()
     env = keys_dialog_win.build_child_env()
     assert all(k.casefold() != "psmodulepath" for k in env)
-    script = keys_dialog_win.build_selftest_script()
+    script_file = tmp_path / "selftest.ps1"
+    script_file.write_text(keys_dialog_win.build_selftest_script(), encoding="utf-8")
     completed = subprocess.run(
-        keys_dialog_win.build_powershell_argv(ps_exe, script),
+        [
+            str(ps_exe),
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-STA",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(script_file),
+        ],
         shell=False,
         stdin=subprocess.DEVNULL,
         capture_output=True,

@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -145,7 +146,7 @@ try {
 }
 """
 
-_PS_WINFORMS_HELPERS = """\
+_PS_PICKER_HELPER = """\
 function New-EwPickerForm {
     param([object[]]$Items)
     $form = New-Object System.Windows.Forms.Form
@@ -249,7 +250,9 @@ function New-EwPickerForm {
     })
     return $form
 }
+"""
 
+_PS_INPUT_HELPER = """\
 function New-EwInputForm {
     param(
         [string]$Title,
@@ -336,7 +339,9 @@ function New-EwInputForm {
     })
     return $form
 }
+"""
 
+_PS_CONSENSUS_PLAN_HELPER = """\
 function New-EwConsensusPlanForm {
     $form = New-Object System.Windows.Forms.Form
     $form.Text = 'Essay Writer - Consensus Plan'
@@ -431,6 +436,8 @@ function New-EwConsensusPlanForm {
 }
 """
 
+_PS_WINFORMS_HELPERS = _PS_PICKER_HELPER + _PS_INPUT_HELPER + _PS_CONSENSUS_PLAN_HELPER
+
 
 def _ps_single_quote(text: str) -> str:
     """Format a static string safely as a PowerShell single-quoted literal."""
@@ -461,7 +468,7 @@ def build_picker_script(secrets_present: Mapping[str, bool]) -> str:
         _PS_PREAMBLE
         + _PS_INTERACTIVE_GUARD
         + _PS_LOAD_WINFORMS
-        + _PS_WINFORMS_HELPERS
+        + _PS_PICKER_HELPER
         + f"$items = {items_ps}\n"
         + "$form = New-EwPickerForm -Items $items\n"
         + "try {\n"
@@ -483,7 +490,7 @@ def build_input_script(choice: str) -> str:
         _PS_PREAMBLE
         + _PS_INTERACTIVE_GUARD
         + _PS_LOAD_WINFORMS
-        + _PS_WINFORMS_HELPERS
+        + _PS_INPUT_HELPER
         + f"$useMask = {mask_ps}\n"
         + f"$form = New-EwInputForm -Title {_ps_single_quote(title)} "
         + f"-Prompt {_ps_single_quote(prompt)} -useMask $useMask\n"
@@ -502,7 +509,7 @@ def build_consensus_plan_script() -> str:
         _PS_PREAMBLE
         + _PS_INTERACTIVE_GUARD
         + _PS_LOAD_WINFORMS
-        + _PS_WINFORMS_HELPERS
+        + _PS_CONSENSUS_PLAN_HELPER
         + "$form = New-EwConsensusPlanForm\n"
         + "try {\n"
         + "    $form.ShowDialog() | Out-Null\n"
@@ -583,11 +590,26 @@ def resolve_powershell_exe() -> Path:
         if key.casefold() == "systemroot" and value.strip():
             raw_root = value.strip()
             break
-    root_path = Path(raw_root) if raw_root else Path(DEFAULT_SYSTEM_ROOT)
-    if raw_root and not root_path.is_absolute():
-        raise OSError(_POWERSHELL_UNSAFE_ERROR)
+    if raw_root:
+        if raw_root.startswith(("\\\\", "//")):
+            raise OSError(_POWERSHELL_UNSAFE_ERROR)
+        if ".." in raw_root.replace("\\", "/").split("/"):
+            raise OSError(_POWERSHELL_UNSAFE_ERROR)
+        root_path = Path(raw_root)
+        if not root_path.is_absolute() or ".." in root_path.parts:
+            raise OSError(_POWERSHELL_UNSAFE_ERROR)
+    else:
+        root_path = Path(DEFAULT_SYSTEM_ROOT)
     ps_exe = root_path / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    if is_link(ps_exe) or has_symlink_ancestor(ps_exe):
+    if sys.platform == "win32":
+        cur = ps_exe
+        while True:
+            if is_link(cur):
+                raise OSError(_POWERSHELL_UNSAFE_ERROR)
+            if cur.parent == cur:
+                break
+            cur = cur.parent
+    elif is_link(ps_exe) or has_symlink_ancestor(ps_exe):
         raise OSError(_POWERSHELL_UNSAFE_ERROR)
     try:
         st = ps_exe.lstat()
@@ -631,11 +653,13 @@ def parse_framed_json(raw_stdout: str | None) -> tuple[str, dict[str, Any] | Non
     text = raw_stdout if isinstance(raw_stdout, str) else ""
     if text.count(JSON_START_MARKER) != 1 or text.count(JSON_END_MARKER) != 1:
         return "error", None, _UNEXPECTED_RESPONSE_ERROR
-    start = text.find(JSON_START_MARKER) + len(JSON_START_MARKER)
-    end = text.find(JSON_END_MARKER)
-    if end <= start:
+    start_idx = text.find(JSON_START_MARKER)
+    end_idx = text.find(JSON_END_MARKER)
+    if end_idx <= start_idx:
         return "error", None, _UNEXPECTED_RESPONSE_ERROR
-    inner = text[start:end]
+    if text[:start_idx].strip() or text[end_idx + len(JSON_END_MARKER) :].strip():
+        return "error", None, _UNEXPECTED_RESPONSE_ERROR
+    inner = text[start_idx + len(JSON_START_MARKER) : end_idx]
     try:
         parsed = json.loads(inner)
     except (json.JSONDecodeError, ValueError):
