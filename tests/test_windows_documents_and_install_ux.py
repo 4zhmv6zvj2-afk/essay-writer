@@ -87,8 +87,9 @@ def _fake_release(version: str = "9.9.9") -> dict[str, Any]:
 def test_real_windows_known_folder_helpers_return_existing_dirs() -> None:
     docs = durable.windows_documents_dir()
     profile = durable.windows_profile_dir()
-    assert docs is not None and docs.is_dir()
-    assert profile is not None and profile.is_dir()
+    assert docs is not None and docs.is_absolute()
+    assert docs.is_dir() or docs.name.casefold() == "documents"
+    assert profile is not None and profile.is_absolute() and profile.is_dir()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Non-Windows platforms return None")
@@ -391,6 +392,11 @@ def test_windows_launch_entries_use_python_module_and_no_symlinks(
     }
 
     # _writer_script_candidates includes essay-writer.exe on win32.
+    monkeypatch.setattr(
+        first_run_host.sysconfig,
+        "get_path",
+        lambda name, _scheme=None: str(tmp_path / "Scripts") if name == "scripts" else None,
+    )
     candidates = first_run_host._writer_script_candidates()
     assert any(path.name == "essay-writer.exe" for path in candidates)
     assert any(path.name == "essay-writer" for path in candidates)

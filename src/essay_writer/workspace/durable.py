@@ -182,7 +182,7 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             ("Data4", ctypes.c_ubyte * 8),
         ]
 
-    _KF_FLAG_DEFAULT = 0
+    _KF_FLAG_DONT_VERIFY = 0x00004000
     _FOLDERID_DOCUMENTS = _GUID(
         0xFDD39AD0,
         0x238F,
@@ -230,7 +230,7 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
         hr = int(
             shell32.SHGetKnownFolderPath(
                 ctypes.byref(guid),
-                _KF_FLAG_DEFAULT,
+                _KF_FLAG_DONT_VERIFY,
                 None,
                 ctypes.byref(ptr),
             )
