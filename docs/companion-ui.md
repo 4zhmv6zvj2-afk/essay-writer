@@ -1,0 +1,45 @@
+# Companion UI (MCP App)
+
+On MCP App–capable hosts (such as **Antigravity App**), Essay Writer includes an interactive, 4-tab side-by-side companion workspace synced directly to `sequence.db`. It lets students follow workflow progress, verify cited sources against opened PDFs, fill out their Micro Writing Sheet, and review or edit individual draft sentences without leaving the app or opening Terminal.
+
+- **Single self-contained bundle:** Ships as `src/essay_ui/assets/sources.html` with zero external fonts, CDNs, or network fetches.
+- **Split module & version picker:** Always shows the essay module selector (`#project-select`) and automatically reveals a version selector (`#version-select`) whenever a module has more than one version (so archived `V1` and active `V2` stay easy to compare without cluttering single-version essays).
+- **Automatic theme sync:** Inherits light and dark mode variables from the host app via `--ui-*` tokens (see [ui-style.md](ui-style.md)).
+- **3-language chrome & student-language content:** UI chrome renders in English (`en`), Hong Kong Traditional Chinese (`zh-HK`, also used for Cantonese `yue`), and Simplified Chinese (`zh-CN`), while optional `*_localized` fields let the companion display headings, questions, and summaries in the student's language. In-text citations, full references, and verbatim PDF quotes stay in academic English.
+
+## The four tabs
+
+### 1. Progress & Review
+
+![Progress and Review companion tab](images/ui-progress-review.png)
+
+Shows the live 5-node workflow graph (**You → Writer → Fact Check → Independent Reviewer → Final Word**), active phase, deterministic file-check counts, optional Decision AI check pills when enabled, review round details with requested changes, and Final Word deliverable readiness.
+
+### 2. Citations & Sources
+
+![Citations and Sources companion tab](images/ui-sources-citations.png)
+
+Lists every saved source with **All**, **Cited**, **Planned**, and **Unused** filters, formatted references (UK Harvard Cite Them Right 13th ed., Australian Harvard / UNSW, or APA 7th Edition), drafted sentences paired with the exact source quote and page that backs them, local PDF links verified on disk, and a hover/click **Verification Proof** popover attributing **Reviewer (AI)** and **Decision model** checks separately.
+
+### 3. Writing Sheet
+
+![Writing Sheet companion tab](images/ui-writing-sheet.png)
+
+An interactive in-app companion to the 1-page Microsoft Word Micro Writing Sheet (`writing-sheet.docx`). Shows length-scaled section cards (`2`–`6` points), target word counts, section goals, attached source excerpts, live word counters, autosave and explicit save chips, and a confirmation-gated skip action.
+
+### 4. Draft
+
+![Draft companion tab](images/ui-draft-studio.png)
+
+A section-by-section flowing inline prose viewer with formatted citations, **All** / **Flagged** / **Search** filters, highlighted Reviewer and Decision Model notes, a scoped **Ask in chat** drawer (`sentence`, `paragraph`, or `section` with untrusted-data fencing), and citation-locked inline sentence editing guarded by optimistic concurrency (`expected_ir_sha256`).
+
+## Technical reference
+
+- **MCP App resource:** `ui://essay-writer/sources.html` (`text/html;profile=mcp-app`), served only on the writer server (`essay-writer`).
+- **App-only tools (`visibility: ["app"]`):** Not exposed to the host model as general writer tools — called solely by the companion UI iframe:
+  - `essay_ui_sources_state` — read-only projection for **Progress & Review** and **Citations & Sources** (`engine/ui_sources.py`).
+  - `essay_ui_writing_sheet` — `load`, `save`, `autosave`, and confirmation-gated `skip` for the **Writing Sheet** tab (`engine/ui_writing_sheet.py`).
+  - `essay_ui_draft_state` — read-only on-demand section loader with search and flagged filters for the **Draft** tab (`engine/ui_draft.py`).
+  - `essay_ui_draft_edit_sentence` — single-sentence edit preserving locked citation anchors with `expected_ir_sha256` optimistic concurrency (`engine/ui_draft.py`).
+- **Security & read-only guarantees:** Read-only views open `sequence.db` via `?mode=ro` + `PRAGMA query_only = ON` and verify local PDF/deliverable URIs against symlinks and size bounds. Interactive writes reject archived versions, reject forged `@S#` citation markers, stage Writing Sheet skips on elicitation-capable hosts, and fence chat handoffs with `BEGIN/END UNTRUSTED SOURCE DATA`.
+- **Visual design & build commands:** See [ui-style.md](ui-style.md) for `--ui-*` tokens, accessibility rules, and `ui/sources/` build commands.

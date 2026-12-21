@@ -88,7 +88,7 @@ Ask for these, and nothing that contains the essay:
 
 Open the zip. What `support.zip` contains, and what `essay-writer --debug-tail` prints, is in [Incident record](operator-log.md#incident-record) and [Opt-in record](operator-log.md#opt-in-record). `debug.log` and `ml-events.jsonl` are not in the zip. When the student already had debug on, `essay-writer --debug-export` is a separate zip and it is redacted. Do not turn debug on to produce that zip.
 
-A line is enough to name the tool, the stage, the code, and the build. Match the code to `docs/refusals.md`. Match `build_commit` in `--health` to `health.json`. For current `sequence.db` essays, inspect the privacy-scrubbed `sequence-snapshot.json` included by `essay_system(action="support_bundle")` (CLI `essay-writer --support-bundle` does not include `sequence-snapshot.json`, and `files.json` carries legacy `state_sha256` hashes only). Do not ask the student to paste the essay.
+A line is enough to name the tool, the stage, the code, and the build. Match the code to `docs/refusals.md`. Match `build_commit` in `--health` to `health.json`. For current `sequence.db` essays, inspect the privacy-scrubbed `sequence-snapshot.json` included by `essay_system(action="support_bundle")` (CLI `essay-writer --support-bundle` does not include `sequence-snapshot.json`, and `files.json` is an empty `[]` compatibility placeholder now that pre-v0.16 legacy `state.json` folders are unsupported). Do not ask the student to paste the essay.
 
 ## A bad release
 

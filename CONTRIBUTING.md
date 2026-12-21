@@ -30,8 +30,11 @@ uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
 uv run python tools/check_repo_hygiene.py
-uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term
+uv run python tools/pin_audit.py --max-pins 18
+uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term
 ```
+
+When changing anything under `ui/sources/`, also run `npm run typecheck && node build.mjs --check` inside `ui/sources/`.
 
 CI requires the test suite to pass with at least 83% coverage on Ubuntu. Terminal-backed tests require a real PTY and skip automatically in environments that disallow one; see [docs/testing.md](docs/testing.md).
 
@@ -59,7 +62,7 @@ Lockfiles and entry points: `uv.lock` is the developer lockfile, `requirements-c
 Open an issue containing:
 
 - Output from `essay-writer --health` (including `build_commit`).
-- Your Python version, OS, and install method (Antigravity App, Grok Bot, `./bootstrap.sh`, `uv sync`, or hash-pinned `pip`).
+- Your Python version, OS, and install method (Antigravity App, DeepSeek Harness / `dsh`, Grok Bot, `./bootstrap.sh`, `uv sync`, or hash-pinned `pip`).
 - `support.zip` from `essay_system(action="support_bundle")` or `essay-writer --support-bundle` (plus the essay/sequence ID and phase/step you were on).
 - Optionally, whether `ESSAY_WRITER_DEBUG=1` was enabled, along with the redacted zip from `essay-writer --debug-export` if available.
 - The tool name, arguments, and smallest reproduction with all secrets removed.

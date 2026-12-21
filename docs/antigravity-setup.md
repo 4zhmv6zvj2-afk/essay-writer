@@ -1,6 +1,6 @@
 # Setting Up Essay Writer in Antigravity App (Mac)
 
-This guide helps a student on a Mac use Essay Writer inside Antigravity App without opening Terminal, editing JSON or `.env` files, or configuring MCP by hand. It shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` with any local Grok Bot install, so essays and Word files stay compatible across both apps.
+This guide helps a student on a Mac use Essay Writer inside Antigravity App without opening Terminal, editing JSON or `.env` files, or configuring MCP by hand. It shares `~/.essay-writer/setup.json` and `~/Documents/Essay Bot` across Antigravity App, DeepSeek Harness (`dsh`), and any local Grok Bot install, so essays and Word files stay compatible across all three apps.
 
 ## Student Quick Start
 
@@ -87,6 +87,14 @@ Keep student chat scannable using short headings, 1 to 3 brief sentences, concis
    If the student chooses to skip any of these without already confirming default OpenAlex-only search during Quick Start, explain what will be turned off or limited and ask one explicit confirmation before saving with `acknowledge_skipped_searches=true`.
 4. **Set-once Voice Profile:** To keep first-run setup lightweight, the set-once Voice Profile offer can wait until right before Phase 3 drafting (or whenever the student asks to set or update their writing level): check `essay_intake(action="voice_profile_read")` and offer an `ask_question` choice: drop 1–2 past essays (`.docx`) to match their writing level, use the `Plain & Direct (ESL-friendly)` preset, or skip to use the standard academic level, then save via `essay_intake(action="voice_profile_save")`.
 5. **Phase 3 Micro Writing Sheet (Stop 3):** Before drafting sections, offer an `ask_question` choice between creating a 1-page `writing-sheet.docx` in Microsoft Word for typing or Microsoft Word Dictate (`essay_draft(action="writing_sheet_create")`, opened in Word and imported back via `essay_draft(action="writing_sheet_import")` as the live Voice Anchor) or explicitly skipping the sheet (`essay_draft(action="writing_sheet_skip")`) while keeping plain academic style checks active automatically.
+
+## Interactive Companion UI
+
+Inside Antigravity App, Essay Writer also provides a live 4-tab Companion UI (**Progress & Review**, **Citations & Sources**, **Writing Sheet**, and **Draft**) synced to your saved essay. It supports English, Hong Kong Traditional Chinese (`zh-HK`), Cantonese (`yue`, using `zh-HK` UI chrome with optional `*_localized` student-language content), and Simplified Chinese (`zh-CN`) while keeping citations, references, and PDF quotes in academic English. See [companion-ui.md](companion-ui.md) for all four tabs and technical details.
+
+![Progress and Review companion tab](images/ui-progress-review.png)
+
+![Draft companion tab](images/ui-draft-studio.png)
 
 ## Updating Essay Writer (Zero-Terminal)
 

@@ -1443,3 +1443,57 @@ def test_record_verdict_requires_matching_ir_sha256_freshness_guard(
     assert sealed is not None
     assert sealed.ir_sha256 == sha_b
     assert sealed.passed is True
+
+
+def test_short_citation_for_record_preserves_corporate_authors_and_particles() -> None:
+    """Corporate authors stay intact while personal names still extract surnames cleanly."""
+    from essay_writer.domain.claim_audit import short_citation_for_record
+
+    def _rec(source_id: str, authors: tuple[str, ...], year: str) -> EvidenceRecord:
+        return EvidenceRecord(
+            source_id=source_id,
+            title="Test Study",
+            authors=authors,
+            year=year,
+            locator=f"sources/{source_id.lower()}.pdf",
+        )
+
+    assert (
+        short_citation_for_record(_rec("S1", ("World Health Organization",), "2021"), "S1")
+        == "World Health Organization (2021)"
+    )
+    assert (
+        short_citation_for_record(_rec("S2", ("World Bank",), "2023"), "S2") == "World Bank (2023)"
+    )
+    assert (
+        short_citation_for_record(_rec("S3", ("Chatham House",), "2024"), "S3")
+        == "Chatham House (2024)"
+    )
+    assert (
+        short_citation_for_record(
+            _rec("S4", ("Department for Education, Skills and Employment",), "2022"), "S4"
+        )
+        == "Department for Education, Skills and Employment (2022)"
+    )
+    assert short_citation_for_record(_rec("S5", ("WHO",), "2021"), "S5") == "WHO (2021)"
+    assert (
+        short_citation_for_record(_rec("S6", ("Jan van der Berg",), "2020"), "S6")
+        == "van der Berg (2020)"
+    )
+    assert (
+        short_citation_for_record(_rec("S7", ("Martin Luther King Jr.",), "1963"), "S7")
+        == "King (1963)"
+    )
+    # Negative-context personal authors
+    assert short_citation_for_record(_rec("S8", ("Smith, Alice",), "2023"), "S8") == "Smith (2023)"
+    assert short_citation_for_record(_rec("S9", ("Alice Smith",), "2023"), "S9") == "Smith (2023)"
+    assert (
+        short_citation_for_record(_rec("S10", ("Chen, Lin", "Davies, Owen"), "2024"), "S10")
+        == "Chen & Davies (2024)"
+    )
+    assert (
+        short_citation_for_record(
+            _rec("S11", ("Brown, Chris", "Lee, Dana", "Kim, Min"), "2021"), "S11"
+        )
+        == "Brown et al. (2021)"
+    )

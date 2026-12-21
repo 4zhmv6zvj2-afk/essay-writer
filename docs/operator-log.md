@@ -30,7 +30,7 @@ Each line is one JSON object. It has the UTC time, the build commit, a prompt ha
 
 Historical pre-v0.12 note: `guidance-only` (severity `error`, disposition `refuse` — checklist-only look, expected friction rather than a fault) and `crash-recovered` (severity `warn`, disposition `fallback` — legacy `state.json` / `tracking/stage.json` save-log replay when `..stage.commit.*.tmp` or `.stage.commit.*.tmp` was left behind) are retired legacy-format incident codes. Current essays persist state atomically inside `sequence.db`.
 
-`essay_system(action="support_bundle")` and `essay-writer --support-bundle` write `support.zip` in the app folder (mode 0600). Both pack the incident lines, `health.json` (version, build commit, prompt hash, and tool names), `files.json` (legacy sequence ids and `state_sha256` values, not file contents), and `manifest.json` (counts, including soft incidents by code); `essay_system(action="support_bundle")` also includes a privacy-scrubbed `sequence-snapshot.json` for the active `sequence.db` essay. `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1` are not members. A logging failure does not stop the student.
+`essay_system(action="support_bundle")` and `essay-writer --support-bundle` write `support.zip` in the app folder (mode 0600). Both pack the incident lines, `health.json` (version, build commit, prompt hash, and tool names), `files.json` (empty `[]` compatibility placeholder now that pre-v0.16 legacy `state.json` folders are unsupported), and `manifest.json` (counts, including soft incidents by code); `essay_system(action="support_bundle")` also includes a privacy-scrubbed `sequence-snapshot.json` for the active `sequence.db` essay. `debug.log`, `debug.log.1`, `ml-events.jsonl`, and `ml-events.jsonl.1` are not members. A logging failure does not stop the student.
 
 ## Environment overrides (operators and tests)
 
@@ -39,5 +39,7 @@ Set these on the `essay-writer` process, not in chat. The first three change beh
 - `ESSAY_WRITER_MAC_HOME`. The friend's Mac home this computer can see, when a non-Darwin shell already has it mounted. Unset, empty, or `open` means the Mac is not mounted, so the handoff stays chat-only. A named folder that does not exist is treated the same way.
 - `ESSAY_WRITER_RESOLVERS`. Paper look-up mode is `live` (default), `off` (skip look-ups), or `fixture` (the test set).
 - `ESSAY_WRITER_UPDATE_LOCK`. The path of the process-wide `--update` lock. Unset uses `~/.essay-writer/update.lock`.
+- `ESSAY_WRITER_UI_LANGUAGE`. Optional override for the student interface and popup language (`en`, `zh-HK`, `yue`, or `zh-CN`), taking precedence over `ui_language` in `setup.json`.
+- `ESSAY_WRITER_UI_SOURCES_HTML`. Dev-time override pointing `essay_ui.load_sources_html` at an absolute, non-symlink `.html`/`.htm` file (owned by the current user and within `MAX_UI_HTML_BYTES`) instead of the packaged `assets/sources.html` bundle.
 - `ESSAY_WRITER_INTERPRETER`. Internal handoff signal. The bootstrap sets it to the interpreter it re-execs into, and a consumer reads it to skip a second bootstrap.
 - `ESSAY_WRITER_BUILD`. Internal build label. It overrides the `BUILD-COMMIT` marker for one run. `essay_system(action="health")` reports it as `build_commit`.

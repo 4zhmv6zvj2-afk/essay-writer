@@ -6,6 +6,8 @@
 - Local gate script and CI path filters: [docs/gates.md](docs/gates.md)
 - Diagnostics, live logs, and triage tools: [docs/runbook.md](docs/runbook.md)
 - Review-time judgement standards: [CODING_STANDARDS.md](CODING_STANDARDS.md)
+- UI visual style, tokens, and build rules: [docs/ui-style.md](docs/ui-style.md)
+- Companion MCP App UI tour and screenshots: [docs/companion-ui.md](docs/companion-ui.md)
 
 ## Worktree setup and fast checks
 
@@ -21,4 +23,5 @@
 - Refusals (`workspace/confirm.py:refuse`): sync new or changed refusal codes and `next` text with `docs/refusals.md` and run `pytest tests/test_refusals.py -q`.
 - MCP tool parameters: when tightening a tool's required parameters (such as `action`, `ir_sha256`, `tx_id`, or `confirm`), check `.github/workflows/ci.yml` (the wheel-install smoke test) and `tools/release_acceptance.py` in addition to `tests/`.
 - Root files and distribution: add any new tracked root file to `MANIFEST.in` so the sdist test job carries it.
+- Companion UI (`ui/sources/`): follow [docs/ui-style.md](docs/ui-style.md) — reuse `--ui-*` tokens from `ui/sources/src/styles.css` (do not hardcode hex palettes or drop `[data-theme="dark"]`), route copy through `ui/sources/src/i18n.ts`, rebuild `src/essay_ui/assets/sources.html` with `npm run build` (and `npm run typecheck`) inside `ui/sources/`, then run `pytest tests/test_essay_ui_sources.py tests/test_essay_ui_activity.py tests/test_mcp_ui_sources.py tests/test_ui_writing_sheet.py tests/test_ui_draft.py -q`.
 - Tracked-file hygiene: use RFC-reserved test email domains (`example.com`, `example.org`, `example.invalid`) and documented placeholder paths (`student`, `example`, `alice`, `bob`, `user`, `you`).
