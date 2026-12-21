@@ -130,6 +130,9 @@ jobs:
       - name: Mypy
         if: matrix.python-version == '3.12'
         run: python -m mypy src
+      - name: Compartment boundary linter
+        if: matrix.python-version == '3.12'
+        run: python tools/check_compartments.py
       - name: DSH Node bridge and launcher tests
         if: matrix.python-version == '3.12'
         run: |
