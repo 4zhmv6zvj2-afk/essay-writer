@@ -17,14 +17,15 @@ Install the published npm package `dsh-essay-writer` directly inside DeepSeek Ha
 
 #### Platform support
 
-- **Apple Silicon macOS (`darwin/arm64`) & 64-bit Windows (`win32/x64`, `win32/arm64`) on DeepSeek Harness Desktop:** Uses DeepSeek Harness's bundled Python 3.12 automatically (zero terminal or Python setup).
-- **Linux and `dsh` CLI users:** Requires a system Python 3.12+ interpreter with `venv` support on `PATH`.
+- **Apple Silicon macOS (`darwin/arm64`) & 64-bit Windows (`win32/x64`, `win32/arm64`) on DeepSeek Harness Desktop:** Automatically discovers a compatible Python 3.12+ interpreter (skipping macOS binaries locked by Hardened Runtime library validation via `codesign`), checking previously provisioned private runtimes under `~/.essay-writer/dsh-runtime/python/`, DeepSeek Harness's bundled runtime, and standard macOS locations (Homebrew, `/usr/local/bin`, Python.org framework, `~/.local/bin`, `~/.local/share/uv/python/`). If no compatible Python 3.12+ is found—including on a brand-new Mac with zero Python installed—the launcher automatically downloads hash-pinned `uv` `0.13.7` to provision a private Python 3.12 under `~/.essay-writer/dsh-runtime/python/` (set `ESSAY_WRITER_DSH_NO_UV_DOWNLOAD=1` to opt out).
+- **Linux (`linux/x64`, `linux/arm64`):** Uses a system Python 3.12+ interpreter with `venv` support, or on glibc Linux automatically provisions a private Python 3.12 via hash-pinned `uv` `0.13.7` (musl Linux requires a pre-installed Python 3.12+).
 - **Intel Macs (`darwin/x64`) and 32-bit Windows (`win32/ia32`):** Unsupported by the prebuilt binary wheel lock (`cryptography` in `requirements-runtime.txt`). Use **Option 2: Local Attach** below instead.
 
 #### First-run behavior
 
 - The `dsh-essay-writer` npm package ships with **zero npm dependencies** and **zero `postinstall` scripts** (no code runs during `npm install`).
-- On first launch, `lib/launcher.mjs` validates `runtime-manifest.json`, downloads the pinned release `.whl` from GitHub, verifies its SHA-256 digest against `runtime-manifest.json`, creates a version-isolated virtual environment under `~/.essay-writer/dsh-runtime/v<version>/`, installs hash-pinned binary dependencies (`--require-hashes --only-binary=:all:`), and hands stdio directly to the Python MCP servers (`essay_writer` and `essay_reviewer`).
+- On first launch, `lib/launcher.mjs` validates `runtime-manifest.json`, locates (or provisions via hash-pinned `uv` `0.13.7`) a compatible Python 3.12+ runtime, downloads the pinned release `.whl` from GitHub, verifies its SHA-256 digest against `runtime-manifest.json`, creates a version-isolated virtual environment under `~/.essay-writer/dsh-runtime/v<version>/`, installs hash-pinned binary dependencies (`--require-hashes --only-binary=:all:`), verifies native-extension and server imports (`cryptography`, `lxml`, `pydantic_core`, `pypdfium2`, `rpds`, `essay_writer`, `essay_writer.mcp.server_vnext`) before committing `.ready`, and hands stdio directly to the Python MCP servers (`essay_writer` and `essay_reviewer`).
+- The Discover Format 1 index (`dsh-market-index.json`) encodes `plugins[0].repository` as `{"url": "https://github.com/4zhmv6zvj2-afk/essay-writer"}`.
 
 #### Updating (`dsh-essay-writer`)
 

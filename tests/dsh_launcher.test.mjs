@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -700,7 +701,15 @@ test("findSuitablePython prefers DSH bundled Python (including intra-bundle syml
     assert.equal(found.source, "dsh");
     assert.equal(found.command, pyLink);
     assert.deepEqual(found.version, [3, 12, 14]);
-    assert.equal(probed.length, 1);
+    assert.equal(probed.length, 2);
+    assert.equal(probed[0].cmd, pyLink);
+    assert.equal(probed[1].cmd, "/usr/bin/codesign");
+    assert.deepEqual(probed[1].args, [
+      "-dv",
+      "--entitlements",
+      ":-",
+      await launcher.realpathOrSelf(pyReal),
+    ]);
 
     // Fallback test: skip Python 3.11 & Store stub, pick first working 3.12+.
     const foundFallback = await launcher.findSuitablePython({
@@ -823,9 +832,14 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
         assert.equal(opts.env.SSL_CERT_FILE, "/etc/ssl/cert.pem");
         return makeFakeChild({ code: 0, stdout: "pip output captured to pipe\n" });
       }
-      if (args.includes("import essay_writer")) {
+      if (args.includes("-c") && args[args.length - 1].includes("cryptography.hazmat.bindings._rust")) {
         assert.equal(opts.cwd, runtimeRoot, "import check must run in confined runtimeRoot");
         assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
+        assert.match(args[args.length - 1], /lxml\.etree/);
+        assert.match(args[args.length - 1], /pydantic_core/);
+        assert.match(args[args.length - 1], /pypdfium2/);
+        assert.match(args[args.length - 1], /rpds/);
+        assert.match(args[args.length - 1], /essay_writer\.mcp\.server_vnext/);
         return makeFakeChild({ code: 0 });
       }
       if (args.includes("essay_writer")) {
@@ -1098,9 +1112,14 @@ test("buildBootstrapEnv and buildLaunchEnv strip secrets/unsafe vars and enforce
     PYTHONINSPECT: "1",
     PYTHONUSERBASE: "/evil/userbase",
     PIP_CONFIG_FILE: "/evil/pip.conf",
+    UV_CONFIG_FILE: "/evil/uv.toml",
+    UV_PYTHON_INSTALL_MIRROR: "https://mirror.example.invalid",
+    uv_cache_dir: "/evil/uv-cache",
     ELECTRON_RUN_AS_NODE: "1",
     OPENALEX_API_KEY: "oa-test",
     CONSENSUS_API_KEY: "cs-test",
+    XAI_API_KEY: "xai-test",
+    ESSAY_WRITER_UNPAYWALL_EMAIL: "student@example.org",
     GEMINI_API_KEY: "gm-test",
     TYPESAFE_API_KEY: "ts-test",
     OPENROUTER_API_KEY: "or-test",
@@ -1116,9 +1135,14 @@ test("buildBootstrapEnv and buildLaunchEnv strip secrets/unsafe vars and enforce
     "PYTHONINSPECT",
     "PYTHONUSERBASE",
     "PIP_CONFIG_FILE",
+    "UV_CONFIG_FILE",
+    "UV_PYTHON_INSTALL_MIRROR",
+    "uv_cache_dir",
     "ELECTRON_RUN_AS_NODE",
     "OPENALEX_API_KEY",
     "CONSENSUS_API_KEY",
+    "XAI_API_KEY",
+    "ESSAY_WRITER_UNPAYWALL_EMAIL",
     "GEMINI_API_KEY",
     "TYPESAFE_API_KEY",
     "OPENROUTER_API_KEY",
@@ -1197,6 +1221,917 @@ test("isStopWalkRoot normalizes trailing slashes on macOS/Windows temp dirs and 
       }),
       true,
     );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("checkDarwinLibraryValidation detects Hardened Runtime library validation and respects entitlements/ad-hoc/non-darwin", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-codesign-"));
+  try {
+    const realPy = path.join(dir, "python3.12");
+    const linkPy = path.join(dir, "python3");
+    await writeFile(realPy, "#!/bin/sh\n", { mode: 0o755 });
+    await symlink(realPy, linkPy);
+
+    // Non-darwin returns unblocked without calling codesign.
+    let spawnCount = 0;
+    const nonDarwin = await launcher.checkDarwinLibraryValidation(linkPy, {
+      platform: "linux",
+      spawnImpl: /** @type {any} */ (() => {
+        spawnCount += 1;
+        return makeFakeChild({ code: 0 });
+      }),
+    });
+    assert.deepEqual(nonDarwin, { blocked: false, reason: "" });
+    assert.equal(spawnCount, 0);
+
+    // Hardened Runtime + real TeamIdentifier + missing disable-library-validation -> blocked.
+    /** @type {Array<{ cmd: string, args: string[], opts: any }>} */
+    const calls = [];
+    const blocked = await launcher.checkDarwinLibraryValidation(linkPy, {
+      platform: "darwin",
+      cwd: dir,
+      spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
+        calls.push({ cmd, args: [...args], opts });
+        return makeFakeChild({
+          code: 0,
+          stderr:
+            "Executable=" + realPy + "\n" +
+            "CodeDirectory v=20500 size=100 flags=0x10000(runtime) hashes=1+7\n" +
+            "TeamIdentifier=ABCD1234EF\n",
+          stdout: '<?xml version="1.0"?><plist><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>\n',
+        });
+      }),
+    });
+    assert.deepEqual(blocked, { blocked: true, reason: "hardened-runtime-library-validation" });
+    assert.equal(calls[0].cmd, "/usr/bin/codesign");
+    assert.deepEqual(calls[0].args, ["-dv", "--entitlements", ":-", await launcher.realpathOrSelf(linkPy)]);
+    assert.equal(calls[0].opts.shell, false);
+
+    // XML <false/> for disable-library-validation -> still blocked.
+    const xmlFalse = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stderr: "flags=0x10000(runtime)\nTeamIdentifier=ABCD1234EF\n",
+          stdout:
+            "<plist><dict><key>com.apple.security.cs.disable-library-validation</key><false/></dict></plist>\n",
+        })),
+    });
+    assert.deepEqual(xmlFalse, { blocked: true, reason: "hardened-runtime-library-validation" });
+
+    // Text format [Bool] false -> still blocked.
+    const textFalse = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stderr: "flags=0x10000(runtime)\nTeamIdentifier=ABCD1234EF\n",
+          stdout:
+            "[Key] com.apple.security.cs.disable-library-validation\n[Value]\n\t[Bool] false\n",
+        })),
+    });
+    assert.deepEqual(textFalse, { blocked: true, reason: "hardened-runtime-library-validation" });
+
+    // XML <true/> for disable-library-validation -> allowed.
+    const xmlTrue = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stderr: "flags=0x10000(runtime)\nTeamIdentifier=ABCD1234EF\n",
+          stdout:
+            "<plist><dict><key>com.apple.security.cs.disable-library-validation</key><true/></dict></plist>\n",
+        })),
+    });
+    assert.deepEqual(xmlTrue, { blocked: false, reason: "" });
+
+    // Text format [Bool] true -> allowed.
+    const textTrue = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stderr: "flags=0x10000(runtime)\nTeamIdentifier=ABCD1234EF\n",
+          stdout:
+            "[Key] com.apple.security.cs.disable-library-validation\n[Value]\n\t[Bool] true\n",
+        })),
+    });
+    assert.deepEqual(textTrue, { blocked: false, reason: "" });
+
+    // Ad-hoc signed (TeamIdentifier=not set) -> allowed.
+    const adHoc = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stderr: "flags=0x10000(runtime)\nTeamIdentifier=not set\n",
+          stdout: "",
+        })),
+    });
+    assert.deepEqual(adHoc, { blocked: false, reason: "" });
+
+    // No runtime flag -> allowed.
+    const noRuntime = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() =>
+        makeFakeChild({
+          code: 0,
+          stderr: "flags=0x0(none)\nTeamIdentifier=ABCD1234EF\n",
+          stdout: "",
+        })),
+    });
+    assert.deepEqual(noRuntime, { blocked: false, reason: "" });
+
+    // codesign unavailable / fails -> allowed.
+    const failed = await launcher.checkDarwinLibraryValidation(realPy, {
+      platform: "darwin",
+      spawnImpl: /** @type {any} */ (() => makeFakeChild({ code: 1, stderr: "not signed" })),
+    });
+    assert.deepEqual(failed, { blocked: false, reason: "" });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers private/standard macOS Python paths safely", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-macos-py-"));
+  try {
+    const home = path.join(dir, "home");
+    const privPy = path.join(
+      home,
+      ".essay-writer",
+      "dsh-runtime",
+      "python",
+      "cpython-3.12.9-macos-aarch64-none",
+      "bin",
+      "python3",
+    );
+    const uvPy = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.13.1-macos-aarch64-none",
+      "bin",
+      "python3",
+    );
+    const outsidePyDir = path.join(dir, "outside-py");
+    const symUvEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.14.0-macos-aarch64-none",
+    );
+    const groupWritableEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.15.0-macos-aarch64-none",
+    );
+    const escapeLinkEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.1-macos-aarch64-none",
+    );
+    const intraBundleEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.2-macos-aarch64-none",
+    );
+    const siblingEscapeEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.3-macos-aarch64-none",
+    );
+    const groupWritableBinEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.4-macos-aarch64-none",
+    );
+    await mkdir(path.dirname(privPy), { recursive: true, mode: 0o700 });
+    await mkdir(path.dirname(uvPy), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(outsidePyDir, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(groupWritableEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(escapeLinkEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(intraBundleEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(siblingEscapeEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(groupWritableBinEntry, "bin"), { recursive: true, mode: 0o700 });
+    await writeFile(privPy, "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(uvPy, "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(path.join(outsidePyDir, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(path.join(groupWritableEntry, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink(path.join(outsidePyDir, "bin", "python3"), path.join(escapeLinkEntry, "bin", "python3"));
+    await writeFile(path.join(intraBundleEntry, "bin", "python3.12"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink("python3.12", path.join(intraBundleEntry, "bin", "python3"));
+    await symlink(
+      path.join(groupWritableEntry, "bin", "python3"),
+      path.join(siblingEscapeEntry, "bin", "python3"),
+    );
+    await writeFile(path.join(groupWritableBinEntry, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink(outsidePyDir, symUvEntry);
+    if (process.platform !== "win32") {
+      await chmod(groupWritableEntry, 0o775);
+      await chmod(path.join(groupWritableBinEntry, "bin"), 0o775);
+    }
+
+    const primaryRt = path.join(dir, "primary-rt");
+    const dshPy = path.join(primaryRt, "dependencies", "python", "bin", "python3");
+    await mkdir(path.dirname(dshPy), { recursive: true });
+    await writeFile(dshPy, "#!/bin/sh\n", { mode: 0o755 });
+
+    const cands = await launcher.discoverPythonCandidates({
+      platform: "darwin",
+      homeDir: home,
+      execPath: path.join(dir, "app", "Electron"),
+      env: { DSH_PRIMARY_RUNTIME: primaryRt },
+    });
+    const cmds = cands.map((c) => c.command);
+    // Private managed Python comes first, then DSH bundled Python.
+    assert.equal(cmds[0], privPy);
+    assert.equal(cmds[1], dshPy);
+    // Standard trusted macOS paths included (including intra-bundle symlink).
+    for (const expected of [
+      "/opt/homebrew/bin/python3.15",
+      "/opt/homebrew/bin/python3.12",
+      "/opt/homebrew/bin/python3",
+      "/usr/local/bin/python3.12",
+      "/usr/local/bin/python3",
+      "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3",
+      path.join(home, ".local", "bin", "python3.12"),
+      uvPy,
+      path.join(intraBundleEntry, "bin", "python3"),
+    ]) {
+      assert.equal(cmds.includes(expected), true, `missing expected candidate ${expected}`);
+    }
+    // Symlinked subdir, escaping symlinks (outside or into rejected sibling), and group-writable dirs skipped.
+    assert.equal(cmds.includes(path.join(symUvEntry, "bin", "python3")), false);
+    assert.equal(cmds.includes(path.join(escapeLinkEntry, "bin", "python3")), false);
+    assert.equal(cmds.includes(path.join(siblingEscapeEntry, "bin", "python3")), false);
+    if (process.platform !== "win32") {
+      assert.equal(cmds.includes(path.join(groupWritableEntry, "bin", "python3")), false);
+      assert.equal(cmds.includes(path.join(groupWritableBinEntry, "bin", "python3")), false);
+      await chmod(groupWritableEntry, 0o700);
+      await chmod(path.join(groupWritableBinEntry, "bin"), 0o700);
+    }
+
+    // Symlinked root `~/.essay-writer/dsh-runtime/python` skipped.
+    const symHome = path.join(dir, "sym-home");
+    await mkdir(path.join(symHome, ".essay-writer", "dsh-runtime"), { recursive: true, mode: 0o700 });
+    await symlink(
+      path.join(home, ".essay-writer", "dsh-runtime", "python"),
+      path.join(symHome, ".essay-writer", "dsh-runtime", "python"),
+    );
+    const symCands = await launcher.discoverPythonCandidates({
+      platform: "darwin",
+      homeDir: symHome,
+      execPath: path.join(dir, "app", "Electron"),
+      env: {},
+    });
+    assert.equal(
+      symCands.some((c) => c.command.includes(".essay-writer/dsh-runtime/python")),
+      false,
+    );
+
+    // findSuitablePython skips Hardened-Runtime-blocked DSH Python and picks Homebrew Python.
+    const checked = [];
+    const found = await launcher.findSuitablePython({
+      platform: "darwin",
+      homeDir: path.join(dir, "empty-home"),
+      execPath: path.join(dir, "app", "Electron"),
+      env: { DSH_PRIMARY_RUNTIME: primaryRt },
+      codesignCheck: async (exe) => {
+        checked.push(exe);
+        if (exe === dshPy) {
+          return { blocked: true, reason: "hardened-runtime-library-validation" };
+        }
+        return { blocked: false, reason: "" };
+      },
+      spawnImpl: /** @type {any} */ ((cmd) => {
+        if (cmd === dshPy) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 8], executable: dshPy }) + "\n",
+          });
+        }
+        if (cmd === "/opt/homebrew/bin/python3.12") {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 9], executable: cmd }) + "\n",
+          });
+        }
+        return makeFakeChild({ code: 1 });
+      }),
+    });
+    assert.equal(found.executable, "/opt/homebrew/bin/python3.12");
+    assert.equal(checked.includes(dshPy), true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("uv 0.13.7 manifest digests and URL allowlists remain strictly pinned and isolated from wheel URL validation", () => {
+  assert.equal(launcher.UV_VERSION, "0.13.7");
+  assert.equal(launcher.UV_RELEASES["darwin/arm64"].filename, "uv-aarch64-apple-darwin.tar.gz");
+  assert.equal(
+    launcher.UV_RELEASES["darwin/arm64"].sha256,
+    "81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731",
+  );
+  assert.equal(
+    launcher.UV_RELEASES["linux/x64"].sha256,
+    "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
+  );
+  assert.equal(
+    launcher.UV_RELEASES["linux/arm64"].sha256,
+    "71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc",
+  );
+  assert.equal(
+    launcher.UV_RELEASES["win32/x64"].sha256,
+    "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021",
+  );
+  assert.equal(
+    launcher.UV_RELEASES["win32/arm64"].sha256,
+    "505d9e65e7692bac3ddf98c66754aa26c5050c409c184af30a881a0a72cc85e3",
+  );
+
+  const uvUrl =
+    "https://github.com/astral-sh/uv/releases/download/0.13.7/uv-aarch64-apple-darwin.tar.gz";
+  // Wheel URL validator must still reject uv URLs.
+  assert.throws(() => launcher.validateWheelAssetUrl(uvUrl), /not allowed/);
+  // uv URL validator accepts exact pinned uv release URL and redirect asset hosts.
+  assert.equal(launcher.validateUvAssetUrl(uvUrl), uvUrl);
+  assert.equal(
+    launcher.validateUvAssetUrl("https://objects.githubusercontent.com/uv-release?sig=ok"),
+    "https://objects.githubusercontent.com/uv-release?sig=ok",
+  );
+  for (const bad of [
+    SYNTHETIC_WHEEL_URL,
+    "http://github.com/astral-sh/uv/releases/download/0.13.7/uv-aarch64-apple-darwin.tar.gz",
+    "https://github.com:8443/astral-sh/uv/releases/download/0.13.7/uv-aarch64-apple-darwin.tar.gz",
+    ["https://user:pass", "github.com/astral-sh/uv/releases/download/0.13.7/uv.tar.gz"].join("@"),
+    "https://github.com/astral-sh/uv/releases/download/0.13.6/uv-aarch64-apple-darwin.tar.gz",
+    "https://github.com/astral-sh/uv/releases/download/0.13.7/../0.13.6/uv.tar.gz",
+    "https://github.com/astral-sh/uv/releases/download/0.13.7/%2e%2e/0.13.6/uv.tar.gz",
+    "https://github.com/astral-sh/uv/releases/download/0.13.7/uv%5Cbad.tar.gz",
+    "https://evil.example.com/astral-sh/uv/releases/download/0.13.7/uv.tar.gz",
+  ]) {
+    assert.throws(() => launcher.validateUvAssetUrl(bad), `expected uv URL rejection for ${bad}`);
+  }
+});
+
+test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check, symlink refusal, UV_NO_CONFIG, and uv reuse", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-uv-provision-"));
+  try {
+    const home = path.join(dir, "home");
+    await mkdir(home, { mode: 0o700 });
+    const runtimeRoot = await launcher.ensureConfinedDir(home, [".essay-writer", "dsh-runtime"]);
+    const fakeArchiveBytes = new TextEncoder().encode("fake-uv-tar-gz-bytes");
+    const fakeArchiveSha = launcher.sha256Hex(fakeArchiveBytes);
+    const releaseOverride = {
+      filename: "uv-aarch64-apple-darwin.tar.gz",
+      sha256: fakeArchiveSha,
+    };
+
+    // 1. Opt-out via ESSAY_WRITER_DSH_NO_UV_DOWNLOAD.
+    for (const optOut of ["1", "true", "YES"]) {
+      let fetched = false;
+      await assert.rejects(
+        () =>
+          launcher.provisionPrivatePythonWithUv({
+            platform: "darwin",
+            arch: "arm64",
+            homeDir: home,
+            runtimeRoot,
+            env: { ESSAY_WRITER_DSH_NO_UV_DOWNLOAD: optOut },
+            fetchImpl: /** @type {any} */ (async () => {
+              fetched = true;
+              return new Response(fakeArchiveBytes, { status: 200 });
+            }),
+          }),
+        /ESSAY_WRITER_DSH_NO_UV_DOWNLOAD/,
+      );
+      assert.equal(fetched, false);
+    }
+
+    // 2. Linux musl refusal (via /lib scan).
+    const muslLib = path.join(dir, "musl-lib");
+    await mkdir(muslLib, { recursive: true });
+    await writeFile(path.join(muslLib, "ld-musl-x86_64.so.1"), "", "utf8");
+    let muslFetched = false;
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "linux",
+          arch: "x64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          linuxLibDir: muslLib,
+          fetchImpl: /** @type {any} */ (async () => {
+            muslFetched = true;
+            return new Response(fakeArchiveBytes, { status: 200 });
+          }),
+        }),
+      /musl/i,
+    );
+    assert.equal(muslFetched, false);
+
+    // 3. SHA-256 mismatch leaves no uv binary installed.
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "darwin",
+          arch: "arm64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          fetchImpl: /** @type {any} */ (async () =>
+            new Response(new TextEncoder().encode("tampered-uv-bytes"), { status: 200 })),
+          uvReleaseOverride: releaseOverride,
+          stderrWrite: () => {},
+        }),
+      /SHA-256 verification failed/,
+    );
+    await assert.rejects(() => lstat(path.join(runtimeRoot, "uv-bin", "uv")), { code: "ENOENT" });
+
+    // 4. Symlink extracted inside archive is refused.
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "darwin",
+          arch: "arm64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          fetchImpl: /** @type {any} */ (async () => new Response(fakeArchiveBytes, { status: 200 })),
+          uvReleaseOverride: releaseOverride,
+          stderrWrite: () => {},
+          spawnImpl: /** @type {any} */ ((cmd, args) => {
+            if (cmd === "/usr/bin/tar") {
+              const extractDir = args[3];
+              const stemDir = path.join(extractDir, "uv-aarch64-apple-darwin");
+              const child = new EventEmitter();
+              child.stdout = new EventEmitter();
+              child.stderr = new EventEmitter();
+              child.kill = () => true;
+              mkdir(stemDir, { recursive: true })
+                .then(() => symlink("/bin/sh", path.join(stemDir, "uv")))
+                .then(() => child.emit("close", 0, null));
+              return child;
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+        }),
+      /symbolic link/i,
+    );
+    await assert.rejects(() => lstat(path.join(runtimeRoot, "uv-bin", "uv")), { code: "ENOENT" });
+
+    // 4b. Hard-linked extracted uv binary is refused on POSIX.
+    if (process.platform !== "win32") {
+      await assert.rejects(
+        () =>
+          launcher.provisionPrivatePythonWithUv({
+            platform: "darwin",
+            arch: "arm64",
+            homeDir: home,
+            runtimeRoot,
+            env: {},
+            fetchImpl: /** @type {any} */ (async () => new Response(fakeArchiveBytes, { status: 200 })),
+            uvReleaseOverride: releaseOverride,
+            stderrWrite: () => {},
+            spawnImpl: /** @type {any} */ ((cmd, args) => {
+              if (cmd === "/usr/bin/tar") {
+                const extractDir = args[3];
+                const stemDir = path.join(extractDir, "uv-aarch64-apple-darwin");
+                const child = new EventEmitter();
+                child.stdout = new EventEmitter();
+                child.stderr = new EventEmitter();
+                child.kill = () => true;
+                mkdir(stemDir, { recursive: true })
+                  .then(() => writeFile(path.join(stemDir, "uv"), "#!/bin/sh\n", { mode: 0o755 }))
+                  .then(() => link(path.join(stemDir, "uv"), path.join(stemDir, "uv-hardlink")))
+                  .then(() => child.emit("close", 0, null));
+                return child;
+              }
+              return makeFakeChild({ code: 1 });
+            }),
+          }),
+        /hard-linked/i,
+      );
+      await assert.rejects(() => lstat(path.join(runtimeRoot, "uv-bin", "uv")), { code: "ENOENT" });
+    }
+
+    // 5. Full happy path: download -> hash verify -> /usr/bin/tar -> install 0o700 uv -> python install -> find -> probe.
+    const installedUvPath = path.join(runtimeRoot, "uv-bin", "uv");
+    const pythonDir = path.join(runtimeRoot, "python");
+    const foundPyPath = path.join(pythonDir, "cpython-3.12.9-macos-aarch64-none", "bin", "python3");
+    await mkdir(path.dirname(foundPyPath), { recursive: true, mode: 0o700 });
+    await writeFile(foundPyPath, "#!/bin/sh\n", { mode: 0o755 });
+    /** @type {Array<{ cmd: string, args: string[], opts: any }>} */
+    const uvCalls = [];
+    let fetchCalls = 0;
+
+    const provisioned = await launcher.provisionPrivatePythonWithUv({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: home,
+      runtimeRoot,
+      env: {
+        OPENALEX_API_KEY: "oa-must-strip",
+        XAI_API_KEY: "xai-must-strip",
+        ESSAY_WRITER_UNPAYWALL_EMAIL: "student@example.org",
+        UV_CONFIG_FILE: "/evil/uv.toml",
+        UV_PYTHON_INSTALL_MIRROR: "https://mirror.example.invalid",
+      },
+      fetchImpl: /** @type {any} */ (async (url) => {
+        fetchCalls += 1;
+        assert.equal(
+          String(url),
+          "https://github.com/astral-sh/uv/releases/download/0.13.7/uv-aarch64-apple-darwin.tar.gz",
+        );
+        return new Response(fakeArchiveBytes, { status: 200 });
+      }),
+      uvReleaseOverride: releaseOverride,
+      codesignCheck: async () => ({ blocked: false, reason: "" }),
+      spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
+        uvCalls.push({ cmd, args: [...args], opts });
+        assert.equal(opts.shell, false);
+        assert.equal(opts.windowsHide, true);
+        assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
+        if (cmd === "/usr/bin/tar") {
+          assert.equal(args[0], "-xzf");
+          assert.equal(args[2], "-C");
+          const extractDir = args[3];
+          assert.equal(opts.cwd, extractDir);
+          const stemDir = path.join(extractDir, "uv-aarch64-apple-darwin");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          mkdir(stemDir, { recursive: true })
+            .then(() => writeFile(path.join(stemDir, "uv"), "#!/bin/sh\n", { mode: 0o755 }))
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        if (cmd === installedUvPath && args[0] === "--version") {
+          return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+        }
+        if (cmd === installedUvPath && args[0] === "python" && args[1] === "install") {
+          assert.deepEqual(args, ["python", "install", "3.12", "--install-dir", pythonDir]);
+          assert.equal(opts.cwd, runtimeRoot);
+          assert.equal(opts.env.UV_PYTHON_INSTALL_DIR, pythonDir);
+          assert.equal(opts.env.UV_PYTHON_PREFERENCE, "only-managed");
+          assert.equal(opts.env.UV_NO_CONFIG, "1");
+          assert.equal(opts.env.UV_PYTHON_INSTALL_MIRROR, undefined);
+          assert.equal(opts.env.UV_CONFIG_FILE, undefined);
+          assert.equal(opts.env.OPENALEX_API_KEY, undefined);
+          assert.equal(opts.env.XAI_API_KEY, undefined);
+          assert.equal(opts.env.ESSAY_WRITER_UNPAYWALL_EMAIL, undefined);
+          return makeFakeChild({ code: 0 });
+        }
+        if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
+          assert.deepEqual(args, ["python", "find", "3.12", "--managed-python"]);
+          assert.equal(opts.env.UV_PYTHON_INSTALL_DIR, pythonDir);
+          assert.equal(opts.env.UV_NO_CONFIG, "1");
+          return makeFakeChild({ code: 0, stdout: `${foundPyPath}\n` });
+        }
+        if (cmd === foundPyPath) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 9], executable: foundPyPath }) + "\n",
+          });
+        }
+        return makeFakeChild({ code: 1, stderr: `unexpected ${cmd} ${args.join(" ")}` });
+      }),
+      stderrWrite: () => {},
+    });
+    assert.equal(fetchCalls, 1);
+    assert.equal(provisioned.executable, foundPyPath);
+    assert.deepEqual(provisioned.version, [3, 12, 9]);
+    if (process.platform !== "win32") {
+      const uvSt = await lstat(installedUvPath);
+      assert.equal(uvSt.mode & 0o777, 0o700);
+    }
+
+    // 5b. uv python find returning a sibling prefix-collision path (`python-evil/...`) is refused.
+    const evilSiblingPy = path.join(runtimeRoot, "python-evil", "bin", "python3");
+    await mkdir(path.dirname(evilSiblingPy), { recursive: true, mode: 0o700 });
+    await writeFile(evilSiblingPy, "#!/bin/sh\n", { mode: 0o755 });
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "darwin",
+          arch: "arm64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          codesignCheck: async () => ({ blocked: false, reason: "" }),
+          spawnImpl: /** @type {any} */ ((cmd, args) => {
+            if (cmd === installedUvPath && args[0] === "--version") {
+              return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "install") {
+              return makeFakeChild({ code: 0 });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
+              return makeFakeChild({ code: 0, stdout: `${evilSiblingPy}\n` });
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+          stderrWrite: () => {},
+        }),
+      /outside the confined runtime python directory/i,
+    );
+
+    // 5c. External symlink outside pythonDir pointing INTO realPythonDir is rejected.
+    const externalSymPy = path.join(dir, "external-symlink-to-managed-py");
+    await symlink(foundPyPath, externalSymPy);
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "darwin",
+          arch: "arm64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          codesignCheck: async () => ({ blocked: false, reason: "" }),
+          spawnImpl: /** @type {any} */ ((cmd, args) => {
+            if (cmd === installedUvPath && args[0] === "--version") {
+              return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "install") {
+              return makeFakeChild({ code: 0 });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
+              return makeFakeChild({ code: 0, stdout: `${externalSymPy}\n` });
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+          stderrWrite: () => {},
+        }),
+      /outside the confined runtime python directory/i,
+    );
+
+    // 6. Reuse existing uv binary without re-downloading.
+    let secondFetch = 0;
+    const reused = await launcher.provisionPrivatePythonWithUv({
+      platform: "darwin",
+      arch: "arm64",
+      homeDir: home,
+      runtimeRoot,
+      env: {},
+      fetchImpl: /** @type {any} */ (async () => {
+        secondFetch += 1;
+        return new Response(fakeArchiveBytes, { status: 200 });
+      }),
+      codesignCheck: async () => ({ blocked: false, reason: "" }),
+      spawnImpl: /** @type {any} */ ((cmd, args) => {
+        if (cmd === installedUvPath && args[0] === "--version") {
+          return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+        }
+        if (cmd === installedUvPath && args[0] === "python" && args[1] === "install") {
+          return makeFakeChild({ code: 0 });
+        }
+        if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
+          return makeFakeChild({ code: 0, stdout: `${foundPyPath}\n` });
+        }
+        if (cmd === foundPyPath) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 9], executable: foundPyPath }) + "\n",
+          });
+        }
+        return makeFakeChild({ code: 1 });
+      }),
+      stderrWrite: () => {},
+    });
+    assert.equal(secondFetch, 0, "existing valid uv binary must be reused");
+    assert.equal(reused.executable, foundPyPath);
+
+    // 7. Windows win32/x64 path pins absolute System32\tar.exe (never unqualified "tar.exe") and locates root uv.exe.
+    const winHome = path.join(dir, "win-home");
+    const fakeSysRoot = path.join(dir, "fake-windows");
+    const fakeWinTar = path.join(fakeSysRoot, "System32", "tar.exe");
+    await mkdir(winHome, { mode: 0o700 });
+    await mkdir(path.dirname(fakeWinTar), { recursive: true, mode: 0o700 });
+    await writeFile(fakeWinTar, "MZ-fake-tar");
+    const winRuntimeRoot = await launcher.ensureConfinedDir(winHome, [".essay-writer", "dsh-runtime"], {
+      platform: "win32",
+    });
+    const winZipBytes = new TextEncoder().encode("fake-uv-win-zip-bytes");
+    const winReleaseOverride = {
+      filename: "uv-x86_64-pc-windows-msvc.zip",
+      sha256: launcher.sha256Hex(winZipBytes),
+    };
+    const winUvPath = path.join(winRuntimeRoot, "uv-bin", "uv.exe");
+    const winPyPath = path.join(winRuntimeRoot, "python", "cpython-3.12.9-windows-x86_64-none", "python.exe");
+    await mkdir(path.dirname(winPyPath), { recursive: true, mode: 0o700 });
+    await writeFile(winPyPath, "MZ-fake-python");
+    let sawWinTar = false;
+    const winProvisioned = await launcher.provisionPrivatePythonWithUv({
+      platform: "win32",
+      arch: "x64",
+      homeDir: winHome,
+      runtimeRoot: winRuntimeRoot,
+      env: { SystemRoot: fakeSysRoot },
+      fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+      uvReleaseOverride: winReleaseOverride,
+      stderrWrite: () => {},
+      spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
+        if (cmd === "tar.exe") {
+          throw new Error("must never spawn unqualified tar.exe on Windows");
+        }
+        if (cmd === fakeWinTar) {
+          sawWinTar = true;
+          assert.equal(args[0], "-xf");
+          assert.equal(args[2], "-C");
+          assert.equal(opts.cwd, args[3]);
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          writeFile(path.join(args[3], "uv.exe"), "MZ-fake-uv")
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        if (cmd === winUvPath && args[0] === "--version") {
+          return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+        }
+        if (cmd === winUvPath && args[0] === "python" && args[1] === "install") {
+          return makeFakeChild({ code: 0 });
+        }
+        if (cmd === winUvPath && args[0] === "python" && args[1] === "find") {
+          return makeFakeChild({ code: 0, stdout: `${winPyPath}\n` });
+        }
+        if (cmd === winPyPath) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 9], executable: winPyPath }) + "\n",
+          });
+        }
+        return makeFakeChild({ code: 1 });
+      }),
+    });
+    assert.equal(sawWinTar, true);
+    assert.equal(winProvisioned.executable, winPyPath);
+
+    // 7b. Symlinked Windows System32\tar.exe fails closed.
+    const symSysRoot = path.join(dir, "sym-windows");
+    await mkdir(path.join(symSysRoot, "System32"), { recursive: true, mode: 0o700 });
+    await symlink(fakeWinTar, path.join(symSysRoot, "System32", "tar.exe"));
+    const winHome2 = path.join(dir, "win-home2");
+    await mkdir(winHome2, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "win32",
+          arch: "x64",
+          homeDir: winHome2,
+          env: { SystemRoot: symSysRoot },
+          fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+          uvReleaseOverride: winReleaseOverride,
+          stderrWrite: () => {},
+        }),
+      /symbolic link.*tar\.exe/i,
+    );
+
+    // 7c. Symlinked System32 dir and UNC / relative / traversal SystemRoot fail closed (case-insensitive env lookup).
+    const sym32SysRoot = path.join(dir, "sym32-windows");
+    await mkdir(sym32SysRoot, { recursive: true, mode: 0o700 });
+    await symlink(path.join(fakeSysRoot, "System32"), path.join(sym32SysRoot, "System32"));
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "win32",
+          arch: "x64",
+          homeDir: winHome2,
+          env: { systemroot: sym32SysRoot },
+          fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+          uvReleaseOverride: winReleaseOverride,
+          stderrWrite: () => {},
+        }),
+      /symbolic link.*System32/i,
+    );
+    for (const badRoot of ["\\\\example\\share\\Windows", "//example/share/Windows", "\\/example\\share\\Windows", "/\\example/share/Windows", "relative\\Windows", `${fakeSysRoot}/../fake-windows`]) {
+      await assert.rejects(
+        () =>
+          launcher.provisionPrivatePythonWithUv({
+            platform: "win32",
+            arch: "x64",
+            homeDir: winHome2,
+            env: { SYSTEMROOT: badRoot },
+            fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+            uvReleaseOverride: winReleaseOverride,
+            stderrWrite: () => {},
+          }),
+        /SystemRoot is invalid/i,
+      );
+    }
+    assert.equal(launcher.SANITY_IMPORT_TIMEOUT_MS, 30_000);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("bootstrapAndLaunch triggers provisionPythonImpl only when findPythonImpl fails, and gates .ready on native-module smoke check", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-smoke-fallback-"));
+  try {
+    const home = path.join(dir, "home");
+    const pkgRoot = await createFakePkgRoot(dir);
+    await mkdir(home, { mode: 0o700 });
+    const runtimeRoot = path.join(home, ".essay-writer", "dsh-runtime");
+    const basePyHome = path.join(dir, "priv-py", "bin");
+    const basePy = path.join(basePyHome, "python3");
+    await mkdir(basePyHome, { recursive: true });
+    await writeFile(basePy, "#!/bin/sh\n", { mode: 0o755 });
+
+    let provisionCalled = 0;
+    let stderrBuf = "";
+    await assert.rejects(
+      () =>
+        launcher.bootstrapAndLaunch({
+          argv: [],
+          pkgRoot,
+          homeDir: home,
+          platform: "darwin",
+          arch: "arm64",
+          env: {},
+          findPythonImpl: async () => {
+            throw new Error("No suitable Python 3.12+ interpreter found.");
+          },
+          provisionPythonImpl: async () => {
+            provisionCalled += 1;
+            return {
+              command: basePy,
+              prefixArgs: [],
+              executable: basePy,
+              version: [3, 12, 9],
+              source: "managed",
+            };
+          },
+          fetchImpl: /** @type {any} */ (async () => new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 })),
+          spawnImpl: /** @type {any} */ ((_cmd, args) => {
+            if (args.includes("venv")) {
+              const venvDir = args[args.length - 1];
+              const venvBin = path.join(venvDir, "bin");
+              const child = new EventEmitter();
+              child.stdout = new EventEmitter();
+              child.stderr = new EventEmitter();
+              child.kill = () => true;
+              mkdir(venvBin, { recursive: true })
+                .then(() => symlink(basePy, path.join(venvBin, "python")))
+                .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${basePyHome}\n`, "utf8"))
+                .then(() => child.emit("close", 0, null));
+              return child;
+            }
+            if (args.includes("pip")) {
+              return makeFakeChild({ code: 0 });
+            }
+            if (args.includes("-c") && args[args.length - 1].includes("cryptography.hazmat.bindings._rust")) {
+              return makeFakeChild({
+                code: 1,
+                stderr: "ImportError: dlopen(_rust.abi3.so): library validation failed",
+              });
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+          stderrWrite: (s) => {
+            stderrBuf += s;
+          },
+        }),
+      /library validation failed/,
+    );
+    assert.equal(provisionCalled, 1);
+    assert.match(stderrBuf, /Provisioning private Python 3\.12/);
+    // `.ready` must NOT be written when native import smoke check fails.
+    await assert.rejects(
+      () => lstat(path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`, ".ready")),
+      { code: "ENOENT" },
+    );
+    // `.install-error.json` must record the smoke check failure.
+    const errJson = JSON.parse(
+      await readFile(path.join(runtimeRoot, ".install-error.json"), "utf8"),
+    );
+    assert.match(errJson.message, /library validation failed/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

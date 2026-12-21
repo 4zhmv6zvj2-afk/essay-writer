@@ -9,6 +9,7 @@ interface DshFsStats {
   ino: number;
   dev: number;
   uid: number;
+  nlink: number;
   mode: number;
   mtimeMs: number;
   size: number;
