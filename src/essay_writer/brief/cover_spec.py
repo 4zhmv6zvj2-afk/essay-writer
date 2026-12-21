@@ -1414,20 +1414,6 @@ def layout_spec(text: str) -> dict[str, Any]:
     return spec
 
 
-_JUSTIFIED = re.compile(r"(?im)^[ \t]*(?:alignment|body alignment|body)\s*:\s*justif")
-_LEFT = re.compile(r"(?im)^[ \t]*(?:alignment|body alignment|body)\s*:\s*left\b")
-
-
-def stated_alignment(text: str) -> str | None:
-    if not text:
-        return None
-    if _JUSTIFIED.search(text):
-        return "justify"
-    if _LEFT.search(text):
-        return "left"
-    return None
-
-
 def missing_cover_fields_from_resolved(resolved: ResolvedCoverSpec) -> list[str]:
     """Required cover fields with no stored value. Custom labels use title_page_fields."""
     if resolved.record.get("mapped") is False or not isinstance(

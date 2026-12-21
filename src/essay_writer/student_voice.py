@@ -67,12 +67,6 @@ _SUPER = re.compile(r"SuperGrok", re.IGNORECASE)
 _CONFIRM_SLANG = re.compile(r"\bConfirm\b")
 _OFFICE_LABEL = re.compile(r"\b(?:mid|front)[-\s]office\b", re.IGNORECASE)
 
-# A writer that speaks as a model. Student prose and chat speak as the student.
-_ASSISTANT_VOICE = re.compile(
-    r"\bas an? (?:large language model|ai language model|language model|ai)\b"
-    r"|\bi(?:'m| am) (?:just |only )?an? (?:large language model|ai language model|language model|ai)\b",
-    re.IGNORECASE,
-)
 # Drop the model line itself. A sentence start, and the following word, stay intact.
 _AI_LEAD = re.compile(
     r"(?:^|(?<=[.!?]\s))as an? (?:large language model|ai language model|language model|ai)\s*,\s*",
@@ -93,16 +87,6 @@ def _drop_assistant_voice(text: str) -> str:
     return cleaned
 
 
-# Ordinary English in a gathered quotation. The same words stay in Word,
-# the annotation, and the critical review markdown. dig, not-in-the-sources tokens, independent review, Grok Build,
-# Confirm as a save label, and mid or front office are still replaced.
-QUOTATION_HOUSE_WORDS = ("pack", "door", "house", "seat", "tip", "smoke")
-QUOTATION_HOUSE_POLICY = (
-    "A gathered quotation keeps ordinary English such as pack, door, house, seat, tip, or smoke. "
-    "That rule is the same in the essay Word file, the annotation, and the critical review markdown. "
-    "dig, invent-forbid, EQR, Grok Build, Confirm as a save label, and mid or front office "
-    "are still replaced before those files are saved."
-)
 _QUOTED_SPAN = re.compile(r'"[^"]*"|“[^”]*”')
 _ESSAY_TOOL_ID = re.compile(r"essay\.[A-Za-z0-9_.]+|\bessay_(?!id\b|writer\b)[a-z0-9_]+")
 _DIG_CARD_FILE = re.compile(r"[\w./\\-]*search-results\.(?:json|md)")
@@ -296,8 +280,9 @@ def annotation_prose(text: str) -> str:
 def prose_for_surface(text: str, surface: str) -> str:
     """Student prose for word, annotation, or review.
 
-    Quoted spans keep QUOTATION_HOUSE_WORDS on every surface. Outside a
-    quotation, Word, annotation, and critical review markdown keep ordinary English.
+    Quoted spans keep ordinary English such as pack, door, house, seat, tip,
+    or smoke on every surface. Outside a quotation, Word, annotation, and
+    critical review markdown keep ordinary English.
     Word still drops builder labels and invent guidance.
     """
     if not isinstance(text, str) or not text:

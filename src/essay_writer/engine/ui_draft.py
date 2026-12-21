@@ -179,18 +179,6 @@ def _has_forbidden_single_line_chars(text: str) -> bool:
     return False
 
 
-def _strip_controls(text: str) -> str:
-    return "".join(
-        ch
-        for ch in text
-        if ord(ch) > 0x1F
-        and ord(ch) != 0x7F
-        and not (0x80 <= ord(ch) <= 0x9F)
-        and ch not in _INVISIBLE_FORMAT_AND_SEP_CHARS
-        and unicodedata.category(ch) != "Cf"
-    )
-
-
 def _strip_cf_chars(text: str) -> str:
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and ch != "\u180e")
 
@@ -245,10 +233,6 @@ def _section_word_count(section: SectionIR) -> int:
         for sent in para:
             total += count_words(sent.text, exclude_citations=True)
     return total
-
-
-def _anchor_key(anchor: CitationAnchor) -> tuple[str, str | None, str | None, str | None]:
-    return (anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year)
 
 
 def _format_fallback_anchor(

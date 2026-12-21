@@ -253,8 +253,6 @@ FORMAT_UNREAD = "Format: I could not read a format from this brief."
 QUESTION_UNREAD = "Question: I could not read the assignment question from this brief."
 FORMAT_NAMED_ONE = "Format: the brief does not name one."
 QUESTION_NAMED_ONE = "Question: the brief does not name one."
-PERCENTAGE_WEIGHTS = "The brief lists percentage weights, not grade bands."
-NO_MARK_SCHEME = "No mark scheme is on this module."
 
 # A format word a reader can see in prose, and a task verb that sets the job.
 _FORMAT_WORD = re.compile(r"(?i)\b(?:report|essay|reflective\s+diary|diary|reflection)\b")
@@ -1881,13 +1879,6 @@ def read_assignment(essay_id: str) -> dict[str, Any]:
     if style_notice:
         record["referencing_style_notice"] = style_notice
     return record
-
-
-def question_is_answered(text: str, question: str | None) -> bool:
-    """True when the text uses the assignment question's own words."""
-    if not question:
-        return False
-    return covers_words(text or "", content_words(question, stopwords=_STOP, ordered=True))
 
 
 def ask_content_words(question: str | None) -> list[str]:

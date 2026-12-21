@@ -29,7 +29,6 @@ MAX_DRAFT_SOURCE_VERDICTS: Final[int] = 500
 MAX_ITEMS_CHECKED: Final[int] = 10_000
 MAX_DRAFT_CLAIM_CHECKS: Final[int] = 40
 MAX_CHECK_SOURCES_PER_CLAIM: Final[int] = 8
-MAX_CHECK_ID_CHARS: Final[int] = 80
 _IR_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{64}\Z")
 _SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(r"\AS[1-9]\d{0,9}\Z")
 _CHECK_ID_RE: Final[re.Pattern[str]] = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}\Z")
