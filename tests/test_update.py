@@ -1163,3 +1163,73 @@ def test_sum_for_project_root_and_error_redaction(
     assert report["ok"] is False
     assert "sk-or-v1-" not in report["reason"]
     assert "student@example.org" not in report["reason"]
+
+
+def test_is_dsh_managed_runtime_detects_posix_symlinks_and_windows_paths_and_refuses_apply_update(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    venv_bin = home / ".essay-writer" / "dsh-runtime" / "v1.2.3" / "bin"
+    venv_bin.mkdir(parents=True)
+    external_base = tmp_path / "external-python" / "python3.12"
+    external_base.parent.mkdir(parents=True)
+    external_base.write_text("#!/bin/sh\n", encoding="utf-8")
+    venv_python = venv_bin / "python"
+    venv_python.symlink_to(external_base)
+
+    # 1. POSIX venv symlink inside ~/.essay-writer/dsh-runtime/ MUST be detected even though target is outside.
+    assert update.is_dsh_managed_runtime(venv_python, home=home) is True
+
+    # 2. Sibling prefix (~/.essay-writer/dsh-runtime-other/...) MUST NOT false-positive.
+    sibling_py = home / ".essay-writer" / "dsh-runtime-other" / "bin" / "python"
+    assert update.is_dsh_managed_runtime(sibling_py, home=home) is False
+    assert update.is_dsh_managed_runtime(external_base, home=home) is False
+
+    # 3. Windows paths (backslash and case-insensitive) MUST be detected.
+    assert (
+        update.is_dsh_managed_runtime(
+            r"C:\Users\student\.essay-writer\DSH-Runtime\v1.2.3\Scripts\python.exe",
+            home=r"C:\Users\student",
+        )
+        is True
+    )
+    assert (
+        update.is_dsh_managed_runtime(
+            r"C:\Users\student\.essay-writer\dsh-runtime-copy\Scripts\python.exe",
+            home=r"C:\Users\student",
+        )
+        is False
+    )
+    assert (
+        update.is_dsh_managed_runtime(
+            r"C:\Users\student\.essay-writer\dsh-runtime\..\dsh-runtime-other\Scripts\python.exe",
+            home=r"C:\Users\student",
+        )
+        is False
+    )
+    assert (
+        update.is_dsh_managed_runtime(
+            r"C:\Users\student\.essay-writer\dsh-runtime\v1.2.3\..\v1.2.4\Scripts\python.exe",
+            home=r"C:\Users\student",
+        )
+        is True
+    )
+
+    # 4. apply_update() refuses in-place pip mutation even with force=True, without calling fetcher/downloader/pip.
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(update.sys, "executable", str(venv_python))
+
+    def forbid(*_args, **_kwargs):
+        raise AssertionError("network and pip must never run for a DSH-managed runtime")
+
+    res = update.apply_update(
+        force=True,
+        fetcher=forbid,
+        downloader=forbid,
+        pip_runner=forbid,
+    )
+    assert res["ok"] is False
+    assert res["updated"] is False
+    assert "dsh-essay-writer" in res["reason"]
+    assert "DeepSeek Harness" in res["reason"]
+    assert "Plugins" in res["reason"]

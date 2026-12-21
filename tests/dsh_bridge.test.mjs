@@ -496,20 +496,20 @@ test("client.cjs loads via window.__ModuleLoader__, registers right-sidebar tab/
   });
   assert.equal(typeof plugin.apply, "function");
 
+  /** @type {string[][]} */
+  const injectedServiceSets = [];
   /** @type {any[]} */
   const tabsRegistered = [];
   /** @type {any[]} */
   const slotsRegistered = [];
   const clientCtx = {
     inject(services, cb) {
-      assert.deepEqual(Array.from(services), [
-        "remote",
-        "remote.session",
-        "sidebarRightTabs",
-        "slots",
-      ]);
-      cb({
-        remote: {},
+      const list = Array.from(services);
+      injectedServiceSets.push(list);
+      if (list.includes("remote")) {
+        return cb({ remote: {} });
+      }
+      return cb({
         sidebarRightTabs: {
           register(cfg) {
             tabsRegistered.push(cfg);
@@ -529,6 +529,10 @@ test("client.cjs loads via window.__ModuleLoader__, registers right-sidebar tab/
   };
 
   plugin.apply(clientCtx);
+  assert.deepEqual(injectedServiceSets, [
+    ["remote", "remote.session"],
+    ["sidebarRightTabs", "slots"],
+  ]);
   assert.equal(tabsRegistered.length, 1);
   assert.equal(tabsRegistered[0].id, "essay-writer");
   assert.equal(tabsRegistered[0].kind, "essay-writer");
@@ -654,8 +658,8 @@ test("EssayWriterPane keeps one bridge listener across the loading-to-iframe htm
     },
   };
   let paneRender = null;
-  /** @type {string[]} */
-  let requestedServices = [];
+  /** @type {string[][]} */
+  const requestedServiceSets = [];
   const services = {
     remote: remoteService,
     sidebarRightTabs: {
@@ -681,8 +685,9 @@ test("EssayWriterPane keeps one bridge listener across the loading-to-iframe htm
      * @param {(ctx: any) => unknown} callback
      */
     inject(deps, callback) {
-      requestedServices = Array.from(deps);
-      const allowed = new Set(requestedServices);
+      const depList = Array.from(deps);
+      requestedServiceSets.push(depList);
+      const allowed = new Set(depList);
       const provided = {
         ...services,
         remote: new Proxy(remoteService, {
@@ -780,7 +785,10 @@ test("EssayWriterPane keeps one bridge listener across the loading-to-iframe htm
   try {
     applyDisposer = plugin.apply(rootCtx);
     assert.equal(typeof paneRender, "function");
-    assert.ok(requestedServices.includes("remote"), "pane context must declare remote injection");
+    assert.deepEqual(requestedServiceSets, [
+      ["remote", "remote.session"],
+      ["sidebarRightTabs", "slots"],
+    ]);
 
     const loadingTree = renderPane();
     assert.notEqual(loadingTree.type, "iframe");
@@ -2967,7 +2975,7 @@ test("collectCompletedToolEvents reads live ChatSnapshot nodes.values() and sett
   ]);
 });
 
-test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for clean plugin reload", () => {
+test("client.cjs apply(ctx) and ctx.inject return composite reverse-order disposers for clean plugin reload", () => {
   const fakeReact = {
     createElement(type, props, ...children) {
       return { type, props: props || {}, children };
@@ -2977,19 +2985,27 @@ test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for cl
 
   /** @type {string[]} */
   const disposed = [];
+  /** @type {string[][]} */
+  const injectedSets = [];
   /** @type {(() => void) | undefined} */
-  let innerCleanup;
+  let tabsInnerCleanup;
+  /** @type {(() => void) | undefined} */
+  let remoteInnerCleanup;
 
   const clientCtx = {
     inject(services, cb) {
-      assert.deepEqual(Array.from(services), [
-        "remote",
-        "remote.session",
-        "sidebarRightTabs",
-        "slots",
-      ]);
-      innerCleanup = cb({
-        remote: {},
+      const list = Array.from(services);
+      injectedSets.push(list);
+      if (list.includes("remote")) {
+        remoteInnerCleanup = cb({ remote: { session: { async prompt() {} } } });
+        return () => {
+          disposed.push("ctx.inject:remote");
+          if (typeof remoteInnerCleanup === "function") {
+            remoteInnerCleanup();
+          }
+        };
+      }
+      tabsInnerCleanup = cb({
         sidebarRightTabs: {
           register() {
             return () => {
@@ -3013,28 +3029,334 @@ test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for cl
         },
       });
       return () => {
-        disposed.push("ctx.inject:outer");
-        if (typeof innerCleanup === "function") {
-          innerCleanup();
+        disposed.push("ctx.inject:tabs");
+        if (typeof tabsInnerCleanup === "function") {
+          tabsInnerCleanup();
         }
+        throw new Error("simulated outer disposer error must not block remote cleanup");
       };
     },
   };
 
   const applyDisposer = plugin.apply(clientCtx);
-  assert.equal(typeof innerCleanup, "function", "ctx.inject callback must return a cleanup disposer");
-  assert.equal(typeof applyDisposer, "function", "apply(ctx) must return ctx.inject's disposer");
+  assert.deepEqual(injectedSets, [
+    ["remote", "remote.session"],
+    ["sidebarRightTabs", "slots"],
+  ]);
+  assert.equal(typeof remoteInnerCleanup, "function", "remote inject must return a cleanup disposer");
+  assert.equal(typeof tabsInnerCleanup, "function", "tabs inject must return a cleanup disposer");
+  assert.equal(typeof applyDisposer, "function", "apply(ctx) must return a composite disposer");
 
   applyDisposer();
   assert.deepEqual(disposed, [
-    "ctx.inject:outer",
+    "ctx.inject:tabs",
     "slots.inject:sidebar.right.pane.tab.title",
     "slots.inject:sidebar.right.pane.tab",
     "sidebarRightTabs.register",
+    "ctx.inject:remote",
   ]);
 
-  // Calling innerCleanup again is idempotent (no duplicate disposal).
+  // Calling applyDisposer or inner cleanups again is idempotent (no duplicate disposal).
   disposed.length = 0;
-  innerCleanup();
+  applyDisposer();
+  tabsInnerCleanup();
   assert.deepEqual(disposed, []);
+});
+
+test("client.cjs mounts sidebar tab even when optional remote.session service is missing, and clears remoteSession on dispose", async () => {
+  /** @type {any[]} */
+  const effects = [];
+  const stateValues = ["<html><head></head><body>ok</body></html>", null, 0];
+  let stateCursor = 0;
+  const fakeReact = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children };
+    },
+    useState(init) {
+      const idx = stateCursor++;
+      return [idx < stateValues.length ? stateValues[idx] : init, () => {}];
+    },
+    useRef(init) {
+      return { current: init };
+    },
+    useEffect(fn, deps) {
+      effects.push({ fn, deps });
+    },
+  };
+
+  const plugin = clientModule.createEssayWriterClientPlugin(() => fakeReact);
+
+  let tabsRegistered = 0;
+  let paneRender = null;
+  /** @type {(() => void) | null} */
+  let remoteCleanup = null;
+  let remotePresent = false;
+
+  const makeCtx = () => ({
+    inject(services, cb) {
+      const list = Array.from(services);
+      if (list.includes("remote")) {
+        if (remotePresent) {
+          remoteCleanup = cb({ remote: { session: { async prompt() { return { ok: true }; } } } }) || null;
+          return () => {
+            if (typeof remoteCleanup === "function") remoteCleanup();
+          };
+        }
+        // Host does not provide remote.session: callback never fires.
+        return () => {};
+      }
+      const cleanup = cb({
+        sidebarRightTabs: {
+          register() {
+            tabsRegistered += 1;
+            return () => {};
+          },
+        },
+        slots: {
+          inject(slotName, factory) {
+            const res = factory();
+            if (slotName === "sidebar.right.pane.tab") {
+              paneRender = res.renderFn;
+            }
+            return () => {};
+          },
+          register(cfg, renderFn) {
+            return { cfg, renderFn };
+          },
+        },
+      });
+      return () => {
+        if (typeof cleanup === "function") cleanup();
+      };
+    },
+  });
+
+  // Case A: remote.session missing -> tab STILL registers and ui/initialize omits hostCapabilities.message.
+  const disposeMissing = plugin.apply(makeCtx());
+  assert.equal(tabsRegistered, 1, "sidebar tab must mount even without remote.session");
+  assert.equal(typeof paneRender, "function");
+
+  const posted = [];
+  const iframeWin = { postMessage(data) { posted.push(data); } };
+  const msgListeners = [];
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = /** @type {any} */ ({
+    addEventListener(type, fn) {
+      if (type === "message") msgListeners.push(fn);
+    },
+    removeEventListener() {},
+    getComputedStyle() {
+      return { getPropertyValue: () => "", color: "" };
+    },
+  });
+  globalThis.document = /** @type {any} */ ({
+    body: { hasAttribute: () => false, getAttribute: () => null, appendChild() {} },
+    documentElement: { hasAttribute: () => false, getAttribute: () => null },
+    createElement() {
+      return { style: {}, remove() {} };
+    },
+  });
+
+  let bridgeCleanup = null;
+  try {
+    stateCursor = 0;
+    effects.length = 0;
+    const paneEl = paneRender({ sessionId: "s1" });
+    const rendered = paneEl.type(paneEl.props);
+    rendered.props.ref.current = { contentWindow: iframeWin };
+    bridgeCleanup = effects[1].fn();
+
+    msgListeners[0]({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id: "init-no-remote", method: "ui/initialize", params: {} },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    const initResp = posted.find((m) => m.id === "init-no-remote");
+    assert.ok(initResp);
+    assert.equal("message" in initResp.result.hostCapabilities, false);
+
+    // Case B: remote.session present -> synchronously available, then cleared on remote cleanup.
+    if (typeof bridgeCleanup === "function") bridgeCleanup();
+    disposeMissing();
+
+    remotePresent = true;
+    paneRender = null;
+    posted.length = 0;
+    msgListeners.length = 0;
+    effects.length = 0;
+    const disposePresent = plugin.apply(makeCtx());
+    stateCursor = 0;
+    const paneEl2 = paneRender({ sessionId: "s1" });
+    const rendered2 = paneEl2.type(paneEl2.props);
+    rendered2.props.ref.current = { contentWindow: iframeWin };
+    bridgeCleanup = effects[1].fn();
+
+    msgListeners[0]({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id: "init-with-remote", method: "ui/initialize", params: {} },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    const initResp2 = posted.find((m) => m.id === "init-with-remote");
+    assert.deepEqual(initResp2.result.hostCapabilities.message, { text: {} });
+
+    // Dispose remote service -> cached remoteSession ref must clear!
+    assert.equal(typeof remoteCleanup, "function");
+    remoteCleanup();
+    msgListeners[0]({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id: "init-after-dispose", method: "ui/initialize", params: {} },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    const initResp3 = posted.find((m) => m.id === "init-after-dispose");
+    assert.equal("message" in initResp3.result.hostCapabilities, false);
+    disposePresent();
+  } finally {
+    if (typeof bridgeCleanup === "function") bridgeCleanup();
+    if (prevWindow === undefined) delete globalThis.window;
+    else globalThis.window = prevWindow;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
+  }
+});
+
+test("client bridge ui/initialize resets initialized state and clears stale queue; pre-init queue coalesces by method preserving essay_id", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = { postMessage(data) { posted.push(data); } };
+  let theme = "light";
+  /** @type {Array<{ id: number, fn: () => void, cleared: boolean }>} */
+  const timers = [];
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    getTheme: () => /** @type {"dark" | "light"} */ (theme),
+    setTimeoutFn(fn) {
+      const entry = { id: timers.length + 1, fn, cleared: false };
+      timers.push(entry);
+      return /** @type {any} */ (entry.id);
+    },
+    clearTimeoutFn(id) {
+      const match = timers.find((t) => t.id === id);
+      if (match) {
+        match.cleared = true;
+      }
+    },
+  });
+
+  // Queue multiple notifications before ui/notifications/initialized:
+  // 1. Two theme changes -> coalesced to latest ("dark").
+  bridge.notifyHostContextChanged();
+  theme = "dark";
+  bridge.notifyHostContextChanged();
+
+  // 2. Tool refresh with essay_id followed by null-essay visibility refresh -> coalesced preserving essay_id!
+  bridge.scheduleToolResultRefresh("MOD4001");
+  timers[timers.length - 1].fn();
+  bridge.scheduleToolResultRefresh(null);
+  timers[timers.length - 1].fn();
+
+  assert.equal(posted.length, 0, "must not post before ui/notifications/initialized");
+
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", method: "ui/notifications/initialized" },
+  });
+  assert.equal(bridge.isInitialized(), true);
+  assert.equal(posted.length, 2, "must coalesce duplicate methods before flush");
+  assert.equal(posted[0].method, "ui/notifications/host-context-changed");
+  assert.equal(posted[0].params.theme, "dark");
+  assert.deepEqual(posted[1], {
+    jsonrpc: "2.0",
+    method: "ui/notifications/tool-result",
+    params: { content: [], structuredContent: { essay_id: "MOD4001" } },
+  });
+
+  // Now simulate iframe reload while a debounce refresh timer is armed:
+  // ui/initialize must reset initialized=false, clear queued notifications, AND cancel the armed timer!
+  posted.length = 0;
+  bridge.scheduleToolResultRefresh("MOD-STALE");
+  const armedTimer = timers[timers.length - 1];
+  assert.equal(armedTimer.cleared, false);
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", id: "reinit-1", method: "ui/initialize", params: {} },
+  });
+  assert.equal(bridge.isInitialized(), false);
+  assert.equal(armedTimer.cleared, true, "ui/initialize must clear armed debounce timer from prior generation");
+
+  // Queue a stale notification before second re-initialize; second ui/initialize must clear it!
+  bridge.notifyHostContextChanged();
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", id: "reinit-2", method: "ui/initialize", params: {} },
+  });
+  posted.length = 0;
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", method: "ui/notifications/initialized" },
+  });
+  assert.equal(posted.length, 0, "stale queue from previous iframe generation must be cleared on ui/initialize");
+
+  bridge.dispose();
+});
+
+test("extractValidatedEssayId prioritizes parsed object fields over argsRaw and guards malformed/oversized/traversal argsRaw", () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { extractValidatedEssayId } = plugin._internals;
+
+  // 1. Parsed object fields take precedence over argsRaw (even when argsRaw is invalid/different).
+  assert.equal(
+    extractValidatedEssayId({
+      structuredContent: { essay_id: "MOD-STRUCT" },
+      argsRaw: JSON.stringify({ essay_id: "MOD-RAW" }),
+    }),
+    "MOD-STRUCT",
+  );
+  assert.equal(
+    extractValidatedEssayId({
+      arguments: { essay_id: "MOD-ARGS" },
+      argsRaw: "{not-json",
+    }),
+    "MOD-ARGS",
+  );
+  assert.equal(
+    extractValidatedEssayId({
+      args: { essay_id: "MOD-SHORT" },
+      argsRaw: JSON.stringify({ essay_id: "MOD-RAW" }),
+    }),
+    "MOD-SHORT",
+  );
+  assert.equal(
+    extractValidatedEssayId({
+      input: { essay_id: "MOD-INPUT" },
+      argsRaw: JSON.stringify({ essay_id: "MOD-RAW" }),
+    }),
+    "MOD-INPUT",
+  );
+
+  // 2. Malformed JSON, oversized (>262144 chars), missing essay_id, and traversal argsRaw return null.
+  assert.equal(extractValidatedEssayId({ argsRaw: "{broken json" }), null);
+  assert.equal(
+    extractValidatedEssayId({ argsRaw: JSON.stringify({ essay_id: "../escape" }) }),
+    null,
+  );
+  assert.equal(
+    extractValidatedEssayId({ argsRaw: JSON.stringify({ action: "list" }) }),
+    null,
+  );
+  const oversized = `{"essay_id":"MOD1001","pad":"${"x".repeat(262_145)}"}`;
+  assert.equal(extractValidatedEssayId({ argsRaw: oversized }), null);
 });

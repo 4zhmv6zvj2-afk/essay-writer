@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import functools
 import json
 import os
 import re
@@ -13,7 +15,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from importlib.resources import files
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 import essay_ui
 from essay_writer import __version__
@@ -23,11 +25,31 @@ from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, r
 from essay_writer.workspace.paths import has_symlink_ancestor, is_link
 
 DSH_PACKAGE_NAME: Final[str] = "@local/essay-writer-mcp"
+DSH_NPM_PACKAGE_NAME: Final[str] = "dsh-essay-writer"
 DSH_WRITER_SERVER_NAME: Final[str] = "essay_writer"
 DSH_REVIEWER_SERVER_NAME: Final[str] = "essay_reviewer"
 DSH_UI_BRIDGE_ROW_ID: Final[str] = "essay-writer-ui"
 DSH_WRITER_TIMEOUT_MS: Final[int] = 300_000
 DSH_REVIEWER_TIMEOUT_MS: Final[int] = 120_000
+DSH_NPM_STARTUP_TIMEOUT_MS: Final[int] = 180_000
+DSH_NPM_NODE_ENGINE: Final[str] = "^22.19.0 || >=24.0.0"
+DSH_NPM_DSH_ENGINE: Final[str] = ">=0.3.0-rc.2"
+DSH_GITHUB_REPO: Final[str] = "4zhmv6zvj2-afk/essay-writer"
+DSH_NPM_KEYWORDS: Final[tuple[str, ...]] = (
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "mcp",
+    "essay",
+    "academic",
+)
+DSH_NPM_FORWARDED_RUNTIME_ENV_VARS: Final[tuple[str, ...]] = (
+    "DSH_HOME",
+    "DSH_PRIMARY_RUNTIME",
+)
+DSH_MARKET_ICON_MAX_BYTES: Final[int] = 32 * 1024
+DSH_MARKET_MAX_PUBLISH_TIMESTAMP: Final[int] = 100_000_000_000
 DSH_FORWARDED_ENV_VARS: Final[tuple[str, ...]] = (
     "OPENALEX_API_KEY",
     "CONSENSUS_API_KEY",
@@ -52,6 +74,16 @@ _PACKAGE_NAME_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}\Z"
 )
 _PROFILE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_SEMVER_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
+    r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z"
+)
+_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}\Z")
+_WHEEL_FILENAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^essay_writer-[0-9A-Za-z._-]+-py3-none-any\.whl\Z"
+)
 _DSH_CLI_TIMEOUT_SECONDS: Final[int] = 120
 _WIN32_CLI_SUFFIXES: Final[frozenset[str]] = frozenset({".exe", ".com", ".cmd", ".bat"})
 _WIN32_CMD_SHIM_SUFFIXES: Final[frozenset[str]] = frozenset({".cmd", ".bat"})
@@ -117,6 +149,74 @@ def validate_dsh_package_name(name: str) -> str:
             "npm package name without quotes, whitespace, or control characters."
         )
     return name
+
+
+def validate_dsh_semver(version: str) -> str:
+    """Validate a strict SemVer string for npm/market metadata or raise ``ValueError``."""
+    if (
+        not isinstance(version, str)
+        or not version
+        or ".." in version
+        or _has_yaml_control_chars(version)
+        or _SEMVER_RE.fullmatch(version) is None
+    ):
+        raise ValueError(f"Invalid SemVer version for DeepSeek Harness package: {version!r}")
+    return version
+
+
+def _compare_semver(left: str, right: str) -> int:
+    """Compare two validated SemVer strings according to SemVer 2.0.0 precedence."""
+    m_left = _SEMVER_RE.fullmatch(left)
+    m_right = _SEMVER_RE.fullmatch(right)
+    if m_left is None or m_right is None:
+        raise ValueError("Cannot compare invalid SemVer strings.")
+    core_left = (int(m_left.group(1)), int(m_left.group(2)), int(m_left.group(3)))
+    core_right = (int(m_right.group(1)), int(m_right.group(2)), int(m_right.group(3)))
+    if core_left != core_right:
+        return -1 if core_left < core_right else 1
+    pre_left = m_left.group(4)
+    pre_right = m_right.group(4)
+    if pre_left == pre_right:
+        return 0
+    if pre_left is None:
+        return 1
+    if pre_right is None:
+        return -1
+    left_ids = pre_left.split(".")
+    right_ids = pre_right.split(".")
+    for lid, rid in zip(left_ids, right_ids, strict=False):
+        if lid == rid:
+            continue
+        l_num = lid.isdigit()
+        r_num = rid.isdigit()
+        if l_num and r_num:
+            return -1 if int(lid) < int(rid) else 1
+        if l_num != r_num:
+            return -1 if l_num else 1
+        return -1 if lid < rid else 1
+    if len(left_ids) == len(right_ids):
+        return 0
+    return -1 if len(left_ids) < len(right_ids) else 1
+
+
+def _validate_mode(mode: str) -> Literal["local", "npm"]:
+    if mode == "local":
+        return "local"
+    if mode == "npm":
+        return "npm"
+    raise ValueError(f"Unsupported DeepSeek Harness bundle mode: {mode!r}")
+
+
+def _resolve_package_name(package_name: str | None, mode: Literal["local", "npm"]) -> str:
+    default_name = DSH_NPM_PACKAGE_NAME if mode == "npm" else DSH_PACKAGE_NAME
+    return validate_dsh_package_name(default_name if package_name is None else package_name)
+
+
+def validate_dsh_sha256(digest: str) -> str:
+    """Validate a lowercase 64-character SHA-256 hex digest or raise ``ValueError``."""
+    if not isinstance(digest, str) or _SHA256_RE.fullmatch(digest) is None:
+        raise ValueError("SHA-256 digest must be 64 lowercase hexadecimal characters.")
+    return digest
 
 
 def resolve_dsh_profile(profile: str | None = None, *, home: Path | None = None) -> str:
@@ -472,6 +572,16 @@ def _render_dsh_env_js() -> str:
     )
 
 
+def _render_dsh_npm_env_js() -> str:
+    all_keys = (*DSH_FORWARDED_ENV_VARS, *DSH_NPM_FORWARDED_RUNTIME_ENV_VARS)
+    keys = ", ".join(_yaml_single_quote(key) for key in all_keys)
+    return (
+        "Object.assign({ ELECTRON_RUN_AS_NODE: '1' }, "
+        f"Object.fromEntries([{keys}].flatMap((k) => "
+        "(process.env[k] && process.env[k].trim()) ? [[k, process.env[k].trim()]] : [])))"
+    )
+
+
 def _render_mcp_row(
     *,
     row_id: str,
@@ -496,6 +606,39 @@ def _render_mcp_row(
     ]
 
 
+def _render_npm_mcp_row(
+    *,
+    row_id: str,
+    server_name: str,
+    timeout_ms: int,
+    package_name: str,
+    extra_args: tuple[str, ...] = (),
+) -> list[str]:
+    launcher_specifier = f"{package_name}/launcher"
+    resolve_expr = (
+        'process.getBuiltinModule("node:module")'
+        f'.createRequire(baseUrl).resolve("{launcher_specifier}")'
+    )
+    arg_lines = [f"          - !!js {_yaml_single_quote(resolve_expr)}"]
+    for extra in extra_args:
+        arg_lines.append(f"          - {_yaml_single_quote(extra)}")
+    return [
+        f"    - id: {row_id}",
+        "      name: '@deepseek-ai/dsh-mcp-client'",
+        "      config:",
+        f"        serverName: {server_name}",
+        "        transport: stdio",
+        "        command: !!js process.execPath",
+        "        args:",
+        *arg_lines,
+        "        env: !!js >-",
+        f"          {_render_dsh_npm_env_js()}",
+        f"        startupTimeoutMs: {DSH_NPM_STARTUP_TIMEOUT_MS}",
+        "        failOnStartupError: false",
+        f"        toolCallTimeoutMs: {timeout_ms}",
+    ]
+
+
 def _read_packaged_asset(filename: str) -> str:
     return (
         files("essay_writer.install.dsh_plugin")
@@ -504,59 +647,167 @@ def _read_packaged_asset(filename: str) -> str:
     )
 
 
-def render_dsh_package_json(*, package_name: str = DSH_PACKAGE_NAME) -> dict[str, Any]:
-    """Render ``package.json`` for the DeepSeek Harness plugin bundle."""
-    validated_name = validate_dsh_package_name(package_name)
-    pkg: dict[str, Any] = {
-        "name": validated_name,
-        "version": __version__,
-    }
-    if validated_name.startswith("@local/"):
-        pkg["private"] = True
-    pkg.update(
-        {
-            "description": (
-                "Confirm-gated academic essay workflow with source tracking, "
-                "independent review, and Word output for DeepSeek Harness."
-            ),
-            "type": "module",
-            "main": "lib/index.js",
-            "icon": "icon.svg",
-            "exports": {
-                ".": "./lib/index.js",
-                "./client": "./lib/client.js",
-                "./locale/*.json": "./locale/*.json",
-                "./icon": "./icon.svg",
-                "./package.json": "./package.json",
-            },
-            "files": [
-                "cordis.patch.yml",
-                "lib/**",
-                "assets/sources.html",
-                "locale/*.json",
-                "icon.svg",
-                "README.md",
-            ],
-            "dsh": {
-                "bundle": {
-                    "patch": "./cordis.patch.yml",
-                },
-                "client": {
-                    "platform": "web",
-                    "inject": list(DSH_CLIENT_INJECT_PACKAGES),
-                },
-            },
-        }
+def render_dsh_runtime_manifest(
+    *,
+    version: str | None = None,
+    wheel_sha256: str,
+    wheel_filename: str | None = None,
+    wheel_url: str | None = None,
+) -> dict[str, str]:
+    """Render validated ``runtime-manifest.json`` for the ``mode="npm"`` launcher."""
+    validated_version = validate_dsh_semver(__version__ if version is None else version)
+    validated_sha = validate_dsh_sha256(wheel_sha256)
+    filename = (
+        f"essay_writer-{validated_version}-py3-none-any.whl"
+        if wheel_filename is None
+        else wheel_filename
     )
-    return pkg
+    if (
+        not isinstance(filename, str)
+        or ".." in filename
+        or _WHEEL_FILENAME_RE.fullmatch(filename) is None
+    ):
+        raise ValueError(f"Invalid wheel filename for runtime manifest: {filename!r}")
+    expected_prefix = f"https://github.com/{DSH_GITHUB_REPO}/releases/download/"
+    url = f"{expected_prefix}v{validated_version}/{filename}" if wheel_url is None else wheel_url
+    if (
+        not isinstance(url, str)
+        or _has_yaml_control_chars(url)
+        or "?" in url
+        or "#" in url
+        or ".." in url.split("/")
+        or not url.startswith(expected_prefix)
+        or not url.endswith(f"/{filename}")
+    ):
+        raise ValueError(f"Invalid release wheel URL for runtime manifest: {url!r}")
+    return {
+        "version": validated_version,
+        "wheel_filename": filename,
+        "wheel_sha256": validated_sha,
+        "wheel_url": url,
+    }
+
+
+def render_dsh_package_json(
+    *,
+    package_name: str | None = None,
+    mode: Literal["local", "npm"] = "local",
+    version: str | None = None,
+) -> dict[str, Any]:
+    """Render ``package.json`` for the DeepSeek Harness plugin bundle."""
+    validated_mode = _validate_mode(mode)
+    validated_name = _resolve_package_name(package_name, validated_mode)
+    validated_version = (
+        __version__
+        if version is None and validated_mode == "local"
+        else validate_dsh_semver(__version__ if version is None else version)
+    )
+    if validated_mode == "local":
+        pkg: dict[str, Any] = {
+            "name": validated_name,
+            "version": validated_version,
+        }
+        if validated_name.startswith("@local/"):
+            pkg["private"] = True
+        pkg.update(
+            {
+                "description": (
+                    "Confirm-gated academic essay workflow with source tracking, "
+                    "independent review, and Word output for DeepSeek Harness."
+                ),
+                "type": "module",
+                "main": "lib/index.js",
+                "icon": "icon.svg",
+                "exports": {
+                    ".": "./lib/index.js",
+                    "./client": "./lib/client.js",
+                    "./locale/*.json": "./locale/*.json",
+                    "./icon": "./icon.svg",
+                    "./package.json": "./package.json",
+                },
+                "files": [
+                    "cordis.patch.yml",
+                    "lib/**",
+                    "assets/sources.html",
+                    "locale/*.json",
+                    "icon.svg",
+                    "README.md",
+                ],
+                "dsh": {
+                    "bundle": {
+                        "patch": "./cordis.patch.yml",
+                    },
+                    "client": {
+                        "platform": "web",
+                        "inject": list(DSH_CLIENT_INJECT_PACKAGES),
+                    },
+                },
+            }
+        )
+        return pkg
+
+    return {
+        "name": validated_name,
+        "version": validated_version,
+        "license": "AGPL-3.0-only",
+        "description": (
+            "Confirm-gated academic essay workflow with source tracking, "
+            "independent review, and Word output for DeepSeek Harness."
+        ),
+        "repository": {
+            "type": "git",
+            "url": f"git+https://github.com/{DSH_GITHUB_REPO}.git",
+        },
+        "homepage": f"https://github.com/{DSH_GITHUB_REPO}",
+        "bugs": {
+            "url": f"https://github.com/{DSH_GITHUB_REPO}/issues",
+        },
+        "keywords": list(DSH_NPM_KEYWORDS),
+        "engines": {
+            "node": DSH_NPM_NODE_ENGINE,
+            "dsh": DSH_NPM_DSH_ENGINE,
+        },
+        "type": "module",
+        "main": "lib/index.js",
+        "icon": "icon.svg",
+        "exports": {
+            ".": "./lib/index.js",
+            "./client": "./lib/client.js",
+            "./launcher": "./lib/launcher.mjs",
+            "./locale/*.json": "./locale/*.json",
+            "./icon": "./icon.svg",
+            "./package.json": "./package.json",
+        },
+        "files": [
+            "cordis.patch.yml",
+            "lib/**",
+            "assets/sources.html",
+            "locale/*.json",
+            "icon.svg",
+            "runtime-manifest.json",
+            "requirements-runtime.txt",
+            "LICENSE",
+            "README.md",
+        ],
+        "dsh": {
+            "bundle": {
+                "patch": "./cordis.patch.yml",
+            },
+            "client": {
+                "platform": "web",
+                "inject": list(DSH_CLIENT_INJECT_PACKAGES),
+            },
+        },
+    }
 
 
 def render_dsh_cordis_patch(
     *,
-    package_name: str = DSH_PACKAGE_NAME,
+    package_name: str | None = None,
     reviewer: bool = True,
     which: Callable[[str], str | None] | None = None,
     interpreter: str | Path | None = None,
+    mode: Literal["local", "npm"] = "local",
 ) -> str:
     """Render ``cordis.patch.yml`` mounting writer, optional reviewer, and UI bridge.
 
@@ -564,29 +815,53 @@ def render_dsh_cordis_patch(
     with only non-empty trimmed values because ``@deepseek-ai/dsh-mcp-client``
     validates ``env`` against ``z.dict(String)`` and rejects ``undefined``.
     """
-    validated_name = validate_dsh_package_name(package_name)
-    writer_entry = dsh_launch_entry(DSH_WRITER_SERVER_NAME, which=which, interpreter=interpreter)
-    lines = [
-        "- insert:",
-        *_render_mcp_row(
-            row_id="essay-writer-mcp",
-            server_name=DSH_WRITER_SERVER_NAME,
-            timeout_ms=DSH_WRITER_TIMEOUT_MS,
-            entry=writer_entry,
-        ),
-    ]
-    if reviewer:
-        reviewer_entry = dsh_launch_entry(
-            DSH_REVIEWER_SERVER_NAME, which=which, interpreter=interpreter
-        )
-        lines.extend(
-            _render_mcp_row(
-                row_id="essay-writer-reviewer-mcp",
-                server_name=DSH_REVIEWER_SERVER_NAME,
-                timeout_ms=DSH_REVIEWER_TIMEOUT_MS,
-                entry=reviewer_entry,
+    validated_mode = _validate_mode(mode)
+    validated_name = _resolve_package_name(package_name, validated_mode)
+    if validated_mode == "npm":
+        lines = [
+            "- insert:",
+            *_render_npm_mcp_row(
+                row_id="essay-writer-mcp",
+                server_name=DSH_WRITER_SERVER_NAME,
+                timeout_ms=DSH_WRITER_TIMEOUT_MS,
+                package_name=validated_name,
+            ),
+        ]
+        if reviewer:
+            lines.extend(
+                _render_npm_mcp_row(
+                    row_id="essay-writer-reviewer-mcp",
+                    server_name=DSH_REVIEWER_SERVER_NAME,
+                    timeout_ms=DSH_REVIEWER_TIMEOUT_MS,
+                    package_name=validated_name,
+                    extra_args=("--reviewer",),
+                )
             )
+    else:
+        writer_entry = dsh_launch_entry(
+            DSH_WRITER_SERVER_NAME, which=which, interpreter=interpreter
         )
+        lines = [
+            "- insert:",
+            *_render_mcp_row(
+                row_id="essay-writer-mcp",
+                server_name=DSH_WRITER_SERVER_NAME,
+                timeout_ms=DSH_WRITER_TIMEOUT_MS,
+                entry=writer_entry,
+            ),
+        ]
+        if reviewer:
+            reviewer_entry = dsh_launch_entry(
+                DSH_REVIEWER_SERVER_NAME, which=which, interpreter=interpreter
+            )
+            lines.extend(
+                _render_mcp_row(
+                    row_id="essay-writer-reviewer-mcp",
+                    server_name=DSH_REVIEWER_SERVER_NAME,
+                    timeout_ms=DSH_REVIEWER_TIMEOUT_MS,
+                    entry=reviewer_entry,
+                )
+            )
     lines.extend(
         [
             f"    - id: {DSH_UI_BRIDGE_ROW_ID}",
@@ -620,16 +895,61 @@ def render_dsh_icon_svg() -> str:
 
 def render_dsh_readme(
     *,
-    package_name: str = DSH_PACKAGE_NAME,
+    package_name: str | None = None,
     reviewer: bool = True,
     profile: str = "desktop",
+    mode: Literal["local", "npm"] = "local",
 ) -> str:
-    """Render DSH-native README guidance for the local plugin bundle."""
-    validated_name = validate_dsh_package_name(package_name)
+    """Render DSH-native README guidance for the local or npm plugin bundle."""
+    validated_mode = _validate_mode(mode)
+    validated_name = _resolve_package_name(package_name, validated_mode)
     server_lines = [
         "- `essay_writer` (`mcp__essay_writer__*`): 7 stateless writer tools for project "
         "management, intake, research, drafting, compilation, system maintenance, and Camp Cite.",
     ]
+    if reviewer:
+        server_lines.append(
+            "- `essay_reviewer` (`mcp__essay_reviewer__essay_review`): 1 isolated reviewer tool "
+            "for read-only manuscript inspection and verdict-only writes."
+        )
+    if validated_mode == "npm":
+        review_note = (
+            "Delegate independent review to a fresh `subagent` or `workflow` running "
+            "`mcp__essay_reviewer__essay_review` with zero writer conversation history."
+            if reviewer
+            else "The isolated `essay_reviewer` server is disabled in this bundle."
+        )
+        return (
+            "# Essay Writer for DeepSeek Harness\n\n"
+            f"Installable DeepSeek Harness MCP & sidebar UI plugin (`{validated_name}`).\n\n"
+            "## Mounted MCP servers and sidebar UI\n\n"
+            + "\n".join(server_lines)
+            + "\n- `essay-writer-ui`: right-sidebar tab hosting the 4-tab Progress, Sources, "
+            "Writing Sheet, and Draft companion interface.\n\n"
+            "## Verified Python runtime bootstrap\n\n"
+            "On first launch, `lib/launcher.mjs` creates an isolated Python 3.12+ virtual "
+            "environment under `~/.essay-writer/dsh-runtime/v<version>/`, installs hash-pinned "
+            "binary dependencies from `requirements-runtime.txt` (`--require-hashes "
+            "--only-binary=:all:`), downloads the pinned `essay_writer` release wheel over HTTPS, "
+            "verifies its SHA-256 against `runtime-manifest.json`, and hands stdio directly to "
+            "the Python MCP server.\n\n"
+            "## DeepSeek Harness workflow notes\n\n"
+            "- Use `ask_user_question` for plain-language choices at workflow stops.\n"
+            "- DeepSeek Harness negotiates `mcp_form_elicitation: false`, so Stops 1, 3, and 4 "
+            "(and other confirm-gated actions) use the durable chat confirmation fallback via "
+            "`confirm_action` / `discard_action`.\n"
+            f"- {review_note}\n\n"
+            "## Settings and secrets\n\n"
+            "This plugin writes zero secret values to disk. It forwards only non-empty trimmed "
+            "environment variables for optional API keys (`OPENALEX_API_KEY`, `CONSENSUS_API_KEY`, "
+            "`GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`) and leaves unset variables "
+            "omitted so `~/.essay-writer/setup.secrets.json` is never shadowed. Shared settings stay "
+            "in `~/.essay-writer/setup.json`.\n\n"
+            "## Updating\n\n"
+            f"Update `{validated_name}` directly from DeepSeek Harness -> Plugins. Do not mutate "
+            "`~/.essay-writer/dsh-runtime/` in place with `essay-writer --update`.\n"
+        )
+
     review_note = (
         "Delegate independent review to a fresh `subagent` or `workflow` running "
         "`mcp__essay_reviewer__essay_review` with zero writer conversation history."
@@ -639,11 +959,6 @@ def render_dsh_readme(
             "Re-run `essay-writer --attach-dsh` without `--no-reviewer` to enable it."
         )
     )
-    if reviewer:
-        server_lines.append(
-            "- `essay_reviewer` (`mcp__essay_reviewer__essay_review`): 1 isolated reviewer tool "
-            "for read-only manuscript inspection and verdict-only writes."
-        )
     return (
         "# Essay Writer for DeepSeek Harness\n\n"
         f"Local DeepSeek Harness MCP & sidebar UI bundle (`{validated_name}`) targeting "
@@ -675,20 +990,31 @@ def render_dsh_readme(
 
 def render_dsh_bundle(
     *,
-    package_name: str = DSH_PACKAGE_NAME,
+    package_name: str | None = None,
     reviewer: bool = True,
     profile: str = "desktop",
     which: Callable[[str], str | None] | None = None,
     interpreter: str | Path | None = None,
+    mode: Literal["local", "npm"] = "local",
+    version: str | None = None,
+    wheel_sha256: str | None = None,
+    requirements_text: str | None = None,
+    license_text: str | None = None,
 ) -> dict[str, str]:
-    """Render all 8 DeepSeek Harness plugin bundle files in leaf-first write order.
+    """Render DeepSeek Harness plugin bundle files in leaf-first write order.
+
+    ``mode="local"`` emits the exact 8 local-attach files.
+    ``mode="npm"`` emits the 12 publishable ``dsh-essay-writer`` package files
+    including ``lib/launcher.mjs``, ``runtime-manifest.json``,
+    ``requirements-runtime.txt``, and ``LICENSE``.
 
     Leaf assets are ordered before ``cordis.patch.yml`` and ``package.json`` so an
     interrupted write or mid-write reload never leaves manifests pointing at missing
     assets. Loads ``sources.html`` with ``env={}`` so ambient overrides never leak
     into emitted bundles.
     """
-    validated_name = validate_dsh_package_name(package_name)
+    validated_mode = _validate_mode(mode)
+    validated_name = _resolve_package_name(package_name, validated_mode)
     validated_profile = validate_dsh_profile_name(profile)
 
     host_js = _read_packaged_asset("host.mjs")
@@ -703,25 +1029,226 @@ def render_dsh_bundle(
         package_name=validated_name,
         reviewer=reviewer,
         profile=validated_profile,
+        mode=validated_mode,
     )
     cordis_patch = render_dsh_cordis_patch(
         package_name=validated_name,
         reviewer=reviewer,
         which=which,
         interpreter=interpreter,
+        mode=validated_mode,
     )
-    package_json = json.dumps(render_dsh_package_json(package_name=validated_name), indent=2) + "\n"
+    package_json = (
+        json.dumps(
+            render_dsh_package_json(
+                package_name=validated_name,
+                mode=validated_mode,
+                version=version,
+            ),
+            indent=2,
+        )
+        + "\n"
+    )
+
+    if validated_mode == "local":
+        return {
+            "lib/index.js": host_js,
+            "lib/client.js": client_js,
+            "assets/sources.html": sources_html,
+            "locale/en.json": locale_json,
+            "icon.svg": icon_svg,
+            "README.md": readme_md,
+            "cordis.patch.yml": cordis_patch,
+            "package.json": package_json,
+        }
+
+    if not wheel_sha256:
+        raise ValueError("wheel_sha256 is required when rendering a mode='npm' bundle.")
+    if not isinstance(requirements_text, str) or not requirements_text.strip():
+        raise ValueError("requirements_text is required when rendering a mode='npm' bundle.")
+    if not isinstance(license_text, str) or not license_text.strip():
+        raise ValueError("license_text is required when rendering a mode='npm' bundle.")
+
+    launcher_mjs = _read_packaged_asset("launcher.mjs")
+    runtime_manifest = render_dsh_runtime_manifest(version=version, wheel_sha256=wheel_sha256)
+    runtime_manifest_json = json.dumps(runtime_manifest, indent=2) + "\n"
 
     return {
         "lib/index.js": host_js,
         "lib/client.js": client_js,
+        "lib/launcher.mjs": launcher_mjs,
         "assets/sources.html": sources_html,
         "locale/en.json": locale_json,
         "icon.svg": icon_svg,
+        "runtime-manifest.json": runtime_manifest_json,
+        "requirements-runtime.txt": requirements_text,
+        "LICENSE": license_text,
         "README.md": readme_md,
         "cordis.patch.yml": cordis_patch,
         "package.json": package_json,
     }
+
+
+def _validate_publish_timestamp(ts: int) -> int:
+    if (
+        isinstance(ts, bool)
+        or not isinstance(ts, int)
+        or ts < 0
+        or ts >= DSH_MARKET_MAX_PUBLISH_TIMESTAMP
+    ):
+        raise ValueError(
+            "DeepSeek Harness market publishTimestamp must be an integer Unix timestamp "
+            f"in [0, {DSH_MARKET_MAX_PUBLISH_TIMESTAMP})."
+        )
+    return ts
+
+
+def render_dsh_market_index(
+    *,
+    version: str | None = None,
+    publish_timestamp: int,
+    existing_index: Mapping[str, Any] | None = None,
+    package_name: str = DSH_NPM_PACKAGE_NAME,
+) -> dict[str, Any]:
+    """Render or merge a DSH Discover Format 1 plugin market index JSON object.
+
+    Validates SemVer versions, deduplicates by version, sorts versions descending
+    by SemVer precedence, and embeds the packaged SVG icon as a base64 data URI
+    strictly within the 32 KiB decoded size limit.
+    """
+    validated_name = validate_dsh_package_name(package_name)
+    validated_version = validate_dsh_semver(__version__ if version is None else version)
+    validated_ts = _validate_publish_timestamp(publish_timestamp)
+
+    icon_svg = render_dsh_icon_svg()
+    icon_bytes = icon_svg.encode("utf-8")
+    if len(icon_bytes) == 0 or len(icon_bytes) > DSH_MARKET_ICON_MAX_BYTES:
+        raise ValueError(f"DeepSeek Harness market icon exceeds {DSH_MARKET_ICON_MAX_BYTES} bytes.")
+    icon_data_uri = "data:image/svg+xml;base64," + base64.b64encode(icon_bytes).decode("ascii")
+
+    new_version_entry: dict[str, Any] = {
+        "version": validated_version,
+        "publishTimestamp": validated_ts,
+        "source": {"type": "npm"},
+        "engines": {
+            "node": DSH_NPM_NODE_ENGINE,
+            "dsh": DSH_NPM_DSH_ENGINE,
+        },
+    }
+
+    versions_by_semver: dict[str, dict[str, Any]] = {}
+    other_plugins: list[dict[str, Any]] = []
+    title: dict[str, str] = {"en": "Essay Writer"}
+    description: dict[str, str] = {"en": "Official Essay Writer plugin index for DeepSeek Harness."}
+    metadata: dict[str, Any] = {}
+
+    if existing_index is not None:
+        if not isinstance(existing_index, Mapping):
+            raise ValueError("Existing DeepSeek Harness market index must have format == 1.")
+        existing_format = existing_index.get("format")
+        if (
+            isinstance(existing_format, bool)
+            or not isinstance(existing_format, int)
+            or existing_format != 1
+        ):
+            raise ValueError("Existing DeepSeek Harness market index must have format == 1.")
+        raw_plugins = existing_index.get("plugins")
+        if not isinstance(raw_plugins, list):
+            raise ValueError("Existing DeepSeek Harness market index must have a plugins list.")
+        if isinstance(existing_index.get("title"), Mapping) and isinstance(
+            existing_index["title"].get("en"), str
+        ):
+            title = {str(k): str(v) for k, v in existing_index["title"].items()}
+        if isinstance(existing_index.get("description"), Mapping) and isinstance(
+            existing_index["description"].get("en"), str
+        ):
+            description = {str(k): str(v) for k, v in existing_index["description"].items()}
+        if isinstance(existing_index.get("metadata"), Mapping):
+            metadata = dict(existing_index["metadata"])
+
+        for raw_plugin in raw_plugins:
+            if not isinstance(raw_plugin, Mapping):
+                raise ValueError("Existing market index plugin entry must be a JSON object.")
+            if raw_plugin.get("name") != validated_name:
+                other_plugins.append(dict(raw_plugin))
+                continue
+            raw_versions = raw_plugin.get("versions")
+            if not isinstance(raw_versions, list):
+                raise ValueError("Existing market index plugin versions must be a list.")
+            for raw_ver in raw_versions:
+                if not isinstance(raw_ver, Mapping):
+                    raise ValueError("Existing market index version entry must be a JSON object.")
+                ver_str = validate_dsh_semver(str(raw_ver.get("version") or ""))
+                ver_ts = _validate_publish_timestamp(raw_ver.get("publishTimestamp"))  # type: ignore[arg-type]
+                source_obj = raw_ver.get("source")
+                if not isinstance(source_obj, Mapping) or source_obj.get("type") != "npm":
+                    raise ValueError(
+                        f"Existing market index version {ver_str!r} must have source.type == 'npm'."
+                    )
+                entry_copy: dict[str, Any] = {
+                    "version": ver_str,
+                    "publishTimestamp": ver_ts,
+                    "source": {"type": "npm"},
+                }
+                if isinstance(raw_ver.get("engines"), Mapping):
+                    entry_copy["engines"] = {str(k): str(v) for k, v in raw_ver["engines"].items()}
+                versions_by_semver[ver_str] = entry_copy
+
+    versions_by_semver[validated_version] = new_version_entry
+    sorted_versions = [
+        versions_by_semver[ver]
+        for ver in sorted(
+            versions_by_semver.keys(),
+            key=functools.cmp_to_key(_compare_semver),
+            reverse=True,
+        )
+    ]
+
+    plugin_entry: dict[str, Any] = {
+        "name": validated_name,
+        "title": {"en": "Essay Writer"},
+        "description": {
+            "en": (
+                "Confirm-gated academic essay workflow with source tracking, "
+                "independent review, and Word output for DeepSeek Harness."
+            )
+        },
+        "icon": icon_data_uri,
+        "author": "Ron",
+        "homepage": f"https://github.com/{DSH_GITHUB_REPO}",
+        "repository": f"https://github.com/{DSH_GITHUB_REPO}",
+        "metadata": {
+            "keywords": list(DSH_NPM_KEYWORDS),
+        },
+        "versions": sorted_versions,
+    }
+
+    return {
+        "format": 1,
+        "title": title,
+        "description": description,
+        "metadata": metadata,
+        "plugins": [plugin_entry, *other_plugins],
+    }
+
+
+def write_dsh_market_index(target: Path, index: Mapping[str, Any]) -> Path:
+    """Validate target safety and atomically write ``dsh-market-index.json``."""
+    resolved_target = Path(target).expanduser()
+    abs_target = Path(os.path.abspath(str(resolved_target)))
+    if (
+        is_link(resolved_target)
+        or has_symlink_ancestor(resolved_target)
+        or has_symlink_ancestor(abs_target)
+        or (not resolved_target.is_absolute() and has_symlink_ancestor(Path.cwd()))
+    ):
+        raise ValueError(
+            "DeepSeek Harness market index path cannot be or live under a symbolic link."
+        )
+    refuse_repo_write(abs_target)
+    payload = json.dumps(index, indent=2) + "\n"
+    replace_text(resolved_target, payload, mkdir=True, host_config=True)
+    return resolved_target
 
 
 def write_dsh_bundle(target: Path, bundle: Mapping[str, str]) -> list[Path]:

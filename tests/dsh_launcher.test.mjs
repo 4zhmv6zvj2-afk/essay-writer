@@ -1,0 +1,1203 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import * as launcher from "../src/essay_writer/install/dsh_plugin/assets/launcher.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const LAUNCHER_PATH = path.join(
+  REPO_ROOT,
+  "src/essay_writer/install/dsh_plugin/assets/launcher.mjs",
+);
+
+const SYNTHETIC_VERSION = "1.2.3";
+const SYNTHETIC_WHEEL_BYTES = new TextEncoder().encode("PK\x03\x04fake-essay-writer-wheel-1.2.3");
+const SYNTHETIC_WHEEL_SHA256 = launcher.sha256Hex(SYNTHETIC_WHEEL_BYTES);
+const SYNTHETIC_WHEEL_FILENAME = `essay_writer-${SYNTHETIC_VERSION}-py3-none-any.whl`;
+const SYNTHETIC_WHEEL_URL = `https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v${SYNTHETIC_VERSION}/${SYNTHETIC_WHEEL_FILENAME}`;
+
+function makeValidManifest(overrides = {}) {
+  return {
+    version: SYNTHETIC_VERSION,
+    wheel_filename: SYNTHETIC_WHEEL_FILENAME,
+    wheel_sha256: SYNTHETIC_WHEEL_SHA256,
+    wheel_url: SYNTHETIC_WHEEL_URL,
+    ...overrides,
+  };
+}
+
+/**
+ * Create a minimal fake ChildProcess EventEmitter for dependency-injected spawn tests.
+ */
+function makeFakeChild({ code = 0, signal = null, stdout = "", stderr = "", delayMs = 0, error = null } = {}) {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.killed = false;
+  child.killSignals = [];
+  child.kill = (sig) => {
+    child.killed = true;
+    child.killSignals.push(sig);
+    return true;
+  };
+
+  setTimeout(() => {
+    if (error) {
+      child.emit("error", error);
+      return;
+    }
+    if (stdout) {
+      child.stdout.emit("data", new TextEncoder().encode(stdout));
+    }
+    if (stderr) {
+      child.stderr.emit("data", new TextEncoder().encode(stderr));
+    }
+    child.emit("close", code, signal);
+  }, delayMs);
+
+  return child;
+}
+
+/**
+ * Create a package root directory with `runtime-manifest.json` and `requirements-runtime.txt`.
+ */
+async function createFakePkgRoot(dir, { manifest = makeValidManifest(), requirements = "mcp==2.3.0 --hash=sha256:" + "a".repeat(64) + "\n" } = {}) {
+  const pkgRoot = path.join(dir, "pkg");
+  await mkdir(pkgRoot, { recursive: true });
+  await writeFile(path.join(pkgRoot, "runtime-manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  await writeFile(path.join(pkgRoot, "requirements-runtime.txt"), requirements, "utf8");
+  return pkgRoot;
+}
+
+test("parseLauncherArgs allows only [] and ['--reviewer'] and rejects all other arguments", () => {
+  assert.deepEqual(launcher.parseLauncherArgs([]), []);
+  assert.deepEqual(launcher.parseLauncherArgs(["--reviewer"]), ["--reviewer"]);
+
+  for (const bad of [
+    ["--help"],
+    ["--version"],
+    ["--update"],
+    ["--reviewer", "--extra"],
+    ["-c", "import os"],
+    ["--attach-dsh"],
+  ]) {
+    assert.throws(() => launcher.parseLauncherArgs(bad), /Unsupported launcher arguments/);
+  }
+});
+
+test("checkSupportedPlatform fails fast on darwin/x64 and win32/ia32 and accepts supported targets", () => {
+  assert.throws(() => launcher.checkSupportedPlatform("darwin", "x64"), /darwin\/x64/);
+  assert.throws(() => launcher.checkSupportedPlatform("win32", "ia32"), /win32\/ia32/);
+
+  for (const [plat, arch] of [
+    ["darwin", "arm64"],
+    ["linux", "x64"],
+    ["linux", "arm64"],
+    ["win32", "x64"],
+    ["win32", "arm64"],
+  ]) {
+    assert.doesNotThrow(() => launcher.checkSupportedPlatform(plat, arch));
+  }
+});
+
+test("direct CLI invocation rejects unexpected arguments with non-zero exit and zero stdout", () => {
+  const res = spawnSync(process.execPath, [LAUNCHER_PATH, "--unexpected-flag"], {
+    encoding: "utf8",
+  });
+  assert.notEqual(res.status, 0);
+  assert.equal(res.stdout, "", "launcher must never write to stdout on error");
+  assert.match(res.stderr, /Unsupported launcher arguments/);
+});
+
+test("validateRuntimeManifest enforces strict schema, version, filename, sha256, and GitHub URL rules", () => {
+  const ok = launcher.validateRuntimeManifest(makeValidManifest());
+  assert.equal(ok.version, SYNTHETIC_VERSION);
+  assert.equal(ok.wheel_filename, SYNTHETIC_WHEEL_FILENAME);
+  assert.equal(ok.wheel_sha256, SYNTHETIC_WHEEL_SHA256);
+  assert.equal(ok.wheel_url, SYNTHETIC_WHEEL_URL);
+
+  // Prerelease SemVer is permitted.
+  const pre = launcher.validateRuntimeManifest({
+    version: "1.2.3-rc.1",
+    wheel_filename: "essay_writer-1.2.3rc1-py3-none-any.whl",
+    wheel_sha256: "b".repeat(64),
+    wheel_url:
+      "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3-rc.1/essay_writer-1.2.3rc1-py3-none-any.whl",
+  });
+  assert.equal(pre.version, "1.2.3-rc.1");
+
+  const badManifests = [
+    null,
+    [],
+    makeValidManifest({ version: "../1.2.3" }),
+    makeValidManifest({ version: "1.2.3..4" }),
+    makeValidManifest({ version: "v1.2.3" }),
+    makeValidManifest({ wheel_filename: "../essay_writer-1.2.3-py3-none-any.whl" }),
+    makeValidManifest({ wheel_filename: "other_pkg-1.2.3-py3-none-any.whl" }),
+    makeValidManifest({ wheel_filename: "essay_writer-1.2.3.tar.gz" }),
+    makeValidManifest({ wheel_sha256: "A".repeat(64) }),
+    makeValidManifest({ wheel_sha256: "a".repeat(63) }),
+    makeValidManifest({ wheel_sha256: "z".repeat(64) }),
+    makeValidManifest({
+      wheel_url: `http://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/${SYNTHETIC_WHEEL_FILENAME}`,
+    }),
+    makeValidManifest({
+      wheel_url: `https://github.com/other-org/essay-writer/releases/download/v1.2.3/${SYNTHETIC_WHEEL_FILENAME}`,
+    }),
+    makeValidManifest({
+      wheel_url: `https://objects.githubusercontent.com/${SYNTHETIC_WHEEL_FILENAME}`,
+    }),
+    makeValidManifest({
+      wheel_url: `${SYNTHETIC_WHEEL_URL}?evil=/${SYNTHETIC_WHEEL_FILENAME}`,
+    }),
+    makeValidManifest({
+      wheel_url: `${SYNTHETIC_WHEEL_URL}#/${SYNTHETIC_WHEEL_FILENAME}`,
+    }),
+    makeValidManifest({
+      wheel_url:
+        "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/different.whl",
+    }),
+  ];
+
+  for (const bad of badManifests) {
+    assert.throws(() => launcher.validateRuntimeManifest(bad));
+  }
+});
+
+test("validateWheelAssetUrl enforces I16 HTTPS/port-443/no-userinfo/allowlist/path-traversal rules", () => {
+  assert.equal(launcher.validateWheelAssetUrl(SYNTHETIC_WHEEL_URL), SYNTHETIC_WHEEL_URL);
+  assert.equal(
+    launcher.validateWheelAssetUrl("https://github.com:443/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl"),
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
+  );
+  assert.equal(
+    launcher.validateWheelAssetUrl("https://release-assets.githubusercontent.com/github-production-release-asset/123?sig=ok"),
+    "https://release-assets.githubusercontent.com/github-production-release-asset/123?sig=ok",
+  );
+  assert.equal(
+    launcher.validateWheelAssetUrl("https://objects.githubusercontent.com/asset/123"),
+    "https://objects.githubusercontent.com/asset/123",
+  );
+
+  const rejected = [
+    "http://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
+    "https://github.com:8443/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
+    ["https://user:pass", "github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl"].join("@"),
+    ["https://", "github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl"].join("@"),
+    "https://evil.example.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/../../other/a.whl",
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/%2e%2e/%2e%2e/other/a.whl",
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/%ZZ",
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a%5Cb.whl",
+    "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a\nb.whl",
+    "file:///etc/passwd",
+  ];
+  for (const url of rejected) {
+    assert.throws(() => launcher.validateWheelAssetUrl(url), `expected rejection for ${url}`);
+  }
+});
+
+test("ensureConfinedDir creates 0o700 dirs, rejects symlinks, wrong uid, and group/world-writable dirs", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-confine-"));
+  try {
+    const home = path.join(dir, "home");
+    await mkdir(home, { mode: 0o700 });
+
+    const runtimeRoot = await launcher.ensureConfinedDir(home, [".essay-writer", "dsh-runtime"]);
+    assert.equal(runtimeRoot, path.join(home, ".essay-writer", "dsh-runtime"));
+    if (process.platform !== "win32") {
+      const st = await lstat(runtimeRoot);
+      assert.equal(st.mode & 0o777, 0o700);
+    }
+
+    // Traversal segments rejected.
+    await assert.rejects(
+      () => launcher.ensureConfinedDir(home, [".essay-writer", "..", "escape"]),
+      /Unsafe runtime path segment/,
+    );
+
+    // Symlink at `.essay-writer` rejected.
+    const homeSym1 = path.join(dir, "home-sym1");
+    const outside = path.join(dir, "outside");
+    await mkdir(homeSym1, { mode: 0o700 });
+    await mkdir(outside, { mode: 0o700 });
+    await symlink(outside, path.join(homeSym1, ".essay-writer"));
+    await assert.rejects(
+      () => launcher.ensureConfinedDir(homeSym1, [".essay-writer", "dsh-runtime"]),
+      /symbolic link/,
+    );
+
+    // Symlink at `dsh-runtime` rejected.
+    const homeSym2 = path.join(dir, "home-sym2");
+    await mkdir(path.join(homeSym2, ".essay-writer"), { recursive: true, mode: 0o700 });
+    await symlink(outside, path.join(homeSym2, ".essay-writer", "dsh-runtime"));
+    await assert.rejects(
+      () => launcher.ensureConfinedDir(homeSym2, [".essay-writer", "dsh-runtime"]),
+      /symbolic link/,
+    );
+
+    if (process.platform !== "win32") {
+      // Group/world-writable directory rejected.
+      const homePerm = path.join(dir, "home-perm");
+      const badDir = path.join(homePerm, ".essay-writer");
+      await mkdir(homePerm, { mode: 0o700 });
+      await mkdir(badDir, { mode: 0o700 });
+      await chmod(badDir, 0o777);
+      try {
+        await assert.rejects(
+          () => launcher.ensureConfinedDir(homePerm, [".essay-writer", "dsh-runtime"]),
+          /group- or world-writable/,
+        );
+      } finally {
+        await chmod(badDir, 0o700);
+      }
+
+      // Wrong uid rejected.
+      await assert.rejects(
+        () =>
+          launcher.ensureConfinedDir(home, [".essay-writer", "dsh-runtime"], {
+            getuid: () => (typeof process.getuid === "function" ? process.getuid() + 1 : 99999),
+          }),
+        /not owned by current user/,
+      );
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 15m stale backstop, transient 0-byte reads, and sibling fast-fail", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-lock-"));
+  try {
+    const runtimeRoot = path.join(dir, "dsh-runtime");
+    await mkdir(runtimeRoot, { mode: 0o700 });
+    const lockPath = path.join(runtimeRoot, ".install.lock");
+    const expected = {
+      version: SYNTHETIC_VERSION,
+      wheel_sha256: SYNTHETIC_WHEEL_SHA256,
+      requirements_sha256: "c".repeat(64),
+    };
+
+    let now = 1_000_000;
+    await writeFile(
+      lockPath,
+      JSON.stringify({ pid: 999999, startedAtMs: now - 1000, nonce: "dead-nonce" }) + "\n",
+      "utf8",
+    );
+    const deadKill = () => {
+      const err = new Error("No such process");
+      /** @type {any} */ (err).code = "ESRCH";
+      throw err;
+    };
+    const acquired1 = await launcher.acquireInstallLock(runtimeRoot, {
+      expected,
+      checkReady: async () => ({ ready: false }),
+      nowFn: () => now,
+      killFn: deadKill,
+      sleepFn: async () => {},
+    });
+    assert.equal(acquired1.status, "acquired");
+    if (acquired1.status === "acquired") {
+      await acquired1.release();
+    }
+    await assert.rejects(() => lstat(lockPath), { code: "ENOENT" });
+
+    await writeFile(
+      lockPath,
+      JSON.stringify({ pid: 4242, startedAtMs: now - 1000, nonce: "live-nonce" }) + "\n",
+      "utf8",
+    );
+    const epermKill = () => {
+      const err = new Error("Operation not permitted");
+      /** @type {any} */ (err).code = "EPERM";
+      throw err;
+    };
+    let polls = 0;
+    const waitedReady = await launcher.acquireInstallLock(runtimeRoot, {
+      expected,
+      checkReady: async () => {
+        polls += 1;
+        if (polls >= 3) {
+          return { ready: true, venvPython: "/opt/student/v1.2.3/bin/python" };
+        }
+        return { ready: false };
+      },
+      nowFn: () => now,
+      killFn: epermKill,
+      sleepFn: async () => {
+        now += 100;
+      },
+    });
+    assert.equal(waitedReady.status, "ready");
+    if (waitedReady.status === "ready") {
+      assert.equal(waitedReady.venvPython, "/opt/student/v1.2.3/bin/python");
+    }
+
+    const oldStart = now - launcher.LOCK_STALE_MS - 1;
+    await writeFile(
+      lockPath,
+      JSON.stringify({ pid: 4242, startedAtMs: oldStart, nonce: "stale-nonce" }) + "\n",
+      "utf8",
+    );
+    const acquiredStale = await launcher.acquireInstallLock(runtimeRoot, {
+      expected,
+      checkReady: async () => ({ ready: false }),
+      nowFn: () => now,
+      killFn: () => true,
+      sleepFn: async () => {},
+    });
+    assert.equal(acquiredStale.status, "acquired");
+    if (acquiredStale.status === "acquired") {
+      await acquiredStale.release();
+    }
+
+    await writeFile(lockPath, "", "utf8");
+    const freshTime = new Date(now);
+    await utimes(lockPath, freshTime, freshTime);
+    let zeroBytePolls = 0;
+    const afterZeroByte = await launcher.acquireInstallLock(runtimeRoot, {
+      expected,
+      checkReady: async () => ({ ready: false }),
+      nowFn: () => now,
+      killFn: () => true,
+      sleepFn: async () => {
+        zeroBytePolls += 1;
+        now += 100;
+        if (zeroBytePolls === 2) {
+          await rm(lockPath, { force: true });
+        }
+      },
+    });
+    assert.equal(zeroBytePolls, 2);
+    assert.equal(afterZeroByte.status, "acquired");
+    if (afterZeroByte.status === "acquired") {
+      await afterZeroByte.release();
+    }
+
+    await writeFile(
+      lockPath,
+      JSON.stringify({ pid: 4242, startedAtMs: now - 500, nonce: "failing-holder" }) + "\n",
+      "utf8",
+    );
+    await launcher.writeInstallError(runtimeRoot, {
+      message: "Offline: wheel download failed (HTTP 503)",
+      failedAtMs: now,
+      ...expected,
+    });
+    await assert.rejects(
+      () =>
+        launcher.acquireInstallLock(runtimeRoot, {
+          expected,
+          checkReady: async () => ({ ready: false }),
+          nowFn: () => now + 5_000,
+          killFn: () => true,
+          sleepFn: async () => {},
+        }),
+      /Offline: wheel download failed/,
+    );
+
+    await rm(lockPath, { force: true });
+    const decoy = path.join(dir, "decoy-lock");
+    await writeFile(decoy, "decoy", "utf8");
+    await symlink(decoy, lockPath);
+    await assert.rejects(
+      () =>
+        launcher.acquireInstallLock(runtimeRoot, {
+          expected,
+          checkReady: async () => ({ ready: false }),
+          nowFn: () => now + 60_000,
+          sleepFn: async () => {},
+        }),
+      /symbolic link/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("concurrent stale-lock recovery grants exclusivity to strictly one contender", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-race-"));
+  try {
+    const runtimeRoot = path.join(dir, "dsh-runtime");
+    await mkdir(runtimeRoot, { mode: 0o700 });
+    const lockPath = path.join(runtimeRoot, ".install.lock");
+    const expected = {
+      version: SYNTHETIC_VERSION,
+      wheel_sha256: SYNTHETIC_WHEEL_SHA256,
+      requirements_sha256: "d".repeat(64),
+    };
+
+    const deadPid = 888888;
+    const livePids = new Set([101, 102]);
+    const killFn = (pid) => {
+      if (livePids.has(pid)) {
+        return true;
+      }
+      const err = new Error("No such process");
+      /** @type {any} */ (err).code = "ESRCH";
+      throw err;
+    };
+
+    for (let round = 0; round < 5; round += 1) {
+      await rm(lockPath, { force: true });
+      await rm(`${lockPath}.recover`, { force: true });
+      let readyCommitted = false;
+      let activeHolders = 0;
+      let maxConcurrentHolders = 0;
+      const now = 2_000_000 + round * 1000;
+      await writeFile(
+        lockPath,
+        JSON.stringify({ pid: deadPid, startedAtMs: now - 1000, nonce: `dead-${round}` }) + "\n",
+        "utf8",
+      );
+
+      const runContender = async (pid) => {
+        const res = await launcher.acquireInstallLock(runtimeRoot, {
+          expected,
+          checkReady: async () =>
+            readyCommitted ? { ready: true, venvPython: "/opt/student/v1.2.3/bin/python" } : { ready: false },
+          nowFn: () => now,
+          killFn,
+          pid,
+          pollIntervalMs: 5,
+          waitTimeoutMs: 5_000,
+        });
+        if (res.status === "acquired") {
+          activeHolders += 1;
+          maxConcurrentHolders = Math.max(maxConcurrentHolders, activeHolders);
+          await new Promise((r) => setTimeout(r, 25));
+          readyCommitted = true;
+          activeHolders -= 1;
+          await res.release();
+        }
+        return res.status;
+      };
+
+      const statuses = await Promise.all([runContender(101), runContender(102)]);
+      assert.equal(maxConcurrentHolders, 1, `round ${round} must never allow overlapping lock holders`);
+      assert.deepEqual(
+        statuses.slice().sort(),
+        ["acquired", "ready"],
+        `round ${round} must yield strictly one acquired and one ready`,
+      );
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, byte cap, timeout, non-200, and SHA-256", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-dl-"));
+  try {
+    /** @type {Array<{ url: string, init: any }>} */
+    const requests = [];
+    const okFetch = async (url, init) => {
+      requests.push({ url: String(url), init });
+      assert.equal(init.redirect, "manual");
+      const headers = new Headers(init.headers);
+      assert.equal(headers.has("authorization"), false);
+      assert.equal(headers.has("cookie"), false);
+      if (requests.length === 1) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location: "https://objects.githubusercontent.com/release/wheel.whl?sig=ok",
+          },
+        });
+      }
+      return new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 });
+    };
+
+    const s1 = path.join(dir, "s1");
+    await mkdir(s1, { mode: 0o700 });
+    const wheelPath = await launcher.downloadVerifiedWheel(
+      SYNTHETIC_WHEEL_URL,
+      SYNTHETIC_WHEEL_SHA256,
+      s1,
+      SYNTHETIC_WHEEL_FILENAME,
+      { fetchImpl: /** @type {any} */ (okFetch) },
+    );
+    assert.equal(requests.length, 2);
+    assert.deepEqual(new Uint8Array(await readFile(wheelPath)), SYNTHETIC_WHEEL_BYTES);
+
+    const s2 = path.join(dir, "s2");
+    await mkdir(s2, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.downloadVerifiedWheel(
+          SYNTHETIC_WHEEL_URL,
+          SYNTHETIC_WHEEL_SHA256,
+          s2,
+          SYNTHETIC_WHEEL_FILENAME,
+          {
+            fetchImpl: /** @type {any} */ (async () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: "https://evil.example.com/wheel.whl" },
+              })),
+          },
+        ),
+      /host is not allowed/,
+    );
+
+    const s3 = path.join(dir, "s3");
+    await mkdir(s3, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.downloadVerifiedWheel(
+          SYNTHETIC_WHEEL_URL,
+          SYNTHETIC_WHEEL_SHA256,
+          s3,
+          SYNTHETIC_WHEEL_FILENAME,
+          {
+            fetchImpl: /** @type {any} */ (async () =>
+              new Response(null, {
+                status: 302,
+                headers: { location: "https://objects.githubusercontent.com/loop" },
+              })),
+          },
+        ),
+      /maximum redirect hops/,
+    );
+
+    const s4 = path.join(dir, "s4");
+    await mkdir(s4, { mode: 0o700 });
+    const bigStream = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(64));
+        controller.enqueue(new Uint8Array(64));
+        controller.close();
+      },
+    });
+    await assert.rejects(
+      () =>
+        launcher.downloadVerifiedWheel(
+          SYNTHETIC_WHEEL_URL,
+          SYNTHETIC_WHEEL_SHA256,
+          s4,
+          SYNTHETIC_WHEEL_FILENAME,
+          {
+            maxBytes: 100,
+            fetchImpl: /** @type {any} */ (async () => new Response(bigStream, { status: 200 })),
+          },
+        ),
+      /exceeded maximum allowed size/,
+    );
+    await assert.rejects(() => lstat(path.join(s4, SYNTHETIC_WHEEL_FILENAME)), { code: "ENOENT" });
+
+    const s5 = path.join(dir, "s5");
+    await mkdir(s5, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.downloadVerifiedWheel(
+          SYNTHETIC_WHEEL_URL,
+          SYNTHETIC_WHEEL_SHA256,
+          s5,
+          SYNTHETIC_WHEEL_FILENAME,
+          {
+            fetchImpl: /** @type {any} */ (async () =>
+              new Response(new TextEncoder().encode("tampered-wheel-bytes"), { status: 200 })),
+          },
+        ),
+      /SHA-256 verification failed/,
+    );
+    await assert.rejects(() => lstat(path.join(s5, SYNTHETIC_WHEEL_FILENAME)), { code: "ENOENT" });
+
+    const s6 = path.join(dir, "s6");
+    await mkdir(s6, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.downloadVerifiedWheel(
+          SYNTHETIC_WHEEL_URL,
+          SYNTHETIC_WHEEL_SHA256,
+          s6,
+          SYNTHETIC_WHEEL_FILENAME,
+          {
+            fetchImpl: /** @type {any} */ (async () => new Response("Not Found", { status: 404 })),
+          },
+        ),
+      /HTTP 404/,
+    );
+
+    const s7 = path.join(dir, "s7");
+    await mkdir(s7, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.downloadVerifiedWheel(
+          SYNTHETIC_WHEEL_URL,
+          SYNTHETIC_WHEEL_SHA256,
+          s7,
+          SYNTHETIC_WHEEL_FILENAME,
+          {
+            timeoutMs: 30,
+            fetchImpl: /** @type {any} */ ((_url, init) =>
+              new Promise((_resolve, reject) => {
+                init.signal.addEventListener("abort", () => reject(init.signal.reason || new Error("aborted")));
+              })),
+          },
+        ),
+      /timed out/,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("findSuitablePython prefers DSH bundled Python (including intra-bundle symlinks) and skips Python 3.11 / broken stubs", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-py-"));
+  try {
+    const primaryRt = path.join(dir, "primary-rt");
+    const pyBinDir = path.join(primaryRt, "dependencies", "python", "bin");
+    await mkdir(pyBinDir, { recursive: true });
+    const pyReal = path.join(pyBinDir, "python3.12");
+    const pyLink = path.join(pyBinDir, "python3");
+    await writeFile(pyReal, "#!/bin/sh\n", "utf8");
+    await symlink("python3.12", pyLink);
+
+    /** @type {Array<{ cmd: string, args: string[], opts: any }>} */
+    const probed = [];
+    const found = await launcher.findSuitablePython({
+      platform: "darwin",
+      homeDir: path.join(dir, "home"),
+      execPath: path.join(dir, "app", "Electron"),
+      env: {
+        DSH_PRIMARY_RUNTIME: primaryRt,
+        PYTHONPATH: "/evil/site",
+        HTTPS_PROXY: "https://proxy.example.org:8080",
+      },
+      spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
+        probed.push({ cmd, args, opts });
+        assert.equal(opts.shell, false);
+        assert.equal(opts.windowsHide, true);
+        assert.equal(opts.env.PYTHONPATH, undefined, "PYTHONPATH must be scrubbed");
+        assert.equal(opts.env.HTTPS_PROXY, "https://proxy.example.org:8080", "proxy env must be preserved");
+        if (cmd === pyLink) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 14], executable: pyReal }) + "\n",
+          });
+        }
+        return makeFakeChild({ code: 1 });
+      }),
+    });
+
+    assert.equal(found.source, "dsh");
+    assert.equal(found.command, pyLink);
+    assert.deepEqual(found.version, [3, 12, 14]);
+    assert.equal(probed.length, 1);
+
+    // Fallback test: skip Python 3.11 & Store stub, pick first working 3.12+.
+    const foundFallback = await launcher.findSuitablePython({
+      platform: "win32",
+      homeDir: path.join(dir, "home"),
+      execPath: path.join(dir, "app", "node.exe"),
+      env: {},
+      spawnImpl: /** @type {any} */ ((cmd, args) => {
+        if (cmd === "py" && args[0] === "-3.15") {
+          // Simulate Windows Store stub / missing version.
+          return makeFakeChild({ code: 9009, stderr: "Python was not found" });
+        }
+        if (cmd === "py" && args[0] === "-3.14") {
+          // Simulate too-old Python 3.11.
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 11, 9], executable: "C:\\Python311\\python.exe" }),
+          });
+        }
+        if (cmd === "py" && args[0] === "-3.13") {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 13, 2], executable: "C:\\Python313\\python.exe" }),
+          });
+        }
+        return makeFakeChild({ code: 1 });
+      }),
+    });
+    assert.equal(foundFallback.source, "system");
+    assert.equal(foundFallback.command, "py");
+    assert.deepEqual(foundFallback.prefixArgs, ["-3.13"]);
+    assert.deepEqual(foundFallback.version, [3, 13, 2]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, direct final-path venv, atomic .ready, fast-path reuse, and self-healing", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-e2e-"));
+  try {
+    const home = path.join(dir, "home");
+    const pkgRoot = await createFakePkgRoot(dir);
+    const basePyHome = path.join(dir, "dsh-python", "bin");
+    const basePy = path.join(basePyHome, "python3");
+    await mkdir(home, { mode: 0o700 });
+    await mkdir(basePyHome, { recursive: true });
+    await writeFile(basePy, "#!/bin/sh\n", { mode: 0o755 });
+
+    // Pre-populate 3 old versions + 1 symlink decoy to verify cleanup keeps current + 1 previous and skips symlinks.
+    const runtimeRoot = path.join(home, ".essay-writer", "dsh-runtime");
+    await mkdir(runtimeRoot, { recursive: true, mode: 0o700 });
+    const vOld1 = path.join(runtimeRoot, "v1.0.0");
+    const vOld2 = path.join(runtimeRoot, "v1.1.0");
+    const vSym = path.join(runtimeRoot, "v1.0.5");
+    const outsideTarget = path.join(dir, "outside-keep");
+    await mkdir(vOld1, { mode: 0o700 });
+    await mkdir(vOld2, { mode: 0o700 });
+    await mkdir(outsideTarget, { mode: 0o700 });
+    await writeFile(path.join(outsideTarget, "keep.txt"), "safe", "utf8");
+    await symlink(outsideTarget, vSym);
+    await utimes(vOld1, new Date(10_000), new Date(10_000));
+    await utimes(vOld2, new Date(20_000), new Date(20_000));
+
+    /** @type {Array<{ cmd: string, args: string[], opts: any }>} */
+    const spawnCalls = [];
+    let fetchCount = 0;
+    let stderrOutput = "";
+
+    const fakeFetch = async (url) => {
+      fetchCount += 1;
+      assert.equal(String(url), SYNTHETIC_WHEEL_URL);
+      return new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 });
+    };
+
+    const fakeSpawn = (cmd, args, opts) => {
+      spawnCalls.push({ cmd, args: [...args], opts });
+      assert.equal(opts.shell, false);
+      assert.equal(opts.windowsHide, true);
+
+      if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+        assert.equal(opts.cwd, runtimeRoot, "Python probe must run in confined runtimeRoot");
+        return makeFakeChild({
+          code: 0,
+          stdout: JSON.stringify({ version: [3, 12, 14], executable: basePy }) + "\n",
+        });
+      }
+      if (args.includes("venv")) {
+        const venvDir = args[args.length - 1];
+        assert.equal(venvDir, path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`));
+        assert.equal(opts.cwd, runtimeRoot, "venv creation must run in confined runtimeRoot");
+        assert.equal(args[0], "-P", "venv creation must run with -P");
+        assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
+        const venvBin = path.join(venvDir, "bin");
+        const venvPy = path.join(venvBin, "python");
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.kill = () => true;
+        mkdir(venvBin, { recursive: true })
+          .then(() => (process.platform !== "win32" ? chmod(venvDir, 0o775) : Promise.resolve()))
+          .then(() => symlink(basePy, venvPy))
+          .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${basePyHome}\n`, "utf8"))
+          .then(() => {
+            child.stdout.emit("data", new TextEncoder().encode("creating venv noise that must never reach stdout\n"));
+            child.emit("close", 0, null);
+          });
+        return child;
+      }
+      if (args.includes("pip")) {
+        assert.equal(opts.cwd, runtimeRoot, "pip install must run in confined runtimeRoot");
+        assert.equal(args[0], "-P", "pip install must run with -P");
+        assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
+        assert.equal(opts.env.PIP_DISABLE_PIP_VERSION_CHECK, "1");
+        assert.equal(opts.env.PIP_NO_INPUT, "1");
+        assert.equal(opts.env.PYTHONSAFEPATH, "1");
+        assert.equal(opts.env.PYTHONNOUSERSITE, "1");
+        assert.equal(opts.env.PYTHONPATH, undefined);
+        assert.equal(opts.env.OPENALEX_API_KEY, undefined, "API keys must be stripped during bootstrap");
+        assert.equal(opts.env.ELECTRON_RUN_AS_NODE, undefined);
+        assert.equal(opts.env.SSL_CERT_FILE, "/etc/ssl/cert.pem");
+        return makeFakeChild({ code: 0, stdout: "pip output captured to pipe\n" });
+      }
+      if (args.includes("import essay_writer")) {
+        assert.equal(opts.cwd, runtimeRoot, "import check must run in confined runtimeRoot");
+        assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
+        return makeFakeChild({ code: 0 });
+      }
+      if (args.includes("essay_writer")) {
+        assert.equal(opts.stdio, "inherit");
+        assert.equal(opts.env.PYTHONUTF8, "1");
+        assert.equal(opts.env.PYTHONSAFEPATH, "1");
+        assert.equal(opts.env.ELECTRON_RUN_AS_NODE, undefined);
+        assert.equal(opts.env.OPENALEX_API_KEY, "oa-example-value");
+        return makeFakeChild({ code: 0 });
+      }
+      return makeFakeChild({ code: 1, stderr: `unexpected spawn: ${cmd} ${args.join(" ")}` });
+    };
+
+    const exitCode = await launcher.bootstrapAndLaunch({
+      argv: ["--reviewer"],
+      pkgRoot,
+      homeDir: home,
+      platform: "darwin",
+      arch: "arm64",
+      execPath: path.join(dir, "app", "Electron"),
+      env: {
+        DSH_PRIMARY_RUNTIME: path.join(dir, "dsh-python-unused"),
+        PYTHONPATH: "/poison/path",
+        ELECTRON_RUN_AS_NODE: "1",
+        PYTHONINSPECT: "1",
+        SSL_CERT_FILE: "/etc/ssl/cert.pem",
+        OPENALEX_API_KEY: "oa-example-value",
+      },
+      fetchImpl: /** @type {any} */ (fakeFetch),
+      spawnImpl: /** @type {any} */ (fakeSpawn),
+      stderrWrite: (s) => {
+        stderrOutput += s;
+      },
+    });
+
+    assert.equal(exitCode, 0);
+    assert.equal(fetchCount, 1);
+    assert.match(stderrOutput, /Bootstrapping Essay Writer runtime v1\.2\.3/);
+    assert.match(stderrOutput, /v1\.2\.3 is ready/);
+
+    const pipCalls = spawnCalls.filter((c) => c.args.includes("pip"));
+    assert.equal(pipCalls.length, 2);
+    assert.deepEqual(pipCalls[0].args.slice(0, 7), [
+      "-P",
+      "-m",
+      "pip",
+      "install",
+      "--require-hashes",
+      "--only-binary=:all:",
+      "-r",
+    ]);
+    assert.deepEqual(pipCalls[1].args.slice(0, 7), [
+      "-P",
+      "-m",
+      "pip",
+      "install",
+      "--no-deps",
+      "--no-build-isolation",
+      "--only-binary=:all:",
+    ]);
+
+    const mcpCall = spawnCalls[spawnCalls.length - 1];
+    assert.equal(mcpCall.cmd, path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`, "bin", "python"));
+    assert.deepEqual(mcpCall.args, ["-P", "-m", "essay_writer", "--reviewer"]);
+
+    const readyJson = JSON.parse(
+      await readFile(path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`, ".ready"), "utf8"),
+    );
+    assert.equal(readyJson.version, SYNTHETIC_VERSION);
+    assert.equal(readyJson.wheel_sha256, SYNTHETIC_WHEEL_SHA256);
+    assert.equal(readyJson.python_version, "3.12.14");
+
+    if (process.platform !== "win32") {
+      const venvSt = await lstat(path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`));
+      assert.equal(venvSt.mode & 0o777, 0o700, "venvDir must be hardened to 0o700 after creation");
+      const logSt = await lstat(path.join(runtimeRoot, "bootstrap.log"));
+      assert.equal(logSt.mode & 0o777, 0o600);
+    }
+
+    // Old version cleanup: kept v1.1.0 (previous 1), deleted v1.0.0, untouched symlink target.
+    await assert.rejects(() => lstat(vOld1), { code: "ENOENT" });
+    assert.equal((await stat(vOld2)).isDirectory(), true);
+    assert.equal(await readFile(path.join(outsideTarget, "keep.txt"), "utf8"), "safe");
+
+    // Fast path: second invocation skips fetch/venv/pip and directly spawns MCP server!
+    spawnCalls.length = 0;
+    const fastCode = await launcher.bootstrapAndLaunch({
+      argv: [],
+      pkgRoot,
+      homeDir: home,
+      platform: "darwin",
+      arch: "arm64",
+      env: { OPENALEX_API_KEY: "oa-example-value" },
+      fetchImpl: /** @type {any} */ (() => {
+        throw new Error("fast path must not fetch");
+      }),
+      spawnImpl: /** @type {any} */ (fakeSpawn),
+    });
+    assert.equal(fastCode, 0);
+    assert.equal(spawnCalls.length, 1);
+    assert.deepEqual(spawnCalls[0].args, ["-P", "-m", "essay_writer"]);
+
+    // Self-healing fast path: if base Python vanishes (dangling symlink), launcher re-bootstraps cleanly!
+    await rm(basePy);
+    // Restore basePy at a new path for the re-bootstrap probe.
+    const basePy2Home = path.join(dir, "dsh-python-v2", "bin");
+    const basePy2 = path.join(basePy2Home, "python3");
+    await mkdir(basePy2Home, { recursive: true });
+    await writeFile(basePy2, "#!/bin/sh\n", { mode: 0o755 });
+
+    spawnCalls.length = 0;
+    let healedFetchCount = 0;
+    const healedCode = await launcher.bootstrapAndLaunch({
+      argv: [],
+      pkgRoot,
+      homeDir: home,
+      platform: "darwin",
+      arch: "arm64",
+      env: { OPENALEX_API_KEY: "oa-example-value" },
+      fetchImpl: /** @type {any} */ (async () => {
+        healedFetchCount += 1;
+        return new Response(SYNTHETIC_WHEEL_BYTES, { status: 200 });
+      }),
+      spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
+        spawnCalls.push({ cmd, args: [...args], opts });
+        if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+          return makeFakeChild({
+            code: 0,
+            stdout: JSON.stringify({ version: [3, 12, 15], executable: basePy2 }) + "\n",
+          });
+        }
+        if (args.includes("venv")) {
+          const venvDir = args[args.length - 1];
+          const venvBin = path.join(venvDir, "bin");
+          const child = new EventEmitter();
+          child.stdout = new EventEmitter();
+          child.stderr = new EventEmitter();
+          child.kill = () => true;
+          mkdir(venvBin, { recursive: true })
+            .then(() => symlink(basePy2, path.join(venvBin, "python")))
+            .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${basePy2Home}\n`, "utf8"))
+            .then(() => child.emit("close", 0, null));
+          return child;
+        }
+        return makeFakeChild({ code: 0 });
+      }),
+      stderrWrite: () => {},
+    });
+    assert.equal(healedCode, 0);
+    assert.equal(healedFetchCount, 1, "vanished base Python must trigger self-healing re-bootstrap");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("bootstrapAndLaunch propagates lock-holder failure via .install-error.json to sibling waiter without redundant retries, and upward Python walk stops at world-writable roots", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-sibling-"));
+  try {
+    const home = path.join(dir, "home");
+    const pkgRoot = await createFakePkgRoot(dir);
+    await mkdir(home, { mode: 0o700 });
+
+    let now = 5_000_000;
+    let fetchAttempts = 0;
+    /** @type {(() => void) | null} */
+    let releaseFirstFetch = null;
+
+    const slowFailingFetch = () => {
+      fetchAttempts += 1;
+      return new Promise((_resolve, reject) => {
+        releaseFirstFetch = () => reject(new Error("ECONNREFUSED"));
+      });
+    };
+
+    const probeOnlySpawn = (_cmd, args) => {
+      if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+        return makeFakeChild({
+          code: 0,
+          stdout: JSON.stringify({ version: [3, 12, 14], executable: "/opt/student/python3" }) + "\n",
+        });
+      }
+      return makeFakeChild({ code: 1 });
+    };
+
+    const writerAssertion = assert.rejects(
+      launcher.bootstrapAndLaunch({
+        argv: [],
+        pkgRoot,
+        homeDir: home,
+        platform: "darwin",
+        arch: "arm64",
+        env: {},
+        nowFn: () => now,
+        fetchImpl: /** @type {any} */ (slowFailingFetch),
+        spawnImpl: /** @type {any} */ (probeOnlySpawn),
+        stderrWrite: () => {},
+        lockPollIntervalMs: 10,
+      }),
+      /ECONNREFUSED/,
+    );
+
+    for (let i = 0; i < 50 && !releaseFirstFetch; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    assert.ok(releaseFirstFetch, "writer must reach fetch while holding lock");
+
+    const reviewerAssertion = assert.rejects(
+      launcher.bootstrapAndLaunch({
+        argv: ["--reviewer"],
+        pkgRoot,
+        homeDir: home,
+        platform: "darwin",
+        arch: "arm64",
+        env: {},
+        nowFn: () => now + 500,
+        fetchImpl: /** @type {any} */ (slowFailingFetch),
+        spawnImpl: /** @type {any} */ (probeOnlySpawn),
+        stderrWrite: () => {},
+        lockPollIntervalMs: 10,
+      }),
+      /ECONNREFUSED/,
+    );
+
+    releaseFirstFetch();
+
+    await Promise.all([writerAssertion, reviewerAssertion]);
+    assert.equal(fetchAttempts, 1, "sibling waiter must fail fast from .install-error.json without retrying fetch");
+
+    // Upward Desktop Python discovery must stop at world-writable roots.
+    if (process.platform !== "win32") {
+      const wwRoot = path.join(dir, "ww-root");
+      const decoyPy = path.join(wwRoot, "runtime", "primary-runtime", "dependencies", "python", "bin", "python3");
+      const fakeExec = path.join(wwRoot, "app", "bin", "node");
+      await mkdir(path.dirname(decoyPy), { recursive: true });
+      await mkdir(path.dirname(fakeExec), { recursive: true });
+      await writeFile(decoyPy, "#!/bin/sh\n", { mode: 0o755 });
+      await writeFile(fakeExec, "#!/bin/sh\n", { mode: 0o755 });
+      await chmod(wwRoot, 0o777);
+      try {
+        const cands = await launcher.discoverPythonCandidates({
+          platform: "darwin",
+          homeDir: home,
+          execPath: fakeExec,
+          env: {},
+        });
+        assert.equal(
+          cands.some((c) => c.command === decoyPy),
+          false,
+          "upward walk must stop before world-writable root",
+        );
+      } finally {
+        await chmod(wwRoot, 0o700);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("buildBootstrapEnv and buildLaunchEnv strip secrets/unsafe vars and enforce CWD/site isolation", () => {
+  const dirtyEnv = {
+    PATH: "/usr/bin",
+    HTTPS_PROXY: "https://proxy.example.org:8080",
+    SSL_CERT_FILE: "/etc/ssl/cert.pem",
+    PYTHONPATH: "/evil",
+    PYTHONHOME: "/evil",
+    PYTHONSTARTUP: "/evil/startup.py",
+    VIRTUAL_ENV: "/other/venv",
+    CONDA_PREFIX: "/other/conda",
+    PYTHONINSPECT: "1",
+    PYTHONUSERBASE: "/evil/userbase",
+    PIP_CONFIG_FILE: "/evil/pip.conf",
+    ELECTRON_RUN_AS_NODE: "1",
+    OPENALEX_API_KEY: "oa-test",
+    CONSENSUS_API_KEY: "cs-test",
+    GEMINI_API_KEY: "gm-test",
+    TYPESAFE_API_KEY: "ts-test",
+    OPENROUTER_API_KEY: "or-test",
+  };
+
+  const bootPosix = launcher.buildBootstrapEnv(dirtyEnv, "darwin");
+  for (const stripped of [
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "PYTHONINSPECT",
+    "PYTHONUSERBASE",
+    "PIP_CONFIG_FILE",
+    "ELECTRON_RUN_AS_NODE",
+    "OPENALEX_API_KEY",
+    "CONSENSUS_API_KEY",
+    "GEMINI_API_KEY",
+    "TYPESAFE_API_KEY",
+    "OPENROUTER_API_KEY",
+  ]) {
+    assert.equal(bootPosix[stripped], undefined, `${stripped} must be stripped from bootstrap env`);
+  }
+  assert.equal(bootPosix.PYTHONSAFEPATH, "1");
+  assert.equal(bootPosix.PYTHONNOUSERSITE, "1");
+  assert.equal(bootPosix.PIP_DISABLE_PIP_VERSION_CHECK, "1");
+  assert.equal(bootPosix.PIP_NO_INPUT, "1");
+  assert.equal(bootPosix.HTTPS_PROXY, "https://proxy.example.org:8080");
+  assert.equal(bootPosix.SSL_CERT_FILE, "/etc/ssl/cert.pem");
+  assert.equal(bootPosix.NoDefaultCurrentDirectoryInExePath, undefined);
+
+  const bootWin = launcher.buildBootstrapEnv(dirtyEnv, "win32");
+  assert.equal(bootWin.NoDefaultCurrentDirectoryInExePath, "1");
+
+  const launchEnv = launcher.buildLaunchEnv(dirtyEnv);
+  assert.equal(launchEnv.PYTHONSAFEPATH, "1");
+  assert.equal(launchEnv.PYTHONUTF8, "1");
+  assert.equal(launchEnv.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(launchEnv.PYTHONINSPECT, undefined);
+  assert.equal(launchEnv.OPENALEX_API_KEY, "oa-test");
+});
+
+test("writeAll loops on partial writes and fails closed on zero-byte write", async () => {
+  const written = [];
+  const partialHandle = {
+    async write(buf, offset, length) {
+      const sliceLen = Math.min(3, length);
+      written.push(...buf.subarray(offset, offset + sliceLen));
+      return { bytesWritten: sliceLen, buffer: buf };
+    },
+  };
+  const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  await launcher.writeAll(/** @type {any} */ (partialHandle), payload);
+  assert.deepEqual(new Uint8Array(written), payload);
+
+  const zeroHandle = {
+    async write(buf) {
+      return { bytesWritten: 0, buffer: buf };
+    },
+  };
+  await assert.rejects(
+    () => launcher.writeAll(/** @type {any} */ (zeroHandle), payload),
+    /Short write failure/,
+  );
+});
+
+test("isStopWalkRoot normalizes trailing slashes on macOS/Windows temp dirs and stops at Windows C:\\Users", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-stop-walk-"));
+  try {
+    const fakeTmp = path.join(dir, "T");
+    await mkdir(fakeTmp, { mode: 0o700 });
+    assert.equal(
+      await launcher.isStopWalkRoot(fakeTmp, {
+        platform: "darwin",
+        tempDir: `${fakeTmp}/`,
+      }),
+      true,
+    );
+
+    assert.equal(
+      await launcher.isStopWalkRoot("C:\\Users\\student\\Temp", {
+        platform: "win32",
+        tempDir: "C:\\Users\\student\\Temp\\",
+        env: { USERPROFILE: "C:\\Users\\student" },
+      }),
+      true,
+    );
+    assert.equal(
+      await launcher.isStopWalkRoot("C:\\Users", {
+        platform: "win32",
+        tempDir: "C:\\Temp\\",
+        env: { USERPROFILE: "C:\\Users\\student" },
+      }),
+      true,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

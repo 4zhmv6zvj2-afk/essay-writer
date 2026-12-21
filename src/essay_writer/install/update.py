@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -25,7 +26,7 @@ import xml.etree.ElementTree as ElementTree
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import IO, Any, BinaryIO, cast
 
 from essay_writer import __version__
@@ -285,6 +286,51 @@ def is_developer_checkout() -> bool:
             return True
         if parent.name == "site-packages" or parent.name == "dist-packages":
             return False
+    return False
+
+
+def _is_windows_style_path(raw: str) -> bool:
+    return sys.platform == "win32" or "\\" in raw or (len(raw) >= 2 and raw[1] == ":")
+
+
+def is_dsh_managed_runtime(
+    executable: str | Path | None = None,
+    *,
+    home: str | Path | None = None,
+) -> bool:
+    """Return whether ``executable`` lives under ``~/.essay-writer/dsh-runtime/``.
+
+    Checks both unresolved paths (catching POSIX venv ``bin/python`` symlinks
+    whose target lives outside ``dsh-runtime``) and resolved paths, and handles
+    both POSIX and case-insensitive Windows paths.
+    """
+    raw_exe = str(sys.executable if executable is None else executable).strip()
+    raw_home = str(Path.home() if home is None else home).strip()
+    if not raw_exe or not raw_home:
+        return False
+
+    if _is_windows_style_path(raw_exe) or _is_windows_style_path(raw_home):
+        norm_exe = ntpath.normpath(raw_exe.replace("/", "\\"))
+        norm_root = ntpath.normpath(
+            ntpath.join(raw_home.replace("/", "\\"), ".essay-writer", "dsh-runtime")
+        )
+        exe_parts = tuple(p.casefold() for p in PureWindowsPath(norm_exe).parts)
+        root_parts = tuple(p.casefold() for p in PureWindowsPath(norm_root).parts)
+        if len(exe_parts) > len(root_parts) and exe_parts[: len(root_parts)] == root_parts:
+            return True
+
+    exe_path = Path(raw_exe)
+    runtime_root = Path(raw_home) / ".essay-writer" / "dsh-runtime"
+    candidates = [
+        (Path(os.path.abspath(str(exe_path))), Path(os.path.abspath(str(runtime_root)))),
+    ]
+    try:
+        candidates.append((exe_path.resolve(), runtime_root.resolve()))
+    except OSError:
+        pass
+    for exe_cand, root_cand in candidates:
+        if exe_cand != root_cand and exe_cand.is_relative_to(root_cand):
+            return True
     return False
 
 
@@ -775,6 +821,19 @@ def apply_update(
 ) -> dict[str, Any]:
     """Install the newest release over this copy. Never touches the essay tree."""
     current = __version__
+    if is_dsh_managed_runtime():
+        return {
+            "ok": False,
+            "updated": False,
+            "current": current,
+            "reason": (
+                "This installation is managed by the DeepSeek Harness plugin "
+                "(dsh-essay-writer) under ~/.essay-writer/dsh-runtime/. Update "
+                "dsh-essay-writer from DeepSeek Harness -> Plugins instead of "
+                "mutating the managed runtime in place."
+            ),
+            "url": RELEASES_PAGE,
+        }
     check = check_update(fetcher)
     if check.get("ok") is not True:
         return {**check, "updated": False}

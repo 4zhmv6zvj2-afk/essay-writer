@@ -1301,3 +1301,438 @@ def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     cmd_link = sym_rt / "link-shim.cmd"
     cmd_link.symlink_to(cmd_real)
     assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_link) is None
+
+
+def test_render_dsh_npm_bundle_cordis_patch_and_package_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    from essay_writer.install import dsh_plugin
+
+    # Ensure mode="local" default stays 100% unchanged (8 files, private, failOnStartupError: true).
+    local_bundle = dsh_plugin.render_dsh_bundle(interpreter="/opt/student/bin/python")
+    assert list(local_bundle.keys()) == [
+        "lib/index.js",
+        "lib/client.js",
+        "assets/sources.html",
+        "locale/en.json",
+        "icon.svg",
+        "README.md",
+        "cordis.patch.yml",
+        "package.json",
+    ]
+    assert "failOnStartupError: true" in local_bundle["cordis.patch.yml"]
+    assert "startupTimeoutMs" not in local_bundle["cordis.patch.yml"]
+
+    # Secrets in env must never leak into mode="npm" cordis.patch.yml.
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-secret-must-not-leak-999")
+    monkeypatch.setenv("DSH_HOME", "/opt/student/.dsh")
+
+    fake_sha = "a" * 64
+    fake_reqs = "mcp==2.3.0 \\\n    --hash=sha256:" + ("b" * 64) + "\n"
+    fake_license = "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3\n"
+
+    npm_bundle = dsh_plugin.render_dsh_bundle(
+        mode="npm",
+        version="1.2.3",
+        wheel_sha256=fake_sha,
+        requirements_text=fake_reqs,
+        license_text=fake_license,
+    )
+    assert list(npm_bundle.keys()) == [
+        "lib/index.js",
+        "lib/client.js",
+        "lib/launcher.mjs",
+        "assets/sources.html",
+        "locale/en.json",
+        "icon.svg",
+        "runtime-manifest.json",
+        "requirements-runtime.txt",
+        "LICENSE",
+        "README.md",
+        "cordis.patch.yml",
+        "package.json",
+    ]
+
+    pkg = json.loads(npm_bundle["package.json"])
+    assert pkg["name"] == "dsh-essay-writer"
+    assert pkg["version"] == "1.2.3"
+    assert "private" not in pkg
+    assert pkg["license"] == "AGPL-3.0-only"
+    assert pkg["repository"] == {
+        "type": "git",
+        "url": "git+https://github.com/4zhmv6zvj2-afk/essay-writer.git",
+    }
+    assert pkg["homepage"] == "https://github.com/4zhmv6zvj2-afk/essay-writer"
+    assert pkg["bugs"] == {"url": "https://github.com/4zhmv6zvj2-afk/essay-writer/issues"}
+    assert pkg["keywords"] == [
+        "dsh-plugin",
+        "deepseek-harness",
+        "dsh",
+        "cordis",
+        "mcp",
+        "essay",
+        "academic",
+    ]
+    assert pkg["engines"] == {"node": "^22.19.0 || >=24.0.0", "dsh": ">=0.3.0-rc.2"}
+    assert pkg["exports"]["./launcher"] == "./lib/launcher.mjs"
+    assert pkg["files"] == [
+        "cordis.patch.yml",
+        "lib/**",
+        "assets/sources.html",
+        "locale/*.json",
+        "icon.svg",
+        "runtime-manifest.json",
+        "requirements-runtime.txt",
+        "LICENSE",
+        "README.md",
+    ]
+
+    manifest = json.loads(npm_bundle["runtime-manifest.json"])
+    assert manifest == {
+        "version": "1.2.3",
+        "wheel_filename": "essay_writer-1.2.3-py3-none-any.whl",
+        "wheel_sha256": fake_sha,
+        "wheel_url": "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/essay_writer-1.2.3-py3-none-any.whl",
+    }
+    assert npm_bundle["requirements-runtime.txt"] == fake_reqs
+    assert npm_bundle["LICENSE"] == fake_license
+    assert "__DSH_PACKAGE_NAME__" not in npm_bundle["lib/client.js"]
+    assert '"dsh-essay-writer"' in npm_bundle["lib/client.js"]
+
+    patch = npm_bundle["cordis.patch.yml"]
+    assert "oa-secret-must-not-leak-999" not in patch
+    assert "/opt/student/.dsh" not in patch
+    assert "command: !!js process.execPath" in patch
+    assert (
+        '!!js \'process.getBuiltinModule("node:module").createRequire(baseUrl)'
+        '.resolve("dsh-essay-writer/launcher")\''
+    ) in patch
+    assert "- '--reviewer'" in patch
+    assert "ELECTRON_RUN_AS_NODE: '1'" in patch
+    assert "'DSH_HOME'" in patch
+    assert "'DSH_PRIMARY_RUNTIME'" in patch
+    assert "startupTimeoutMs: 180000" in patch
+    assert "failOnStartupError: false" in patch
+    assert "failOnStartupError: true" not in patch
+    assert "name: 'dsh-essay-writer'" in patch
+
+    # Missing required npm arguments fail closed.
+    with pytest.raises(ValueError, match="wheel_sha256"):
+        dsh_plugin.render_dsh_bundle(
+            mode="npm", version="1.2.3", requirements_text=fake_reqs, license_text=fake_license
+        )
+    with pytest.raises(ValueError, match="requirements_text"):
+        dsh_plugin.render_dsh_bundle(
+            mode="npm", version="1.2.3", wheel_sha256=fake_sha, license_text=fake_license
+        )
+    with pytest.raises(ValueError, match="license_text"):
+        dsh_plugin.render_dsh_bundle(
+            mode="npm", version="1.2.3", wheel_sha256=fake_sha, requirements_text=fake_reqs
+        )
+
+    # Market index Format 1: fresh render + SemVer descending merge & deduplication.
+    idx1 = dsh_plugin.render_dsh_market_index(version="1.2.3", publish_timestamp=1_750_000_000)
+    assert idx1["format"] == 1
+    assert idx1["title"]["en"] == "Essay Writer"
+    assert idx1["metadata"] == {}
+    assert len(idx1["plugins"]) == 1
+    p0 = idx1["plugins"][0]
+    assert p0["name"] == "dsh-essay-writer"
+    assert p0["icon"].startswith("data:image/svg+xml;base64,")
+    decoded_icon = base64.b64decode(p0["icon"].split(",", 1)[1])
+    assert 0 < len(decoded_icon) <= 32 * 1024
+    assert b"<svg" in decoded_icon
+    assert p0["versions"] == [
+        {
+            "version": "1.2.3",
+            "publishTimestamp": 1_750_000_000,
+            "source": {"type": "npm"},
+            "engines": {"node": "^22.19.0 || >=24.0.0", "dsh": ">=0.3.0-rc.2"},
+        }
+    ]
+
+    existing = {
+        "format": 1,
+        "title": {"en": "Custom Index"},
+        "description": {"en": "Desc"},
+        "metadata": {"maintainer": "example"},
+        "plugins": [
+            {
+                "name": "dsh-essay-writer",
+                "versions": [
+                    {
+                        "version": "1.2.3-rc.1",
+                        "publishTimestamp": 1_740_000_000,
+                        "source": {"type": "npm"},
+                    },
+                    {
+                        "version": "1.10.0",
+                        "publishTimestamp": 1_760_000_000,
+                        "source": {"type": "npm"},
+                    },
+                    {
+                        "version": "1.2.3",
+                        "publishTimestamp": 1_745_000_000,
+                        "source": {"type": "npm"},
+                    },
+                    {
+                        "version": "1.2.3-rc.2",
+                        "publishTimestamp": 1_741_000_000,
+                        "source": {"type": "npm"},
+                    },
+                ],
+            },
+            {"name": "other-plugin", "versions": []},
+        ],
+    }
+    merged = dsh_plugin.render_dsh_market_index(
+        version="1.2.3",
+        publish_timestamp=1_755_000_000,
+        existing_index=existing,
+    )
+    assert merged["title"]["en"] == "Custom Index"
+    assert merged["metadata"] == {"maintainer": "example"}
+    assert [p["name"] for p in merged["plugins"]] == ["dsh-essay-writer", "other-plugin"]
+    merged_versions = merged["plugins"][0]["versions"]
+    assert [v["version"] for v in merged_versions] == [
+        "1.10.0",
+        "1.2.3",
+        "1.2.3-rc.2",
+        "1.2.3-rc.1",
+    ]
+    # Deduplicated 1.2.3 takes the updated publishTimestamp.
+    v123 = next(v for v in merged_versions if v["version"] == "1.2.3")
+    assert v123["publishTimestamp"] == 1_755_000_000
+
+    # Invalid publishTimestamp / format / leading-zero SemVer prerelease rejected.
+    for bad_ts in (-1, 100_000_000_000, True):
+        with pytest.raises(ValueError, match="publishTimestamp"):
+            dsh_plugin.render_dsh_market_index(version="1.2.3", publish_timestamp=bad_ts)
+    for bad_fmt in (2, True):
+        with pytest.raises(ValueError, match="format"):
+            dsh_plugin.render_dsh_market_index(
+                version="1.2.3",
+                publish_timestamp=100,
+                existing_index={"format": bad_fmt, "plugins": []},
+            )
+    for bad_ver in ("1.0.0-01", "1.2.3-rc.01"):
+        with pytest.raises(ValueError, match="SemVer"):
+            dsh_plugin.validate_dsh_semver(bad_ver)
+    assert dsh_plugin.validate_dsh_semver("1.0.0-0a") == "1.0.0-0a"
+    assert dsh_plugin.validate_dsh_semver("1.0.0+001") == "1.0.0+001"
+
+
+def test_build_dsh_npm_package_cli_verifies_sha256_and_refuses_tampering_or_repo_writes(
+    tmp_path: Path,
+) -> None:
+    import hashlib
+
+    wheel = tmp_path / "essay_writer-1.2.3-py3-none-any.whl"
+    wheel_bytes = b"PK\x03\x04synthetic-wheel-payload-1.2.3"
+    wheel.write_bytes(wheel_bytes)
+    wheel_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+    sums = tmp_path / "SHA256SUMS"
+    sums.write_text(f"{wheel_sha}  {wheel.name}\n", encoding="utf-8")
+    reqs = tmp_path / "requirements-runtime.txt"
+    reqs.write_text("mcp==2.3.0 --hash=sha256:" + ("c" * 64) + "\n", encoding="utf-8")
+    lic = tmp_path / "LICENSE"
+    lic.write_text("AGPL-3.0-only\n", encoding="utf-8")
+
+    existing_idx = tmp_path / "existing-index.json"
+    existing_idx.write_text(
+        json.dumps(
+            {
+                "format": 1,
+                "title": {"en": "Essay Writer"},
+                "description": {"en": "Index"},
+                "metadata": {},
+                "plugins": [
+                    {
+                        "name": "dsh-essay-writer",
+                        "versions": [
+                            {
+                                "version": "1.2.0",
+                                "publishTimestamp": 1_700_000_000,
+                                "source": {"type": "npm"},
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "npm-out"
+    index_out = tmp_path / "dsh-market-index.json"
+    script = REPO / "tools" / "build_dsh_npm_package.py"
+
+    ok = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--wheel",
+            str(wheel),
+            "--sha256sums",
+            str(sums),
+            "--requirements",
+            str(reqs),
+            "--license",
+            str(lic),
+            "--out-dir",
+            str(out_dir),
+            "--market-index-out",
+            str(index_out),
+            "--existing-market-index",
+            str(existing_idx),
+            "--publish-timestamp",
+            "1750000123",
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert ok.returncode == 0, ok.stderr
+    summary = json.loads(ok.stdout)
+    assert summary["ok"] is True
+    assert summary["version"] == "1.2.3"
+    assert summary["wheel_sha256"] == wheel_sha
+    assert summary["written_count"] == 12
+    assert (out_dir / "lib" / "launcher.mjs").is_file()
+    assert (out_dir / "runtime-manifest.json").is_file()
+    emitted_manifest = json.loads((out_dir / "runtime-manifest.json").read_text(encoding="utf-8"))
+    assert emitted_manifest["wheel_sha256"] == wheel_sha
+    emitted_index = json.loads(index_out.read_text(encoding="utf-8"))
+    assert [v["version"] for v in emitted_index["plugins"][0]["versions"]] == ["1.2.3", "1.2.0"]
+
+    # Tampered SHA256SUMS fails closed before writing output.
+    bad_sums = tmp_path / "BAD_SHA256SUMS"
+    bad_sums.write_text(f"{'0' * 64}  {wheel.name}\n", encoding="utf-8")
+    tampered_out = tmp_path / "tampered-out"
+    tampered_idx = tmp_path / "tampered-idx.json"
+    bad = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--wheel",
+            str(wheel),
+            "--sha256sums",
+            str(bad_sums),
+            "--requirements",
+            str(reqs),
+            "--license",
+            str(lic),
+            "--out-dir",
+            str(tampered_out),
+            "--market-index-out",
+            str(tampered_idx),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode == 1
+    assert "SHA-256 mismatch" in bad.stderr
+    assert not tampered_out.exists()
+    assert not tampered_idx.exists()
+
+    # Writing anywhere inside repo checkout (including uploads/Essay-writer/loose/KB1) is refused.
+    for repo_rel in (
+        "docs/should-never-exist-npm-out",
+        "uploads/should-never-exist-npm-out",
+        "Essay-writer/should-never-exist-npm-out",
+    ):
+        repo_out = REPO / repo_rel
+        repo_refused = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--wheel",
+                str(wheel),
+                "--sha256sums",
+                str(sums),
+                "--requirements",
+                str(reqs),
+                "--license",
+                str(lic),
+                "--out-dir",
+                str(repo_out),
+                "--market-index-out",
+                str(tmp_path / "unused-idx.json"),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert repo_refused.returncode == 1, repo_rel
+        assert not repo_out.exists()
+
+    # Symlinked input parent directory is refused before writing any output.
+    real_inputs = tmp_path / "real-inputs"
+    real_inputs.mkdir()
+    (real_inputs / wheel.name).write_bytes(wheel_bytes)
+    sym_inputs = tmp_path / "sym-inputs"
+    sym_inputs.symlink_to(real_inputs, target_is_directory=True)
+    sym_out = tmp_path / "sym-in-out"
+    sym_idx = tmp_path / "sym-in-idx.json"
+    sym_refused = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--wheel",
+            str(sym_inputs / wheel.name),
+            "--sha256sums",
+            str(sums),
+            "--requirements",
+            str(reqs),
+            "--license",
+            str(lic),
+            "--out-dir",
+            str(sym_out),
+            "--market-index-out",
+            str(sym_idx),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert sym_refused.returncode == 1
+    assert "symbolic link" in sym_refused.stderr
+    assert not sym_out.exists()
+    assert not sym_idx.exists()
+
+    # Invalid --existing-market-index fails BEFORE writing any files to --out-dir.
+    bad_existing_idx = tmp_path / "bad-existing-index.json"
+    bad_existing_idx.write_text(json.dumps({"format": 99, "plugins": []}) + "\n", encoding="utf-8")
+    atomic_out = tmp_path / "atomic-out"
+    atomic_idx = tmp_path / "atomic-idx.json"
+    bad_idx_res = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--wheel",
+            str(wheel),
+            "--sha256sums",
+            str(sums),
+            "--requirements",
+            str(reqs),
+            "--license",
+            str(lic),
+            "--out-dir",
+            str(atomic_out),
+            "--market-index-out",
+            str(atomic_idx),
+            "--existing-market-index",
+            str(bad_existing_idx),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_idx_res.returncode == 1
+    assert not atomic_out.exists()
+    assert not atomic_idx.exists()
