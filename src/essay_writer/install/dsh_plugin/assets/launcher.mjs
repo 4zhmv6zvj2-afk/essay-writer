@@ -19,6 +19,7 @@ import {
   open,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -81,6 +82,7 @@ export const LOCK_WAIT_TIMEOUT_MS = 170_000;
 export const LOCK_POLL_INTERVAL_MS = 150;
 export const INSTALL_ERROR_TTL_MS = 30_000;
 export const PYTHON_PROBE_TIMEOUT_MS = 5_000;
+export const SANITY_IMPORT_TIMEOUT_MS = 30_000;
 export const PIP_TIMEOUT_MS = 300_000;
 export const MIN_PYTHON_MINOR = 12;
 
@@ -104,6 +106,8 @@ const BOOTSTRAP_SCRUB_ENV_KEYS = Object.freeze(
     "ELECTRON_RUN_AS_NODE",
     "OPENALEX_API_KEY",
     "CONSENSUS_API_KEY",
+    "XAI_API_KEY",
+    "ESSAY_WRITER_UNPAYWALL_EMAIL",
     "GEMINI_API_KEY",
     "TYPESAFE_API_KEY",
     "OPENROUTER_API_KEY",
@@ -635,7 +639,12 @@ export function buildBootstrapEnv(baseEnv = process.env, platform = process.plat
     if (typeof v !== "string") {
       continue;
     }
-    if (BOOTSTRAP_SCRUB_ENV_KEYS.has(k) || BOOTSTRAP_SCRUB_ENV_KEYS.has(k.toUpperCase())) {
+    const upper = k.toUpperCase();
+    if (
+      BOOTSTRAP_SCRUB_ENV_KEYS.has(k) ||
+      BOOTSTRAP_SCRUB_ENV_KEYS.has(upper) ||
+      upper.startsWith("UV_")
+    ) {
       continue;
     }
     out[k] = v;
@@ -1374,7 +1383,62 @@ export async function checkDarwinLibraryValidation(executablePath, options = {})
 }
 
 /**
- * Scan a directory non-recursively for non-symlink `cpython-3.12+` Python binaries.
+ * Check component-wise whether `targetPath` lies strictly inside `baseDir` (never bare string prefix).
+ *
+ * @param {string} targetPath
+ * @param {string} baseDir
+ * @param {string} platform
+ * @returns {boolean}
+ */
+function isPathInsideDir(targetPath, baseDir, platform) {
+  const isWin = platform === "win32";
+  /** @param {string} p */
+  const norm = (p) => {
+    const cleaned = stripTrailingSep(p, isWin);
+    return isWin ? cleaned.toLowerCase() : cleaned;
+  };
+  const sep = isWin ? "\\" : "/";
+  const baseNorm = norm(baseDir);
+  const targetNorm = norm(targetPath);
+  const baseParts = baseNorm.split(sep).filter(Boolean);
+  const targetParts = targetNorm.split(sep).filter(Boolean);
+  if (targetParts.length <= baseParts.length) {
+    return false;
+  }
+  for (let i = 0; i < baseParts.length; i += 1) {
+    if (targetParts[i] !== baseParts[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Resolve and verify the absolute Windows `System32\tar.exe` binary (refusing missing/symlinked targets).
+ *
+ * @param {Record<string, string | undefined>} rawEnv
+ * @returns {Promise<string>}
+ */
+async function resolveWindowsTarExe(rawEnv) {
+  const sysRootRaw = (rawEnv.SystemRoot || rawEnv.WINDIR || "C:\\Windows").trim();
+  if (!sysRootRaw || CONTROL_CHAR_RE.test(sysRootRaw)) {
+    throw new Error("Windows SystemRoot is invalid; cannot locate System32\\tar.exe.");
+  }
+  const tarPath = join(sysRootRaw, "System32", "tar.exe");
+  let tarSt;
+  try {
+    tarSt = await lstat(tarPath);
+  } catch (err) {
+    throw new Error(`Windows System32\\tar.exe is unavailable: ${errorMessage(err)}`);
+  }
+  if (tarSt.isSymbolicLink() || !tarSt.isFile()) {
+    throw new Error("Refusing symbolic link or non-regular file at Windows System32\\tar.exe.");
+  }
+  return tarPath;
+}
+
+/**
+ * Scan a directory non-recursively for confined non-symlink `cpython-3.12+` Python binaries.
  *
  * @param {string} baseDir
  * @param {boolean} isWin
@@ -1382,14 +1446,16 @@ export async function checkDarwinLibraryValidation(executablePath, options = {})
  * @returns {Promise<string[]>}
  */
 async function scanManagedPythonDir(baseDir, isWin, options = {}) {
+  const platform = options.platform ?? (isWin ? "win32" : process.platform);
+  const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
   /** @type {string} */
   let rootDir = baseDir;
   if (options.requireConfined && options.homeDir && options.segments) {
     try {
       rootDir = await ensureConfinedDir(options.homeDir, options.segments, {
         create: false,
-        platform: options.platform,
-        getuid: options.getuid,
+        platform,
+        getuid,
       });
     } catch {
       return [];
@@ -1400,9 +1466,25 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
       if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
         return [];
       }
+      if (!isWin) {
+        if (typeof getuid === "function" && rootSt.uid !== getuid()) {
+          return [];
+        }
+        if ((rootSt.mode & 0o022) !== 0) {
+          return [];
+        }
+      }
     } catch {
       return [];
     }
+  }
+
+  /** @type {string} */
+  let realRootDir;
+  try {
+    realRootDir = await realpath(rootDir);
+  } catch {
+    return [];
   }
 
   /** @type {string[]} */
@@ -1426,15 +1508,28 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
       if (subSt.isSymbolicLink() || !subSt.isDirectory()) {
         continue;
       }
+      if (!isWin) {
+        if (typeof getuid === "function" && subSt.uid !== getuid()) {
+          continue;
+        }
+        if ((subSt.mode & 0o022) !== 0) {
+          continue;
+        }
+      }
     } catch {
       continue;
     }
     const pyPath = isWin ? join(subDir, "python.exe") : join(subDir, "bin", "python3");
     try {
       const pySt = await stat(pyPath);
-      if (pySt.isFile()) {
-        matches.push({ minor: Number(m[1]), name, pyPath });
+      if (!pySt.isFile()) {
+        continue;
       }
+      const realPy = await realpath(pyPath);
+      if (!isPathInsideDir(realPy, realRootDir, platform)) {
+        continue;
+      }
+      matches.push({ minor: Number(m[1]), name, pyPath });
     } catch {
       continue;
     }
@@ -1584,6 +1679,13 @@ export async function discoverPythonCandidates(options = {}) {
     const uvUserPaths = await scanManagedPythonDir(
       join(homeDir, ".local", "share", "uv", "python"),
       false,
+      {
+        requireConfined: true,
+        homeDir,
+        segments: [".local", "share", "uv", "python"],
+        platform,
+        getuid: options.getuid,
+      },
     );
     for (const uvPy of uvUserPaths) {
       pushCandidate(uvPy, [], "system");
@@ -1926,6 +2028,12 @@ async function copySingleBinaryAtomic(srcPath, destDir, destName, platform) {
     if (!srcSt.isFile()) {
       throw new Error("Extracted uv binary is not a regular file.");
     }
+    if (platform !== "win32" && srcSt.nlink !== 1) {
+      throw new Error("Refusing hard-linked uv binary extracted from archive.");
+    }
+    if (srcSt.size <= 0 || srcSt.size > MAX_UV_BYTES) {
+      throw new Error(`Extracted uv binary size is out of bounds (${srcSt.size} bytes).`);
+    }
     const buf = new Uint8Array(srcSt.size);
     let pos = 0;
     while (pos < buf.byteLength) {
@@ -2108,7 +2216,7 @@ export async function provisionPrivatePythonWithUv(options = {}) {
         [".essay-writer", "dsh-runtime", uvStagingName, "extract"],
         { create: true, platform, getuid },
       );
-      const tarCmd = isWin ? "tar.exe" : "/usr/bin/tar";
+      const tarCmd = isWin ? await resolveWindowsTarExe(rawEnv) : "/usr/bin/tar";
       const tarArgs = isWin
         ? ["-xf", archivePath, "-C", extractDir]
         : ["-xzf", archivePath, "-C", extractDir];
@@ -2234,8 +2342,23 @@ export async function provisionPrivatePythonWithUv(options = {}) {
   }
   const foundLines = findRes.stdout.trim().split(/\r?\n/);
   const managedPyPath = (foundLines[foundLines.length - 1] || "").trim();
-  if (!managedPyPath || CONTROL_CHAR_RE.test(managedPyPath)) {
+  if (!managedPyPath || CONTROL_CHAR_RE.test(managedPyPath) || !isAbsolute(managedPyPath)) {
     throw new Error("uv python find returned an empty or invalid Python interpreter path.");
+  }
+  /** @type {string} */
+  let realPythonDir;
+  /** @type {string} */
+  let realManagedPy;
+  try {
+    realPythonDir = await realpath(pythonDir);
+    realManagedPy = await realpath(managedPyPath);
+  } catch (err) {
+    throw new Error(`Provisioned private Python 3.12 path could not be resolved: ${errorMessage(err)}`);
+  }
+  if (!isPathInsideDir(realManagedPy, realPythonDir, platform)) {
+    throw new Error(
+      "Refusing Python path from uv python find outside the confined runtime python directory.",
+    );
   }
 
   const probed = await probePythonCandidate(
@@ -2731,6 +2854,7 @@ export function launchMcpServer(venvPython, mcpArgs, options = {}) {
  *   downloadTimeoutMs?: number,
  *   pipTimeoutMs?: number,
  *   probeTimeoutMs?: number,
+ *   sanityTimeoutMs?: number,
  *   lockWaitTimeoutMs?: number,
  *   lockPollIntervalMs?: number,
  *   errorTtlMs?: number,
@@ -3031,7 +3155,7 @@ export async function bootstrapAndLaunch(options = {}) {
         {
           cwd: runtimeRoot,
           env: bootstrapEnv,
-          timeoutMs: options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS,
+          timeoutMs: options.sanityTimeoutMs ?? SANITY_IMPORT_TIMEOUT_MS,
           spawnImpl: options.spawnImpl,
         },
       );

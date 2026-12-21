@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
   chmod,
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -1111,9 +1112,14 @@ test("buildBootstrapEnv and buildLaunchEnv strip secrets/unsafe vars and enforce
     PYTHONINSPECT: "1",
     PYTHONUSERBASE: "/evil/userbase",
     PIP_CONFIG_FILE: "/evil/pip.conf",
+    UV_CONFIG_FILE: "/evil/uv.toml",
+    UV_PYTHON_INSTALL_MIRROR: "https://mirror.example.invalid",
+    uv_cache_dir: "/evil/uv-cache",
     ELECTRON_RUN_AS_NODE: "1",
     OPENALEX_API_KEY: "oa-test",
     CONSENSUS_API_KEY: "cs-test",
+    XAI_API_KEY: "xai-test",
+    ESSAY_WRITER_UNPAYWALL_EMAIL: "student@example.org",
     GEMINI_API_KEY: "gm-test",
     TYPESAFE_API_KEY: "ts-test",
     OPENROUTER_API_KEY: "or-test",
@@ -1129,9 +1135,14 @@ test("buildBootstrapEnv and buildLaunchEnv strip secrets/unsafe vars and enforce
     "PYTHONINSPECT",
     "PYTHONUSERBASE",
     "PIP_CONFIG_FILE",
+    "UV_CONFIG_FILE",
+    "UV_PYTHON_INSTALL_MIRROR",
+    "uv_cache_dir",
     "ELECTRON_RUN_AS_NODE",
     "OPENALEX_API_KEY",
     "CONSENSUS_API_KEY",
+    "XAI_API_KEY",
+    "ESSAY_WRITER_UNPAYWALL_EMAIL",
     "GEMINI_API_KEY",
     "TYPESAFE_API_KEY",
     "OPENROUTER_API_KEY",
@@ -1377,13 +1388,47 @@ test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers
       "python",
       "cpython-3.14.0-macos-aarch64-none",
     );
+    const groupWritableEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.15.0-macos-aarch64-none",
+    );
+    const escapeLinkEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.1-macos-aarch64-none",
+    );
+    const intraBundleEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.2-macos-aarch64-none",
+    );
     await mkdir(path.dirname(privPy), { recursive: true, mode: 0o700 });
     await mkdir(path.dirname(uvPy), { recursive: true, mode: 0o700 });
     await mkdir(path.join(outsidePyDir, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(groupWritableEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(escapeLinkEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(intraBundleEntry, "bin"), { recursive: true, mode: 0o700 });
     await writeFile(privPy, "#!/bin/sh\n", { mode: 0o755 });
     await writeFile(uvPy, "#!/bin/sh\n", { mode: 0o755 });
     await writeFile(path.join(outsidePyDir, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(path.join(groupWritableEntry, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink(path.join(outsidePyDir, "bin", "python3"), path.join(escapeLinkEntry, "bin", "python3"));
+    await writeFile(path.join(intraBundleEntry, "bin", "python3.12"), "#!/bin/sh\n", { mode: 0o755 });
+    await symlink("python3.12", path.join(intraBundleEntry, "bin", "python3"));
     await symlink(outsidePyDir, symUvEntry);
+    if (process.platform !== "win32") {
+      await chmod(groupWritableEntry, 0o775);
+    }
 
     const primaryRt = path.join(dir, "primary-rt");
     const dshPy = path.join(primaryRt, "dependencies", "python", "bin", "python3");
@@ -1400,7 +1445,7 @@ test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers
     // Private managed Python comes first, then DSH bundled Python.
     assert.equal(cmds[0], privPy);
     assert.equal(cmds[1], dshPy);
-    // Standard trusted macOS paths included.
+    // Standard trusted macOS paths included (including intra-bundle symlink).
     for (const expected of [
       "/opt/homebrew/bin/python3.15",
       "/opt/homebrew/bin/python3.12",
@@ -1410,11 +1455,17 @@ test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers
       "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3",
       path.join(home, ".local", "bin", "python3.12"),
       uvPy,
+      path.join(intraBundleEntry, "bin", "python3"),
     ]) {
       assert.equal(cmds.includes(expected), true, `missing expected candidate ${expected}`);
     }
-    // Symlinked subdir under uv/python skipped.
+    // Symlinked subdir, escaping bin/python3 symlink, and group-writable subdir skipped.
     assert.equal(cmds.includes(path.join(symUvEntry, "bin", "python3")), false);
+    assert.equal(cmds.includes(path.join(escapeLinkEntry, "bin", "python3")), false);
+    if (process.platform !== "win32") {
+      assert.equal(cmds.includes(path.join(groupWritableEntry, "bin", "python3")), false);
+      await chmod(groupWritableEntry, 0o700);
+    }
 
     // Symlinked root `~/.essay-writer/dsh-runtime/python` skipped.
     const symHome = path.join(dir, "sym-home");
@@ -1627,10 +1678,47 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
     );
     await assert.rejects(() => lstat(path.join(runtimeRoot, "uv-bin", "uv")), { code: "ENOENT" });
 
+    // 4b. Hard-linked extracted uv binary is refused on POSIX.
+    if (process.platform !== "win32") {
+      await assert.rejects(
+        () =>
+          launcher.provisionPrivatePythonWithUv({
+            platform: "darwin",
+            arch: "arm64",
+            homeDir: home,
+            runtimeRoot,
+            env: {},
+            fetchImpl: /** @type {any} */ (async () => new Response(fakeArchiveBytes, { status: 200 })),
+            uvReleaseOverride: releaseOverride,
+            stderrWrite: () => {},
+            spawnImpl: /** @type {any} */ ((cmd, args) => {
+              if (cmd === "/usr/bin/tar") {
+                const extractDir = args[3];
+                const stemDir = path.join(extractDir, "uv-aarch64-apple-darwin");
+                const child = new EventEmitter();
+                child.stdout = new EventEmitter();
+                child.stderr = new EventEmitter();
+                child.kill = () => true;
+                mkdir(stemDir, { recursive: true })
+                  .then(() => writeFile(path.join(stemDir, "uv"), "#!/bin/sh\n", { mode: 0o755 }))
+                  .then(() => link(path.join(stemDir, "uv"), path.join(stemDir, "uv-hardlink")))
+                  .then(() => child.emit("close", 0, null));
+                return child;
+              }
+              return makeFakeChild({ code: 1 });
+            }),
+          }),
+        /hard-linked/i,
+      );
+      await assert.rejects(() => lstat(path.join(runtimeRoot, "uv-bin", "uv")), { code: "ENOENT" });
+    }
+
     // 5. Full happy path: download -> hash verify -> /usr/bin/tar -> install 0o700 uv -> python install -> find -> probe.
     const installedUvPath = path.join(runtimeRoot, "uv-bin", "uv");
     const pythonDir = path.join(runtimeRoot, "python");
     const foundPyPath = path.join(pythonDir, "cpython-3.12.9-macos-aarch64-none", "bin", "python3");
+    await mkdir(path.dirname(foundPyPath), { recursive: true, mode: 0o700 });
+    await writeFile(foundPyPath, "#!/bin/sh\n", { mode: 0o755 });
     /** @type {Array<{ cmd: string, args: string[], opts: any }>} */
     const uvCalls = [];
     let fetchCalls = 0;
@@ -1640,7 +1728,13 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
       arch: "arm64",
       homeDir: home,
       runtimeRoot,
-      env: { OPENALEX_API_KEY: "oa-must-strip", UV_CONFIG_FILE: "/evil/uv.toml" },
+      env: {
+        OPENALEX_API_KEY: "oa-must-strip",
+        XAI_API_KEY: "xai-must-strip",
+        ESSAY_WRITER_UNPAYWALL_EMAIL: "student@example.org",
+        UV_CONFIG_FILE: "/evil/uv.toml",
+        UV_PYTHON_INSTALL_MIRROR: "https://mirror.example.invalid",
+      },
       fetchImpl: /** @type {any} */ (async (url) => {
         fetchCalls += 1;
         assert.equal(
@@ -1680,7 +1774,11 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
           assert.equal(opts.env.UV_PYTHON_INSTALL_DIR, pythonDir);
           assert.equal(opts.env.UV_PYTHON_PREFERENCE, "only-managed");
           assert.equal(opts.env.UV_NO_CONFIG, "1");
+          assert.equal(opts.env.UV_PYTHON_INSTALL_MIRROR, undefined);
+          assert.equal(opts.env.UV_CONFIG_FILE, undefined);
           assert.equal(opts.env.OPENALEX_API_KEY, undefined);
+          assert.equal(opts.env.XAI_API_KEY, undefined);
+          assert.equal(opts.env.ESSAY_WRITER_UNPAYWALL_EMAIL, undefined);
           return makeFakeChild({ code: 0 });
         }
         if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
@@ -1706,6 +1804,36 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
       const uvSt = await lstat(installedUvPath);
       assert.equal(uvSt.mode & 0o777, 0o700);
     }
+
+    // 5b. uv python find returning a sibling prefix-collision path (`python-evil/...`) is refused.
+    const evilSiblingPy = path.join(runtimeRoot, "python-evil", "bin", "python3");
+    await mkdir(path.dirname(evilSiblingPy), { recursive: true, mode: 0o700 });
+    await writeFile(evilSiblingPy, "#!/bin/sh\n", { mode: 0o755 });
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "darwin",
+          arch: "arm64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          codesignCheck: async () => ({ blocked: false, reason: "" }),
+          spawnImpl: /** @type {any} */ ((cmd, args) => {
+            if (cmd === installedUvPath && args[0] === "--version") {
+              return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "install") {
+              return makeFakeChild({ code: 0 });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
+              return makeFakeChild({ code: 0, stdout: `${evilSiblingPy}\n` });
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+          stderrWrite: () => {},
+        }),
+      /outside the confined runtime python directory/i,
+    );
 
     // 6. Reuse existing uv binary without re-downloading.
     let secondFetch = 0;
@@ -1743,9 +1871,13 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
     assert.equal(secondFetch, 0, "existing valid uv binary must be reused");
     assert.equal(reused.executable, foundPyPath);
 
-    // 7. Windows win32/x64 path uses tar.exe -xf and locates root uv.exe.
+    // 7. Windows win32/x64 path pins absolute System32\tar.exe (never unqualified "tar.exe") and locates root uv.exe.
     const winHome = path.join(dir, "win-home");
+    const fakeSysRoot = path.join(dir, "fake-windows");
+    const fakeWinTar = path.join(fakeSysRoot, "System32", "tar.exe");
     await mkdir(winHome, { mode: 0o700 });
+    await mkdir(path.dirname(fakeWinTar), { recursive: true, mode: 0o700 });
+    await writeFile(fakeWinTar, "MZ-fake-tar");
     const winRuntimeRoot = await launcher.ensureConfinedDir(winHome, [".essay-writer", "dsh-runtime"], {
       platform: "win32",
     });
@@ -1756,18 +1888,23 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
     };
     const winUvPath = path.join(winRuntimeRoot, "uv-bin", "uv.exe");
     const winPyPath = path.join(winRuntimeRoot, "python", "cpython-3.12.9-windows-x86_64-none", "python.exe");
+    await mkdir(path.dirname(winPyPath), { recursive: true, mode: 0o700 });
+    await writeFile(winPyPath, "MZ-fake-python");
     let sawWinTar = false;
     const winProvisioned = await launcher.provisionPrivatePythonWithUv({
       platform: "win32",
       arch: "x64",
       homeDir: winHome,
       runtimeRoot: winRuntimeRoot,
-      env: {},
+      env: { SystemRoot: fakeSysRoot },
       fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
       uvReleaseOverride: winReleaseOverride,
       stderrWrite: () => {},
       spawnImpl: /** @type {any} */ ((cmd, args, opts) => {
         if (cmd === "tar.exe") {
+          throw new Error("must never spawn unqualified tar.exe on Windows");
+        }
+        if (cmd === fakeWinTar) {
           sawWinTar = true;
           assert.equal(args[0], "-xf");
           assert.equal(args[2], "-C");
@@ -1800,6 +1937,27 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
     });
     assert.equal(sawWinTar, true);
     assert.equal(winProvisioned.executable, winPyPath);
+
+    // 7b. Symlinked Windows System32\tar.exe fails closed.
+    const symSysRoot = path.join(dir, "sym-windows");
+    await mkdir(path.join(symSysRoot, "System32"), { recursive: true, mode: 0o700 });
+    await symlink(fakeWinTar, path.join(symSysRoot, "System32", "tar.exe"));
+    const winHome2 = path.join(dir, "win-home2");
+    await mkdir(winHome2, { mode: 0o700 });
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "win32",
+          arch: "x64",
+          homeDir: winHome2,
+          env: { SystemRoot: symSysRoot },
+          fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+          uvReleaseOverride: winReleaseOverride,
+          stderrWrite: () => {},
+        }),
+      /symbolic link.*tar\.exe/i,
+    );
+    assert.equal(launcher.SANITY_IMPORT_TIMEOUT_MS, 30_000);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
