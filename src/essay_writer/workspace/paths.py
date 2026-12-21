@@ -752,7 +752,7 @@ def documents_root(override: Path | None = None) -> Path | None:
     return None
 
 
-_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2,4}[?.][\\/]+")
+_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2,4}[?.][\\/](?P<extra>[\\/]*)")
 _WIN_DEVICE_UNC_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^[\\/]{2,4}[?.][\\/]+UNC[\\/]+", re.IGNORECASE
 )
@@ -765,7 +765,10 @@ def _strip_win_device_prefix(raw: str) -> tuple[str, bool]:
         return "//" + raw[unc_match.end() :], True
     dev_match = _WIN_DEVICE_PREFIX_RE.match(raw)
     if dev_match:
-        return raw[dev_match.end() :], False
+        tail = raw[dev_match.end() :]
+        if dev_match.group("extra") and not _is_windows_drive_prefix(tail):
+            return "/" + tail, False
+        return tail, False
     return raw, False
 
 
@@ -959,15 +962,15 @@ def onedrive_roots() -> tuple[Path, ...]:
 _BLOCKED_POSIX_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
     tuple(part.casefold() for part in root.parts)
     for root in (
-        Path("/etc"),
-        Path("/private/etc"),
-        Path("/System"),
-        Path("/usr"),
-        Path("/bin"),
-        Path("/sbin"),
-        Path("/proc"),
-        Path("/sys"),
-        Path("/dev"),
+        PurePosixPath("/etc"),
+        PurePosixPath("/private/etc"),
+        PurePosixPath("/System"),
+        PurePosixPath("/usr"),
+        PurePosixPath("/bin"),
+        PurePosixPath("/sbin"),
+        PurePosixPath("/proc"),
+        PurePosixPath("/sys"),
+        PurePosixPath("/dev"),
     )
 )
 _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
@@ -1017,7 +1020,7 @@ def refuse_system_source_path(src: Path) -> None:
                     raise ValueError("Cannot upload files from operating-system directories.")
         if not candidate.is_absolute():
             continue
-        folded_parts = tuple(part.casefold() for part in candidate.parts)
+        folded_parts = tuple(part.casefold() for part in PurePosixPath(candidate.as_posix()).parts)
         for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
             if folded_parts[: len(root_parts)] == root_parts:
                 raise ValueError("Cannot upload files from operating-system directories.")

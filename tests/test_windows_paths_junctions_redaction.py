@@ -788,6 +788,7 @@ def test_posix_style_paths_scrubbed_and_refused_cross_platform() -> None:
         Path("/private/ETC/hosts"),
         Path("/system/Library/foo"),
         Path("/USR/bin/env"),
+        Path(r"\\?\/etc/hosts"),
     ):
         with pytest.raises(ValueError):
             paths.refuse_system_source_path(sys_path)
