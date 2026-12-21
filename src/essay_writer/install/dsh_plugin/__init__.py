@@ -10,10 +10,12 @@ import stat
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from importlib.resources import files
 from pathlib import Path
 from typing import Any, Final
 
+import essay_ui
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
 from essay_writer.install.first_run_host import serving_interpreter
@@ -23,6 +25,7 @@ from essay_writer.workspace.paths import has_symlink_ancestor, is_link
 DSH_PACKAGE_NAME: Final[str] = "@local/essay-writer-mcp"
 DSH_WRITER_SERVER_NAME: Final[str] = "essay_writer"
 DSH_REVIEWER_SERVER_NAME: Final[str] = "essay_reviewer"
+DSH_UI_BRIDGE_ROW_ID: Final[str] = "essay-writer-ui"
 DSH_WRITER_TIMEOUT_MS: Final[int] = 300_000
 DSH_REVIEWER_TIMEOUT_MS: Final[int] = 120_000
 DSH_FORWARDED_ENV_VARS: Final[tuple[str, ...]] = (
@@ -35,9 +38,30 @@ DSH_FORWARDED_ENV_VARS: Final[tuple[str, ...]] = (
 DSH_DEFAULT_APP_CLI: Final[Path] = Path(
     "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh"
 )
+DSH_CLIENT_INJECT_PACKAGES: Final[tuple[str, ...]] = (
+    "@deepseek-ai/dsh-api-remotes",
+    "@deepseek-ai/dsh-client-connection",
+    "@deepseek-ai/dsh-client-locale",
+    "@deepseek-ai/dsh-client-ui-conversation",
+    "@deepseek-ai/dsh-client-ui-sidebar-right",
+    "@deepseek-ai/dsh-client-ui-slots",
+)
 
+_PACKAGE_NAME_PLACEHOLDER: Final[str] = "__DSH_PACKAGE_NAME__"
+_PACKAGE_NAME_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:@[a-z0-9][a-z0-9._-]{0,63}/)?[a-z0-9][a-z0-9._-]{0,127}\Z"
+)
 _PROFILE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 _DSH_CLI_TIMEOUT_SECONDS: Final[int] = 120
+_WIN32_CLI_SUFFIXES: Final[frozenset[str]] = frozenset({".exe", ".com", ".cmd", ".bat"})
+_WIN32_CMD_SHIM_SUFFIXES: Final[frozenset[str]] = frozenset({".cmd", ".bat"})
+_WIN32_JS_SUFFIXES: Final[frozenset[str]] = frozenset({".js", ".mjs", ".cjs"})
+_WIN32_CMD_META_RE: Final[re.Pattern[str]] = re.compile(r'[&|<>^%!()"\r\n\x00]')
+_WIN32_DP0_JS_RE: Final[re.Pattern[str]] = re.compile(
+    r'"?%~dp0[\\/]([^"\r\n&|<>^%!()]+?\.(?:mjs|cjs|js))"?',
+    re.IGNORECASE,
+)
+_MAX_CMD_SHIM_BYTES: Final[int] = 16 * 1024
 _PROFILE_LOCK_MARKERS: Final[tuple[str, ...]] = (
     "lock",
     "locked",
@@ -75,6 +99,22 @@ def validate_dsh_profile_name(name: str) -> str:
         raise ValueError(
             "DeepSeek Harness profile name must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ "
             "and must not contain '..'."
+        )
+    return name
+
+
+def validate_dsh_package_name(name: str) -> str:
+    """Validate a DeepSeek Harness plugin package name or raise ``ValueError``."""
+    if (
+        not isinstance(name, str)
+        or not name
+        or ".." in name
+        or _has_yaml_control_chars(name)
+        or _PACKAGE_NAME_RE.fullmatch(name) is None
+    ):
+        raise ValueError(
+            "DeepSeek Harness package name must be a valid scoped or unscoped lowercase "
+            "npm package name without quotes, whitespace, or control characters."
         )
     return name
 
@@ -143,6 +183,10 @@ def _is_stop_walk_root(path: Path) -> bool:
             Path((os.environ.get("ProgramFiles(x86)") or "").strip() or "C:\\Program Files (x86)"),
             Path((os.environ.get("PUBLIC") or "").strip() or f"{sys_drive}\\Users\\Public"),
         ]
+        for env_key in ("LOCALAPPDATA", "USERPROFILE", "TEMP", "TMP"):
+            configured = (os.environ.get(env_key) or "").strip()
+            if configured and not _has_control_chars(configured):
+                stop_candidates.append(Path(configured))
         try:
             stop_candidates.append(Path.home().parent)
         except (OSError, RuntimeError):
@@ -168,6 +212,16 @@ def _is_usable_cli(candidate: Path) -> bool:
     raw = str(candidate)
     if not raw or _has_control_chars(raw):
         return False
+    if sys.platform == "win32":
+        allowed = _WIN32_CLI_SUFFIXES
+        raw_pathext = (os.environ.get("PATHEXT") or "").strip()
+        if raw_pathext:
+            env_exts = {ext.strip().lower() for ext in raw_pathext.split(";") if ext.strip()}
+            allowed = allowed & env_exts
+        try:
+            return candidate.is_file() and candidate.suffix.lower() in allowed
+        except OSError:
+            return False
     try:
         return candidate.is_file() and os.access(candidate, os.X_OK)
     except OSError:
@@ -186,7 +240,7 @@ def _node_executable_cli_candidates(node_raw: str) -> list[Path]:
     candidates: list[Path] = []
     seen: set[Path] = set()
     current = parent
-    cli_names = ("dsh", "dsh.cmd", "dsh.exe") if sys.platform == "win32" else ("dsh",)
+    cli_names = ("dsh.exe", "dsh.cmd", "dsh.bat") if sys.platform == "win32" else ("dsh",)
     for _ in range(5):
         if _is_stop_walk_root(current):
             break
@@ -202,23 +256,46 @@ def _node_executable_cli_candidates(node_raw: str) -> list[Path]:
     return candidates
 
 
+def _win32_local_app_cli_candidates() -> list[Path]:
+    platform_name: str = sys.platform
+    if platform_name != "win32":
+        return []
+    local_app_data = (os.environ.get("LOCALAPPDATA") or "").strip()
+    if not local_app_data or _has_control_chars(local_app_data):
+        return []
+    cli_dir = (
+        Path(local_app_data)
+        / "Programs"
+        / "DeepSeek Harness"
+        / "resources"
+        / "runtime"
+        / "cli"
+        / "bin"
+    )
+    return [cli_dir / "dsh.exe", cli_dir / "dsh.cmd"]
+
+
 def find_dsh_cli(*, which: Callable[[str], str | None] | None = None) -> Path | None:
     """Locate an executable DeepSeek Harness CLI without following unsafe paths.
 
-    Accepts executable CLI shims/symlinks returned by ``which("dsh")`` (plus
-    ``dsh.cmd`` / ``dsh.exe`` on Windows), the default macOS app binary, or a
+    Accepts executable CLI shims/symlinks returned by ``which`` (preferring
+    ``dsh.exe`` before ``dsh.cmd`` / ``dsh.bat`` on Windows and rejecting
+    ``.ps1``), the default Desktop app CLI binary on macOS and Windows, or a
     sibling ``cli/bin/dsh`` derived from ``DSH_NODE_EXECUTABLE`` (stopping at
-    ``/``, drive roots, or world-writable/temp roots), while rejecting
+    ``/``, drive roots, or world-writable/temp/profile roots), while rejecting
     non-executable files and paths containing control characters.
     """
     finder = which or shutil.which
-    names = ("dsh", "dsh.cmd", "dsh.exe") if sys.platform == "win32" else ("dsh",)
+    names = ("dsh.exe", "dsh.cmd", "dsh.bat", "dsh") if sys.platform == "win32" else ("dsh",)
     for name in names:
         found = finder(name)
         if isinstance(found, str) and found.strip() and not _has_control_chars(found):
             cand = Path(found.strip()).expanduser()
             if _is_usable_cli(cand):
                 return cand
+    for win_cand in _win32_local_app_cli_candidates():
+        if _is_usable_cli(win_cand):
+            return win_cand
     if _is_usable_cli(DSH_DEFAULT_APP_CLI):
         return DSH_DEFAULT_APP_CLI
     node_exe = os.environ.get("DSH_NODE_EXECUTABLE", "")
@@ -229,10 +306,137 @@ def find_dsh_cli(*, which: Callable[[str], str | None] | None = None) -> Path | 
     return None
 
 
+def _resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
+    """Resolve a sibling ``node.exe`` + JS entrypoint for a Windows ``.cmd``/``.bat`` shim."""
+    p1 = cli.parent
+    if _is_stop_walk_root(p1):
+        return None
+    p2 = p1.parent
+    p2_allowed = p2 != p1 and not _is_stop_walk_root(p2)
+    p3 = p2.parent
+    p3_allowed = p2_allowed and p3 != p2 and not _is_stop_walk_root(p3)
+
+    node_candidates: list[Path] = [p1 / "node.exe"]
+    if p2_allowed:
+        node_candidates.append(p2 / "node.exe")
+    if p3_allowed:
+        node_candidates.extend(
+            [
+                p3 / "node" / "node.exe",
+                p3 / "node" / "bin" / "node.exe",
+            ]
+        )
+    env_node = (os.environ.get("DSH_NODE_EXECUTABLE") or "").strip()
+    if env_node and not _has_control_chars(env_node):
+        node_candidates.append(Path(env_node).expanduser())
+
+    node_exe: Path | None = None
+    for cand in node_candidates:
+        try:
+            if (
+                cand.suffix.lower() == ".exe"
+                and not is_link(cand)
+                and not has_symlink_ancestor(cand)
+                and cand.is_file()
+                and not _has_control_chars(str(cand))
+            ):
+                node_exe = cand
+                break
+        except OSError:
+            continue
+    if node_exe is None:
+        return None
+
+    try:
+        allowed_root = p2.resolve() if p2_allowed else p1.resolve()
+    except OSError:
+        return None
+
+    js_candidates: list[Path] = []
+    try:
+        if (
+            not is_link(cli)
+            and not has_symlink_ancestor(cli)
+            and cli.is_file()
+            and cli.stat().st_size <= _MAX_CMD_SHIM_BYTES
+        ):
+            shim_text = cli.read_text(encoding="utf-8", errors="replace")
+            for match in _WIN32_DP0_JS_RE.finditer(shim_text):
+                rel_raw = match.group(1).replace("\\", "/")
+                if _has_control_chars(rel_raw):
+                    continue
+                raw_js = p1 / rel_raw
+                if is_link(raw_js) or has_symlink_ancestor(raw_js):
+                    continue
+                resolved_js = raw_js.resolve()
+                if not resolved_js.is_relative_to(allowed_root) or not resolved_js.is_file():
+                    continue
+                js_candidates.append(resolved_js)
+    except OSError:
+        pass
+
+    js_candidates.extend(
+        [
+            cli.with_suffix(".mjs"),
+            cli.with_suffix(".cjs"),
+            cli.with_suffix(".js"),
+        ]
+    )
+    if p2_allowed:
+        js_candidates.extend(
+            [
+                p2 / "dist" / "cli.js",
+                p2 / "bin" / "dsh.js",
+                p2 / "index.js",
+            ]
+        )
+
+    for js_cand in js_candidates:
+        try:
+            if (
+                js_cand.suffix.lower() in _WIN32_JS_SUFFIXES
+                and not is_link(js_cand)
+                and not has_symlink_ancestor(js_cand)
+                and js_cand.is_file()
+                and js_cand.resolve().is_relative_to(allowed_root)
+                and not _has_control_chars(str(js_cand))
+            ):
+                return node_exe, js_cand
+        except OSError:
+            continue
+    return None
+
+
+def _prepare_dsh_cli_argv(cli: Path, args: list[str]) -> list[str]:
+    """Build a safe subprocess argv for ``dsh`` (hardened for Windows ``.cmd``/``.bat``)."""
+    raw_argv = [str(cli), *args]
+    platform_name: str = sys.platform
+    if platform_name != "win32" or cli.suffix.lower() not in _WIN32_CMD_SHIM_SUFFIXES:
+        return raw_argv
+
+    resolved_node = _resolve_win32_cmd_node_entrypoint(cli)
+    if resolved_node is not None:
+        node_exe, js_entry = resolved_node
+        return [str(node_exe), str(js_entry), *args]
+
+    for part in raw_argv:
+        if _WIN32_CMD_META_RE.search(part):
+            raise ValueError(
+                "DeepSeek Harness CLI argument contains unsafe Windows batch metacharacters."
+            )
+
+    comspec_raw = (os.environ.get("ComSpec") or "").strip()
+    comspec = comspec_raw if comspec_raw and not _has_control_chars(comspec_raw) else "cmd.exe"
+    inner = " ".join(f'"{part}"' for part in raw_argv)
+    quoted_cmdline = f'"{inner}"'
+    return [comspec, "/d", "/s", "/c", quoted_cmdline]
+
+
 def dsh_launch_entry(
     name: str,
     *,
     which: Callable[[str], str | None] | None = None,
+    interpreter: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build a local stdio MCP launch entry using an absolute Python interpreter."""
     _ = which
@@ -242,8 +446,13 @@ def dsh_launch_entry(
         args = ["-m", "essay_writer"]
     else:
         raise ValueError(f"Unknown DeepSeek Harness server name: {name!r}")
-    interpreter = serving_interpreter()
-    command = str(interpreter) if interpreter is not None else os.path.abspath(sys.executable)
+    if interpreter is not None:
+        command = str(interpreter)
+    else:
+        resolved_interp = serving_interpreter()
+        command = (
+            str(resolved_interp) if resolved_interp is not None else os.path.abspath(sys.executable)
+        )
     if _has_control_chars(command) or any(_has_control_chars(arg) for arg in args):
         raise ValueError("DeepSeek Harness launch command contains an unsafe control character.")
     return {"command": command, "args": args}
@@ -287,47 +496,76 @@ def _render_mcp_row(
     ]
 
 
-def render_dsh_package_json() -> dict[str, Any]:
-    """Render ``package.json`` for the local DeepSeek Harness plugin bundle."""
-    return {
-        "name": DSH_PACKAGE_NAME,
+def _read_packaged_asset(filename: str) -> str:
+    return (
+        files("essay_writer.install.dsh_plugin")
+        .joinpath("assets", filename)
+        .read_text(encoding="utf-8")
+    )
+
+
+def render_dsh_package_json(*, package_name: str = DSH_PACKAGE_NAME) -> dict[str, Any]:
+    """Render ``package.json`` for the DeepSeek Harness plugin bundle."""
+    validated_name = validate_dsh_package_name(package_name)
+    pkg: dict[str, Any] = {
+        "name": validated_name,
         "version": __version__,
-        "private": True,
-        "description": (
-            "Confirm-gated academic essay workflow with source tracking, "
-            "independent review, and Word output for DeepSeek Harness."
-        ),
-        "type": "module",
-        "exports": {
-            "./locale/*.json": "./locale/*.json",
-            "./icon": "./icon.svg",
-        },
-        "files": [
-            "cordis.patch.yml",
-            "locale/*.json",
-            "icon.svg",
-            "README.md",
-        ],
-        "dsh": {
-            "bundle": {
-                "patch": "./cordis.patch.yml",
-            }
-        },
     }
+    if validated_name.startswith("@local/"):
+        pkg["private"] = True
+    pkg.update(
+        {
+            "description": (
+                "Confirm-gated academic essay workflow with source tracking, "
+                "independent review, and Word output for DeepSeek Harness."
+            ),
+            "type": "module",
+            "main": "lib/index.js",
+            "icon": "icon.svg",
+            "exports": {
+                ".": "./lib/index.js",
+                "./client": "./lib/client.js",
+                "./locale/*.json": "./locale/*.json",
+                "./icon": "./icon.svg",
+                "./package.json": "./package.json",
+            },
+            "files": [
+                "cordis.patch.yml",
+                "lib/**",
+                "assets/sources.html",
+                "locale/*.json",
+                "icon.svg",
+                "README.md",
+            ],
+            "dsh": {
+                "bundle": {
+                    "patch": "./cordis.patch.yml",
+                },
+                "client": {
+                    "platform": "web",
+                    "inject": list(DSH_CLIENT_INJECT_PACKAGES),
+                },
+            },
+        }
+    )
+    return pkg
 
 
 def render_dsh_cordis_patch(
     *,
+    package_name: str = DSH_PACKAGE_NAME,
     reviewer: bool = True,
     which: Callable[[str], str | None] | None = None,
+    interpreter: str | Path | None = None,
 ) -> str:
-    """Render ``cordis.patch.yml`` mounting writer (and optional reviewer) over stdio.
+    """Render ``cordis.patch.yml`` mounting writer, optional reviewer, and UI bridge.
 
     Uses a single ``!!js`` expression returning a pure ``Record<string, string>``
     with only non-empty trimmed values because ``@deepseek-ai/dsh-mcp-client``
     validates ``env`` against ``z.dict(String)`` and rejects ``undefined``.
     """
-    writer_entry = dsh_launch_entry(DSH_WRITER_SERVER_NAME, which=which)
+    validated_name = validate_dsh_package_name(package_name)
+    writer_entry = dsh_launch_entry(DSH_WRITER_SERVER_NAME, which=which, interpreter=interpreter)
     lines = [
         "- insert:",
         *_render_mcp_row(
@@ -338,7 +576,9 @@ def render_dsh_cordis_patch(
         ),
     ]
     if reviewer:
-        reviewer_entry = dsh_launch_entry(DSH_REVIEWER_SERVER_NAME, which=which)
+        reviewer_entry = dsh_launch_entry(
+            DSH_REVIEWER_SERVER_NAME, which=which, interpreter=interpreter
+        )
         lines.extend(
             _render_mcp_row(
                 row_id="essay-writer-reviewer-mcp",
@@ -347,11 +587,18 @@ def render_dsh_cordis_patch(
                 entry=reviewer_entry,
             )
         )
+    lines.extend(
+        [
+            f"    - id: {DSH_UI_BRIDGE_ROW_ID}",
+            f"      name: {_yaml_single_quote(validated_name)}",
+            "      config: {}",
+        ]
+    )
     return "\n".join(lines) + "\n"
 
 
 def render_dsh_locale_en(*, reviewer: bool = True) -> dict[str, Any]:
-    """Render ``locale/en.json`` describing the Essay Writer MCP tools."""
+    """Render ``locale/en.json`` describing the Essay Writer MCP tools and sidebar UI."""
     tools_desc = "mcp__essay_writer__*"
     if reviewer:
         tools_desc += " and isolated read-only review via mcp__essay_reviewer__essay_review"
@@ -359,29 +606,26 @@ def render_dsh_locale_en(*, reviewer: bool = True) -> dict[str, Any]:
         "meta": {
             "title": "Essay Writer",
             "description": (
-                "Local confirm-gated academic essay workflow exposing "
-                f"{tools_desc}. Reads settings and optional API keys from ~/.essay-writer."
+                "Local confirm-gated academic essay workflow with a right-sidebar companion UI "
+                f"exposing {tools_desc}. Reads settings and optional API keys from ~/.essay-writer."
             ),
         }
     }
 
 
 def render_dsh_icon_svg() -> str:
-    """Render a static self-contained quill SVG icon with no scripts or external URLs."""
-    return (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" '
-        'role="img" aria-label="Essay Writer">\n'
-        '  <rect width="64" height="64" rx="14" fill="#1e293b"/>\n'
-        '  <path d="M46 14C34 15 24 23 19 36l-4 14 14-4c13-5 21-15 22-27-1-2-3-4-5-5z" '
-        'fill="#e2e8f0"/>\n'
-        '  <path d="M19 46l18-18" stroke="#1e293b" stroke-width="2.5" stroke-linecap="round"/>\n'
-        '  <path d="M16 50h20" stroke="#94a3b8" stroke-width="2.5" stroke-linecap="round"/>\n'
-        "</svg>\n"
-    )
+    """Return the static self-contained quill SVG icon with no scripts or external URLs."""
+    return _read_packaged_asset("icon.svg")
 
 
-def render_dsh_readme(*, reviewer: bool = True, profile: str = "desktop") -> str:
+def render_dsh_readme(
+    *,
+    package_name: str = DSH_PACKAGE_NAME,
+    reviewer: bool = True,
+    profile: str = "desktop",
+) -> str:
     """Render DSH-native README guidance for the local plugin bundle."""
+    validated_name = validate_dsh_package_name(package_name)
     server_lines = [
         "- `essay_writer` (`mcp__essay_writer__*`): 7 stateless writer tools for project "
         "management, intake, research, drafting, compilation, system maintenance, and Camp Cite.",
@@ -402,8 +646,12 @@ def render_dsh_readme(*, reviewer: bool = True, profile: str = "desktop") -> str
         )
     return (
         "# Essay Writer for DeepSeek Harness\n\n"
-        f"Local DeepSeek Harness MCP bundle (`{DSH_PACKAGE_NAME}`) targeting profile `{profile}`.\n\n"
-        "## Mounted MCP servers\n\n" + "\n".join(server_lines) + "\n\n"
+        f"Local DeepSeek Harness MCP & sidebar UI bundle (`{validated_name}`) targeting "
+        f"profile `{profile}`.\n\n"
+        "## Mounted MCP servers and sidebar UI\n\n"
+        + "\n".join(server_lines)
+        + "\n- `essay-writer-ui`: right-sidebar tab hosting the 4-tab Progress, Sources, "
+        "Writing Sheet, and Draft companion interface.\n\n"
         "## DeepSeek Harness workflow notes\n\n"
         "- Use `ask_user_question` for plain-language choices at workflow stops.\n"
         "- DeepSeek Harness negotiates `mcp_form_elicitation: false`, so Stops 1, 3, and 4 "
@@ -423,6 +671,101 @@ def render_dsh_readme(*, reviewer: bool = True, profile: str = "desktop") -> str
         "`essay-writer --attach-dsh`, or add this folder manually via "
         "`Plugins -> Add plugin`.\n"
     )
+
+
+def render_dsh_bundle(
+    *,
+    package_name: str = DSH_PACKAGE_NAME,
+    reviewer: bool = True,
+    profile: str = "desktop",
+    which: Callable[[str], str | None] | None = None,
+    interpreter: str | Path | None = None,
+) -> dict[str, str]:
+    """Render all 8 DeepSeek Harness plugin bundle files in leaf-first write order.
+
+    Leaf assets are ordered before ``cordis.patch.yml`` and ``package.json`` so an
+    interrupted write or mid-write reload never leaves manifests pointing at missing
+    assets. Loads ``sources.html`` with ``env={}`` so ambient overrides never leak
+    into emitted bundles.
+    """
+    validated_name = validate_dsh_package_name(package_name)
+    validated_profile = validate_dsh_profile_name(profile)
+
+    host_js = _read_packaged_asset("host.mjs")
+    client_template = _read_packaged_asset("client.cjs")
+    if _PACKAGE_NAME_PLACEHOLDER not in client_template:
+        raise ValueError("Packaged DeepSeek Harness client asset is missing package placeholder.")
+    client_js = client_template.replace(_PACKAGE_NAME_PLACEHOLDER, validated_name)
+    sources_html = essay_ui.load_sources_html(env={})
+    locale_json = json.dumps(render_dsh_locale_en(reviewer=reviewer), indent=2) + "\n"
+    icon_svg = render_dsh_icon_svg()
+    readme_md = render_dsh_readme(
+        package_name=validated_name,
+        reviewer=reviewer,
+        profile=validated_profile,
+    )
+    cordis_patch = render_dsh_cordis_patch(
+        package_name=validated_name,
+        reviewer=reviewer,
+        which=which,
+        interpreter=interpreter,
+    )
+    package_json = json.dumps(render_dsh_package_json(package_name=validated_name), indent=2) + "\n"
+
+    return {
+        "lib/index.js": host_js,
+        "lib/client.js": client_js,
+        "assets/sources.html": sources_html,
+        "locale/en.json": locale_json,
+        "icon.svg": icon_svg,
+        "README.md": readme_md,
+        "cordis.patch.yml": cordis_patch,
+        "package.json": package_json,
+    }
+
+
+def write_dsh_bundle(target: Path, bundle: Mapping[str, str]) -> list[Path]:
+    """Validate target safety and write ``bundle`` files in leaf-first order.
+
+    Refuses symlinks/junctions on the target directory, any ancestor, any
+    emitted subdirectory (``lib/``, ``assets/``, ``locale/``), or any emitted
+    file, and refuses writes inside the repository checkout.
+    """
+    resolved_target = Path(target).expanduser()
+    abs_target = Path(os.path.abspath(str(resolved_target)))
+    if (
+        has_symlink_ancestor(resolved_target)
+        or has_symlink_ancestor(abs_target)
+        or (not resolved_target.is_absolute() and has_symlink_ancestor(Path.cwd()))
+    ):
+        raise ValueError("DeepSeek Harness plugin path cannot be or live under a symbolic link.")
+
+    ordered_paths: list[tuple[Path, str]] = []
+    dirs_to_check: list[Path] = [resolved_target]
+    seen_dirs: set[Path] = {resolved_target}
+    for rel_path, content in bundle.items():
+        file_path = resolved_target / rel_path
+        ordered_paths.append((file_path, content))
+        cur = file_path.parent
+        while cur != resolved_target and cur != cur.parent:
+            if cur not in seen_dirs:
+                seen_dirs.add(cur)
+                dirs_to_check.append(cur)
+            cur = cur.parent
+
+    for candidate in (*dirs_to_check, *(p for p, _ in ordered_paths)):
+        if is_link(candidate):
+            raise ValueError("DeepSeek Harness plugin path cannot be a symbolic link.")
+
+    refuse_repo_write(abs_target)
+    for file_path, _ in ordered_paths:
+        refuse_repo_write(file_path)
+
+    written: list[Path] = []
+    for file_path, content in ordered_paths:
+        replace_text(file_path, content, mkdir=True, host_config=True)
+        written.append(file_path)
+    return written
 
 
 def _looks_like_profile_lock(text: str) -> bool:
@@ -518,10 +861,12 @@ def attach_dsh_plugin(
     dsh_home_dir: Path | None = None,
     which: Callable[[str], str | None] | None = None,
     runner: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+    package_name: str = DSH_PACKAGE_NAME,
+    interpreter: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Write the 5-file DeepSeek Harness plugin bundle and register it via ``dsh``.
+    """Write the 8-file DeepSeek Harness plugin bundle and register it via ``dsh``.
 
-    Refuses invalid profile names, symlinks, and writes inside the code
+    Refuses invalid profile/package names, symlinks, and writes inside the code
     checkout. When the ``dsh`` CLI is missing, the desktop app holds the
     profile lock, registration fails, or profile ``package.json`` verification
     fails, the written bundle stays intact and ``ok: True`` is returned with
@@ -530,67 +875,33 @@ def attach_dsh_plugin(
     effective_home = Path(dsh_home_dir).expanduser() if dsh_home_dir is not None else dsh_home()
     try:
         resolved_profile = resolve_dsh_profile(profile, home=effective_home)
+        validated_package = validate_dsh_package_name(package_name)
     except ValueError as exc:
         return {"ok": False, "host": "dsh", "reason": str(exc)}
 
     target = Path(plugin_dir).expanduser() if plugin_dir is not None else default_dsh_plugin_dir()
-    abs_target = Path(os.path.abspath(str(target)))
-    locale_dir = target / "locale"
-    package_path = target / "package.json"
-    patch_path = target / "cordis.patch.yml"
-    locale_path = locale_dir / "en.json"
-    icon_path = target / "icon.svg"
-    readme_path = target / "README.md"
-    bundle_files = (package_path, patch_path, locale_path, icon_path, readme_path)
-
-    if (
-        has_symlink_ancestor(target)
-        or has_symlink_ancestor(abs_target)
-        or (not target.is_absolute() and has_symlink_ancestor(Path.cwd()))
-    ):
-        return {
-            "ok": False,
-            "host": "dsh",
-            "reason": "DeepSeek Harness plugin path cannot be or live under a symbolic link.",
-        }
-    for candidate in (target, locale_dir, *bundle_files):
-        if is_link(candidate):
-            return {
-                "ok": False,
-                "host": "dsh",
-                "reason": "DeepSeek Harness plugin path cannot be a symbolic link.",
-            }
-    try:
-        refuse_repo_write(abs_target)
-        for file_path in bundle_files:
-            refuse_repo_write(file_path)
-    except RepoSaveRefused as exc:
-        return {"ok": False, "host": "dsh", "reason": str(exc)}
 
     try:
-        package_json = json.dumps(render_dsh_package_json(), indent=2) + "\n"
-        cordis_patch = render_dsh_cordis_patch(reviewer=reviewer, which=which)
-        locale_json = json.dumps(render_dsh_locale_en(reviewer=reviewer), indent=2) + "\n"
-        icon_svg = render_dsh_icon_svg()
-        readme_md = render_dsh_readme(reviewer=reviewer, profile=resolved_profile)
-    except ValueError as exc:
+        bundle = render_dsh_bundle(
+            package_name=validated_package,
+            reviewer=reviewer,
+            profile=resolved_profile,
+            which=which,
+            interpreter=interpreter,
+        )
+        written_paths = write_dsh_bundle(target, bundle)
+    except (ValueError, RepoSaveRefused) as exc:
         return {"ok": False, "host": "dsh", "reason": str(exc)}
-
-    replace_text(package_path, package_json, mkdir=True, host_config=True)
-    replace_text(patch_path, cordis_patch, mkdir=True, host_config=True)
-    replace_text(locale_path, locale_json, mkdir=True, host_config=True)
-    replace_text(icon_path, icon_svg, mkdir=True, host_config=True)
-    replace_text(readme_path, readme_md, mkdir=True, host_config=True)
 
     servers = [DSH_WRITER_SERVER_NAME]
     if reviewer:
         servers.append(DSH_REVIEWER_SERVER_NAME)
-    written = [str(path) for path in bundle_files]
+    written = [str(path) for path in written_paths]
 
     base_result: dict[str, Any] = {
         "ok": True,
         "host": "dsh",
-        "package_name": DSH_PACKAGE_NAME,
+        "package_name": validated_package,
         "profile": resolved_profile,
         "plugin_dir": str(target),
         "dsh_home": str(effective_home),
@@ -628,13 +939,29 @@ def attach_dsh_plugin(
         sub_env["DSH_NODE_EXECUTABLE"] = node_exe
 
     run_cmd = runner or subprocess.run
-    argv = [str(cli), "plugin", "--profile", resolved_profile, "add", str(target.resolve())]
+    try:
+        argv = _prepare_dsh_cli_argv(
+            cli,
+            ["plugin", "--profile", resolved_profile, "add", str(target.resolve())],
+        )
+    except ValueError as exc:
+        return {
+            **base_result,
+            "registered": False,
+            "registration_status": "cli_failed",
+            "cli_path": str(cli),
+            "detail": redaction.scrub(str(exc)),
+            "next_step": _manual_add_next_step(target),
+        }
+
     try:
         completed = run_cmd(
             argv,
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_DSH_CLI_TIMEOUT_SECONDS,
             env=sub_env,
         )
@@ -673,7 +1000,7 @@ def attach_dsh_plugin(
     verified, verify_reason = _verify_dsh_profile_registration(
         effective_home,
         resolved_profile,
-        DSH_PACKAGE_NAME,
+        validated_package,
     )
     if not verified:
         return {

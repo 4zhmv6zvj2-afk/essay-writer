@@ -706,6 +706,8 @@ def _refresh_dsh_plugin() -> dict[str, Any] | None:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=120,
             env=env,
         )

@@ -884,10 +884,17 @@ def test_refresh_dsh_plugin_skips_when_absent_and_refreshes_when_installed(
         encoding="utf-8",
     )
     monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
-    seen: list[tuple[list[str], dict[str, str]]] = []
+    seen: list[tuple[list[str], dict[str, str], str | None, str | None]] = []
 
     def fake_run(argv, **kwargs):
-        seen.append((list(argv), dict(kwargs.get("env") or {})))
+        seen.append(
+            (
+                list(argv),
+                dict(kwargs.get("env") or {}),
+                kwargs.get("encoding"),
+                kwargs.get("errors"),
+            )
+        )
 
         class _Result:
             returncode = 0
@@ -901,6 +908,8 @@ def test_refresh_dsh_plugin_skips_when_absent_and_refreshes_when_installed(
     assert refreshed == {"ok": True, "host": "dsh", "written": ["package.json"]}
     assert seen[0][0] == [sys.executable, "-m", "essay_writer", "--attach-dsh"]
     assert seen[0][1]["ESSAY_WRITER_INTERPRETER"] == sys.executable
+    assert seen[0][2] == "utf-8"
+    assert seen[0][3] == "replace"
 
     # Installed bundle without reviewer -> preserves --no-reviewer.
     (plugin_dir / "cordis.patch.yml").write_text(
