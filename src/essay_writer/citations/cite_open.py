@@ -3555,7 +3555,7 @@ def _read_confined_pdf_bytes(path: Path, *, essay_id: str | None = None) -> byte
         if target.is_symlink() or target.suffix.lower() != ".pdf":
             return None
 
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(target, flags)
     except OSError:

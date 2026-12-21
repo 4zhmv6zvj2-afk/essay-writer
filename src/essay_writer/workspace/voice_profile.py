@@ -280,6 +280,7 @@ def _read_bounded_bytes_no_symlink(path: Path, max_bytes: int) -> bytes | None:
         flags |= os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    flags |= getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:

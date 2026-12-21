@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -10,11 +11,12 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, ClassVar, Final
 
 from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
 from decision_model.types import TextScrubber
@@ -31,10 +33,121 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback
     _fcntl = None  # type: ignore[assignment]
 
-try:
+if sys.platform == "win32":  # pragma: no cover - Windows LockFileEx
+    import ctypes as _ctypes
     import msvcrt as _msvcrt
-except ImportError:  # pragma: no cover - POSIX
-    _msvcrt = None  # type: ignore[assignment]
+    from ctypes import wintypes as _wintypes
+
+    _LOCKFILE_EXCLUSIVE_LOCK: Final[int] = 0x00000002
+    _ERROR_LOCK_VIOLATION: Final[int] = 33
+
+    class _OverlappedOffset(_ctypes.Structure):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("Offset", _wintypes.DWORD),
+            ("OffsetHigh", _wintypes.DWORD),
+        ]
+
+    class _OverlappedUnion(_ctypes.Union):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("s", _OverlappedOffset),
+            ("Pointer", _ctypes.c_void_p),
+        ]
+
+    class _Overlapped(_ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("Internal", _ctypes.c_size_t),
+            ("InternalHigh", _ctypes.c_size_t),
+            ("u", _OverlappedUnion),
+            ("hEvent", _ctypes.c_void_p),
+        ]
+
+    _WIN32_K32_LOCK = threading.Lock()
+    _WIN32_K32: Any = None
+
+    def _win32_kernel32() -> Any:
+        global _WIN32_K32
+        if _WIN32_K32 is not None:
+            return _WIN32_K32
+        with _WIN32_K32_LOCK:
+            if _WIN32_K32 is None:
+                k32 = _ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.LockFileEx.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_Overlapped),
+                ]
+                k32.LockFileEx.restype = _wintypes.BOOL
+                k32.UnlockFileEx.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_Overlapped),
+                ]
+                k32.UnlockFileEx.restype = _wintypes.BOOL
+                _WIN32_K32 = k32
+        return _WIN32_K32
+
+    def _win32_osfhandle(fd: int) -> _ctypes.c_void_p:
+        raw = _msvcrt.get_osfhandle(fd)
+        invalid = (1 << (_ctypes.sizeof(_ctypes.c_void_p) * 8)) - 1
+        if raw in (-1, 0, invalid):
+            raise OSError(errno.EBADF, "Invalid Win32 file handle")
+        return _ctypes.c_void_p(raw)
+
+    def _win32_lock_ex(fd: int) -> None:
+        k32 = _win32_kernel32()
+        handle = _win32_osfhandle(fd)
+        overlapped = _Overlapped()
+        if not k32.LockFileEx(handle, _LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, _ctypes.byref(overlapped)):
+            err = _ctypes.get_last_error()
+            if err == _ERROR_LOCK_VIOLATION:
+                raise BlockingIOError(errno.EAGAIN, _ctypes.FormatError(err), None, err)
+            raise _ctypes.WinError(err)
+
+    def _win32_unlock_ex(fd: int) -> None:
+        k32 = _win32_kernel32()
+        handle = _win32_osfhandle(fd)
+        overlapped = _Overlapped()
+        if not k32.UnlockFileEx(handle, 0, 1, 0, _ctypes.byref(overlapped)):
+            raise _ctypes.WinError(_ctypes.get_last_error())
+
+else:
+    _ctypes = None
+    _msvcrt = None
+    _wintypes = None
+
+    def _win32_lock_ex(fd: int) -> None:
+        del fd
+        raise RuntimeError("No cross-process file locking mechanism available on this platform")
+
+    def _win32_unlock_ex(fd: int) -> None:
+        del fd
+
+
+_REPLACE_BACKOFF_SECONDS: Final[tuple[float, ...]] = (0.02, 0.04, 0.08, 0.12, 0.16)
+_RETRYABLE_REPLACE_WINERRORS: Final[frozenset[int]] = frozenset({5, 32, 33})
+
+
+def _atomic_replace(src: Path, dst: Path) -> None:
+    attempt = 0
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            is_retryable_win = sys.platform == "win32" and (
+                isinstance(exc, PermissionError)
+                or getattr(exc, "winerror", None) in _RETRYABLE_REPLACE_WINERRORS
+            )
+            if not is_retryable_win or attempt >= len(_REPLACE_BACKOFF_SECONDS):
+                raise
+            time.sleep(_REPLACE_BACKOFF_SECONDS[attempt])
+            attempt += 1
 
 
 def has_any_float(obj: Any, *, max_depth: int = 32) -> bool:
@@ -237,7 +350,13 @@ def _open_dir_fd_nofollow(directory: Path) -> int | None:
 def _cross_process_lock(lock_path: Path) -> Iterator[None]:
     if _has_symlink_ancestor(lock_path):
         raise OSError("Cache lock path cannot traverse symlinks")
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
     fd = os.open(lock_path, flags, 0o600)
@@ -245,7 +364,6 @@ def _cross_process_lock(lock_path: Path) -> Iterator[None]:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("Cache lock path is not a regular file")
         fcntl_mod: Any = _fcntl
-        msvcrt_mod: Any = _msvcrt
         if fcntl_mod is not None:
             fcntl_mod.flock(fd, fcntl_mod.LOCK_EX)
             try:
@@ -253,15 +371,13 @@ def _cross_process_lock(lock_path: Path) -> Iterator[None]:
             finally:
                 with contextlib.suppress(OSError):
                     fcntl_mod.flock(fd, fcntl_mod.LOCK_UN)
-        elif msvcrt_mod is not None and sys.platform == "win32":
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt_mod.locking(fd, msvcrt_mod.LK_LOCK, 1)
+        elif sys.platform == "win32" and _ctypes is not None and _msvcrt is not None:
+            _win32_lock_ex(fd)
             try:
                 yield
             finally:
                 with contextlib.suppress(OSError):
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt_mod.locking(fd, msvcrt_mod.LK_UNLCK, 1)
+                    _win32_unlock_ex(fd)
         else:
             raise RuntimeError("No cross-process file locking mechanism available on this platform")
     finally:
@@ -346,7 +462,11 @@ class HardenedFileCacheStore:
                 try:
                     fd = os.open(
                         self._filename,
-                        os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                        os.O_RDONLY
+                        | os.O_NOFOLLOW
+                        | getattr(os, "O_CLOEXEC", 0)
+                        | getattr(os, "O_BINARY", 0)
+                        | getattr(os, "O_NOINHERIT", 0),
                         dir_fd=dir_fd,
                     )
                 except OSError:
@@ -359,7 +479,12 @@ class HardenedFileCacheStore:
                     return None
                 if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
                     return None
-                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                flags = (
+                    os.O_RDONLY
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_BINARY", 0)
+                    | getattr(os, "O_NOINHERIT", 0)
+                )
                 try:
                     fd = os.open(path, flags)
                 except OSError:
@@ -473,7 +598,7 @@ class HardenedFileCacheStore:
         )
         tmp_path = Path(tmp_name)
         try:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(AttributeError, OSError):
                 os.fchmod(fd, 0o600)
             view = memoryview(encoded)
             written = 0
@@ -493,8 +618,8 @@ class HardenedFileCacheStore:
                     raise OSError("Cache path is not a regular file")
             except FileNotFoundError:
                 pass
-            os.replace(tmp_path, self.cache_path)
-            with contextlib.suppress(OSError):
+            _atomic_replace(tmp_path, self.cache_path)
+            with contextlib.suppress(AttributeError, OSError):
                 os.chmod(self.cache_path, 0o600)
         except Exception:
             if fd >= 0:

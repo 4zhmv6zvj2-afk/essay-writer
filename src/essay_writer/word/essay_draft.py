@@ -80,6 +80,7 @@ from essay_writer.word.draft_length import HOUSE_MODEL, student_review_text, tri
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import (
     NEW_FILE_MODE,
+    atomic_replace,
     refuse_repo_write,
     replace_bytes,
     replace_text,
@@ -307,7 +308,7 @@ def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
         with temporary.open("rb") as written:
             os.fsync(written.fileno())
         os.chmod(temporary, NEW_FILE_MODE)
-        os.replace(temporary, target)
+        atomic_replace(temporary, target)
         replaced = True
     finally:
         if not replaced:

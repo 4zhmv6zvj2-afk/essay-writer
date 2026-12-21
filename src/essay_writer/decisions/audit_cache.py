@@ -534,7 +534,7 @@ def _read_bounded_json_dict(
         or st.st_size > max_bytes
     ):
         return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = (
             os.open(path.name if isinstance(path, Path) else path, flags, dir_fd=dir_fd)

@@ -42,6 +42,9 @@ def _isolated_home(tmp_path_factory):
     reset_audit_cache_for_tests()
     with pytest.MonkeyPatch.context() as mp:
         mp.setenv("HOME", str(isolated_home))
+        mp.setenv("USERPROFILE", str(isolated_home))
+        mp.setenv("APPDATA", str(isolated_home / "AppData" / "Roaming"))
+        mp.setenv("LOCALAPPDATA", str(isolated_home / "AppData" / "Local"))
         mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
         mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
         mp.setenv("CLOUDSDK_CONFIG", str(isolated_home / ".config" / "gcloud"))
@@ -85,6 +88,9 @@ def workspace(tmp_path):
     with pytest.MonkeyPatch.context() as mp:
         with workspace_root_lock():
             mp.setenv("HOME", str(tmp_path))
+            mp.setenv("USERPROFILE", str(tmp_path))
+            mp.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
+            mp.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
             mp.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
             mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
             mp.setenv("CLOUDSDK_CONFIG", str(tmp_path / ".config" / "gcloud"))

@@ -136,7 +136,12 @@ def _open_override_fd(path: Path) -> int:
             next_fd = _step_dir_nofollow(dfd, segment, allow_os_root_link=(idx == 0))
             os.close(dfd)
             dfd = next_fd
-        leaf_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        leaf_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
         try:
             return os.open(leaf, leaf_flags, dir_fd=dfd)
         except OSError as exc:

@@ -61,6 +61,22 @@ def test_macos_job_runs_the_3_15_line() -> None:
     assert "check-latest: true" in job
 
 
+def test_windows_job_runs_the_3_15_line_on_non_docs_prs() -> None:
+    workflow = CI.read_text(encoding="utf-8")
+    changes = _job(workflow, "changes")
+    windows = _job(workflow, "test-windows")
+    assert "runs-on: windows-latest" in windows
+    assert 'python-version: "3.15"' in windows
+    assert "check-latest: true" in windows
+    assert "needs: changes" in windows
+    assert "github.event_name != 'pull_request'" in windows
+    assert "needs.changes.outputs.windows == 'true'" in windows
+    assert "needs.changes.result != 'success'" in windows
+    assert "windows=true" in changes
+    assert "windows=false" in changes
+    assert "tests/test_windows_core_durability.py" in windows
+
+
 def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
     workflow = CI.read_text(encoding="utf-8")
     changes = _job(workflow, "changes")
@@ -75,6 +91,7 @@ def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
         "src/essay_writer/mcp/server_vnext.py",
         "src/essay_writer/word/render.py",
         "src/essay_writer/workspace/paths.py",
+        "src/essay_writer/workspace/durable.py",
         "src/essay_writer/install/setup.py",
         "src/essay_writer/server.py",
         "pyproject.toml",

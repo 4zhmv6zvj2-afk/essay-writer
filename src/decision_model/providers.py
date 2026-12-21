@@ -66,7 +66,7 @@ def read_adc_authorized_user_file(
         return None
     if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > max_bytes:
         return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(adc_path, flags)
     except OSError:

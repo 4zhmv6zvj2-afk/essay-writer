@@ -617,22 +617,34 @@ def _non_docstring_string_literals(tree: ast.Module) -> list[str]:
 
 
 def test_fcntl_is_owned_by_durable() -> None:
-    """Only workspace/durable.py imports fcntl (zero shadow file-lock implementations)."""
-    importers: list[str] = []
+    """Only workspace/durable.py imports fcntl or msvcrt (zero shadow file-lock implementations)."""
+    fcntl_importers: list[str] = []
+    msvcrt_importers: list[str] = []
     for module_id, path in sorted(_modules().items()):
         if module_id == "_vendor" or module_id.startswith("_vendor."):
             continue
         tree = _parse_module(path)
+        found_fcntl = False
+        found_msvcrt = False
         for node in ast.walk(tree):
-            if isinstance(node, ast.Import) and any(
-                alias.name == "fcntl" or alias.name.startswith("fcntl.") for alias in node.names
-            ):
-                importers.append(module_id)
-                break
-            if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "fcntl":
-                importers.append(module_id)
-                break
-    assert importers == ["workspace.durable"]
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "fcntl" or alias.name.startswith("fcntl."):
+                        found_fcntl = True
+                    if alias.name == "msvcrt" or alias.name.startswith("msvcrt."):
+                        found_msvcrt = True
+            elif isinstance(node, ast.ImportFrom):
+                root = (node.module or "").split(".")[0]
+                if root == "fcntl":
+                    found_fcntl = True
+                elif root == "msvcrt":
+                    found_msvcrt = True
+        if found_fcntl:
+            fcntl_importers.append(module_id)
+        if found_msvcrt:
+            msvcrt_importers.append(module_id)
+    assert fcntl_importers == ["workspace.durable"]
+    assert msvcrt_importers == ["workspace.durable"]
 
 
 def test_no_cross_module_private_symbol_imports() -> None:
@@ -785,7 +797,6 @@ INTENTIONAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
 
 INTENTIONAL_EXTERNAL_LAZY_IMPORTS: frozenset[tuple[str, str]] = frozenset(
     {
-        ("install.update", "msvcrt"),
         ("research.safe_url", "certifi"),
         ("word.docx_primitives", "docx.styles"),
         ("workspace.files", "pypdfium2"),

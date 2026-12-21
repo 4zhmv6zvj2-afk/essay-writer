@@ -287,6 +287,7 @@ def read_docx_bytes_bounded(path: Path, *, max_bytes: int | None = None) -> byte
         flags |= os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    flags |= getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(source, flags)
     except OSError as exc:

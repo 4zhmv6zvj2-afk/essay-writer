@@ -30,7 +30,7 @@ from essay_writer.diagnostics.redaction import (
     scrub,
     secret_values,
 )
-from essay_writer.workspace.durable import file_lock
+from essay_writer.workspace.durable import atomic_replace, file_lock, harden_private_fd
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir
 
 MAX_LINES = 200
@@ -333,7 +333,7 @@ def _can_append(debug_path: Path, events_path: Path) -> bool:
         if rotated_path.is_symlink():
             return False
         try:
-            os.replace(live, rotated_path)
+            atomic_replace(live, rotated_path)
             try:
                 os.chmod(rotated_path, 0o600)
             except OSError:
@@ -346,17 +346,20 @@ def _can_append(debug_path: Path, events_path: Path) -> bool:
 def _append_private_line(path: Path, line: str) -> None:
     if path.is_symlink():
         raise OSError(f"Refusing to append to symlink log file: {path.name}")
-    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_APPEND
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
     fd = os.open(path, flags, 0o600)
     try:
-        try:
-            os.fchmod(fd, 0o600)
-        except AttributeError:
-            pass
+        harden_private_fd(fd, 0o600)
         payload = (line + "\n").encode("utf-8")
         view = memoryview(payload)
         while view:
