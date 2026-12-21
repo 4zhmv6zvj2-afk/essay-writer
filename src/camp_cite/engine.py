@@ -91,22 +91,8 @@ from camp_cite.styles.base import (
 # Strictly linear-time regexes (bounded windows & possessive quantifiers)
 # ---------------------------------------------------------------------------
 
-_ISO_YMD_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-_ISO_YM_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})-(\d{2})$")
-_ISO_YMD_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{4})-(\d{2})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(?:(\d{2})-)?(\d{2})$"
-)
-_ISO_YM_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(\d{4})-(\d{2})\s*+[/\u2013\u2014]\s*+(?:(\d{4})-)?(\d{2})$"
-)
-_YEAR_RANGE_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:ca\.\s*+)?(\d{1,4})\s*+[/\-\u2013\u2014]\s*+(\d{1,4})$", re.IGNORECASE
-)
-_CIRCA_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^ca\.\s*+(\d{1,4})\b", re.IGNORECASE)
-_YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(\d{4})\b")
 _PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
 
-_PAREN_WINDOW_RE: Final[re.Pattern[str]] = re.compile(r"\(([^()]{4,220})\)")
 _YEAR_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\d)((?:(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?)(?!\d)"
     r"|\b(n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?![A-Za-z0-9])",
@@ -143,156 +129,6 @@ _NARRATIVE_YEAR_START_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?P<abbr>[A-Z][A-Z0-9&.\-]{1,15}),\s*+)?"
     r"(?P<year>(?:(?:(?i:ca\.)\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?))"
     r"(?![A-Za-z0-9])",
-)
-_WORD_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z\u00C0-\u024F'-]{2,40}")
-
-_NON_AUTHOR_FIRST_WORDS: Final[frozenset[str]] = frozenset(
-    {
-        "in",
-        "since",
-        "from",
-        "around",
-        "about",
-        "during",
-        "between",
-        "circa",
-        "ca",
-        "born",
-        "died",
-        "founded",
-        "est",
-        "aged",
-        "until",
-        "before",
-        "after",
-        "by",
-        "for",
-        "of",
-        "on",
-        "at",
-        "to",
-        "over",
-        "under",
-        "near",
-        "through",
-        "figure",
-        "fig",
-        "table",
-        "section",
-        "chapter",
-        "appendix",
-        "appendices",
-        "annex",
-        "phase",
-        "stage",
-        "step",
-        "version",
-        "page",
-        "pp",
-        "gdp",
-        "budget",
-        "survey",
-        "report",
-        "act",
-        "policy",
-        "strategy",
-        "model",
-        "framework",
-        "theory",
-        "hypothesis",
-        "example",
-        "data",
-        "evidence",
-        "study",
-        "review",
-        "results",
-        "result",
-        "conclusion",
-        "conclusions",
-        "introduction",
-        "discussion",
-        "methods",
-        "methodology",
-        "abstract",
-        "summary",
-        "analysis",
-        "findings",
-        "finding",
-        "overview",
-        "background",
-        "context",
-        "plan",
-        "draft",
-        "chart",
-        "graph",
-        "box",
-        "note",
-        "part",
-        "unit",
-        "term",
-        "level",
-        "band",
-        "group",
-        "sample",
-        "period",
-        "decade",
-        "century",
-        "year",
-        "years",
-        "the",
-        "this",
-        "that",
-        "these",
-        "those",
-        "a",
-        "an",
-        "and",
-        "or",
-        "but",
-        "as",
-        "if",
-        "when",
-        "while",
-        "where",
-        "with",
-        "without",
-        "winter",
-        "summer",
-        "spring",
-        "autumn",
-        "fall",
-        "january",
-        "february",
-        "march",
-        "april",
-        "may",
-        "june",
-        "july",
-        "august",
-        "september",
-        "october",
-        "november",
-        "december",
-    }
-)
-
-_PROSE_CLAUSE_MARKERS: Final[tuple[str, ...]] = (
-    " was ",
-    " were ",
-    " is ",
-    " are ",
-    " rose ",
-    " fell ",
-    " had ",
-    " have ",
-    " has ",
-    " changed ",
-    " alone",
-    " percent",
-    "%",
-    "=",
-    "<",
-    ">",
 )
 
 _NON_REGISTRY_TITLE_TYPES: Final[frozenset[SourceType]] = frozenset(
@@ -453,14 +289,6 @@ def _clean_str(value: object) -> str:
     if isinstance(value, (int, str)):
         return str(value).strip()
     return ""
-
-
-def _is_truthy_flag(value: object) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().casefold() == "true"
-    return False
 
 
 def _looks_like_doi_string(raw: str) -> bool:

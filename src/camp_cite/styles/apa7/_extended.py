@@ -407,9 +407,6 @@ def is_av_episode(card: SourceCard) -> bool:
     return True
 
 
-_is_av_episode = is_av_episode
-
-
 def _jurisdiction_is_obvious(jurisdiction: str, combined_legal_text: str) -> bool:
     if not jurisdiction:
         return True

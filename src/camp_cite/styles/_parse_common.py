@@ -54,7 +54,6 @@ PAGE_SPAN_PATTERN: Final[str] = (
     rf"|{ROMAN_PAGE_PATTERN}(?:\s*+[-\u2013\u2014]\s*+{ROMAN_PAGE_PATTERN})?)"
 )
 
-_PAREN_WINDOW_RE: Final[re.Pattern[str]] = re.compile(r"\(([^()]{3,240})\)")
 _YEAR_CORE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\d)((?:(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?)(?!\d)"
     r"|\b(n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?![A-Za-z0-9])",
