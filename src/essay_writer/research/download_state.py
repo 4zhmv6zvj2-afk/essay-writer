@@ -28,6 +28,7 @@ BUCKET_LABELS = {
     "html-abstract": "HTML abstract page",
     "404": "Not found (404)",
     "paywall": "Paywall",
+    "bot-blocked": "Blocked automated download (try opening in browser)",
     "empty": "Empty download",
     "not-pdf": "Not a PDF",
     "leftover": "Still needs a PDF",
@@ -43,6 +44,7 @@ class DownloadCandidate(TypedDict, total=False):
     url: Required[str]
     doi: str
     title: str
+    fallback_urls: list[str]
 
 
 class SavedPaperRow(TypedDict, total=False):
@@ -65,6 +67,8 @@ class DownloadFailureRow(TypedDict, total=False):
     doi: str
     title: str
     path: str
+    reason: str
+    http_status: int
     read_gaps: list[dict[str, object]]
 
 

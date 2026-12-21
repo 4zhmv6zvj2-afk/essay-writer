@@ -25,6 +25,7 @@ import contextvars
 import hashlib
 import http.client
 import re
+import socket
 import threading
 import urllib.error
 import urllib.parse
@@ -34,6 +35,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from essay_writer import __version__
 from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
@@ -59,6 +61,8 @@ from essay_writer.research.download_state import (
     save_download_state,
     web_address,
 )
+from essay_writer.research.oa_links import extract_html_pdf_url
+from essay_writer.research.registry_parse import scrub_registry_text
 from essay_writer.research.search_state import (
     enrich_candidate_rows,
     is_retracted_in_index,
@@ -109,6 +113,9 @@ PAPER_TIMEOUT = 20.0
 MAX_CANDIDATES_PER_RUN = 60
 MAX_RUN_BYTES = 250 * 1024 * 1024
 MAX_DOWNLOAD_WORKERS = 4
+MAX_FALLBACK_URLS = 4
+USER_AGENT = f"essay-writer/{__version__} (+https://github.com/4zhmv6zvj2-afk/essay-writer)"
+DOWNLOAD_ACCEPT = "application/pdf,application/octet-stream;q=0.9,text/html;q=0.8,*/*;q=0.5"
 
 _HOST_LOCKS_GUARD = threading.Lock()
 _HOST_LOCKS: dict[str, threading.Lock] = {}
@@ -138,6 +145,19 @@ _PAYWALL_MARKERS = (
     "institutional access required",
     "sign in via your institution",
 )
+_BOT_BLOCKED_MARKERS = (
+    "just a moment",
+    "cf-chl",
+    "attention required",
+    "verify you are human",
+    "checking your browser",
+    "ddos-guard",
+    "incapsula",
+    "access denied",
+    "captcha",
+    "bot detection",
+    "enable javascript and cookies",
+)
 BUCKET_LABELS = BUCKET_LABELS
 
 
@@ -161,6 +181,11 @@ def _paywall_text(body: bytes) -> bool:
     return any(marker in text for marker in _PAYWALL_MARKERS)
 
 
+def _bot_blocked_text(body: bytes) -> bool:
+    text = body[:8192].decode("utf-8", errors="ignore").casefold()
+    return any(marker in text for marker in _BOT_BLOCKED_MARKERS)
+
+
 def _has_valid_pdf_structure(raw: bytes) -> bool:
     if not readable_pdf(raw):
         return False
@@ -170,7 +195,7 @@ def _has_valid_pdf_structure(raw: bytes) -> bool:
 
 
 def classify_download(status: int, content_type: str | None, body: bytes) -> str:
-    """Return paper, html-abstract, 404, paywall, empty, read-gap, or not-pdf.
+    """Return paper, html-abstract, 404, paywall, bot-blocked, empty, read-gap, or not-pdf.
 
     A paper requires HTTP 2xx, PDF magic, complete PDF structure, and a non-HTML
     content-type. HTML served as application/pdf is an HTML abstract page.
@@ -180,7 +205,13 @@ def classify_download(status: int, content_type: str | None, body: bytes) -> str
     kind = content_type_base(content_type)
     if code in {404, 410}:
         return "404"
-    if code in {401, 402, 403}:
+    if code in {401, 402}:
+        return "paywall"
+    if code == 403:
+        if _paywall_text(raw):
+            return "paywall"
+        if _bot_blocked_text(raw):
+            return "bot-blocked"
         return "paywall"
     if code == 429 and safe_url.is_quota_cap_body(raw):
         return "paywall"
@@ -205,31 +236,108 @@ def classify_download(status: int, content_type: str | None, body: bytes) -> str
     return "not-pdf"
 
 
+def _scrub_reason(reason: str | None) -> str | None:
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    cleaned = scrub_registry_text(reason.strip())[:120].strip()
+    return cleaned or None
+
+
+def _classify_fetch_error(exc: BaseException) -> tuple[str, int]:
+    """Map fetch exceptions onto scrubbed structured reason strings and optional HTTP status."""
+    if isinstance(exc, safe_url.TooLarge):
+        return "too-large", 0
+    if isinstance(exc, safe_url.BlockedURL):
+        text = str(exc)
+        if text == safe_url.REDIRECT_COPY:
+            return "redirect-limit", 0
+        if text == safe_url.DNS_COPY:
+            return "dns", 0
+        return "blocked-url", 0
+    if isinstance(exc, safe_url.GaveUp):
+        status = exc.status or 0
+        if status == 429:
+            return "http-429", 429
+        if 500 <= status <= 599:
+            return "http-5xx", status
+        text = str(exc)
+        if text == safe_url.TIMEOUT_COPY:
+            return "timeout", status
+        if text == safe_url.DNS_COPY:
+            return "dns", status
+        if text == safe_url.RATE_COPY:
+            return "http-429", status or 429
+        if text == safe_url.SERVER_COPY:
+            return "http-5xx", status
+        return "network-error", status
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return "timeout", 0
+    if isinstance(exc, socket.gaierror):
+        return "dns", 0
+    if isinstance(exc, urllib.error.HTTPError):
+        status = int(exc.code or 0)
+        if status == 429:
+            return "http-429", 429
+        if 500 <= status <= 599:
+            return "http-5xx", status
+        return (f"http-{status}" if status else "network-error"), status
+    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, BaseException):
+        return _classify_fetch_error(exc.reason)
+    return "network-error", 0
+
+
+def _fetch_url_rich(
+    url: str,
+    *,
+    max_bytes: int | None = None,
+) -> tuple[int, str | None, bytes, str, str | None]:
+    """GET one address returning (status, content_type, body, final_url, reason).
+
+    Uses ephemeral per-call cookies, bounded retries with deadline, and
+    scrubbed structured failure reasons.
+    """
+    cap = MAX_PAPER_BYTES if max_bytes is None else min(MAX_PAPER_BYTES, max(1, int(max_bytes)))
+    try:
+        with safe_url.open_url(
+            url,
+            timeout=PAPER_TIMEOUT,
+            max_bytes=cap,
+            max_attempts=3,
+            deadline_seconds=PAPER_TIMEOUT * 2,
+            use_ephemeral_cookies=True,
+            headers={
+                "User-Agent": USER_AGENT,
+                "Accept": DOWNLOAD_ACCEPT,
+            },
+        ) as response:
+            header = response.headers.get("Content-Type") if response.headers is not None else None
+            status = int(response.status or 200)
+            body = response.read()
+            final_url = str(getattr(response, "url", "") or url)
+            reason: str | None = None
+            if status == 429:
+                reason = "http-429"
+            elif 500 <= status <= 599:
+                reason = "http-5xx"
+            elif 400 <= status <= 499:
+                reason = f"http-{status}"
+            return status, header, body, final_url, _scrub_reason(reason)
+    except _FETCH_ERRORS as exc:
+        reason, status = _classify_fetch_error(exc)
+        return status, None, b"", url, _scrub_reason(reason)
+
+
 def fetch_url(url: str) -> tuple[int, str | None, bytes]:
     """GET one address. Network failure or a blocked URL is an empty download.
 
     The address goes through safe_url, so a private host, a bad redirect, or a
     body over the paper cap is an empty download rather than an exception.
     """
-    try:
-        with safe_url.open_url(
-            url,
-            timeout=PAPER_TIMEOUT,
-            max_bytes=MAX_PAPER_BYTES,
-            max_attempts=1,
-            headers={"User-Agent": "essay-writer"},
-        ) as response:
-            header = response.headers.get("Content-Type") if response.headers is not None else None
-            return int(response.status or 200), header, response.read()
-    except (
-        safe_url.Refused,
-        urllib.error.URLError,
-        http.client.HTTPException,
-        TimeoutError,
-        OSError,
-        ValueError,
-    ):
-        return 0, None, b""
+    status, header, body, _final_url, _reason = _fetch_url_rich(url)
+    return status, header, body
+
+
+_DEFAULT_FETCH_URL = fetch_url
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -325,12 +433,24 @@ def _live_papers(essay_id: str, papers: list[SavedPaperRow]) -> list[SavedPaperR
     return kept
 
 
-def _failure_row(candidate: DownloadCandidate, bucket: str, attempts: int) -> DownloadFailureRow:
+def _failure_row(
+    candidate: DownloadCandidate,
+    bucket: str,
+    attempts: int,
+    *,
+    reason: str | None = None,
+    http_status: int = 0,
+) -> DownloadFailureRow:
     row: DownloadFailureRow = {"url": candidate["url"], "bucket": bucket, "attempts": attempts}
     if candidate.get("doi"):
         row["doi"] = candidate["doi"]
     if candidate.get("title"):
         row["title"] = candidate["title"]
+    scrubbed_reason = _scrub_reason(reason)
+    if scrubbed_reason:
+        row["reason"] = scrubbed_reason
+    if isinstance(http_status, int) and not isinstance(http_status, bool) and http_status > 0:
+        row["http_status"] = http_status
     return row
 
 
@@ -566,6 +686,17 @@ def _normalise_candidates(candidates: Sequence[Mapping[str, object]]) -> list[Do
             item["doi"] = doi.strip()
         if isinstance(title, str) and title.strip():
             item["title"] = title.strip()
+        raw_fallbacks = raw.get("fallback_urls")
+        if isinstance(raw_fallbacks, Sequence) and not isinstance(raw_fallbacks, (str, bytes)):
+            clean_fallbacks: list[str] = []
+            for entry in raw_fallbacks:
+                fb = web_address(entry)
+                if fb and fb != url and fb not in clean_fallbacks:
+                    clean_fallbacks.append(fb)
+                if len(clean_fallbacks) >= MAX_FALLBACK_URLS:
+                    break
+            if clean_fallbacks:
+                item["fallback_urls"] = clean_fallbacks
         chosen.append(item)
     return chosen
 
@@ -623,11 +754,14 @@ def _commit_candidate(
     moment: datetime,
     now: datetime | None,
     live_mark: datetime | None,
+    reason: str | None = None,
+    http_status: int = 0,
+    bytes_read: int | None = None,
 ) -> tuple[int, datetime | None, bool]:
     """Apply one fetched candidate to state in deterministic input order."""
     url = candidate["url"]
     fetched.append(url)
-    run_bytes += len(body)
+    run_bytes += len(body) if bytes_read is None else max(len(body), bytes_read)
     if run_bytes > MAX_RUN_BYTES:
         state["stopped"] = True
         state["stop_reason"] = "budget"
@@ -636,7 +770,16 @@ def _commit_candidate(
         saved = _save_pdf(essay_id, candidate, body, state["papers"])
         if saved is None:
             attempts[url] = attempts.get(url, 0) + 1
-            _upsert_failure(state["failures"], _failure_row(candidate, "empty", attempts[url]))
+            _upsert_failure(
+                state["failures"],
+                _failure_row(
+                    candidate,
+                    "empty",
+                    attempts[url],
+                    reason=reason or "invalid-pdf",
+                    http_status=http_status,
+                ),
+            )
         else:
             state["failures"] = [item for item in state["failures"] if item.get("url") != url]
             state["papers"].append(saved)
@@ -644,18 +787,22 @@ def _commit_candidate(
             stamp_now = moment if now is not None else datetime.now(UTC)
             live_mark = stamp_now
             state["last_useful_at"] = _stamp(stamp_now)
-        if attempts.get(url, 0) >= MAX_ATTEMPTS:
-            state["stopped"] = True
-            state["stop_reason"] = "retries"
-            return run_bytes, live_mark, True
         return run_bytes, live_mark, False
     attempts[url] = attempts.get(url, 0) + 1
-    _upsert_failure(state["failures"], _failure_row(candidate, bucket, attempts[url]))
-    if attempts[url] >= MAX_ATTEMPTS:
-        state["stopped"] = True
-        state["stop_reason"] = "retries"
-        return run_bytes, live_mark, True
+    _upsert_failure(
+        state["failures"],
+        _failure_row(
+            candidate,
+            bucket,
+            attempts[url],
+            reason=reason,
+            http_status=http_status,
+        ),
+    )
     return run_bytes, live_mark, False
+
+
+_CandidateOutcome = tuple[str, bytes, str | None, int, int]
 
 
 def _run_work_loop(
@@ -672,6 +819,7 @@ def _run_work_loop(
     moment: datetime,
     now: datetime | None,
     initial_live_mark: datetime | None = None,
+    use_rich: bool = False,
 ) -> None:
     """Fetch across distinct hosts with per-host serialization and deterministic commits."""
     live_mark = (
@@ -680,6 +828,18 @@ def _run_work_loop(
         else (_parse_time(state.get("last_useful_at")) or _parse_time(state.get("started_at")))
     )
     run_bytes = 0
+    saved_new_pdf = False
+
+    def _mark_retries_if_all_exhausted(saw_exhausted: bool) -> None:
+        if state.get("stopped") or saved_new_pdf or not saw_exhausted:
+            return
+        if all(
+            item["url"] in paper_urls or attempts.get(item["url"], 0) >= MAX_ATTEMPTS
+            for item in work
+        ):
+            state["stopped"] = True
+            state["stop_reason"] = "retries"
+
     fetchable_hosts = {
         _url_host(item["url"])
         for item in work
@@ -711,7 +871,13 @@ def _run_work_loop(
                 saw_exhausted = True
                 next_idx += 1
                 continue
-            bucket, body = _fetch_bucket(url, getter)
+            bucket, body, reason, http_status, bytes_read = _fetch_candidate_with_fallbacks(
+                candidate,
+                getter,
+                use_rich=use_rich,
+                remaining_bytes=max(0, MAX_RUN_BYTES - run_bytes),
+            )
+            before_papers = len(paper_urls)
             run_bytes, live_mark, should_break = _commit_candidate(
                 essay_id,
                 candidate,
@@ -725,16 +891,21 @@ def _run_work_loop(
                 moment=moment,
                 now=now,
                 live_mark=live_mark,
+                reason=reason,
+                http_status=http_status,
+                bytes_read=bytes_read,
             )
+            if len(paper_urls) > before_papers:
+                saved_new_pdf = True
+            if attempts.get(url, 0) >= MAX_ATTEMPTS:
+                saw_exhausted = True
             if state.get("stop_reason") == "budget":
                 break
             seen.add(url)
             next_idx += 1
             if should_break:
                 break
-        if not fetched and saw_exhausted and not state.get("stopped"):
-            state["stopped"] = True
-            state["stop_reason"] = "retries"
+        _mark_retries_if_all_exhausted(saw_exhausted)
         if next_idx < len(work):
             skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
         return
@@ -743,8 +914,8 @@ def _run_work_loop(
     next_idx = 0
     saw_exhausted = False
     scheduled: set[int] = set()
-    results: dict[int, tuple[str, bytes]] = {}
-    in_flight: dict[Future[tuple[str, bytes]], tuple[int, str]] = {}
+    results: dict[int, _CandidateOutcome] = {}
+    in_flight: dict[Future[_CandidateOutcome], tuple[int, str]] = {}
     busy_hosts: set[str] = set()
     buffered_bytes = 0
     max_buffered = workers * 2
@@ -755,7 +926,8 @@ def _run_work_loop(
         return url not in paper_urls and attempts.get(url, 0) < MAX_ATTEMPTS and _http_url(url)
 
     def _drain_ready() -> None:
-        nonlocal next_idx, run_bytes, live_mark, buffered_bytes, stopped_loop, saw_exhausted
+        nonlocal next_idx, run_bytes, live_mark, buffered_bytes, stopped_loop
+        nonlocal saw_exhausted, saved_new_pdf
         while next_idx < len(work):
             if (
                 now is None
@@ -777,13 +949,15 @@ def _run_work_loop(
                 saw_exhausted = True
                 next_idx += 1
                 continue
+            reason: str | None
             if not _http_url(url):
-                bucket, body = "empty", b""
+                bucket, body, reason, http_status, bytes_read = "empty", b"", "blocked-url", 0, 0
             else:
                 if next_idx not in results:
                     return
-                bucket, body = results.pop(next_idx)
-                buffered_bytes -= len(body)
+                bucket, body, reason, http_status, bytes_read = results.pop(next_idx)
+                buffered_bytes -= max(len(body), bytes_read)
+            before_papers = len(paper_urls)
             run_bytes, live_mark, should_break = _commit_candidate(
                 essay_id,
                 candidate,
@@ -797,7 +971,14 @@ def _run_work_loop(
                 moment=moment,
                 now=now,
                 live_mark=live_mark,
+                reason=reason,
+                http_status=http_status,
+                bytes_read=bytes_read,
             )
+            if len(paper_urls) > before_papers:
+                saved_new_pdf = True
+            if attempts.get(url, 0) >= MAX_ATTEMPTS:
+                saw_exhausted = True
             if state.get("stop_reason") == "budget":
                 stopped_loop = True
                 return
@@ -818,11 +999,6 @@ def _run_work_loop(
                     if len(in_flight) >= workers:
                         break
                     if idx in scheduled:
-                        url_s = work[idx]["url"]
-                        if attempts.get(url_s, 0) + 1 >= MAX_ATTEMPTS and (
-                            idx not in results or results[idx][0] != "paper"
-                        ):
-                            break
                         continue
                     if not _needs_fetch(idx):
                         continue
@@ -830,7 +1006,8 @@ def _run_work_loop(
                         len(results) >= max_buffered or run_bytes + buffered_bytes > MAX_RUN_BYTES
                     ):
                         break
-                    url = work[idx]["url"]
+                    candidate = work[idx]
+                    url = candidate["url"]
                     host = _url_host(url)
                     if host in busy_hosts or host in seen_hosts_in_scan:
                         seen_hosts_in_scan.add(host)
@@ -838,32 +1015,31 @@ def _run_work_loop(
                     seen_hosts_in_scan.add(host)
                     scheduled.add(idx)
                     busy_hosts.add(host)
+                    remaining = max(0, MAX_RUN_BYTES - (run_bytes + buffered_bytes))
                     future = pool.submit(
                         _call_in_context,
                         bound_root,
                         contextvars.copy_context(),
-                        _fetch_bucket,
-                        url,
+                        _fetch_candidate_with_fallbacks,
+                        candidate,
                         getter,
+                        use_rich=use_rich,
+                        remaining_bytes=remaining,
                     )
                     in_flight[future] = (idx, host)
-                    if attempts.get(url, 0) + 1 >= MAX_ATTEMPTS:
-                        break
                 if not in_flight:
                     break
                 done, _pending = wait(in_flight.keys(), return_when=FIRST_COMPLETED)
                 for future in done:
                     idx, host = in_flight.pop(future)
                     busy_hosts.discard(host)
-                    bucket, body = future.result()
-                    results[idx] = (bucket, body)
-                    buffered_bytes += len(body)
+                    outcome = future.result()
+                    results[idx] = outcome
+                    buffered_bytes += max(len(outcome[1]), outcome[4])
         finally:
             for future in in_flight:
                 future.cancel()
-    if not fetched and saw_exhausted and not state.get("stopped"):
-        state["stopped"] = True
-        state["stop_reason"] = "retries"
+    _mark_retries_if_all_exhausted(saw_exhausted)
     if next_idx < len(work):
         skipped.extend(item for item in work[next_idx:] if item["url"] not in paper_urls)
 
@@ -894,6 +1070,7 @@ def run_downloads(
     if blocked:
         return blocked
     moment = _clock(now)
+    use_rich = fetch is None and fetch_url is _DEFAULT_FETCH_URL
     getter = fetch or fetch_url
     rows = _normalise_candidates(candidates)
     state = load_download_state(essay_id)
@@ -935,6 +1112,7 @@ def run_downloads(
             moment=moment,
             now=now,
             initial_live_mark=moment,
+            use_rich=use_rich,
         )
         state["seen_urls"] = sorted(seen)
         state["attempts"] = attempts
@@ -979,6 +1157,7 @@ def run_downloads(
         skipped=skipped,
         moment=moment,
         now=now,
+        use_rich=use_rich,
     )
 
     state["seen_urls"] = sorted(seen)
@@ -995,6 +1174,127 @@ def _fetch_bucket(url: str, getter: Fetch) -> tuple[str, bytes]:
     except _FETCH_ERRORS:
         return "empty", b""
     return classify_download(status, content_type, body), body or b""
+
+
+def _invoke_fetch(
+    url: str,
+    getter: Fetch,
+    *,
+    use_rich: bool,
+    remaining_bytes: int | None = None,
+) -> tuple[str, bytes, str, str | None, int]:
+    if remaining_bytes is not None and remaining_bytes <= 0:
+        return "empty", b"", url, "budget", 0
+    if not _http_url(url):
+        return "empty", b"", url, "blocked-url", 0
+    try:
+        with _host_lock(_url_host(url)):
+            if use_rich:
+                status, content_type, body, final_url, err_reason = _fetch_url_rich(
+                    url, max_bytes=remaining_bytes
+                )
+            else:
+                status, content_type, body = getter(url)
+                final_url = url
+                err_reason = None
+    except _FETCH_ERRORS as exc:
+        err_msg, err_status = _classify_fetch_error(exc)
+        return "empty", b"", url, _scrub_reason(err_msg), err_status
+    raw = body or b""
+    code = int(status or 0)
+    bucket = classify_download(code, content_type, raw)
+    reason: str | None = err_reason
+    if bucket != "paper" and reason is None and code >= 400:
+        reason = f"http-{code}"
+    return bucket, raw, final_url or url, _scrub_reason(reason), code
+
+
+def _fetch_with_html_hop(
+    url: str,
+    getter: Fetch,
+    *,
+    use_rich: bool,
+    attempted_urls: set[str],
+    remaining_bytes: int,
+) -> _CandidateOutcome:
+    """Fetch one URL and, if it returns html-abstract, follow at most one citation_pdf_url hop."""
+    if remaining_bytes <= 0:
+        return "empty", b"", "budget", 0, 0
+    attempted_urls.add(url)
+    bucket, body, resolved_url, reason, http_status = _invoke_fetch(
+        url, getter, use_rich=use_rich, remaining_bytes=remaining_bytes
+    )
+    total_bytes = len(body)
+    if bucket == "paper" or bucket != "html-abstract" or total_bytes >= remaining_bytes:
+        return bucket, body, reason, http_status, total_bytes
+    pdf_link = extract_html_pdf_url(body, resolved_url)
+    if not pdf_link or pdf_link in attempted_urls or not _http_url(pdf_link):
+        return bucket, body, reason, http_status, total_bytes
+    attempted_urls.add(pdf_link)
+    hop_bucket, hop_body, _hop_url, hop_reason, hop_status = _invoke_fetch(
+        pdf_link,
+        getter,
+        use_rich=use_rich,
+        remaining_bytes=remaining_bytes - total_bytes,
+    )
+    total_bytes += len(hop_body)
+    if hop_bucket == "paper":
+        return hop_bucket, hop_body, None, hop_status, total_bytes
+    if hop_reason == "blocked-url":
+        return bucket, body, hop_reason, http_status, total_bytes
+    return hop_bucket, hop_body, hop_reason or reason, hop_status or http_status, total_bytes
+
+
+def _fetch_candidate_with_fallbacks(
+    candidate: DownloadCandidate,
+    getter: Fetch,
+    *,
+    use_rich: bool,
+    remaining_bytes: int,
+) -> _CandidateOutcome:
+    """Fetch primary URL (+ single HTML PDF meta hop), then up to MAX_FALLBACK_URLS mirrors."""
+    if remaining_bytes <= 0:
+        return "empty", b"", "budget", 0, 0
+    primary_url = candidate["url"]
+    attempted_urls: set[str] = set()
+    outcome = _fetch_with_html_hop(
+        primary_url,
+        getter,
+        use_rich=use_rich,
+        attempted_urls=attempted_urls,
+        remaining_bytes=remaining_bytes,
+    )
+    bucket, body, reason, http_status, total_bytes = outcome
+    if bucket == "paper" or total_bytes >= remaining_bytes:
+        return outcome
+    raw_fallbacks = candidate.get("fallback_urls") or ()
+    fallbacks: list[str] = []
+    for entry in raw_fallbacks:
+        fb = web_address(entry)
+        if fb and fb != primary_url and fb not in fallbacks:
+            fallbacks.append(fb)
+        if len(fallbacks) >= MAX_FALLBACK_URLS:
+            break
+    for fb_url in fallbacks:
+        if total_bytes >= remaining_bytes:
+            break
+        if fb_url in attempted_urls:
+            continue
+        fb_bucket, fb_body, fb_reason, fb_status, fb_bytes = _fetch_with_html_hop(
+            fb_url,
+            getter,
+            use_rich=use_rich,
+            attempted_urls=attempted_urls,
+            remaining_bytes=max(0, remaining_bytes - total_bytes),
+        )
+        total_bytes += fb_bytes
+        if fb_bucket == "paper":
+            return fb_bucket, fb_body, None, fb_status, total_bytes
+        if reason is None and fb_reason is not None:
+            reason = fb_reason
+        if http_status == 0 and fb_status > 0:
+            http_status = fb_status
+    return bucket, body, reason, http_status, total_bytes
 
 
 def _paper_row(candidate: DownloadCandidate, path: Path) -> SavedPaperRow:
@@ -1114,6 +1414,10 @@ def leftover_addresses(
         )
         for url_key in url_keys:
             add(hit.get(url_key), doi=hit.get("doi"), title=hit.get("title"))
+        raw_oa_urls = hit.get("oa_urls")
+        if isinstance(raw_oa_urls, list):
+            for mirror_url in raw_oa_urls:
+                add(mirror_url, doi=hit.get("doi"), title=hit.get("title"))
 
     if extra_candidates:
         for item in extra_candidates:
