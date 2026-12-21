@@ -562,7 +562,11 @@ def test_downloads_keep_an_http_error_status_like_before(monkeypatch):
             io.BytesIO(b"gone"),
         )
 
-    monkeypatch.setattr(safe_url, "_open", not_found)
+    class _StubOpener:
+        def open(self, request, timeout=None):
+            return not_found(request, timeout)
+
+    monkeypatch.setattr(safe_url, "_build_ephemeral_cookie_opener", lambda: _StubOpener())
     assert downloads.fetch_url("https://api.example.org/paper.pdf") == (404, "text/html", b"gone")
 
 
@@ -570,7 +574,13 @@ def test_downloads_map_an_oversize_paper_to_an_empty_download(monkeypatch, works
     assert workspace.is_dir()
     _public_dns(monkeypatch)
     monkeypatch.setattr(downloads, "MAX_PAPER_BYTES", 8)
-    _fake_open(monkeypatch, FakeRaw(b"z" * 64))
+    raw = FakeRaw(b"z" * 64)
+
+    class _StubOpener:
+        def open(self, request, timeout=None):
+            return raw
+
+    monkeypatch.setattr(safe_url, "_build_ephemeral_cookie_opener", lambda: _StubOpener())
     assert downloads.fetch_url("https://api.example.org/paper.pdf") == (0, None, b"")
 
 
@@ -1697,3 +1707,325 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
     reg_res = resolvers.check_two_registry_existence(doi="10.1000/ssrf-test")
     sb_res = resolvers.openalex_snowball(["10.1000/ssrf-test"])
     assert all("10.0.0.5" not in err for err in reg_res["errors"] + sb_res["errors"])
+
+
+def test_redirect_limit_allows_six_hops_and_refuses_seventh(monkeypatch):
+    _public_dns(monkeypatch)
+    assert safe_url.MAX_REDIRECTS == 6
+    handler = safe_url._GuardedRedirectHandler()
+    req = urllib.request.Request("https://api.example.org/hop-0")
+    for hop in range(1, 7):
+        nxt = handler.redirect_request(
+            req, None, 302, "Found", {}, f"https://api.example.org/hop-{hop}"
+        )
+        assert nxt is not None
+        assert nxt._safe_url_redirects == hop
+        req = nxt
+    with pytest.raises(safe_url.BlockedURL) as caught:
+        handler.redirect_request(req, None, 302, "Found", {}, "https://api.example.org/hop-7")
+    assert str(caught.value) == safe_url.REDIRECT_COPY
+
+
+def test_http_to_https_redirect_allowed_and_https_to_http_refused(monkeypatch):
+    _public_dns(monkeypatch)
+    handler = safe_url._GuardedRedirectHandler()
+    http_req = urllib.request.Request("http://api.example.org/paper")
+    upgraded = handler.redirect_request(
+        http_req, None, 301, "Moved", {}, "https://api.example.org/paper"
+    )
+    assert upgraded is not None
+    assert upgraded.full_url == "https://api.example.org/paper"
+
+    https_req = urllib.request.Request("https://api.example.org/paper")
+    with pytest.raises(safe_url.BlockedURL):
+        handler.redirect_request(https_req, None, 302, "Found", {}, "http://api.example.org/paper")
+
+
+def test_response_url_populated_on_redirect_and_error(monkeypatch):
+    _public_dns(monkeypatch)
+
+    class _RedirectedRaw(FakeRaw):
+        def __init__(self, body: bytes, final_url: str, headers: dict[str, str] | None = None):
+            super().__init__(body, headers)
+            self.url = final_url
+
+        def geturl(self) -> str:
+            return self.url
+
+    monkeypatch.setattr(
+        safe_url,
+        "_open",
+        lambda req, timeout: _RedirectedRaw(
+            b"%PDF-1.4", "https://cdn.example.org/final.pdf", {"Content-Type": "application/pdf"}
+        ),
+    )
+    with safe_url.open_url("https://api.example.org/start", max_bytes=1024) as resp:
+        assert resp.url == "https://cdn.example.org/final.pdf"
+
+    def raise_404(req, timeout):
+        err = urllib.error.HTTPError(
+            "https://cdn.example.org/gone.pdf",
+            404,
+            "Not Found",
+            {"Content-Type": "text/html"},
+            io.BytesIO(b"gone"),
+        )
+        raise err
+
+    monkeypatch.setattr(safe_url, "_open", raise_404)
+    with safe_url.open_url("https://api.example.org/start", max_bytes=1024) as resp404:
+        assert resp404.status == 404
+        assert resp404.url == "https://cdn.example.org/gone.pdf"
+
+
+def test_ephemeral_cookies_carry_within_one_call_discarded_after_and_isolated(monkeypatch):
+    import email.message
+    import http.cookiejar
+
+    _public_dns(monkeypatch)
+    # Default opener must never carry a cookie processor or proxy/file/ftp/data handler.
+    default_handlers = safe_url._opener().handlers
+    assert not any(isinstance(h, urllib.request.HTTPCookieProcessor) for h in default_handlers)
+    real_ephemeral = safe_url._build_ephemeral_cookie_opener()
+    handler_types = tuple(type(h) for h in real_ephemeral.handlers)
+    assert urllib.request.HTTPCookieProcessor in handler_types
+    assert not any(
+        issubclass(
+            t,
+            (
+                urllib.request.ProxyHandler,
+                urllib.request.FileHandler,
+                urllib.request.FTPHandler,
+                urllib.request.DataHandler,
+            ),
+        )
+        for t in handler_types
+    )
+
+    seen_requests: list[tuple[str, str | None]] = []
+    routes: dict[str, tuple[int, list[tuple[str, str]], bytes]] = {}
+
+    class _FakeHTTPHandler(urllib.request.BaseHandler):
+        handler_order = 100
+
+        def _dispatch(self, req: urllib.request.Request) -> Any:
+            seen_requests.append((req.full_url, req.get_header("Cookie")))
+            status, header_pairs, body = routes[req.full_url]
+            msg = email.message.Message()
+            for k, v in header_pairs:
+                msg.add_header(k, v)
+            resp = urllib.response.addinfourl(io.BytesIO(body), msg, req.full_url, code=status)
+            resp.reason = "OK" if status == 200 else "Found"
+            resp.msg = resp.reason
+            return resp
+
+        https_open = _dispatch
+        http_open = _dispatch
+
+    def _make_test_opener():
+        jar = safe_url._BoundedCookieJar()
+        opener = urllib.request.OpenerDirector()
+        for handler in (
+            safe_url._GuardedRedirectHandler(),
+            _FakeHTTPHandler(),
+            urllib.request.HTTPCookieProcessor(jar),
+            urllib.request.HTTPDefaultErrorHandler(),
+            urllib.request.HTTPErrorProcessor(),
+        ):
+            opener.add_handler(handler)
+        return opener
+
+    monkeypatch.setattr(safe_url, "_build_ephemeral_cookie_opener", _make_test_opener)
+
+    # 1. Redirect on Host A sets cookie -> carried to next hop on Host A -> discarded on next call.
+    routes["https://host-a.example.org/step1"] = (
+        302,
+        [
+            ("Location", "https://host-a.example.org/step2"),
+            ("Set-Cookie", "sess=abc123; Path=/"),
+        ],
+        b"",
+    )
+    routes["https://host-a.example.org/step2"] = (
+        200,
+        [("Content-Type", "application/pdf")],
+        b"%PDF-1.4 ok",
+    )
+    resp1 = safe_url.open_url(
+        "https://host-a.example.org/step1", max_bytes=1024, use_ephemeral_cookies=True
+    )
+    assert resp1.status == 200
+    assert resp1.url == "https://host-a.example.org/step2"
+    assert seen_requests == [
+        ("https://host-a.example.org/step1", None),
+        ("https://host-a.example.org/step2", "sess=abc123"),
+    ]
+
+    # Second call gets a fresh empty jar — cookie from call 1 must not persist.
+    seen_requests.clear()
+    resp2 = safe_url.open_url(
+        "https://host-a.example.org/step2", max_bytes=1024, use_ephemeral_cookies=True
+    )
+    assert resp2.status == 200
+    assert seen_requests == [("https://host-a.example.org/step2", None)]
+
+    # 2. Cross-host redirect from Host A to Host B must never leak Host A's cookie.
+    seen_requests.clear()
+    routes["https://host-a.example.org/to-b"] = (
+        302,
+        [
+            ("Location", "https://host-b.example.org/paper.pdf"),
+            ("Set-Cookie", "secret=hosta; Path=/"),
+        ],
+        b"",
+    )
+    routes["https://host-b.example.org/paper.pdf"] = (
+        200,
+        [("Content-Type", "application/pdf")],
+        b"%PDF-1.4 b",
+    )
+    resp3 = safe_url.open_url(
+        "https://host-a.example.org/to-b", max_bytes=1024, use_ephemeral_cookies=True
+    )
+    assert resp3.status == 200
+    assert seen_requests == [
+        ("https://host-a.example.org/to-b", None),
+        ("https://host-b.example.org/paper.pdf", None),
+    ]
+
+    # 3. Private redirect hop is still refused when ephemeral cookies are enabled.
+    monkeypatch.setattr(
+        safe_url,
+        "_resolve_addresses",
+        lambda host, port, clock=None: ["127.0.0.1"] if host == "127.0.0.1" else [PUBLIC_V4],
+    )
+    routes["https://host-a.example.org/to-priv"] = (
+        302,
+        [("Location", "https://127.0.0.1/secret")],
+        b"",
+    )
+    with pytest.raises(safe_url.BlockedURL):
+        safe_url.open_url(
+            "https://host-a.example.org/to-priv", max_bytes=1024, use_ephemeral_cookies=True
+        )
+
+    # 4. Bounded cookie jar caps count (<=16) and byte size (<=4096).
+    jar = safe_url._BoundedCookieJar()
+
+    def _mk_cookie(name: str, value: str) -> http.cookiejar.Cookie:
+        return http.cookiejar.Cookie(
+            version=0,
+            name=name,
+            value=value,
+            port=None,
+            port_specified=False,
+            domain="example.org",
+            domain_specified=False,
+            domain_initial_dot=False,
+            path="/",
+            path_specified=True,
+            secure=True,
+            expires=None,
+            discard=True,
+            comment=None,
+            comment_url=None,
+            rest={},
+            rfc2109=False,
+        )
+
+    for idx in range(25):
+        jar.set_cookie(_mk_cookie(f"c{idx}", "v"))
+    assert len(list(jar)) == safe_url.MAX_EPHEMERAL_COOKIES
+
+    size_jar = safe_url._BoundedCookieJar()
+    size_jar.set_cookie(_mk_cookie("huge", "x" * (safe_url.MAX_EPHEMERAL_COOKIE_BYTES + 10)))
+    assert len(list(size_jar)) == 0
+    size_jar.set_cookie(_mk_cookie("a", "x" * 2048))
+    size_jar.set_cookie(_mk_cookie("b", "x" * 2048))
+    assert len(list(size_jar)) == 1
+
+    # 5. Host-only cookies do not leak to subdomains; .ac.uk supercookies are rejected.
+    routes["https://example.org/ho"] = (
+        302,
+        [
+            ("Location", "https://evil.example.org/dest"),
+            ("Set-Cookie", "ho=secret; Path=/"),
+        ],
+        b"",
+    )
+    routes["https://evil.example.org/dest"] = (
+        200,
+        [("Content-Type", "application/pdf")],
+        b"%PDF-1.4",
+    )
+    seen_requests.clear()
+    safe_url.open_url("https://example.org/ho", max_bytes=1024, use_ephemeral_cookies=True)
+    assert seen_requests == [
+        ("https://example.org/ho", None),
+        ("https://evil.example.org/dest", None),
+    ]
+
+    routes["https://evil.ac.uk/super"] = (
+        302,
+        [
+            ("Location", "https://oxford.ac.uk/paper.pdf"),
+            ("Set-Cookie", "super=bad; Domain=.ac.uk; Path=/"),
+        ],
+        b"",
+    )
+    routes["https://oxford.ac.uk/paper.pdf"] = (
+        200,
+        [("Content-Type", "application/pdf")],
+        b"%PDF-1.4",
+    )
+    seen_requests.clear()
+    safe_url.open_url("https://evil.ac.uk/super", max_bytes=1024, use_ephemeral_cookies=True)
+    assert seen_requests == [
+        ("https://evil.ac.uk/super", None),
+        ("https://oxford.ac.uk/paper.pdf", None),
+    ]
+
+    # 6. Oversized cookie attributes (comment/rest/path/domain) count toward byte cap.
+    attr_jar = safe_url._BoundedCookieJar()
+    big_attr_cookie = _mk_cookie("k", "v")
+    big_attr_cookie.comment = "c" * (safe_url.MAX_EPHEMERAL_COOKIE_BYTES + 1)
+    attr_jar.set_cookie(big_attr_cookie)
+    assert len(list(attr_jar)) == 0
+    big_rest_cookie = _mk_cookie("k2", "v2")
+    big_rest_cookie._rest = {"ext": "r" * (safe_url.MAX_EPHEMERAL_COOKIE_BYTES + 1)}
+    attr_jar.set_cookie(big_rest_cookie)
+    assert len(list(attr_jar)) == 0
+
+    # 7. Caller-supplied Cookie header is stripped on cross-host redirect.
+    routes["https://host-a.example.org/caller-cookie"] = (
+        302,
+        [("Location", "https://host-b.example.org/paper.pdf")],
+        b"",
+    )
+    seen_requests.clear()
+    safe_url.open_url(
+        "https://host-a.example.org/caller-cookie",
+        max_bytes=1024,
+        headers={"Cookie": "caller=secret"},
+        use_ephemeral_cookies=True,
+    )
+    assert seen_requests == [
+        ("https://host-a.example.org/caller-cookie", "caller=secret"),
+        ("https://host-b.example.org/paper.pdf", None),
+    ]
+
+    # 8. Malformed Response.url falls back to the validated request URL.
+    class _BadUrlRaw(FakeRaw):
+        def __init__(self, bad_url: str) -> None:
+            super().__init__(b"{}")
+            self.url = bad_url
+
+    for bad_url in (
+        "javascript:alert(1)",
+        "https://user@example.org/x",
+        "https://example.org/bad\r\nurl",
+        "https://example.org/" + ("a" * (safe_url.MAX_URL_LENGTH + 1)),
+    ):
+        monkeypatch.setattr(safe_url, "_open", lambda req, timeout, u=bad_url: _BadUrlRaw(u))
+        resp_bad = safe_url.open_url("https://api.example.org/clean", max_bytes=1024)
+        assert resp_bad.url == "https://api.example.org/clean"
