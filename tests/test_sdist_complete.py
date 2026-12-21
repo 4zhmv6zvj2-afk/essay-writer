@@ -81,6 +81,12 @@ def test_manifest_ships_the_push_hook() -> None:
     assert _manifest_ships(path), "MANIFEST.in does not ship the push hook"
 
 
+def test_manifest_ships_publish_dsh_npm_workflow() -> None:
+    path = ".github/workflows/publish-dsh-npm.yml"
+    assert (ROOT / path).is_file()
+    assert _manifest_ships(path), "MANIFEST.in does not ship publish-dsh-npm.yml"
+
+
 BOOTSTRAP_STARTER_FILES = (
     "bootstrap.sh",
     "bootstrap.ps1",

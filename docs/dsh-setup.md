@@ -1,16 +1,46 @@
 # Setting up Essay Writer in DeepSeek Harness (`dsh`)
 
-Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin adapter alongside Antigravity App and Grok Bot (powered by the Grok Build CLI). It writes a local, self-contained 8-file bundle outside the repository (`~/.essay-writer/dsh-plugin` by default) that mounts both the writer server (`essay_writer`), the isolated reviewer server (`essay_reviewer`), and the right-sidebar 4-tab companion UI (`essay-writer-ui`).
+Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin alongside Antigravity App and Grok Bot (powered by the Grok Build CLI). You can install it in one click from npm / DSH Discover (`dsh-essay-writer`) or attach a local installation (`essay-writer --attach-dsh`). Both mount the writer server (`essay_writer`), the isolated reviewer server (`essay_reviewer`), and the right-sidebar 4-tab companion UI (`essay-writer-ui`).
 
 ## User Setup
 
-### Requirements
+### Option 1: 1-Click Install (`dsh-essay-writer` via npm or Discover)
+
+Install the published npm package `dsh-essay-writer` directly inside DeepSeek Harness — no separate `git clone` or manual virtual-environment setup required on supported Desktop platforms.
+
+- **From DeepSeek Harness Plugins:** Open **Plugins → Add plugin** and enter `dsh-essay-writer` (or run `dsh plugin add dsh-essay-writer` from the `dsh` CLI).
+- **From DeepSeek Harness Discover:** Open **Plugins → Discover** and add the direct Format 1 index URL:
+
+  ```text
+  https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json
+  ```
+
+#### Platform support
+
+- **Apple Silicon macOS (`darwin/arm64`) & 64-bit Windows (`win32/x64`, `win32/arm64`) on DeepSeek Harness Desktop:** Uses DeepSeek Harness's bundled Python 3.12 automatically (zero terminal or Python setup).
+- **Linux and `dsh` CLI users:** Requires a system Python 3.12+ interpreter with `venv` support on `PATH`.
+- **Intel Macs (`darwin/x64`) and 32-bit Windows (`win32/ia32`):** Unsupported by the prebuilt binary wheel lock (`cryptography` in `requirements-runtime.txt`). Use **Option 2: Local Attach** below instead.
+
+#### First-run behavior
+
+- The `dsh-essay-writer` npm package ships with **zero npm dependencies** and **zero `postinstall` scripts** (no code runs during `npm install`).
+- On first launch, `lib/launcher.mjs` validates `runtime-manifest.json`, downloads the pinned release `.whl` from GitHub, verifies its SHA-256 digest against `runtime-manifest.json`, creates a version-isolated virtual environment under `~/.essay-writer/dsh-runtime/v<version>/`, installs hash-pinned binary dependencies (`--require-hashes --only-binary=:all:`), and hands stdio directly to the Python MCP servers (`essay_writer` and `essay_reviewer`).
+
+#### Updating (`dsh-essay-writer`)
+
+Update `dsh-essay-writer` through DeepSeek Harness **Plugins** (or `dsh plugin update dsh-essay-writer`), then reload the plugin or restart DeepSeek Harness. Running `essay-writer --update` or `essay_system(action="update")` inside the plugin-managed runtime under `~/.essay-writer/dsh-runtime/` is intentionally refused so the managed runtime is never mutated out of sync with the npm package.
+
+### Option 2: Local Attach (`essay-writer --attach-dsh`)
+
+If you already installed `essay-writer` locally (or are running on Intel macOS / from a source checkout), `essay-writer --attach-dsh` writes a local, self-contained 8-file bundle outside the repository (`~/.essay-writer/dsh-plugin` by default).
+
+#### Requirements
 
 - macOS, Linux, or Windows 10/11 (Windows verified on automated Windows CI; hands-on desktop click-through pending).
 - Python 3.12+ with `essay-writer` installed in its virtual environment — if you have not installed `essay-writer` yet, follow [the Quick Start instructions in README.md](../README.md#other-standard-mcp-hosts-macos-windows--linux) to bootstrap `.venv/bin/essay-writer` (or `.venv\Scripts\python.exe -P -m essay_writer` on Windows).
 - DeepSeek Harness Desktop or the `dsh` CLI (optional during bundle creation — if `dsh` is missing or locked, the bundle is still written cleanly for manual import).
 
-### Attach the plugin bundle
+#### Attach the plugin bundle
 
 Run:
 

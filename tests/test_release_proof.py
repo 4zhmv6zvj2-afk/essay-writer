@@ -25,6 +25,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 CI = WORKFLOWS / "ci.yml"
 RELEASE = WORKFLOWS / "release.yml"
 REPRODUCE = WORKFLOWS / "reproduce.yml"
+PUBLISH_DSH_NPM = WORKFLOWS / "publish-dsh-npm.yml"
+MANIFEST = ROOT / "MANIFEST.in"
 
 PINNED_RUNNER = "ubuntu-24.04"
 COSIGN_RELEASE = "v3.1.5"
@@ -36,6 +38,7 @@ CERTIFICATE_OIDC_ISSUER = "https://token.actions.githubusercontent.com"
 REPOSITORY = "4zhmv6zvj2-afk/essay-writer"
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 
 
 def _read(path: Path) -> str:
@@ -279,3 +282,134 @@ def test_ci_and_reproduce_workflows_harden_grep_wheel_and_ref_checks(
     install_commands = [cmd for cmd in commands if cmd[:3] == ["uv", "pip", "install"]]
     assert any("--no-build-isolation" in cmd for cmd in install_commands)
     assert not any(cmd[:2] == ["uv", "sync"] for cmd in commands)
+
+
+def test_release_wheel_smoke_checks_dsh_launcher() -> None:
+    job = _job(_read(RELEASE), "release")
+    smoke = _step(job, "Test the wheel and run the full suite from the sdist")
+    assert '"install/dsh_plugin/assets/launcher.mjs"' in smoke
+
+
+def test_publish_dsh_npm_workflow_is_shipped_in_manifest() -> None:
+    assert PUBLISH_DSH_NPM.is_file(), "publish-dsh-npm.yml workflow is missing"
+    manifest_lines = [line.strip() for line in _read(MANIFEST).splitlines()]
+    assert "include .github/workflows/publish-dsh-npm.yml" in manifest_lines
+
+
+def test_publish_dsh_npm_workflow_permissions_gate_and_pins() -> None:
+    workflow = _read(PUBLISH_DSH_NPM)
+    assert re.search(r"(?m)^on:\s*$", workflow)
+    assert re.search(r"(?m)^  release:\s*\n    types: \[published\]\s*$", workflow)
+    assert "workflow_dispatch:" in workflow
+    assert re.search(r"(?m)^permissions:\n  contents: read$", workflow)
+    assert re.search(
+        r"(?m)^concurrency:\n  group: publish-dsh-npm\n  cancel-in-progress: false$",
+        workflow,
+    )
+
+    job = _job(workflow, "publish-dsh-npm")
+    assert "if: ${{ vars.ENABLE_DSH_NPM_PUBLISH == 'true' }}" in job
+    assert f"runs-on: {PINNED_RUNNER}" in job
+    assert "ubuntu-latest" not in _pinned_runner_lines(workflow)
+    assert re.search(
+        r"(?m)^    permissions:\n(?:      .+\n)*      contents: write(?:\s+#.*)?$", job
+    )
+    assert re.search(
+        r"(?m)^    permissions:\n(?:      .+\n)*      id-token: write(?:\s+#.*)?$", job
+    )
+
+    uses_lines = re.findall(r"(?m)^\s*uses:\s*(\S+)", workflow)
+    assert uses_lines, "expected pinned actions in publish-dsh-npm.yml"
+    for action_ref in uses_lines:
+        assert re.search(r"@[0-9a-f]{40}\b", action_ref), f"unpinned action: {action_ref}"
+
+    checkout = _step(job, "Check out the tagged tree")
+    assert CHECKOUT_ACTION in checkout
+    assert "persist-credentials: false" in checkout
+
+    setup_python = _step(job, "Set up Python 3.12.13")
+    assert SETUP_PYTHON_ACTION in setup_python
+    assert 'python-version: "3.12.13"' in setup_python
+
+    setup_node = _step(job, "Set up Node 24")
+    assert SETUP_NODE_ACTION in setup_node
+    assert 'node-version: "24"' in setup_node
+    # npm OIDC Trusted Publishing must not configure a dummy registry-url token.
+    assert "registry-url:" not in setup_node
+
+    cosign_step = _step(job, "Install cosign")
+    assert COSIGN_INSTALLER_ACTION in cosign_step
+    assert f'cosign-release: "{COSIGN_RELEASE}"' in cosign_step
+
+
+def test_publish_dsh_npm_workflow_verifies_release_before_publish_and_updates_discover_last() -> (
+    None
+):
+    job = _job(_read(PUBLISH_DSH_NPM), "publish-dsh-npm")
+
+    verify_tag = _step(job, "Verify the tag and published immutable release")
+    assert "git merge-base --is-ancestor" in verify_tag
+    assert "isDraft" in verify_tag
+    assert "isPrerelease" in verify_tag
+    assert "publishedAt" in verify_tag
+    assert "PUBLISH_TIMESTAMP" in verify_tag
+
+    verify_version = _step(job, "Verify release version against pyproject.toml")
+    assert 'tools/check_release_version.py --tag "${TAG}"' in verify_version
+    assert "RELEASE_VERSION" in verify_version
+
+    npm_check = _step(job, "Verify npm CLI version and OIDC environment")
+    assert "11.5.1" in npm_check
+    assert "NODE_AUTH_TOKEN" in npm_check
+
+    verify_assets = _step(job, "Verify release asset signatures, provenance, and checksum")
+    assert "cosign verify-blob" in verify_assets
+    assert f'--certificate-identity "{CERTIFICATE_IDENTITY}"' in verify_assets
+    assert f'--certificate-oidc-issuer "{CERTIFICATE_OIDC_ISSUER}"' in verify_assets
+    assert "gh attestation verify" in verify_assets
+    assert f"--repo {REPOSITORY}" in verify_assets
+    assert f"--signer-workflow {REPOSITORY}/.github/workflows/release.yml" in verify_assets
+    assert "--source-ref refs/heads/main" in verify_assets
+    assert "sha256sum -c" in verify_assets
+
+    stage_step = _step(job, "Stage npm package and DSH Discover index")
+    assert "tools/build_dsh_npm_package.py" in stage_step
+    assert "$RUNNER_TEMP/dsh-npm" in stage_step
+    assert "$RUNNER_TEMP/dsh-market-index.json" in stage_step
+
+    pack_check = _step(job, "Run DSH Node tests and verify npm pack contents")
+    assert "node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs" in pack_check
+    assert "npm pack --dry-run --json" in pack_check
+
+    publish_npm = _step(job, "Publish dsh-essay-writer to npm via OIDC")
+    assert "npm publish --provenance --access public" in publish_npm
+    assert "unset NODE_AUTH_TOKEN" in publish_npm
+
+    publish_discover = _step(job, "Publish DSH Discover index to dsh-discover branch")
+    assert "dsh-discover" in publish_discover
+    assert "dsh-market-index.json" in publish_discover
+    assert "refs/heads/dsh-discover" in publish_discover
+
+    ordered_steps = [
+        "Verify the tag and published immutable release",
+        "Verify release version against pyproject.toml",
+        "Verify npm CLI version and OIDC environment",
+        "Download published release assets",
+        "Verify release asset signatures, provenance, and checksum",
+        "Stage npm package and DSH Discover index",
+        "Run DSH Node tests and verify npm pack contents",
+        "Publish dsh-essay-writer to npm via OIDC",
+        "Publish DSH Discover index to dsh-discover branch",
+    ]
+    indices = [_step_index(job, name) for name in ordered_steps]
+    assert indices == sorted(indices), (
+        f"unexpected step order: {list(zip(ordered_steps, indices, strict=True))}"
+    )
+
+    # Prevent template injection: no raw inputs/event expressions in shell run blocks.
+    for step_name, step_text in _steps(job):
+        if "run:" not in step_text:
+            continue
+        run_block = step_text.split("run:", 1)[1]
+        assert "${{ inputs." not in run_block, f"unsafe inputs interpolation in {step_name}"
+        assert "${{ github.event." not in run_block, f"unsafe event interpolation in {step_name}"
