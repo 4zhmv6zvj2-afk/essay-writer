@@ -629,8 +629,11 @@ def test_repo_hygiene_flags_windows_home_and_unc_paths(tmp_path: Path) -> None:
     assert hygiene.scan_repo(repo) == []
 
     # Real Windows home and UNC paths fail with actionable guidance
+    bs = "\\"
+    home_bad = f"C:{bs}Users{bs}{bad_owner}{bs}docs"
+    unc_bad = f"{bs}{bs}{bad_server}{bs}team{bs}x"
     (repo / "bad.py").write_text(
-        f'A = r"C:\\Users\\{bad_owner}\\docs"\nB = r"\\\\{bad_server}\\team\\x"\n',
+        f'A = r"{home_bad}"\nB = r"{unc_bad}"\n',
         encoding="utf-8",
     )
     subprocess.run(["git", "add", "bad.py"], cwd=repo, check=True)
