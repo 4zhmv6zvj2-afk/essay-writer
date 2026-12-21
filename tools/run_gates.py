@@ -42,6 +42,7 @@ MAX_PINS = 18
 FAST_STEPS = (
     "docs",
     "snapshot",
+    "schemas",
     "ruff",
     "format",
     "mypy",
@@ -57,6 +58,7 @@ SDIST_REQUIRED = (
     "tests/pty_support.py",
     "tests/fixtures",
     "tests/snapshots/prompts.json",
+    "tests/snapshots/mcp_schemas.json",
     ".gitignore",
 )
 
@@ -257,6 +259,7 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
     flags: dict[str, list[str]] = {
         "docs": ["tools/generate_docs.py", "--check"],
         "snapshot": ["tools/update_prompt_snapshot.py", "--check"],
+        "schemas": ["tools/update_schema_snapshot.py", "--check"],
         "mypy": ["-m", "mypy", "src"],
         "compartments": ["tools/check_compartments.py"],
         "hygiene": hygiene_args,

@@ -119,7 +119,7 @@ Permanent `@pytest.mark.contract` guardrails in `tests/test_import_graph.py` and
 - `engine/` free of MCP transport and server imports (`test_engine_does_not_import_mcp`)
 - `mcp/` thin transport shell free of `sqlite3`, `docx`, `pypdfium2`, direct `run_unified_gates` or `engine.evidence_verify` imports, and unneeded server-initiated or legacy MCP method strings (`test_mcp_layer_is_thin_transport_shell`, `test_mcp_does_not_import_run_unified_gates_directly`, `test_mcp_does_not_import_evidence_verify_directly`)
 - Retired 10-stage legacy modules verified deleted and absent from the entire package (`test_vnext_runtime_has_zero_transitive_imports_of_legacy_10_stage_modules`)
-- `fcntl`/`msvcrt` single-ownership in `workspace/durable.py`, `ctypes`/`winreg` native-binding ownership boundaries, zero cross-module private `_symbol` imports across `src/` and `tools/`, persisted-store single-ownership, `research/resolvers.py` free of `cite_open`/`pypdfium2`, and an exact deferred-import ratchet.
+- `fcntl`/`msvcrt` single-ownership in `workspace/durable.py`, atomic-write single-ownership (`ALLOWED_DIRECT_FILE_WRITES`) and orphan-module detection (`ALLOWED_ENTRY_MODULES`) in `tools/check_compartments.py`, MCP tool schema contract snapshot (`tools/update_schema_snapshot.py --write` -> `tests/snapshots/mcp_schemas.json`), `ctypes`/`winreg` native-binding ownership boundaries, zero cross-module private `_symbol` imports across `src/` and `tools/`, persisted-store single-ownership, `research/resolvers.py` free of `cite_open`/`pypdfium2`, and an exact deferred-import ratchet.
 
 ## Where to start
 
