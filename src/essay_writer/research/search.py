@@ -60,6 +60,10 @@ from essay_writer.research.min_sources import (
     saved_upload_records,
     work_key,
 )
+from essay_writer.research.oa_links import (
+    extract_openalex_oa_urls,
+    extract_unpaywall_oa_urls,
+)
 from essay_writer.research.registry_parse import (
     NON_PUBLIC_ADDRESS_RE,
     PINNED_SEARCH_HOSTS,
@@ -378,7 +382,7 @@ def _copy_openalex_biblio(hit: dict[str, Any], work: dict[str, Any]) -> None:
 
 
 def _copy_openalex_urls(hit: dict[str, Any], work: dict[str, Any]) -> None:
-    """Keep official open-access and PDF URLs. A missing URL stays off the hit."""
+    """Keep official open-access and PDF URLs plus ordered OA mirror fallbacks."""
     access = work.get("open_access")
     if isinstance(access, dict):
         oa_url = _clean_remote_url(access.get("oa_url"))
@@ -389,6 +393,13 @@ def _copy_openalex_urls(hit: dict[str, Any], work: dict[str, Any]) -> None:
         pdf_url = _clean_remote_url(best.get("pdf_url"))
         if pdf_url:
             hit["pdf_url"] = pdf_url
+    mirrors = [
+        cleaned
+        for raw_url in extract_openalex_oa_urls(work, limit=5)
+        if (cleaned := _clean_remote_url(raw_url))
+    ]
+    if mirrors:
+        hit["oa_urls"] = mirrors
 
 
 def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
@@ -584,6 +595,13 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
             if landing:
                 oa_url = landing
     row: dict[str, Any] = {"called": True, "doi": doi, "oa_url": oa_url}
+    mirrors = [
+        cleaned
+        for raw_url in extract_unpaywall_oa_urls(payload, limit=5)
+        if (cleaned := _clean_remote_url(raw_url))
+    ]
+    if mirrors:
+        row["oa_urls"] = mirrors
     title = payload.get("title")
     if isinstance(title, str):
         cleaned_title = _redact_remote_detail(strip_jats_html(title))
@@ -890,7 +908,39 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
 
-    def add(url: str | None, doi: object, title: object) -> None:
+    def _collect_hit_oa_urls(hit: Mapping[str, Any], doi_key: str) -> list[str]:
+        mirrors: list[str] = []
+        raw_list = hit.get("oa_urls")
+        if isinstance(raw_list, list):
+            for entry in raw_list:
+                cleaned = _http_url(entry)
+                if cleaned and cleaned not in mirrors:
+                    mirrors.append(cleaned)
+        if doi_key:
+            for item in card.get("unpaywall") or []:
+                if not isinstance(item, dict) or is_retracted_in_index(
+                    item, retracted_dois, retracted_titles
+                ):
+                    continue
+                if canonical_doi(item.get("doi")) != doi_key:
+                    continue
+                up_list = item.get("oa_urls")
+                if isinstance(up_list, list):
+                    for entry in up_list:
+                        cleaned = _http_url(entry)
+                        if cleaned and cleaned not in mirrors:
+                            mirrors.append(cleaned)
+                up_oa = _http_url(item.get("oa_url"))
+                if up_oa and up_oa not in mirrors:
+                    mirrors.append(up_oa)
+        return mirrors
+
+    def add(
+        url: str | None,
+        doi: object,
+        title: object,
+        mirrors: list[str] | None = None,
+    ) -> None:
         if url is None or url in seen:
             return
         doi_key = canonical_doi(doi)
@@ -912,6 +962,10 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
             candidate["doi"] = doi.strip()
         if isinstance(named, str) and named.strip():
             candidate["title"] = named.strip()
+        if mirrors:
+            fallbacks = [m for m in mirrors if m != url][:4]
+            if fallbacks:
+                candidate["fallback_urls"] = fallbacks
         candidates.append(candidate)
 
     for hit in card["openalex"]["hits"]:
@@ -919,14 +973,34 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
             hit, retracted_dois, retracted_titles
         ):
             continue
-        add(_http_url(hit.get("pdf_url")), hit.get("doi"), hit.get("title"))
-        add(_http_url(hit.get("oa_url")), hit.get("doi"), hit.get("title"))
+        doi_key = canonical_doi(hit.get("doi"))
+        mirrors = _collect_hit_oa_urls(hit, doi_key)
+        add(_http_url(hit.get("pdf_url")), hit.get("doi"), hit.get("title"), mirrors)
+        add(_http_url(hit.get("oa_url")), hit.get("doi"), hit.get("title"), mirrors)
     for item in card["unpaywall"]:
         if not isinstance(item, dict) or is_retracted_in_index(
             item, retracted_dois, retracted_titles
         ):
             continue
-        add(_http_url(item.get("oa_url")), item.get("doi"), item.get("title"))
+        up_mirrors: list[str] = []
+        raw_up_list = item.get("oa_urls")
+        if isinstance(raw_up_list, list):
+            for entry in raw_up_list:
+                cleaned = _http_url(entry)
+                if cleaned and cleaned not in up_mirrors:
+                    up_mirrors.append(cleaned)
+        add(_http_url(item.get("oa_url")), item.get("doi"), item.get("title"), up_mirrors)
+    # Exclude URLs already scheduled as standalone candidates so fallbacks only
+    # try genuinely additional mirrors instead of duplicating another candidate's fetch.
+    primary_urls = {cand["url"] for cand in candidates}
+    for cand in candidates:
+        raw_fb = cand.get("fallback_urls")
+        if isinstance(raw_fb, list):
+            trimmed = [u for u in raw_fb if u not in primary_urls]
+            if trimmed:
+                cand["fallback_urls"] = trimmed
+            else:
+                cand.pop("fallback_urls", None)
     return candidates
 
 
@@ -1661,15 +1735,27 @@ def _card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
     retracted_dois = retracted_dois_in_search_card(card)
     retracted_titles = retracted_titles_in_search_card(card)
     unpaywall_oa: dict[str, str] = {}
+    unpaywall_mirrors: dict[str, list[str]] = {}
     for item in card.get("unpaywall") or []:
         if not isinstance(item, dict) or is_retracted_in_index(
             item, retracted_dois, retracted_titles
         ):
             continue
         doi_key = canonical_doi(item.get("doi"))
+        if not doi_key:
+            continue
         oa_url = _http_url(item.get("oa_url"))
-        if doi_key and oa_url and doi_key not in unpaywall_oa:
+        if oa_url and doi_key not in unpaywall_oa:
             unpaywall_oa[doi_key] = oa_url
+        bucket_mirrors = unpaywall_mirrors.setdefault(doi_key, [])
+        raw_list = item.get("oa_urls")
+        if isinstance(raw_list, list):
+            for entry in raw_list:
+                cleaned = _http_url(entry)
+                if cleaned and cleaned not in bucket_mirrors:
+                    bucket_mirrors.append(cleaned)
+        if oa_url and oa_url not in bucket_mirrors:
+            bucket_mirrors.append(oa_url)
 
     hits: list[dict[str, Any]] = []
     for bucket in ("openalex", "consensus"):
@@ -1683,17 +1769,37 @@ def _card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
             ):
                 continue
             doi_key = canonical_doi(hit.get("doi"))
-            if (
-                doi_key
+            needs_oa_url = (
+                bool(doi_key)
                 and doi_key in unpaywall_oa
                 and not _http_url(hit.get("pdf_url"))
                 and not _http_url(hit.get("oa_url"))
-            ):
-                copied = dict(hit)
-                copied["oa_url"] = unpaywall_oa[doi_key]
-                hits.append(copied)
-            else:
+            )
+            extra_mirrors = unpaywall_mirrors.get(doi_key) if doi_key else None
+            if not needs_oa_url and not extra_mirrors:
                 hits.append(hit)
+                continue
+            copied = dict(hit)
+            if needs_oa_url:
+                copied["oa_url"] = unpaywall_oa[doi_key]
+            merged_urls: list[str] = []
+            for seed in (copied.get("pdf_url"), copied.get("oa_url")):
+                cleaned = _http_url(seed)
+                if cleaned and cleaned not in merged_urls:
+                    merged_urls.append(cleaned)
+            existing_list = copied.get("oa_urls")
+            if isinstance(existing_list, list):
+                for entry in existing_list:
+                    cleaned = _http_url(entry)
+                    if cleaned and cleaned not in merged_urls:
+                        merged_urls.append(cleaned)
+            if extra_mirrors:
+                for entry in extra_mirrors:
+                    if entry not in merged_urls:
+                        merged_urls.append(entry)
+            if merged_urls:
+                copied["oa_urls"] = merged_urls[:8]
+            hits.append(copied)
     return hits
 
 

@@ -407,18 +407,24 @@ def test_downloads_fetch_url_catches_http_exception(monkeypatch) -> None:
     assert downloads.fetch_url("https://api.example.org/paper.pdf") == (0, None, b"")
 
 
-def test_downloads_fetch_uses_single_attempt_and_caps_candidates_and_bytes(
+def test_downloads_fetch_uses_retries_headers_cookies_and_caps_candidates_and_bytes(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    recorded_max_attempts: list[int | None] = []
+    recorded_calls: list[dict[str, Any]] = []
 
     def _fake_open_url(url: str, **kwargs: Any) -> Any:
-        recorded_max_attempts.append(kwargs.get("max_attempts"))
+        recorded_calls.append(dict(kwargs))
         raise urllib.error.URLError("down")
 
     monkeypatch.setattr(downloads.safe_url, "open_url", _fake_open_url)
     assert downloads.fetch_url("https://example.org/a.pdf") == (0, None, b"")
-    assert recorded_max_attempts == [1]
+    assert len(recorded_calls) == 1
+    call = recorded_calls[0]
+    assert call.get("max_attempts") == 3
+    assert call.get("deadline_seconds") == downloads.PAPER_TIMEOUT * 2
+    assert call.get("use_ephemeral_cookies") is True
+    assert call["headers"]["User-Agent"] == downloads.USER_AGENT
+    assert "application/pdf" in call["headers"]["Accept"]
 
     seq = open_sequence()
     monkeypatch.setattr(downloads, "MAX_CANDIDATES_PER_RUN", 2)
@@ -577,12 +583,12 @@ def test_downloads_early_stop_appends_remaining_to_skipped_and_budget_does_not_p
 
     seq = open_sequence()
 
-    # 1. Multi-host retries early stop must keep remaining unfetched candidates in skipped.
+    # 1. Exhausting one URL in a multi-host batch must not abort healthy remaining candidates.
     url_bad = "https://host-a.example/bad.pdf"
     url_later = "https://host-b.example/later.pdf"
     url_third = "https://host-c.example/third.pdf"
 
-    # Seed 2 prior attempts on url_bad so the next failure triggers retries stop on candidate 0.
+    # Seed 2 prior attempts on url_bad so the next failure exhausts url_bad only.
     seed = load_download_state(seq)
     seed["attempts"][url_bad] = 2
     save_download_state(seq, seed)
@@ -603,12 +609,12 @@ def test_downloads_early_stop_appends_remaining_to_skipped_and_budget_does_not_p
         fetch=fetch_retries,
         now=T0,
     )
-    assert res_retries["stopped"] is True
-    assert res_retries["stop_reason"] == "retries"
-    skipped_urls = [item["url"] for item in res_retries["skipped"]]
-    assert url_later in skipped_urls
-    assert url_third in skipped_urls
-    assert "10.1/later" in res_retries["missing"]
+    assert res_retries["stopped"] is False
+    assert res_retries["stop_reason"] is None
+    assert {item["url"] for item in res_retries["papers"]} == {url_later, url_third}
+    assert res_retries["attempts"][url_bad] == 3
+    assert [item["url"] for item in res_retries["failures"]] == [url_bad]
+    assert res_retries["skipped"] == []
 
     # 2. Budget early stop persists stop_reason="budget", sets clear next text,
     #    does not poison the budget-crossing URL in seen_urls, and puts it in skipped.
@@ -872,3 +878,237 @@ def test_download_hardening_html_preamble_corrupt_state_symlinks_doi_bounds_and_
         seq, {"source_path": "loose/ok.pdf", "name": "consultation-2024.pdf"}
     )
     assert good["filename"] == "consultation-2024.pdf"
+
+
+def test_bot_blocked_vs_paywall_classification_and_negative_context_guard() -> None:
+    assert (
+        classify_download(
+            403, "text/html", b"<html><title>Just a moment...</title><div>cf-chl</div></html>"
+        )
+        == "bot-blocked"
+    )
+    assert (
+        classify_download(
+            403,
+            "text/html",
+            b"<html><body>Please verify you are human to continue.</body></html>",
+        )
+        == "bot-blocked"
+    )
+    assert (
+        classify_download(403, "text/html", b"<html><body>Access denied</body></html>")
+        == "bot-blocked"
+    )
+    # Paywall markers win over generic bot markers on 403, and plain 403 remains paywall.
+    assert (
+        classify_download(
+            403,
+            "text/html",
+            b"<html><body>Access denied. Purchase this article to read.</body></html>",
+        )
+        == "paywall"
+    )
+    assert classify_download(403, "text/html", b"<html>Forbidden</html>") == "paywall"
+    assert classify_download(403, "text/html", b"") == "paywall"
+    # Negative-context guard: 200 HTML discussing captcha/bot detection stays html-abstract.
+    assert (
+        classify_download(
+            200,
+            "text/html",
+            b"<html><body><h1>Abstract</h1><p>We study captcha and bot detection.</p></body></html>",
+        )
+        == "html-abstract"
+    )
+
+
+def test_citation_pdf_meta_and_alternate_link_single_hop_and_guards(workspace: Path) -> None:
+    from essay_writer.research.oa_links import extract_html_pdf_url
+
+    seq = open_sequence()
+    meta_page = (
+        b'<html><head><META NAME="Citation_PDF_URL" CONTENT="/files/paper.pdf">'
+        b'<link rel="alternate" type="application/pdf" href="/files/other.pdf"></head></html>'
+    )
+    assert (
+        extract_html_pdf_url(meta_page, "https://pub.example.org/article/1")
+        == "https://pub.example.org/files/paper.pdf"
+    )
+    link_page = (
+        b'<html><head><link rel="stylesheet alternate" type="application/pdf; charset=binary" '
+        b'href="https://repo.example.edu/paper.pdf"></head></html>'
+    )
+    assert (
+        extract_html_pdf_url(link_page, "https://pub.example.org/article/2")
+        == "https://repo.example.edu/paper.pdf"
+    )
+    # Self-loop, control chars, non-http(s), and >64 KiB tags are refused.
+    assert (
+        extract_html_pdf_url(
+            b'<html><head><meta name="citation_pdf_url" content="https://pub.example.org/self#top"></head></html>',
+            "https://pub.example.org/self",
+        )
+        is None
+    )
+    assert (
+        extract_html_pdf_url(
+            b'<html><head><meta name="citation_pdf_url" content="file:///etc/passwd"></head></html>',
+            "https://pub.example.org/self",
+        )
+        is None
+    )
+    assert (
+        extract_html_pdf_url(
+            b'<html><head><meta name="citation_pdf_url" content="https://pub.example.org/\x07bad.pdf"></head></html>',
+            "https://pub.example.org/self",
+        )
+        is None
+    )
+    padded = (
+        b" " * 70_000
+    ) + b'<meta name="citation_pdf_url" content="https://pub.example.org/late.pdf">'
+    assert extract_html_pdf_url(padded, "https://pub.example.org/self") is None
+
+    calls: list[str] = []
+
+    def fetch(url: str) -> tuple[int, str | None, bytes]:
+        calls.append(url)
+        if url == "https://pub.example.org/article/1":
+            return 200, "text/html", meta_page
+        if url == "https://pub.example.org/files/paper.pdf":
+            return 200, "application/pdf", PDF
+        if url == "https://pub.example.org/article/2":
+            return 200, "text/html", link_page
+        if url == "https://repo.example.edu/paper.pdf":
+            return 200, "application/pdf", PDF
+        if url == "https://pub.example.org/paywalled":
+            return (
+                200,
+                "text/html",
+                b'<html><head><meta name="citation_pdf_url" content="https://pub.example.org/nope.pdf"></head>'
+                b"<body>Purchase this article to continue.</body></html>",
+            )
+        if url == "https://pub.example.org/ssrf-meta":
+            return (
+                200,
+                "text/html",
+                b'<html><head><meta name="citation_pdf_url" content="http://127.0.0.1/secret.pdf"></head></html>',
+            )
+        if url == "http://127.0.0.1/secret.pdf":
+            raise safe_url.BlockedURL("the host resolves to a non-public address (127.0.0.1)")
+        raise AssertionError(url)
+
+    res = run_downloads(
+        seq,
+        [
+            {"url": "https://pub.example.org/article/1", "doi": "10.1/meta"},
+            {"url": "https://pub.example.org/article/2", "doi": "10.1/link"},
+            {"url": "https://pub.example.org/paywalled", "doi": "10.1/pay"},
+            {"url": "https://pub.example.org/ssrf-meta", "doi": "10.1/ssrf"},
+        ],
+        fetch=fetch,
+        now=T0,
+    )
+    assert {p["doi"] for p in res["papers"]} == {"10.1/meta", "10.1/link"}
+    assert "https://pub.example.org/nope.pdf" not in calls
+    failures_by_doi = {f["doi"]: f for f in res["failures"]}
+    assert failures_by_doi["10.1/pay"]["bucket"] == "paywall"
+    assert failures_by_doi["10.1/ssrf"]["reason"] == "blocked-url"
+    assert "127.0.0.1" not in json.dumps(res["failures"])
+
+
+def test_oa_fallback_mirrors_and_scrubbed_failure_reasons(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence()
+    calls: list[str] = []
+
+    def fetch_fallback(url: str) -> tuple[int, str | None, bytes]:
+        calls.append(url)
+        if url == "https://publisher.example/bot":
+            return 403, "text/html", b"<html>Checking your browser... Just a moment</html>"
+        if url == "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/pdf/":
+            return 200, "application/pdf", PDF
+        raise AssertionError(url)
+
+    res = run_downloads(
+        seq,
+        [
+            {
+                "url": "https://publisher.example/bot",
+                "doi": "10.1/fb",
+                "fallback_urls": [
+                    "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/pdf/",
+                    "https://unused.example/third.pdf",
+                ],
+            }
+        ],
+        fetch=fetch_fallback,
+        now=T0,
+    )
+    assert [p["doi"] for p in res["papers"]] == ["10.1/fb"]
+    assert res["failures"] == []
+    assert calls == [
+        "https://publisher.example/bot",
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC1/pdf/",
+    ]
+
+    # Single exhausted URL on the same host does not abort a later healthy URL.
+    seq2 = open_sequence("MOD1008AA")
+    from essay_writer.research.download_state import load_download_state, save_download_state
+
+    seed = load_download_state(seq2)
+    seed["attempts"]["https://same.example/dead.pdf"] = 2
+    save_download_state(seq2, seed)
+
+    def fetch_same_host(url: str) -> tuple[int, str | None, bytes]:
+        if url.endswith("dead.pdf"):
+            return 403, "text/html", b"<html>Just a moment... cf-chl</html>"
+        return 200, "application/pdf", PDF
+
+    res2 = run_downloads(
+        seq2,
+        [
+            {"url": "https://same.example/dead.pdf", "doi": "10.1/dead"},
+            {"url": "https://same.example/live.pdf", "doi": "10.1/live"},
+        ],
+        fetch=fetch_same_host,
+        now=T0,
+    )
+    assert res2["stopped"] is False
+    assert [p["doi"] for p in res2["papers"]] == ["10.1/live"]
+    assert res2["failures"][0]["bucket"] == "bot-blocked"
+    assert res2["failures"][0]["http_status"] == 403
+
+    # Structured scrubbed reasons for safe_url exceptions (never leak internal IPs).
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *a, **kw: (_ for _ in ()).throw(
+            safe_url.BlockedURL("the host resolves to a non-public address (10.0.0.9)")
+        ),
+    )
+    assert downloads._fetch_url_rich("https://example.org/priv")[4] == "blocked-url"
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *a, **kw: (_ for _ in ()).throw(safe_url.BlockedURL(safe_url.REDIRECT_COPY)),
+    )
+    assert downloads._fetch_url_rich("https://example.org/loop")[4] == "redirect-limit"
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *a, **kw: (_ for _ in ()).throw(safe_url.TooLarge(safe_url.TOO_LARGE_COPY)),
+    )
+    assert downloads._fetch_url_rich("https://example.org/big")[4] == "too-large"
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *a, **kw: (_ for _ in ()).throw(safe_url.GaveUp(safe_url.RATE_COPY, status=429)),
+    )
+    assert downloads._fetch_url_rich("https://example.org/rate")[:5:4] == (429, "http-429")
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *a, **kw: (_ for _ in ()).throw(safe_url.GaveUp(safe_url.SERVER_COPY, status=503)),
+    )
+    assert downloads._fetch_url_rich("https://example.org/5xx")[:5:4] == (503, "http-5xx")

@@ -6,8 +6,9 @@ resolves to must be public: loopback, private, link-local, reserved,
 multicast, unspecified, and IPv6 ULA addresses are refused before a
 connection is made. An operator may opt in to subnets of the fake-IP range
 198.18.0.0/15. One invalid or wider network disables that opt-in. A private opener re-validates every redirect Location
-with the same rules, refuses a cross-scheme redirect, and allows at most
-three redirects. A response is read whole up to max_bytes; a declared
+with the same rules, refuses a downgrade or cross-scheme redirect (allowing
+one-way http -> https), and allows at most six redirects. A response is read
+whole up to max_bytes; a declared
 Content-Length or a streamed body over the cap raises TooLarge instead of
 returning a truncated payload. Callers map a refusal onto their existing
 empty download / None behaviour, so nothing here reaches an MCP tool as an
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import errno
 import http.client
+import http.cookiejar
 import ipaddress
 import json
 import math
@@ -44,7 +46,9 @@ from essay_writer.workspace import setup_store
 
 HTTP_SCHEMES = frozenset({"http", "https"})
 DEFAULT_PORTS = {"http": 80, "https": 443}
-MAX_REDIRECTS = 3
+MAX_REDIRECTS = 6
+MAX_EPHEMERAL_COOKIES = 16
+MAX_EPHEMERAL_COOKIE_BYTES = 4096
 MAX_RESOLVED_ADDRESSES = 8
 MAX_URL_LENGTH = 4096
 MAX_MULTIMODAL_POST_BODY_BYTES = 6 * 1024 * 1024
@@ -212,10 +216,11 @@ Transport = Callable[[urllib.request.Request, float], Any]
 class Response:
     """A fully read response. Callers keep their ``with ... as response`` shape."""
 
-    def __init__(self, status: int, headers: Any, body: bytes) -> None:
+    def __init__(self, status: int, headers: Any, body: bytes, url: str = "") -> None:
         self.status = status
         self.headers = headers
         self.code = status
+        self.url = url
         self._body = body
 
     def read(self) -> bytes:
@@ -869,6 +874,70 @@ def _opener() -> urllib.request.OpenerDirector:
     return _DEFAULT_OPENER
 
 
+def _build_ephemeral_cookie_opener() -> urllib.request.OpenerDirector:
+    """Fresh per-call opener with a bounded in-memory cookie jar. Never mutates _DEFAULT_OPENER."""
+    jar = _BoundedCookieJar()
+    opener = urllib.request.OpenerDirector()
+    for handler in (
+        _GuardedRedirectHandler(),
+        _PinningHTTPHandler(),
+        _PinningHTTPSHandler(context=_ssl_context()),
+        urllib.request.HTTPCookieProcessor(jar),
+        urllib.request.HTTPDefaultErrorHandler(),
+        urllib.request.HTTPErrorProcessor(),
+    ):
+        opener.add_handler(handler)
+    return opener
+
+
+class _BoundedCookieJar(http.cookiejar.CookieJar):
+    """In-memory cookie jar capped in count and serialized size with RFC domain matching."""
+
+    def __init__(
+        self,
+        *,
+        max_cookies: int = MAX_EPHEMERAL_COOKIES,
+        max_bytes: int = MAX_EPHEMERAL_COOKIE_BYTES,
+    ) -> None:
+        super().__init__(policy=http.cookiejar.DefaultCookiePolicy(rfc2965=False))
+        self._max_cookies = max_cookies
+        self._max_bytes = max_bytes
+
+    @staticmethod
+    def _cookie_size(cookie: http.cookiejar.Cookie) -> int:
+        return len(cookie.name.encode("utf-8", "ignore")) + len(
+            (cookie.value or "").encode("utf-8", "ignore")
+        )
+
+    def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
+        size = self._cookie_size(cookie)
+        if size > self._max_bytes:
+            return
+        key = (cookie.domain, cookie.path, cookie.name)
+        existing = list(self)
+        already_present = any((c.domain, c.path, c.name) == key for c in existing)
+        if not already_present and len(existing) >= self._max_cookies:
+            return
+        other_bytes = sum(
+            self._cookie_size(c) for c in existing if (c.domain, c.path, c.name) != key
+        )
+        if other_bytes + size > self._max_bytes:
+            return
+        super().set_cookie(cookie)
+
+
+def _response_url(raw: Any, fallback: str) -> str:
+    candidate = getattr(raw, "url", None)
+    if isinstance(candidate, str) and candidate.strip():
+        return candidate.strip()
+    getter = getattr(raw, "geturl", None)
+    if callable(getter):
+        got = getter()
+        if isinstance(got, str) and got.strip():
+            return got.strip()
+    return fallback
+
+
 def _open(request: urllib.request.Request, timeout: float) -> Any:
     """Network seam. Tests patch this instead of the callers' urllib names."""
     return _opener().open(request, timeout=timeout)
@@ -1128,6 +1197,7 @@ def open_url(
     allow_redirects: bool = True,
     deadline_seconds: float | None = None,
     max_post_bytes: int | None = None,
+    use_ephemeral_cookies: bool = False,
 ) -> Response:
     """Read a public http(s) address. The body is whole or TooLarge is raised.
 
@@ -1136,6 +1206,10 @@ def open_url(
     or a 5xx up to READ_ATTEMPTS. POST or requests with ``data`` try once by
     default. A retry waits on ``clock``. An HTTP status that is not retried is
     returned as a Response.
+
+    When ``use_ephemeral_cookies`` is True and no custom ``transport`` is
+    supplied, a fresh per-call opener with a bounded in-memory cookie jar is
+    used and discarded when this call returns.
     """
     normalized_hosts, deadline_cap, verb, attempts = _normalize_open_url_args(
         max_bytes=max_bytes,
@@ -1148,7 +1222,17 @@ def open_url(
         max_attempts=max_attempts,
     )
     timer = clock or _CLOCK
-    opener = transport or _open
+    if transport is not None:
+        opener: Transport = transport
+    elif use_ephemeral_cookies:
+        cookie_opener = _build_ephemeral_cookie_opener()
+
+        def _cookie_transport(req: urllib.request.Request, req_timeout: float) -> Any:
+            return cookie_opener.open(req, timeout=req_timeout)
+
+        opener = _cookie_transport
+    else:
+        opener = _open
     deadline_at: float | None = (timer.now() + deadline_cap) if deadline_cap is not None else None
     connect = timeout if connect_timeout is None else connect_timeout
     read = timeout if read_timeout is None else read_timeout
@@ -1217,7 +1301,9 @@ def open_url(
                         deadline_at=deadline_at,
                     )
                     if is_quota_cap_body(error_body):
-                        return Response(status, exc.headers, error_body)
+                        return Response(
+                            status, exc.headers, error_body, url=_response_url(exc, clean)
+                        )
                     action = _status_action(
                         status,
                         attempt,
@@ -1233,7 +1319,7 @@ def open_url(
                         raise GaveUp(
                             _status_copy(status), status=status, headers=exc.headers
                         ) from None
-                    return Response(status, exc.headers, error_body)
+                    return Response(status, exc.headers, error_body, url=_response_url(exc, clean))
                 action = _status_action(
                     status,
                     attempt,
@@ -1257,6 +1343,7 @@ def open_url(
                         read_budget=error_budget,
                         deadline_at=deadline_at,
                     ),
+                    url=_response_url(exc, clean),
                 )
             except (ssl.SSLError, OSError):
                 raise
@@ -1279,7 +1366,7 @@ def open_url(
                     deadline_at=deadline_at,
                 )
                 if is_quota_cap_body(body):
-                    return Response(status, response_headers, body)
+                    return Response(status, response_headers, body, url=_response_url(raw, clean))
                 action = _status_action(
                     status,
                     attempt,
@@ -1297,7 +1384,7 @@ def open_url(
                     raise GaveUp(
                         _status_copy(status), status=status, headers=response_headers
                     ) from None
-                return Response(status, response_headers, body)
+                return Response(status, response_headers, body, url=_response_url(raw, clean))
             action = _status_action(
                 status,
                 attempt,
@@ -1323,7 +1410,7 @@ def open_url(
                 read_budget=read_budget,
                 deadline_at=deadline_at,
             )
-            return Response(status, response_headers, body)
+            return Response(status, response_headers, body, url=_response_url(raw, clean))
         except GaveUp:
             raise
         except Refused as exc:
