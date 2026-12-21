@@ -1975,3 +1975,484 @@ test("client bridge toggle-aux-pane enforces concurrency cap, per-URI cooldown, 
 
   bridge.dispose();
 });
+
+test("EssayWriterPane uses stable useChat(selector), prioritizes slotProps.sessionId, sizes flex iframe, handles hook throws, and wraps in PaneErrorBoundary", async () => {
+  /** @type {Array<{ fn: () => (void | (() => void)), deps?: unknown[] }>} */
+  let effects = [];
+  /** @type {unknown[]} */
+  let stateValues = ["<html><head></head><body>ok</body></html>", null, 0];
+  let stateCursor = 0;
+
+  class FakeComponent {
+    /** @param {any} props */
+    constructor(props) {
+      this.props = props;
+      this.state = {};
+    }
+    /** @param {any} updater */
+    setState(updater) {
+      const patch = typeof updater === "function" ? updater(this.state, this.props) : updater;
+      this.state = { ...this.state, ...patch };
+    }
+  }
+
+  const FRAGMENT_SYMBOL = Symbol("Fragment");
+  const fakeReact = {
+    Component: FakeComponent,
+    Fragment: FRAGMENT_SYMBOL,
+    createElement(type, props, ...children) {
+      return {
+        type,
+        props: {
+          ...(props || {}),
+          ...(children.length === 1
+            ? { children: children[0] }
+            : children.length > 1
+              ? { children }
+              : {}),
+        },
+        children,
+      };
+    },
+    useState(init) {
+      const idx = stateCursor++;
+      const val = idx < stateValues.length ? stateValues[idx] : init;
+      return [val, () => {}];
+    },
+    useRef(init) {
+      return { current: init };
+    },
+    useEffect(fn, deps) {
+      effects.push({ fn, deps });
+    },
+  };
+
+  const plugin = clientModule.createEssayWriterClientPlugin((id) => {
+    assert.equal(id, "react");
+    return fakeReact;
+  });
+
+  /** @type {any[]} */
+  const prompts = [];
+  /** @type {any} */
+  let paneRender = null;
+  const clientCtx = {
+    remote: {
+      session: {
+        async prompt(payload) {
+          prompts.push(payload);
+        },
+      },
+    },
+    inject(_services, cb) {
+      cb({
+        remote: this.remote,
+        sidebarRightTabs: { register() {} },
+        slots: {
+          inject(slotName, factory) {
+            const res = factory();
+            if (slotName === "sidebar.right.pane.tab") {
+              paneRender = res.renderFn;
+            }
+          },
+          register(cfg, renderFn) {
+            return { cfg, renderFn };
+          },
+        },
+      });
+    },
+  };
+
+  plugin.apply(clientCtx);
+  assert.equal(typeof paneRender, "function");
+
+  // 1. Strict DSH 0.3.0-rc.4 useChat(selector) throws TypeError when called without a selector.
+  /** @type {Function[]} */
+  const seenSelectors = [];
+  const strictUseChat = (selector) => {
+    if (typeof selector !== "function") {
+      throw new TypeError("selector is not a function");
+    }
+    seenSelectors.push(selector);
+    return selector({
+      sessionId: "stale-chat-state-session",
+      nodes: new Map(),
+    });
+  };
+
+  const wrappedEl = paneRender({
+    sessionId: "dsh-slot-session-42",
+    useChat: strictUseChat,
+    useTabInfo: () => ({ tab: { visible: true } }),
+  });
+
+  // Must be wrapped in a React.Component error boundary when React.Component exists.
+  assert.equal(typeof wrappedEl.type, "function");
+  assert.ok(wrappedEl.type.prototype instanceof FakeComponent, "pane must be wrapped in PaneErrorBoundary");
+  const boundaryInst = new wrappedEl.type(wrappedEl.props);
+  const boundaryRendered = boundaryInst.render();
+  const paneEl = boundaryRendered.type === FRAGMENT_SYMBOL ? boundaryRendered.children[0] : boundaryRendered;
+
+  // Render EssayWriterPane twice and verify selector identity is module-stable.
+  stateCursor = 0;
+  effects = [];
+  const iframe1 = paneEl.type(paneEl.props);
+  stateCursor = 0;
+  const iframe2 = paneEl.type(paneEl.props);
+
+  assert.equal(seenSelectors.length, 2);
+  assert.strictEqual(seenSelectors[0], seenSelectors[1], "useChat selector must be module-stable");
+
+  assert.equal(iframe1.type, "iframe");
+  assert.equal(iframe1.props.sandbox, "allow-scripts");
+  assert.equal(iframe1.props.src, undefined);
+  assert.equal(iframe1.props.srcDoc, "<html><head></head><body>ok</body></html>");
+  assert.equal(iframe1.props.style.width, "100%");
+  assert.equal(iframe1.props.style.height, "100%");
+  assert.equal(iframe1.props.style.flex, "1 1 auto");
+  assert.equal(iframe1.props.style.minHeight, 0);
+  assert.equal(iframe2.type, "iframe");
+
+  // 2. Verify live bridge receives slotProps.sessionId ("dsh-slot-session-42") over chatState.sessionId.
+  /** @type {any[]} */
+  const posted = [];
+  const fakeIframeWin = { postMessage(data) { posted.push(data); } };
+  iframe1.props.ref.current = { contentWindow: fakeIframeWin };
+
+  /** @type {Array<(ev: any) => void>} */
+  const msgListeners = [];
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = /** @type {any} */ ({
+    addEventListener(type, fn) {
+      if (type === "message") msgListeners.push(fn);
+    },
+    removeEventListener() {},
+    getComputedStyle() {
+      return { getPropertyValue: () => "", color: "" };
+    },
+  });
+  globalThis.document = /** @type {any} */ ({
+    body: {
+      hasAttribute: () => false,
+      getAttribute: () => null,
+      appendChild() {},
+    },
+    documentElement: {
+      hasAttribute: () => false,
+      getAttribute: () => null,
+    },
+    createElement() {
+      return { style: {}, remove() {} };
+    },
+  });
+
+  let bridgeCleanup = null;
+  try {
+    // effects[0] is fetchUiHtml, effects[1] is createRpcBridge.
+    bridgeCleanup = effects[1].fn();
+    assert.equal(msgListeners.length, 1);
+    msgListeners[0]({
+      source: fakeIframeWin,
+      origin: "null",
+      data: {
+        jsonrpc: "2.0",
+        id: "msg-slot-sess",
+        method: "ui/message",
+        params: { role: "user", content: [{ type: "text", text: "Check slot sessionId" }] },
+      },
+    });
+    // Flush microtasks for async handleMessageEvent.
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].sessionId, "dsh-slot-session-42");
+    assert.deepEqual(
+      posted.find((m) => m.id === "msg-slot-sess"),
+      { jsonrpc: "2.0", id: "msg-slot-sess", result: {} },
+    );
+  } finally {
+    if (typeof bridgeCleanup === "function") {
+      bridgeCleanup();
+    }
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
+
+  // 3. Throwing useChat / useTabInfo (e.g. transiently uncommitted tab) must NOT crash render.
+  stateCursor = 0;
+  const wrappedThrowEl = paneRender({
+    sessionId: "sess-after-throw",
+    useChat() {
+      throw new Error("store not ready");
+    },
+    useTabInfo() {
+      throw new Error("tab uncommitted");
+    },
+  });
+  const throwBoundaryInst = new wrappedThrowEl.type(wrappedThrowEl.props);
+  const throwBoundaryRendered = throwBoundaryInst.render();
+  const throwPaneEl =
+    throwBoundaryRendered.type === FRAGMENT_SYMBOL ? throwBoundaryRendered.children[0] : throwBoundaryRendered;
+  const renderedAfterThrow = throwPaneEl.type(throwPaneEl.props);
+  assert.equal(renderedAfterThrow.type, "iframe");
+
+  // 4. PaneErrorBoundary catches render errors, displays fallback + Retry button, and resets on Retry.
+  const derived = wrappedEl.type.getDerivedStateFromError(new Error("boom"));
+  assert.deepEqual(derived, { hasError: true });
+  boundaryInst.setState(derived);
+  const fallbackTree = boundaryInst.render();
+  assert.equal(fallbackTree.type, "div");
+  const retryBtn = fallbackTree.children.find((c) => c && c.type === "button");
+  assert.ok(retryBtn, "fallback must include a Retry button");
+  assert.equal(retryBtn.children[0], "Retry");
+  retryBtn.props.onClick();
+  assert.equal(boundaryInst.state.hasError, false);
+  assert.equal(boundaryInst.state.retryKey, 1);
+});
+
+test("collectCompletedToolEvents supports DSH 0.3.0-rc.4 nodes Map, nodes Array, and legacy.nodes", () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { collectCompletedToolEvents } = plugin._internals;
+
+  // 1. DSH nodes: Map with kind="tool-call" and data.root.phase.
+  const nodesMap = new Map([
+    [
+      "n1",
+      {
+        id: "n1",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-draft-end",
+            name: "mcp__essay_writer__essay_draft",
+            phase: "end",
+            args: { essay_id: "MOD2001" },
+          },
+        },
+      },
+    ],
+    [
+      "n2",
+      {
+        id: "n2",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-draft-start",
+            name: "mcp__essay_writer__essay_draft",
+            phase: "start",
+            args: { essay_id: "MOD2001" },
+          },
+        },
+      },
+    ],
+    [
+      "n3",
+      {
+        id: "n3",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-review-done",
+            toolName: "mcp__essay_reviewer__essay_review",
+            phase: "done",
+          },
+        },
+      },
+    ],
+    [
+      "n4",
+      {
+        id: "n4",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-subagent-err",
+            name: "subagent",
+            phase: "error",
+          },
+        },
+      },
+    ],
+    [
+      "n5",
+      {
+        id: "n5",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-ui-self",
+            name: "mcp__essay_writer__essay_ui_sources_state",
+            phase: "end",
+          },
+        },
+      },
+    ],
+  ]);
+
+  const mapEvents = collectCompletedToolEvents({ nodes: nodesMap });
+  assert.deepEqual(mapEvents, [
+    {
+      key: "call-draft-end:mcp__essay_writer__essay_draft",
+      toolName: "mcp__essay_writer__essay_draft",
+      essayId: "MOD2001",
+    },
+    {
+      key: "call-review-done:mcp__essay_reviewer__essay_review",
+      toolName: "mcp__essay_reviewer__essay_review",
+      essayId: null,
+    },
+    {
+      key: "call-subagent-err:subagent",
+      toolName: "subagent",
+      essayId: null,
+    },
+  ]);
+
+  // 2. DSH nodes: Array + legacy.nodes: Array (including data.root, toolCalls, and content blocks).
+  const legacyAndArrayEvents = collectCompletedToolEvents({
+    nodes: [
+      {
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "arr-1",
+            name: "mcp__essay_writer__essay_research",
+            phase: "result",
+          },
+        },
+      },
+    ],
+    legacy: {
+      nodes: [
+        {
+          id: "leg-1",
+          kind: "tool-call",
+          data: {
+            root: {
+              callId: "leg-call-1",
+              name: "mcp__essay_writer__essay_compile",
+              phase: "completed",
+              structuredContent: { essay_id: "MOD3002" },
+            },
+          },
+        },
+        {
+          id: "leg-2",
+          toolCalls: [
+            {
+              id: "leg-tc-1",
+              name: "workflow",
+              status: "completed",
+            },
+          ],
+          content: [
+            {
+              type: "tool_result",
+              toolCallId: "leg-part-1",
+              toolName: "mcp__essay_writer__essay_project",
+              output: { essay_id: "MOD3003" },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(legacyAndArrayEvents, [
+    {
+      key: "arr-1:mcp__essay_writer__essay_research",
+      toolName: "mcp__essay_writer__essay_research",
+      essayId: null,
+    },
+    {
+      key: "leg-call-1:mcp__essay_writer__essay_compile",
+      toolName: "mcp__essay_writer__essay_compile",
+      essayId: "MOD3002",
+    },
+    {
+      key: "leg-tc-1:workflow",
+      toolName: "workflow",
+      essayId: null,
+    },
+    {
+      key: "leg-part-1:mcp__essay_writer__essay_project",
+      toolName: "mcp__essay_writer__essay_project",
+      essayId: "MOD3003",
+    },
+  ]);
+});
+
+test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for clean plugin reload", () => {
+  const fakeReact = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children };
+    },
+  };
+  const plugin = clientModule.createEssayWriterClientPlugin(() => fakeReact);
+
+  /** @type {string[]} */
+  const disposed = [];
+  /** @type {(() => void) | undefined} */
+  let innerCleanup;
+
+  const clientCtx = {
+    inject(services, cb) {
+      assert.deepEqual(Array.from(services), ["sidebarRightTabs", "slots"]);
+      innerCleanup = cb({
+        sidebarRightTabs: {
+          register() {
+            return () => {
+              disposed.push("sidebarRightTabs.register");
+            };
+          },
+        },
+        slots: {
+          inject(slotName, factory) {
+            factory();
+            return () => {
+              disposed.push(`slots.inject:${slotName}`);
+              if (slotName === "sidebar.right.pane.tab") {
+                throw new Error("simulated disposer error must not block remaining disposers");
+              }
+            };
+          },
+          register() {
+            return () => {};
+          },
+        },
+      });
+      return () => {
+        disposed.push("ctx.inject:outer");
+        if (typeof innerCleanup === "function") {
+          innerCleanup();
+        }
+      };
+    },
+  };
+
+  const applyDisposer = plugin.apply(clientCtx);
+  assert.equal(typeof innerCleanup, "function", "ctx.inject callback must return a cleanup disposer");
+  assert.equal(typeof applyDisposer, "function", "apply(ctx) must return ctx.inject's disposer");
+
+  applyDisposer();
+  assert.deepEqual(disposed, [
+    "ctx.inject:outer",
+    "slots.inject:sidebar.right.pane.tab.title",
+    "slots.inject:sidebar.right.pane.tab",
+    "sidebarRightTabs.register",
+  ]);
+
+  // Calling innerCleanup again is idempotent (no duplicate disposal).
+  disposed.length = 0;
+  innerCleanup();
+  assert.deepEqual(disposed, []);
+});
