@@ -413,7 +413,12 @@ def _open_confined_regular_fd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int 
     if not rel_parts or any(not p or p in (".", "..") or p.startswith(".") for p in rel_parts):
         return None
     dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    leaf_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    leaf_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
         dfd = os.open(seq_abs, dir_flags)
     except OSError:

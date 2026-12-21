@@ -834,7 +834,16 @@ class SequenceStore:
             _validate_db_path(self._db_path, write=True)
             self._refuse_readonly_target(ignore_corrupt=True)
             unlink_sqlite_sidecars(self._db_path)
-            replace_bytes(self._db_path, raw)
+            try:
+                replace_bytes(self._db_path, raw)
+            except PermissionError as exc:
+                raise OSError(
+                    exc.errno,
+                    "Cannot restore sequence.db because the essay database is currently open "
+                    "in another reader or window. Close any other window using this essay and "
+                    "try again.",
+                    str(self._db_path),
+                ) from exc
             unlink_sqlite_sidecars(self._db_path)
 
     def _sync_latest_manuscript_binding(

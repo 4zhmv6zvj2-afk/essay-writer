@@ -28,6 +28,7 @@ from essay_writer.store.sequence_db import (
     validate_sequence_db_bytes,
 )
 from essay_writer.workspace.durable import (
+    atomic_replace,
     file_lock,
     refuse_repo_write,
 )
@@ -54,6 +55,7 @@ def _read_regular_file_nofollow(path: Path) -> bytes | None:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
     )
     try:
         fd = os.open(path, flags)
@@ -94,8 +96,9 @@ def _unique_id(root: Path, reason: str, stage: str | None) -> str:
 
 
 def _fsync_path(path: Path) -> None:
+    flags = os.O_RDONLY | (0 if path.is_dir() else getattr(os, "O_BINARY", 0))
     try:
-        fd = os.open(path, os.O_RDONLY)
+        fd = os.open(path, flags)
     except OSError:
         return
     try:
@@ -118,7 +121,7 @@ def _write_tree(dest: Path, files: dict[str, bytes]) -> None:
             path.write_bytes(data)
             _fsync_path(path)
         _fsync_path(temporary)
-        os.rename(temporary, dest)
+        atomic_replace(temporary, dest)
         renamed = True
         _fsync_path(dest.parent)
     finally:

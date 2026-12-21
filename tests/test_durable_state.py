@@ -127,7 +127,8 @@ def test_a_failed_replace_keeps_the_saved_sequence_state(workspace, monkeypatch)
 def test_a_new_file_is_mode_644(tmp_path):
     path = tmp_path / "state.json"
     replace_bytes(path, b'{"kept": 1}\n')
-    assert path.stat().st_mode & 0o777 == 0o644
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o644
 
 
 def test_a_replace_keeps_the_previous_mode(tmp_path):
@@ -136,7 +137,8 @@ def test_a_replace_keeps_the_previous_mode(tmp_path):
     path.chmod(0o640)
     replace_bytes(path, NEW)
     assert path.read_bytes() == NEW
-    assert path.stat().st_mode & 0o777 == 0o640
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o640
 
 
 def test_a_refused_text_write_does_not_create_the_directory(tmp_path, monkeypatch):

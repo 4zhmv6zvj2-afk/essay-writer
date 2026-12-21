@@ -297,7 +297,7 @@ def _read_export_file(
     path: Path, remaining_budget: int
 ) -> tuple[bytes | None, str | None, str | None]:
     """Open with O_NOFOLLOW, verify regular file and size before reading, and stream within budget."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags)
     except OSError:
@@ -776,7 +776,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "Only a .zip handoff file can be imported.",
             next="Choose a .zip handoff archive file.",
         )
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(raw_path, flags)
     except OSError as exc:

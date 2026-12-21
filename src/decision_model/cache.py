@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -10,11 +11,12 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, ClassVar, Final
 
 from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
 from decision_model.types import TextScrubber
@@ -31,10 +33,275 @@ try:
 except ImportError:  # pragma: no cover - Windows fallback
     _fcntl = None  # type: ignore[assignment]
 
-try:
+if sys.platform == "win32":  # pragma: no cover - Windows LockFileEx
+    import ctypes as _ctypes
     import msvcrt as _msvcrt
-except ImportError:  # pragma: no cover - POSIX
-    _msvcrt = None  # type: ignore[assignment]
+    from ctypes import wintypes as _wintypes
+
+    _LOCKFILE_EXCLUSIVE_LOCK: Final[int] = 0x00000002
+    _ERROR_INVALID_FUNCTION: Final[int] = 1
+    _ERROR_LOCK_VIOLATION: Final[int] = 33
+    _ERROR_NOT_SUPPORTED: Final[int] = 50
+    _NON_NTFS_ACL_WINERRORS: Final[frozenset[int]] = frozenset(
+        {_ERROR_INVALID_FUNCTION, _ERROR_NOT_SUPPORTED}
+    )
+    _TOKEN_QUERY: Final[int] = 0x0008
+    _TOKEN_USER: Final[int] = 1
+    _SDDL_REVISION_1: Final[int] = 1
+    _SE_FILE_OBJECT: Final[int] = 1
+    _DACL_SECURITY_INFORMATION: Final[int] = 0x00000004
+    _PROTECTED_DACL_SECURITY_INFORMATION: Final[int] = 0x80000000
+    _READ_CONTROL: Final[int] = 0x00020000
+    _WRITE_DAC: Final[int] = 0x00040000
+    _FILE_SHARE_READ: Final[int] = 0x00000001
+    _FILE_SHARE_WRITE: Final[int] = 0x00000002
+    _FILE_SHARE_DELETE: Final[int] = 0x00000004
+
+    class _OverlappedOffset(_ctypes.Structure):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("Offset", _wintypes.DWORD),
+            ("OffsetHigh", _wintypes.DWORD),
+        ]
+
+    class _OverlappedUnion(_ctypes.Union):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("s", _OverlappedOffset),
+            ("Pointer", _ctypes.c_void_p),
+        ]
+
+    class _Overlapped(_ctypes.Structure):
+        _anonymous_ = ("u",)
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("Internal", _ctypes.c_size_t),
+            ("InternalHigh", _ctypes.c_size_t),
+            ("u", _OverlappedUnion),
+            ("hEvent", _ctypes.c_void_p),
+        ]
+
+    class _SidAndAttributes(_ctypes.Structure):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("Sid", _ctypes.c_void_p),
+            ("Attributes", _wintypes.DWORD),
+        ]
+
+    class _TokenUser(_ctypes.Structure):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [("User", _SidAndAttributes)]
+
+    _WIN32_LIBS_LOCK = threading.Lock()
+    _WIN32_K32: Any = None
+    _WIN32_A32: Any = None
+
+    def _win32_libs() -> tuple[Any, Any]:
+        global _WIN32_K32, _WIN32_A32
+        if _WIN32_K32 is not None and _WIN32_A32 is not None:
+            return _WIN32_K32, _WIN32_A32
+        with _WIN32_LIBS_LOCK:
+            if _WIN32_K32 is None:
+                k32 = _ctypes.WinDLL("kernel32", use_last_error=True)
+                k32.LockFileEx.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_Overlapped),
+                ]
+                k32.LockFileEx.restype = _wintypes.BOOL
+                k32.UnlockFileEx.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_Overlapped),
+                ]
+                k32.UnlockFileEx.restype = _wintypes.BOOL
+                k32.GetCurrentProcess.argtypes = []
+                k32.GetCurrentProcess.restype = _ctypes.c_void_p
+                k32.CloseHandle.argtypes = [_ctypes.c_void_p]
+                k32.CloseHandle.restype = _wintypes.BOOL
+                k32.ReOpenFile.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                ]
+                k32.ReOpenFile.restype = _ctypes.c_void_p
+                k32.LocalFree.argtypes = [_ctypes.c_void_p]
+                k32.LocalFree.restype = _ctypes.c_void_p
+                _WIN32_K32 = k32
+            if _WIN32_A32 is None:
+                a32 = _ctypes.WinDLL("advapi32", use_last_error=True)
+                a32.OpenProcessToken.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_ctypes.c_void_p),
+                ]
+                a32.OpenProcessToken.restype = _wintypes.BOOL
+                a32.GetTokenInformation.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_wintypes.DWORD),
+                ]
+                a32.GetTokenInformation.restype = _wintypes.BOOL
+                a32.ConvertSidToStringSidW.argtypes = [
+                    _ctypes.c_void_p,
+                    _ctypes.POINTER(_ctypes.c_void_p),
+                ]
+                a32.ConvertSidToStringSidW.restype = _wintypes.BOOL
+                a32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+                    _wintypes.LPCWSTR,
+                    _wintypes.DWORD,
+                    _ctypes.POINTER(_ctypes.c_void_p),
+                    _ctypes.POINTER(_wintypes.DWORD),
+                ]
+                a32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = _wintypes.BOOL
+                a32.GetSecurityDescriptorDacl.argtypes = [
+                    _ctypes.c_void_p,
+                    _ctypes.POINTER(_wintypes.BOOL),
+                    _ctypes.POINTER(_ctypes.c_void_p),
+                    _ctypes.POINTER(_wintypes.BOOL),
+                ]
+                a32.GetSecurityDescriptorDacl.restype = _wintypes.BOOL
+                a32.SetSecurityInfo.argtypes = [
+                    _ctypes.c_void_p,
+                    _wintypes.DWORD,
+                    _wintypes.DWORD,
+                    _ctypes.c_void_p,
+                    _ctypes.c_void_p,
+                    _ctypes.c_void_p,
+                    _ctypes.c_void_p,
+                ]
+                a32.SetSecurityInfo.restype = _wintypes.DWORD
+                _WIN32_A32 = a32
+        return _WIN32_K32, _WIN32_A32
+
+    def _win32_osfhandle(fd: int) -> _ctypes.c_void_p:
+        raw = _msvcrt.get_osfhandle(fd)
+        invalid = _ctypes.c_void_p(-1).value
+        if raw in (-1, 0, invalid):
+            raise OSError(errno.EBADF, "Invalid Win32 file handle")
+        return _ctypes.c_void_p(raw)
+
+    def _win32_lock_ex(fd: int) -> None:
+        k32, _a32 = _win32_libs()
+        handle = _win32_osfhandle(fd)
+        overlapped = _Overlapped()
+        if not k32.LockFileEx(handle, _LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, _ctypes.byref(overlapped)):
+            err = _ctypes.get_last_error()
+            if err == _ERROR_LOCK_VIOLATION:
+                raise BlockingIOError(errno.EAGAIN, _ctypes.FormatError(err), None, err)
+            raise _ctypes.WinError(err)
+
+    def _win32_unlock_ex(fd: int) -> None:
+        k32, _a32 = _win32_libs()
+        handle = _win32_osfhandle(fd)
+        overlapped = _Overlapped()
+        if not k32.UnlockFileEx(handle, 0, 1, 0, _ctypes.byref(overlapped)):
+            raise _ctypes.WinError(_ctypes.get_last_error())
+
+    def _win32_harden_private_fd(fd: int) -> None:
+        k32, a32 = _win32_libs()
+        token = _ctypes.c_void_p()
+        if not a32.OpenProcessToken(k32.GetCurrentProcess(), _TOKEN_QUERY, _ctypes.byref(token)):
+            raise _ctypes.WinError(_ctypes.get_last_error())
+        try:
+            needed = _wintypes.DWORD(0)
+            a32.GetTokenInformation(token, _TOKEN_USER, None, 0, _ctypes.byref(needed))
+            if needed.value <= 0:
+                raise _ctypes.WinError(_ctypes.get_last_error())
+            buf = _ctypes.create_string_buffer(needed.value)
+            if not a32.GetTokenInformation(token, _TOKEN_USER, buf, needed, _ctypes.byref(needed)):
+                raise _ctypes.WinError(_ctypes.get_last_error())
+            token_user = _TokenUser.from_buffer(buf)
+            sid_ptr = _ctypes.c_void_p()
+            if not a32.ConvertSidToStringSidW(token_user.User.Sid, _ctypes.byref(sid_ptr)):
+                raise _ctypes.WinError(_ctypes.get_last_error())
+            try:
+                sid = str(_ctypes.wstring_at(sid_ptr.value))
+            finally:
+                k32.LocalFree(sid_ptr)
+        finally:
+            k32.CloseHandle(token)
+        sddl = f"D:P(A;;FA;;;{sid})(A;;FA;;;SY)"
+        sd_ptr = _ctypes.c_void_p()
+        if not a32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, _SDDL_REVISION_1, _ctypes.byref(sd_ptr), None
+        ):
+            raise _ctypes.WinError(_ctypes.get_last_error())
+        try:
+            dacl_present = _wintypes.BOOL(False)
+            dacl_ptr = _ctypes.c_void_p()
+            dacl_defaulted = _wintypes.BOOL(False)
+            if not a32.GetSecurityDescriptorDacl(
+                sd_ptr,
+                _ctypes.byref(dacl_present),
+                _ctypes.byref(dacl_ptr),
+                _ctypes.byref(dacl_defaulted),
+            ):
+                raise _ctypes.WinError(_ctypes.get_last_error())
+            if not dacl_present.value or not dacl_ptr.value:
+                raise OSError(errno.EINVAL, "Refusing to apply missing or NULL NTFS DACL")
+            orig_handle = _win32_osfhandle(fd)
+            access = _READ_CONTROL | _WRITE_DAC
+            share = _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE
+            reopened = k32.ReOpenFile(orig_handle, access, share, 0)
+            invalid = _ctypes.c_void_p(-1).value
+            if not reopened or reopened == invalid:
+                err = int(_ctypes.get_last_error())
+                if err in _NON_NTFS_ACL_WINERRORS:
+                    return
+                raise _ctypes.WinError(err)
+            sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+            try:
+                status = int(
+                    a32.SetSecurityInfo(
+                        reopened, _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None
+                    )
+                )
+                if status != 0 and status not in _NON_NTFS_ACL_WINERRORS:
+                    raise _ctypes.WinError(status)
+            finally:
+                k32.CloseHandle(reopened)
+        finally:
+            k32.LocalFree(sd_ptr)
+
+else:
+    _ctypes = None
+    _msvcrt = None
+    _wintypes = None
+
+    def _win32_lock_ex(fd: int) -> None:
+        del fd
+        raise RuntimeError("No cross-process file locking mechanism available on this platform")
+
+    def _win32_unlock_ex(fd: int) -> None:
+        del fd
+
+    def _win32_harden_private_fd(fd: int) -> None:
+        del fd
+
+
+_REPLACE_BACKOFF_SECONDS: Final[tuple[float, ...]] = (0.02, 0.04, 0.08, 0.12, 0.16)
+_RETRYABLE_REPLACE_WINERRORS: Final[frozenset[int]] = frozenset({5, 32, 33})
+
+
+def _atomic_replace(src: Path, dst: Path) -> None:
+    attempt = 0
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            is_retryable_win = sys.platform == "win32" and (
+                isinstance(exc, PermissionError)
+                or getattr(exc, "winerror", None) in _RETRYABLE_REPLACE_WINERRORS
+            )
+            if not is_retryable_win or attempt >= len(_REPLACE_BACKOFF_SECONDS):
+                raise
+            time.sleep(_REPLACE_BACKOFF_SECONDS[attempt])
+            attempt += 1
 
 
 def has_any_float(obj: Any, *, max_depth: int = 32) -> bool:
@@ -237,7 +504,13 @@ def _open_dir_fd_nofollow(directory: Path) -> int | None:
 def _cross_process_lock(lock_path: Path) -> Iterator[None]:
     if _has_symlink_ancestor(lock_path):
         raise OSError("Cache lock path cannot traverse symlinks")
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_CREAT
+        | os.O_RDWR
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
     fd = os.open(lock_path, flags, 0o600)
@@ -245,7 +518,6 @@ def _cross_process_lock(lock_path: Path) -> Iterator[None]:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("Cache lock path is not a regular file")
         fcntl_mod: Any = _fcntl
-        msvcrt_mod: Any = _msvcrt
         if fcntl_mod is not None:
             fcntl_mod.flock(fd, fcntl_mod.LOCK_EX)
             try:
@@ -253,15 +525,14 @@ def _cross_process_lock(lock_path: Path) -> Iterator[None]:
             finally:
                 with contextlib.suppress(OSError):
                     fcntl_mod.flock(fd, fcntl_mod.LOCK_UN)
-        elif msvcrt_mod is not None and sys.platform == "win32":
-            os.lseek(fd, 0, os.SEEK_SET)
-            msvcrt_mod.locking(fd, msvcrt_mod.LK_LOCK, 1)
+        elif sys.platform == "win32" and _ctypes is not None and _msvcrt is not None:
+            _win32_harden_private_fd(fd)
+            _win32_lock_ex(fd)
             try:
                 yield
             finally:
                 with contextlib.suppress(OSError):
-                    os.lseek(fd, 0, os.SEEK_SET)
-                    msvcrt_mod.locking(fd, msvcrt_mod.LK_UNLCK, 1)
+                    _win32_unlock_ex(fd)
         else:
             raise RuntimeError("No cross-process file locking mechanism available on this platform")
     finally:
@@ -346,7 +617,11 @@ class HardenedFileCacheStore:
                 try:
                     fd = os.open(
                         self._filename,
-                        os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0),
+                        os.O_RDONLY
+                        | os.O_NOFOLLOW
+                        | getattr(os, "O_CLOEXEC", 0)
+                        | getattr(os, "O_BINARY", 0)
+                        | getattr(os, "O_NOINHERIT", 0),
                         dir_fd=dir_fd,
                     )
                 except OSError:
@@ -359,7 +634,12 @@ class HardenedFileCacheStore:
                     return None
                 if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
                     return None
-                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                flags = (
+                    os.O_RDONLY
+                    | getattr(os, "O_NOFOLLOW", 0)
+                    | getattr(os, "O_BINARY", 0)
+                    | getattr(os, "O_NOINHERIT", 0)
+                )
                 try:
                     fd = os.open(path, flags)
                 except OSError:
@@ -473,8 +753,15 @@ class HardenedFileCacheStore:
         )
         tmp_path = Path(tmp_name)
         try:
-            with contextlib.suppress(OSError):
-                os.fchmod(fd, 0o600)
+            if sys.platform == "win32":
+                _win32_harden_private_fd(fd)
+            else:
+                fchmod = getattr(os, "fchmod", None)
+                if fchmod is not None:
+                    try:
+                        fchmod(fd, 0o600)
+                    except AttributeError:
+                        pass
             view = memoryview(encoded)
             written = 0
             while written < len(view):
@@ -493,8 +780,8 @@ class HardenedFileCacheStore:
                     raise OSError("Cache path is not a regular file")
             except FileNotFoundError:
                 pass
-            os.replace(tmp_path, self.cache_path)
-            with contextlib.suppress(OSError):
+            _atomic_replace(tmp_path, self.cache_path)
+            with contextlib.suppress(AttributeError, OSError):
                 os.chmod(self.cache_path, 0o600)
         except Exception:
             if fd >= 0:

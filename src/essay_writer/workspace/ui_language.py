@@ -326,6 +326,7 @@ def _read_regular_json_dict(path: Path) -> dict[str, Any]:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
     )
     fd = os.open(path, flags)
     try:

@@ -28,7 +28,7 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import resolvers
-from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.durable import link_or_copy_exclusive, refuse_repo_write
 from essay_writer.workspace.paths import (
     confine,
     refuse_absolute_symlink_chain,
@@ -411,7 +411,7 @@ def _finalize_auto_convert_output(
         )
         candidate = _validate_camp_cite_output_path(name)
         try:
-            os.link(staging_path, candidate)
+            link_or_copy_exclusive(staging_path, candidate)
         except FileExistsError:
             continue
         try:

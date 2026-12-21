@@ -754,7 +754,12 @@ def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False)
 
 def _read_regular_file_nofollow(path: Path) -> bytes | None:
     """Read a regular file without following symlinks, returning ``None`` on errors or non-regular files."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     fd = -1
     try:
         fd = os.open(path, flags)

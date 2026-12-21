@@ -270,7 +270,12 @@ def resolve_verified_pdf_uri(
             return None, True
         if target.suffix.lower() != ".pdf":
             return None, False
-        open_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+        open_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
         fd = os.open(target, open_flags)
         try:
             st = os.fstat(fd)

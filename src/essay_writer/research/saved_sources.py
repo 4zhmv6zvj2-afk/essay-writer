@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+import sys
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -47,6 +48,7 @@ from essay_writer.research.sources import (
     identifier_keys,
     is_retracted_source,
     issued_count,
+    legacy_source_record_stem,
     part_names,
     propagate_retraction,
     safe_source_record_stem,
@@ -439,6 +441,26 @@ def _source_record_path(essay_id: str, source_id: str) -> Path | None:
     return work_dir(essay_id) / "output" / "source-records" / f"{ident}.record.json"
 
 
+def _legacy_source_record_path(essay_id: str, source_id: str) -> Path | None:
+    """Read-only POSIX fallback for legacy colon-containing source-record filenames."""
+    ident = legacy_source_record_stem(source_id)
+    if not ident:
+        return None
+    return work_dir(essay_id) / "output" / "source-records" / f"{ident}.record.json"
+
+
+def _existing_source_record_path(essay_id: str, source_id: str) -> Path | None:
+    """Locate an existing source record, checking the legacy POSIX stem if absent on POSIX."""
+    path = _source_record_path(essay_id, source_id)
+    if path is not None and path.is_file():
+        return path
+    if sys.platform != "win32":
+        legacy = _legacy_source_record_path(essay_id, source_id)
+        if legacy is not None and legacy != path and legacy.is_file():
+            return legacy
+    return None
+
+
 def _present_official(data: dict[str, Any] | None) -> dict[str, str]:
     if not isinstance(data, dict):
         return {}
@@ -497,8 +519,9 @@ def _ensure_note_record(
 
 def _ensure_source_record(essay_id: str, source: dict[str, Any]) -> None:
     """Store the opened source's own copy once. A later edit does not move it."""
-    path = _source_record_path(essay_id, _text(source.get("id")))
-    if path is None or path.is_file():
+    source_id = _text(source.get("id"))
+    path = _source_record_path(essay_id, source_id)
+    if path is None or _existing_source_record_path(essay_id, source_id) is not None:
         return
     locator = _text(source.get("locator"))
     payload = _source_payload(
@@ -508,8 +531,8 @@ def _ensure_source_record(essay_id: str, source: dict[str, Any]) -> None:
 
 
 def _load_source_record(essay_id: str, source_id: str) -> dict[str, Any] | None:
-    path = _source_record_path(essay_id, source_id)
-    if path is None or not path.is_file():
+    path = _existing_source_record_path(essay_id, source_id)
+    if path is None:
         return None
     data = read_json(path)
     return data if isinstance(data, dict) else None
@@ -1051,7 +1074,7 @@ def _sync_official_records(
         return _norm_official(current, key) == _norm_official(previous_degraded, key)
 
     source_id = _text(entry.get("source_id"))
-    source_path = _source_record_path(essay_id, source_id) if source_id else None
+    source_path = _existing_source_record_path(essay_id, source_id) if source_id else None
     note_path = _note_record_path(_text(entry.get("note")), essay_id)
     for record_path in (source_path, note_path):
         if record_path is None or not record_path.is_file():

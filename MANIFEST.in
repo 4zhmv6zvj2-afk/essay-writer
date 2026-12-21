@@ -33,6 +33,7 @@ include bootstrap.ps1
 include first_run.py
 include .env.example
 include .gitignore
+include .gitattributes
 include .githooks/pre-push
 
 # Version policy files the suite reads (tests/test_version_policy.py).

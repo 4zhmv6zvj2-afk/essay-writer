@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import posixpath
 import re
 import stat
+import sys
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Final
@@ -304,6 +307,47 @@ def validate_rels_root(
     return count
 
 
+_REPLACE_BACKOFF_SECONDS = (0.02, 0.04, 0.08, 0.12, 0.16)
+_RETRYABLE_REPLACE_WINERRORS = frozenset({5, 32, 33})
+_UNSUPPORTED_LINK_ERRNOS = frozenset(
+    code
+    for name in ("ENOTSUP", "EOPNOTSUPP", "EXDEV", "ENOSYS")
+    if (code := getattr(errno, name, None)) is not None
+)
+_UNSUPPORTED_LINK_WINERRORS = frozenset({1, 50})
+
+
+def _atomic_replace(src: str | os.PathLike[str], dst: Path) -> None:
+    attempt = 0
+    while True:
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            is_retryable_win = sys.platform == "win32" and (
+                isinstance(exc, PermissionError)
+                or getattr(exc, "winerror", None) in _RETRYABLE_REPLACE_WINERRORS
+            )
+            if not is_retryable_win or attempt >= len(_REPLACE_BACKOFF_SECONDS):
+                if is_retryable_win and dst.suffix.casefold() == ".docx":
+                    raise PermissionError(
+                        exc.errno,
+                        f"Cannot replace '{dst.name}' because it is open in another program. "
+                        "Close Microsoft Word and try again.",
+                        str(dst),
+                    ) from exc
+                raise
+            time.sleep(_REPLACE_BACKOFF_SECONDS[attempt])
+            attempt += 1
+
+
+def _is_unsupported_link_error(exc: OSError) -> bool:
+    winerror = getattr(exc, "winerror", None)
+    if winerror in _UNSUPPORTED_LINK_WINERRORS:
+        return True
+    return exc.errno in _UNSUPPORTED_LINK_ERRNOS
+
+
 def _write_all(fd: int, data: bytes) -> None:
     view = memoryview(data)
     while view:
@@ -355,21 +399,59 @@ def write_bytes_atomic(
         os.fsync(fd)
         try:
             os.fchmod(fd, mode)
-        except AttributeError:
+        except (AttributeError, OSError):
             pass
         os.close(fd)
         closed = True
         if overwrite:
-            os.replace(tmp_name, dest)
+            _atomic_replace(tmp_name, dest)
         else:
             try:
-                os.link(tmp_name, dest)
-            except FileExistsError as exc:
-                raise refusal_cls(
-                    "file-exists",
-                    f"Refused to overwrite existing file '{dest.name}'.",
-                    "Choose a new output filename or pass overwrite=True to replace it.",
-                ) from exc
+                try:
+                    os.link(tmp_name, dest)
+                except FileExistsError as exc:
+                    raise refusal_cls(
+                        "file-exists",
+                        f"Refused to overwrite existing file '{dest.name}'.",
+                        "Choose a new output filename or pass overwrite=True to replace it.",
+                    ) from exc
+                except OSError as exc:
+                    if not _is_unsupported_link_error(exc):
+                        raise
+                    excl_flags = (
+                        os.O_CREAT
+                        | os.O_EXCL
+                        | os.O_WRONLY
+                        | getattr(os, "O_BINARY", 0)
+                        | getattr(os, "O_NOFOLLOW", 0)
+                    )
+                    try:
+                        dst_fd = os.open(dest, excl_flags, mode)
+                    except FileExistsError as exists_exc:
+                        raise refusal_cls(
+                            "file-exists",
+                            f"Refused to overwrite existing file '{dest.name}'.",
+                            "Choose a new output filename or pass overwrite=True to replace it.",
+                        ) from exists_exc
+                    try:
+                        _write_all(dst_fd, payload)
+                        os.fsync(dst_fd)
+                        try:
+                            os.fchmod(dst_fd, mode)
+                        except (AttributeError, OSError):
+                            pass
+                    except BaseException:
+                        try:
+                            os.close(dst_fd)
+                        except OSError:
+                            pass
+                        try:
+                            os.unlink(dest)
+                        except OSError:
+                            pass
+                        raise
+                    else:
+                        os.close(dst_fd)
             finally:
                 try:
                     os.unlink(tmp_name)

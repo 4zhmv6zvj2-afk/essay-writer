@@ -50,8 +50,7 @@ def ensure_setup_dir(parent: Path) -> None:
     existed = parent.exists()
     parent.mkdir(parents=True, exist_ok=True)
     if not existed and parent.name == ".essay-writer":
-        with contextlib.suppress(OSError):
-            os.chmod(parent, 0o700)
+        _durable.harden_private_dir(parent, 0o700)
 
 
 @contextmanager

@@ -23,7 +23,12 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__, build_commit
-from essay_writer.workspace.durable import file_lock, refuse_repo_write
+from essay_writer.workspace.durable import (
+    atomic_replace,
+    file_lock,
+    harden_private_fd,
+    refuse_repo_write,
+)
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     SEQUENCE_ID,
@@ -229,7 +234,7 @@ def pack_support_zip(
 
 
 def _read_regular_bytes(path: Path) -> bytes:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
@@ -264,7 +269,7 @@ def _commit(
             rotated = path.with_name(ROTATED_NAME)
             if rotated.is_symlink():
                 raise OSError("refusing symlink rotated incident file")
-            os.replace(path, rotated)
+            atomic_replace(path, rotated)
             try:
                 os.chmod(rotated, MODE)
             except OSError:
@@ -305,15 +310,19 @@ def _last_matches(existing: bytes, code: str, tool: str, sequence: str) -> bool:
 def _append_bytes(path: Path, data: bytes) -> None:
     if path.is_symlink():
         raise OSError("refusing symlink incident file")
-    flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_APPEND
+        | os.O_CREAT
+        | os.O_WRONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     fd = os.open(path, flags, MODE)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise OSError("not a regular file")
-        try:
-            os.fchmod(fd, MODE)
-        except OSError:
-            pass
+        harden_private_fd(fd, MODE)
         view = memoryview(data)
         while view:
             written = os.write(fd, view)
@@ -453,7 +462,7 @@ def write_private_zip(
     temporary = Path(tmp_name)
     try:
         try:
-            os.fchmod(fd, 0o600)
+            harden_private_fd(fd, 0o600)
         except Exception:
             os.close(fd)
             raise
@@ -461,7 +470,7 @@ def write_private_zip(
             with zipfile.ZipFile(handle, "w", compression=compression) as archive:
                 for name, payload in members:
                     archive.writestr(name, payload)
-        os.replace(temporary, dest)
+        atomic_replace(temporary, dest)
     finally:
         try:
             if temporary.is_symlink() or temporary.exists():

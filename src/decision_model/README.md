@@ -61,4 +61,4 @@ if result is not None:
 - **Float-free caching:** Both `InMemoryCacheStore` and `HardenedFileCacheStore` reject any payload containing Python `float` values to prevent raw AI probabilities from persisting on disk.
 - **POSIX vs. Windows cache permissions:**
   - On **POSIX** (macOS/Linux), `HardenedFileCacheStore` uses `fcntl.flock`, `O_DIRECTORY`/`O_NOFOLLOW` directory-FD opens when available, atomic `os.replace`, and `0600` file permissions.
-  - On **Windows**, cross-process locking uses `msvcrt.locking`. POSIX `0600` mode bits do **not** isolate users on NTFS; operators deploying on Windows must configure restrictive NTFS ACLs on `root_dir` before instantiating the store.
+  - On **Windows**, cross-process locking uses Win32 `LockFileEx` (with 1-byte exclusive range at offset 0), and private cache/lock handles receive protected NTFS DACLs (`ReOpenFile(WRITE_DAC)` + `SetSecurityInfo` granting only the current user SID and `SYSTEM`, ignoring non-NTFS `ERROR_INVALID_FUNCTION`/`ERROR_NOT_SUPPORTED`) before writing bytes. Non-NTFS volumes (FAT32/exFAT) cannot enforce ACLs.

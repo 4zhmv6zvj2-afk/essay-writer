@@ -98,7 +98,13 @@ def _has_symlink_ancestor(path: Path) -> bool:
 
 def _open_nofollow_write(path: Path) -> BinaryIO:
     """Open ``path`` for creation/truncation without following a symlink."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_TRUNC
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
     fd = os.open(path, flags, 0o644)
@@ -134,14 +140,14 @@ def _publish_staged_tree(stage_dir: Path, dest: Path, rel_paths: list[Path]) -> 
         if child.is_dir() and not target_child.exists():
             child.rename(target_child)
         elif child.is_file():
-            os.replace(child, target_child)
+            durable.atomic_replace(child, target_child)
         else:
             for dirpath, _dirnames, filenames in os.walk(child):
                 rel_dir = Path(dirpath).relative_to(stage_dir)
                 dest_dir = dest / rel_dir
                 dest_dir.mkdir(parents=True, exist_ok=True)
                 for filename in filenames:
-                    os.replace(Path(dirpath) / filename, dest_dir / filename)
+                    durable.atomic_replace(Path(dirpath) / filename, dest_dir / filename)
 
 
 def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:

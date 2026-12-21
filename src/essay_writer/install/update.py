@@ -35,7 +35,12 @@ from essay_writer.install import host_env
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.install.dsh_plugin import default_dsh_plugin_dir, dsh_reviewer_enabled
 from essay_writer.research import safe_url
-from essay_writer.workspace.durable import try_flock_nonblocking, unlock_fd
+from essay_writer.workspace.durable import (
+    harden_private_dir,
+    harden_private_fd,
+    try_flock_nonblocking,
+    unlock_fd,
+)
 from essay_writer.workspace.paths import has_symlink_ancestor
 
 REPO = "4zhmv6zvj2-afk/essay-writer"
@@ -479,19 +484,6 @@ def _lock_path() -> Path:
 
 def _acquire_update_lock(handle: BinaryIO) -> None:
     """Take the process-wide lock, or say that another update is running."""
-    if sys.platform == "win32":  # pragma: no cover - Windows file locking
-        import msvcrt
-
-        handle.seek(0, os.SEEK_END)
-        if handle.tell() == 0:
-            handle.write(b"\0")
-            handle.flush()
-        handle.seek(0)
-        try:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            raise UpdateError("another update is already running") from None
-        return
     try:
         try_flock_nonblocking(handle.fileno())
     except (OSError, RuntimeError):
@@ -499,15 +491,6 @@ def _acquire_update_lock(handle: BinaryIO) -> None:
 
 
 def _release_update_lock(handle: BinaryIO) -> None:
-    if sys.platform == "win32":  # pragma: no cover - Windows file locking
-        import msvcrt
-
-        try:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        except OSError:
-            pass
-        return
     try:
         unlock_fd(handle.fileno())
     except (OSError, RuntimeError):
@@ -522,6 +505,7 @@ def _update_lock() -> Iterator[None]:
     override = os.environ.get("ESSAY_WRITER_UPDATE_LOCK", "").strip()
     if has_symlink_ancestor(path) or (not path.is_absolute() and has_symlink_ancestor(Path.cwd())):
         raise UpdateError("update lock directory is a symbolic link")
+    existed = parent.exists()
     try:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError as exc:
@@ -543,23 +527,37 @@ def _update_lock() -> Iterator[None]:
             raise UpdateError("update lock directory has unsafe permissions")
         if not override and (st.st_mode & 0o077) != 0:
             try:
-                os.chmod(parent, 0o700)
+                harden_private_dir(parent, 0o700)
                 st = parent.lstat()
             except OSError as exc:
                 raise UpdateError(f"update lock directory has unsafe permissions: {exc}") from None
             if (st.st_mode & 0o077) != 0:
                 raise UpdateError("update lock directory has unsafe permissions")
+        elif not existed:
+            harden_private_dir(parent, 0o700)
+    elif not override or not existed:
+        harden_private_dir(parent, 0o700)
     if path.is_symlink():
         raise UpdateError("update lock path is a symbolic link")
-    flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDWR
+        | os.O_CREAT
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NOINHERIT", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     if hasattr(os, "O_CLOEXEC"):
         flags |= os.O_CLOEXEC
     try:
         fd = os.open(path, flags, 0o600)
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise UpdateError("update lock path is not a regular file")
+            harden_private_fd(fd, 0o600)
+            handle = os.fdopen(fd, "a+b")
+        except BaseException:
             os.close(fd)
-            raise UpdateError("update lock path is not a regular file")
-        handle = os.fdopen(fd, "a+b")
+            raise
     except UpdateError:
         raise
     except OSError as exc:

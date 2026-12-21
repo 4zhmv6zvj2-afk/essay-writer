@@ -34,10 +34,11 @@ def _run(code: str, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_state_imports_without_fcntl_and_names_the_platform():
-    """Windows can import the package; only taking a lock refuses, by name."""
+    """Importing succeeds without fcntl; refusing occurs only when no lock backend exists."""
     code = """
 import sys
 sys.modules["fcntl"] = None
+sys.modules["msvcrt"] = None
 from essay_writer.workspace import durable, state
 
 assert durable.fcntl is None
@@ -50,13 +51,14 @@ except RuntimeError as exc:
 else:
     raise AssertionError("the missing fcntl guard did not raise")
 
+durable._win32_locking_available = lambda: False
 try:
     with state.state_lock("MOD1004AA"):
         pass
 except RuntimeError as exc:
     assert "fcntl" in str(exc)
 else:
-    raise AssertionError("the state lock did not name the platform")
+    raise AssertionError("the state lock did not refuse without a lock backend")
 print("ok")
 """
     result = _run(code)
@@ -68,6 +70,7 @@ def test_state_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
     from essay_writer.workspace import durable, state
 
     monkeypatch.setattr(durable, "fcntl", None)
+    monkeypatch.setattr(durable, "_win32_locking_available", lambda: False)
     assert state.load_state("MOD1004AA")["essay_id"] == "MOD1004AA"
     with pytest.raises(RuntimeError, match="fcntl"):
         durable.require_fcntl()
@@ -77,21 +80,33 @@ def test_state_lock_guard_when_fcntl_is_absent(workspace, monkeypatch):
 
 
 def test_state_lock_is_exclusive_across_processes(workspace):
-    pytest.importorskip("fcntl")
     from essay_writer.workspace.state import state_lock
 
     lock_path = workspace / "Essay-writer" / "MOD1004AA" / "state.json.lock"
     child = """
-import fcntl
 import sys
+from pathlib import Path
+from essay_writer.workspace import durable
 
-handle = open(sys.argv[1], "a+")
+lock_path = Path(sys.argv[1])
+fd = durable.os.open(
+    lock_path,
+    durable.os.O_RDWR
+    | durable.os.O_CREAT
+    | getattr(durable.os, "O_BINARY", 0)
+    | getattr(durable.os, "O_NOINHERIT", 0),
+    0o600,
+)
 try:
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-except BlockingIOError:
-    sys.exit(0)
-else:
-    sys.exit(2)
+    try:
+        durable.try_flock_nonblocking(fd)
+    except BlockingIOError:
+        sys.exit(0)
+    else:
+        durable.unlock_fd(fd)
+        sys.exit(2)
+finally:
+    durable.os.close(fd)
 """
     with state_lock("MOD1004AA"):
         assert lock_path.is_file()

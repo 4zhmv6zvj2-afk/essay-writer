@@ -1,0 +1,9 @@
+* text=auto eol=lf
+*.docx -text
+*.pdf -text
+*.png -text
+*.zip -text
+*.whl -text
+*.tar.gz -text
+*.ico -text
+*.db -text

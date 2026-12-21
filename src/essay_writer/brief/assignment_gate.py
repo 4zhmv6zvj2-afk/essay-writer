@@ -924,7 +924,12 @@ def _read_regular_utf8_nofollow(path: Path) -> str:
     """Read a regular non-symlink UTF-8 file using O_NOFOLLOW; return '' on symlink or error."""
     if path.is_symlink() or path.parent.is_symlink():
         return ""
-    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError:
@@ -1548,6 +1553,7 @@ def _read_brief_meta(essay_id: str) -> dict[str, Any] | None:
         flags |= os.O_CLOEXEC
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
+    flags |= getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags)
     except OSError:

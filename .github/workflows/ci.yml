@@ -154,6 +154,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       macos: ${{ steps.filter.outputs.macos }}
+      windows: ${{ steps.filter.outputs.windows }}
       artifacts: ${{ steps.filter.outputs.artifacts }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
@@ -170,6 +171,7 @@ jobs:
           # fails this job, and the macOS job then runs anyway.
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
+            echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "artifacts=true" >> "$GITHUB_OUTPUT"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
@@ -184,6 +186,7 @@ jobs:
           done
           git diff --name-status "$base" "$head" > "$RUNNER_TEMP/changed.txt"
           macos=false
+          windows=true
           artifacts=false
           docs_only=true
           seen=false
@@ -207,6 +210,7 @@ jobs:
                 src/essay_writer/word/render.py|\
                 src/essay_writer/mcp/server_vnext.py|\
                 src/essay_writer/workspace/paths.py|\
+                src/essay_writer/workspace/durable.py|\
                 src/essay_writer/install/setup.py|\
                 src/essay_writer/server.py|\
                 pyproject.toml|\
@@ -246,12 +250,15 @@ jobs:
           # even when docs/ would otherwise build artifacts.
           if [ "$docs_only" = true ]; then
             macos=false
+            windows=false
             artifacts=false
           fi
           echo "macos=${macos}" >> "$GITHUB_OUTPUT"
+          echo "windows=${windows}" >> "$GITHUB_OUTPUT"
           echo "artifacts=${artifacts}" >> "$GITHUB_OUTPUT"
           echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
           echo "macOS suite for this pull request: ${macos}"
+          echo "Windows suite for this pull request: ${windows}"
           echo "artifacts job for this pull request: ${artifacts}"
           echo "docs-only fast lane for this pull request: ${docs_only}"
 
@@ -310,6 +317,55 @@ jobs:
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
         run: python -m pytest -q -n 4 --dist=worksteal --durations=25
+
+  test-windows:
+    name: Test (Windows, Python 3.15)
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' ||
+      needs.changes.result != 'success' ||
+      needs.changes.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.15"
+          check-latest: true
+          cache: pip
+          cache-dependency-path: |
+            requirements-build.txt
+            requirements-ci.txt
+      - name: Show interpreter
+        shell: bash
+        run: |
+          python -VV
+          python - <<'PY'
+          import ssl
+
+          print("OpenSSL:", ssl.OPENSSL_VERSION)
+          PY
+      - name: Install package and dev tools
+        run: |
+          python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
+          python -m pip install --no-build-isolation --no-deps -e .
+      - name: Pytest (Windows core suite)
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
+          PYTHONUTF8: "1"
+        run: >-
+          python -m pytest -q --tb=short
+          tests/test_windows_core_durability.py
+          tests/test_durable_state.py
+          tests/test_hygiene.py
+          tests/test_import_graph.py
+          tests/test_version_policy.py
+          tests/test_sdist_complete.py
+          tests/test_incident.py
+          tests/test_decision_model.py
 
   artifacts:
     name: Build and test the shipped artifacts

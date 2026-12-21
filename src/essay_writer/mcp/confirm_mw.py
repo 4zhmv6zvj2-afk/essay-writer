@@ -41,7 +41,7 @@ from essay_writer.mcp.popup_copy import (
     writing_sheet_skip_popup_body,
 )
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.durable import refuse_repo_write, replace_text
+from essay_writer.workspace.durable import atomic_replace, refuse_repo_write, replace_text
 from essay_writer.workspace.paths import (
     essay_id_error,
     kb1_module_dir,
@@ -518,6 +518,7 @@ def _sha256_file_bytes(path: Path) -> str:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
     )
     fd = os.open(path, flags)
     try:
@@ -758,7 +759,7 @@ def resolve_module_delete_action[T](
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         raise OSError("Module delete preview folder cannot be or sit inside a symlink.")
     try:
-        os.replace(target, claim_path)
+        atomic_replace(target, claim_path)
     except FileNotFoundError:
         return ConfirmResolution(
             status="missing",

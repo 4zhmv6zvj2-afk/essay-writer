@@ -296,7 +296,7 @@ def _ferry_manifest(members: list[tuple[str, bytes]]) -> tuple[bytes, list[str],
 
 def _read_bytes_nofollow(path: Path) -> bytes:
     """Read a regular file without following symlinks."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     fd = os.open(path, flags)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
