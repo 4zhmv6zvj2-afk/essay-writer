@@ -127,7 +127,10 @@ def _win32_set_handle_dacl(
     share = _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE
     reopened = k32.ReOpenFile(orig_handle, access, share, 0)
     if not reopened or reopened == invalid_handle:
-        _check_win32_acl_status(int(get_last_error()), label)
+        err = int(get_last_error())
+        if err == 0:
+            raise OSError(f"ReOpenFile failed with unknown error on {label}")
+        _check_win32_acl_status(err, label)
         return
     sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
     try:

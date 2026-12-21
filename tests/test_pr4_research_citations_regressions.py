@@ -27,7 +27,7 @@ from essay_writer.research import (
     search_state,
     sources,
 )
-from essay_writer.workspace.paths import uploads_dir, work_dir
+from essay_writer.workspace.paths import uploads_dir
 from essay_writer.workspace.state import load_state, save_state
 
 
@@ -101,7 +101,8 @@ def test_enrich_frozen_degraded_repair_syncs_sibling_records_and_unblocks_stage5
     assert first["entries"][0]["conflict"] == ""
 
     # Confirm sibling records on disk carry the degraded values.
-    src_rec = work_dir(seq) / "output" / "source-records" / "doi:10.1000_repair-sync.record.json"
+    src_rec = saved_sources._source_record_path(seq, initial["id"])
+    assert src_rec is not None and ":" not in src_rec.name
     note_rec = saved_sources.review_dir(seq) / "smith-2022.record.json"
     assert json.loads(src_rec.read_text(encoding="utf-8"))["author"] == "Smith et al."
     assert json.loads(note_rec.read_text(encoding="utf-8"))["title"] == "Maritime\nChokepoints"

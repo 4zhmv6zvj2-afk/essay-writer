@@ -543,3 +543,111 @@ def test_decision_model_cache_calls_win32_acl_helper_before_write(
     store._atomic_write_unlocked('{"schema_version":2,"tenants":{}}\n')
     assert len(hardened) == 1
     assert store.cache_path.is_file()
+
+
+def test_win32_reopen_file_zero_last_error_raises() -> None:
+    """NULL/invalid ``ReOpenFile`` handle with ``err == 0`` raises instead of succeeding."""
+
+    class _ZeroErrKernel32:
+        def ReOpenFile(self, *_args: Any) -> int:
+            return 0
+
+        def CloseHandle(self, _handle: Any) -> int:
+            raise AssertionError("must not close NULL handle")
+
+    class _UnusedAdvapi32:
+        def SetSecurityInfo(self, *_args: Any) -> int:
+            raise AssertionError("must not call SetSecurityInfo")
+
+    with pytest.raises(OSError, match="unknown error"):
+        durable._win32_set_handle_dacl(
+            _ZeroErrKernel32(),
+            _UnusedAdvapi32(),
+            42,
+            object(),
+            1234,
+            "fd:42",
+            invalid_handle=-1,
+            get_last_error=lambda: 0,
+        )
+
+
+def test_safe_source_record_stem_is_windows_safe_and_collision_free() -> None:
+    """Source record stems never contain Windows-illegal chars and avoid collisions."""
+    from essay_writer.research import sources
+
+    colon_stem = sources.safe_source_record_stem("doi:10.1000/repair-sync")
+    underscore_stem = sources.safe_source_record_stem("doi_10.1000_repair-sync")
+    assert colon_stem is not None
+    assert underscore_stem is not None
+    assert not any(ch in colon_stem for ch in '<>:"/\\|?*')
+    assert colon_stem != underscore_stem
+
+    # Trailing dot/space triggers stripping + collision-free digest.
+    dot_stem = sources.safe_source_record_stem("paper.")
+    plain_stem = sources.safe_source_record_stem("paper")
+    assert dot_stem is not None and not dot_stem.endswith((".", " "))
+    assert dot_stem != plain_stem
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Legacy colon filenames cannot exist on NTFS")
+def test_load_source_record_posix_legacy_fallback(workspace: Path) -> None:
+    """On POSIX, ``_load_source_record`` still reads legacy colon-named records."""
+    from helpers import open_sequence
+
+    from essay_writer.research import saved_sources, sources
+    from essay_writer.workspace.paths import work_dir
+
+    seq = open_sequence("SYN4099AA")
+    source_id = "doi:10.1000/legacy-fallback"
+    legacy_stem = sources.legacy_source_record_stem(source_id)
+    assert legacy_stem is not None
+    assert ":" in legacy_stem
+    legacy_path = work_dir(seq) / "output" / "source-records" / f"{legacy_stem}.record.json"
+    legacy_path.parent.mkdir(parents=True, exist_ok=True)
+    legacy_path.write_text(
+        json.dumps({"source_id": source_id, "author": "Legacy"}), encoding="utf-8"
+    )
+
+    loaded = saved_sources._load_source_record(seq, source_id)
+    assert loaded == {"source_id": source_id, "author": "Legacy"}
+
+
+def test_tracked_paths_are_windows_safe() -> None:
+    """Every tracked git path is valid and case-unique on Windows NTFS."""
+    if not (_REPO / ".git").exists():
+        pytest.skip("Not a git checkout")
+    proc = subprocess.run(
+        ["git", "ls-files", "-z"],
+        cwd=_REPO,
+        check=True,
+        capture_output=True,
+    )
+    raw_paths = [p.decode("utf-8") for p in proc.stdout.split(b"\x00") if p]
+    assert raw_paths
+
+    illegal = set('<>:"|?*')
+    reserved = {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
+    violations: list[str] = []
+    seen_casefold: dict[str, str] = {}
+    for rel in raw_paths:
+        folded = rel.casefold()
+        if folded in seen_casefold and seen_casefold[folded] != rel:
+            violations.append(f"casefold collision: {seen_casefold[folded]} vs {rel}")
+        seen_casefold[folded] = rel
+        for part in rel.split("/"):
+            if any(ch in illegal for ch in part):
+                violations.append(f"illegal Windows char in {rel!r}")
+            if part.endswith((".", " ")):
+                violations.append(f"trailing dot/space in {rel!r}")
+            stem = part.split(".", 1)[0].upper()
+            if stem in reserved:
+                violations.append(f"DOS reserved stem {stem} in {rel!r}")
+    assert violations == [], "\n".join(violations)

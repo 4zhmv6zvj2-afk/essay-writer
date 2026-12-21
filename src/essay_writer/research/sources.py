@@ -231,8 +231,12 @@ def propagate_retraction(target: dict[str, Any], *incoming: object) -> bool:
     return True
 
 
-def safe_source_record_stem(source_id: str) -> str | None:
-    """Collision-free, NUL-safe filename stem for ``output/source-records/<stem>.record.json``."""
+_SOURCE_RECORD_UNSAFE_RE = re.compile(r'[\\/:<>"|?*]')
+_SOURCE_RECORD_DIGEST_CHARS = frozenset('_\\~:<>"|?*')
+
+
+def legacy_source_record_stem(source_id: str) -> str | None:
+    """Previous POSIX filename stem (read-only backward compatibility on macOS/Linux)."""
     if (
         not isinstance(source_id, str)
         or "\x00" in source_id
@@ -252,6 +256,34 @@ def safe_source_record_stem(source_id: str) -> str | None:
         prefix = ident_bytes[:160].decode("utf-8", errors="ignore")
         return f"{prefix}~{digest}"
     return ident
+
+
+def safe_source_record_stem(source_id: str) -> str | None:
+    """Windows-safe, collision-free filename stem for ``output/source-records/<stem>.record.json``."""
+    if (
+        not isinstance(source_id, str)
+        or "\x00" in source_id
+        or "\r" in source_id
+        or "\n" in source_id
+    ):
+        return None
+    raw = source_id.strip()
+    if not raw or raw in {".", ".."}:
+        return None
+    ident = _SOURCE_RECORD_UNSAFE_RE.sub("_", raw)
+    stripped = ident.rstrip(". ")
+    if not stripped or stripped in {".", ".."}:
+        return None
+    ident_bytes = stripped.encode("utf-8")
+    if (
+        stripped != ident
+        or any(ch in _SOURCE_RECORD_DIGEST_CHARS for ch in raw)
+        or len(ident_bytes) > 180
+    ):
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+        prefix = ident_bytes[:160].decode("utf-8", errors="ignore").rstrip(". ")
+        return f"{prefix}~{digest}"
+    return stripped
 
 
 def valid_doi(value: object, *, strict_prefix: bool = True) -> str:
