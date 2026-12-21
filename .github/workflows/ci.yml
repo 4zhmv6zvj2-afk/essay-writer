@@ -130,6 +130,11 @@ jobs:
       - name: Mypy
         if: matrix.python-version == '3.12'
         run: python -m mypy src
+      - name: DSH Node bridge and launcher tests
+        if: matrix.python-version == '3.12'
+        run: |
+          node --version
+          node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs
       # Coverage (branch = true) is measured once, on the lowest supported
       # interpreter and one platform, so the number is comparable between runs.
       # The floor is 83 (see [tool.coverage.report] in pyproject.toml); the
@@ -246,7 +251,8 @@ jobs:
                 src/decision_model/py.typed|\
                 src/decision_model/README.md|\
                 src/essay_ui/py.typed|\
-                src/essay_ui/assets/*)
+                src/essay_ui/assets/*|\
+                src/essay_writer/install/dsh_plugin/assets/*)
                   artifacts=true
                   ;;
               esac
@@ -450,6 +456,10 @@ jobs:
           for name in (
               "FIRST-RUN.txt",
               "_vendor/VENDOR.json",
+              "install/dsh_plugin/assets/host.mjs",
+              "install/dsh_plugin/assets/client.cjs",
+              "install/dsh_plugin/assets/launcher.mjs",
+              "install/dsh_plugin/assets/icon.svg",
               "prompts/vnext/instructions.md",
               "prompts/vnext/antigravity_skill.md",
               "runtime/mcp.config.json",
@@ -663,6 +673,10 @@ jobs:
           for name in (
               "FIRST-RUN.txt",
               "_vendor/VENDOR.json",
+              "install/dsh_plugin/assets/host.mjs",
+              "install/dsh_plugin/assets/client.cjs",
+              "install/dsh_plugin/assets/launcher.mjs",
+              "install/dsh_plugin/assets/icon.svg",
               "prompts/vnext/instructions.md",
               "prompts/vnext/antigravity_skill.md",
               "runtime/mcp.config.json",

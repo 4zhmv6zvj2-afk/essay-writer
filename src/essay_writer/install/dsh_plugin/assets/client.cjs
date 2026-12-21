@@ -29,7 +29,8 @@ function createEssayWriterClientPlugin(requireFn) {
   );
 
   const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-  const REQUIRED_CLIENT_SERVICES = ["remote", "remote.session", "sidebarRightTabs", "slots"];
+  const OPTIONAL_REMOTE_SERVICES = ["remote", "remote.session"];
+  const REQUIRED_CLIENT_SERVICES = ["sidebarRightTabs", "slots"];
   const MAX_MESSAGE_CHARS = 16_000;
   const MAX_OPEN_FILE_URI_CHARS = 4096;
   const MAX_TOOL_ARGS_JSON_CHARS = 262_144;
@@ -428,26 +429,6 @@ function createEssayWriterClientPlugin(requireFn) {
     if (direct) {
       return direct;
     }
-    const rawArgumentCandidates = [
-      record.argsRaw,
-      isRecordObject(record.call) ? record.call.argsRaw : undefined,
-    ];
-    for (const rawArgs of rawArgumentCandidates) {
-      if (typeof rawArgs !== "string" || rawArgs.length > MAX_TOOL_ARGS_JSON_CHARS) {
-        continue;
-      }
-      try {
-        const parsedArgs = JSON.parse(rawArgs);
-        if (isRecordObject(parsedArgs)) {
-          const fromRawArgs = validateEssayId(parsedArgs.essay_id);
-          if (fromRawArgs) {
-            return fromRawArgs;
-          }
-        }
-      } catch {
-        // Arguments may still be streaming; absence of a parsed id is expected.
-      }
-    }
     if (isRecordObject(record.structuredContent)) {
       const fromStructured = validateEssayId(record.structuredContent.essay_id);
       if (fromStructured) {
@@ -470,6 +451,30 @@ function createEssayWriterClientPlugin(requireFn) {
       const fromInput = validateEssayId(record.input.essay_id);
       if (fromInput) {
         return fromInput;
+      }
+    }
+    const rawArgumentCandidates = [
+      record.argsRaw,
+      isRecordObject(record.call) ? record.call.argsRaw : undefined,
+    ];
+    for (const rawArgs of rawArgumentCandidates) {
+      if (
+        typeof rawArgs !== "string" ||
+        rawArgs.length > MAX_TOOL_ARGS_JSON_CHARS ||
+        !rawArgs.includes("essay_id")
+      ) {
+        continue;
+      }
+      try {
+        const parsedArgs = JSON.parse(rawArgs);
+        if (isRecordObject(parsedArgs)) {
+          const fromRawArgs = validateEssayId(parsedArgs.essay_id);
+          if (fromRawArgs) {
+            return fromRawArgs;
+          }
+        }
+      } catch {
+        // Arguments may still be streaming; absence of a parsed id is expected.
       }
     }
     if (isRecordObject(record.result)) {
@@ -654,6 +659,7 @@ function createEssayWriterClientPlugin(requireFn) {
    *   ctx: DshClientContext,
    *   getIframeWindow: () => { postMessage(data: unknown, targetOrigin: string): void } | null | undefined,
    *   getSessionId: () => string | null | undefined,
+   *   getRemoteSession?: () => DshRemoteService["session"] | null | undefined,
    *   getTheme?: () => "dark" | "light",
    *   getStyleVariables?: () => Record<string, string>,
    *   fetchFn?: typeof fetch,
@@ -670,6 +676,17 @@ function createEssayWriterClientPlugin(requireFn) {
     const setTimer = options.setTimeoutFn || setTimeout;
     const clearTimer = options.clearTimeoutFn || clearTimeout;
     const debounceMs = typeof options.debounceMs === "number" ? options.debounceMs : REFRESH_DEBOUNCE_MS;
+
+    /**
+     * @returns {DshRemoteService["session"] | null}
+     */
+    function getActiveRemoteSession() {
+      if (typeof options.getRemoteSession === "function") {
+        const injected = options.getRemoteSession();
+        return injected && typeof injected === "object" ? injected : null;
+      }
+      return resolveRemoteSession(options.ctx);
+    }
 
     let initialized = false;
     let disposed = false;
@@ -714,6 +731,38 @@ function createEssayWriterClientPlugin(requireFn) {
         return;
       }
       if (!initialized) {
+        const method = typeof notification.method === "string" ? notification.method : "";
+        const existingIdx = method
+          ? queuedNotifications.findIndex((item) => item.method === method)
+          : -1;
+        if (existingIdx >= 0) {
+          let merged = notification;
+          if (method === "ui/notifications/tool-result") {
+            const incomingParams = isRecordObject(notification.params) ? notification.params : null;
+            const incomingEssayId =
+              incomingParams && isRecordObject(incomingParams.structuredContent)
+                ? validateEssayId(incomingParams.structuredContent.essay_id)
+                : null;
+            const prevParams = isRecordObject(queuedNotifications[existingIdx].params)
+              ? queuedNotifications[existingIdx].params
+              : null;
+            const prevEssayId =
+              prevParams && isRecordObject(prevParams.structuredContent)
+                ? validateEssayId(prevParams.structuredContent.essay_id)
+                : null;
+            if (!incomingEssayId && prevEssayId) {
+              merged = {
+                ...notification,
+                params: {
+                  ...(incomingParams || { content: [] }),
+                  structuredContent: { essay_id: prevEssayId },
+                },
+              };
+            }
+          }
+          queuedNotifications[existingIdx] = merged;
+          return;
+        }
         queuedNotifications.push(notification);
         return;
       }
@@ -924,7 +973,7 @@ function createEssayWriterClientPlugin(requireFn) {
         return;
       }
 
-      const remoteSession = resolveRemoteSession(options.ctx);
+      const remoteSession = getActiveRemoteSession();
       const promptFn = remoteSession?.prompt;
       if (typeof promptFn !== "function") {
         postToIframe(buildJsonRpcError(id, -32601, "Host does not support sending messages."));
@@ -1136,13 +1185,15 @@ function createEssayWriterClientPlugin(requireFn) {
       }
 
       if (msg.method === "ui/initialize") {
+        initialized = false;
+        queuedNotifications.length = 0;
         const requestedProto =
           isPlainObject(params) &&
           typeof params.protocolVersion === "string" &&
           params.protocolVersion.trim()
             ? params.protocolVersion.trim()
             : "2026-01-26";
-        const hasPromptApi = typeof resolveRemoteSession(options.ctx)?.prompt === "function";
+        const hasPromptApi = typeof getActiveRemoteSession()?.prompt === "function";
         /** @type {Record<string, unknown>} */
         const hostCapabilities = {
           serverTools: {},
@@ -1342,10 +1393,15 @@ function createEssayWriterClientPlugin(requireFn) {
     }
 
     /**
-     * @param {{ ctx: DshClientContext, slotProps?: DshSlotProps }} props
+     * @param {{
+     *   ctx: DshClientContext,
+     *   getRemoteSession?: () => DshRemoteService["session"] | null | undefined,
+     *   slotProps?: DshSlotProps,
+     * }} props
      */
     function EssayWriterPane(props) {
       const paneCtx = props.ctx;
+      const getRemoteSession = props.getRemoteSession;
       const slotProps = props.slotProps || {};
 
       /** @type {DshChatState | null | undefined} */
@@ -1413,6 +1469,7 @@ function createEssayWriterClientPlugin(requireFn) {
       React.useEffect(() => {
         const bridge = createRpcBridge({
           ctx: paneCtx,
+          getRemoteSession,
           getIframeWindow: () => iframeRef.current?.contentWindow,
           getSessionId: () => sessionIdRef.current,
           getTheme: () => detectHostTheme(document),
@@ -1541,70 +1598,105 @@ function createEssayWriterClientPlugin(requireFn) {
       });
     }
 
-    const injectDisposer = ctx.inject(REQUIRED_CLIENT_SERVICES, (injectedCtx) => {
-      const sidebarRightTabs = injectedCtx.sidebarRightTabs;
-      const slots = injectedCtx.slots;
-      if (!sidebarRightTabs || !slots) {
-        return;
+    /** @type {Array<() => void>} */
+    const rootDisposers = [];
+    /** @param {unknown} maybeDisposer */
+    const trackRootDisposer = (maybeDisposer) => {
+      if (typeof maybeDisposer === "function") {
+        rootDisposers.push(/** @type {() => void} */ (maybeDisposer));
       }
+    };
 
-      /** @type {Array<() => void>} */
-      const disposers = [];
-      /** @param {unknown} maybeDisposer */
-      const trackDisposer = (maybeDisposer) => {
-        if (typeof maybeDisposer === "function") {
-          disposers.push(/** @type {() => void} */ (maybeDisposer));
+    /** @type {DshRemoteService["session"] | null} */
+    let remoteSession = null;
+
+    trackRootDisposer(
+      ctx.inject(OPTIONAL_REMOTE_SERVICES, (remoteCtx) => {
+        remoteSession = resolveRemoteSession(remoteCtx);
+        return () => {
+          remoteSession = null;
+        };
+      }),
+    );
+
+    trackRootDisposer(
+      ctx.inject(REQUIRED_CLIENT_SERVICES, (injectedCtx) => {
+        const sidebarRightTabs = injectedCtx.sidebarRightTabs;
+        const slots = injectedCtx.slots;
+        if (!sidebarRightTabs || !slots) {
+          return;
         }
-      };
 
-      trackDisposer(
-        sidebarRightTabs.register({
-          id: "essay-writer",
-          kind: "essay-writer",
-          keepMounted: true,
-          title: () => "Essay Writer",
-          guide: [
-            {
-              id: "essay-writer",
-              order: 30,
-              title: () => "Essay Writer",
-              description: () => "Sources, Progress, Writing Sheet, and Draft.",
-              icon: QuillIcon,
-            },
-          ],
-        }),
-      );
-
-      trackDisposer(
-        slots.inject("sidebar.right.pane.tab", () =>
-          slots.register({ name: "sidebar.right.pane.tab", key: "essay-writer" }, (slotProps) => {
-            const pane = React.createElement(EssayWriterPane, { ctx: injectedCtx, slotProps });
-            return PaneErrorBoundary ? React.createElement(PaneErrorBoundary, null, pane) : pane;
-          }),
-        ),
-      );
-
-      trackDisposer(
-        slots.inject("sidebar.right.pane.tab.title", () =>
-          slots.register({ name: "sidebar.right.pane.tab.title", key: "essay-writer" }, TabTitle),
-        ),
-      );
-
-      return () => {
-        for (let i = disposers.length - 1; i >= 0; i -= 1) {
-          try {
-            disposers[i]();
-          } catch {
-            // Best-effort cleanup during plugin reload/teardown.
+        /** @type {Array<() => void>} */
+        const disposers = [];
+        /** @param {unknown} maybeDisposer */
+        const trackDisposer = (maybeDisposer) => {
+          if (typeof maybeDisposer === "function") {
+            disposers.push(/** @type {() => void} */ (maybeDisposer));
           }
-        }
-        disposers.length = 0;
-      };
-    });
+        };
 
-    if (typeof injectDisposer === "function") {
-      return injectDisposer;
-    }
+        trackDisposer(
+          sidebarRightTabs.register({
+            id: "essay-writer",
+            kind: "essay-writer",
+            keepMounted: true,
+            title: () => "Essay Writer",
+            guide: [
+              {
+                id: "essay-writer",
+                order: 30,
+                title: () => "Essay Writer",
+                description: () => "Sources, Progress, Writing Sheet, and Draft.",
+                icon: QuillIcon,
+              },
+            ],
+          }),
+        );
+
+        trackDisposer(
+          slots.inject("sidebar.right.pane.tab", () =>
+            slots.register({ name: "sidebar.right.pane.tab", key: "essay-writer" }, (slotProps) => {
+              const pane = React.createElement(EssayWriterPane, {
+                ctx: injectedCtx,
+                getRemoteSession: () => remoteSession,
+                slotProps,
+              });
+              return PaneErrorBoundary ? React.createElement(PaneErrorBoundary, null, pane) : pane;
+            }),
+          ),
+        );
+
+        trackDisposer(
+          slots.inject("sidebar.right.pane.tab.title", () =>
+            slots.register({ name: "sidebar.right.pane.tab.title", key: "essay-writer" }, TabTitle),
+          ),
+        );
+
+        return () => {
+          for (let i = disposers.length - 1; i >= 0; i -= 1) {
+            try {
+              disposers[i]();
+            } catch {
+              // Best-effort cleanup during plugin reload/teardown.
+            }
+          }
+          disposers.length = 0;
+        };
+      }),
+    );
+
+    return () => {
+      remoteSession = null;
+      for (let i = rootDisposers.length - 1; i >= 0; i -= 1) {
+        try {
+          rootDisposers[i]();
+        } catch {
+          // Best-effort cleanup during plugin reload/teardown.
+        }
+      }
+      rootDisposers.length = 0;
+    };
   }
 
   return {

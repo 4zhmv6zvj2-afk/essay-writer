@@ -1,12 +1,15 @@
 // Dev-only ambient declarations for local `tsc --noEmit --allowJs --checkJs`
-// checks on src/essay_writer/install/dsh_plugin/assets/{host.mjs,client.cjs}.
+// checks on src/essay_writer/install/dsh_plugin/assets/{host.mjs,client.cjs,launcher.mjs}.
 // Never packaged into production wheels (carried in sdist via `graft tools`).
 
 interface DshFsStats {
   isFile(): boolean;
+  isDirectory(): boolean;
   isSymbolicLink(): boolean;
   ino: number;
   dev: number;
+  uid: number;
+  mode: number;
   mtimeMs: number;
   size: number;
 }
@@ -19,25 +22,104 @@ interface DshFileHandle {
     length: number,
     position: number | null,
   ): Promise<{ bytesRead: number; buffer: Uint8Array }>;
+  write(
+    buffer: Uint8Array | string,
+    offset?: number,
+    length?: number,
+    position?: number | null,
+  ): Promise<{ bytesWritten: number; buffer: Uint8Array }>;
+  writeFile(data: Uint8Array | string, options?: { encoding?: string }): Promise<void>;
+  chmod(mode: number): Promise<void>;
   close(): Promise<void>;
 }
 
 declare module "node:fs" {
   export const constants: {
     O_RDONLY: number;
+    O_WRONLY: number;
+    O_RDWR: number;
+    O_CREAT: number;
+    O_EXCL: number;
+    O_APPEND: number;
+    O_TRUNC: number;
     O_NOFOLLOW?: number;
     O_NONBLOCK?: number;
+    X_OK: number;
+    F_OK: number;
   };
+  export function realpathSync(path: string): string;
 }
 
 declare module "node:fs/promises" {
+  export function access(path: string, mode?: number): Promise<void>;
+  export function chmod(path: string, mode: number): Promise<void>;
   export function lstat(path: string): Promise<DshFsStats>;
-  export function open(path: string, flags: number): Promise<DshFileHandle>;
+  export function mkdir(
+    path: string,
+    options?: { recursive?: boolean; mode?: number },
+  ): Promise<string | undefined>;
+  export function open(path: string, flags: number | string, mode?: number): Promise<DshFileHandle>;
+  export function readdir(path: string): Promise<string[]>;
+  export function readFile(path: string, encoding: "utf8"): Promise<string>;
+  export function readFile(path: string): Promise<Uint8Array>;
   export function realpath(path: string): Promise<string>;
+  export function rename(oldPath: string, newPath: string): Promise<void>;
+  export function rm(path: string, options?: { recursive?: boolean; force?: boolean }): Promise<void>;
+  export function stat(path: string): Promise<DshFsStats>;
+  export function unlink(path: string): Promise<void>;
 }
 
 declare module "node:path" {
+  export const sep: string;
+  export function dirname(p: string): string;
+  export function isAbsolute(p: string): boolean;
+  export function join(...paths: string[]): string;
+  export function normalize(p: string): string;
   export function resolve(...paths: string[]): string;
+}
+
+declare module "node:os" {
+  export function homedir(): string;
+  export function tmpdir(): string;
+}
+
+declare module "node:crypto" {
+  export interface DshHash {
+    update(data: Uint8Array | string): DshHash;
+    digest(encoding: "hex"): string;
+  }
+  export function createHash(algorithm: string): DshHash;
+  export function randomBytes(size: number): { toString(encoding: "hex"): string };
+}
+
+declare module "node:child_process" {
+  export interface DshReadableStream {
+    setEncoding?(encoding: string): void;
+    on(event: "data", listener: (chunk: Uint8Array | string) => void): void;
+  }
+  export interface DshChildProcess {
+    stdout?: DshReadableStream | null;
+    stderr?: DshReadableStream | null;
+    killed?: boolean;
+    kill(signal?: string | number): boolean;
+    on(event: "error", listener: (err: Error) => void): void;
+    on(
+      event: "close",
+      listener: (code: number | null, signal: string | null) => void,
+    ): void;
+  }
+  export interface DshSpawnOptions {
+    cwd?: string;
+    env?: Record<string, string | undefined>;
+    shell?: boolean;
+    stdio?: "inherit" | "pipe" | "ignore" | Array<"inherit" | "pipe" | "ignore">;
+    windowsHide?: boolean;
+  }
+  export function spawn(
+    command: string,
+    args: string[],
+    options?: DshSpawnOptions,
+  ): DshChildProcess;
 }
 
 declare module "node:url" {
@@ -46,6 +128,22 @@ declare module "node:url" {
 
 declare const process: {
   readonly platform: string;
+  readonly arch: string;
+  readonly pid: number;
+  readonly execPath: string;
+  readonly argv: string[];
+  readonly env: Record<string, string | undefined>;
+  readonly stderr: {
+    write(chunk: string): boolean;
+  };
+  readonly stdout: {
+    write(chunk: string): boolean;
+  };
+  getuid?: () => number;
+  kill(pid: number, signal?: string | number): boolean;
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  off(event: string, listener: (...args: unknown[]) => void): void;
+  exit(code?: number): never;
 };
 
 interface DshFetchRouteConfig {
