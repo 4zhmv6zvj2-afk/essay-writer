@@ -153,8 +153,17 @@ def test_star_imports_and_bare_install_imports_caught(tmp_path: Path) -> None:
         tmp_path / "src" / "essay_writer" / "install" / "dsh_plugin" / "__init__.py",
         "from .. import *\n",
     )
+    _write(
+        tmp_path / "src" / "essay_writer" / "domain" / "star_root.py",
+        "from essay_writer import *\n",
+    )
     violations = linter.check_compartments(tmp_path, strict_no_stale=False)
-    for filename in ("star_install.py", "first_run_host.py", "dsh_plugin/__init__.py"):
+    for filename in (
+        "star_install.py",
+        "first_run_host.py",
+        "dsh_plugin/__init__.py",
+        "star_root.py",
+    ):
         assert any(
             line.startswith("STAR IMPORT VIOLATION:") and filename in line for line in violations
         ), filename
@@ -203,8 +212,17 @@ def test_js_ts_location_lock_extra_extensions_and_unpruned_build_dist(tmp_path: 
     _write(tmp_path / "tests" / "helper.cts", "export const x = 1;\n")
     _write(tmp_path / "src" / "essay_writer" / "build" / "evil.py", "")
     _write(tmp_path / "src" / "essay_writer" / "engine" / "dist" / "stray.js", "export {};\n")
+    _write(
+        tmp_path / "src" / "essay_writer" / "engine" / "local-references" / "stray.js",
+        "export {};\n",
+    )
     _write(tmp_path / "ui" / "sources" / "src" / "build" / "leak.ts", "export const h = 'dsh';\n")
+    _write(
+        tmp_path / "ui" / "sources" / "src" / "local-references" / "leak.ts",
+        "export const h = 'grok';\n",
+    )
     _write(tmp_path / "build" / "ignored.js", "export {};\n")
+    _write(tmp_path / "local-references" / "ignored.js", "export {};\n")
     _write(tmp_path / "ui" / "sources" / "node_modules" / "pkg" / "index.js", "export {};\n")
 
     violations = linter.check_compartments(tmp_path, strict_no_stale=False)
@@ -214,6 +232,7 @@ def test_js_ts_location_lock_extra_extensions_and_unpruned_build_dist(tmp_path: 
         "src/essay_writer/engine/mod.mts",
         "tests/helper.cts",
         "src/essay_writer/engine/dist/stray.js",
+        "src/essay_writer/engine/local-references/stray.js",
     ):
         assert f"JS/TS LOCATION VIOLATION: {rel}" in violations
     assert any(
@@ -224,7 +243,12 @@ def test_js_ts_location_lock_extra_extensions_and_unpruned_build_dist(tmp_path: 
         line.startswith("UI HOST-NEUTRALITY VIOLATION: ui/sources/src/build/leak.ts:1:")
         for line in violations
     )
+    assert any(
+        line.startswith("UI HOST-NEUTRALITY VIOLATION: ui/sources/src/local-references/leak.ts:1:")
+        for line in violations
+    )
     assert all("build/ignored.js" not in line for line in violations)
+    assert all("local-references/ignored.js" not in line for line in violations)
     assert all("node_modules" not in line for line in violations)
 
 

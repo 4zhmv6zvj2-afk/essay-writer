@@ -238,10 +238,9 @@ _ALWAYS_PRUNED_DIR_NAMES: frozenset[str] = frozenset(
         ".ruff_cache",
         ".venv",
         "__pycache__",
-        "local-references",
     }
 )
-_ROOT_PRUNED_DIRS: frozenset[str] = frozenset({"build", "dist", "node_modules"})
+_ROOT_PRUNED_DIRS: frozenset[str] = frozenset({"build", "dist", "local-references", "node_modules"})
 _SCOPED_PRUNED_DIRS: frozenset[str] = frozenset({"ui/sources/node_modules"})
 
 _JS_TS_SUFFIXES: frozenset[str] = frozenset(
@@ -604,7 +603,7 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
             for target_mod, detail, is_star in _import_targets_for_node(
                 current_module, node, known_modules, packages
             ):
-                if is_star and target_mod == "essay_writer.install":
+                if is_star:
                     violations.append(
                         f"STAR IMPORT VIOLATION: {rel_path}:{node.lineno}: "
                         f"{src_comp} ({current_module}) star-imports {target_mod} ({detail})"
