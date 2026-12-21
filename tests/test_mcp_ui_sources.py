@@ -354,8 +354,8 @@ def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
         "ui": {"resourceUri": UI_SOURCES_URI},
         "com.google.antigravity/ui": {
             "entrypoints": [
-                {"type": "aux_pane", "title": "Sources & Citations", "hideFloatingComposer": True},
-                {"type": "global", "title": "Sources & Citations"},
+                {"type": "aux_pane", "title": "Essay Writer", "hideFloatingComposer": True},
+                {"type": "global", "title": "Essay Writer"},
             ]
         },
     }

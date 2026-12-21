@@ -54,7 +54,7 @@ function pick(lang: UiLang, tuple: LangTuple): string {
 }
 
 const UI_STRINGS: Record<string, LangTuple> = {
-  "app.title": ["Sources & Citations", "引用與文獻", "引用与文献"],
+  "app.title": ["Essay Writer", "Essay Writer", "Essay Writer"],
   "toolbar.moduleLabel": ["Essay module", "論文科目", "论文科目"],
   "toolbar.versionLabel": ["Essay version", "論文版本", "论文版本"],
   "toolbar.groupCurrent": ["Current", "目前使用", "当前使用"],

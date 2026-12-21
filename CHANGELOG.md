@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.18.1 — 2026-12-21
+
+- **Companion UI panel title renamed to `Essay Writer`**: updated the Antigravity sidebar and aux pane entrypoint titles (`essay_research` `_meta`), the `ui://essay-writer/sources.html` MCP resource name/title/description, the UI `app.title` (`en`, `zh-HK`, `zh-CN`), and the `open_sources` summary message from `"Sources & Citations"` to `"Essay Writer"` so the panel matches the plugin name now that it hosts all four tabs (`Progress & Review`, `Citations & Sources`, `Writing Sheet`, `Draft`).
+
 ## 0.18.0 — 2026-12-21
 
 - **4-tab Companion MCP App UI (`src/essay_ui/` & `ui/sources/`)** (PRs #569, #570, #578, #579, #583, #586, #587, #589, #590, #592): added the standalone, stdlib-only SEP-1865 Companion UI (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) backed by four app-only tools (`essay_ui_sources_state`, `essay_ui_writing_sheet`, `essay_ui_draft_state`, `essay_ui_draft_edit_sentence`, `visibility: ["app"]`) with:
