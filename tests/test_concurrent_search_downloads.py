@@ -511,7 +511,9 @@ def test_download_budget_stop_preserved_under_concurrency(
     ]
 
 
-def test_download_retry_stop_preserved_under_concurrency(workspace: Path) -> None:
+def test_download_exhausted_url_does_not_abort_healthy_concurrent_candidates(
+    workspace: Path,
+) -> None:
     seq_retry = open_sequence()
     retry_candidates = [
         {"url": "https://retry-a.example.org/bad.pdf", "doi": "10.1/bad"},
@@ -530,10 +532,14 @@ def test_download_retry_stop_preserved_under_concurrency(workspace: Path) -> Non
         assert step["stopped"] is False
     calls.clear()
     final = run_downloads(seq_retry, retry_candidates, fetch=fetch_retry, now=T0, retry_known=True)
-    assert final["stopped"] is True
-    assert final["stop_reason"] == "retries"
-    assert final["papers"] == []
-    assert calls == ["https://retry-a.example.org/bad.pdf"]
+    assert final["stopped"] is False
+    assert final["stop_reason"] is None
+    assert [item["doi"] for item in final["papers"]] == ["10.1/later"]
+    assert [item["doi"] for item in final["failures"]] == ["10.1/bad"]
+    assert set(calls) == {
+        "https://retry-a.example.org/bad.pdf",
+        "https://retry-b.example.org/later.pdf",
+    }
 
 
 def test_worker_threads_propagate_bound_workspace_root_and_incident_frame(
