@@ -7,8 +7,8 @@ If you want smarter paper filtering — to spot **papers from the wrong field th
 To see the plain-English check labels (`supported`, `overclaims`, `contradicted`, `not_addressed`, and `uncertain`) and how the full two-stage checking flow works, see [Verification Methodology](verification-methodology.md). For benchmark results across five independent model families, see the [Decision AI Calibration & Threshold Report](decision-calibration-report.md).
 
 > **No Terminal, no coding, no secrets in chat:**
-> - You do **not** need to open Terminal, type commands, or edit settings files on a Mac. Just ask **Antigravity App** in plain English, and it handles the setup quietly behind the scenes.
-> - **Never paste an API key into chat.** When a key is needed, Antigravity opens a private Mac pop-up window where what you type is hidden and saved only on your computer.
+> - You do **not** need to open Terminal or PowerShell, type commands, or edit settings files on a Mac or Windows PC. Just ask **Antigravity App** in plain English, and it handles the setup quietly behind the scenes.
+> - **Never paste an API key into chat.** When a key is needed, Antigravity opens a private native pop-up window (macOS or Windows) where what you type is hidden and saved only on your computer.
 > - **Already happy with the free built-in option?** You can stop here — Essay Writer works normally without any extra setup.
 
 ## 1-Minute Decision Guide
@@ -88,9 +88,9 @@ Turning on smarter paper filtering **only** helps sort search results. An extra 
 
 - To turn it on or off, just say in chat: *"Turn on optional claim checking."* or *"Turn off optional claim checking."*
 
-### Using Grok Bot, Linux, or Windows (WSL/VM)?
+### Using Grok Bot, Linux, or Headless/Locked-Down Windows?
 
-The private Mac pop-up is only available on macOS. Native Windows is **not supported** (Essay Writer requires POSIX `fcntl` file locking); on Windows, run Essay Writer inside **WSL** or a **Linux VM**. On **Grok Bot**, **Linux**, or **WSL/VM**, ask your host assistant to walk you through saving a key safely in the app's own private settings — **never paste a key into chat** — or pass the [Linux and Windows](#linux-and-windows-non-macos-environment-variables) section below to someone helping you set it up.
+Both **macOS** and **Windows 10/11** support the private native `--set-keys` pop-up (macOS dialog / Windows WinForms pop-up). On **Grok Bot**, **Linux**, or headless/locked-down Windows sessions (such as SSH or PowerShell Constrained Language Mode), ask your host assistant to walk you through saving a key safely in the app's own private settings — **never paste a key into chat** — or pass the [Linux and Windows](#linux-and-windows-non-macos-environment-variables) section below to someone helping you set it up.
 
 ## Privacy at a Glance (Plain English)
 
@@ -224,7 +224,7 @@ essay-writer --set-keys --key google_cloud
 
 If you have more than one provider saved (for example, both Google Cloud and TypeSafe AI, or OpenRouter) or want to pause smarter paper filtering temporarily without deleting saved keys, set a provider preference:
 
-- **Cross-platform command (macOS, Linux, and WSL/VM on Windows):**
+- **Cross-platform command (macOS, Windows 10/11, and Linux):**
   ```text
   essay-writer --set-provider gemini
   essay-writer --set-provider typesafe
@@ -245,7 +245,7 @@ If you have more than one provider saved (for example, both Google Cloud and Typ
 
 By default, saving a decision provider key or switching providers enables only **paper metadata filtering** (`ESSAY_WRITER_DECISION_RERANK`). Optional **semantic plan evidence auditing** (Stop 1 `semantic_plan_warnings`) and **claim-to-page grounding prioritisation** (Phase 4 `essay_review(inspect)`) stay **off** until turned on separately:
 
-- **Turn on or off (macOS, Linux, and WSL/VM on Windows):**
+- **Turn on or off (macOS, Windows 10/11, and Linux):**
   ```text
   essay-writer --set-audit on
   essay-writer --set-audit off
@@ -279,7 +279,7 @@ By default, saving a decision provider key or switching providers enables only *
 | Signal / Code | Meaning | 1-Step Fix |
 | --- | --- | --- |
 | `adc_missing` / `adc_ready: false` / `adc_present: false` / `adc_authorized_user: false` | Google Cloud project ID is saved, but local Application Default Credentials are missing (or not an `authorized_user` login). | Install the official Google Cloud CLI (`https://cloud.google.com/sdk/docs/install`), then run `gcloud auth application-default login` (first Google Cloud box only) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`. |
-| `status: "error"` (invalid ADC message) | Local ADC file (under `~/.config/gcloud/application_default_credentials.json`, or `$CLOUDSDK_CONFIG/application_default_credentials.json` when `CLOUDSDK_CONFIG` is set) is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove that file (or run `gcloud auth application-default revoke`), then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
+| `status: "error"` (invalid ADC message) | Local ADC file (under `~/.config/gcloud/application_default_credentials.json` on macOS/Linux, `%APPDATA%\gcloud\application_default_credentials.json` on Windows, or `$CLOUDSDK_CONFIG/application_default_credentials.json` when `CLOUDSDK_CONFIG` is set) is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove that file (or run `gcloud auth application-default revoke`), then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
 | `unauthorized` / `auth_failed` / `HTTP 401` / `HTTP 403` | Rejected API key or Google Cloud project missing `aiplatform.googleapis.com` / billing quota link. (Generic policy/WAF HTTP `403` responses are treated as `forbidden_policy` rather than tripping credential exclusions or wiping a valid saved key.) | For Google Cloud, enable `aiplatform.googleapis.com` (Agent Platform / Vertex AI API, not Vision API) and run `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`; for AI Studio, TypeSafe AI, or OpenRouter, replace or clear the key with `essay-writer --set-keys --key <gemini|typesafe|openrouter>` or `essay-writer --clear-key <gemini|typesafe|openrouter>`. |
 | `429` / `rate_limited` / `529` / `overloaded` | Temporary rate limiting, Vertex AI Free Trial throttling (even with unused credits), Vertex AI `global` Preview Dynamic Shared Quota (DSQ) throttling (which can also affect paid Google Cloud accounts), the 15–60 minute post-upgrade delay, or temporary service overload (`HTTP 529`). Essay Writer automatically fails over to the next configured provider (in `auto` mode) or the free built-in local ranking so your work never stalls. | For Google Cloud, open **Billing -> Overview -> Upgrade** (checking your project ID is linked under **Billing -> Account management**) and wait 15–60 minutes; or configure TypeSafe AI (`essay-writer --set-keys --key typesafe`) or OpenRouter (`essay-writer --set-keys --key openrouter`) with `essay-writer --set-provider auto`. |
 | `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_PROVIDER` set in environment | An environment variable is overriding saved settings in `~/.essay-writer/setup.secrets.json` for this session. | Unset `ESSAY_WRITER_DECISION_RERANK` / `ESSAY_WRITER_DECISION_PROVIDER` in your shell or MCP host `"env"` block and restart your host, then confirm with `essay-writer --health`. |
@@ -288,9 +288,7 @@ By default, saving a decision provider key or switching providers enables only *
 
 ## Linux and Windows (Non-macOS Environment Variables)
 
-**Note: Native Windows is not supported (Essay Writer requires POSIX `fcntl` file locking). On Windows, use WSL or a Linux VM.**
-
-The native `--set-keys` pop-up uses macOS dialogues and is only available on macOS. On **Linux** or **WSL / Linux VM on Windows**, add keys directly into your own MCP host `"env"` block or shell environment — **never paste keys into chat**:
+Both **macOS** and **Windows 10/11** support the native `--set-keys` pop-up (macOS dialog / Windows WinForms pop-up). On **Linux** — or in headless or locked-down Windows sessions (such as SSH or PowerShell Constrained Language Mode) — add keys directly into your own MCP host `"env"` block, shell environment, or `setup.secrets.json` — **never paste keys into chat**:
 
 ```json
 {

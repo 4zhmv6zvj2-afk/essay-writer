@@ -6,13 +6,13 @@
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)
 
-Essay Writer helps university students research real journal articles, books, and reports, write in their own voice, check quotes and citations against the files on their computer, and export a formatted Microsoft Word document — all privately on their Mac or Linux computer. It also includes **Camp Cite** for standalone reference lists.
+Essay Writer helps university students research real journal articles, books, and reports, write in their own voice, check quotes and citations against the files on their computer, and export a formatted Microsoft Word document — all privately on their Mac, Windows 10/11, or Linux computer. It also includes **Camp Cite** for standalone reference lists.
 
 ## At a Glance
 
 | | |
 | --- | --- |
-| **Platforms** | Mac and Linux. |
+| **Platforms** | Mac, Windows 10/11, and Linux (Windows verified via automated Windows CI; hands-on desktop click-through pending). |
 | **Cost & keys** | Free to use out of the box with no accounts or keys required, while optional extras unlock more search databases and Decision AI checks. |
 | **Referencing** | UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), and APA 7th Edition. |
 | **Languages** | English, Traditional Chinese, and Simplified Chinese (final Word essays stay in academic English). |
@@ -26,6 +26,12 @@ Pick your app and paste the matching prompt into a new chat — no downloads, no
 
 ```text
 Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
+```
+
+**Antigravity App (Windows)**
+
+```text
+Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Windows PC (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open PowerShell or edit config files.
 ```
 
 **DeepSeek Harness**
@@ -126,7 +132,7 @@ Just ask in chat to check for or install updates. Your essays, settings, and Wor
 - **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
 - **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`--attach-dsh`), and any local Grok Bot install share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`, and essays move between all three hosts via `essay_project(action="export" | "import")`.
 - **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
-- **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
+- **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS and Windows, or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
 - **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
 - **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
 
@@ -147,12 +153,12 @@ Every cited source must be opened from a real file on disk inside the essay fold
 
 | Host | Protocol / status | Attach method | Guide |
 | --- | --- | --- | --- |
-| **Antigravity App** (macOS) | Verified (`MCP 2026-07-28`) | `--attach-antigravity` | [docs/antigravity-setup.md](docs/antigravity-setup.md) |
+| **Antigravity App** (macOS & Windows) | Verified on macOS (`MCP 2026-07-28`); Windows verified via CI | `--attach-antigravity` | [docs/antigravity-setup.md](docs/antigravity-setup.md) |
 | **DeepSeek Harness** (`dsh`) | Verified (`MCP 2026-07-28`) | `--attach-dsh` | [docs/dsh-setup.md](docs/dsh-setup.md) |
 | **Grok Bot** (Essay Bot / Grok Build) | Verified (`MCP 2025-11-25`) | First-run setup / `--attach-mcp` | [src/essay_writer/FIRST-RUN.txt](src/essay_writer/FIRST-RUN.txt) |
-| **Other local stdio MCP hosts** (macOS & Linux) | Compatible (`MCP 2025-11-25` floor + `2026-07-28`) | Manual `mcpServers` JSON | Below |
+| **Other local stdio MCP hosts** (macOS, Windows & Linux) | Compatible (`MCP 2025-11-25` floor + `2026-07-28`) | Manual `mcpServers` JSON | Below |
 
-Native Windows is not supported (cross-process locking requires POSIX `fcntl`). To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
+Both macOS and Windows 10/11 support the private `essay-writer --set-keys` pop-up. To enable optional search or Decision AI keys via environment variables on Linux (or in headless or locked-down environments), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
 
 ### Antigravity App (manual / offline)
 
@@ -227,7 +233,7 @@ essay-writer --check-update
 essay-writer --update
 ```
 
-`--check-update` queries the GitHub Releases API for the newest version (falling back to the public releases feed if blocked or rate-limited). `--update` downloads the release archive, verifies its SHA-256 checksum against `SHA256SUMS` (with opt-in Sigstore verification via `--verify-signature` when `cosign` is on `PATH`; see [Verify a release](#verify-a-release)), installs the hash-pinned runtime and updated package, and runs a health check. If runtime requirements succeed and a later step fails, the updater reports that the environment changed without rolling back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, or `~/Library/Application Support/EssayWriter` on Mac) and saved setup stay untouched.
+`--check-update` queries the GitHub Releases API for the newest version (falling back to the public releases feed if blocked or rate-limited). `--update` downloads the release archive, verifies its SHA-256 checksum against `SHA256SUMS` (with opt-in Sigstore verification via `--verify-signature` when `cosign` is on `PATH`; see [Verify a release](#verify-a-release)), installs the hash-pinned runtime and updated package, and runs a health check. If runtime requirements succeed and a later step fails, the updater reports that the environment changed without rolling back. Your essay workspace (`/workspace/Essay-writer` on Grok Bot, `~/Library/Application Support/EssayWriter` on Mac, or `%LOCALAPPDATA%\EssayWriter` on Windows) and saved setup stay untouched.
 
 On hosts whose proxy resolves external domains to the standard fake-IP range, set `ESSAY_WRITER_TRUSTED_EGRESS` to a subnet of `198.18.0.0/15` in the environment or setup secrets file. Any invalid token or out-of-range subnet disables the opt-in. Proxies using other ranges such as `10.0.0.0/8` or `100.64.0.0/10` are not supported. Leave this setting empty everywhere else.
 
@@ -235,7 +241,7 @@ If you run from a git checkout, update with `git pull`; `--update` refuses a sou
 
 ## For developers
 
-Requires Python 3.12 or newer on macOS or Linux (the lock uses `fcntl`, so Windows is not supported):
+Requires Python 3.12 or newer on macOS, Windows 10/11, or Linux:
 
 ```bash
 uv sync --extra dev
