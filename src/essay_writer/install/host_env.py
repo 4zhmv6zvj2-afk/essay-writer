@@ -129,14 +129,11 @@ def package_root() -> Path:
 
 
 def prompt_path() -> Path:
-    packaged = Path(__file__).resolve().parents[1] / "FIRST-RUN.txt"
-    if packaged.is_file():
-        return packaged
-    return package_root() / "FIRST-RUN.txt"
+    return Path(__file__).resolve().parents[1] / "FIRST-RUN.txt"
 
 
 def first_run_prompt() -> str:
-    """Prompt text that ships in this copy and inside the package."""
+    """Prompt text packaged at src/essay_writer/FIRST-RUN.txt."""
     return prompt_path().read_text(encoding="utf-8")
 
 

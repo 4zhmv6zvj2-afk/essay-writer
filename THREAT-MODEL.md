@@ -5,7 +5,7 @@
 Essay Writer is a local stdio MCP server (`essay-writer` for the writer seat, `essay-writer --reviewer` for the independent reviewer seat) and companion CLI (bootstrap, upload installer, self-updater, macOS key dialog, Antigravity App plugin attach, DeepSeek Harness `dsh` plugin attach) targeting Python 3.12+ on macOS and Linux (POSIX `fcntl`).
 It runs single-tenant and locally under the user's OS account, driven by a host LLM client (Grok Bot / Grok Build in `/workspace`, Antigravity App on macOS under `~/Library/Application Support/EssayWriter`, or DeepSeek Harness / `dsh`); there is no network listener, central server, or bundled API key.
 Students or local operators (primarily non-coding users who do not use terminals and prioritise zero-friction UX) run it in attended sessions from source archives or GitHub releases.
-The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, `src/decision_model/**`, and `src/essay_ui/**` (including `assets/sources.html`); the sdist adds `first_run.py`, `bootstrap.sh`, `bootstrap.ps1`, `placeholders/mcp.config.json`, `requirements-runtime.txt`, `tests/**`, `tools/**`, `docs/**`, `ui/**`, and `.github/**` for installation, tests, docs, UI source rebuilds, and CI.
+The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, `src/decision_model/**`, and `src/essay_ui/**` (including `assets/sources.html`); the sdist adds `first_run.py`, `bootstrap.sh`, `bootstrap.ps1`, `requirements-runtime.txt`, `tests/**`, `tools/**`, `docs/**`, `ui/**`, and `.github/**` for installation, tests, docs, UI source rebuilds, and CI.
 
 ## Principals
 - P1 Remote scholarly APIs, paper hosts, and GitHub release endpoints: external HTTP(S) servers contacted for search, DOI resolution, PDF downloads, and `--update`. Controls: DNS responses, HTTP status/headers, redirect `Location` targets, JSON/Atom XML/HTML/PDF/tarball payloads. Trusted for: nothing (release assets trusted only after SHA-256 and optional Sigstore verification).
@@ -113,7 +113,7 @@ The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, `src/decision_model/*
 - sinks: Stage 1 HTTPS `uv` archive download (`curl`/`wget`/`Invoke-WebRequest`), project-local `.uv-bin/` extraction, `pip install`, `bash <downloaded-script>`, `tarfile.extractall`, `zipfile` extraction, `cosign` execution.
 
 ### S6 Host Integrations & Subprocess Runners
-- paths: `src/essay_writer/install/antigravity_plugin.py`, `src/essay_writer/install/dsh_plugin.py`, `src/essay_writer/install/mac_keys_dialog.py`, `src/essay_writer/install/first_run_host.py`, `placeholders/mcp.config.json`
+- paths: `src/essay_writer/install/antigravity_plugin.py`, `src/essay_writer/install/dsh_plugin.py`, `src/essay_writer/install/mac_keys_dialog.py`, `src/essay_writer/install/first_run_host.py`, `src/essay_writer/runtime/mcp.config.json`
 - reached by: P3, P5
 - input: CLI flags (`--attach-antigravity`, `--attach-dsh`, `--dsh-profile`, `--plugin-dir`, `--set-keys`), desktop dialog text.
 - invariants:

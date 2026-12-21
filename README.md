@@ -37,7 +37,7 @@ Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/es
 **Grok Bot**
 
 ```text
-Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Grok Bot (follow FIRST-RUN.txt). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
+Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Grok Bot (follow src/essay_writer/FIRST-RUN.txt). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
 ```
 
 **Other compatible apps**
@@ -149,7 +149,7 @@ Every cited source must be opened from a real file on disk inside the essay fold
 | --- | --- | --- | --- |
 | **Antigravity App** (macOS) | Verified (`MCP 2026-07-28`) | `--attach-antigravity` | [docs/antigravity-setup.md](docs/antigravity-setup.md) |
 | **DeepSeek Harness** (`dsh`) | Verified (`MCP 2026-07-28`) | `--attach-dsh` | [docs/dsh-setup.md](docs/dsh-setup.md) |
-| **Grok Bot** (Essay Bot / Grok Build) | Verified (`MCP 2025-11-25`) | First-run setup / `--attach-mcp` | [FIRST-RUN.txt](FIRST-RUN.txt) |
+| **Grok Bot** (Essay Bot / Grok Build) | Verified (`MCP 2025-11-25`) | First-run setup / `--attach-mcp` | [src/essay_writer/FIRST-RUN.txt](src/essay_writer/FIRST-RUN.txt) |
 | **Other local stdio MCP hosts** (macOS & Linux) | Compatible (`MCP 2025-11-25` floor + `2026-07-28`) | Manual `mcpServers` JSON | Below |
 
 Native Windows is not supported (cross-process locking requires POSIX `fcntl`). To enable optional search or Decision AI keys via environment variables on Linux (or other non-macOS hosts), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
@@ -164,11 +164,11 @@ Attach the local plugin bundle with `essay-writer --attach-dsh` (add `--dsh-prof
 
 ### Grok Bot
 
-Setting up Grok Bot on a computer is an operator task. The full procedure is in [FIRST-RUN.txt](FIRST-RUN.txt). For the short setup path, paste this into the Grok Bot chat (where the Grok Bot chat persona is named **Essay Bot**):
+Setting up Grok Bot on a computer is an operator task. The full procedure is in [src/essay_writer/FIRST-RUN.txt](src/essay_writer/FIRST-RUN.txt). For the short setup path, paste this into the Grok Bot chat (where the Grok Bot chat persona is named **Essay Bot**):
 
 ```text
 Download https://github.com/4zhmv6zvj2-afk/essay-writer.
-Read the README and FIRST-RUN.txt.
+Read the README and src/essay_writer/FIRST-RUN.txt.
 Add Essay Bot to this Grok Bot from docs/templates/essay-bot.share.json.
 Set up essay-writer.
 ```

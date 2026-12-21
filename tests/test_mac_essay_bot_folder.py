@@ -127,16 +127,15 @@ def test_ac3_named_other_folder_is_created_on_the_mac(tmp_path, monkeypatch):
 
 def test_ac4_prompts_still_say_the_four_way_card():
     """AC4. First-run and both setup prompts keep the four-way card."""
-    root_prompt, packaged = _prompt_copies("FIRST-RUN.txt")
-    assert root_prompt == packaged == first_run_prompt()
-    for text in (root_prompt, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    packaged = _packaged_prompt("FIRST-RUN.txt")
+    assert packaged == first_run_prompt()
+    assert not (Path(__file__).resolve().parents[1] / "FIRST-RUN.txt").exists()
+    for text in (packaged, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert MAC_FOUR_WAY_CARD in text
     assert "choose_mac_handoff" in FIRST_RUN_MAC_SPEECH
     assert FIRST_RUN_MAC_SPEECH in SETUP_PROMPT
 
 
-def _prompt_copies(name: str) -> tuple[str, str]:
+def _packaged_prompt(name: str) -> str:
     root = Path(__file__).resolve().parents[1]
-    disk = (root / name).read_text(encoding="utf-8")
-    packaged = (root / "src" / "essay_writer" / name).read_text(encoding="utf-8")
-    return disk, packaged
+    return (root / "src" / "essay_writer" / name).read_text(encoding="utf-8")

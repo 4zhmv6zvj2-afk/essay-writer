@@ -14,10 +14,11 @@ import subprocess
 import sysconfig
 import tomllib
 from collections.abc import Callable
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from essay_writer.install.host_env import RESIDUALS, Enable, package_root
+from essay_writer.install.host_env import RESIDUALS, Enable
 from essay_writer.workspace.durable import replace_text
 
 # Canonical client-language rule. Shells and the bot sheet use this text.
@@ -206,12 +207,12 @@ def expose_writer_on_path(
 
 
 def mcp_template() -> dict[str, Any]:
-    """Server entries declared in placeholders/mcp.config.json. Reviewer stays optional."""
-    path = package_root() / "placeholders" / "mcp.config.json"
-    data = json.loads(path.read_text(encoding="utf-8"))
+    """Server entries declared in packaged runtime/mcp.config.json. Reviewer stays optional."""
+    raw = files("essay_writer.runtime").joinpath("mcp.config.json").read_text(encoding="utf-8")
+    data = json.loads(raw)
     servers = data.get("mcpServers") if isinstance(data, dict) else None
     if not isinstance(servers, dict) or "essay-writer" not in servers:
-        raise ValueError("placeholders/mcp.config.json is missing the essay-writer server")
+        raise ValueError("runtime/mcp.config.json is missing the essay-writer server")
     return servers
 
 

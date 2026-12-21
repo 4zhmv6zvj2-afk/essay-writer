@@ -89,7 +89,7 @@ incident.jsonl
 incident.jsonl.1
 support.zip
 
-# Local-only setup prompt. The public tree ships FIRST-RUN.txt only.
+# Local-only setup prompt. The public tree ships src/essay_writer/FIRST-RUN.txt only.
 FRIEND-PROMPT.txt
 src/essay_writer/FRIEND-PROMPT.txt
 

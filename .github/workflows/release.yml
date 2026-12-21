@@ -156,6 +156,7 @@ jobs:
           for name in (
               "FIRST-RUN.txt",
               "_vendor/VENDOR.json",
+              "runtime/mcp.config.json",
               "runtime/mid-status.md",
               "runtime/referencing-harvard.md",
           ):
