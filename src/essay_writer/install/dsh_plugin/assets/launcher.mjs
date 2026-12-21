@@ -1414,17 +1414,63 @@ function isPathInsideDir(targetPath, baseDir, platform) {
 }
 
 /**
- * Resolve and verify the absolute Windows `System32\tar.exe` binary (refusing missing/symlinked targets).
+ * Look up an environment variable key case-insensitively.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {string} targetKey
+ * @returns {string}
+ */
+function getEnvCaseInsensitive(env, targetKey) {
+  const upper = targetKey.toUpperCase();
+  for (const [k, v] of Object.entries(env)) {
+    if (k.toUpperCase() === upper && typeof v === "string" && v.trim()) {
+      return v.trim();
+    }
+  }
+  return "";
+}
+
+/**
+ * Resolve and verify the absolute Windows `System32\tar.exe` binary (refusing UNC,
+ * relative, traversal, missing, or symlinked SystemRoot / System32 / tar.exe).
  *
  * @param {Record<string, string | undefined>} rawEnv
  * @returns {Promise<string>}
  */
 async function resolveWindowsTarExe(rawEnv) {
-  const sysRootRaw = (rawEnv.SystemRoot || rawEnv.WINDIR || "C:\\Windows").trim();
-  if (!sysRootRaw || CONTROL_CHAR_RE.test(sysRootRaw)) {
+  const sysRootRaw =
+    getEnvCaseInsensitive(rawEnv, "SystemRoot") ||
+    getEnvCaseInsensitive(rawEnv, "WINDIR") ||
+    "C:\\Windows";
+  if (
+    !sysRootRaw ||
+    CONTROL_CHAR_RE.test(sysRootRaw) ||
+    /^(\\\\|\/\/)/.test(sysRootRaw) ||
+    sysRootRaw.split(/[\\/]+/).includes("..") ||
+    !isAbsolute(sysRootRaw)
+  ) {
     throw new Error("Windows SystemRoot is invalid; cannot locate System32\\tar.exe.");
   }
-  const tarPath = join(sysRootRaw, "System32", "tar.exe");
+  let rootSt;
+  try {
+    rootSt = await lstat(sysRootRaw);
+  } catch (err) {
+    throw new Error(`Windows SystemRoot is unavailable: ${errorMessage(err)}`);
+  }
+  if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
+    throw new Error("Refusing symbolic link or non-directory at Windows SystemRoot.");
+  }
+  const sys32Dir = join(sysRootRaw, "System32");
+  let sys32St;
+  try {
+    sys32St = await lstat(sys32Dir);
+  } catch (err) {
+    throw new Error(`Windows System32 directory is unavailable: ${errorMessage(err)}`);
+  }
+  if (sys32St.isSymbolicLink() || !sys32St.isDirectory()) {
+    throw new Error("Refusing symbolic link or non-directory at Windows System32.");
+  }
+  const tarPath = join(sys32Dir, "tar.exe");
   let tarSt;
   try {
     tarSt = await lstat(tarPath);
@@ -1448,6 +1494,7 @@ async function resolveWindowsTarExe(rawEnv) {
 async function scanManagedPythonDir(baseDir, isWin, options = {}) {
   const platform = options.platform ?? (isWin ? "win32" : process.platform);
   const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
+  const isPosix = platform !== "win32";
   /** @type {string} */
   let rootDir = baseDir;
   if (options.requireConfined && options.homeDir && options.segments) {
@@ -1466,7 +1513,7 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
       if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
         return [];
       }
-      if (!isWin) {
+      if (isPosix) {
         if (typeof getuid === "function" && rootSt.uid !== getuid()) {
           return [];
         }
@@ -1477,14 +1524,6 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
     } catch {
       return [];
     }
-  }
-
-  /** @type {string} */
-  let realRootDir;
-  try {
-    realRootDir = await realpath(rootDir);
-  } catch {
-    return [];
   }
 
   /** @type {string[]} */
@@ -1503,19 +1542,33 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
       continue;
     }
     const subDir = join(rootDir, name);
+    /** @type {string} */
+    let realSubDir;
     try {
       const subSt = await lstat(subDir);
       if (subSt.isSymbolicLink() || !subSt.isDirectory()) {
         continue;
       }
-      if (!isWin) {
+      if (isPosix) {
         if (typeof getuid === "function" && subSt.uid !== getuid()) {
           continue;
         }
         if ((subSt.mode & 0o022) !== 0) {
           continue;
         }
+        const binDir = join(subDir, "bin");
+        const binSt = await lstat(binDir);
+        if (binSt.isSymbolicLink() || !binSt.isDirectory()) {
+          continue;
+        }
+        if (typeof getuid === "function" && binSt.uid !== getuid()) {
+          continue;
+        }
+        if ((binSt.mode & 0o022) !== 0) {
+          continue;
+        }
       }
+      realSubDir = await realpath(subDir);
     } catch {
       continue;
     }
@@ -1525,8 +1578,16 @@ async function scanManagedPythonDir(baseDir, isWin, options = {}) {
       if (!pySt.isFile()) {
         continue;
       }
+      if (isPosix) {
+        if (typeof getuid === "function" && pySt.uid !== getuid()) {
+          continue;
+        }
+        if ((pySt.mode & 0o022) !== 0) {
+          continue;
+        }
+      }
       const realPy = await realpath(pyPath);
-      if (!isPathInsideDir(realPy, realRootDir, platform)) {
+      if (!isPathInsideDir(realPy, realSubDir, platform)) {
         continue;
       }
       matches.push({ minor: Number(m[1]), name, pyPath });
@@ -2043,7 +2104,12 @@ async function copySingleBinaryAtomic(srcPath, destDir, destName, platform) {
       }
       pos += bytesRead;
     }
-    bytes = pos === buf.byteLength ? buf : buf.subarray(0, pos);
+    if (pos !== buf.byteLength) {
+      throw new Error(
+        `Extracted uv binary size changed while reading (expected ${buf.byteLength} bytes, read ${pos}).`,
+      );
+    }
+    bytes = buf;
   } finally {
     await srcHandle.close().catch(() => {});
   }
@@ -2342,8 +2408,15 @@ export async function provisionPrivatePythonWithUv(options = {}) {
   }
   const foundLines = findRes.stdout.trim().split(/\r?\n/);
   const managedPyPath = (foundLines[foundLines.length - 1] || "").trim();
-  if (!managedPyPath || CONTROL_CHAR_RE.test(managedPyPath) || !isAbsolute(managedPyPath)) {
-    throw new Error("uv python find returned an empty or invalid Python interpreter path.");
+  if (
+    !managedPyPath ||
+    CONTROL_CHAR_RE.test(managedPyPath) ||
+    !isAbsolute(managedPyPath) ||
+    !isPathInsideDir(managedPyPath, pythonDir, platform)
+  ) {
+    throw new Error(
+      "uv python find returned an invalid path or a path outside the confined runtime python directory.",
+    );
   }
   /** @type {string} */
   let realPythonDir;

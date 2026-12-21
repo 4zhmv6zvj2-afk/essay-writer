@@ -1412,12 +1412,30 @@ test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers
       "python",
       "cpython-3.12.2-macos-aarch64-none",
     );
+    const siblingEscapeEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.3-macos-aarch64-none",
+    );
+    const groupWritableBinEntry = path.join(
+      home,
+      ".local",
+      "share",
+      "uv",
+      "python",
+      "cpython-3.12.4-macos-aarch64-none",
+    );
     await mkdir(path.dirname(privPy), { recursive: true, mode: 0o700 });
     await mkdir(path.dirname(uvPy), { recursive: true, mode: 0o700 });
     await mkdir(path.join(outsidePyDir, "bin"), { recursive: true, mode: 0o700 });
     await mkdir(path.join(groupWritableEntry, "bin"), { recursive: true, mode: 0o700 });
     await mkdir(path.join(escapeLinkEntry, "bin"), { recursive: true, mode: 0o700 });
     await mkdir(path.join(intraBundleEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(siblingEscapeEntry, "bin"), { recursive: true, mode: 0o700 });
+    await mkdir(path.join(groupWritableBinEntry, "bin"), { recursive: true, mode: 0o700 });
     await writeFile(privPy, "#!/bin/sh\n", { mode: 0o755 });
     await writeFile(uvPy, "#!/bin/sh\n", { mode: 0o755 });
     await writeFile(path.join(outsidePyDir, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
@@ -1425,9 +1443,15 @@ test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers
     await symlink(path.join(outsidePyDir, "bin", "python3"), path.join(escapeLinkEntry, "bin", "python3"));
     await writeFile(path.join(intraBundleEntry, "bin", "python3.12"), "#!/bin/sh\n", { mode: 0o755 });
     await symlink("python3.12", path.join(intraBundleEntry, "bin", "python3"));
+    await symlink(
+      path.join(groupWritableEntry, "bin", "python3"),
+      path.join(siblingEscapeEntry, "bin", "python3"),
+    );
+    await writeFile(path.join(groupWritableBinEntry, "bin", "python3"), "#!/bin/sh\n", { mode: 0o755 });
     await symlink(outsidePyDir, symUvEntry);
     if (process.platform !== "win32") {
       await chmod(groupWritableEntry, 0o775);
+      await chmod(path.join(groupWritableBinEntry, "bin"), 0o775);
     }
 
     const primaryRt = path.join(dir, "primary-rt");
@@ -1459,12 +1483,15 @@ test("findSuitablePython skips Hardened-Runtime-blocked candidates and discovers
     ]) {
       assert.equal(cmds.includes(expected), true, `missing expected candidate ${expected}`);
     }
-    // Symlinked subdir, escaping bin/python3 symlink, and group-writable subdir skipped.
+    // Symlinked subdir, escaping symlinks (outside or into rejected sibling), and group-writable dirs skipped.
     assert.equal(cmds.includes(path.join(symUvEntry, "bin", "python3")), false);
     assert.equal(cmds.includes(path.join(escapeLinkEntry, "bin", "python3")), false);
+    assert.equal(cmds.includes(path.join(siblingEscapeEntry, "bin", "python3")), false);
     if (process.platform !== "win32") {
       assert.equal(cmds.includes(path.join(groupWritableEntry, "bin", "python3")), false);
+      assert.equal(cmds.includes(path.join(groupWritableBinEntry, "bin", "python3")), false);
       await chmod(groupWritableEntry, 0o700);
+      await chmod(path.join(groupWritableBinEntry, "bin"), 0o700);
     }
 
     // Symlinked root `~/.essay-writer/dsh-runtime/python` skipped.
@@ -1835,6 +1862,35 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
       /outside the confined runtime python directory/i,
     );
 
+    // 5c. External symlink outside pythonDir pointing INTO realPythonDir is rejected.
+    const externalSymPy = path.join(dir, "external-symlink-to-managed-py");
+    await symlink(foundPyPath, externalSymPy);
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "darwin",
+          arch: "arm64",
+          homeDir: home,
+          runtimeRoot,
+          env: {},
+          codesignCheck: async () => ({ blocked: false, reason: "" }),
+          spawnImpl: /** @type {any} */ ((cmd, args) => {
+            if (cmd === installedUvPath && args[0] === "--version") {
+              return makeFakeChild({ code: 0, stdout: "uv 0.13.7\n" });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "install") {
+              return makeFakeChild({ code: 0 });
+            }
+            if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
+              return makeFakeChild({ code: 0, stdout: `${externalSymPy}\n` });
+            }
+            return makeFakeChild({ code: 1 });
+          }),
+          stderrWrite: () => {},
+        }),
+      /outside the confined runtime python directory/i,
+    );
+
     // 6. Reuse existing uv binary without re-downloading.
     let secondFetch = 0;
     const reused = await launcher.provisionPrivatePythonWithUv({
@@ -1957,6 +2013,39 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
         }),
       /symbolic link.*tar\.exe/i,
     );
+
+    // 7c. Symlinked System32 dir and UNC / relative / traversal SystemRoot fail closed (case-insensitive env lookup).
+    const sym32SysRoot = path.join(dir, "sym32-windows");
+    await mkdir(sym32SysRoot, { recursive: true, mode: 0o700 });
+    await symlink(path.join(fakeSysRoot, "System32"), path.join(sym32SysRoot, "System32"));
+    await assert.rejects(
+      () =>
+        launcher.provisionPrivatePythonWithUv({
+          platform: "win32",
+          arch: "x64",
+          homeDir: winHome2,
+          env: { systemroot: sym32SysRoot },
+          fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+          uvReleaseOverride: winReleaseOverride,
+          stderrWrite: () => {},
+        }),
+      /symbolic link.*System32/i,
+    );
+    for (const badRoot of ["\\\\example\\share\\Windows", "//example/share/Windows", "relative\\Windows", `${fakeSysRoot}/../fake-windows`]) {
+      await assert.rejects(
+        () =>
+          launcher.provisionPrivatePythonWithUv({
+            platform: "win32",
+            arch: "x64",
+            homeDir: winHome2,
+            env: { SYSTEMROOT: badRoot },
+            fetchImpl: /** @type {any} */ (async () => new Response(winZipBytes, { status: 200 })),
+            uvReleaseOverride: winReleaseOverride,
+            stderrWrite: () => {},
+          }),
+        /SystemRoot is invalid/i,
+      );
+    }
     assert.equal(launcher.SANITY_IMPORT_TIMEOUT_MS, 30_000);
   } finally {
     await rm(dir, { recursive: true, force: true });
