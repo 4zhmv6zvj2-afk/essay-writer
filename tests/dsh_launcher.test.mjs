@@ -85,10 +85,6 @@ async function createFakePkgRoot(dir, { manifest = makeValidManifest(), requirem
   return pkgRoot;
 }
 
-// ---------------------------------------------------------------------------
-// 1. CLI argv allowlist & platform pre-check
-// ---------------------------------------------------------------------------
-
 test("parseLauncherArgs allows only [] and ['--reviewer'] and rejects all other arguments", () => {
   assert.deepEqual(launcher.parseLauncherArgs([]), []);
   assert.deepEqual(launcher.parseLauncherArgs(["--reviewer"]), ["--reviewer"]);
@@ -128,10 +124,6 @@ test("direct CLI invocation rejects unexpected arguments with non-zero exit and 
   assert.equal(res.stdout, "", "launcher must never write to stdout on error");
   assert.match(res.stderr, /Unsupported launcher arguments/);
 });
-
-// ---------------------------------------------------------------------------
-// 2. Strict manifest & I16 URL validation
-// ---------------------------------------------------------------------------
 
 test("validateRuntimeManifest enforces strict schema, version, filename, sha256, and GitHub URL rules", () => {
   const ok = launcher.validateRuntimeManifest(makeValidManifest());
@@ -221,10 +213,6 @@ test("validateWheelAssetUrl enforces I16 HTTPS/port-443/no-userinfo/allowlist/pa
   }
 });
 
-// ---------------------------------------------------------------------------
-// 3. Runtime directory confinement (symlinks, modes, uid)
-// ---------------------------------------------------------------------------
-
 test("ensureConfinedDir creates 0o700 dirs, rejects symlinks, wrong uid, and group/world-writable dirs", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-confine-"));
   try {
@@ -294,10 +282,6 @@ test("ensureConfinedDir creates 0o700 dirs, rejects symlinks, wrong uid, and gro
   }
 });
 
-// ---------------------------------------------------------------------------
-// 4. Lockfile contention, dead-PID recovery, stale backstop, sibling fast-fail
-// ---------------------------------------------------------------------------
-
 test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 15m stale backstop, transient 0-byte reads, and sibling fast-fail", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-lock-"));
   try {
@@ -310,7 +294,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
       requirements_sha256: "c".repeat(64),
     };
 
-    // 1. Dead PID (ESRCH) is recovered immediately via rename-aside + unlink.
     let now = 1_000_000;
     await writeFile(
       lockPath,
@@ -335,7 +318,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
     }
     await assert.rejects(() => lstat(lockPath), { code: "ENOENT" });
 
-    // 2. Live PID returning EPERM is treated as alive (not broken while fresh), and waiter exits when `.ready` appears.
     await writeFile(
       lockPath,
       JSON.stringify({ pid: 4242, startedAtMs: now - 1000, nonce: "live-nonce" }) + "\n",
@@ -367,7 +349,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
       assert.equal(waitedReady.venvPython, "/opt/student/v1.2.3/bin/python");
     }
 
-    // 3. Stale 15-minute lock IS broken even if PID appears alive (PID reuse backstop).
     const oldStart = now - launcher.LOCK_STALE_MS - 1;
     await writeFile(
       lockPath,
@@ -386,7 +367,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
       await acquiredStale.release();
     }
 
-    // 4. Transient 0-byte lockfile is NOT broken during init grace window; recovers once holder writes & finishes.
     await writeFile(lockPath, "", "utf8");
     const freshTime = new Date(now);
     await utimes(lockPath, freshTime, freshTime);
@@ -400,7 +380,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
         zeroBytePolls += 1;
         now += 100;
         if (zeroBytePolls === 2) {
-          // Holder finishes and removes lock.
           await rm(lockPath, { force: true });
         }
       },
@@ -411,7 +390,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
       await afterZeroByte.release();
     }
 
-    // 5. Sibling fast-fail: holder fails and writes `.install-error.json` (TTL 30s) -> waiter fails immediately.
     await writeFile(
       lockPath,
       JSON.stringify({ pid: 4242, startedAtMs: now - 500, nonce: "failing-holder" }) + "\n",
@@ -434,7 +412,6 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
       /Offline: wheel download failed/,
     );
 
-    // 6. Symlinked `.install.lock` is refused.
     await rm(lockPath, { force: true });
     const decoy = path.join(dir, "decoy-lock");
     await writeFile(decoy, "decoy", "utf8");
@@ -454,14 +431,80 @@ test("acquireInstallLock handles dead-PID recovery, live-PID EPERM protection, 1
   }
 });
 
-// ---------------------------------------------------------------------------
-// 5. Hardened wheel download (redirects, headers, 32 MiB cap, timeout, SHA-256)
-// ---------------------------------------------------------------------------
+test("concurrent stale-lock recovery grants exclusivity to strictly one contender", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-race-"));
+  try {
+    const runtimeRoot = path.join(dir, "dsh-runtime");
+    await mkdir(runtimeRoot, { mode: 0o700 });
+    const lockPath = path.join(runtimeRoot, ".install.lock");
+    const expected = {
+      version: SYNTHETIC_VERSION,
+      wheel_sha256: SYNTHETIC_WHEEL_SHA256,
+      requirements_sha256: "d".repeat(64),
+    };
+
+    const deadPid = 888888;
+    const livePids = new Set([101, 102]);
+    const killFn = (pid) => {
+      if (livePids.has(pid)) {
+        return true;
+      }
+      const err = new Error("No such process");
+      /** @type {any} */ (err).code = "ESRCH";
+      throw err;
+    };
+
+    for (let round = 0; round < 5; round += 1) {
+      await rm(lockPath, { force: true });
+      await rm(`${lockPath}.recover`, { force: true });
+      let readyCommitted = false;
+      let activeHolders = 0;
+      let maxConcurrentHolders = 0;
+      const now = 2_000_000 + round * 1000;
+      await writeFile(
+        lockPath,
+        JSON.stringify({ pid: deadPid, startedAtMs: now - 1000, nonce: `dead-${round}` }) + "\n",
+        "utf8",
+      );
+
+      const runContender = async (pid) => {
+        const res = await launcher.acquireInstallLock(runtimeRoot, {
+          expected,
+          checkReady: async () =>
+            readyCommitted ? { ready: true, venvPython: "/opt/student/v1.2.3/bin/python" } : { ready: false },
+          nowFn: () => now,
+          killFn,
+          pid,
+          pollIntervalMs: 5,
+          waitTimeoutMs: 5_000,
+        });
+        if (res.status === "acquired") {
+          activeHolders += 1;
+          maxConcurrentHolders = Math.max(maxConcurrentHolders, activeHolders);
+          await new Promise((r) => setTimeout(r, 25));
+          readyCommitted = true;
+          activeHolders -= 1;
+          await res.release();
+        }
+        return res.status;
+      };
+
+      const statuses = await Promise.all([runContender(101), runContender(102)]);
+      assert.equal(maxConcurrentHolders, 1, `round ${round} must never allow overlapping lock holders`);
+      assert.deepEqual(
+        statuses.slice().sort(),
+        ["acquired", "ready"],
+        `round ${round} must yield strictly one acquired and one ready`,
+      );
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, byte cap, timeout, non-200, and SHA-256", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-dl-"));
   try {
-    // 1. Valid 2-hop redirect to objects.githubusercontent.com succeeds and sends zero Authorization/Cookie.
     /** @type {Array<{ url: string, init: any }>} */
     const requests = [];
     const okFetch = async (url, init) => {
@@ -493,7 +536,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
     assert.equal(requests.length, 2);
     assert.deepEqual(new Uint8Array(await readFile(wheelPath)), SYNTHETIC_WHEEL_BYTES);
 
-    // 2. Redirect to disallowed host fails closed.
     const s2 = path.join(dir, "s2");
     await mkdir(s2, { mode: 0o700 });
     await assert.rejects(
@@ -514,7 +556,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
       /host is not allowed/,
     );
 
-    // 3. Exceeding max 3 redirects fails closed.
     const s3 = path.join(dir, "s3");
     await mkdir(s3, { mode: 0o700 });
     await assert.rejects(
@@ -535,7 +576,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
       /maximum redirect hops/,
     );
 
-    // 4. Streamed byte cap enforced even without Content-Length and deletes partial file.
     const s4 = path.join(dir, "s4");
     await mkdir(s4, { mode: 0o700 });
     const bigStream = new ReadableStream({
@@ -561,7 +601,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
     );
     await assert.rejects(() => lstat(path.join(s4, SYNTHETIC_WHEEL_FILENAME)), { code: "ENOENT" });
 
-    // 5. SHA-256 mismatch fails closed and deletes tampered file.
     const s5 = path.join(dir, "s5");
     await mkdir(s5, { mode: 0o700 });
     await assert.rejects(
@@ -580,7 +619,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
     );
     await assert.rejects(() => lstat(path.join(s5, SYNTHETIC_WHEEL_FILENAME)), { code: "ENOENT" });
 
-    // 6. HTTP 404 gives clear retry message.
     const s6 = path.join(dir, "s6");
     await mkdir(s6, { mode: 0o700 });
     await assert.rejects(
@@ -597,7 +635,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
       /HTTP 404/,
     );
 
-    // 7. Timeout aborts cleanly.
     const s7 = path.join(dir, "s7");
     await mkdir(s7, { mode: 0o700 });
     await assert.rejects(
@@ -621,10 +658,6 @@ test("downloadVerifiedWheel enforces manual redirects, no auth/cookie headers, b
     await rm(dir, { recursive: true, force: true });
   }
 });
-
-// ---------------------------------------------------------------------------
-// 6. Python 3.12+ discovery (DSH bundled priority + system fallback + stubs)
-// ---------------------------------------------------------------------------
 
 test("findSuitablePython prefers DSH bundled Python (including intra-bundle symlinks) and skips Python 3.11 / broken stubs", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-py-"));
@@ -705,11 +738,6 @@ test("findSuitablePython prefers DSH bundled Python (including intra-bundle syml
   }
 });
 
-// ---------------------------------------------------------------------------
-// 7. Full bootstrapAndLaunch: cold bootstrap, zero stdout, atomic .ready,
-//    fast-path reuse, self-healing, old-version cleanup, and MCP handoff
-// ---------------------------------------------------------------------------
-
 test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, direct final-path venv, atomic .ready, fast-path reuse, and self-healing", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "dsh-launcher-e2e-"));
   try {
@@ -752,19 +780,19 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
       assert.equal(opts.shell, false);
       assert.equal(opts.windowsHide, true);
 
-      // 1. Python probe
       if (args.includes("-c") && args[args.length - 1].includes("ensurepip")) {
+        assert.equal(opts.cwd, runtimeRoot, "Python probe must run in confined runtimeRoot");
         return makeFakeChild({
           code: 0,
           stdout: JSON.stringify({ version: [3, 12, 14], executable: basePy }) + "\n",
         });
       }
-      // 2. Direct final-path `python -m venv <venvDir>`
       if (args.includes("venv")) {
         const venvDir = args[args.length - 1];
         assert.equal(venvDir, path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`));
+        assert.equal(opts.cwd, runtimeRoot, "venv creation must run in confined runtimeRoot");
+        assert.equal(args[0], "-P", "venv creation must run with -P");
         assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
-        // Create fake venv layout directly at final path.
         const venvBin = path.join(venvDir, "bin");
         const venvPy = path.join(venvBin, "python");
         const child = new EventEmitter();
@@ -772,6 +800,7 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
         child.stderr = new EventEmitter();
         child.kill = () => true;
         mkdir(venvBin, { recursive: true })
+          .then(() => (process.platform !== "win32" ? chmod(venvDir, 0o775) : Promise.resolve()))
           .then(() => symlink(basePy, venvPy))
           .then(() => writeFile(path.join(venvDir, "pyvenv.cfg"), `home = ${basePyHome}\n`, "utf8"))
           .then(() => {
@@ -780,24 +809,30 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
           });
         return child;
       }
-      // 3. Pip installs (must use --require-hashes --only-binary=:all: and --no-deps --no-build-isolation --only-binary=:all:)
       if (args.includes("pip")) {
+        assert.equal(opts.cwd, runtimeRoot, "pip install must run in confined runtimeRoot");
+        assert.equal(args[0], "-P", "pip install must run with -P");
         assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
         assert.equal(opts.env.PIP_DISABLE_PIP_VERSION_CHECK, "1");
         assert.equal(opts.env.PIP_NO_INPUT, "1");
+        assert.equal(opts.env.PYTHONSAFEPATH, "1");
+        assert.equal(opts.env.PYTHONNOUSERSITE, "1");
         assert.equal(opts.env.PYTHONPATH, undefined);
+        assert.equal(opts.env.OPENALEX_API_KEY, undefined, "API keys must be stripped during bootstrap");
+        assert.equal(opts.env.ELECTRON_RUN_AS_NODE, undefined);
         assert.equal(opts.env.SSL_CERT_FILE, "/etc/ssl/cert.pem");
         return makeFakeChild({ code: 0, stdout: "pip output captured to pipe\n" });
       }
-      // 4. Import sanity check
       if (args.includes("import essay_writer")) {
+        assert.equal(opts.cwd, runtimeRoot, "import check must run in confined runtimeRoot");
         assert.deepEqual(opts.stdio, ["ignore", "pipe", "pipe"]);
         return makeFakeChild({ code: 0 });
       }
-      // 5. Final MCP stdio launch
       if (args.includes("essay_writer")) {
         assert.equal(opts.stdio, "inherit");
         assert.equal(opts.env.PYTHONUTF8, "1");
+        assert.equal(opts.env.PYTHONSAFEPATH, "1");
+        assert.equal(opts.env.ELECTRON_RUN_AS_NODE, undefined);
         assert.equal(opts.env.OPENALEX_API_KEY, "oa-example-value");
         return makeFakeChild({ code: 0 });
       }
@@ -814,6 +849,8 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
       env: {
         DSH_PRIMARY_RUNTIME: path.join(dir, "dsh-python-unused"),
         PYTHONPATH: "/poison/path",
+        ELECTRON_RUN_AS_NODE: "1",
+        PYTHONINSPECT: "1",
         SSL_CERT_FILE: "/etc/ssl/cert.pem",
         OPENALEX_API_KEY: "oa-example-value",
       },
@@ -829,10 +866,10 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
     assert.match(stderrOutput, /Bootstrapping Essay Writer runtime v1\.2\.3/);
     assert.match(stderrOutput, /v1\.2\.3 is ready/);
 
-    // Verify exact subprocess sequence: probe -> venv -> pip reqs -> pip wheel -> import check -> MCP server.
     const pipCalls = spawnCalls.filter((c) => c.args.includes("pip"));
     assert.equal(pipCalls.length, 2);
-    assert.deepEqual(pipCalls[0].args.slice(0, 6), [
+    assert.deepEqual(pipCalls[0].args.slice(0, 7), [
+      "-P",
       "-m",
       "pip",
       "install",
@@ -840,7 +877,8 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
       "--only-binary=:all:",
       "-r",
     ]);
-    assert.deepEqual(pipCalls[1].args.slice(0, 6), [
+    assert.deepEqual(pipCalls[1].args.slice(0, 7), [
+      "-P",
       "-m",
       "pip",
       "install",
@@ -853,7 +891,6 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
     assert.equal(mcpCall.cmd, path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`, "bin", "python"));
     assert.deepEqual(mcpCall.args, ["-P", "-m", "essay_writer", "--reviewer"]);
 
-    // Verify `.ready` contents and private log permissions.
     const readyJson = JSON.parse(
       await readFile(path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`, ".ready"), "utf8"),
     );
@@ -862,6 +899,8 @@ test("bootstrapAndLaunch performs cold verified bootstrap with zero stdout, dire
     assert.equal(readyJson.python_version, "3.12.14");
 
     if (process.platform !== "win32") {
+      const venvSt = await lstat(path.join(runtimeRoot, `v${SYNTHETIC_VERSION}`));
+      assert.equal(venvSt.mode & 0o777, 0o700, "venvDir must be hardened to 0o700 after creation");
       const logSt = await lstat(path.join(runtimeRoot, "bootstrap.log"));
       assert.equal(logSt.mode & 0o777, 0o600);
     }
@@ -1040,6 +1079,123 @@ test("bootstrapAndLaunch propagates lock-holder failure via .install-error.json 
         await chmod(wwRoot, 0o700);
       }
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("buildBootstrapEnv and buildLaunchEnv strip secrets/unsafe vars and enforce CWD/site isolation", () => {
+  const dirtyEnv = {
+    PATH: "/usr/bin",
+    HTTPS_PROXY: "https://proxy.example.org:8080",
+    SSL_CERT_FILE: "/etc/ssl/cert.pem",
+    PYTHONPATH: "/evil",
+    PYTHONHOME: "/evil",
+    PYTHONSTARTUP: "/evil/startup.py",
+    VIRTUAL_ENV: "/other/venv",
+    CONDA_PREFIX: "/other/conda",
+    PYTHONINSPECT: "1",
+    PYTHONUSERBASE: "/evil/userbase",
+    PIP_CONFIG_FILE: "/evil/pip.conf",
+    ELECTRON_RUN_AS_NODE: "1",
+    OPENALEX_API_KEY: "oa-test",
+    CONSENSUS_API_KEY: "cs-test",
+    GEMINI_API_KEY: "gm-test",
+    TYPESAFE_API_KEY: "ts-test",
+    OPENROUTER_API_KEY: "or-test",
+  };
+
+  const bootPosix = launcher.buildBootstrapEnv(dirtyEnv, "darwin");
+  for (const stripped of [
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "PYTHONINSPECT",
+    "PYTHONUSERBASE",
+    "PIP_CONFIG_FILE",
+    "ELECTRON_RUN_AS_NODE",
+    "OPENALEX_API_KEY",
+    "CONSENSUS_API_KEY",
+    "GEMINI_API_KEY",
+    "TYPESAFE_API_KEY",
+    "OPENROUTER_API_KEY",
+  ]) {
+    assert.equal(bootPosix[stripped], undefined, `${stripped} must be stripped from bootstrap env`);
+  }
+  assert.equal(bootPosix.PYTHONSAFEPATH, "1");
+  assert.equal(bootPosix.PYTHONNOUSERSITE, "1");
+  assert.equal(bootPosix.PIP_DISABLE_PIP_VERSION_CHECK, "1");
+  assert.equal(bootPosix.PIP_NO_INPUT, "1");
+  assert.equal(bootPosix.HTTPS_PROXY, "https://proxy.example.org:8080");
+  assert.equal(bootPosix.SSL_CERT_FILE, "/etc/ssl/cert.pem");
+  assert.equal(bootPosix.NoDefaultCurrentDirectoryInExePath, undefined);
+
+  const bootWin = launcher.buildBootstrapEnv(dirtyEnv, "win32");
+  assert.equal(bootWin.NoDefaultCurrentDirectoryInExePath, "1");
+
+  const launchEnv = launcher.buildLaunchEnv(dirtyEnv);
+  assert.equal(launchEnv.PYTHONSAFEPATH, "1");
+  assert.equal(launchEnv.PYTHONUTF8, "1");
+  assert.equal(launchEnv.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(launchEnv.PYTHONINSPECT, undefined);
+  assert.equal(launchEnv.OPENALEX_API_KEY, "oa-test");
+});
+
+test("writeAll loops on partial writes and fails closed on zero-byte write", async () => {
+  const written = [];
+  const partialHandle = {
+    async write(buf, offset, length) {
+      const sliceLen = Math.min(3, length);
+      written.push(...buf.subarray(offset, offset + sliceLen));
+      return { bytesWritten: sliceLen, buffer: buf };
+    },
+  };
+  const payload = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  await launcher.writeAll(/** @type {any} */ (partialHandle), payload);
+  assert.deepEqual(new Uint8Array(written), payload);
+
+  const zeroHandle = {
+    async write(buf) {
+      return { bytesWritten: 0, buffer: buf };
+    },
+  };
+  await assert.rejects(
+    () => launcher.writeAll(/** @type {any} */ (zeroHandle), payload),
+    /Short write failure/,
+  );
+});
+
+test("isStopWalkRoot normalizes trailing slashes on macOS/Windows temp dirs and stops at Windows C:\\Users", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-stop-walk-"));
+  try {
+    const fakeTmp = path.join(dir, "T");
+    await mkdir(fakeTmp, { mode: 0o700 });
+    assert.equal(
+      await launcher.isStopWalkRoot(fakeTmp, {
+        platform: "darwin",
+        tempDir: `${fakeTmp}/`,
+      }),
+      true,
+    );
+
+    assert.equal(
+      await launcher.isStopWalkRoot("C:\\Users\\student\\Temp", {
+        platform: "win32",
+        tempDir: "C:\\Users\\student\\Temp\\",
+        env: { USERPROFILE: "C:\\Users\\student" },
+      }),
+      true,
+    );
+    assert.equal(
+      await launcher.isStopWalkRoot("C:\\Users", {
+        platform: "win32",
+        tempDir: "C:\\Temp\\",
+        env: { USERPROFILE: "C:\\Users\\student" },
+      }),
+      true,
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

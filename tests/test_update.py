@@ -1200,6 +1200,20 @@ def test_is_dsh_managed_runtime_detects_posix_symlinks_and_windows_paths_and_ref
         )
         is False
     )
+    assert (
+        update.is_dsh_managed_runtime(
+            r"C:\Users\student\.essay-writer\dsh-runtime\..\dsh-runtime-other\Scripts\python.exe",
+            home=r"C:\Users\student",
+        )
+        is False
+    )
+    assert (
+        update.is_dsh_managed_runtime(
+            r"C:\Users\student\.essay-writer\dsh-runtime\v1.2.3\..\v1.2.4\Scripts\python.exe",
+            home=r"C:\Users\student",
+        )
+        is True
+    )
 
     # 4. apply_update() refuses in-place pip mutation even with force=True, without calling fetcher/downloader/pip.
     monkeypatch.setattr(Path, "home", lambda: home)

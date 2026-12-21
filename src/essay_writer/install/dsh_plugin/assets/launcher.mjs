@@ -25,7 +25,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
+import { dirname, isAbsolute, join, normalize, resolve, win32 as win32Path } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REPO = "4zhmv6zvj2-afk/essay-writer";
@@ -58,8 +58,33 @@ const RUNTIME_VERSION_DIR_RE = /^v\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$/;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f\u0080-\u009f]/;
 
-const PYTHON_SCRUB_ENV_KEYS = Object.freeze(
-  new Set(["PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "VIRTUAL_ENV", "CONDA_PREFIX"]),
+const BOOTSTRAP_SCRUB_ENV_KEYS = Object.freeze(
+  new Set([
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "VIRTUAL_ENV",
+    "CONDA_PREFIX",
+    "PYTHONINSPECT",
+    "PYTHONUSERBASE",
+    "PIP_CONFIG_FILE",
+    "ELECTRON_RUN_AS_NODE",
+    "OPENALEX_API_KEY",
+    "CONSENSUS_API_KEY",
+    "GEMINI_API_KEY",
+    "TYPESAFE_API_KEY",
+    "OPENROUTER_API_KEY",
+  ]),
+);
+
+const LAUNCH_SCRUB_ENV_KEYS = Object.freeze(
+  new Set([
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "PYTHONSTARTUP",
+    "ELECTRON_RUN_AS_NODE",
+    "PYTHONINSPECT",
+  ]),
 );
 
 const POSIX_STOP_WALK_ROOTS = Object.freeze(
@@ -506,19 +531,21 @@ async function logBootstrap(runtimeRoot, message, options = {}) {
 
 /**
  * Build scrubbed environment for bootstrap subprocesses (`venv`, `pip`, Python probes).
- * Strips ambient Python overrides while preserving proxy/CA settings.
+ * Strips ambient Python overrides, Electron shim flag, and API keys while preserving
+ * proxy/CA settings.
  *
  * @param {Record<string, string | undefined>} [baseEnv]
+ * @param {string} [platform]
  * @returns {Record<string, string>}
  */
-export function buildBootstrapEnv(baseEnv = process.env) {
+export function buildBootstrapEnv(baseEnv = process.env, platform = process.platform) {
   /** @type {Record<string, string>} */
   const out = {};
   for (const [k, v] of Object.entries(baseEnv)) {
     if (typeof v !== "string") {
       continue;
     }
-    if (PYTHON_SCRUB_ENV_KEYS.has(k) || PYTHON_SCRUB_ENV_KEYS.has(k.toUpperCase())) {
+    if (BOOTSTRAP_SCRUB_ENV_KEYS.has(k) || BOOTSTRAP_SCRUB_ENV_KEYS.has(k.toUpperCase())) {
       continue;
     }
     out[k] = v;
@@ -526,6 +553,11 @@ export function buildBootstrapEnv(baseEnv = process.env) {
   out.PIP_DISABLE_PIP_VERSION_CHECK = "1";
   out.PIP_NO_INPUT = "1";
   out.PYTHONUTF8 = "1";
+  out.PYTHONSAFEPATH = "1";
+  out.PYTHONNOUSERSITE = "1";
+  if (platform === "win32") {
+    out.NoDefaultCurrentDirectoryInExePath = "1";
+  }
   return out;
 }
 
@@ -543,12 +575,13 @@ export function buildLaunchEnv(baseEnv = process.env) {
       continue;
     }
     const upper = k.toUpperCase();
-    if (upper === "PYTHONPATH" || upper === "PYTHONHOME" || upper === "PYTHONSTARTUP") {
+    if (LAUNCH_SCRUB_ENV_KEYS.has(k) || LAUNCH_SCRUB_ENV_KEYS.has(upper)) {
       continue;
     }
     out[k] = v;
   }
   out.PYTHONUTF8 = "1";
+  out.PYTHONSAFEPATH = "1";
   return out;
 }
 
@@ -671,23 +704,177 @@ export async function readFreshInstallError(runtimeRoot, expected, options = {})
 }
 
 /**
- * Break a stale `.install.lock` safely via rename-aside + unlink so concurrent contenders
- * cannot clobber a freshly acquired lockfile.
+ * @typedef {
+ *   | { kind: "json", nonce: string, ino: number, mtimeMs: number }
+ *   | { kind: "corrupt", ino: number, mtimeMs: number }
+ * } StaleLockSnapshot
+ */
+
+/**
+ * Break a stale `.install.lock` atomically behind an exclusive `.install.lock.recover`
+ * guard so concurrent contenders can never both break a dead lock and both acquire it.
+ *
+ * Re-verifies that `.install.lock` still matches `expectedSnapshot` inside the recovery
+ * lock before renaming aside and unlinking. Treats Windows transient `EBUSY`/`EPERM` on
+ * rename as retryable.
  *
  * @param {string} runtimeRoot
  * @param {string} lockPath
+ * @param {StaleLockSnapshot} expectedSnapshot
+ * @param {{
+ *   nowFn: () => number,
+ *   killFn: (pid: number, signal?: number | string) => boolean,
+ *   pid: number,
+ *   platform: string,
+ *   getuid: (() => number) | undefined,
+ *   recoverStaleMs: number,
+ * }} options
+ * @returns {Promise<boolean>}
  */
-async function breakStaleLock(runtimeRoot, lockPath) {
-  const stalePath = join(runtimeRoot, `.install.lock.stale-${process.pid}-${randomBytes(6).toString("hex")}`);
+async function breakStaleLock(runtimeRoot, lockPath, expectedSnapshot, options) {
+  const recoverPath = `${lockPath}.recover`;
+  const recoverNonce = randomBytes(12).toString("hex");
+  const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW;
+
+  /** @type {DshFileHandle | null} */
+  let recoverHandle = null;
   try {
-    await rename(lockPath, stalePath);
-  } catch (err) {
-    if (errorCode(err) === "ENOENT") {
-      return;
+    recoverHandle = await open(recoverPath, flags, 0o600);
+    if (options.platform !== "win32") {
+      await recoverHandle.chmod(0o600);
     }
-    throw err;
+    await recoverHandle.writeFile(
+      JSON.stringify({ pid: options.pid, startedAtMs: options.nowFn(), nonce: recoverNonce }) + "\n",
+      { encoding: "utf8" },
+    );
+    await recoverHandle.close();
+    recoverHandle = null;
+  } catch (err) {
+    if (recoverHandle) {
+      await recoverHandle.close().catch(() => {});
+      await unlink(recoverPath).catch(() => {});
+    }
+    if (errorCode(err) !== "EEXIST") {
+      if (options.platform === "win32" && (errorCode(err) === "EBUSY" || errorCode(err) === "EPERM")) {
+        return false;
+      }
+      throw err;
+    }
+    // Check whether an earlier recovery process crashed and left a stale `.recover` lock.
+    try {
+      const recSt = await lstat(recoverPath);
+      if (recSt.isSymbolicLink() || !recSt.isFile()) {
+        throw new Error("Refusing non-regular or symbolic link .install.lock.recover file.");
+      }
+      const recRaw = await readFile(recoverPath, "utf8");
+      const now = options.nowFn();
+      let recStale = false;
+      if (!recRaw.trim()) {
+        recStale = Math.max(0, now - recSt.mtimeMs) >= options.recoverStaleMs;
+      } else {
+        /** @type {unknown} */
+        let recParsed = null;
+        try {
+          recParsed = JSON.parse(recRaw);
+        } catch {
+          recParsed = null;
+        }
+        if (!isPlainObject(recParsed)) {
+          recStale = Math.max(0, now - recSt.mtimeMs) >= options.recoverStaleMs;
+        } else {
+          const recPid = typeof recParsed.pid === "number" ? recParsed.pid : -1;
+          const recStart =
+            typeof recParsed.startedAtMs === "number" ? recParsed.startedAtMs : recSt.mtimeMs;
+          recStale = !isPidAlive(recPid, options.killFn) || Math.max(0, now - recStart) >= options.recoverStaleMs;
+        }
+      }
+      if (recStale) {
+        await unlink(recoverPath).catch(() => {});
+      }
+    } catch (recErr) {
+      if (errorCode(recErr) !== "ENOENT") {
+        throw recErr;
+      }
+    }
+    return false;
   }
-  await unlink(stalePath).catch(() => {});
+
+  try {
+    /** @type {DshFsStats} */
+    let curSt;
+    try {
+      curSt = await lstat(lockPath);
+    } catch (err) {
+      if (errorCode(err) === "ENOENT") {
+        return true;
+      }
+      throw err;
+    }
+    if (curSt.isSymbolicLink() || !curSt.isFile()) {
+      throw new Error("Refusing non-regular or symbolic link .install.lock file.");
+    }
+
+    let curRaw = "";
+    try {
+      curRaw = await readFile(lockPath, "utf8");
+    } catch (err) {
+      if (errorCode(err) === "ENOENT") {
+        return true;
+      }
+      throw err;
+    }
+
+    if (expectedSnapshot.kind === "json") {
+      /** @type {unknown} */
+      let curParsed = null;
+      try {
+        curParsed = JSON.parse(curRaw);
+      } catch {
+        curParsed = null;
+      }
+      if (!isPlainObject(curParsed) || curParsed.nonce !== expectedSnapshot.nonce) {
+        return false;
+      }
+    } else {
+      if (curSt.ino !== expectedSnapshot.ino || curSt.mtimeMs !== expectedSnapshot.mtimeMs) {
+        return false;
+      }
+      if (curRaw.trim()) {
+        try {
+          const maybeValid = JSON.parse(curRaw);
+          if (isPlainObject(maybeValid)) {
+            return false;
+          }
+        } catch {
+          // Still corrupt; safe to break.
+        }
+      }
+    }
+
+    const stalePath = join(
+      runtimeRoot,
+      `.install.lock.stale-${options.pid}-${randomBytes(6).toString("hex")}`,
+    );
+    try {
+      await rename(lockPath, stalePath);
+    } catch (err) {
+      const code = errorCode(err);
+      if (code === "ENOENT") {
+        return true;
+      }
+      if (options.platform === "win32" && (code === "EBUSY" || code === "EPERM")) {
+        return false;
+      }
+      throw err;
+    }
+    await unlink(stalePath).catch(() => {});
+    return true;
+  } finally {
+    await releaseLockByNonce(recoverPath, recoverNonce, {
+      platform: options.platform,
+      getuid: options.getuid,
+    });
+  }
 }
 
 /**
@@ -746,6 +933,12 @@ export async function acquireInstallLock(runtimeRoot, options) {
   let waitedOnOther = false;
 
   while (true) {
+    if (waitedOnOther) {
+      const preOpenReady = await options.checkReady();
+      if (preOpenReady.ready && preOpenReady.venvPython) {
+        return { status: "ready", venvPython: preOpenReady.venvPython };
+      }
+    }
     const nonce = randomBytes(12).toString("hex");
     const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW;
     try {
@@ -837,12 +1030,27 @@ export async function acquireInstallLock(runtimeRoot, options) {
 
     const now = nowFn();
     const mtimeAge = Math.max(0, now - lockSt.mtimeMs);
+    const recoverOpts = {
+      nowFn,
+      killFn,
+      pid,
+      platform,
+      getuid,
+      recoverStaleMs: corruptStaleMs,
+    };
 
     if (!rawLock.trim()) {
       // Transient 0-byte window right after O_CREAT|O_EXCL before write completes.
       if (mtimeAge >= corruptStaleMs) {
-        await breakStaleLock(runtimeRoot, lockPath);
-        continue;
+        const broke = await breakStaleLock(
+          runtimeRoot,
+          lockPath,
+          { kind: "corrupt", ino: lockSt.ino, mtimeMs: lockSt.mtimeMs },
+          recoverOpts,
+        );
+        if (broke) {
+          continue;
+        }
       }
     } else {
       /** @type {unknown} */
@@ -854,17 +1062,31 @@ export async function acquireInstallLock(runtimeRoot, options) {
       }
       if (!isPlainObject(parsed)) {
         if (mtimeAge >= Math.max(initGraceMs, corruptStaleMs)) {
-          await breakStaleLock(runtimeRoot, lockPath);
-          continue;
+          const broke = await breakStaleLock(
+            runtimeRoot,
+            lockPath,
+            { kind: "corrupt", ino: lockSt.ino, mtimeMs: lockSt.mtimeMs },
+            recoverOpts,
+          );
+          if (broke) {
+            continue;
+          }
         }
       } else {
         const ownerPid = typeof parsed.pid === "number" ? parsed.pid : -1;
+        const ownerNonce = typeof parsed.nonce === "string" ? parsed.nonce : "";
         const startedAtMs = typeof parsed.startedAtMs === "number" ? parsed.startedAtMs : lockSt.mtimeMs;
         const ageMs = Math.max(0, now - startedAtMs);
         const alive = isPidAlive(ownerPid, killFn);
         if (!alive || ageMs >= staleMs) {
-          await breakStaleLock(runtimeRoot, lockPath);
-          continue;
+          /** @type {StaleLockSnapshot} */
+          const snapshot = ownerNonce
+            ? { kind: "json", nonce: ownerNonce, ino: lockSt.ino, mtimeMs: lockSt.mtimeMs }
+            : { kind: "corrupt", ino: lockSt.ino, mtimeMs: lockSt.mtimeMs };
+          const broke = await breakStaleLock(runtimeRoot, lockPath, snapshot, recoverOpts);
+          if (broke) {
+            continue;
+          }
         }
       }
     }
@@ -903,40 +1125,67 @@ async function releaseLockByNonce(lockPath, nonce, options) {
 }
 
 /**
+ * Strip trailing path separators while preserving POSIX `/` or Windows drive root `C:\`.
+ *
+ * @param {string} value
+ * @param {boolean} isWin
+ * @returns {string}
+ */
+function stripTrailingSep(value, isWin) {
+  if (isWin) {
+    const norm = win32Path.normalize(value);
+    if (/^[A-Za-z]:\\$/.test(norm)) {
+      return norm;
+    }
+    return norm.replace(/[\\/]+$/, "");
+  }
+  const norm = normalize(value);
+  if (norm === "/") {
+    return "/";
+  }
+  return norm.replace(/\/+$/, "");
+}
+
+/**
  * Determine whether `dirPath` is a stop-walk root where upward Desktop Python discovery must halt.
  *
  * @param {string} dirPath
  * @param {{ platform?: string, env?: Record<string, string | undefined>, tempDir?: string }} [options]
  * @returns {Promise<boolean>}
  */
-async function isStopWalkRoot(dirPath, options = {}) {
+export async function isStopWalkRoot(dirPath, options = {}) {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
-  const tempRoot = normalize(options.tempDir ?? tmpdir());
-  const norm = normalize(dirPath);
+  const isWin = platform === "win32";
+  const tempRoot = stripTrailingSep(options.tempDir ?? tmpdir(), isWin);
+  const norm = stripTrailingSep(dirPath, isWin);
 
-  if (dirname(norm) === norm) {
+  if ((isWin ? win32Path.dirname(norm) : dirname(norm)) === norm) {
     return true;
   }
-  if (platform === "win32") {
+  if (isWin) {
     const lower = norm.toLowerCase();
     const sysRoot = (env.SystemRoot || env.SYSTEMROOT || "C:\\Windows").trim();
     const sysDrive = (env.SystemDrive || env.SYSTEMDRIVE || "C:").trim();
+    const userProfile = (env.USERPROFILE || "").trim();
+    const userProfileParent =
+      userProfile && !CONTROL_CHAR_RE.test(userProfile) ? win32Path.dirname(userProfile) : "";
     const stops = [
       tempRoot,
       sysRoot,
-      join(sysRoot, "Temp"),
+      `${stripTrailingSep(sysRoot, true)}\\Temp`,
       (env.ProgramData || "C:\\ProgramData").trim(),
       (env.ProgramFiles || "C:\\Program Files").trim(),
       (env["ProgramFiles(x86)"] || "C:\\Program Files (x86)").trim(),
       (env.PUBLIC || `${sysDrive}\\Users\\Public`).trim(),
       (env.LOCALAPPDATA || "").trim(),
-      (env.USERPROFILE || "").trim(),
+      userProfile,
+      userProfileParent,
       (env.TEMP || "").trim(),
       (env.TMP || "").trim(),
     ]
       .filter((s) => s && !CONTROL_CHAR_RE.test(s))
-      .map((s) => normalize(s).toLowerCase());
+      .map((s) => stripTrailingSep(s, true).toLowerCase());
     if (stops.includes(lower)) {
       return true;
     }
@@ -951,7 +1200,7 @@ async function isStopWalkRoot(dirPath, options = {}) {
     if (st.isSymbolicLink() || !st.isDirectory()) {
       return true;
     }
-    if (platform !== "win32" && (st.mode & 0o002) !== 0) {
+    if (!isWin && (st.mode & 0o002) !== 0) {
       return true;
     }
   } catch {
@@ -1079,6 +1328,7 @@ export async function discoverPythonCandidates(options = {}) {
  * @param {string} command
  * @param {string[]} args
  * @param {{
+ *   cwd?: string,
  *   env: Record<string, string>,
  *   timeoutMs: number,
  *   spawnImpl?: typeof spawn,
@@ -1097,6 +1347,7 @@ export function runCapturedProcess(command, args, options) {
     let child;
     try {
       child = spawnFn(command, args, {
+        cwd: options.cwd,
         env: options.env,
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
@@ -1158,6 +1409,7 @@ export function runCapturedProcess(command, args, options) {
  *   platform?: string,
  *   homeDir?: string,
  *   execPath?: string,
+ *   cwd?: string,
  *   env?: Record<string, string | undefined>,
  *   tempDir?: string,
  *   spawnImpl?: typeof spawn,
@@ -1166,8 +1418,9 @@ export function runCapturedProcess(command, args, options) {
  * @returns {Promise<SuitablePython>}
  */
 export async function findSuitablePython(options = {}) {
+  const platform = options.platform ?? process.platform;
   const candidates = await discoverPythonCandidates(options);
-  const bootstrapEnv = buildBootstrapEnv(options.env ?? process.env);
+  const bootstrapEnv = buildBootstrapEnv(options.env ?? process.env, platform);
   const probeTimeoutMs = options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS;
   const probeCode =
     "import json, sys, venv, ensurepip; " +
@@ -1178,6 +1431,7 @@ export async function findSuitablePython(options = {}) {
       cand.command,
       [...cand.prefixArgs, "-P", "-c", probeCode],
       {
+        cwd: options.cwd,
         env: bootstrapEnv,
         timeoutMs: probeTimeoutMs,
         spawnImpl: options.spawnImpl,
@@ -1218,6 +1472,24 @@ export async function findSuitablePython(options = {}) {
     "No suitable Python 3.12+ interpreter (with venv and ensurepip) was found. " +
       "Install Python 3.12+ or update DeepSeek Harness Desktop to include the bundled Python runtime.",
   );
+}
+
+/**
+ * Write an entire byte buffer to `handle`, looping on partial writes and failing closed
+ * if the underlying handle reports 0 or negative bytes written.
+ *
+ * @param {DshFileHandle} handle
+ * @param {Uint8Array} chunk
+ */
+export async function writeAll(handle, chunk) {
+  let offset = 0;
+  while (offset < chunk.byteLength) {
+    const { bytesWritten } = await handle.write(chunk, offset, chunk.byteLength - offset, null);
+    if (!Number.isInteger(bytesWritten) || bytesWritten <= 0) {
+      throw new Error("Short write failure while saving verified release wheel.");
+    }
+    offset += bytesWritten;
+  }
 }
 
 /**
@@ -1361,7 +1633,7 @@ export async function downloadVerifiedWheel(
             throw new Error(`Release wheel exceeded maximum allowed size of ${maxBytes} bytes.`);
           }
           hasher.update(value);
-          await handle.write(value, 0, value.byteLength, null);
+          await writeAll(handle, value);
         }
       } else {
         const buf = new Uint8Array(await finalResponse.arrayBuffer());
@@ -1371,7 +1643,7 @@ export async function downloadVerifiedWheel(
         }
         hasher.update(buf);
         if (buf.byteLength > 0) {
-          await handle.write(buf, 0, buf.byteLength, null);
+          await writeAll(handle, buf);
         }
       }
     } catch (err) {
@@ -1778,11 +2050,12 @@ export async function bootstrapAndLaunch(options = {}) {
         }
       }
 
-      // Discover Python 3.12+ with venv & ensurepip.
+      // Discover Python 3.12+ with venv & ensurepip using confined runtimeRoot as cwd.
       const python = await findSuitablePython({
         platform,
         homeDir,
         execPath,
+        cwd: runtimeRoot,
         env,
         tempDir: options.tempDir,
         spawnImpl: options.spawnImpl,
@@ -1810,13 +2083,24 @@ export async function bootstrapAndLaunch(options = {}) {
         },
       );
 
-      const bootstrapEnv = buildBootstrapEnv(env);
+      const bootstrapEnv = buildBootstrapEnv(env, platform);
+
+      // Pre-create venvDir with strict 0o700 mode before python -m venv runs.
+      await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", versionDirName], {
+        create: true,
+        platform,
+        getuid,
+      });
+      if (platform !== "win32") {
+        await chmod(venvDir, 0o700);
+      }
 
       // Create venv directly at final path (I15: never rename a Python venv).
       const venvRes = await runCapturedProcess(
         python.command,
-        [...python.prefixArgs, "-m", "venv", venvDir],
+        [...python.prefixArgs, "-P", "-m", "venv", venvDir],
         {
+          cwd: runtimeRoot,
           env: bootstrapEnv,
           timeoutMs: pipTimeoutMs,
           spawnImpl: options.spawnImpl,
@@ -1828,10 +2112,24 @@ export async function bootstrapAndLaunch(options = {}) {
         );
       }
 
+      if (platform !== "win32") {
+        await chmod(venvDir, 0o700);
+        const postVenvSt = await lstat(venvDir);
+        if (
+          postVenvSt.isSymbolicLink() ||
+          !postVenvSt.isDirectory() ||
+          (typeof getuid === "function" && postVenvSt.uid !== getuid()) ||
+          (postVenvSt.mode & 0o022) !== 0
+        ) {
+          throw new Error("Created runtime virtual environment failed permission/confinement check.");
+        }
+      }
+
       // Install hash-pinned binary runtime dependencies.
       const depsRes = await runCapturedProcess(
         venvPython,
         [
+          "-P",
           "-m",
           "pip",
           "install",
@@ -1841,6 +2139,7 @@ export async function bootstrapAndLaunch(options = {}) {
           requirementsPath,
         ],
         {
+          cwd: runtimeRoot,
           env: bootstrapEnv,
           timeoutMs: pipTimeoutMs,
           spawnImpl: options.spawnImpl,
@@ -1856,6 +2155,7 @@ export async function bootstrapAndLaunch(options = {}) {
       const wheelRes = await runCapturedProcess(
         venvPython,
         [
+          "-P",
           "-m",
           "pip",
           "install",
@@ -1865,6 +2165,7 @@ export async function bootstrapAndLaunch(options = {}) {
           stagedWheelPath,
         ],
         {
+          cwd: runtimeRoot,
           env: bootstrapEnv,
           timeoutMs: pipTimeoutMs,
           spawnImpl: options.spawnImpl,
@@ -1881,6 +2182,7 @@ export async function bootstrapAndLaunch(options = {}) {
         venvPython,
         ["-P", "-c", "import essay_writer"],
         {
+          cwd: runtimeRoot,
           env: bootstrapEnv,
           timeoutMs: options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS,
           spawnImpl: options.spawnImpl,

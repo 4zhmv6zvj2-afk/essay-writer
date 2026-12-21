@@ -1187,6 +1187,11 @@ function createEssayWriterClientPlugin(requireFn) {
       if (msg.method === "ui/initialize") {
         initialized = false;
         queuedNotifications.length = 0;
+        if (refreshTimer !== null) {
+          clearTimer(refreshTimer);
+          refreshTimer = null;
+        }
+        pendingRefreshEssayId = null;
         const requestedProto =
           isPlainObject(params) &&
           typeof params.protocolVersion === "string" &&

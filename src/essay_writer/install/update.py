@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
@@ -309,11 +310,12 @@ def is_dsh_managed_runtime(
         return False
 
     if _is_windows_style_path(raw_exe) or _is_windows_style_path(raw_home):
-        exe_parts = tuple(p.casefold() for p in PureWindowsPath(raw_exe).parts)
-        root_parts = tuple(
-            p.casefold()
-            for p in (PureWindowsPath(raw_home) / ".essay-writer" / "dsh-runtime").parts
+        norm_exe = ntpath.normpath(raw_exe.replace("/", "\\"))
+        norm_root = ntpath.normpath(
+            ntpath.join(raw_home.replace("/", "\\"), ".essay-writer", "dsh-runtime")
         )
+        exe_parts = tuple(p.casefold() for p in PureWindowsPath(norm_exe).parts)
+        root_parts = tuple(p.casefold() for p in PureWindowsPath(norm_root).parts)
         if len(exe_parts) > len(root_parts) and exe_parts[: len(root_parts)] == root_parts:
             return True
 

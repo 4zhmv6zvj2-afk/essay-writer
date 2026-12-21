@@ -76,6 +76,10 @@ declare module "node:path" {
   export function join(...paths: string[]): string;
   export function normalize(p: string): string;
   export function resolve(...paths: string[]): string;
+  export const win32: {
+    dirname(p: string): string;
+    normalize(p: string): string;
+  };
 }
 
 declare module "node:os" {

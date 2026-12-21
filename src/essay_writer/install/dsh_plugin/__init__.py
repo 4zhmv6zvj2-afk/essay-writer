@@ -76,7 +76,8 @@ _PACKAGE_NAME_RE: Final[re.Pattern[str]] = re.compile(
 _PROFILE_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 _SEMVER_RE: Final[re.Pattern[str]] = re.compile(
     r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
-    r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?\Z"
 )
 _SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}\Z")
@@ -1142,7 +1143,14 @@ def render_dsh_market_index(
     metadata: dict[str, Any] = {}
 
     if existing_index is not None:
-        if not isinstance(existing_index, Mapping) or existing_index.get("format") != 1:
+        if not isinstance(existing_index, Mapping):
+            raise ValueError("Existing DeepSeek Harness market index must have format == 1.")
+        existing_format = existing_index.get("format")
+        if (
+            isinstance(existing_format, bool)
+            or not isinstance(existing_format, int)
+            or existing_format != 1
+        ):
             raise ValueError("Existing DeepSeek Harness market index must have format == 1.")
         raw_plugins = existing_index.get("plugins")
         if not isinstance(raw_plugins, list):

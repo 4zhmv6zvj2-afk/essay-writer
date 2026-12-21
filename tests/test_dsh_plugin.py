@@ -1506,14 +1506,22 @@ def test_render_dsh_npm_bundle_cordis_patch_and_package_json(
     v123 = next(v for v in merged_versions if v["version"] == "1.2.3")
     assert v123["publishTimestamp"] == 1_755_000_000
 
-    # Invalid publishTimestamp / format rejected.
+    # Invalid publishTimestamp / format / leading-zero SemVer prerelease rejected.
     for bad_ts in (-1, 100_000_000_000, True):
         with pytest.raises(ValueError, match="publishTimestamp"):
             dsh_plugin.render_dsh_market_index(version="1.2.3", publish_timestamp=bad_ts)
-    with pytest.raises(ValueError, match="format"):
-        dsh_plugin.render_dsh_market_index(
-            version="1.2.3", publish_timestamp=100, existing_index={"format": 2, "plugins": []}
-        )
+    for bad_fmt in (2, True):
+        with pytest.raises(ValueError, match="format"):
+            dsh_plugin.render_dsh_market_index(
+                version="1.2.3",
+                publish_timestamp=100,
+                existing_index={"format": bad_fmt, "plugins": []},
+            )
+    for bad_ver in ("1.0.0-01", "1.2.3-rc.01"):
+        with pytest.raises(ValueError, match="SemVer"):
+            dsh_plugin.validate_dsh_semver(bad_ver)
+    assert dsh_plugin.validate_dsh_semver("1.0.0-0a") == "1.0.0-0a"
+    assert dsh_plugin.validate_dsh_semver("1.0.0+001") == "1.0.0+001"
 
 
 def test_build_dsh_npm_package_cli_verifies_sha256_and_refuses_tampering_or_repo_writes(
@@ -1632,9 +1640,77 @@ def test_build_dsh_npm_package_cli_verifies_sha256_and_refuses_tampering_or_repo
     assert not tampered_out.exists()
     assert not tampered_idx.exists()
 
-    # Writing inside repo checkout is refused.
-    repo_out = REPO / "docs" / "should-never-exist-npm-out"
-    repo_refused = subprocess.run(
+    # Writing anywhere inside repo checkout (including uploads/Essay-writer/loose/KB1) is refused.
+    for repo_rel in (
+        "docs/should-never-exist-npm-out",
+        "uploads/should-never-exist-npm-out",
+        "Essay-writer/should-never-exist-npm-out",
+    ):
+        repo_out = REPO / repo_rel
+        repo_refused = subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--wheel",
+                str(wheel),
+                "--sha256sums",
+                str(sums),
+                "--requirements",
+                str(reqs),
+                "--license",
+                str(lic),
+                "--out-dir",
+                str(repo_out),
+                "--market-index-out",
+                str(tmp_path / "unused-idx.json"),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert repo_refused.returncode == 1, repo_rel
+        assert not repo_out.exists()
+
+    # Symlinked input parent directory is refused before writing any output.
+    real_inputs = tmp_path / "real-inputs"
+    real_inputs.mkdir()
+    (real_inputs / wheel.name).write_bytes(wheel_bytes)
+    sym_inputs = tmp_path / "sym-inputs"
+    sym_inputs.symlink_to(real_inputs, target_is_directory=True)
+    sym_out = tmp_path / "sym-in-out"
+    sym_idx = tmp_path / "sym-in-idx.json"
+    sym_refused = subprocess.run(
+        [
+            sys.executable,
+            str(script),
+            "--wheel",
+            str(sym_inputs / wheel.name),
+            "--sha256sums",
+            str(sums),
+            "--requirements",
+            str(reqs),
+            "--license",
+            str(lic),
+            "--out-dir",
+            str(sym_out),
+            "--market-index-out",
+            str(sym_idx),
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert sym_refused.returncode == 1
+    assert "symbolic link" in sym_refused.stderr
+    assert not sym_out.exists()
+    assert not sym_idx.exists()
+
+    # Invalid --existing-market-index fails BEFORE writing any files to --out-dir.
+    bad_existing_idx = tmp_path / "bad-existing-index.json"
+    bad_existing_idx.write_text(json.dumps({"format": 99, "plugins": []}) + "\n", encoding="utf-8")
+    atomic_out = tmp_path / "atomic-out"
+    atomic_idx = tmp_path / "atomic-idx.json"
+    bad_idx_res = subprocess.run(
         [
             sys.executable,
             str(script),
@@ -1647,13 +1723,16 @@ def test_build_dsh_npm_package_cli_verifies_sha256_and_refuses_tampering_or_repo
             "--license",
             str(lic),
             "--out-dir",
-            str(repo_out),
+            str(atomic_out),
             "--market-index-out",
-            str(tmp_path / "unused-idx.json"),
+            str(atomic_idx),
+            "--existing-market-index",
+            str(bad_existing_idx),
         ],
         check=False,
         capture_output=True,
         text=True,
     )
-    assert repo_refused.returncode == 1
-    assert not repo_out.exists()
+    assert bad_idx_res.returncode == 1
+    assert not atomic_out.exists()
+    assert not atomic_idx.exists()

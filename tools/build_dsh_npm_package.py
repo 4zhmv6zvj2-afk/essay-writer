@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import sys
 import time
@@ -24,8 +25,48 @@ from essay_writer.install.dsh_plugin import (
     write_dsh_bundle,
     write_dsh_market_index,
 )
+from essay_writer.workspace.paths import has_symlink_ancestor, is_link
 
 _WHEEL_NAME_RE = re.compile(r"^essay_writer-([0-9A-Za-z._+-]+)-py3-none-any\.whl\Z")
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _assert_safe_input_file(label: str, path: Path) -> Path:
+    expanded = Path(path).expanduser()
+    abs_path = Path(os.path.abspath(str(expanded)))
+    if (
+        is_link(expanded)
+        or has_symlink_ancestor(expanded)
+        or has_symlink_ancestor(abs_path)
+        or (not expanded.is_absolute() and has_symlink_ancestor(Path.cwd()))
+    ):
+        raise ValueError(f"Input {label} cannot be or live under a symbolic link: {path}")
+    if not expanded.is_file():
+        raise ValueError(f"Input {label} must be a regular non-symlink file: {path}")
+    return expanded
+
+
+def _assert_outside_repo_checkout(label: str, target: Path, repo_root: Path = _REPO_ROOT) -> None:
+    expanded = Path(target).expanduser()
+    abs_target = Path(os.path.abspath(str(expanded)))
+    if (
+        is_link(expanded)
+        or has_symlink_ancestor(expanded)
+        or has_symlink_ancestor(abs_target)
+        or (not expanded.is_absolute() and has_symlink_ancestor(Path.cwd()))
+    ):
+        raise ValueError(f"Output {label} cannot be or live under a symbolic link: {target}")
+    repo_abs = Path(os.path.abspath(str(repo_root)))
+    candidates: list[tuple[Path, Path]] = [(abs_target, repo_abs)]
+    try:
+        candidates.append((abs_target.resolve(), repo_root.resolve()))
+    except OSError:
+        pass
+    for target_cand, repo_cand in candidates:
+        if target_cand == repo_cand or target_cand.is_relative_to(repo_cand):
+            raise ValueError(
+                f"Output {label} must live outside the git repository checkout: {target}"
+            )
 
 
 def _sha256_file(path: Path) -> str:
@@ -78,41 +119,44 @@ def build_dsh_npm_artifacts(
     package_name: str = DSH_NPM_PACKAGE_NAME,
 ) -> dict[str, Any]:
     """Verify release wheel checksums and emit the npm package and market index."""
-    for label, path in (
-        ("wheel", wheel_path),
-        ("SHA256SUMS", sha256sums_path),
-        ("requirements", requirements_path),
-        ("LICENSE", license_path),
-    ):
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"Input {label} must be a regular non-symlink file: {path}")
+    safe_wheel = _assert_safe_input_file("wheel", wheel_path)
+    safe_sums = _assert_safe_input_file("SHA256SUMS", sha256sums_path)
+    safe_reqs = _assert_safe_input_file("requirements", requirements_path)
+    safe_license = _assert_safe_input_file("LICENSE", license_path)
 
-    version = _extract_version_from_wheel(wheel_path)
-    sums_text = sha256sums_path.read_text(encoding="utf-8")
-    expected_sha = _lookup_sha256sum(sums_text, wheel_path.name)
-    actual_sha = _sha256_file(wheel_path)
+    _assert_outside_repo_checkout("--out-dir", out_dir)
+    _assert_outside_repo_checkout("--market-index-out", market_index_out)
+
+    version = _extract_version_from_wheel(safe_wheel)
+    sums_text = safe_sums.read_text(encoding="utf-8")
+    expected_sha = _lookup_sha256sum(sums_text, safe_wheel.name)
+    actual_sha = _sha256_file(safe_wheel)
     if actual_sha != expected_sha:
         raise ValueError(
-            f"Wheel SHA-256 mismatch for {wheel_path.name}: "
+            f"Wheel SHA-256 mismatch for {safe_wheel.name}: "
             f"SHA256SUMS has {expected_sha}, actual file is {actual_sha}."
         )
 
-    requirements_text = requirements_path.read_text(encoding="utf-8")
-    license_text = license_path.read_text(encoding="utf-8")
+    requirements_text = safe_reqs.read_text(encoding="utf-8")
+    license_text = safe_license.read_text(encoding="utf-8")
 
     existing_index: dict[str, Any] | None = None
     if existing_market_index_path is not None:
-        if existing_market_index_path.is_symlink() or not existing_market_index_path.is_file():
-            raise ValueError(
-                f"Existing market index must be a regular non-symlink file: {existing_market_index_path}"
-            )
-        parsed_existing = json.loads(existing_market_index_path.read_text(encoding="utf-8"))
+        safe_existing = _assert_safe_input_file("existing market index", existing_market_index_path)
+        parsed_existing = json.loads(safe_existing.read_text(encoding="utf-8"))
         if not isinstance(parsed_existing, dict):
             raise ValueError("Existing market index must be a JSON object.")
         existing_index = parsed_existing
 
     ts = int(time.time()) if publish_timestamp is None else publish_timestamp
 
+    # Validate and render both artifacts in memory before writing anything to disk.
+    market_index = render_dsh_market_index(
+        version=version,
+        publish_timestamp=ts,
+        existing_index=existing_index,
+        package_name=package_name,
+    )
     bundle = render_dsh_bundle(
         package_name=package_name,
         reviewer=True,
@@ -123,13 +167,6 @@ def build_dsh_npm_artifacts(
         license_text=license_text,
     )
     written_bundle = write_dsh_bundle(out_dir, bundle)
-
-    market_index = render_dsh_market_index(
-        version=version,
-        publish_timestamp=ts,
-        existing_index=existing_index,
-        package_name=package_name,
-    )
     written_index = write_dsh_market_index(market_index_out, market_index)
 
     return {

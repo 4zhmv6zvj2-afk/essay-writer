@@ -3231,7 +3231,7 @@ test("client bridge ui/initialize resets initialized state and clears stale queu
   const posted = [];
   const iframeWin = { postMessage(data) { posted.push(data); } };
   let theme = "light";
-  /** @type {Array<() => void>} */
+  /** @type {Array<{ id: number, fn: () => void, cleared: boolean }>} */
   const timers = [];
 
   const bridge = createRpcBridge({
@@ -3240,10 +3240,16 @@ test("client bridge ui/initialize resets initialized state and clears stale queu
     getSessionId: () => "s1",
     getTheme: () => /** @type {"dark" | "light"} */ (theme),
     setTimeoutFn(fn) {
-      timers.push(fn);
-      return /** @type {any} */ (timers.length);
+      const entry = { id: timers.length + 1, fn, cleared: false };
+      timers.push(entry);
+      return /** @type {any} */ (entry.id);
     },
-    clearTimeoutFn() {},
+    clearTimeoutFn(id) {
+      const match = timers.find((t) => t.id === id);
+      if (match) {
+        match.cleared = true;
+      }
+    },
   });
 
   // Queue multiple notifications before ui/notifications/initialized:
@@ -3254,9 +3260,9 @@ test("client bridge ui/initialize resets initialized state and clears stale queu
 
   // 2. Tool refresh with essay_id followed by null-essay visibility refresh -> coalesced preserving essay_id!
   bridge.scheduleToolResultRefresh("MOD4001");
-  timers.pop()();
+  timers[timers.length - 1].fn();
   bridge.scheduleToolResultRefresh(null);
-  timers.pop()();
+  timers[timers.length - 1].fn();
 
   assert.equal(posted.length, 0, "must not post before ui/notifications/initialized");
 
@@ -3275,14 +3281,19 @@ test("client bridge ui/initialize resets initialized state and clears stale queu
     params: { content: [], structuredContent: { essay_id: "MOD4001" } },
   });
 
-  // Now simulate iframe reload: re-initialize resets initialized = false and clears any stale queue.
+  // Now simulate iframe reload while a debounce refresh timer is armed:
+  // ui/initialize must reset initialized=false, clear queued notifications, AND cancel the armed timer!
   posted.length = 0;
+  bridge.scheduleToolResultRefresh("MOD-STALE");
+  const armedTimer = timers[timers.length - 1];
+  assert.equal(armedTimer.cleared, false);
   await bridge.handleMessageEvent({
     source: iframeWin,
     origin: "null",
     data: { jsonrpc: "2.0", id: "reinit-1", method: "ui/initialize", params: {} },
   });
   assert.equal(bridge.isInitialized(), false);
+  assert.equal(armedTimer.cleared, true, "ui/initialize must clear armed debounce timer from prior generation");
 
   // Queue a stale notification before second re-initialize; second ui/initialize must clear it!
   bridge.notifyHostContextChanged();
