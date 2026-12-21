@@ -29,8 +29,10 @@ function createEssayWriterClientPlugin(requireFn) {
   );
 
   const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+  const REQUIRED_CLIENT_SERVICES = ["remote", "remote.session", "sidebarRightTabs", "slots"];
   const MAX_MESSAGE_CHARS = 16_000;
   const MAX_OPEN_FILE_URI_CHARS = 4096;
+  const MAX_TOOL_ARGS_JSON_CHARS = 262_144;
   const MAX_OPEN_FILE_CONCURRENT = 2;
   const OPEN_FILE_COOLDOWN_MS = 500;
   const OPEN_FILE_RATE_WINDOW_MS = 10_000;
@@ -236,17 +238,38 @@ function createEssayWriterClientPlugin(requireFn) {
    */
   function resolveHostVersion(ctx) {
     const candidates = [
-      ctx?.hostVersion,
-      ctx?.appVersion,
-      ctx?.version,
-      ctx?.connection?.version,
+      () => ctx?.hostVersion,
+      () => ctx?.appVersion,
+      () => ctx?.version,
+      () => ctx?.connection?.version,
     ];
     for (const cand of candidates) {
-      if (typeof cand === "string" && cand.trim()) {
-        return cand.trim();
+      try {
+        const value = cand();
+        if (typeof value === "string" && value.trim()) {
+          return value.trim();
+        }
+      } catch {
+        // Context properties outside the declared Cordis service scope are optional metadata.
       }
     }
     return "0.0.0";
+  }
+
+  /**
+   * Resolve the optional `remote.session` namespace without tripping Cordis's
+   * injection-scoped service proxy on hosts that do not provide it.
+   *
+   * @param {DshClientContext | null | undefined} ctx
+   * @returns {DshRemoteService["session"] | null}
+   */
+  function resolveRemoteSession(ctx) {
+    try {
+      const session = ctx?.remote?.session;
+      return session && typeof session === "object" ? session : null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -405,6 +428,26 @@ function createEssayWriterClientPlugin(requireFn) {
     if (direct) {
       return direct;
     }
+    const rawArgumentCandidates = [
+      record.argsRaw,
+      isRecordObject(record.call) ? record.call.argsRaw : undefined,
+    ];
+    for (const rawArgs of rawArgumentCandidates) {
+      if (typeof rawArgs !== "string" || rawArgs.length > MAX_TOOL_ARGS_JSON_CHARS) {
+        continue;
+      }
+      try {
+        const parsedArgs = JSON.parse(rawArgs);
+        if (isRecordObject(parsedArgs)) {
+          const fromRawArgs = validateEssayId(parsedArgs.essay_id);
+          if (fromRawArgs) {
+            return fromRawArgs;
+          }
+        }
+      } catch {
+        // Arguments may still be streaming; absence of a parsed id is expected.
+      }
+    }
     if (isRecordObject(record.structuredContent)) {
       const fromStructured = validateEssayId(record.structuredContent.essay_id);
       if (fromStructured) {
@@ -474,7 +517,9 @@ function createEssayWriterClientPlugin(requireFn) {
             ? item.name
             : typeof item.tool === "string"
               ? item.tool
-              : "";
+              : isRecordObject(item.call) && typeof item.call.name === "string"
+                ? item.call.name
+                : "";
       if (!shouldTriggerRefreshForToolName(toolName)) {
         return;
       }
@@ -487,6 +532,7 @@ function createEssayWriterClientPlugin(requireFn) {
         status === "error" ||
         status === "failed" ||
         COMPLETED_TOOL_PHASES.has(phase) ||
+        item.kind === "tool-result" ||
         item.completed === true ||
         item.result !== undefined ||
         item.output !== undefined ||
@@ -550,17 +596,20 @@ function createEssayWriterClientPlugin(requireFn) {
       }
     };
 
+    /** @type {unknown[] | null} */
+    let nodeValues = null;
     if (
       chatState.nodes instanceof Map ||
-      (isRecordObject(chatState.nodes) &&
-        typeof chatState.nodes.values === "function" &&
-        Object.prototype.toString.call(chatState.nodes) === "[object Map]")
+      (isRecordObject(chatState.nodes) && typeof chatState.nodes.values === "function")
     ) {
-      let idx = 0;
-      for (const node of chatState.nodes.values()) {
-        inspectNode(node, `n:${idx}`);
-        idx += 1;
+      try {
+        nodeValues = Array.from(chatState.nodes.values());
+      } catch {
+        nodeValues = null;
       }
+    }
+    if (nodeValues) {
+      nodeValues.forEach((node, idx) => inspectNode(node, `n:${idx}`));
     } else if (Array.isArray(chatState.nodes)) {
       chatState.nodes.forEach((node, idx) => inspectNode(node, `n:${idx}`));
     }
@@ -875,7 +924,8 @@ function createEssayWriterClientPlugin(requireFn) {
         return;
       }
 
-      const promptFn = options.ctx?.remote?.session?.prompt;
+      const remoteSession = resolveRemoteSession(options.ctx);
+      const promptFn = remoteSession?.prompt;
       if (typeof promptFn !== "function") {
         postToIframe(buildJsonRpcError(id, -32601, "Host does not support sending messages."));
         return;
@@ -931,13 +981,17 @@ function createEssayWriterClientPlugin(requireFn) {
       lastMessageText = combinedText;
       lastMessageAt = now;
       try {
-        await promptFn.call(options.ctx.remote?.session, {
+        const outcome = await promptFn.call(remoteSession, {
           requestId,
           sessionId,
           mode: "queue",
           content: [{ type: "text", text: combinedText }],
           clientTimeZone,
         });
+        if (isRecordObject(outcome) && outcome.ok === false) {
+          postToIframe(buildJsonRpcError(id, -32000, "Failed to send message to chat."));
+          return;
+        }
         postToIframe({ jsonrpc: "2.0", id, result: {} });
       } catch {
         postToIframe(buildJsonRpcError(id, -32000, "Failed to send message to chat."));
@@ -1088,7 +1142,7 @@ function createEssayWriterClientPlugin(requireFn) {
           params.protocolVersion.trim()
             ? params.protocolVersion.trim()
             : "2026-01-26";
-        const hasPromptApi = typeof options.ctx?.remote?.session?.prompt === "function";
+        const hasPromptApi = typeof resolveRemoteSession(options.ctx)?.prompt === "function";
         /** @type {Record<string, unknown>} */
         const hostCapabilities = {
           serverTools: {},
@@ -1398,7 +1452,7 @@ function createEssayWriterClientPlugin(requireFn) {
           bridge.dispose();
           bridgeRef.current = null;
         };
-      }, [paneCtx, html]);
+      }, [paneCtx]);
 
       React.useEffect(() => {
         const events = collectCompletedToolEvents(chatState);
@@ -1487,7 +1541,7 @@ function createEssayWriterClientPlugin(requireFn) {
       });
     }
 
-    const injectDisposer = ctx.inject(["sidebarRightTabs", "slots"], (injectedCtx) => {
+    const injectDisposer = ctx.inject(REQUIRED_CLIENT_SERVICES, (injectedCtx) => {
       const sidebarRightTabs = injectedCtx.sidebarRightTabs;
       const slots = injectedCtx.slots;
       if (!sidebarRightTabs || !slots) {

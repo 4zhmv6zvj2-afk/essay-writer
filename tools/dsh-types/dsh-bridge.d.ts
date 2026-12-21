@@ -148,7 +148,7 @@ interface DshChatState {
   messages?: unknown[];
   toolResults?: unknown[];
   toolCalls?: unknown[];
-  nodes?: Map<unknown, unknown> | unknown[];
+  nodes?: Map<unknown, unknown> | unknown[] | { values(): Iterable<unknown> | readonly unknown[] };
   legacy?: {
     nodes?: unknown[];
   };

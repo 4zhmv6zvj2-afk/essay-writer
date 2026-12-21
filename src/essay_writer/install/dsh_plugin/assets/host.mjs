@@ -414,10 +414,17 @@ function canonicalizeForAncestorCheck(filePath) {
  */
 function resolveDesktopFilesService(ctx) {
   /** @type {unknown} */
-  let raw = ctx?.desktopFiles;
-  if (raw === undefined && typeof ctx?.get === "function") {
+  let raw;
+  if (typeof ctx?.get === "function") {
     try {
       raw = ctx.get("desktopFiles");
+    } catch {
+      raw = undefined;
+    }
+  }
+  if (raw === undefined) {
+    try {
+      raw = ctx?.desktopFiles;
     } catch {
       raw = undefined;
     }
