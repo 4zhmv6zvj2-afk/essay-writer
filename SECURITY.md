@@ -53,7 +53,7 @@ These are properties of the current design, listed so they are not mistaken for 
 - **Outbound network filtering (`safe_url`).** All fetches driven by model- or paper-supplied content (paper downloads, research lookups, and dig lookups) route through `safe_url`:
   - Allows `http` and `https` only, with no userinfo and default ports only.
   - Resolves the host and requires every address to be public (blocking loopback, private, link-local, reserved, multicast, unspecified, and IPv6 ULA ranges).
-  - Re-validates up to three same-scheme redirects with the same rules.
+  - Re-validates up to six redirects (allowing same-scheme hops and one-way `http` → `https` upgrades while blocking `https` → `http` downgrades) with the same public-IP and port rules, with an optional bounded in-memory per-request cookie jar (`<= 16` cookies, `<= 4096` bytes, discarded immediately after the download) for open-access PDF redirects.
   - Reads response bodies up to hard per-call caps (25 MiB for papers, 2 MiB for research APIs, 1 MiB for lookups), refusing over-cap responses cleanly as empty/none results without raising exceptions to MCP.
   - Connects directly to the validated IP while preserving the original hostname for TLS SNI and the HTTP `Host` header (including trusted fake-IP addresses), enforcing TLS 1.2+ and preferring hybrid post-quantum key exchange when supported.
   - Only CLI bootstrap/install fetches bypass `safe_url` and are unreachable from MCP tools: Stage 1 `bootstrap.sh` / `bootstrap.ps1` fetching hash-verified `uv` (`0.13.7`, behind `--install-python`) and a private Python `3.15` runtime, `pip`/`uv` fetching hash-pinned packages, and `curl` fetching the fixed Grok Build installer URL (hash-gated before execution).
