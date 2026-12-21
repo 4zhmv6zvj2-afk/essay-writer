@@ -148,6 +148,10 @@ interface DshChatState {
   messages?: unknown[];
   toolResults?: unknown[];
   toolCalls?: unknown[];
+  nodes?: Map<unknown, unknown> | unknown[];
+  legacy?: {
+    nodes?: unknown[];
+  };
 }
 
 interface DshTabInfo {
@@ -158,7 +162,8 @@ interface DshTabInfo {
 }
 
 interface DshSlotProps {
-  useChat?: () => DshChatState | null | undefined;
+  sessionId?: string | null;
+  useChat?: <T = DshChatState>(selector?: (state: DshChatState) => T) => T | null | undefined;
   useTabInfo?: () => DshTabInfo | null | undefined;
 }
 
