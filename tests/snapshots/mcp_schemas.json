@@ -1,0 +1,871 @@
+{
+  "reviewer_tools": [
+    {
+      "name": "essay_review",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "inspect",
+            "record_verdict"
+          ],
+          "type": "string"
+        },
+        "claim_support_findings": {
+          "type": "array"
+        },
+        "claim_support_notes": {
+          "type": "array"
+        },
+        "craft_findings": {
+          "type": "array"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "examiner_summary": {
+          "type": "string"
+        },
+        "ir_sha256": {
+          "type": "string"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "revision_tickets": {
+          "type": "array"
+        },
+        "rubric_rows": {
+          "type": "array"
+        },
+        "word_count_acknowledged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "essay_id"
+      ]
+    }
+  ],
+  "ui_resource": {
+    "mimeType": "text/html;profile=mcp-app",
+    "uri": "ui://essay-writer/sources.html"
+  },
+  "writer_app_tools": [
+    {
+      "name": "essay_ui_draft_edit_sentence",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "essay_id": {
+          "type": "string"
+        },
+        "expected_ir_sha256": {
+          "type": "string"
+        },
+        "expected_version": {
+          "type": "string"
+        },
+        "section_id": {
+          "type": "string"
+        },
+        "sentence_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "essay_id",
+        "section_id",
+        "sentence_id",
+        "text"
+      ],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
+      "name": "essay_ui_draft_state",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "essay_id": {
+          "type": "string"
+        },
+        "flagged_only": {
+          "type": "boolean"
+        },
+        "query": {
+          "type": "string"
+        },
+        "section_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
+      "name": "essay_ui_sources_state",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "essay_id": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
+      "name": "essay_ui_writing_sheet",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "autosave",
+            "load",
+            "save",
+            "skip"
+          ],
+          "type": "string"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "notes": {
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "visibility": [
+        "app"
+      ]
+    }
+  ],
+  "writer_tools": [
+    {
+      "name": "camp_cite",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "check",
+            "convert",
+            "generate",
+            "styles"
+          ],
+          "type": "string"
+        },
+        "allow_flatten_fields": {
+          "type": "boolean"
+        },
+        "allow_online_lookup": {
+          "type": "boolean"
+        },
+        "body": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "output_docx": {
+          "type": "string"
+        },
+        "overwrite": {
+          "type": "boolean"
+        },
+        "references": {
+          "type": "string"
+        },
+        "source_style": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "array"
+        },
+        "style": {
+          "type": "string"
+        },
+        "style_id": {
+          "type": "string"
+        },
+        "target_style": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "name": "essay_compile",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "approve_draft",
+            "compile",
+            "preview",
+            "track_changes"
+          ],
+          "type": "string"
+        },
+        "copy_to_documents": {
+          "type": "boolean"
+        },
+        "documents_dir": {
+          "type": "string"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "from_version": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "output_dir": {
+          "type": "string"
+        },
+        "stage_preview": {
+          "type": "boolean"
+        },
+        "step": {
+          "type": "string"
+        },
+        "to_version": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "word_count_acknowledged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action",
+        "essay_id"
+      ]
+    },
+    {
+      "name": "essay_draft",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "acknowledge_word_count",
+            "commit_section",
+            "confirm_action",
+            "discard_action",
+            "gates",
+            "next_section",
+            "trim_check",
+            "writing_sheet_create",
+            "writing_sheet_import",
+            "writing_sheet_skip"
+          ],
+          "type": "string"
+        },
+        "actor": {
+          "type": "string"
+        },
+        "body_markdown": {
+          "type": "string"
+        },
+        "copy_to_documents": {
+          "type": "boolean"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "heading": {
+          "type": "string"
+        },
+        "heading_locked": {
+          "type": "boolean"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "other_stage": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "section_id": {
+          "type": "string"
+        },
+        "sections": {
+          "type": "array"
+        },
+        "seed_notes": {
+          "type": "array"
+        },
+        "source_path": {
+          "type": "string"
+        },
+        "stage_preview": {
+          "type": "boolean"
+        },
+        "start_stage": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "tx_id": {
+          "type": "string"
+        },
+        "visuals": {
+          "type": "array"
+        },
+        "voice_hint": {
+          "type": "string"
+        },
+        "word_count_acknowledged": {
+          "type": "boolean"
+        },
+        "word_target": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "required": [
+        "action",
+        "essay_id"
+      ]
+    },
+    {
+      "name": "essay_intake",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "read_brief",
+            "save_contract",
+            "upload_file",
+            "voice_profile_clear",
+            "voice_profile_read",
+            "voice_profile_save"
+          ],
+          "type": "string"
+        },
+        "anonymous_marking": {
+          "type": "boolean"
+        },
+        "contract": {
+          "type": "object"
+        },
+        "cover_field_values": {
+          "type": "object"
+        },
+        "cover_fields": {
+          "type": "array"
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "exclude_in_text_citations": {
+          "type": "boolean"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "gather_floor": {
+          "type": "integer"
+        },
+        "genre": {
+          "enum": [
+            "essay",
+            "reflective_diary",
+            "report"
+          ],
+          "type": "string"
+        },
+        "max_words": {
+          "type": "integer"
+        },
+        "min_words": {
+          "type": "integer"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "module": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "preset": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "object"
+        },
+        "question": {
+          "type": "string"
+        },
+        "question_localized": {
+          "type": "string"
+        },
+        "reading": {
+          "type": "string"
+        },
+        "referencing_style": {
+          "type": "string"
+        },
+        "registration_required": {
+          "type": "boolean"
+        },
+        "reopen_archived_module": {
+          "type": "boolean"
+        },
+        "required_headings": {
+          "type": "array"
+        },
+        "rollForward": {
+          "type": "boolean"
+        },
+        "rubric_criteria": {
+          "type": "array"
+        },
+        "sample_text": {
+          "type": "string"
+        },
+        "save_global": {
+          "type": "boolean"
+        },
+        "source_path": {
+          "type": "string"
+        },
+        "stage_preview": {
+          "type": "boolean"
+        },
+        "start_stage": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "target_words": {
+          "type": "integer"
+        },
+        "title_localized": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "name": "essay_project",
+      "output_properties": [
+        "action",
+        "compiled_deliverables",
+        "data",
+        "draft_approved_for_compile",
+        "draft_status",
+        "drafted_section_ids",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "pending_actions",
+        "phase",
+        "plan_approved",
+        "projects",
+        "remaining_section_ids",
+        "review_passed_for_current_ir",
+        "summary",
+        "tool",
+        "writing_sheet_status"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "archive",
+            "clone",
+            "create",
+            "delete",
+            "export",
+            "import",
+            "list",
+            "resume",
+            "unarchive"
+          ],
+          "type": "string"
+        },
+        "archive_path": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "direct": {
+          "type": "boolean"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "file_path": {
+          "type": "string"
+        },
+        "fresh_start": {
+          "type": "boolean"
+        },
+        "module": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "reopen_archived_module": {
+          "type": "boolean"
+        },
+        "source_path": {
+          "type": "string"
+        },
+        "stage_preview": {
+          "type": "boolean"
+        },
+        "start_stage": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "step": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "view": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    {
+      "name": "essay_research",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "approve_plan",
+            "check_pdfs",
+            "critical_review",
+            "download_remaining",
+            "lint_claim_graph",
+            "open_source",
+            "prune_evidence",
+            "save_claim_graph",
+            "save_evidence",
+            "search",
+            "snowball",
+            "summarize"
+          ],
+          "type": "string"
+        },
+        "candidate_papers": {
+          "type": "array"
+        },
+        "claim_graph": {
+          "type": "object"
+        },
+        "drop_source_ids": {
+          "type": "array"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "object"
+        },
+        "gather_floor": {
+          "type": "integer"
+        },
+        "locator": {
+          "type": "string"
+        },
+        "max_chars": {
+          "type": "integer"
+        },
+        "max_later": {
+          "type": "integer"
+        },
+        "max_prior": {
+          "type": "integer"
+        },
+        "nodes": {
+          "type": "array"
+        },
+        "offset": {
+          "type": "integer"
+        },
+        "query": {
+          "type": "string"
+        },
+        "records": {
+          "type": "array"
+        },
+        "seed_dois": {
+          "type": "array"
+        },
+        "smallerQuestions": {
+          "type": "array"
+        },
+        "source_ids": {
+          "type": "array"
+        },
+        "stage_preview": {
+          "type": "boolean"
+        },
+        "step": {
+          "type": "string"
+        },
+        "target_words": {
+          "type": "integer"
+        },
+        "thesis_or_purpose": {
+          "type": "string"
+        },
+        "topic": {
+          "type": "string"
+        }
+      },
+      "required": []
+    },
+    {
+      "name": "essay_system",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "backups",
+            "copy_to_documents",
+            "health",
+            "set_language",
+            "setup",
+            "support_bundle",
+            "update"
+          ],
+          "type": "string"
+        },
+        "app_path": {
+          "type": "string"
+        },
+        "confirm": {
+          "type": "boolean"
+        },
+        "consensus_api_key": {
+          "type": "string"
+        },
+        "documents_dir": {
+          "type": "string"
+        },
+        "essay_id": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        },
+        "kb1_path": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "openalex_api_key": {
+          "type": "string"
+        },
+        "output_path": {
+          "type": "string"
+        },
+        "snapshot": {
+          "type": "string"
+        },
+        "source_path": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        },
+        "ui_language": {
+          "type": "string"
+        },
+        "unpaywall_email": {
+          "type": "string"
+        },
+        "verify_signature": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    }
+  ]
+}

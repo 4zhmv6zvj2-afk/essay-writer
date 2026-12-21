@@ -304,3 +304,93 @@ def test_cli_check_and_print_matrix(capsys: pytest.CaptureFixture[str]) -> None:
     assert "Compartment edge matrix" in matrix
     assert "install/dsh_plugin" in matrix
     assert "External install(core) seams:" in matrix
+
+
+def test_atomic_write_guard_flags_direct_writes_and_allows_durable(tmp_path: Path) -> None:
+    linter = _load_linter()
+    _seed_minimal_tree(tmp_path)
+    _write(
+        tmp_path / "src" / "essay_writer" / "engine" / "bad.py",
+        (
+            "import os\n"
+            "from pathlib import Path\n\n"
+            "def bad(p: Path) -> None:\n"
+            "    p.write_text('hi', encoding='utf-8')\n"
+            "    p.write_bytes(b'hi')\n"
+            "    os.replace('a', 'b')\n"
+        ),
+    )
+    _write(
+        tmp_path / "src" / "essay_writer" / "workspace" / "durable.py",
+        (
+            "import os\n"
+            "from pathlib import Path\n\n"
+            "def ok(p: Path) -> None:\n"
+            "    p.write_text('x', encoding='utf-8')\n"
+            "    p.write_bytes(b'x')\n"
+            "    os.replace('a', 'b')\n"
+        ),
+    )
+    _write(
+        tmp_path / "src" / "essay_writer" / "_vendor" / "python_mcp_bootstrap.py",
+        "def ok(p):\n    p.write_text('x', encoding='utf-8')\n",
+    )
+    violations = linter.check_compartments(tmp_path, strict_no_stale=False)
+    write_hits = [line for line in violations if line.startswith("DIRECT FILE WRITE VIOLATION:")]
+    assert (
+        "DIRECT FILE WRITE VIOLATION: src/essay_writer/engine/bad.py:5: "
+        "write_text (use workspace/durable.py atomic helpers)"
+    ) in write_hits
+    assert (
+        "DIRECT FILE WRITE VIOLATION: src/essay_writer/engine/bad.py:6: "
+        "write_bytes (use workspace/durable.py atomic helpers)"
+    ) in write_hits
+    assert (
+        "DIRECT FILE WRITE VIOLATION: src/essay_writer/engine/bad.py:7: "
+        "os.replace (use workspace/durable.py atomic helpers)"
+    ) in write_hits
+    assert all("src/essay_writer/workspace/durable.py" not in line for line in write_hits)
+    assert all("src/essay_writer/_vendor/" not in line for line in write_hits)
+
+
+def test_atomic_write_allowlist_and_entry_modules_ratchet_when_stale(tmp_path: Path) -> None:
+    linter = _load_linter()
+    _seed_minimal_tree(tmp_path)
+    violations = linter.check_compartments(tmp_path, strict_no_stale=True)
+    for sub_rel, op in sorted(linter.ALLOWED_DIRECT_FILE_WRITES):
+        assert f"STALE DIRECT FILE WRITE ALLOWLIST: {sub_rel}: {op}" in violations
+    assert "STALE ENTRY MODULE: essay_writer.server" in violations
+    assert "STALE ENTRY MODULE: essay_writer.__main__" in violations
+
+
+def test_orphan_module_guard_flags_unimported_and_allows_imported_submodules(
+    tmp_path: Path,
+) -> None:
+    linter = _load_linter()
+    _seed_minimal_tree(tmp_path)
+    _write(tmp_path / "src" / "essay_writer" / "engine" / "dead_orphan.py", "VALUE = 1\n")
+    _write(tmp_path / "src" / "essay_writer" / "engine" / "used_helper.py", "VALUE = 2\n")
+    _write(
+        tmp_path / "src" / "essay_writer" / "server.py",
+        "from essay_writer.engine.used_helper import VALUE\n",
+    )
+    violations = linter.check_compartments(tmp_path, strict_no_stale=False)
+    orphan_hits = [line for line in violations if line.startswith("ORPHAN MODULE VIOLATION:")]
+    assert (
+        "ORPHAN MODULE VIOLATION: src/essay_writer/engine/dead_orphan.py "
+        "(module is not imported anywhere under src/)"
+    ) in orphan_hits
+    assert all("used_helper.py" not in line for line in orphan_hits)
+    assert all("engine/__init__.py" not in line for line in orphan_hits)
+    assert all("server.py" not in line for line in orphan_hits)
+
+
+def test_mcp_schema_snapshot_is_current(capsys: pytest.CaptureFixture[str]) -> None:
+    schema_tool = REPO / "tools" / "update_schema_snapshot.py"
+    spec = importlib.util.spec_from_file_location("update_schema_snapshot", schema_tool)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    assert module.main(["--check"]) == 0
+    assert "schema snapshot is current:" in capsys.readouterr().out

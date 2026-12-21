@@ -1,6 +1,6 @@
 """Deterministic architecture compartment boundary linter.
 
-Enforces five static repository invariants using only the Python 3.12+ standard
+Enforces seven static repository invariants using only the Python 3.12+ standard
 library and without invoking git, so the check behaves identically in checkouts,
 worktrees, and extracted sdists:
 
@@ -16,6 +16,11 @@ worktrees, and extracted sdists:
 4. Strict JS/TS file location lock across the repository.
 5. Host-neutrality lock on shared UI code under ``src/essay_ui/`` and
    ``ui/sources/src/``.
+6. Atomic-write single-owner guard under ``src/essay_writer/`` (excluding
+   ``_vendor/`` and ``workspace/durable.py``) with an audited downward-ratchet
+   allowlist.
+7. Orphan-module guard under ``src/essay_writer/`` ensuring every non-entry
+   module is imported somewhere under ``src/``.
 """
 
 from __future__ import annotations
@@ -230,6 +235,26 @@ ALLOWED_EXTERNAL_INSTALL_SEAMS: frozenset[str] = frozenset(
     }
 )
 
+ALLOWED_DIRECT_FILE_WRITES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("diagnostics/pack_backup.py", "write_bytes"),
+        ("engine/roll_forward.py", "os.replace"),
+        ("install/update.py", "write_bytes"),
+        ("workspace/sequence_handoff.py", "os.replace"),
+    }
+)
+
+ALLOWED_ENTRY_MODULES: frozenset[str] = frozenset(
+    {
+        "essay_writer",
+        "essay_writer.__main__",
+        "essay_writer.server",
+        "essay_writer.install.python_bootstrap",
+        "essay_writer.prompts",
+        "essay_writer.runtime",
+    }
+)
+
 _ALWAYS_PRUNED_DIR_NAMES: frozenset[str] = frozenset(
     {
         ".git",
@@ -434,6 +459,39 @@ def _dynamic_import_kind(node: ast.Call) -> str | None:
     return None
 
 
+def _direct_file_write_op(
+    node: ast.Call, os_aliases: set[str], os_replace_names: set[str]
+) -> str | None:
+    func = node.func
+    if isinstance(func, ast.Attribute):
+        if func.attr in {"write_text", "write_bytes"}:
+            return func.attr
+        if (
+            func.attr == "replace"
+            and isinstance(func.value, ast.Name)
+            and func.value.id in os_aliases
+        ):
+            return "os.replace"
+    if isinstance(func, ast.Name) and func.id in os_replace_names:
+        return "os.replace"
+    return None
+
+
+def _collect_os_replace_bindings(tree: ast.AST) -> tuple[set[str], set[str]]:
+    os_aliases: set[str] = {"os"}
+    os_replace_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "os":
+                    os_aliases.add(alias.asname or "os")
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "os":
+            for alias in node.names:
+                if alias.name == "replace":
+                    os_replace_names.add(alias.asname or "replace")
+    return os_aliases, os_replace_names
+
+
 def _is_allowed_js_ts_path(rel_path: str) -> bool:
     if rel_path.startswith("ui/sources/"):
         return True
@@ -549,6 +607,8 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
     observed_edges: set[tuple[str, str]] = set()
     observed_host_callers: dict[str, set[str]] = {}
     observed_external_seams: set[str] = set()
+    observed_direct_writes: set[tuple[str, str]] = set()
+    imported_modules: set[str] = set()
     allowed_seams_text = ", ".join(sorted(ALLOWED_EXTERNAL_INSTALL_SEAMS))
 
     for current_module, (rel_path, src_comp) in sorted(modules.items()):
@@ -566,6 +626,17 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
             for node in all_nodes
             if isinstance(node, ast.Call) and _dynamic_import_kind(node) is not None
         }
+        ew_sub_rel: str | None = None
+        if rel_path.startswith("src/essay_writer/"):
+            candidate_sub_rel = rel_path[len("src/essay_writer/") :]
+            if (
+                not candidate_sub_rel.startswith("_vendor/")
+                and candidate_sub_rel != "workspace/durable.py"
+            ):
+                ew_sub_rel = candidate_sub_rel
+        os_aliases, os_replace_names = (
+            _collect_os_replace_bindings(tree) if ew_sub_rel is not None else (set(), set())
+        )
 
         for node in all_nodes:
             if isinstance(node, ast.Call):
@@ -574,6 +645,17 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
                     violations.append(
                         f"DYNAMIC IMPORT BACKDOOR: {rel_path}:{node.lineno}: {backdoor}"
                     )
+                if ew_sub_rel is not None:
+                    write_op = _direct_file_write_op(node, os_aliases, os_replace_names)
+                    if write_op is not None:
+                        write_key = (ew_sub_rel, write_op)
+                        if write_key in ALLOWED_DIRECT_FILE_WRITES:
+                            observed_direct_writes.add(write_key)
+                        else:
+                            violations.append(
+                                f"DIRECT FILE WRITE VIOLATION: {rel_path}:{node.lineno}: "
+                                f"{write_op} (use workspace/durable.py atomic helpers)"
+                            )
                 continue
 
             if isinstance(node, ast.Name) and node.id in _DYNAMIC_IMPORT_NAMES:
@@ -643,6 +725,13 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
                 resolved_mod = _closest_known_module(target_mod, known_modules)
                 if resolved_mod is None:
                     continue
+                if resolved_mod != current_module:
+                    imported_modules.add(resolved_mod)
+                    resolved_parts = resolved_mod.split(".")
+                    for idx in range(1, len(resolved_parts)):
+                        ancestor = ".".join(resolved_parts[:idx])
+                        if ancestor in packages:
+                            imported_modules.add(ancestor)
                 dst_comp = modules[resolved_mod][1]
                 if dst_comp == src_comp:
                     continue
@@ -653,6 +742,15 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
                         f"CROSS-BORDER IMPORT: {rel_path}:{node.lineno}: "
                         f"{src_comp} -> {dst_comp} ({detail})"
                     )
+
+    for mod_name, (rel_path, _comp) in sorted(modules.items()):
+        if not rel_path.startswith("src/essay_writer/"):
+            continue
+        if mod_name in ALLOWED_ENTRY_MODULES or mod_name in imported_modules:
+            continue
+        violations.append(
+            f"ORPHAN MODULE VIOLATION: {rel_path} (module is not imported anywhere under src/)"
+        )
 
     if strict_no_stale:
         for src_comp, allowed_targets in sorted(ALLOWED_COMPARTMENT_EDGES.items()):
@@ -667,6 +765,12 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
         for seam in sorted(ALLOWED_EXTERNAL_INSTALL_SEAMS):
             if seam not in observed_external_seams:
                 violations.append(f"STALE EXTERNAL INSTALL SEAM: {seam}")
+        for sub_rel, write_op in sorted(ALLOWED_DIRECT_FILE_WRITES):
+            if (sub_rel, write_op) not in observed_direct_writes:
+                violations.append(f"STALE DIRECT FILE WRITE ALLOWLIST: {sub_rel}: {write_op}")
+        for entry_mod in sorted(ALLOWED_ENTRY_MODULES):
+            if entry_mod not in known_modules:
+                violations.append(f"STALE ENTRY MODULE: {entry_mod}")
 
     violations.extend(_check_js_ts_locations(resolved_root))
     violations.extend(_check_ui_host_neutrality(resolved_root))
