@@ -813,10 +813,10 @@ def handle_research(
         source_count = info["source_count"]
         project_count = info["project_count"]
         if active_id is None:
-            summary = "Opened Sources & Citations. No essay projects found yet."
+            summary = "Opened Essay Writer. No essay projects found yet."
         else:
             summary = (
-                f"Opened Sources & Citations for {active_id} "
+                f"Opened Essay Writer for {active_id} "
                 f"({source_count} source(s) across {project_count} project(s))."
             )
         return make_result(

@@ -440,10 +440,10 @@ WRITER_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 "entrypoints": [
                     {
                         "type": "aux_pane",
-                        "title": "Sources & Citations",
+                        "title": "Essay Writer",
                         "hideFloatingComposer": True,
                     },
-                    {"type": "global", "title": "Sources & Citations"},
+                    {"type": "global", "title": "Essay Writer"},
                 ]
             },
         },

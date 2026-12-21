@@ -830,10 +830,10 @@ def build_vnext_writer_server() -> Server[Any]:
             resources=[
                 types.Resource(
                     uri=UI_SOURCES_URI,
-                    name="Sources & Citations",
-                    title="Sources & Citations",
+                    name="Essay Writer",
+                    title="Essay Writer",
                     description=(
-                        "Read-only companion view of cited, planned, and unused essay sources."
+                        "Companion view for essay progress, citations & sources, writing sheet, and draft review."
                     ),
                     mime_type=UI_SOURCES_MIME,
                     _meta={"ui": {"prefersBorder": False}},
@@ -851,7 +851,7 @@ def build_vnext_writer_server() -> Server[Any]:
         except (ValueError, OSError):
             raise MCPError(
                 types.INTERNAL_ERROR,
-                "Sources & Citations UI resource is unavailable.",
+                "Essay Writer UI resource is unavailable.",
             ) from None
         return types.ReadResourceResult(
             contents=[
