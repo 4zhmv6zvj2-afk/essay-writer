@@ -187,12 +187,20 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     interp.write_text("#!/bin/sh\n", encoding="utf-8")
     monkeypatch.setenv("ESSAY_WRITER_INTERPRETER", str(interp))
 
+    expected_writer_args = (
+        ["-P", "-m", "essay_writer"] if sys.platform == "win32" else ["-m", "essay_writer"]
+    )
+    expected_reviewer_args = (
+        ["-P", "-m", "essay_writer", "--reviewer"]
+        if sys.platform == "win32"
+        else ["-m", "essay_writer", "--reviewer"]
+    )
     writer_cmd = antigravity_launch_entry("essay-writer", entry_with_bad_fields)
     reviewer_cmd = antigravity_launch_entry("essay-reviewer", reviewer_entry)
-    assert writer_cmd == {"command": str(interp), "args": ["-m", "essay_writer"]}
+    assert writer_cmd == {"command": str(interp), "args": expected_writer_args}
     assert reviewer_cmd == {
         "command": str(interp),
-        "args": ["-m", "essay_writer", "--reviewer"],
+        "args": expected_reviewer_args,
     }
     for item in (writer_cmd, reviewer_cmd):
         assert Path(item["command"]).is_absolute()
