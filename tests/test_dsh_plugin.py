@@ -408,9 +408,37 @@ def test_render_dsh_bundle_files_and_dsh_native_wording() -> None:
     assert pkg["version"] == __version__
     assert pkg["private"] is True
     assert pkg["type"] == "module"
-    assert pkg["exports"] == {"./locale/*.json": "./locale/*.json", "./icon": "./icon.svg"}
-    assert pkg["files"] == ["cordis.patch.yml", "locale/*.json", "icon.svg", "README.md"]
-    assert pkg["dsh"] == {"bundle": {"patch": "./cordis.patch.yml"}}
+    assert pkg["main"] == "lib/index.js"
+    assert pkg["icon"] == "icon.svg"
+    assert pkg["exports"] == {
+        ".": "./lib/index.js",
+        "./client": "./lib/client.js",
+        "./locale/*.json": "./locale/*.json",
+        "./icon": "./icon.svg",
+        "./package.json": "./package.json",
+    }
+    assert pkg["files"] == [
+        "cordis.patch.yml",
+        "lib/**",
+        "assets/sources.html",
+        "locale/*.json",
+        "icon.svg",
+        "README.md",
+    ]
+    assert pkg["dsh"] == {
+        "bundle": {"patch": "./cordis.patch.yml"},
+        "client": {
+            "platform": "web",
+            "inject": [
+                "@deepseek-ai/dsh-api-remotes",
+                "@deepseek-ai/dsh-client-connection",
+                "@deepseek-ai/dsh-client-locale",
+                "@deepseek-ai/dsh-client-ui-conversation",
+                "@deepseek-ai/dsh-client-ui-sidebar-right",
+                "@deepseek-ai/dsh-client-ui-slots",
+            ],
+        },
+    }
 
     locale = render_dsh_locale_en(reviewer=True)
     assert locale["meta"]["title"] == "Essay Writer"
@@ -481,7 +509,7 @@ def test_attach_dsh_plugin_writes_registers_verifies_and_is_idempotent(
     assert res["registration_status"] == "registered"
     assert res["profile"] == "desktop"
     assert res["servers"] == ["essay_writer", "essay_reviewer"]
-    assert len(res["written"]) == 5
+    assert len(res["written"]) == 8
     assert res["next_step"] == (
         "If DeepSeek Harness Desktop was already running, reload the Essay Writer "
         "plugin or restart DeepSeek Harness Desktop so the updated tools load."
@@ -492,9 +520,24 @@ def test_attach_dsh_plugin_writes_registers_verifies_and_is_idempotent(
     )
     assert written_files == [
         "README.md",
+        "assets/sources.html",
         "cordis.patch.yml",
         "icon.svg",
+        "lib/client.js",
+        "lib/index.js",
         "locale/en.json",
+        "package.json",
+    ]
+    # Leaf-first write order: manifests last so partial writes never dangle.
+    written_rel_order = [Path(p).relative_to(target).as_posix() for p in res["written"]]
+    assert written_rel_order == [
+        "lib/index.js",
+        "lib/client.js",
+        "assets/sources.html",
+        "locale/en.json",
+        "icon.svg",
+        "README.md",
+        "cordis.patch.yml",
         "package.json",
     ]
     assert calls[0][0] == [str(cli), "plugin", "--profile", "desktop", "add", str(target.resolve())]
@@ -546,6 +589,7 @@ def test_attach_dsh_plugin_graceful_fallbacks(
 
     monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     dsh_home_dir = tmp_path / "dsh-home"
     target = tmp_path / "bundle"
 
@@ -643,6 +687,7 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
     from essay_writer.install import dsh_plugin
 
     monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     outside = tmp_path / "outside"
     outside.mkdir()
 
@@ -682,16 +727,26 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
         assert res_rel_anc["ok"] is False
         assert list(outside.iterdir()) == []
 
-    # Symlinked locale/ dir.
-    target_locale = tmp_path / "sym-locale"
-    target_locale.mkdir()
-    (target_locale / "locale").symlink_to(outside)
-    res_loc = dsh_plugin.attach_dsh_plugin(plugin_dir=target_locale, which=lambda _n: None)
-    assert res_loc["ok"] is False
-    assert list(outside.iterdir()) == []
+    # Symlinked bundle subdirectories (locale/, lib/, assets/).
+    for subdir_name in ("locale", "lib", "assets"):
+        target_sub = tmp_path / f"sym-{subdir_name}"
+        target_sub.mkdir()
+        (target_sub / subdir_name).symlink_to(outside)
+        res_sub = dsh_plugin.attach_dsh_plugin(plugin_dir=target_sub, which=lambda _n: None)
+        assert res_sub["ok"] is False, subdir_name
+        assert list(outside.iterdir()) == []
 
-    # Symlinked bundle files.
-    for rel in ("package.json", "cordis.patch.yml", "locale/en.json", "icon.svg", "README.md"):
+    # Symlinked bundle files (all 8 emitted files).
+    for rel in (
+        "lib/index.js",
+        "lib/client.js",
+        "assets/sources.html",
+        "locale/en.json",
+        "icon.svg",
+        "README.md",
+        "cordis.patch.yml",
+        "package.json",
+    ):
         bundle = tmp_path / f"sym-file-{rel.replace('/', '-')}"
         file_path = bundle / rel
         file_path.parent.mkdir(parents=True, exist_ok=True)
@@ -839,7 +894,7 @@ def test_first_run_and_server_main_attach_dsh(
     assert payload["profile"] == "web"
     assert payload["servers"] == ["essay_writer", "essay_reviewer"]
     assert payload["health_check"] == {"ok": True, "alive": True}
-    assert len(payload["written"]) == 5
+    assert len(payload["written"]) == 8
 
     # Health failure returns exit code 1.
     monkeypatch.setattr(
@@ -905,3 +960,338 @@ def test_dsh_setup_guide_and_readme_link() -> None:
 
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "docs/dsh-setup.md" in readme
+
+
+def test_render_dsh_bundle_leaf_first_env_isolation_and_ui_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install.dsh_plugin import (
+        dsh_reviewer_enabled,
+        render_dsh_bundle,
+        write_dsh_bundle,
+    )
+
+    # Ambient ESSAY_WRITER_UI_SOURCES_HTML must NEVER leak into generated bundles.
+    override_html = tmp_path / "ambient-override.html"
+    override_html.write_text(
+        "<!doctype html><html><head></head><body>AMBIENT_OVERRIDE_SENTINEL</body></html>",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ESSAY_WRITER_UI_SOURCES_HTML", str(override_html))
+
+    bundle = render_dsh_bundle(
+        package_name="@local/custom-essay-ui",
+        reviewer=False,
+        profile="web",
+        interpreter="/opt/student/bin/python",
+    )
+    assert list(bundle.keys()) == [
+        "lib/index.js",
+        "lib/client.js",
+        "assets/sources.html",
+        "locale/en.json",
+        "icon.svg",
+        "README.md",
+        "cordis.patch.yml",
+        "package.json",
+    ]
+    assert "AMBIENT_OVERRIDE_SENTINEL" not in bundle["assets/sources.html"]
+    assert "<head>" in bundle["assets/sources.html"].lower()
+    assert "@local/custom-essay-ui" in bundle["lib/client.js"]
+    assert "__DSH_PACKAGE_NAME__" not in bundle["lib/client.js"]
+    assert "id: essay-writer-ui" in bundle["cordis.patch.yml"]
+    assert "name: '@local/custom-essay-ui'" in bundle["cordis.patch.yml"]
+    assert "config: {}" in bundle["cordis.patch.yml"]
+    assert "command: '/opt/student/bin/python'" in bundle["cordis.patch.yml"]
+    pkg = json.loads(bundle["package.json"])
+    assert pkg["name"] == "@local/custom-essay-ui"
+    assert pkg["private"] is True
+
+    # Invalid package names rejected before writing.
+    for bad_pkg in (
+        "",
+        "@local/bad'quote",
+        '@local/bad"quote',
+        "@local/bad\nname",
+        "@local/has space",
+        "@local/a..b",
+        "UPPERCASE",
+    ):
+        with pytest.raises(ValueError):
+            render_dsh_bundle(package_name=bad_pkg)
+
+    # Verify dsh_reviewer_enabled stays False with the 3rd UI row present.
+    out_dir = tmp_path / "bundle-no-rev"
+    written = write_dsh_bundle(out_dir, bundle)
+    assert [p.relative_to(out_dir).as_posix() for p in written] == list(bundle.keys())
+    assert dsh_reviewer_enabled(out_dir) is False
+
+
+def test_attach_dsh_plugin_upgrades_legacy_5_file_bundle_to_8_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import dsh_plugin
+
+    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
+    monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
+
+    target = tmp_path / "legacy-5-file-bundle"
+    (target / "locale").mkdir(parents=True)
+    (target / "package.json").write_text(
+        json.dumps({"name": "@local/essay-writer-mcp", "version": "0.18.0"}) + "\n",
+        encoding="utf-8",
+    )
+    (target / "cordis.patch.yml").write_text(
+        "- insert:\n    - id: essay-writer-mcp\n      name: '@deepseek-ai/dsh-mcp-client'\n",
+        encoding="utf-8",
+    )
+    (target / "locale" / "en.json").write_text('{"meta":{"title":"Old"}}\n', encoding="utf-8")
+    (target / "icon.svg").write_text("<svg></svg>\n", encoding="utf-8")
+    (target / "README.md").write_text("# Old\n", encoding="utf-8")
+
+    res = dsh_plugin.attach_dsh_plugin(
+        reviewer=True,
+        profile="desktop",
+        plugin_dir=target,
+        dsh_home_dir=tmp_path / "dsh-home",
+        which=lambda _n: None,
+    )
+    assert res["ok"] is True
+    assert len(res["written"]) == 8
+    assert sorted(p.relative_to(target).as_posix() for p in target.rglob("*") if p.is_file()) == [
+        "README.md",
+        "assets/sources.html",
+        "cordis.patch.yml",
+        "icon.svg",
+        "lib/client.js",
+        "lib/index.js",
+        "locale/en.json",
+        "package.json",
+    ]
+    upgraded_pkg = json.loads((target / "package.json").read_text(encoding="utf-8"))
+    assert upgraded_pkg["main"] == "lib/index.js"
+    assert upgraded_pkg["exports"]["./client"] == "./lib/client.js"
+    assert "client" in upgraded_pkg["dsh"]
+
+
+def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import dsh_plugin
+
+    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
+
+    # 1. Stop-walk roots include LOCALAPPDATA, USERPROFILE, TEMP, TMP on win32.
+    local_app = tmp_path / "LocalAppData"
+    user_prof = tmp_path / "UserProfile"
+    win_temp = tmp_path / "WinTemp"
+    win_tmp = tmp_path / "WinTmp"
+    for d in (local_app, user_prof, win_temp, win_tmp):
+        d.mkdir()
+    monkeypatch.setenv("LOCALAPPDATA", str(local_app))
+    monkeypatch.setenv("USERPROFILE", str(user_prof))
+    monkeypatch.setenv("TEMP", str(win_temp))
+    monkeypatch.setenv("TMP", str(win_tmp))
+
+    for root in (local_app, user_prof, win_temp, win_tmp):
+        assert dsh_plugin._is_stop_walk_root(root) is True
+    assert dsh_plugin._is_stop_walk_root(local_app / "Programs") is False
+
+    # 2. _is_usable_cli rejects .ps1 and extensionless files, respects PATHEXT intersection.
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD;.PS1")
+    dsh_ps1 = tmp_path / "dsh.ps1"
+    dsh_ps1.write_text("Write-Host hi\n", encoding="utf-8")
+    dsh_bare = tmp_path / "dsh"
+    dsh_bare.write_text("binary\n", encoding="utf-8")
+    dsh_exe = tmp_path / "dsh.exe"
+    dsh_exe.write_text("exe\n", encoding="utf-8")
+    dsh_cmd = tmp_path / "dsh.cmd"
+    dsh_cmd.write_text("@echo off\n", encoding="utf-8")
+
+    assert dsh_plugin._is_usable_cli(dsh_ps1) is False
+    assert dsh_plugin._is_usable_cli(dsh_bare) is False
+    assert dsh_plugin._is_usable_cli(dsh_exe) is True
+    assert dsh_plugin._is_usable_cli(dsh_cmd) is True
+
+    # 3. find_dsh_cli prefers .exe over .cmd and checks %LOCALAPPDATA%\Programs\DeepSeek Harness\...
+    assert (
+        dsh_plugin.find_dsh_cli(which=lambda n: str(dsh_exe) if n == "dsh.exe" else str(dsh_cmd))
+        == dsh_exe
+    )
+    app_cli_dir = (
+        local_app / "Programs" / "DeepSeek Harness" / "resources" / "runtime" / "cli" / "bin"
+    )
+    app_cli_dir.mkdir(parents=True)
+    app_dsh_cmd = app_cli_dir / "dsh.cmd"
+    app_dsh_cmd.write_text("@echo off\n", encoding="utf-8")
+    assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == app_dsh_cmd
+    app_dsh_exe = app_cli_dir / "dsh.exe"
+    app_dsh_exe.write_text("exe\n", encoding="utf-8")
+    assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == app_dsh_exe
+
+    # _node_executable_cli_candidates prefers dsh.exe before dsh.cmd.
+    node_dir = tmp_path / "dsh-rt" / "node" / "bin"
+    node_dir.mkdir(parents=True)
+    fake_node = node_dir / "node.exe"
+    fake_node.write_text("exe\n", encoding="utf-8")
+    node_cands = dsh_plugin._node_executable_cli_candidates(str(fake_node))
+    names_in_order = [p.name for p in node_cands[:3]]
+    assert names_in_order == ["dsh.exe", "dsh.cmd", "dsh.bat"]
+
+    # 4. Safe .cmd execution: resolves sibling node.exe + JS entrypoint first (zero cmd.exe).
+    rt_dir = tmp_path / "shim-runtime"
+    (rt_dir / "node").mkdir(parents=True)
+    (rt_dir / "cli" / "bin").mkdir(parents=True)
+    sibling_node = rt_dir / "node" / "node.exe"
+    sibling_node.write_text("exe\n", encoding="utf-8")
+    sibling_js = rt_dir / "cli" / "bin" / "dsh.mjs"
+    sibling_js.write_text("console.log('ok');\n", encoding="utf-8")
+    shim_cmd = rt_dir / "cli" / "bin" / "dsh.cmd"
+    shim_cmd.write_text('@echo off\nnode "%~dp0\\dsh.mjs" %*\n', encoding="utf-8")
+    argv_node = dsh_plugin._prepare_dsh_cli_argv(shim_cmd, ["plugin", "add", "C:\\bundle"])
+    assert argv_node == [str(sibling_node), str(sibling_js), "plugin", "add", "C:\\bundle"]
+
+    # 5. Fallback .cmd execution without sibling node.exe: rejects batch metacharacters & uses ComSpec /d /s /c.
+    monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.setenv("ComSpec", "C:\\Windows\\System32\\cmd.exe")
+    solo_dir = tmp_path / "solo cmd dir"
+    solo_dir.mkdir()
+    solo_cmd = solo_dir / "dsh.cmd"
+    solo_cmd.write_text("@echo off\n", encoding="utf-8")
+
+    argv_safe = dsh_plugin._prepare_dsh_cli_argv(
+        solo_cmd, ["plugin", "--profile", "desktop", "add", str(tmp_path / "my bundle")]
+    )
+    assert argv_safe[:4] == ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c"]
+    assert argv_safe[4].startswith('""') and argv_safe[4].endswith('""')
+    assert f'"{solo_cmd}"' in argv_safe[4]
+
+    for bad_arg in (
+        "C:\\evil&calc",
+        "C:\\evil|dir",
+        "C:\\evil>out",
+        "C:\\evil<in",
+        "C:\\evil^cmd",
+        "C:\\evil%PATH%",
+        "C:\\evil!VAR!",
+        "C:\\evil(1)",
+        'C:\\evil"quote',
+        "C:\\evil\nline",
+        "C:\\evil\x00nul",
+    ):
+        with pytest.raises(ValueError, match="metacharacters"):
+            dsh_plugin._prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", bad_arg])
+
+    # 6. attach_dsh_plugin passes encoding="utf-8", errors="replace" and handles bad metachar paths safely.
+    seen_kwargs: list[dict[str, Any]] = []
+    dsh_home_dir = tmp_path / "dsh-home"
+    target = tmp_path / "clean-win-bundle"
+
+    def capture_runner(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen_kwargs.append(dict(kwargs))
+        _write_registered_profile(dsh_home_dir, "desktop", target=target)
+        return subprocess.CompletedProcess(argv, 0, stdout="ok", stderr="")
+
+    ok_res = dsh_plugin.attach_dsh_plugin(
+        plugin_dir=target,
+        dsh_home_dir=dsh_home_dir,
+        which=lambda n: str(solo_cmd) if n == "dsh.cmd" else None,
+        runner=capture_runner,
+    )
+    assert ok_res["ok"] is True
+    assert ok_res["registered"] is True
+    assert seen_kwargs[0]["encoding"] == "utf-8"
+    assert seen_kwargs[0]["errors"] == "replace"
+
+    bad_dir = tmp_path / "bad&dir"
+    bad_res = dsh_plugin.attach_dsh_plugin(
+        plugin_dir=bad_dir,
+        dsh_home_dir=dsh_home_dir,
+        which=lambda n: str(solo_cmd) if n == "dsh.cmd" else None,
+        runner=capture_runner,
+    )
+    assert bad_res["ok"] is True
+    assert bad_res["registered"] is False
+    assert bad_res["registration_status"] == "cli_failed"
+    assert "metacharacters" in bad_res["detail"]
+
+
+def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import dsh_plugin
+
+    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+
+    # 1. cli.parent is a stop-walk root -> returns None immediately.
+    stop_p1 = tmp_path / "stop-p1"
+    stop_p1.mkdir()
+    monkeypatch.setenv("TEMP", str(stop_p1))
+    (stop_p1 / "node.exe").write_text("exe\n", encoding="utf-8")
+    (stop_p1 / "dsh.mjs").write_text("ok\n", encoding="utf-8")
+    p1_cmd = stop_p1 / "dsh.cmd"
+    p1_cmd.write_text('@echo off\nnode "%~dp0\\dsh.mjs" %*\n', encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p1_cmd) is None
+
+    # 2. cli.parent.parent is a stop-walk root -> clamps allowed_root to cli.parent,
+    #    omits p2/node.exe, p2/dist/cli.js, and p3/node/node.exe.
+    stop_p2 = tmp_path / "stop-p2"
+    p2_child = stop_p2 / "bin"
+    p2_child.mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(stop_p2))
+    (stop_p2 / "node.exe").write_text("exe\n", encoding="utf-8")
+    (stop_p2 / "dist").mkdir()
+    (stop_p2 / "dist" / "cli.js").write_text("ok\n", encoding="utf-8")
+    (tmp_path / "node").mkdir()
+    (tmp_path / "node" / "node.exe").write_text("exe\n", encoding="utf-8")
+    p2_cmd = p2_child / "dsh.cmd"
+    p2_cmd.write_text('@echo off\nnode "%~dp0\\..\\dist\\cli.js" %*\n', encoding="utf-8")
+    # Even if p1 has node.exe, %~dp0\..\dist\cli.js escapes clamped allowed_root (p1) and p2 fallbacks are omitted.
+    (p2_child / "node.exe").write_text("exe\n", encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p2_cmd) is None
+
+    # Without p1/node.exe, p2/node.exe and p3/node/node.exe are NOT used.
+    (p2_child / "node.exe").unlink()
+    (p2_child / "dsh.mjs").write_text("ok\n", encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p2_cmd) is None
+
+    # 3. cli.parent.parent.parent is a stop-walk root -> omits p3/node/node.exe.
+    stop_p3 = tmp_path / "stop-p3"
+    p3_bin = stop_p3 / "app" / "bin"
+    p3_bin.mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(stop_p3))
+    (stop_p3 / "node").mkdir()
+    (stop_p3 / "node" / "node.exe").write_text("exe\n", encoding="utf-8")
+    (p3_bin / "dsh.mjs").write_text("ok\n", encoding="utf-8")
+    p3_cmd = p3_bin / "dsh.cmd"
+    p3_cmd.write_text("@echo off\n", encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p3_cmd) is None
+
+    # 4. Pre-resolve symlink refusal on %~dp0 JS target (both direct file symlink and symlinked subdir).
+    sym_rt = tmp_path / "sym-rt" / "cli" / "bin"
+    sym_rt.mkdir(parents=True)
+    (sym_rt / "node.exe").write_text("exe\n", encoding="utf-8")
+    real_entry = sym_rt / "real-entry.mjs"
+    real_entry.write_text("console.log('ok');\n", encoding="utf-8")
+    (sym_rt / "linked.mjs").symlink_to(real_entry)
+    cmd_sym_js = sym_rt / "dsh.cmd"
+    cmd_sym_js.write_text('@echo off\nnode "%~dp0\\linked.mjs" %*\n', encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_sym_js) is None
+
+    real_sub = sym_rt / "real-sub"
+    real_sub.mkdir()
+    (real_sub / "entry.mjs").write_text("console.log('ok');\n", encoding="utf-8")
+    (sym_rt / "sym-sub").symlink_to(real_sub)
+    cmd_sym_dir = sym_rt / "dsh2.cmd"
+    cmd_sym_dir.write_text('@echo off\nnode "%~dp0\\sym-sub\\entry.mjs" %*\n', encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_sym_dir) is None
+
+    # Symlinked .cmd shim itself is NOT read for %~dp0 targets.
+    cmd_real = sym_rt / "real-shim.cmd"
+    cmd_real.write_text('@echo off\nnode "%~dp0\\real-entry.mjs" %*\n', encoding="utf-8")
+    cmd_link = sym_rt / "link-shim.cmd"
+    cmd_link.symlink_to(cmd_real)
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_link) is None

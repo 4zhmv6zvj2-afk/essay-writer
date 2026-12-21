@@ -69,6 +69,9 @@ essay_writer = [
   "prompts/reviewer/*.md",
   "prompts/install/*.md",
   "prompts/vnext/*.md",
+  "install/dsh_plugin/assets/*.mjs",
+  "install/dsh_plugin/assets/*.cjs",
+  "install/dsh_plugin/assets/*.svg",
 ]
 camp_cite = [
   "py.typed",
