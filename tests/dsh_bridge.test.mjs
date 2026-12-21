@@ -502,8 +502,14 @@ test("client.cjs loads via window.__ModuleLoader__, registers right-sidebar tab/
   const slotsRegistered = [];
   const clientCtx = {
     inject(services, cb) {
-      assert.deepEqual(Array.from(services), ["sidebarRightTabs", "slots"]);
+      assert.deepEqual(Array.from(services), [
+        "remote",
+        "remote.session",
+        "sidebarRightTabs",
+        "slots",
+      ]);
       cb({
+        remote: {},
         sidebarRightTabs: {
           register(cfg) {
             tabsRegistered.push(cfg);
@@ -542,6 +548,314 @@ test("client.cjs loads via window.__ModuleLoader__, registers right-sidebar tab/
   assert.equal(rendered.props.sandbox, "allow-scripts");
   assert.equal(rendered.props.src, undefined);
   assert.equal(rendered.props.srcDoc, "<html><head></head><body>ok</body></html>");
+});
+
+test("EssayWriterPane keeps one bridge listener across the loading-to-iframe html transition and answers ui/initialize through Cordis-gated remote injection", async () => {
+  /** @type {Array<Record<string, any>>} */
+  const hooks = [];
+  let cursor = 0;
+  /** @type {Array<{ index: number, fn: () => void | (() => void), deps?: unknown[] }>} */
+  let pendingEffects = [];
+
+  const fakeReact = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children };
+    },
+    useState(initial) {
+      const index = cursor++;
+      if (!hooks[index]) {
+        hooks[index] = { value: initial };
+      }
+      const setValue = (next) => {
+        hooks[index].value = typeof next === "function" ? next(hooks[index].value) : next;
+      };
+      return [hooks[index].value, setValue];
+    },
+    useRef(initial) {
+      const index = cursor++;
+      if (!hooks[index]) {
+        hooks[index] = { current: initial };
+      }
+      return hooks[index];
+    },
+    useEffect(fn, deps) {
+      const index = cursor++;
+      if (!hooks[index]) {
+        hooks[index] = {};
+      }
+      pendingEffects.push({ index, fn, deps });
+    },
+  };
+
+  const plugin = clientModule.createEssayWriterClientPlugin((id) => {
+    assert.equal(id, "react");
+    return fakeReact;
+  });
+
+  /** @type {Array<{ data: any, targetOrigin?: string }>} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data, targetOrigin) {
+      posted.push({ data, targetOrigin });
+    },
+  };
+  /** @type {Array<(event: any) => void>} */
+  const msgListeners = [];
+  let removals = 0;
+
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const prevMutationObserver = globalThis.MutationObserver;
+  globalThis.window = /** @type {any} */ ({
+    addEventListener(type, fn) {
+      if (type === "message") {
+        msgListeners.push(fn);
+      }
+    },
+    removeEventListener(type, fn) {
+      if (type === "message") {
+        const index = msgListeners.indexOf(fn);
+        if (index >= 0) {
+          msgListeners.splice(index, 1);
+          removals += 1;
+        }
+      }
+    },
+    getComputedStyle() {
+      return { getPropertyValue: () => "", color: "" };
+    },
+  });
+  const makeElement = (attrs) => ({
+    hasAttribute: (key) => Object.prototype.hasOwnProperty.call(attrs, key),
+    getAttribute: (key) => attrs[key],
+    appendChild() {},
+  });
+  globalThis.document = /** @type {any} */ ({
+    body: makeElement({ "data-ds-dark-theme": "" }),
+    documentElement: makeElement({}),
+    createElement() {
+      return { style: {}, remove() {} };
+    },
+  });
+  globalThis.fetch = /** @type {any} */ (async () => ({
+    ok: true,
+    async text() {
+      return "<!doctype html><html><head></head><body>Essay Writer UI loaded</body></html>";
+    },
+  }));
+  globalThis.MutationObserver = undefined;
+
+  const remoteService = {
+    session: {
+      async prompt() {
+        return { ok: true, value: { accepted: true } };
+      },
+    },
+  };
+  let paneRender = null;
+  /** @type {string[]} */
+  let requestedServices = [];
+  const services = {
+    remote: remoteService,
+    sidebarRightTabs: {
+      register() {
+        return () => {};
+      },
+    },
+    slots: {
+      inject(_name, factory) {
+        return factory();
+      },
+      register(cfg, renderFn) {
+        if (cfg.name === "sidebar.right.pane.tab") {
+          paneRender = renderFn;
+        }
+        return () => {};
+      },
+    },
+  };
+  const rootCtx = {
+    /**
+     * @param {string[]} deps
+     * @param {(ctx: any) => unknown} callback
+     */
+    inject(deps, callback) {
+      requestedServices = Array.from(deps);
+      const allowed = new Set(requestedServices);
+      const provided = {
+        ...services,
+        remote: new Proxy(remoteService, {
+          get(target, prop, receiver) {
+            if (prop === "session" && !allowed.has("remote.session")) {
+              throw new Error('cannot get property "remote.session" without inject');
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        }),
+      };
+      const childTarget = {
+        inject: rootCtx.inject,
+        get(name) {
+          return provided[name];
+        },
+      };
+      // Mirror Cordis: an undeclared service property throws instead of returning undefined.
+      const gated = new Proxy(childTarget, {
+        get(target, prop, receiver) {
+          if (typeof prop !== "string") {
+            return Reflect.get(target, prop, receiver);
+          }
+          if (prop in target) {
+            return Reflect.get(target, prop, receiver);
+          }
+          if (!allowed.has(prop)) {
+            throw new Error(`cannot get property "${prop}" without inject`);
+          }
+          return provided[prop];
+        },
+      });
+      return callback(gated);
+    },
+  };
+
+  const chatState = { sessionId: "sess-live", nodes: new Map() };
+  const slotProps = {
+    sessionId: "sess-live",
+    useChat(selector) {
+      return selector(chatState);
+    },
+    useTabInfo() {
+      return { tab: { visible: true } };
+    },
+  };
+
+  const depsEqual = (left, right) =>
+    Array.isArray(left) &&
+    Array.isArray(right) &&
+    left.length === right.length &&
+    left.every((value, index) => Object.is(value, right[index]));
+
+  const renderPane = () => {
+    cursor = 0;
+    pendingEffects = [];
+    const wrapped = paneRender(slotProps);
+    return wrapped.type(wrapped.props);
+  };
+
+  /**
+   * @param {(() => void) | null} [betweenCleanupAndSetup]
+   */
+  const flushEffects = (betweenCleanupAndSetup = null) => {
+    const changed = pendingEffects.filter((effect) => {
+      const previous = hooks[effect.index]?.effect;
+      return !previous || !depsEqual(previous.deps, effect.deps);
+    });
+    for (const effect of changed) {
+      const cleanup = hooks[effect.index]?.effect?.cleanup;
+      if (hooks[effect.index]?.effect) {
+        hooks[effect.index].effect.cleanup = null;
+      }
+      if (typeof cleanup === "function") {
+        cleanup();
+      }
+    }
+    if (betweenCleanupAndSetup) {
+      betweenCleanupAndSetup();
+    }
+    for (const effect of pendingEffects) {
+      const previous = hooks[effect.index]?.effect;
+      if (previous && depsEqual(previous.deps, effect.deps)) {
+        continue;
+      }
+      const cleanup = effect.fn();
+      hooks[effect.index].effect = {
+        deps: effect.deps,
+        cleanup: typeof cleanup === "function" ? cleanup : null,
+      };
+    }
+  };
+
+  let applyDisposer = null;
+  try {
+    applyDisposer = plugin.apply(rootCtx);
+    assert.equal(typeof paneRender, "function");
+    assert.ok(requestedServices.includes("remote"), "pane context must declare remote injection");
+
+    const loadingTree = renderPane();
+    assert.notEqual(loadingTree.type, "iframe");
+    flushEffects();
+    assert.equal(msgListeners.length, 1);
+    const firstListener = msgListeners[0];
+
+    for (let i = 0; i < 50 && hooks[0].value === null; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    assert.match(String(hooks[0].value), /Essay Writer UI loaded/);
+
+    const iframeTree = renderPane();
+    assert.equal(iframeTree.type, "iframe");
+    assert.equal(iframeTree.props.sandbox, "allow-scripts");
+    hooks[3].current = { contentWindow: iframeWin };
+
+    // Simulate the browser delivering the iframe's initial postMessage during the
+    // html-transition cleanup/setup window. The pre-existing listener must still answer.
+    flushEffects(() => {
+      for (const listener of msgListeners.slice()) {
+        listener({
+          source: iframeWin,
+          origin: "null",
+          data: {
+            jsonrpc: "2.0",
+            id: "init-from-iframe",
+            method: "ui/initialize",
+            params: { protocolVersion: "2026-01-26" },
+          },
+        });
+      }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    assert.equal(removals, 0, "html transition must not remove the bridge message listener");
+    assert.strictEqual(
+      msgListeners[0],
+      firstListener,
+      "the bridge listener must stay stable when html arrives",
+    );
+    const initReply = posted.find((entry) => entry.data && entry.data.id === "init-from-iframe");
+    assert.ok(initReply, "ui/initialize must be answered without an unhandled rejection");
+    assert.equal(initReply.data.result.hostCapabilities.message?.text !== undefined, true);
+    assert.equal(initReply.data.result.hostContext.theme, "dark");
+  } finally {
+    for (const hook of hooks) {
+      if (hook.effect && typeof hook.effect.cleanup === "function") {
+        hook.effect.cleanup();
+      }
+    }
+    if (typeof applyDisposer === "function") {
+      applyDisposer();
+    }
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+    if (prevFetch === undefined) {
+      delete globalThis.fetch;
+    } else {
+      globalThis.fetch = prevFetch;
+    }
+    if (prevMutationObserver === undefined) {
+      delete globalThis.MutationObserver;
+    } else {
+      globalThis.MutationObserver = prevMutationObserver;
+    }
+  }
 });
 
 test("client bridge enforces postMessage source+origin, SEP-1865 handshake, notifications, and -32601/-32600", async () => {
@@ -942,6 +1256,65 @@ test("client bridge ui/message reads dynamic sessionId, validates role/blocks/le
   await inflight;
   const r7 = posted.find((m) => m.id === 7);
   assert.deepEqual(r7, { jsonrpc: "2.0", id: 7, result: {} });
+
+  bridge.dispose();
+});
+
+test("client bridge checks DSH RemoteResult ok=false from session.prompt before reporting ui/message success", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = { postMessage(data) { posted.push(data); } };
+  /** @type {unknown} */
+  let nextPromptResult = { ok: true, value: { accepted: true } };
+  const bridge = createRpcBridge({
+    ctx: {
+      remote: {
+        session: {
+          async prompt() {
+            return nextPromptResult;
+          },
+        },
+      },
+      inject() {},
+    },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "sess-live",
+    nowFn: (() => {
+      let now = 1_000;
+      return () => (now += 10_000);
+    })(),
+  });
+
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "accepted" }] },
+    },
+  });
+  assert.deepEqual(posted[0], { jsonrpc: "2.0", id: 1, result: {} });
+
+  nextPromptResult = { ok: false, error: { code: "session/not-found", message: "No such session" } };
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "refused" }] },
+    },
+  });
+  assert.equal(posted[1].id, 2);
+  assert.equal(posted[1].error.code, -32000);
+  assert.equal(posted[1].error.message, "Failed to send message to chat.");
+  assert.equal("result" in posted[1], false);
 
   bridge.dispose();
 });
@@ -1467,6 +1840,81 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     );
     // pdfUri was inserted first and pushed out by 2000 subsequent entries.
     assert.equal((await postOpen({ uri: pdfUri })).status, 403);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("POST /api/essay-writer/open-file resolves optional desktopFiles through ctx.get without tripping a Cordis-gated property", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-open-gated-"));
+  try {
+    const pdfPath = path.join(dir, "paper.pdf");
+    await writeFile(pdfPath, "%PDF-1.4\n", "utf8");
+    const pdfUri = pathToFileURL(pdfPath).href;
+    const openedPaths = [];
+    const desktopFilesSvc = {
+      canOpen: () => true,
+      async open(request) {
+        openedPaths.push(request.path);
+        return { opened: true };
+      },
+    };
+
+    const makeCtx = (desktopFiles) => ({
+      connection: { fetch: { register() {} } },
+      tools: {
+        registrations: new Map([
+          [
+            "mcp__essay_writer__essay_ui_sources_state",
+            {
+              async execute() {
+                return {
+                  content: [{ type: "text", text: "ok" }],
+                  isError: false,
+                  structuredContent: { ok: true, data: { sources: [{ pdf_file_uri: pdfUri }] } },
+                };
+              },
+            },
+          ],
+        ]),
+      },
+      get(serviceName) {
+        return serviceName === "desktopFiles" ? desktopFiles : undefined;
+      },
+      get desktopFiles() {
+        throw new Error('cannot get property "desktopFiles" without inject');
+      },
+    });
+
+    const handlers = hostPlugin.createHostHandlers(makeCtx(desktopFilesSvc));
+    const mint = await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal(mint.status, 200);
+
+    const openRequest = () =>
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      });
+    const opened = await handlers.handleOpenFile(openRequest());
+    assert.equal(opened.status, 200);
+    assert.deepEqual(await opened.json(), { ok: true, opened: true });
+    assert.deepEqual(openedPaths, [await realpath(pdfPath)]);
+
+    // Optional-service absence must stay a clean 501 (-32601), not a rejected route.
+    const unavailable = hostPlugin.createHostHandlers(makeCtx(undefined));
+    const unavailableRes = await unavailable.handleOpenFile(openRequest());
+    assert.equal(unavailableRes.status, 501);
+    assert.equal(unavailableRes.headers.get("cache-control"), "no-store");
+    const unavailableJson = await unavailableRes.json();
+    assert.equal(unavailableJson.supported, false);
+    assert.equal(unavailableJson.error.code, -32601);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -2391,6 +2839,134 @@ test("collectCompletedToolEvents supports DSH 0.3.0-rc.4 nodes Map, nodes Array,
   ]);
 });
 
+test("collectCompletedToolEvents reads live ChatSnapshot nodes.values() and settled tool-result roots", () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { collectCompletedToolEvents } = plugin._internals;
+
+  const liveSnapshot = {
+    nodes: {
+      values() {
+        return [
+          {
+            id: "node-running",
+            kind: "tool-call",
+            data: {
+              root: {
+                phase: "preparing",
+                callId: "call-running",
+                name: "mcp__essay_writer__essay_draft",
+              },
+            },
+          },
+          {
+            id: "node-draft",
+            kind: "tool-call",
+            data: {
+              root: {
+                kind: "tool-result",
+                callId: "call-draft",
+                name: "mcp__essay_writer__essay_draft",
+                call: {
+                  name: "mcp__essay_writer__essay_draft",
+                  argsRaw: JSON.stringify({ essay_id: "MOD2001", action: "load" }),
+                },
+                content: [],
+                isError: false,
+              },
+            },
+          },
+          {
+            id: "node-reviewer",
+            kind: "tool-call",
+            data: {
+              root: {
+                kind: "tool-result",
+                callId: "call-reviewer",
+                name: "mcp__essay_reviewer__essay_review",
+                call: { name: "mcp__essay_reviewer__essay_review", argsRaw: "{}" },
+                content: [],
+                isError: false,
+              },
+            },
+          },
+          {
+            id: "node-subagent",
+            kind: "tool-call",
+            data: {
+              root: {
+                kind: "tool-result",
+                callId: "call-subagent",
+                name: "subagent",
+                call: { name: "subagent", argsRaw: "{}" },
+                content: [],
+                isError: false,
+              },
+            },
+          },
+          {
+            id: "node-self",
+            kind: "tool-call",
+            data: {
+              root: {
+                kind: "tool-result",
+                callId: "call-self",
+                name: "mcp__essay_writer__essay_ui_sources_state",
+                content: [],
+                isError: false,
+              },
+            },
+          },
+        ];
+      },
+    },
+    legacy: { nodes: [] },
+  };
+
+  assert.deepEqual(collectCompletedToolEvents(liveSnapshot), [
+    {
+      key: "call-draft:mcp__essay_writer__essay_draft",
+      toolName: "mcp__essay_writer__essay_draft",
+      essayId: "MOD2001",
+    },
+    {
+      key: "call-reviewer:mcp__essay_reviewer__essay_review",
+      toolName: "mcp__essay_reviewer__essay_review",
+      essayId: null,
+    },
+    {
+      key: "call-subagent:subagent",
+      toolName: "subagent",
+      essayId: null,
+    },
+  ]);
+
+  // Existing Map and legacy projections remain supported.
+  const mapSnapshot = new Map([
+    [
+      "m1",
+      {
+        id: "m1",
+        data: {
+          root: {
+            kind: "tool-result",
+            callId: "call-map",
+            name: "workflow",
+            content: [],
+            isError: false,
+          },
+        },
+      },
+    ],
+  ]);
+  assert.deepEqual(collectCompletedToolEvents({ nodes: mapSnapshot }), [
+    {
+      key: "call-map:workflow",
+      toolName: "workflow",
+      essayId: null,
+    },
+  ]);
+});
+
 test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for clean plugin reload", () => {
   const fakeReact = {
     createElement(type, props, ...children) {
@@ -2406,8 +2982,14 @@ test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for cl
 
   const clientCtx = {
     inject(services, cb) {
-      assert.deepEqual(Array.from(services), ["sidebarRightTabs", "slots"]);
+      assert.deepEqual(Array.from(services), [
+        "remote",
+        "remote.session",
+        "sidebarRightTabs",
+        "slots",
+      ]);
       innerCleanup = cb({
+        remote: {},
         sidebarRightTabs: {
           register() {
             return () => {
