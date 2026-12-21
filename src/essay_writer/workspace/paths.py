@@ -786,7 +786,14 @@ def student_chat_path(raw: object) -> str:
     if len(text) > 1024:
         return "a folder you named on this computer"
     stripped_text, is_device_unc = _strip_win_device_prefix(text)
-    if not is_device_unc and not stripped_text.startswith("//") and has_cloud_workspace():
+    is_win_drive = bool(re.match(r"^[A-Za-z]:", stripped_text))
+    if (
+        not is_device_unc
+        and not stripped_text.startswith("//")
+        and stripped_text == text
+        and has_cloud_workspace()
+        and (not is_win_drive or Path(stripped_text).is_absolute())
+    ):
         try:
             cloud_expanded = Path(text).expanduser()
             cloud_resolved = (
@@ -808,7 +815,7 @@ def student_chat_path(raw: object) -> str:
             if spoken and spoken != ".":
                 return spoken
             return "the cloud computer"
-    if is_device_unc or stripped_text.startswith("//") or re.match(r"^[A-Za-z]:", stripped_text):
+    if is_device_unc or stripped_text.startswith("//") or is_win_drive:
         win_parts = [part for part in stripped_text.split("/") if part]
         if (
             not is_device_unc

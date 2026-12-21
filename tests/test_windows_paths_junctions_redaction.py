@@ -795,3 +795,30 @@ def test_posix_style_paths_scrubbed_and_refused_cross_platform() -> None:
 
     for roam_path in (Path("/"), Path("/Volumes"), Path("/Volumes/ResearchDrive")):
         assert paths.is_roam_root(roam_path) is True
+
+
+def test_student_chat_path_cloud_workspace_does_not_leak_windows_drive_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When cwd sits under CLOUD_WORKSPACE on POSIX, Windows drive paths never leak."""
+    cloud = tmp_path / "cloud"
+    app_dir = cloud / "Essay-writer" / "app"
+    app_dir.mkdir(parents=True)
+    monkeypatch.setattr(paths, "CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr(paths, "has_cloud_workspace", lambda: True)
+    monkeypatch.chdir(app_dir)
+
+    for private_win in (
+        "C:/Users/alice/secret.docx",
+        "C:Users/alice/secret.txt",
+        r"\\?\C:\Users\alice\secret.docx",
+    ):
+        spoken = paths.student_chat_path(private_win)
+        assert spoken == "a folder you named on this computer", (private_win, spoken)
+        assert "alice" not in spoken.casefold()
+        assert "C:" not in spoken
+
+    docs_win = paths.student_chat_path(r"C:\Users\alice\Documents\draft.docx")
+    assert "alice" not in docs_win.casefold()
+    assert "C:" not in docs_win
+    assert docs_win == "Documents/draft.docx"

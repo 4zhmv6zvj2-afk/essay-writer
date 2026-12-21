@@ -28,7 +28,17 @@ def _ps_env(
     minimal_path: bool = False,
     home_dir: Path | None = None,
 ) -> dict[str, str]:
-    base = {k: v for k, v in os.environ.items() if k.casefold() != "psmodulepath"}
+    def _drop_ambient(key: str) -> bool:
+        folded = key.casefold()
+        if folded == "psmodulepath":
+            return True
+        if minimal_path and (
+            folded in {"pythonpath", "virtual_env"} or folded.startswith(("mcp_bootstrap_", "uv_"))
+        ):
+            return True
+        return False
+
+    base = {k: v for k, v in os.environ.items() if not _drop_ambient(k)}
     if minimal_path:
         sys_root = base.get("SYSTEMROOT") or base.get("WINDIR") or r"C:\Windows"
         sys32 = str(Path(sys_root) / "System32")
