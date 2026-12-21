@@ -139,6 +139,9 @@ def friend_mac_home(
         home = (process_home_fn or _process_home)()
         return home if home.is_dir() else None
     override = os.environ.get("ESSAY_WRITER_MAC_HOME")
+    if host_env.on_windows() and not essay_paths.has_cloud_workspace() and override is None:
+        home = (process_home_fn or _process_home)()
+        return home if home.is_dir() else None
     if override is not None:
         raw_text = override.strip()
         if not raw_text or raw_text.casefold() == "open":
@@ -154,7 +157,14 @@ def recommended_mac_handoff_dir(
     *,
     home_fn: Callable[[], Path | None] | None = None,
 ) -> Path | None:
-    """Documents/Essay Bot on the friend's Mac. Not the Grok Bot Linux home."""
+    """Documents/Essay Bot on the friend's Mac or Windows PC. Not the Grok Bot Linux home."""
+    if (
+        home_fn is None
+        and host_env.on_windows()
+        and not essay_paths.has_cloud_workspace()
+        and os.environ.get("ESSAY_WRITER_MAC_HOME") is None
+    ):
+        return essay_paths.user_documents_dir() / RECOMMENDED_MAC_HANDOFF_NAME
     home = (home_fn or friend_mac_home)()
     if home is None:
         return None

@@ -119,6 +119,11 @@ def on_mac() -> bool:
     return sys.platform == "darwin"
 
 
+def on_windows() -> bool:
+    """True when this process is running on Windows."""
+    return sys.platform == "win32"
+
+
 def package_root() -> Path:
     """Repo root that contains pyproject.toml and src/essay_writer."""
     here = Path(__file__).resolve()

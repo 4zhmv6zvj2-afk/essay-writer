@@ -49,6 +49,11 @@ def antigravity_launch_entry(
     if name == "essay-reviewer":
         module_args.append("--reviewer")
     interpreter = serving_interpreter()
+    if sys.platform == "win32":
+        return {
+            "command": str(interpreter or Path(sys.executable).resolve()),
+            "args": ["-P", *module_args],
+        }
     if interpreter is not None:
         return {"command": str(interpreter), "args": module_args}
     finder = which or shutil.which

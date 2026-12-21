@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
 import re
 import stat
@@ -13,6 +14,7 @@ from contextlib import contextmanager
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 
+from essay_writer.workspace import durable as _durable
 from essay_writer.workspace.durable import (
     is_allowed_os_link,
     is_link,
@@ -726,6 +728,24 @@ def refuse_internal_volume(path: Path) -> bool:
     return any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in resolved.parts)
 
 
+def user_documents_dir() -> Path:
+    """User's Documents folder, following OneDrive Known Folder redirection on Windows."""
+    home = Path.home()
+    if sys.platform == "win32":
+        known_docs = _durable.windows_documents_dir()
+        known_profile = _durable.windows_profile_dir()
+        if known_docs is not None and known_profile is not None:
+            try:
+                home_norm = os.path.normcase(os.path.normpath(str(home.resolve())))
+                profile_norm = os.path.normcase(os.path.normpath(str(known_profile.resolve())))
+            except OSError:
+                home_norm = os.path.normcase(os.path.normpath(str(home)))
+                profile_norm = os.path.normcase(os.path.normpath(str(known_profile)))
+            if home_norm == profile_norm:
+                return known_docs
+    return home / "Documents"
+
+
 def documents_root(override: Path | None = None) -> Path | None:
     """Documents when this computer can see it. Tests pass the folder.
 
@@ -744,9 +764,9 @@ def documents_root(override: Path | None = None) -> Path | None:
     if os.environ.get("ESSAY_WRITER_ROOT"):
         return None
     platform_name: str = sys.platform
-    if platform_name != "darwin":
+    if platform_name not in {"darwin", "win32"}:
         return None
-    folder = Path.home() / "Documents"
+    folder = user_documents_dir()
     if folder.is_dir():
         return folder
     return None
@@ -770,6 +790,68 @@ def _strip_win_device_prefix(raw: str) -> tuple[str, bool]:
             return "/" + tail, False
         return tail, False
     return raw, False
+
+
+def _win_user_documents_chat_label(stripped_text: str) -> str | None:
+    """Render a drive-qualified Windows path under ``user_documents_dir()`` without leaking prefix."""
+    platform_name: str = sys.platform
+    if platform_name != "win32":
+        return None
+    docs_text = str(user_documents_dir()).strip().replace("\\", "/").rstrip("/")
+    if not re.match(r"^[A-Za-z]:/", docs_text) or not re.match(r"^[A-Za-z]:/", stripped_text):
+        return None
+    docs_parts = [part for part in docs_text.split("/") if part]
+    cand_parts = [part for part in stripped_text.split("/") if part]
+    if ".." in cand_parts or len(cand_parts) < len(docs_parts):
+        return None
+    if [part.casefold() for part in cand_parts[: len(docs_parts)]] != [
+        part.casefold() for part in docs_parts
+    ]:
+        return None
+    if any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in cand_parts):
+        return None
+    tail = "/".join(part for part in cand_parts[len(docs_parts) :] if part != ".")
+    return f"Documents/{tail}" if tail else "Documents"
+
+
+def _same_path_norm(first: Path, second: Path) -> bool:
+    """Compare two paths case-insensitively on Windows (including device prefixes)."""
+    first_exp = first.expanduser()
+    second_exp = second.expanduser()
+    try:
+        first_resolved = first_exp.resolve()
+    except OSError:
+        first_resolved = first_exp
+    try:
+        second_resolved = second_exp.resolve()
+    except OSError:
+        second_resolved = second_exp
+    first_norm = os.path.normcase(os.path.normpath(str(first_resolved)))
+    second_norm = os.path.normcase(os.path.normpath(str(second_resolved)))
+    if first_norm == second_norm:
+        return True
+    platform_name: str = sys.platform
+    if platform_name == "win32":
+        first_stripped, first_unc = _strip_win_device_prefix(str(first_exp))
+        second_stripped, second_unc = _strip_win_device_prefix(str(second_exp))
+        first_raw = (
+            ntpath.normpath(first_stripped.strip()).replace("\\", "/").rstrip("/").casefold()
+        )
+        second_raw = (
+            ntpath.normpath(second_stripped.strip()).replace("\\", "/").rstrip("/").casefold()
+        )
+        if (
+            first_raw
+            and first_raw == second_raw
+            and (
+                first_unc
+                or second_unc
+                or first_raw.startswith("//")
+                or re.match(r"^[a-z]:/", first_raw)
+            )
+        ):
+            return True
+    return False
 
 
 def student_chat_path(raw: object) -> str:
@@ -820,15 +902,18 @@ def student_chat_path(raw: object) -> str:
         if (
             not is_device_unc
             and not stripped_text.startswith("//")
+            and stripped_text == text
             and re.match(r"^[A-Za-z]:/", stripped_text)
-            and len(win_parts) >= 3
-            and win_parts[1].casefold() == "users"
         ):
             if any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in win_parts):
                 return "a folder you named on this computer"
-            if len(win_parts) >= 4 and win_parts[3].casefold() == "documents":
-                documents_tail = "/".join(win_parts[4:])
-                return f"Documents/{documents_tail}" if documents_tail else "Documents"
+            redirected_label = _win_user_documents_chat_label(stripped_text)
+            if redirected_label is not None:
+                return redirected_label
+            if len(win_parts) >= 3 and win_parts[1].casefold() == "users":
+                if len(win_parts) >= 4 and win_parts[3].casefold() == "documents":
+                    documents_tail = "/".join(win_parts[4:])
+                    return f"Documents/{documents_tail}" if documents_tail else "Documents"
         return "a folder you named on this computer"
     try:
         expanded = Path(text).expanduser()
@@ -840,6 +925,14 @@ def student_chat_path(raw: object) -> str:
     if refuse_internal_volume(resolved):
         return "a folder you named on this computer"
     home = Path.home()
+    if sys.platform == "win32":
+        try:
+            under_docs = resolved.resolve().relative_to(user_documents_dir().resolve())
+        except (OSError, ValueError):
+            under_docs = None
+        if under_docs is not None:
+            documents_tail = "/".join(under_docs.parts)
+            return f"Documents/{documents_tail}" if documents_tail else "Documents"
     try:
         under_home = resolved.resolve().relative_to(home.resolve())
     except (OSError, ValueError):
@@ -1142,6 +1235,9 @@ def is_roam_root(path: Path) -> bool:
         return True
     home = Path.home().resolve()
     if resolved == home or resolved == (home / "Documents").resolve():
+        return True
+    user_docs = user_documents_dir()
+    if _same_path_norm(path, user_docs) or _same_path_norm(resolved, user_docs):
         return True
     if resolved.parent == home and resolved.name.casefold().startswith("onedrive"):
         return True

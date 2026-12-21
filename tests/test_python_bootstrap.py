@@ -8,6 +8,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -240,8 +241,12 @@ def test_attach_uses_the_chosen_interpreter(tmp_path, monkeypatch):
     text = Path(build["project_config"]).read_text(encoding="utf-8")
     assert f"command = {json.dumps(str(python))}" in text
     assert 'command = "essay-writer"' not in text
-    assert 'args = ["-m", "essay_writer"]' in text
-    assert 'args = ["-m", "essay_writer", "--reviewer"]' in text
+    if sys.platform == "win32":
+        assert 'args = ["-P", "-m", "essay_writer"]' in text
+        assert 'args = ["-P", "-m", "essay_writer", "--reviewer"]' in text
+    else:
+        assert 'args = ["-m", "essay_writer"]' in text
+        assert 'args = ["-m", "essay_writer", "--reviewer"]' in text
 
 
 def test_health_reports_the_interpreter(workspace):
