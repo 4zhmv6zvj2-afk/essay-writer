@@ -846,12 +846,13 @@ def _is_windows_drive_prefix(raw: str) -> bool:
     return len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":"
 
 
-def validate_windows_safe_segment(segment: str) -> str:
+def validate_windows_safe_segment(segment: str, *, reject_control_chars: bool = True) -> str:
     """Validate a single path segment for cross-platform Windows NTFS safety.
 
     Rejects empty/parent segments, colons/NTFS Alternate Data Streams, illegal
-    Windows filename characters, ASCII control characters, trailing dots or
-    spaces, and DOS reserved device names (bare or with any extension).
+    Windows filename characters, NUL/CR/LF (and all ASCII control chars ``0x00``–``0x1F``
+    unless ``reject_control_chars=False``), trailing dots or spaces, and DOS
+    reserved device names (bare or with any extension).
     """
     if not isinstance(segment, str) or not segment:
         raise ValueError("Invalid empty path segment.")
@@ -859,7 +860,11 @@ def validate_windows_safe_segment(segment: str) -> str:
         raise ValueError(f"Invalid path segment: {segment!r}")
     if "/" in segment or "\\" in segment:
         raise ValueError(f"Path segment cannot contain separators: {segment!r}")
-    if any(ord(ch) <= 0x1F or ch in _WINDOWS_ILLEGAL_CHARS for ch in segment):
+    if any(
+        (ord(ch) <= 0x1F if reject_control_chars else ch in ("\x00", "\n", "\r"))
+        or ch in _WINDOWS_ILLEGAL_CHARS
+        for ch in segment
+    ):
         raise ValueError(f"Path segment contains characters not allowed on Windows: {segment!r}")
     if segment.endswith((".", " ")):
         raise ValueError(f"Path segment cannot end with a dot or space: {segment!r}")
@@ -1050,9 +1055,16 @@ _SENSITIVE_UPLOAD_SOURCE_NAMES: Final[frozenset[str]] = frozenset(
 def _first_symlink_ancestor(path: Path, *, stop_at: Path | None = None) -> Path | None:
     leaf = Path(path)
     cur = leaf
+    platform_name: str = sys.platform
     while True:
         is_ancestor = cur != leaf
-        if is_link(cur) and not (is_ancestor and is_allowed_os_link(cur)):
+        is_posix_root_link = (
+            platform_name != "win32"
+            and cur.is_absolute()
+            and cur.parent == cur.parent.parent
+            and cur.name in OS_ROOT_SYMLINK_NAMES
+        )
+        if is_link(cur) and not (is_posix_root_link or (is_ancestor and is_allowed_os_link(cur))):
             return cur
         if (stop_at is not None and cur == stop_at) or cur.parent == cur:
             break
@@ -1111,10 +1123,11 @@ def validate_upload_source_path(
         raise OSError("Uploaded files cannot be symlinks.")
     refuse_absolute_symlink_chain(src)
     src_anchor = src.anchor
+    reject_ctrl = sys.platform == "win32"
     for part in src.parts[1:] if src_anchor else src.parts:
         if part in {"", "."}:
             continue
-        validate_windows_safe_segment(part)
+        validate_windows_safe_segment(part, reject_control_chars=reject_ctrl)
     try:
         resolved = src.resolve(strict=True)
     except FileNotFoundError:

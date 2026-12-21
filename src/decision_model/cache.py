@@ -523,10 +523,19 @@ def _is_safe_regular_dir(directory: Path) -> bool:
 def _has_symlink_ancestor(path: Path) -> bool:
     leaf = Path(path)
     current = leaf
+    platform_name: str = sys.platform
     while True:
         is_ancestor = current != leaf
+        is_posix_root_link = (
+            platform_name != "win32"
+            and current.is_absolute()
+            and current.parent == current.parent.parent
+            and current.name in _OS_ROOT_SYMLINK_NAMES
+        )
         try:
-            if _is_link(current) and not (is_ancestor and _is_allowed_os_link(current)):
+            if _is_link(current) and not (
+                is_posix_root_link or (is_ancestor and _is_allowed_os_link(current))
+            ):
                 return True
         except OSError:
             return True

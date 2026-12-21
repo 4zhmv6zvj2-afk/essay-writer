@@ -81,9 +81,16 @@ def _os_error_reason(exc: OSError) -> str:
 def _refuse_symlink_chain(path: Path) -> None:
     leaf = path
     cur = leaf
+    platform_name: str = sys.platform
     while True:
         is_ancestor = cur != leaf
-        if _is_link(cur) and not (is_ancestor and _is_allowed_os_link(cur)):
+        is_posix_root_link = (
+            platform_name != "win32"
+            and cur.is_absolute()
+            and cur.parent == cur.parent.parent
+            and cur.name in OS_ROOT_SYMLINK_NAMES
+        )
+        if _is_link(cur) and not (is_posix_root_link or (is_ancestor and _is_allowed_os_link(cur))):
             raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink")
         if cur.parent == cur:
             break
