@@ -16,7 +16,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from essay_writer.install.dsh_plugin import (
+_REPO_ROOT = Path(__file__).resolve().parents[1]
+_SRC_DIR = _REPO_ROOT / "src"
+if _SRC_DIR.is_dir() and str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
+
+from essay_writer.install.dsh_plugin import (  # noqa: E402
     DSH_NPM_PACKAGE_NAME,
     render_dsh_bundle,
     render_dsh_market_index,
@@ -25,10 +30,9 @@ from essay_writer.install.dsh_plugin import (
     write_dsh_bundle,
     write_dsh_market_index,
 )
-from essay_writer.workspace.paths import has_symlink_ancestor, is_link
+from essay_writer.workspace.paths import has_symlink_ancestor, is_link  # noqa: E402
 
 _WHEEL_NAME_RE = re.compile(r"^essay_writer-([0-9A-Za-z._+-]+)-py3-none-any\.whl\Z")
-_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _assert_safe_input_file(label: str, path: Path) -> Path:

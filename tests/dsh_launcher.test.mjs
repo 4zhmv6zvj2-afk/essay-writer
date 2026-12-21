@@ -1010,47 +1010,48 @@ test("bootstrapAndLaunch propagates lock-holder failure via .install-error.json 
       return makeFakeChild({ code: 1 });
     };
 
-    // Start writer (acquires lock and blocks in fetch).
-    const writerPromise = launcher.bootstrapAndLaunch({
-      argv: [],
-      pkgRoot,
-      homeDir: home,
-      platform: "darwin",
-      arch: "arm64",
-      env: {},
-      nowFn: () => now,
-      fetchImpl: /** @type {any} */ (slowFailingFetch),
-      spawnImpl: /** @type {any} */ (probeOnlySpawn),
-      stderrWrite: () => {},
-      lockPollIntervalMs: 10,
-    });
+    const writerAssertion = assert.rejects(
+      launcher.bootstrapAndLaunch({
+        argv: [],
+        pkgRoot,
+        homeDir: home,
+        platform: "darwin",
+        arch: "arm64",
+        env: {},
+        nowFn: () => now,
+        fetchImpl: /** @type {any} */ (slowFailingFetch),
+        spawnImpl: /** @type {any} */ (probeOnlySpawn),
+        stderrWrite: () => {},
+        lockPollIntervalMs: 10,
+      }),
+      /ECONNREFUSED/,
+    );
 
-    // Wait until writer reaches fetch (holding .install.lock).
     for (let i = 0; i < 50 && !releaseFirstFetch; i += 1) {
       await new Promise((r) => setTimeout(r, 5));
     }
     assert.ok(releaseFirstFetch, "writer must reach fetch while holding lock");
 
-    // Start reviewer concurrently (must wait on lock, then fail fast from .install-error.json without calling fetch).
-    const reviewerPromise = launcher.bootstrapAndLaunch({
-      argv: ["--reviewer"],
-      pkgRoot,
-      homeDir: home,
-      platform: "darwin",
-      arch: "arm64",
-      env: {},
-      nowFn: () => now + 500,
-      fetchImpl: /** @type {any} */ (slowFailingFetch),
-      spawnImpl: /** @type {any} */ (probeOnlySpawn),
-      stderrWrite: () => {},
-      lockPollIntervalMs: 10,
-    });
+    const reviewerAssertion = assert.rejects(
+      launcher.bootstrapAndLaunch({
+        argv: ["--reviewer"],
+        pkgRoot,
+        homeDir: home,
+        platform: "darwin",
+        arch: "arm64",
+        env: {},
+        nowFn: () => now + 500,
+        fetchImpl: /** @type {any} */ (slowFailingFetch),
+        spawnImpl: /** @type {any} */ (probeOnlySpawn),
+        stderrWrite: () => {},
+        lockPollIntervalMs: 10,
+      }),
+      /ECONNREFUSED/,
+    );
 
-    // Fail the writer's fetch -> writes .install-error.json before releasing lock.
     releaseFirstFetch();
 
-    await assert.rejects(() => writerPromise, /ECONNREFUSED/);
-    await assert.rejects(() => reviewerPromise, /ECONNREFUSED/);
+    await Promise.all([writerAssertion, reviewerAssertion]);
     assert.equal(fetchAttempts, 1, "sibling waiter must fail fast from .install-error.json without retrying fetch");
 
     // Upward Desktop Python discovery must stop at world-writable roots.
