@@ -23,15 +23,15 @@ pty. Duration depends on the machine and on how many pty cases run.
 ## Coverage
 
 ```bash
-./.venv/bin/python -m pytest -q --cov=essay_writer --cov=camp_cite --cov=decision_model --cov-report=term --cov-fail-under=83
+./.venv/bin/python -m pytest -q --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term --cov-fail-under=83
 ```
 
 CI measures coverage on exactly one matrix cell — Ubuntu with CPython 3.12 —
 and enforces a floor of **83%**; the other cells run the plain suite. The run
 reports the current total, above the floor; read the CI log for the exact
 number, which moves with the code. Configuration lives in `pyproject.toml`:
-`[tool.coverage.run]` measures `essay_writer`, `camp_cite`, and
-`decision_model` (tests are omitted), and
+`[tool.coverage.run]` measures `essay_writer`, `camp_cite`,
+`decision_model`, and `essay_ui` (tests are omitted), and
 `[tool.coverage.report]` sets `show_missing`, `skip_covered`, and
 `fail_under = 83`. Use `--cov-report=term-missing` locally to see the uncovered
 lines.
@@ -64,7 +64,9 @@ in `docs/gates.md`. A documentation-only pull request also skips the full suite 
 
 `tools/pin_audit.py` is a read-only scan of `tests/`. It prints one line per
 pin, `file:line | kind | target`, and a count. The kind is `getsource`,
-`docstring`, `source-string`, `test-of-test`, or `filename-pin`. Passing
+`docstring`, `source-string`, `test-of-test`, or `filename-pin`. It detects
+both Python (`.py`) and frontend source-string pins (`.ts`, `.tsx`, `.js`,
+`.mjs`, `.css` under `ui/`). Passing
 `--max-pins N` fails with exit 1 if the total count exceeds `N`; CI and
 `tools/run_gates.py` enforce that ceiling.
 
@@ -122,7 +124,7 @@ does not print it and the essay does not announce its referencing method.
 The sole 8-tool layered core (`domain/`, `store/`, `engine/`, `mcp/` — 7 writer tools including standalone `camp_cite` + 1 isolated reviewer tool) is verified by dedicated end-to-end, angry-path, and unit suites alongside shared-library, security, privacy, installer, and contract tests:
 
 - `tests/test_vnext_domain_ir_and_stylometry.py` — pure `ManuscriptIR` schemas, Micro Writing Sheet scaling, sliding-window stylometric/anti-template audits, student-voice anti-inflation checks, and lossless pack/markdown codecs.
-- `tests/test_vnext_sequence_db_and_gates.py` — single-file `sequence.db` durability (`journal_mode=DELETE`, zero lingering `-wal`/`-shm`/`-journal` sidecars), SQLite-level read-only reviewer enforcement, crash-safe `pending_tx`, read-only legacy folder detection, and the unified 4-group gate pipeline.
+- `tests/test_vnext_sequence_db_and_gates.py` — single-file `sequence.db` durability (`journal_mode=DELETE`, zero lingering `-wal`/`-shm`/`-journal` sidecars), SQLite-level read-only reviewer enforcement, crash-safe `pending_tx`, non-DB folder ignoring, and the unified 4-group gate pipeline.
 - `tests/test_vnext_fsm_and_compiler.py` — 5-phase FSM transitions, fresh 1-section context slices, multi-day shutdown resume, central confirmation middleware (`elicitation/create` Form mode + chat fallback), read-only reviewer sealing, and deterministic `.docx`/findings/comments/provenance compilation.
 - `tests/test_vnext_mcp_surface.py` — exact 7+1 tool counts, `<6 KB` startup instructions, JSON Schema `outputSchema` validation, reviewer seat isolation, plain-English error hygiene, and zero-terminal `essay_system` actions (including mode-`0600` redacted support bundles).
 - `tests/test_vnext_consolidation_and_guardrails.py` — single-database writing-sheet import and Voice Anchor blending into `sequence.db`, `confirm_mw` already-pruned callback safety, and `diagnostics/vnext_health.py` + `diagnostics/pack_backup.py` `sequence.db` integration.
@@ -134,6 +136,7 @@ The sole 8-tool layered core (`domain/`, `store/`, `engine/`, `mcp/` — 7 write
 - `tests/test_vnext_e2e_angry_paths.py` — 4 high-risk student failure & recovery journeys over `dispatch_writer_tool` / `dispatch_reviewer_tool` (messy Mac-copy writing sheet + bare citation recovery + Documents copy, independent reviewer FAIL → revise → re-review PASS → compile, version-2 clone + stale confirmation/approval recovery, and corrupt PDF + retracted source recovery).
 - `tests/camp_cite/` and `tests/test_mcp_camp_cite.py` — 3-style referencing engine (`harvard_ctr`, `apa7`, `harvard_au` / `unsw_harvard`), `.docx` checks/conversions, output confinement, and opt-in metadata lookup caps.
 - `tests/test_decision_model.py`, `tests/test_decision_client_transport.py`, `tests/test_decision_rerank.py`, `tests/test_claim_audit_cache.py`, `tests/test_claim_audit_text_lane.py`, `tests/test_claim_audit_visual_lane.py`, `tests/test_plan_audit_semantic.py`, and `tests/test_calibrate_decisions.py` — portable stdlib `decision_model` runtime/cache/transport rules, Phase 2 reranking, Stop 1 & Phase 4 semantic auditing, and offline calibration helpers.
+- `tests/test_essay_ui_sources.py`, `tests/test_essay_ui_activity.py`, `tests/test_mcp_ui_sources.py`, `tests/test_ui_writing_sheet.py`, and `tests/test_ui_draft.py` — Companion MCP App UI view models, 4 app-only tools, compiled HTML resource loading, interactive Writing Sheet persistence/skip staging, and citation-locked Draft sentence editing. When modifying `ui/sources/`, run `npm run typecheck && npm run build` and `node ui/sources/build.mjs --check`.
 
 Permanent `@pytest.mark.contract` architectural guardrails in `tests/test_import_graph.py` lock the downward layer boundaries (`domain/` zero-I/O leaf, `sqlite3` owned solely by `store/sequence_db.py` in `DELETE` mode, `store/` free of `engine/`/`mcp/`, `engine/` free of MCP/server imports, `mcp/` free of `sqlite3`/`docx`/`pypdfium2` and unneeded server-initiated or legacy MCP method strings, zero retired legacy 10-stage modules remaining in `src/essay_writer/`, and empty `CYCLE_BREAKERS`/`MUTUAL_PAIRS`).
 

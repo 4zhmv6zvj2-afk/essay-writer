@@ -26,6 +26,30 @@ MAX_DRAFT_CITATION_CHARS: Final[int] = 400
 
 _SOURCE_ID_NUM_RE: Final[re.Pattern[str]] = re.compile(r"\AS([1-9]\d{0,9})\Z")
 _MARKER_RE: Final[re.Pattern[str]] = re.compile(r"@(S[1-9]\d*)(?![0-9A-Za-z_])")
+_CORP_AUTHOR_WORD_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:organi[sz]ation|association|institute|institution|university|college|department|"
+    r"ministry|commission|committee|council|agency|authority|bureau|board|foundation|"
+    r"society|federation|cent(?:er|re)|hospital|bank|fund|group|office|services?|administration|"
+    r"parliament|government|congress|senate|court|academy|consortium|network|coalition|"
+    r"alliance|program(?:me)?|project|trust|union|corporation|corp\.?|inc\.?|ltd\.?|llc|plc|"
+    r"gmbh|press|panel|treasury|reserve|nations|statistics|audit|ombudsman|regulator|"
+    r"inspectorate|executive|assembly|secretariat|directorate|library|museum|observatory|"
+    r"laborator(?:y|ies)|clinic|school|faculty|nhs|who|oecd|unesco|unicef|imf|cdc|fda|"
+    r"epa|ipcc|nice|ons|defra|ofcom|ofsted|hmrc)\b",
+    re.IGNORECASE,
+)
+_KNOWN_ORGS: Final[frozenset[str]] = frozenset(
+    {
+        "amnesty international",
+        "chatham house",
+        "world bank",
+        "the world bank",
+        "world bank group",
+    }
+)
+_CORP_CONNECTOR_TOKENS: Final[frozenset[str]] = frozenset(
+    {"of", "for", "the", "and", "&", "on", "in", "at", "by", "to"}
+)
 _BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     {
         "\u061c",
@@ -471,10 +495,28 @@ def _validate_pdf_file_uri(raw: object) -> str | None:
     return raw
 
 
+def _is_obvious_corporate_author(cleaned: str) -> bool:
+    tokens = cleaned.split()
+    if not tokens:
+        return False
+    if cleaned.casefold() in _KNOWN_ORGS:
+        return True
+    letters = [ch for ch in cleaned if ch.isalpha()]
+    if len(letters) >= 2 and all(ch.isupper() for ch in letters):
+        return True
+    if _CORP_AUTHOR_WORD_RE.search(cleaned) is not None:
+        return True
+    if len(tokens) >= 3 and any(tok.casefold() in _CORP_CONNECTOR_TOKENS for tok in tokens[1:-1]):
+        return True
+    return False
+
+
 def _author_surname(author: str) -> str:
-    cleaned = author.strip()
+    cleaned = " ".join(author.split()).strip().rstrip(",").strip()
     if not cleaned:
         return ""
+    if _is_obvious_corporate_author(cleaned):
+        return cleaned
     if "," in cleaned:
         return cleaned.split(",", 1)[0].strip()
     parts = cleaned.split()
@@ -1049,6 +1091,7 @@ def build_sources_view(
     review_verdict: SupportsToDict | Mapping[str, Any] | None = None,
     projects: Sequence[EssayProjectOption | SupportsToDict | Mapping[str, Any]] = (),
     formatted_references_by_id: Mapping[str, str] | None = None,
+    short_citations_by_id: Mapping[str, str] | None = None,
     pdf_file_uris_by_id: Mapping[str, str | None] | None = None,
     missing_pdf_ids: Collection[str] | None = None,
     active_essay_id: str | None = None,
@@ -1131,6 +1174,7 @@ def build_sources_view(
         raise TypeError("missing_pdf_ids must be a collection of source ID strings, not str/bytes")
 
     refs_map = formatted_references_by_id or {}
+    short_map = short_citations_by_id or {}
     uris_map = pdf_file_uris_by_id or {}
     verdicts_map = decision_verdicts_by_id or {}
     missing_set = frozenset(missing_pdf_ids) if missing_pdf_ids is not None else frozenset()
@@ -1189,7 +1233,10 @@ def build_sources_view(
                 title=_str(rec.get("title")).strip(),
                 authors=authors,
                 year=year,
-                short_citation=_short_citation(sid, authors, year),
+                short_citation=(
+                    _strip_control_and_bidi(_str(short_map.get(sid))).strip()
+                    or _short_citation(sid, authors, year)
+                ),
                 doi=_opt_str(rec.get("doi")),
                 journal=_opt_str(rec.get("journal")),
                 locator=_str(rec.get("locator")).strip(),

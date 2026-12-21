@@ -32,6 +32,7 @@ from essay_writer.decisions.provenance_store import (
     summarize_decision_source_verdicts,
 )
 from essay_writer.diagnostics.redaction import scrub
+from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -1041,6 +1042,14 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         if claim_graph is not None and use_localized
         else claim_graph
     )
+    short_citations_by_id = (
+        {
+            rec.source_id: short_citation_for_record(rec, rec.source_id)
+            for rec in scrubbed_evidence.records
+        }
+        if scrubbed_evidence is not None
+        else {}
+    )
     base_payload = build_sources_view(
         contract=scrubbed_contract,
         evidence=scrubbed_evidence,
@@ -1049,6 +1058,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         review_verdict=verdict,
         projects=tuple(p.option for p in projects),
         formatted_references_by_id=formatted_refs,
+        short_citations_by_id=short_citations_by_id,
         pdf_file_uris_by_id=pdf_uris,
         missing_pdf_ids=missing_ids,
         active_essay_id=seq_id,

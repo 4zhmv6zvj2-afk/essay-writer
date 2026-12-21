@@ -1213,3 +1213,51 @@ def test_localized_claim_control_and_bidi_chars_stripped_in_sources_view(
     for forbidden in ("\x00", "\x07", "\u200f", "\u202e"):
         assert forbidden not in planned.section_heading
         assert forbidden not in planned.claim_text
+
+
+def test_writing_sheet_preserves_corporate_author_short_citation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store = SequenceStore("URB7010-1")
+    store.initialize()
+    store.save_contract(_make_contract())
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Municipal climate adaptation budgeting guide",
+                    authors=("World Health Organization",),
+                    year="2021",
+                    locator="sources/who2021.pdf",
+                ),
+            )
+        )
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Adaptation requires maintenance funding.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="intro",
+                    claim_text="Budgeting matters.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="19",
+                            quote_or_fact="Maintenance budgets matter.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+
+    ws_view = load_writing_sheet_state(essay_id="URB7010-1").payload
+    assert ws_view.points[0].sources[0].short_citation == "World Health Organization (2021)"
+    src_view = load_sources_view_state(essay_id="URB7010-1").payload
+    assert src_view.sources[0].short_citation == "World Health Organization (2021)"

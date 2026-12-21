@@ -1,7 +1,7 @@
 """Pure, zero-I/O claim-to-source support and rubric examiner-briefing helpers.
 
-Zero file I/O, zero network, zero MCP/engine imports — depends solely on stdlib
-and ``essay_writer.domain.*``.
+Zero file I/O, zero network, zero MCP/engine imports — depends solely on stdlib,
+``camp_cite.names``, and ``essay_writer.domain.*``.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, Final, Literal
 
+from camp_cite.names import is_organisation_name
 from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
@@ -264,14 +265,32 @@ def _has_standalone_degree_class(text: str) -> bool:
     return False
 
 
-def _surname(author: str) -> str:
-    cleaned = author.strip()
+def _extract_author_display_surname(raw_author: str) -> str:
+    cleaned = " ".join(raw_author.split()).strip()
     if not cleaned:
-        return "Unknown"
+        return ""
+    cleaned = _AUTHOR_ET_AL_TAIL_RE.sub("", cleaned).strip().rstrip(",").strip()
+    if not cleaned:
+        return ""
+    if is_organisation_name(cleaned):
+        return cleaned
     if "," in cleaned:
         return cleaned.split(",", 1)[0].strip() or cleaned
-    parts = cleaned.split()
-    return parts[-1] if parts else cleaned
+    if _is_corporate_author(cleaned):
+        return cleaned
+    tokens = cleaned.split()
+    while len(tokens) > 1 and tokens[-1].casefold() in _GENERATIONAL_SUFFIX_TOKENS:
+        tokens.pop()
+    if len(tokens) >= 3:
+        prefix_start = len(tokens) - 1
+        while prefix_start > 1 and tokens[prefix_start - 1].casefold() in _SURNAME_PREFIX_TOKENS:
+            prefix_start -= 1
+        return " ".join(tokens[prefix_start:])
+    return tokens[-1]
+
+
+def _surname(author: str) -> str:
+    return _extract_author_display_surname(author) or "Unknown"
 
 
 def _is_corporate_author(cleaned: str) -> bool:
@@ -312,25 +331,7 @@ def extract_source_author_surnames(
         cleaned = _AUTHOR_ET_AL_TAIL_RE.sub("", cleaned).strip().rstrip(",").strip()
         if not cleaned or cleaned.casefold() in _IGNORED_AUTHOR_TOKENS:
             continue
-        if "," in cleaned:
-            candidate = cleaned.split(",", 1)[0].strip()
-        elif _is_corporate_author(cleaned):
-            candidate = cleaned
-        else:
-            tokens = cleaned.split()
-            while len(tokens) > 1 and tokens[-1].casefold() in _GENERATIONAL_SUFFIX_TOKENS:
-                tokens.pop()
-            if len(tokens) >= 3:
-                prefix_start = len(tokens) - 1
-                while (
-                    prefix_start > 1
-                    and tokens[prefix_start - 1].casefold() in _SURNAME_PREFIX_TOKENS
-                ):
-                    prefix_start -= 1
-                candidate = " ".join(tokens[prefix_start:])
-            else:
-                candidate = tokens[-1]
-        candidate = candidate.strip().rstrip(",").strip()
+        candidate = _extract_author_display_surname(cleaned).strip().rstrip(",").strip()
         folded = candidate.casefold()
         if not candidate or folded in _IGNORED_AUTHOR_TOKENS or folded in seen_folded:
             continue

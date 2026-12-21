@@ -41,7 +41,7 @@ Copying finished Word files and source archives for a sequence or standalone fil
 _Avoid_: Build handoff, quarantine copy, loose transfer
 
 **First-Run Setup**:
-Installing an uploaded distribution, verifying its checksum, configuring the host MCP servers (`--attach-antigravity` or `--attach-mcp`), and remembering the Mac handoff folder.
+Installing an uploaded distribution, verifying its checksum, configuring the host MCP servers (`--attach-antigravity`, `--attach-dsh`, or `--attach-mcp`), and remembering the Mac handoff folder.
 _Avoid_: Boot script, setup runner, bootstrapper
 
 **Cover Spec**:
@@ -97,8 +97,12 @@ A quantitative voice baseline computed from past student writing samples, import
 _Avoid_: Tone prompt, writing persona, style template
 
 **Micro Writing Sheet**:
-A compact 1-page Microsoft Word sheet (`writing-sheet.docx`) scaled gently by target word count (`2` points up to 1,500 words, `3` points for 1,501–3,500, `4` points for 3,501–5,500, and `5–6` points above 5,500) where the student supplies rough bullets, broken sentences, or dictated notes that serve as both structural anchors and a live Voice Anchor.
+A compact 1-page Microsoft Word sheet (`writing-sheet.docx`) or the matching interactive **Writing Sheet** tab in the Companion UI, scaled gently by target word count (`2` points up to 1,500 words, `3` points for 1,501–3,500, `4` points for 3,501–5,500, and `5–6` points above 5,500) where the student supplies rough bullets, broken sentences, or dictated notes that serve as both structural anchors and a live Voice Anchor.
 _Avoid_: Full draft worksheet, essay template, rough-draft questionnaire
+
+**Companion UI (MCP App)**:
+The 4-tab side-by-side interactive interface (`ui://essay-writer/sources.html`, **Progress & Review**, **Citations & Sources**, **Writing Sheet**, and **Draft**) served on MCP App–capable hosts via four app-only tools (`visibility: ["app"]`) and backed directly by `sequence.db`.
+_Avoid_: Dashboard plugin, web portal, sidecar app
 
 **Sequence Store**:
 The cloud-sync-safe single-file SQLite database (`sequence.db` using `journal_mode=DELETE` and `synchronous=FULL` under `file_lock`) that atomically holds one sequence's contract, evidence catalog, claim graph, manuscript revisions, review verdicts, pending transactions, and provenance timeline with zero lingering sidecar files.

@@ -14,7 +14,7 @@ Paste the output of `essay-writer --health` (includes `build_commit`).
 
 - Python version:
 - OS:
-- Install method (Antigravity App, Grok Bot, `./bootstrap.sh`, `uv sync`, or hash-pinned `pip`):
+- Install method (Antigravity App, DeepSeek Harness / `dsh`, Grok Bot, `./bootstrap.sh`, `uv sync`, or hash-pinned `pip`):
 
 ## Support bundle (recommended)
 

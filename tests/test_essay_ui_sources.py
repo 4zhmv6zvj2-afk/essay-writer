@@ -1964,3 +1964,56 @@ def test_compiled_sources_html_module_version_picker_contract() -> None:
         "（只读）",
     ):
         assert copy in decoded, f"Missing expected picker copy in compiled HTML: {copy}"
+
+
+def test_sources_view_preserves_corporate_authors_and_sanitizes_short_citation_override() -> None:
+    from essay_ui import build_sources_view
+
+    evidence = {
+        "records": [
+            {
+                "source_id": "S1",
+                "title": "Urban Heat Mitigation",
+                "authors": ["Smith, Alice", "Jones, Bob"],
+                "year": "2024",
+                "locator": "local/s1.pdf",
+            },
+            {
+                "source_id": "S2",
+                "title": "Transit Density and Emissions",
+                "authors": ["Priya Patel"],
+                "year": "2023",
+                "locator": "local/s2.pdf",
+            },
+            {
+                "source_id": "S3",
+                "title": "Municipal Climate Guide",
+                "authors": ["World Health Organization"],
+                "year": "2021",
+                "locator": "local/s3.pdf",
+            },
+            {
+                "source_id": "S4",
+                "title": "Urban Transport Outlook",
+                "authors": ["World Bank"],
+                "year": "2023",
+                "locator": "local/s4.pdf",
+            },
+        ]
+    }
+    payload = build_sources_view(evidence=evidence)
+    by_id = {card.source_id: card.short_citation for card in payload.sources}
+    assert by_id == {
+        "S1": "Smith & Jones (2024)",
+        "S2": "Patel (2023)",
+        "S3": "World Health Organization (2021)",
+        "S4": "World Bank (2023)",
+    }
+
+    overridden = build_sources_view(
+        evidence=evidence,
+        short_citations_by_id={"S3": "WHO\u202e\x07 (2021)"},
+    )
+    overridden_by_id = {card.source_id: card.short_citation for card in overridden.sources}
+    assert overridden_by_id["S3"] == "WHO (2021)"
+    assert overridden_by_id["S4"] == "World Bank (2023)"

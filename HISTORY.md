@@ -1,9 +1,9 @@
 # Project history
 
-This repository is the public source for Essay Writer, which powers both
-**Antigravity App** (local Mac) and **Essay Bot** (Grok Bot), plus the
-standalone **Camp Cite** referencing engine. It was not developed in public
-from the first commit. This file records that plainly.
+This repository is the public source for Essay Writer, which powers
+**Antigravity App** (local Mac), **DeepSeek Harness** (`dsh`), and **Essay Bot**
+(Grok Bot), plus the standalone **Camp Cite** referencing engine. It was not
+developed in public from the first commit. This file records that plainly.
 
 ## What the git history means
 

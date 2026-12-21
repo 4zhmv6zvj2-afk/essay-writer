@@ -69,7 +69,7 @@ Setup notes in `FIRST-RUN.txt` and internal phase checklists stay out of student
 
 ## Gather before writes
 
-1. `essay_system` (`health`, `setup`, `update`, `backups`, `support_bundle`, `copy_to_documents`) — confirm the server is healthy and workspace paths are ready via `health`.
+1. `essay_system` (`health`, `setup`, `update`, `backups`, `support_bundle`, `copy_to_documents`, `set_language`) — confirm the server is healthy and workspace paths are ready via `health`.
 2. `essay_intake` (`read_brief`, `save_contract`, `voice_profile_read`, `voice_profile_save`, `voice_profile_clear`, `upload_file`) — list or read the **brief** and **uploads** for **that essay id only**, then save the assignment contract (including `referencing_style`: `harvard_ctr`, `harvard_au`, or `apa7`).
 3. Use `essay_project` (`list`, `create`, `resume`, `clone`, `archive`, `unarchive`, `delete`, `export`, `import`), `essay_research` (`search`, `download_remaining`, `check_pdfs`, `open_source`, `snowball`, `summarize`, `critical_review`, `save_evidence`, `prune_evidence`, `save_claim_graph`, `approve_plan`, `lint_claim_graph`), `essay_draft` (`writing_sheet_create`, `writing_sheet_import`, `writing_sheet_skip`, `next_section`, `commit_section`, `confirm_action`, `discard_action`, `acknowledge_word_count`, `gates`, `trim_check`), `essay_review` (`inspect`, `record_verdict` with matching `ir_sha256`), `essay_compile` (`preview`, `approve_draft`, `compile`, `track_changes`), and standalone `camp_cite` (`styles`, `generate`, `check`, `convert`) strictly through the documented 8-tool surface (7 writer tools — 6 essay workflow tools plus standalone `camp_cite` — and 1 isolated reviewer tool; see `docs/workflow.md`).
 
