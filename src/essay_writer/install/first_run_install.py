@@ -77,6 +77,8 @@ def _is_symlink(info: zipfile.ZipInfo) -> bool:
 def _member_target(dest: Path, name: str) -> Path:
     if not name or "\x00" in name:
         raise ValueError(name or "empty zip member")
+    trimmed = name[:-1] if name.endswith(("/", "\\")) else name
+    essay_paths.validate_windows_safe_relative_path(trimmed)
     pure = Path(name.replace("\\", "/"))
     if pure.is_absolute() or ".." in pure.parts:
         raise ValueError(name)
@@ -87,13 +89,7 @@ def _member_target(dest: Path, name: str) -> Path:
 
 
 def _has_symlink_ancestor(path: Path) -> bool:
-    for candidate in (path, *path.parents):
-        try:
-            if candidate.is_symlink():
-                return True
-        except OSError:
-            return True
-    return False
+    return essay_paths.has_symlink_ancestor(path)
 
 
 def _open_nofollow_write(path: Path) -> BinaryIO:
@@ -116,7 +112,7 @@ def _publish_staged_tree(stage_dir: Path, dest: Path, rel_paths: list[Path]) -> 
     if not dest.exists():
         stage_dir.rename(dest)
         return
-    if dest.is_symlink() or not dest.is_dir():
+    if durable.is_link(dest) or not dest.is_dir():
         raise ValueError("install destination must be a real directory")
     checked_dirs: set[Path] = set()
     for rel in rel_paths:
@@ -125,13 +121,13 @@ def _publish_staged_tree(stage_dir: Path, dest: Path, rel_paths: list[Path]) -> 
             cur = cur / part
             if cur in checked_dirs:
                 continue
-            if cur.is_symlink():
+            if durable.is_link(cur):
                 raise ValueError(f"destination directory cannot be a symbolic link: {cur}")
             if cur.exists() and not cur.is_dir():
                 raise ValueError(f"destination path is not a directory: {cur}")
             checked_dirs.add(cur)
         dest_file = dest / rel
-        if dest_file.is_symlink():
+        if durable.is_link(dest_file):
             raise ValueError(f"destination file cannot be a symbolic link: {dest_file}")
         if dest_file.exists() and dest_file.is_dir():
             raise ValueError(f"destination file collides with directory: {dest_file}")
@@ -159,6 +155,7 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
     if len(infos) > MAX_UPLOAD_MEMBERS:
         raise ValueError("upload archive has too many entries")
     planned: list[tuple[zipfile.ZipInfo, Path]] = []
+    seen_folded: set[str] = set()
     root = dest.resolve()
     declared_bytes = 0
     for info in infos:
@@ -173,10 +170,13 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
         if declared_bytes > MAX_UPLOAD_BYTES:
             raise ValueError("upload archive exceeds decompressed size limit")
         _member_target(root, filename)
-        pure = Path(filename.replace("\\", "/"))
-        rel_parts = [part for part in pure.parts if part not in ("", ".")]
+        rel_parts = essay_paths.validate_windows_safe_relative_path(filename)
         if not rel_parts:
             raise ValueError(filename)
+        rel_key = "/".join(rel_parts).casefold()
+        if rel_key in seen_folded:
+            raise ValueError("upload archive contains duplicate entries")
+        seen_folded.add(rel_key)
         planned.append((info, Path(*rel_parts)))
     dest.parent.mkdir(parents=True, exist_ok=True)
     stage_dir = Path(tempfile.mkdtemp(prefix=f".{dest.name}.stage-", dir=dest.parent))
@@ -325,9 +325,8 @@ def install_folder(dest: Path | None = None) -> Path | None:
     """Cloud install folder. A named dest wins. Documents is not a fallback."""
     if dest is not None:
         return Path(dest).expanduser()
-    cloud = essay_paths.CLOUD_WORKSPACE
-    if cloud.is_dir():
-        return cloud / INSTALL_DIRNAME
+    if essay_paths.has_cloud_workspace():
+        return essay_paths.CLOUD_WORKSPACE / INSTALL_DIRNAME
     return None
 
 
@@ -482,15 +481,15 @@ def _upload_checksum(source: Path, explicit: str | None) -> tuple[str | None, st
 
 
 def _ensure_prompt(root: Path) -> bool:
-    if root.is_symlink():
+    if durable.is_link(root):
         raise ValueError("Install root cannot be a symbolic link.")
     target = root / "FIRST-RUN.txt"
-    if target.is_symlink():
+    if durable.is_link(target):
         raise ValueError("FIRST-RUN.txt cannot be a symbolic link.")
     if target.is_file():
         return True
     source = prompt_path()
-    if source.is_symlink() or not source.is_file() or source.resolve() == target.resolve():
+    if durable.is_link(source) or not source.is_file() or source.resolve() == target.resolve():
         return False
     text = source.read_text(encoding="utf-8")
     durable.replace_text(target, text, host_config=True)
@@ -556,7 +555,7 @@ def _download_grok_installer() -> dict[str, Any]:
             "url": GROK_INSTALL_URL,
             "sha256": None,
         }
-    if completed.returncode != 0 or target.is_symlink() or not target.is_file():
+    if completed.returncode != 0 or durable.is_link(target) or not target.is_file():
         shutil.rmtree(folder, ignore_errors=True)
         return {
             "returncode": 1,

@@ -11,6 +11,7 @@ import contextlib
 import json
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -39,7 +40,7 @@ def canonical_record_path() -> Path:
     env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
     if env_root:
         return Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
-    if _paths.CLOUD_WORKSPACE.is_dir():
+    if _paths.has_cloud_workspace():
         return _paths.CLOUD_WORKSPACE / _paths.SETUP_DIRNAME / "setup.json"
     return _paths.local_setup_record()
 
@@ -156,7 +157,7 @@ def _beside_mirror_paths(
     app_parent = app_path.parent
     beside_record = app_parent / "setup.json"
     if (
-        beside_record.is_symlink()
+        _paths.is_link(beside_record)
         or not beside_record.is_file()
         or not safe_beside_mirror_dir(app_parent)
     ):
@@ -205,12 +206,12 @@ def update_setup_secrets(
 
         prior_secret = (
             target_secret.read_bytes()
-            if target_secret.is_file() and not target_secret.is_symlink()
+            if target_secret.is_file() and not _paths.is_link(target_secret)
             else None
         )
         prior_record = (
             target_record.read_bytes()
-            if target_record.is_file() and not target_record.is_symlink()
+            if target_record.is_file() and not _paths.is_link(target_record)
             else None
         )
 
@@ -239,7 +240,7 @@ def update_setup_secrets(
         mirrored = False
         prior_beside_secret = (
             beside_secret.read_bytes()
-            if beside_secret.is_file() and not beside_secret.is_symlink()
+            if beside_secret.is_file() and not _paths.is_link(beside_secret)
             else None
         )
         try:
@@ -272,7 +273,7 @@ def read_setup_secret(name: str) -> str | None:
             record = Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
     else:
         record = _paths.resolve_setup_record()
-        if record is None and not _paths.CLOUD_WORKSPACE.is_dir():
+        if record is None and not _paths.has_cloud_workspace():
             record = _paths.local_setup_record()
     if record is None:
         return None
@@ -333,10 +334,14 @@ def _has_private_user_ancestor(resolved: Path, shared_root: Path) -> bool:
 def safe_beside_mirror_dir(app_parent: Path) -> bool:
     """True only when mirroring setup files into app_parent stays off shared, home, or workspace trees."""
     if (
-        app_parent.is_symlink()
-        or (app_parent / "setup.json").is_symlink()
-        or (app_parent / "setup.secrets.json").is_symlink()
+        _paths.is_link(app_parent)
+        or _paths.is_link(app_parent / "setup.json")
+        or _paths.is_link(app_parent / "setup.secrets.json")
     ):
+        return False
+    try:
+        _paths.refuse_absolute_symlink_chain(app_parent)
+    except OSError:
         return False
     try:
         resolved = app_parent.expanduser().resolve()
@@ -350,12 +355,16 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         return False
     tempdir = Path(tempfile.gettempdir()).resolve()
     shared_temp_roots: list[Path] = []
-    for raw_root in (
+    raw_temp_roots: list[Path] = [
         Path("/", "tmp"),
         Path("/", "private", "tmp"),
         Path("/", "var", "tmp"),
         Path("/", "private", "var", "tmp"),
-    ):
+    ]
+    if sys.platform == "win32":
+        sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
+        raw_temp_roots.append(sys_root / "Temp")
+    for raw_root in raw_temp_roots:
         try:
             resolved_root = raw_root.resolve()
         except OSError:
@@ -364,15 +373,37 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
             shared_temp_roots.append(resolved_root)
     if resolved == tempdir or resolved in shared_temp_roots:
         return False
-    try:
-        if (
-            tempdir not in shared_temp_roots
-            and tempdir.is_dir()
-            and (tempdir.stat().st_mode & 0o002) != 0
-        ):
-            shared_temp_roots.append(tempdir)
-    except OSError:
-        pass
+    if sys.platform == "win32":
+        sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
+        win_system_trees: list[Path] = [sys_root]
+        for env_key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
+            raw_env = os.environ.get(env_key, "").strip()
+            if raw_env:
+                win_system_trees.append(Path(raw_env))
+        for win_tree in win_system_trees:
+            try:
+                tree_resolved = win_tree.resolve()
+            except OSError:
+                tree_resolved = win_tree
+            if resolved == tree_resolved or resolved.is_relative_to(tree_resolved):
+                return False
+        for od_root in _paths.onedrive_roots():
+            try:
+                od_resolved = od_root.resolve()
+            except OSError:
+                od_resolved = od_root
+            if resolved == od_resolved or resolved.is_relative_to(od_resolved):
+                return False
+    else:
+        try:
+            if (
+                tempdir not in shared_temp_roots
+                and tempdir.is_dir()
+                and (tempdir.stat().st_mode & 0o002) != 0
+            ):
+                shared_temp_roots.append(tempdir)
+        except OSError:
+            pass
     for root in shared_temp_roots:
         if resolved.is_relative_to(root) and not _has_private_user_ancestor(resolved, root):
             return False
@@ -383,7 +414,7 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
     except OSError:
         return False
     try:
-        if _paths.CLOUD_WORKSPACE.is_dir() and resolved.is_relative_to(
+        if _paths.has_cloud_workspace() and resolved.is_relative_to(
             _paths.CLOUD_WORKSPACE.resolve()
         ):
             return False

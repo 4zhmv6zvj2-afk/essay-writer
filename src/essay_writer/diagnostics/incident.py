@@ -27,6 +27,8 @@ from essay_writer.workspace.durable import (
     atomic_replace,
     file_lock,
     harden_private_fd,
+    is_allowed_os_link,
+    is_link,
     refuse_repo_write,
 )
 from essay_writer.workspace.paths import (
@@ -259,7 +261,7 @@ def _commit(
     with _incident_lock():
         path = incident_path()
         refuse_repo_write(path)
-        if path.is_symlink():
+        if is_link(path):
             raise OSError("refusing symlink incident file")
         path.parent.mkdir(parents=True, exist_ok=True)
         existing = _read_regular_bytes(path) if path.exists() else b""
@@ -267,7 +269,7 @@ def _commit(
             return False
         if _over_cap(existing):
             rotated = path.with_name(ROTATED_NAME)
-            if rotated.is_symlink():
+            if is_link(rotated):
                 raise OSError("refusing symlink rotated incident file")
             atomic_replace(path, rotated)
             try:
@@ -308,7 +310,7 @@ def _last_matches(existing: bytes, code: str, tool: str, sequence: str) -> bool:
 
 
 def _append_bytes(path: Path, data: bytes) -> None:
-    if path.is_symlink():
+    if is_link(path):
         raise OSError("refusing symlink incident file")
     flags = (
         os.O_APPEND
@@ -336,7 +338,7 @@ def _append_bytes(path: Path, data: bytes) -> None:
 def _read_pair() -> list[tuple[str, bytes]]:
     found: list[tuple[str, bytes]] = []
     for name, path in ((FILENAME, incident_path()), (ROTATED_NAME, rotated_path())):
-        if path.is_symlink():
+        if is_link(path):
             continue
         try:
             if path.is_file():
@@ -445,10 +447,11 @@ def write_private_zip(
     """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
 
     refuse_repo_write(dest)
-    cur = dest
+    leaf = dest
+    cur = leaf
     while True:
-        is_os_root_link = cur.parent == cur.parent.parent and cur.name in {"var", "tmp", "etc"}
-        if cur.is_symlink() and not is_os_root_link:
+        is_ancestor = cur != leaf
+        if is_link(cur) and not (is_ancestor and is_allowed_os_link(cur)):
             raise OSError("refusing symlink destination")
         if cur.parent == cur:
             break
@@ -473,7 +476,7 @@ def write_private_zip(
         atomic_replace(temporary, dest)
     finally:
         try:
-            if temporary.is_symlink() or temporary.exists():
+            if is_link(temporary) or temporary.exists():
                 temporary.unlink()
         except OSError:
             pass

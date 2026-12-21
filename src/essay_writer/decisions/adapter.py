@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -97,7 +98,17 @@ def _env_or_secret(name: str) -> str | None:
 
 def _adc_credentials_path() -> Path:
     custom = os.environ.get(CLOUDSDK_CONFIG_ENV, "").strip()
-    base = Path(custom).expanduser() if custom else (Path.home() / ".config" / "gcloud")
+    if custom:
+        base = Path(custom).expanduser()
+    elif sys.platform == "win32":
+        appdata = os.environ.get("APPDATA", "").strip()
+        base = (
+            (Path(appdata) / "gcloud")
+            if appdata
+            else (Path.home() / "AppData" / "Roaming" / "gcloud")
+        )
+    else:
+        base = Path.home() / ".config" / "gcloud"
     return base / "application_default_credentials.json"
 
 

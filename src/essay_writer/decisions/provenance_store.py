@@ -18,7 +18,7 @@ from essay_writer.decisions import audit_cache
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.claim_audit import CLAIM_VERDICT_LABELS, parse_plan_verdict_key
 from essay_writer.workspace import durable
-from essay_writer.workspace.paths import ARCHIVED_NAME, refuse_absolute_symlink_chain
+from essay_writer.workspace.paths import ARCHIVED_NAME, is_link, refuse_absolute_symlink_chain
 
 PROVENANCE_RUNS_FILENAME: Final[str] = ".decision-audit-provenance.json"
 PROVENANCE_RUNS_LOCK_FILENAME: Final[str] = ".decision-audit-provenance.lock"
@@ -450,6 +450,8 @@ def record_decision_provenance_run(
     ):
         return
     for candidate in (prov_path, lock_path):
+        if is_link(candidate):
+            return
         try:
             st = candidate.lstat()
         except FileNotFoundError:
@@ -462,6 +464,8 @@ def record_decision_provenance_run(
         durable.refuse_repo_write(prov_path)
         with durable.file_lock(lock_path, file_mode=0o600):
             if not audit_cache.is_safe_regular_dir(target_dir):
+                return
+            if is_link(prov_path):
                 return
             try:
                 st_after = prov_path.lstat()
@@ -534,6 +538,8 @@ def record_decision_source_verdicts(
     ):
         return
     for candidate in (prov_path, lock_path):
+        if is_link(candidate):
+            return
         try:
             st = candidate.lstat()
         except FileNotFoundError:
@@ -546,6 +552,8 @@ def record_decision_source_verdicts(
         durable.refuse_repo_write(prov_path)
         with durable.file_lock(lock_path, file_mode=0o600):
             if not audit_cache.is_safe_regular_dir(target_dir):
+                return
+            if is_link(prov_path):
                 return
             try:
                 st_after = prov_path.lstat()
@@ -648,27 +656,59 @@ def summarize_decision_check_details(
     dir_abs = target_dir if target_dir.is_absolute() else Path(os.path.abspath(target_dir))
     try:
         refuse_absolute_symlink_chain(dir_abs)
-        dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-        dfd = os.open(dir_abs, dir_flags)
     except OSError:
         return None
-    try:
-        prov_payload = audit_cache.read_bounded_json_dict(
-            PROVENANCE_RUNS_FILENAME,
-            max_bytes=MAX_PROVENANCE_BYTES,
-            dir_fd=dfd,
-        )
-        cache_payload = audit_cache.read_bounded_json_dict(
-            audit_cache.AUDIT_CACHE_FILENAME,
-            max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
-            dir_fd=dfd,
-        )
-        runs, _verdicts, stored_checks = _parse_provenance_payload(prov_payload)
-        loaded = audit_cache.parse_disk_cache_payload(cache_payload)
-    except (OSError, ValueError, RecursionError):
+    if is_link(dir_abs) or not audit_cache.is_safe_regular_dir(dir_abs):
         return None
-    finally:
-        os.close(dfd)
+    if hasattr(os, "O_DIRECTORY"):
+        try:
+            dir_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+            dfd = os.open(dir_abs, dir_flags)
+        except OSError:
+            return None
+        try:
+            prov_payload = audit_cache.read_bounded_json_dict(
+                PROVENANCE_RUNS_FILENAME,
+                max_bytes=MAX_PROVENANCE_BYTES,
+                dir_fd=dfd,
+            )
+            cache_payload = audit_cache.read_bounded_json_dict(
+                audit_cache.AUDIT_CACHE_FILENAME,
+                max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
+                dir_fd=dfd,
+            )
+            runs, _verdicts, stored_checks = _parse_provenance_payload(prov_payload)
+            loaded = audit_cache.parse_disk_cache_payload(cache_payload)
+        except (OSError, ValueError, RecursionError):
+            return None
+        finally:
+            os.close(dfd)
+    else:
+        try:
+            prov_child = dir_abs / PROVENANCE_RUNS_FILENAME
+            cache_child = dir_abs / audit_cache.AUDIT_CACHE_FILENAME
+            prov_payload = (
+                None
+                if is_link(prov_child)
+                else audit_cache.read_bounded_json_dict(
+                    prov_child,
+                    max_bytes=MAX_PROVENANCE_BYTES,
+                    dir_fd=None,
+                )
+            )
+            cache_payload = (
+                None
+                if is_link(cache_child)
+                else audit_cache.read_bounded_json_dict(
+                    cache_child,
+                    max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
+                    dir_fd=None,
+                )
+            )
+            runs, _verdicts, stored_checks = _parse_provenance_payload(prov_payload)
+            loaded = audit_cache.parse_disk_cache_payload(cache_payload)
+        except (OSError, ValueError, RecursionError):
+            return None
 
     papers_ranked: int | None = None
     for run in reversed(runs):

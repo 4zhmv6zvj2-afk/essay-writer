@@ -18,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar
 
 # Cross-process locks use POSIX fcntl on macOS/Linux and Win32 LockFileEx on
@@ -651,24 +651,65 @@ def is_lock_held(lock_path: Path | str) -> bool:
 
 
 _OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
+_WIN32_ALLOWED_HOME_JUNCTION_NAMES = frozenset({"documents", "desktop", "downloads", "appdata"})
+
+
+def is_link(path: Path | os.PathLike[str] | str) -> bool:
+    """Return True when ``path`` is a POSIX symlink or a Windows NTFS junction.
+
+    Uses ``Path.is_symlink()`` and ``Path.is_junction()`` instead of raw
+    ``FILE_ATTRIBUTE_REPARSE_POINT`` so OneDrive Files On-Demand cloud
+    placeholders are not misclassified as links.
+    """
+    p = Path(path)
+    if p.is_symlink():
+        return True
+    is_junction = getattr(p, "is_junction", None)
+    return bool(is_junction()) if callable(is_junction) else False
+
+
+def is_allowed_os_link(path: Path) -> bool:
+    """Return True only for OS-managed ancestor links (macOS root or Windows profile/Known-Folder).
+
+    Callers must invoke this strictly for *ancestor* directories, never for a
+    leaf target file or folder inside a workspace, install, or cache directory.
+    """
+    p = Path(path)
+    platform_name: str = sys.platform
+    if platform_name != "win32":
+        return p.is_absolute() and p.parent == p.parent.parent and p.name in _OS_ROOT_SYMLINK_NAMES
+    win_p = PureWindowsPath(str(p).replace("/", "\\"))
+    if not win_p.is_absolute():
+        return False
+    if win_p.parent == win_p.parent.parent and win_p.name.casefold() == "users":
+        return True
+    try:
+        win_home = PureWindowsPath(str(Path.home()).replace("/", "\\"))
+    except (OSError, RuntimeError):
+        return False
+    p_norm = os.path.normcase(os.path.normpath(str(win_p)))
+    home_norm = os.path.normcase(os.path.normpath(str(win_home)))
+    if p_norm == home_norm:
+        return True
+    if os.path.normcase(os.path.normpath(str(win_p.parent))) == home_norm:
+        name_folded = win_p.name.casefold()
+        if name_folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES or name_folded.startswith("onedrive"):
+            return True
+    return False
 
 
 def _is_os_root_symlink(path: Path) -> bool:
-    return (
-        path.is_absolute()
-        and path.parent == path.parent.parent
-        and path.name in _OS_ROOT_SYMLINK_NAMES
-    )
+    return is_allowed_os_link(path)
 
 
 def _refuse_symlink_lock(target: Path) -> None:
-    if target.is_symlink():
+    if is_link(target):
         raise OSError(f"{target.name} cannot be a symlink.")
     starts = (target.parent, Path.cwd()) if not target.is_absolute() else (target.parent,)
     for start in starts:
         current = start
         while True:
-            if current.is_symlink() and not _is_os_root_symlink(current):
+            if is_link(current) and not is_allowed_os_link(current):
                 raise OSError(f"{target.name} cannot live under a symlink.")
             if current.parent == current:
                 break
@@ -765,7 +806,7 @@ def _fsync_dir(directory: Path) -> None:
 
 def _publish_mode(target: Path) -> int:
     """The mode the published file keeps. A new file is 0644."""
-    if target.is_symlink():
+    if is_link(target):
         return NEW_FILE_MODE
     try:
         if target.is_file():
@@ -827,7 +868,7 @@ def replace_secret_bytes(path: Path, data: bytes) -> None:
     """
     target = Path(path)
     refuse_repo_write(target)
-    if target.is_symlink():
+    if is_link(target):
         raise OSError("refusing symlink secret path")
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{target.name}.",
@@ -843,7 +884,7 @@ def replace_secret_bytes(path: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        if target.is_symlink():
+        if is_link(target):
             raise OSError("refusing symlink secret path")
         atomic_replace(tmp_path, target)
     except BaseException:

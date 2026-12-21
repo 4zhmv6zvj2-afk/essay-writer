@@ -12,7 +12,7 @@ from typing import Any
 from essay_writer import __version__
 from essay_writer.install.first_run_host import mcp_template, serving_interpreter, writer_script
 from essay_writer.prompt_loader import text
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import is_link, replace_text
 
 PLUGIN_NAME = "essay-writer"
 SKILL_PROMPT_PATH = "vnext/antigravity_skill.md"
@@ -120,10 +120,10 @@ def render_plugin_skill() -> str:
 def _remove_legacy_agents_rules(target: Path) -> None:
     """Remove legacy rules/AGENTS.md (and empty rules/ dir) from older installs."""
     rules_dir = target / "rules"
-    if rules_dir.is_symlink() or not rules_dir.is_dir():
+    if is_link(rules_dir) or not rules_dir.is_dir():
         return
     legacy_agents = rules_dir / "AGENTS.md"
-    if legacy_agents.is_file() or legacy_agents.is_symlink():
+    if legacy_agents.is_file() or is_link(legacy_agents):
         legacy_agents.unlink()
     if not any(rules_dir.iterdir()):
         rules_dir.rmdir()
@@ -149,7 +149,7 @@ def attach_antigravity_plugin(
     skills_dir = target / "skills"
     plugin_skill_dir = skills_dir / PLUGIN_NAME
     for candidate in (target, skills_dir, plugin_skill_dir):
-        if candidate.is_symlink():
+        if is_link(candidate):
             return {
                 "ok": False,
                 "host": "antigravity",

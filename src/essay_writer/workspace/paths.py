@@ -10,15 +10,19 @@ import sys
 import threading
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Final
 
 from essay_writer.workspace.durable import (
+    is_allowed_os_link,
+    is_link,
     read_json,
     refuse_repo_write,
     replace_secret_bytes,
     replace_text,
 )
+
+__all__ = ["is_allowed_os_link", "is_link"]
 
 # A brief code such as URB7010, CS1001, or MOD1004AA, or a short id assigned from a title.
 _COURSE_CODE = r"[A-Z]{2,6}\d{3,4}(?:[A-Z]{2,8})?"
@@ -68,13 +72,20 @@ STAGE_ORDER: tuple[str, ...] = (
 CLOUD_WORKSPACE = Path("/workspace")
 
 
+def has_cloud_workspace() -> bool:
+    """True only on POSIX when the Grok Bot cloud workspace (``/workspace``) exists."""
+    if sys.platform == "win32":
+        return False
+    return CLOUD_WORKSPACE.is_dir()
+
+
 def recommended_base() -> Path | None:
     """Parent of the app store and the KB1 vault.
 
     The Grok Bot cloud computer is /workspace. There is no Documents fallback.
     A user-local save is an explicit path passed to essay_setup.
     """
-    if CLOUD_WORKSPACE.is_dir():
+    if has_cloud_workspace():
         return CLOUD_WORKSPACE / SETUP_DIRNAME
     return None
 
@@ -155,7 +166,7 @@ def _legacy_app_is_product(app: Path) -> bool:
 
 def _legacy_record(path: Path) -> bool:
     """True when setup.json is the old beside-app record for a product app folder."""
-    if path.name != "setup.json" or path.is_symlink() or not path.is_file():
+    if path.name != "setup.json" or is_link(path) or not path.is_file():
         return False
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -169,7 +180,7 @@ def _legacy_record(path: Path) -> bool:
     try:
         record_dir = path.resolve().parent
         app_raw = Path(folder).expanduser()
-        if app_raw.is_symlink():
+        if is_link(app_raw):
             return False
         app = app_raw.resolve()
         if not app.is_dir() or _is_legacy_roaming_root(app):
@@ -180,7 +191,7 @@ def _legacy_record(path: Path) -> bool:
             raw_kb1 = data.get(key)
             if isinstance(raw_kb1, str) and raw_kb1.strip():
                 kb1_raw = Path(raw_kb1.strip()).expanduser()
-                if kb1_raw.is_symlink():
+                if is_link(kb1_raw):
                     return False
                 kb1 = kb1_raw.resolve()
                 if (
@@ -216,7 +227,7 @@ def _legacy_beside_setup() -> Path | None:
         return None
     for child in children:
         if (
-            child.is_symlink()
+            is_link(child)
             or not child.is_dir()
             or child.name.startswith(".")
             or child.name in _LEGACY_SKIP
@@ -229,7 +240,7 @@ def _legacy_beside_setup() -> Path | None:
             continue
         for grand in nested:
             if (
-                grand.is_symlink()
+                is_link(grand)
                 or not grand.is_dir()
                 or grand.name.startswith(".")
                 or grand.name in _LEGACY_SKIP
@@ -244,16 +255,16 @@ def _legacy_beside_setup() -> Path | None:
 
 def _adopt_legacy_setup(legacy: Path, dest: Path) -> None:
     """Copy a product beside-app record into the home record later tools read."""
-    if legacy.is_symlink() or dest.is_symlink():
+    if is_link(legacy) or is_link(dest):
         raise OSError("refusing symlink setup adoption path")
     refuse_repo_write(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     replace_text(dest, legacy.read_text(encoding="utf-8"))
     secret = legacy.parent / "setup.secrets.json"
-    if secret.is_symlink() or not secret.is_file():
+    if is_link(secret) or not secret.is_file():
         return
     dest_secret = dest.parent / "setup.secrets.json"
-    if dest_secret.is_symlink():
+    if is_link(dest_secret):
         raise OSError("refusing symlink secret destination")
     replace_secret_bytes(dest_secret, secret.read_bytes())
 
@@ -353,7 +364,7 @@ def resolve_setup_record() -> Path | None:
         return None
     if path.is_file():
         return path
-    if CLOUD_WORKSPACE.is_dir():
+    if has_cloud_workspace():
         return None
     legacy = _legacy_beside_setup()
     if legacy is None:
@@ -373,7 +384,7 @@ def saved_setup_path() -> Path | None:
     cloud workspace, this is None; setup_record_for_run reads the file confirm
     wrote beside the chosen app folder instead.
     """
-    if CLOUD_WORKSPACE.is_dir():
+    if has_cloud_workspace():
         return CLOUD_WORKSPACE / SETUP_DIRNAME / "setup.json"
     if os.environ.get("ESSAY_WRITER_ROOT"):
         return None
@@ -763,16 +774,24 @@ def student_chat_path(raw: object) -> str:
         resolved = Path(text).expanduser()
     if refuse_internal_volume(resolved):
         return "a folder you named on this computer"
-    cloud = CLOUD_WORKSPACE
-    try:
-        tail = resolved.resolve().relative_to(cloud.resolve())
-    except (OSError, ValueError):
-        tail = None
-    if tail is not None:
-        spoken = tail.as_posix()
-        if spoken and spoken != ".":
-            return spoken
-        return "the cloud computer"
+    if text.startswith("//") or re.match(r"^[A-Za-z]:/", text):
+        win_parts = [part for part in text.split("/") if part]
+        if not text.startswith("//") and len(win_parts) >= 3 and win_parts[1].casefold() == "users":
+            if len(win_parts) >= 4 and win_parts[3].casefold() == "documents":
+                documents_tail = "/".join(win_parts[4:])
+                return f"Documents/{documents_tail}" if documents_tail else "Documents"
+        return "a folder you named on this computer"
+    if has_cloud_workspace():
+        cloud = CLOUD_WORKSPACE
+        try:
+            tail = resolved.resolve().relative_to(cloud.resolve())
+        except (OSError, ValueError):
+            tail = None
+        if tail is not None:
+            spoken = tail.as_posix()
+            if spoken and spoken != ".":
+                return spoken
+            return "the cloud computer"
     home = Path.home()
     try:
         under_home = resolved.resolve().relative_to(home.resolve())
@@ -802,17 +821,135 @@ def student_chat_path(raw: object) -> str:
     return resolved.as_posix()
 
 
+_WINDOWS_ILLEGAL_CHARS: Final[frozenset[str]] = frozenset('<>:"|?*')
+_WINDOWS_RESERVED_STEMS: Final[frozenset[str]] = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
+    {"users", "windows", "program files", "program files (x86)", "programdata"}
+)
+_ONEDRIVE_ENV_VARS: Final[tuple[str, ...]] = (
+    "OneDrive",
+    "OneDriveCommercial",
+    "OneDriveConsumer",
+)
+
+
+def _is_windows_drive_prefix(raw: str) -> bool:
+    return len(raw) >= 2 and raw[0].isascii() and raw[0].isalpha() and raw[1] == ":"
+
+
+def validate_windows_safe_segment(segment: str) -> str:
+    """Validate a single path segment for cross-platform Windows NTFS safety.
+
+    Rejects empty/parent segments, colons/NTFS Alternate Data Streams, illegal
+    Windows filename characters, ASCII control characters, trailing dots or
+    spaces, and DOS reserved device names (bare or with any extension).
+    """
+    if not isinstance(segment, str) or not segment:
+        raise ValueError("Invalid empty path segment.")
+    if segment in {".", ".."}:
+        raise ValueError(f"Invalid path segment: {segment!r}")
+    if "/" in segment or "\\" in segment:
+        raise ValueError(f"Path segment cannot contain separators: {segment!r}")
+    if any(ord(ch) <= 0x1F or ch in _WINDOWS_ILLEGAL_CHARS for ch in segment):
+        raise ValueError(f"Path segment contains characters not allowed on Windows: {segment!r}")
+    if segment.endswith((".", " ")):
+        raise ValueError(f"Path segment cannot end with a dot or space: {segment!r}")
+    stem = segment.strip().split(".", 1)[0].casefold()
+    if stem in _WINDOWS_RESERVED_STEMS:
+        raise ValueError(f"Path segment uses a reserved Windows device name: {segment!r}")
+    return segment
+
+
+def validate_windows_safe_relative_path(raw: str) -> tuple[str, ...]:
+    """Validate a relative path against Windows-unsafe prefixes, ADS, chars, and device names."""
+    if not isinstance(raw, str) or not raw:
+        raise ValueError("Invalid empty path.")
+    if any(ord(ch) <= 0x1F for ch in raw):
+        raise ValueError("Path contains forbidden control characters.")
+    if raw.startswith(("\\\\", "//")):
+        raise ValueError("UNC paths are not allowed.")
+    if _is_windows_drive_prefix(raw):
+        raise ValueError("Drive-rooted or drive-relative paths are not allowed.")
+    if raw.startswith(("/", "\\", "~")):
+        raise ValueError("Absolute paths are not allowed.")
+    normalized = raw.replace("\\", "/")
+    parts: list[str] = []
+    for raw_part in normalized.split("/"):
+        if raw_part in {"", "."}:
+            continue
+        if raw_part == "..":
+            raise ValueError("path escapes the essay folder")
+        parts.append(validate_windows_safe_segment(raw_part))
+    if not parts:
+        raise ValueError("Invalid empty path.")
+    return tuple(parts)
+
+
+def onedrive_roots() -> tuple[Path, ...]:
+    """Configured or standard OneDrive root folders under env vars or ``Path.home()``."""
+    roots: list[Path] = []
+    seen: set[str] = set()
+    for var in _ONEDRIVE_ENV_VARS:
+        raw = os.environ.get(var, "").strip()
+        if not raw:
+            continue
+        cand = Path(raw)
+        key = os.path.normcase(os.path.normpath(str(cand)))
+        if key not in seen:
+            seen.add(key)
+            roots.append(cand)
+    try:
+        home = Path.home()
+        if home.is_dir():
+            for child in home.iterdir():
+                if child.name.casefold().startswith("onedrive"):
+                    key = os.path.normcase(os.path.normpath(str(child)))
+                    if key not in seen:
+                        seen.add(key)
+                        roots.append(child)
+    except (OSError, RuntimeError):
+        pass
+    return tuple(roots)
+
+
+def _is_windows_roam_root(raw_text: str) -> bool:
+    if not raw_text:
+        return False
+    if raw_text.startswith(("\\\\", "//")):
+        win_path = PureWindowsPath(raw_text.replace("/", "\\"))
+        return win_path.drive.startswith("\\\\") and len(win_path.parts) <= 1
+    if sys.platform == "win32" or (
+        len(raw_text) >= 3
+        and raw_text[0].isascii()
+        and raw_text[0].isalpha()
+        and raw_text[1:3] in {":\\", ":/"}
+    ):
+        win_path = PureWindowsPath(raw_text.replace("/", "\\"))
+        if win_path == win_path.parent:
+            return True
+        if len(win_path.parts) == 2 and win_path.parts[1].casefold() in _WINDOWS_SYSTEM_ROOT_NAMES:
+            return True
+    return False
+
+
 def confine(base: Path, relative_name: str) -> Path:
     """Resolve relative_name inside base, or raise ValueError."""
     if not isinstance(relative_name, str) or not relative_name.strip():
         raise ValueError("missing file name")
-    raw = relative_name.strip().replace("\\", "/")
-    if raw.startswith("/") or raw.startswith("~"):
-        raise ValueError("absolute paths are not allowed")
-    parts = [part for part in raw.split("/") if part not in ("", ".")]
-    if not parts or any(part == ".." for part in parts):
-        raise ValueError("path escapes the essay folder")
-    if any("\x00" in part or part.startswith(".") for part in parts):
+    raw_input = relative_name
+    if raw_input.lstrip() != raw_input and raw_input.strip():
+        raw_input = raw_input.lstrip()
+    parts = validate_windows_safe_relative_path(raw_input)
+    if any(part.startswith(".") for part in parts):
         raise ValueError("hidden or empty path parts are not allowed")
     base_resolved = base.resolve()
     target = base_resolved.joinpath(*parts).resolve()
@@ -864,17 +1001,32 @@ def locator_target(essay_id: str, locator: str) -> tuple[str, Path | None]:
 
 
 def is_roam_root(path: Path) -> bool:
-    """True for home, whole Documents, a volume, or the Volumes folder.
+    """True for home, whole Documents, a volume, a drive/system/OneDrive root, or Volumes.
 
     A file inside those trees is not a roam root. Searching the tree is.
     """
+    raw_str = str(path)
+    if _is_windows_roam_root(raw_str):
+        return True
     try:
         resolved = path.expanduser().resolve()
     except OSError:
         resolved = Path(path.expanduser())
+    if resolved == resolved.parent or _is_windows_roam_root(str(resolved)):
+        return True
     home = Path.home().resolve()
     if resolved == home or resolved == (home / "Documents").resolve():
         return True
+    if resolved.parent == home and resolved.name.casefold().startswith("onedrive"):
+        return True
+    resolved_norm = os.path.normcase(os.path.normpath(str(resolved)))
+    for od_root in onedrive_roots():
+        try:
+            od_resolved = od_root.resolve()
+        except OSError:
+            od_resolved = od_root
+        if resolved_norm == os.path.normcase(os.path.normpath(str(od_resolved))):
+            return True
     if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
         return True
     parts = resolved.parts
@@ -896,14 +1048,11 @@ _SENSITIVE_UPLOAD_SOURCE_NAMES: Final[frozenset[str]] = frozenset(
 
 
 def _first_symlink_ancestor(path: Path, *, stop_at: Path | None = None) -> Path | None:
-    cur = Path(path)
+    leaf = Path(path)
+    cur = leaf
     while True:
-        is_os_root_link = (
-            cur.is_absolute()
-            and cur.parent == cur.parent.parent
-            and cur.name in OS_ROOT_SYMLINK_NAMES
-        )
-        if cur.is_symlink() and not is_os_root_link:
+        is_ancestor = cur != leaf
+        if is_link(cur) and not (is_ancestor and is_allowed_os_link(cur)):
             return cur
         if (stop_at is not None and cur == stop_at) or cur.parent == cur:
             break
@@ -912,27 +1061,27 @@ def _first_symlink_ancestor(path: Path, *, stop_at: Path | None = None) -> Path 
 
 
 def has_symlink_ancestor(path: Path) -> bool:
-    """Return True when ``path`` or any ancestor is a symlink (ignoring macOS /var, /tmp, /etc)."""
+    """Return True when ``path`` or any ancestor is a symlink/junction (ignoring OS ancestor links)."""
     return _first_symlink_ancestor(path) is not None
 
 
 def refuse_symlink_chain(path: Path, stop_at: Path) -> None:
-    """Reject symlinks on ``path`` or any intermediate parent down to ``stop_at``."""
+    """Reject symlinks/junctions on ``path`` or any intermediate parent down to ``stop_at``."""
     bad = _first_symlink_ancestor(path, stop_at=stop_at)
     if bad is not None:
         raise OSError(f"{bad.name or str(bad)} cannot be a symlink.")
 
 
 def refuse_absolute_symlink_chain(path: Path) -> None:
-    """Reject symlinks on ``path`` or any ancestor directory (ignoring macOS root OS links)."""
+    """Reject symlinks/junctions on ``path`` or any ancestor (ignoring OS ancestor links)."""
     bad = _first_symlink_ancestor(path)
     if bad is not None:
         raise OSError(f"{bad.name or str(bad)} cannot be a symlink.")
 
 
 def path_has_symlink_from(path: Path, root: Path) -> bool:
-    """Return True when ``root``, ``path``, or any path component beneath ``root`` is a symlink."""
-    if root.is_symlink() or path.is_symlink():
+    """Return True when ``root``, ``path``, or any component beneath ``root`` is a symlink/junction."""
+    if is_link(root) or is_link(path):
         return True
     try:
         rel = path.relative_to(root)
@@ -943,7 +1092,7 @@ def path_has_symlink_from(path: Path, root: Path) -> bool:
     cur = root
     for part in rel.parts:
         cur = cur / part
-        if cur.is_symlink():
+        if is_link(cur):
             return True
     return False
 
@@ -958,9 +1107,14 @@ def validate_upload_source_path(
     """Validate an uploaded or roll-forward source path against secrets, dotfiles, volumes, cross-essay reads, and size."""
     if refuse_internal_volume(src):
         raise ValueError("Files on protected volumes cannot be read here.")
-    if src.is_symlink():
+    if is_link(src):
         raise OSError("Uploaded files cannot be symlinks.")
     refuse_absolute_symlink_chain(src)
+    src_anchor = src.anchor
+    for part in src.parts[1:] if src_anchor else src.parts:
+        if part in {"", "."}:
+            continue
+        validate_windows_safe_segment(part)
     try:
         resolved = src.resolve(strict=True)
     except FileNotFoundError:
@@ -1029,13 +1183,11 @@ def validate_upload_source_path(
 
 def _relative_upload_parts(raw: str, *, error_message: str) -> tuple[str, tuple[str, ...]]:
     normalized = raw.replace("\\", "/")
-    if normalized.startswith("/") or normalized.startswith("~"):
-        raise ValueError("absolute paths are not allowed")
-    parts = tuple(part for part in normalized.split("/") if part not in ("", "."))
+    if not normalized.strip():
+        raise ValueError(error_message)
+    parts = validate_windows_safe_relative_path(raw)
     if not parts:
         raise ValueError(error_message)
-    if any(part == ".." for part in parts):
-        raise ValueError("File paths cannot climb out of their folder.")
     return normalized, parts
 
 
@@ -1075,14 +1227,14 @@ def resolve_upload_source_path(
             )
             loose_root = unassigned_dir()
             ws_root = workspace_root()
-            if loose_root.is_symlink() or ws_root.is_symlink():
+            if is_link(loose_root) or is_link(ws_root):
                 raise OSError("The uploads folder cannot be a symlink.")
             refuse_absolute_symlink_chain(loose_root)
             refuse_absolute_symlink_chain(ws_root)
             raw_loose = loose_root.joinpath(*rel_parts)
             if (
                 raw_loose.exists()
-                or raw_loose.is_symlink()
+                or is_link(raw_loose)
                 or _first_symlink_ancestor(raw_loose, stop_at=loose_root) is not None
             ):
                 refuse_symlink_chain(raw_loose, loose_root)
@@ -1098,7 +1250,7 @@ def resolve_upload_source_path(
             name_raw, error_message="That file name is not valid."
         )
         loose_root = unassigned_dir()
-        if loose_root.is_symlink():
+        if is_link(loose_root):
             raise OSError("The loose uploads folder cannot be a symlink.")
         refuse_absolute_symlink_chain(loose_root)
         raw_loose = loose_root.joinpath(*name_parts)
@@ -1107,7 +1259,7 @@ def resolve_upload_source_path(
     else:
         raise ValueError(missing_source_message)
 
-    if src.is_symlink():
+    if is_link(src):
         raise OSError("Uploaded files cannot be symlinks.")
     if allowed_suffixes is not None:
         folded_allowed = {suffix.lower() for suffix in allowed_suffixes}

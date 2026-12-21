@@ -9,6 +9,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -17,7 +18,7 @@ from essay_writer import __version__
 from essay_writer.diagnostics import redaction
 from essay_writer.install.first_run_host import serving_interpreter
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
-from essay_writer.workspace.paths import has_symlink_ancestor
+from essay_writer.workspace.paths import has_symlink_ancestor, is_link
 
 DSH_PACKAGE_NAME: Final[str] = "@local/essay-writer-mcp"
 DSH_WRITER_SERVER_NAME: Final[str] = "essay_writer"
@@ -92,10 +93,10 @@ def resolve_dsh_profile(profile: str | None = None, *, home: Path | None = None)
         return validate_dsh_profile_name(env_profile)
     base = Path(home).expanduser() if home is not None else dsh_home()
     profiles_dir = base / "profiles"
-    if not base.is_symlink() and not profiles_dir.is_symlink() and profiles_dir.is_dir():
+    if not is_link(base) and not is_link(profiles_dir) and profiles_dir.is_dir():
         for candidate in ("desktop", "web"):
             candidate_dir = profiles_dir / candidate
-            if not candidate_dir.is_symlink() and candidate_dir.is_dir():
+            if not is_link(candidate_dir) and candidate_dir.is_dir():
                 return candidate
     return "desktop"
 
@@ -126,6 +127,20 @@ def _is_stop_walk_root(path: Path) -> bool:
     if path.parent == path or path in _STOP_WALK_ROOTS:
         return True
     try:
+        temp_root = Path(tempfile.gettempdir()).resolve()
+        if path.resolve() == temp_root:
+            return True
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        try:
+            win_temp = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "Temp"
+            if path.resolve() == win_temp.resolve():
+                return True
+        except OSError:
+            pass
+        return False
+    try:
         st = path.lstat()
     except OSError:
         return False
@@ -154,14 +169,16 @@ def _node_executable_cli_candidates(node_raw: str) -> list[Path]:
     candidates: list[Path] = []
     seen: set[Path] = set()
     current = parent
+    cli_names = ("dsh", "dsh.cmd", "dsh.exe") if sys.platform == "win32" else ("dsh",)
     for _ in range(5):
         if _is_stop_walk_root(current):
             break
-        for rel in (("cli", "bin", "dsh"), ("runtime", "cli", "bin", "dsh")):
-            cand = current.joinpath(*rel)
-            if cand not in seen:
-                seen.add(cand)
-                candidates.append(cand)
+        for rel_prefix in (("cli", "bin"), ("runtime", "cli", "bin")):
+            for cli_name in cli_names:
+                cand = current.joinpath(*rel_prefix, cli_name)
+                if cand not in seen:
+                    seen.add(cand)
+                    candidates.append(cand)
         if current.parent == current:
             break
         current = current.parent
@@ -171,18 +188,20 @@ def _node_executable_cli_candidates(node_raw: str) -> list[Path]:
 def find_dsh_cli(*, which: Callable[[str], str | None] | None = None) -> Path | None:
     """Locate an executable DeepSeek Harness CLI without following unsafe paths.
 
-    Accepts executable CLI shims/symlinks returned by ``which("dsh")`` (such as
-    package-manager symlinks in ``/opt/homebrew/bin``), the default macOS app
-    binary, or a sibling ``cli/bin/dsh`` derived from ``DSH_NODE_EXECUTABLE``
-    (stopping at ``/`` or world-writable/temp roots), while rejecting
+    Accepts executable CLI shims/symlinks returned by ``which("dsh")`` (plus
+    ``dsh.cmd`` / ``dsh.exe`` on Windows), the default macOS app binary, or a
+    sibling ``cli/bin/dsh`` derived from ``DSH_NODE_EXECUTABLE`` (stopping at
+    ``/``, drive roots, or world-writable/temp roots), while rejecting
     non-executable files and paths containing control characters.
     """
     finder = which or shutil.which
-    found = finder("dsh")
-    if isinstance(found, str) and found.strip() and not _has_control_chars(found):
-        cand = Path(found.strip()).expanduser()
-        if _is_usable_cli(cand):
-            return cand
+    names = ("dsh", "dsh.cmd", "dsh.exe") if sys.platform == "win32" else ("dsh",)
+    for name in names:
+        found = finder(name)
+        if isinstance(found, str) and found.strip() and not _has_control_chars(found):
+            cand = Path(found.strip()).expanduser()
+            if _is_usable_cli(cand):
+                return cand
     if _is_usable_cli(DSH_DEFAULT_APP_CLI):
         return DSH_DEFAULT_APP_CLI
     node_exe = os.environ.get("DSH_NODE_EXECUTABLE", "")
@@ -399,7 +418,7 @@ def _profile_symlink_error(home: Path, profile: str) -> str | None:
     profile_dir = profiles_dir / profile
     pkg_path = profile_dir / "package.json"
     for candidate in (home, profiles_dir, profile_dir, pkg_path):
-        if candidate.is_symlink():
+        if is_link(candidate):
             return "DeepSeek Harness profile path cannot be a symbolic link."
     if has_symlink_ancestor(pkg_path) or has_symlink_ancestor(Path(os.path.abspath(str(pkg_path)))):
         return "DeepSeek Harness profile path cannot live under a symbolic link."
@@ -448,7 +467,7 @@ def dsh_reviewer_enabled(bundle_dir: Path) -> bool:
     Defaults to ``True`` when the patch file is missing, unreadable, or symlinked.
     """
     patch_path = Path(bundle_dir).expanduser() / "cordis.patch.yml"
-    if patch_path.is_symlink() or has_symlink_ancestor(patch_path):
+    if is_link(patch_path) or has_symlink_ancestor(patch_path):
         return True
     if not patch_path.is_file():
         return True
@@ -518,7 +537,7 @@ def attach_dsh_plugin(
             "reason": "DeepSeek Harness plugin path cannot be or live under a symbolic link.",
         }
     for candidate in (target, locale_dir, *bundle_files):
-        if candidate.is_symlink():
+        if is_link(candidate):
             return {
                 "ok": False,
                 "host": "dsh",

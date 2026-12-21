@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -26,6 +27,8 @@ from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
+    is_allowed_os_link,
+    is_link,
     refuse_repo_write,
     replace_bytes,
     replace_text,
@@ -105,6 +108,8 @@ def _process_home() -> Path:
 
 def _one_mounted_mac_home() -> Path | None:
     """One Mac home already visible on this computer. Never creates /Users."""
+    if sys.platform == "win32":
+        return None
     users = Path("/Users")
     if not users.is_dir():
         return None
@@ -244,7 +249,7 @@ def _folder_on_friend_mac(
             return None, "mac-not-mounted"
         tail = folder.resolve().relative_to(process.resolve())
         return home / tail, None
-    if under(folder, cloud):
+    if essay_paths.has_cloud_workspace() and under(folder, cloud):
         return None, "mac-not-mounted"
     return folder, None
 
@@ -337,16 +342,14 @@ def choose_mac_handoff(
     return result
 
 
-_MAC_OS_ROOT_SYMLINKS = frozenset({"var", "tmp", "etc"})
-
-
 def _has_symlink_ancestor(path: Path) -> bool:
-    """True if ``path`` or any ancestor (ignoring macOS /var, /tmp, /etc root links) is a symlink."""
-    cur = path
+    """True if ``path`` or any ancestor (ignoring OS ancestor links) is a symlink or junction."""
+    leaf = path
+    cur = leaf
     while True:
-        is_os_root_link = cur.parent == cur.parent.parent and cur.name in _MAC_OS_ROOT_SYMLINKS
+        is_ancestor = cur != leaf
         try:
-            if cur.is_symlink() and not is_os_root_link:
+            if is_link(cur) and not (is_ancestor and is_allowed_os_link(cur)):
                 return True
         except OSError:
             return True
@@ -393,7 +396,16 @@ def _validate_mac_handoff_dir(
             system_exact.add(candidate)
     if resolved in system_exact:
         return "Choose a dedicated Mac handoff folder, not a system directory."
-    for tree in _SYSTEM_TREE_ROOTS:
+    win_trees: list[Path] = []
+    if sys.platform == "win32":
+        sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
+        win_trees.append(sys_root)
+        for env_key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
+            raw_env = os.environ.get(env_key, "").strip()
+            if raw_env:
+                win_trees.append(Path(raw_env))
+        win_trees.extend(essay_paths.onedrive_roots())
+    for tree in (*_SYSTEM_TREE_ROOTS, *win_trees):
         try:
             tree_resolved = tree.resolve()
         except OSError:
@@ -409,7 +421,7 @@ def _validate_mac_handoff_dir(
     ):
         return "Choose a Mac handoff folder outside the KB1 folder."
     workspace_roots = [workspace_root()]
-    if essay_paths.CLOUD_WORKSPACE.is_dir():
+    if essay_paths.has_cloud_workspace():
         workspace_roots.append(essay_paths.CLOUD_WORKSPACE)
     for root in workspace_roots:
         try:
@@ -668,7 +680,7 @@ def ensure_sequence_mac_folder(
 
 def essay_id_from_deliverable_path(source: Path) -> str | None:
     """Sequence id when source sits under Essay-writer/<module>/versions/<n>."""
-    if source.is_symlink():
+    if is_link(source):
         return None
     try:
         root = (workspace_root() / essay_paths.SETUP_DIRNAME).resolve()
@@ -695,7 +707,7 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         expanded = target.expanduser()
     except OSError:
         return
-    if expanded.is_symlink() or not expanded.is_file():
+    if is_link(expanded) or not expanded.is_file():
         return
     try:
         resolved = expanded.resolve()
@@ -745,9 +757,8 @@ def _safe_mac_candidate(raw: str) -> str | None:
         return None
     if internal_volume(expanded) or repo_save_refused(expanded):
         return None
-    for candidate in (expanded, *expanded.parents):
-        if candidate.is_symlink():
-            return None
+    if _has_symlink_ancestor(expanded):
+        return None
     try:
         resolved = expanded.resolve()
         for root in (workspace_root(), kb1_root()):
@@ -935,7 +946,7 @@ def copy_deliverable_to_mac(
         files = [
             child
             for child in sorted(path.iterdir())
-            if not child.is_symlink()
+            if not is_link(child)
             and child.is_file()
             and child.suffix.lower() in DELIVERABLE_SUFFIXES
         ]
@@ -1019,7 +1030,7 @@ def copy_deliverable_to_mac(
     try:
         folder.mkdir(parents=True, exist_ok=True)
         target = folder / path.name
-        if target.is_symlink():
+        if is_link(target):
             return {
                 "ok": False,
                 "copied": False,

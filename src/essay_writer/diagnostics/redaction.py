@@ -126,6 +126,18 @@ _VOLUME_PATH = re.compile(
     r"""(?<![A-Za-z0-9._-])(?:/private)?/Volumes/(?:[^/\s"'`,;}\])<>\\]+(?: [^/\s"'`,;}\])<>\\.:]+){0,3}(?=/)|[^/\s"'`,;}\])<>\\]+)""",
     re.IGNORECASE,
 )
+_WIN_HOME_PATH = re.compile(
+    r"""(?<![A-Za-z0-9._-])[A-Za-z]:[\\/]+Users[\\/]+[^\\/\s"'`,;}\])<>]+""",
+    re.IGNORECASE,
+)
+_WIN_UNC_PATH = re.compile(
+    r"""(?<![A-Za-z0-9._:\\-])(?:\\\\|\\{4})[A-Za-z0-9][A-Za-z0-9._-]+[\\/]+[^\\/\s"'`,;}\])<>]+""",
+    re.IGNORECASE,
+)
+_WIN_DRIVE_PATH = re.compile(
+    r"""(?<![A-Za-z0-9._-])[A-Za-z]:[\\/]+(?:OneDrive[^\\/\s"'`,;}\])<>]*(?:[ ]+-[ ]+[^\\/\s"'`,;}\])<>]+)?|[^\\/\s"'`,;}\])<>]+)""",
+    re.IGNORECASE,
+)
 _GITHUB_PAT = re.compile(r"\bgithub_pat_[A-Za-z0-9_]{16,}\b")
 _GITHUB_TOKEN = re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\b")
 _AWS_KEY = re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")
@@ -479,10 +491,13 @@ def _mask_known_patterns(text: str) -> str:
 
 
 def redact_text(text: str) -> str:
-    """Redact absolute home/volume paths, emails, and common secret tokens."""
+    """Redact absolute home/volume/Windows/UNC paths, emails, and common secret tokens."""
     if not isinstance(text, str) or not text:
         return ""
     cleaned = _mask_known_patterns(text)
+    cleaned = _WIN_HOME_PATH.sub("<home>", cleaned)
+    cleaned = _WIN_UNC_PATH.sub("<volume>", cleaned)
+    cleaned = _WIN_DRIVE_PATH.sub("<volume>", cleaned)
     cleaned = _VOLUME_PATH.sub("<volume>", cleaned)
     cleaned = _HOME_PATH.sub("<home>", cleaned)
     return cleaned

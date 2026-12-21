@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Final
 
 from mcp import types
@@ -55,9 +55,11 @@ from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
     STATE_FILENAME,
     confine,
+    is_link,
     refuse_absolute_symlink_chain,
     refuse_symlink_chain,
     resolve_upload_source_path,
+    validate_windows_safe_relative_path,
     work_dir,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
@@ -84,16 +86,6 @@ _INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
         *(name.casefold() for name in SETUP_SENSITIVE_FILES),
     }
 )
-_WINDOWS_RESERVED_STEMS: Final[frozenset[str]] = frozenset(
-    {
-        "con",
-        "prn",
-        "aux",
-        "nul",
-        *(f"com{i}" for i in range(1, 10)),
-        *(f"lpt{i}" for i in range(1, 10)),
-    }
-)
 _MAX_UPLOAD_FILENAME_CHARS: Final[int] = 200
 _BLOCKED_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
     tuple(part.casefold() for part in root.parts)
@@ -109,6 +101,17 @@ _BLOCKED_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
         Path("/dev"),
     )
 )
+_BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "system volume information",
+        "$recycle.bin",
+        "recovery",
+    }
+)
 
 
 def _refuse_system_source_path(src: Path) -> None:
@@ -118,6 +121,23 @@ def _refuse_system_source_path(src: Path) -> None:
     except OSError:
         pass
     for candidate in candidates:
+        raw_text = str(candidate)
+        if raw_text.startswith(("\\\\", "//")):
+            raise ValueError("Cannot upload files from network UNC paths.")
+        if (
+            len(raw_text) >= 3
+            and raw_text[0].isascii()
+            and raw_text[0].isalpha()
+            and raw_text[1:3] in {":\\", ":/"}
+        ):
+            win_path = PureWindowsPath(raw_text.replace("/", "\\"))
+            if win_path == win_path.parent:
+                raise ValueError("Cannot upload files from a drive root.")
+            if (
+                len(win_path.parts) >= 2
+                and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
+            ):
+                raise ValueError("Cannot upload files from operating-system directories.")
         if not candidate.is_absolute():
             continue
         folded_parts = tuple(part.casefold() for part in candidate.parts)
@@ -142,7 +162,7 @@ def _upload_file_to_vnext_folder(
     """Copy a student's brief or PDF directly into the ordinary vNext essay folder."""
     confine_db_path_for_sequence(seq_id, optional_db_path(args))
     dest_root = work_dir(seq_id)
-    if dest_root.is_symlink():
+    if is_link(dest_root):
         raise OSError("The essay folder cannot be a symlink.")
     refuse_absolute_symlink_chain(dest_root)
     refuse_repo_write(dest_root)
@@ -176,8 +196,7 @@ def _upload_file_to_vnext_folder(
             or len(part.encode("utf-8")) > _MAX_UPLOAD_FILENAME_CHARS
         ):
             raise ValueError("Target filename is too long (maximum 200 characters).")
-        if part.strip().split(".", 1)[0].casefold() in _WINDOWS_RESERVED_STEMS:
-            raise ValueError("Target filename uses a reserved operating-system device name.")
+    validate_windows_safe_relative_path(target_rel)
     dest_root.mkdir(parents=True, exist_ok=True)
     target = confine(dest_root, target_rel.strip())
     refuse_symlink_chain(target, dest_root)
@@ -219,11 +238,11 @@ def _upload_file_to_vnext_folder(
 
 def _list_ordinary_folder_files(folder: Path) -> list[str]:
     """List visible student files inside a vNext essay folder (excluding sequence.db and hidden files)."""
-    if folder.is_symlink() or not folder.is_dir():
+    if is_link(folder) or not folder.is_dir():
         return []
     found: list[str] = []
     for item in sorted(folder.iterdir(), key=lambda p: p.name):
-        if item.is_symlink() or not item.is_file():
+        if is_link(item) or not item.is_file():
             continue
         if item.name.startswith(".") or item.name == SEQUENCE_DB_NAME:
             continue
