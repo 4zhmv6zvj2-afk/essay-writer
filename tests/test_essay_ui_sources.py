@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -1450,11 +1451,12 @@ def test_load_sources_html_os_root_symlink_and_enotdir_fail_closed(tmp_path: Pat
 
     # Real path through /tmp (which is a symlink to private/tmp on macOS and returns ENOTDIR
     # on open(..., O_DIRECTORY | O_NOFOLLOW)).
-    content = "<!doctype html><html><body>Root link ok</body></html>"
-    with tempfile.TemporaryDirectory(dir="/tmp", prefix="ew-ui-rootlink-") as td:
-        html_path = Path(td) / "sources.html"
-        html_path.write_text(content, encoding="utf-8")
-        assert load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_path)}) == content
+    if sys.platform != "win32":
+        content = "<!doctype html><html><body>Root link ok</body></html>"
+        with tempfile.TemporaryDirectory(dir="/tmp", prefix="ew-ui-rootlink-") as td:
+            html_path = Path(td) / "sources.html"
+            html_path.write_text(content, encoding="utf-8")
+            assert load_sources_html(env={UI_SOURCES_ENV_VAR: str(html_path)}) == content
 
     # A non-symlink regular file that causes ENOTDIR must still fail closed even when named "tmp".
     fake_root = tmp_path / "fake_root"

@@ -456,24 +456,45 @@ def test_merge_build_toml_refuses_invalid_toml_without_corrupting_file(tmp_path:
 # ---------------------------------------------------------------------------
 
 _PROBE_LOCK_CODE = """
-import fcntl, sys
-handle = open(sys.argv[1], "a+b")
+import sys
+from pathlib import Path
+from essay_writer.workspace import durable
+
+lock_path = Path(sys.argv[1])
+fd = durable.os.open(
+    lock_path,
+    durable.os.O_RDWR
+    | durable.os.O_CREAT
+    | getattr(durable.os, "O_BINARY", 0)
+    | getattr(durable.os, "O_NOINHERIT", 0),
+    0o600,
+)
 try:
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError:
-    print("busy")
-else:
-    print("acquired")
-    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    try:
+        durable.try_flock_nonblocking(fd)
+    except OSError:
+        print("busy")
+    else:
+        print("acquired")
+        durable.unlock_fd(fd)
+finally:
+    durable.os.close(fd)
 """
 
 
 def _probe_lock_state(path: Path) -> str:
+    env = os.environ.copy()
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (src, existing) if part)
     proc = subprocess.run(
         [sys.executable, "-c", _PROBE_LOCK_CODE, str(path)],
+        env=env,
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return proc.stdout.strip()
 
@@ -531,21 +552,23 @@ def test_apply_update_keeps_lock_held_across_health_and_antigravity_refresh(
 def test_update_lock_hardens_dir_permissions_and_rejects_unsafe_lock_dirs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Default lock dir created with 0o700 and pre-existing 0o755 tightened to 0o700.
+    # Default lock dir created with 0o700 and pre-existing 0o755 tightened to 0o700 (POSIX).
     monkeypatch.delenv("ESSAY_WRITER_UPDATE_LOCK", raising=False)
     default_dir = update._lock_path().parent
     with update._update_lock():
-        assert stat.S_IMODE(default_dir.lstat().st_mode) == 0o700
+        if sys.platform != "win32":
+            assert stat.S_IMODE(default_dir.lstat().st_mode) == 0o700
 
-    os.chmod(default_dir, 0o755)  # noqa: S103 - intentionally test tightening permissive mode
-    with update._update_lock():
-        assert stat.S_IMODE(default_dir.lstat().st_mode) == 0o700
-
-    # Group/world-writable lock dir is refused.
-    os.chmod(default_dir, 0o777)  # noqa: S103 - intentionally test refusing world-writable dir
-    with pytest.raises(update.UpdateError, match="unsafe permissions"):
+    if sys.platform != "win32":
+        os.chmod(default_dir, 0o755)  # noqa: S103 - intentionally test tightening permissive mode
         with update._update_lock():
-            pass
+            assert stat.S_IMODE(default_dir.lstat().st_mode) == 0o700
+
+        # Group/world-writable lock dir is refused.
+        os.chmod(default_dir, 0o777)  # noqa: S103 - intentionally test refusing world-writable dir
+        with pytest.raises(update.UpdateError, match="unsafe permissions"):
+            with update._update_lock():
+                pass
 
     # Non-directory lock parent is refused.
     file_parent = tmp_path / "not-a-dir"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -271,38 +272,39 @@ def test_a_broken_licence_input_reports_and_writes_nothing(case_id, tmp_path):
     assert any("Apache License" in problem for problem in problems)
     assert _snapshot(apache) == before
 
-    if os.geteuid() == 0:
-        pytest.skip("an unreadable file cannot be planted as root")
-    unreadable = _valid_tree(tmp_path / "unreadable")
-    license_path = unreadable / "LICENSE"
-    project_path = unreadable / "pyproject.toml"
-    license_path.chmod(0o000)
-    try:
-        before = _snapshot(unreadable)
-        problems = _license_problems(unreadable)
-        assert problems
-        assert any("LICENSE" in problem for problem in problems)
-        assert _snapshot(unreadable) == before
-        assert not (unreadable / "NOTICE").exists()
-        assert not (unreadable / "LICENSE.txt").exists()
-    finally:
-        license_path.chmod(0o644)
-    project_path.chmod(0o000)
-    try:
-        before = _snapshot(unreadable)
-        problems = _license_problems(unreadable)
-        assert any("pyproject.toml" in problem for problem in problems)
-        assert _snapshot(unreadable) == before
-        invented = []
-        for path in unreadable.rglob("*"):
-            if not path.is_file():
-                continue
-            try:
-                text_written = path.read_text(encoding="utf-8")
-            except OSError:
-                continue
-            if "GNU AFFERO GENERAL PUBLIC LICENSE" in text_written:
-                invented.append(path.name)
-        assert invented == ["LICENSE"]
-    finally:
-        project_path.chmod(0o644)
+    if sys.platform != "win32":
+        if os.geteuid() == 0:
+            pytest.skip("an unreadable file cannot be planted as root")
+        unreadable = _valid_tree(tmp_path / "unreadable")
+        license_path = unreadable / "LICENSE"
+        project_path = unreadable / "pyproject.toml"
+        license_path.chmod(0o000)
+        try:
+            before = _snapshot(unreadable)
+            problems = _license_problems(unreadable)
+            assert problems
+            assert any("LICENSE" in problem for problem in problems)
+            assert _snapshot(unreadable) == before
+            assert not (unreadable / "NOTICE").exists()
+            assert not (unreadable / "LICENSE.txt").exists()
+        finally:
+            license_path.chmod(0o644)
+        project_path.chmod(0o000)
+        try:
+            before = _snapshot(unreadable)
+            problems = _license_problems(unreadable)
+            assert any("pyproject.toml" in problem for problem in problems)
+            assert _snapshot(unreadable) == before
+            invented = []
+            for path in unreadable.rglob("*"):
+                if not path.is_file():
+                    continue
+                try:
+                    text_written = path.read_text(encoding="utf-8")
+                except OSError:
+                    continue
+                if "GNU AFFERO GENERAL PUBLIC LICENSE" in text_written:
+                    invented.append(path.name)
+            assert invented == ["LICENSE"]
+        finally:
+            project_path.chmod(0o644)

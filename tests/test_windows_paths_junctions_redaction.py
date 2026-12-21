@@ -57,6 +57,8 @@ def _make_junction(link: Path, target: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert proc.returncode == 0, f"mklink /J failed: {proc.stdout!r} {proc.stderr!r}"
 

@@ -80,6 +80,8 @@ def epoch_from_env_or_git(root: Path | None = None) -> int:
             ["git", "-C", str(root), "log", "-1", "--format=%ct"],
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         ).strip()
     except (OSError, subprocess.SubprocessError):
         out = ""

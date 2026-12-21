@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -174,11 +175,12 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     cli_which = _make_fake_cli(tmp_path / "bin" / "dsh")
     assert dsh_plugin.find_dsh_cli(which=lambda _n: str(cli_which)) == cli_which
 
-    # Non-executable which result is ignored.
-    non_exec = tmp_path / "bin" / "dsh-noexec"
-    non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
-    non_exec.chmod(0o644)
-    assert dsh_plugin.find_dsh_cli(which=lambda _n: str(non_exec)) is None
+    # Non-executable which result is ignored (POSIX execute bit).
+    if sys.platform != "win32":
+        non_exec = tmp_path / "bin" / "dsh-noexec"
+        non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
+        non_exec.chmod(0o644)
+        assert dsh_plugin.find_dsh_cli(which=lambda _n: str(non_exec)) is None
 
     # Unsafe control char in which result is ignored.
     assert dsh_plugin.find_dsh_cli(which=lambda _n: f"{cli_which}\n--bad") is None
@@ -198,19 +200,20 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(node_exe))
     assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == derived_cli
 
-    # Upward walk stops before world-writable / temp roots.
-    ww_root = tmp_path / "world-writable"
-    ww_root.mkdir()
-    ww_root.chmod(0o777)
-    try:
-        decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
-        ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")
-        candidates = dsh_plugin._node_executable_cli_candidates(str(ww_node))
-        assert decoy_cli not in candidates
-        monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(ww_node))
-        assert dsh_plugin.find_dsh_cli(which=lambda _n: None) is None
-    finally:
-        ww_root.chmod(0o700)
+    # Upward walk stops before world-writable / temp roots (POSIX mode bits).
+    if sys.platform != "win32":
+        ww_root = tmp_path / "world-writable"
+        ww_root.mkdir()
+        ww_root.chmod(0o777)
+        try:
+            decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
+            ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")
+            candidates = dsh_plugin._node_executable_cli_candidates(str(ww_node))
+            assert decoy_cli not in candidates
+            monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(ww_node))
+            assert dsh_plugin.find_dsh_cli(which=lambda _n: None) is None
+        finally:
+            ww_root.chmod(0o700)
 
 
 def test_dsh_launch_entry_and_single_quote_yaml_escaping(

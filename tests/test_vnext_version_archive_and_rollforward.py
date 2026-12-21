@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -1793,14 +1794,16 @@ def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
     v2_folder = work_dir(r2["essay_id"])
     for name in private_sidecars:
         assert not (v2_folder / name).exists(), f"normal roll-forward leaked {name}"
-        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+        if sys.platform != "win32":
+            assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
 
     # Fresh-start roll-forward also excludes all 0600 Decision AI sidecars and locks.
     r3 = roll_forward_sequence(v1_id, fresh_start=True)
     v3_folder = work_dir(r3["essay_id"])
     for name in private_sidecars:
         assert not (v3_folder / name).exists(), f"fresh_start roll-forward leaked {name}"
-        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+        if sys.platform != "win32":
+            assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
 
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
 

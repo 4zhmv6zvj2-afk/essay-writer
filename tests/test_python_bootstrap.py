@@ -566,6 +566,8 @@ def test_bootstrap_modules_stay_python_3_12_compatible_and_report_python_too_old
             env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         assert proc.returncode == 3

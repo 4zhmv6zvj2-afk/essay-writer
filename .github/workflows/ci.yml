@@ -361,21 +361,205 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
-      - name: Pytest (Windows core suite)
+      - name: Pytest (standalone packages)
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
           PYTHONUTF8: "1"
         run: >-
           python -m pytest -q --tb=short
-          tests/test_windows_core_durability.py
-          tests/test_windows_paths_junctions_redaction.py
-          tests/test_durable_state.py
-          tests/test_hygiene.py
-          tests/test_import_graph.py
-          tests/test_version_policy.py
-          tests/test_sdist_complete.py
-          tests/test_incident.py
+          tests/camp_cite
+          tests/test_essay_ui_sources.py
+          tests/test_essay_ui_activity.py
+          tests/test_ui_writing_sheet.py
+          tests/test_ui_draft.py
           tests/test_decision_model.py
+      - name: Pytest (full suite)
+        env:
+          ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
+          PYTHONUTF8: "1"
+        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --tb=short
+      - name: Build and smoke-test Windows wheel (live stdio MCP)
+        shell: pwsh
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          python -m build --no-isolation --wheel --outdir dist
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheelVenv = Join-Path $env:RUNNER_TEMP "wheel-venv"
+          if (Test-Path -LiteralPath $wheelVenv) { Remove-Item -LiteralPath $wheelVenv -Recurse -Force }
+          python -m venv $wheelVenv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheelPy = Join-Path $wheelVenv "Scripts\python.exe"
+          & $wheelPy -m pip install --require-hashes -r requirements-runtime.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wheel = (Get-Item "dist\*.whl" | Select-Object -First 1).FullName
+          if (-not $wheel) { throw "built wheel not found in dist\" }
+          & $wheelPy -m pip install --no-deps $wheel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            @'
+          import anyio
+          import json
+          import os
+          import pathlib
+          import shutil
+          import sys
+          import tempfile
+          from mcp import ClientSession
+          from mcp.client.stdio import StdioServerParameters, stdio_client
+
+          import camp_cite
+          import decision_model
+          import essay_ui
+          import essay_writer
+          from essay_writer.citations.referencing_guide import read_handbook
+          from essay_writer.runtime_data import tip_sheet_text
+
+          camp_pkg = pathlib.Path(camp_cite.__file__).parent
+          for name in (
+              "py.typed",
+              "styles/harvard_ctr/style.json",
+              "styles/apa7/style.json",
+              "styles/harvard_au/style.json",
+          ):
+              assert (camp_pkg / name).is_file(), f"wheel is missing camp_cite/{name}"
+          assert camp_cite.get_style("harvard_ctr").metadata.style_id == "harvard_ctr"
+          assert camp_cite.get_style("apa7").metadata.style_id == "apa7"
+          assert camp_cite.get_style("harvard_au").metadata.style_id == "harvard_au"
+          assert camp_cite.get_style("unsw_harvard").metadata.style_id == "harvard_au"
+
+          dm_pkg = pathlib.Path(decision_model.__file__).parent
+          for name in ("py.typed", "README.md"):
+              assert (dm_pkg / name).is_file(), f"wheel is missing decision_model/{name}"
+          assert decision_model.make_sentinel_question().question_id == decision_model.SENTINEL_QUESTION_ID
+          assert decision_model.CheckSpec(
+              spec_id="smoke_check",
+              mode="binary",
+              instructions="Smoke check?",
+          ).to_question().kind == "noul"
+
+          ui_pkg = pathlib.Path(essay_ui.__file__).parent
+          for name in ("py.typed", "assets/sources.html"):
+              assert (ui_pkg / name).is_file(), f"wheel is missing essay_ui/{name}"
+          ui_html = essay_ui.load_sources_html(env={})
+          assert 0 < len(ui_html.encode("utf-8")) <= essay_ui.MAX_UI_HTML_BYTES
+
+          package = pathlib.Path(essay_writer.__file__).parent
+          for name in (
+              "FIRST-RUN.txt",
+              "_vendor/VENDOR.json",
+              "prompts/vnext/instructions.md",
+              "prompts/vnext/antigravity_skill.md",
+              "runtime/mcp.config.json",
+              "runtime/mid-status.md",
+              "runtime/referencing-harvard.md",
+          ):
+              assert (package / name).is_file(), f"wheel is missing {name}"
+          assert not (package.parents[1] / "docs" / "templates" / "mid-status.md").is_file()
+
+          assert "start:" in tip_sheet_text()
+          checked = read_handbook()
+          assert checked["checked"] is True, checked
+          assert checked["endnote"] == "Harvard", checked
+
+          smoke_home = pathlib.Path(tempfile.mkdtemp(prefix="ew-win-wheel-home-"))
+          smoke_ws = pathlib.Path(tempfile.mkdtemp(prefix="ew-win-wheel-ws-"))
+          smoke_env = {
+              k: v
+              for k, v in os.environ.items()
+              if k.upper()
+              in {
+                  "PATH",
+                  "SYSTEMROOT",
+                  "WINDIR",
+                  "COMSPEC",
+                  "PATHEXT",
+                  "TEMP",
+                  "TMP",
+                  "VIRTUAL_ENV",
+              }
+          }
+          smoke_env["HOME"] = str(smoke_home)
+          smoke_env["USERPROFILE"] = str(smoke_home)
+          smoke_env["APPDATA"] = str(smoke_home / "AppData" / "Roaming")
+          smoke_env["LOCALAPPDATA"] = str(smoke_home / "AppData" / "Local")
+          smoke_env["ESSAY_WRITER_ROOT"] = str(smoke_ws)
+          smoke_env["PYTHONUTF8"] = "1"
+
+          async def _check_default_stdio() -> tuple[list[str], list[str]]:
+              writer_params = StdioServerParameters(
+                  command=sys.executable, args=["-m", "essay_writer"], env=smoke_env
+              )
+              reviewer_params = StdioServerParameters(
+                  command=sys.executable, args=["-m", "essay_writer", "--reviewer"], env=smoke_env
+              )
+              async with stdio_client(writer_params) as (w_read, w_write):
+                  async with ClientSession(w_read, w_write) as writer:
+                      w_init = await writer.initialize()
+                      assert w_init.instructions and len(w_init.instructions.encode("utf-8")) < 6144
+                      w_tools = [t.name for t in (await writer.list_tools()).tools]
+                      assert w_tools == [
+                          "essay_project",
+                          "essay_intake",
+                          "essay_research",
+                          "essay_draft",
+                          "essay_compile",
+                          "essay_system",
+                          "camp_cite",
+                          "essay_ui_sources_state",
+                          "essay_ui_writing_sheet",
+                          "essay_ui_draft_state",
+                          "essay_ui_draft_edit_sentence",
+                      ], w_tools
+                      w_resources = (await writer.list_resources()).resources
+                      assert [str(r.uri) for r in w_resources] == [
+                          "ui://essay-writer/sources.html"
+                      ], w_resources
+                      ui_doc = await writer.read_resource("ui://essay-writer/sources.html")
+                      assert ui_doc.contents and ui_doc.contents[0].mime_type == "text/html;profile=mcp-app", ui_doc
+                      listed = await writer.call_tool("essay_project", {"action": "list"})
+                      assert listed.is_error is False, listed
+
+              async with stdio_client(reviewer_params) as (r_read, r_write):
+                  async with ClientSession(r_read, r_write) as reviewer:
+                      await reviewer.initialize()
+                      r_listed = (await reviewer.list_tools()).tools
+                      r_tools = [t.name for t in r_listed]
+                      assert r_tools == ["essay_review"], r_tools
+                      r_schema = (
+                          getattr(r_listed[0], "input_schema", None)
+                          or getattr(r_listed[0], "inputSchema", None)
+                          or {}
+                      )
+                      r_props = r_schema.get("properties", {}) if isinstance(r_schema, dict) else {}
+                      assert "ir_sha256" in r_props, r_props
+                      assert "ir_sha256" not in r_schema.get("required", []), r_schema
+              return w_tools, r_tools
+
+          try:
+              writer_tools, reviewer_tools = anyio.run(_check_default_stdio)
+          finally:
+              shutil.rmtree(smoke_home, ignore_errors=True)
+              shutil.rmtree(smoke_ws, ignore_errors=True)
+          print(
+              "windows wheel smoke ok:",
+              json.dumps(
+                  {
+                      "version": essay_writer.__version__,
+                      "package": str(package),
+                      "handbook": checked["endnote"],
+                      "writer_tools": writer_tools,
+                      "reviewer_tools": reviewer_tools,
+                  }
+              ),
+          )
+          '@ | & $wheelPy -
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
 
   artifacts:
     name: Build and test the shipped artifacts

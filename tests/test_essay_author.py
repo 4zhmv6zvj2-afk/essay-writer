@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -476,21 +477,22 @@ def test_a_broken_author_input_reports_and_writes_nothing(case_id, tmp_path):
     assert _snapshot(a_directory) == before
     assert (a_directory / "pyproject.toml").is_dir()
 
-    if os.geteuid() == 0:
-        pytest.skip("an unreadable file cannot be planted as root")
-    unreadable = tmp_path / "unreadable"
-    unreadable.mkdir()
-    project_path = unreadable / "pyproject.toml"
-    project_path.write_bytes(PYPROJECT.read_bytes())
-    project_path.chmod(0o000)
-    try:
-        before = _snapshot(unreadable)
-        problems = author_problems(unreadable)
-        assert problems
-        assert any("pyproject.toml" in problem for problem in problems)
-        assert _snapshot(unreadable) == before
-    finally:
-        project_path.chmod(0o644)
+    if sys.platform != "win32":
+        if os.geteuid() == 0:
+            pytest.skip("an unreadable file cannot be planted as root")
+        unreadable = tmp_path / "unreadable"
+        unreadable.mkdir()
+        project_path = unreadable / "pyproject.toml"
+        project_path.write_bytes(PYPROJECT.read_bytes())
+        project_path.chmod(0o000)
+        try:
+            before = _snapshot(unreadable)
+            problems = author_problems(unreadable)
+            assert problems
+            assert any("pyproject.toml" in problem for problem in problems)
+            assert _snapshot(unreadable) == before
+        finally:
+            project_path.chmod(0o644)
 
     for root in (missing, malformed, not_utf8, no_table, a_directory):
         for path in root.rglob("*"):
