@@ -1870,3 +1870,94 @@ def test_compiled_sources_html_a11y_and_locale_contract() -> None:
         "节",
     ):
         assert copy in decoded, f"Missing expected student-facing copy in compiled HTML: {copy}"
+
+
+def test_compiled_sources_html_module_version_picker_contract() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+
+    for removed_copy in (
+        "Previous version (read-only)",
+        "舊版本（唯讀）",
+        "旧版本（只读）",
+    ):
+        assert removed_copy not in decoded, f"Unused label leaked into sources.html: {removed_copy}"
+
+    header_start = html.find('<header class="toolbar">')
+    header_end = html.find("</header>")
+    assert header_start != -1 and header_end > header_start
+    toolbar_html = html[header_start:header_end]
+
+    top_start = toolbar_html.find('<div class="toolbar-top">')
+    tab_row_start = toolbar_html.find('<div id="tab-row"')
+    assert top_start != -1 and tab_row_start > top_start
+    toolbar_top = toolbar_html[top_start:tab_row_start]
+
+    assert "select-wrap-module" in toolbar_top
+    assert re.search(
+        r'<label\b[^>]*for="project-select"[^>]*class="sr-only"[^>]*>Essay module</label>',
+        toolbar_top,
+    )
+    assert re.search(
+        r'<select\b[^>]*id="project-select"[^>]*aria-label="Essay module"',
+        toolbar_top,
+    )
+
+    version_wrap = re.search(r'<div\b[^>]*id="version-select-wrap"[^>]*>', toolbar_top)
+    assert version_wrap is not None, "Missing #version-select-wrap inside .toolbar-top"
+    wrap_tag = version_wrap.group(0)
+    assert "select-wrap" in wrap_tag
+    assert "select-wrap-version" in wrap_tag
+    assert re.search(r"\bhidden\b", wrap_tag), "#version-select-wrap must start hidden"
+
+    assert re.search(
+        r'<label\b[^>]*for="version-select"[^>]*class="sr-only"[^>]*>Essay version</label>',
+        toolbar_top,
+    )
+    assert re.search(
+        r'<select\b[^>]*id="version-select"[^>]*aria-label="Essay version"',
+        toolbar_top,
+    )
+    assert (
+        toolbar_top.index('id="project-select"')
+        < toolbar_top.index('id="version-select-wrap"')
+        < toolbar_top.index('id="version-select"')
+        < toolbar_top.index('id="refresh-btn"')
+    )
+
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+    assert ".select-wrap[hidden]{display:none}" in css
+    mod_match = re.search(r"\.select-wrap-module\{([^}]*)\}", css)
+    assert mod_match is not None and "min-width:0" in mod_match.group(1)
+    ver_match = re.search(r"\.select-wrap-version\{([^}]*)\}", css)
+    assert ver_match is not None and "max-width:" in ver_match.group(1)
+
+    for copy in (
+        "Essay module",
+        "論文科目",
+        "论文科目",
+        "Essay version",
+        "論文版本",
+        "论文版本",
+        "Current",
+        "目前使用",
+        "当前使用",
+        "Archived",
+        "已封存",
+        "已归档",
+        " · Current",
+        " · 目前",
+        " · 当前",
+        "(read-only)",
+        "（唯讀）",
+        "（只读）",
+    ):
+        assert copy in decoded, f"Missing expected picker copy in compiled HTML: {copy}"
