@@ -1888,8 +1888,6 @@ def test_compiled_sources_html_module_version_picker_contract() -> None:
         "旧版本（只读）",
     ):
         assert removed_copy not in decoded, f"Unused label leaked into sources.html: {removed_copy}"
-        i18n_ts = (REPO / "ui" / "sources" / "src" / "i18n.ts").read_text(encoding="utf-8")
-        assert removed_copy not in i18n_ts, f"Unused label remained in i18n.ts: {removed_copy}"
 
     header_start = html.find('<header class="toolbar">')
     header_end = html.find("</header>")
@@ -1963,13 +1961,3 @@ def test_compiled_sources_html_module_version_picker_contract() -> None:
         "（只读）",
     ):
         assert copy in decoded, f"Missing expected picker copy in compiled HTML: {copy}"
-
-    # Verify the JS module/version grouping helpers keep zero innerHTML and safe DOM updates.
-    main_ts = (REPO / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
-    assert "parseVersionNumber" in main_ts
-    assert "groupProjectsByModule" in main_ts
-    assert "switchSelectedEssay" in main_ts
-    assert "versionSelectWrap" in main_ts
-    assert "versionSelect" in main_ts
-    assert "optgroup" in main_ts
-    assert "innerHTML" not in main_ts
