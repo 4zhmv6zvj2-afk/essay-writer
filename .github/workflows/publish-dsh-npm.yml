@@ -30,9 +30,9 @@ jobs:
     permissions:
       contents: write  # push updated dsh-market-index.json to the dsh-discover branch
       id-token: write  # mint GitHub OIDC token for npm Trusted Publishing provenance
+      attestations: read  # allow gh attestation verify to query GitHub build provenance
     env:
       TAG: ${{ inputs.tag || github.event.release.tag_name }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out the tagged tree
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -45,6 +45,7 @@ jobs:
       - name: Verify the tag and published immutable release
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ -z "${TAG}" ]; then
@@ -149,6 +150,8 @@ jobs:
           cosign-release: "v3.1.5"
 
       - name: Download published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           assets_dir="$RUNNER_TEMP/release-assets"
@@ -171,6 +174,8 @@ jobs:
           ls -l "${assets_dir}"
 
       - name: Verify release asset signatures, provenance, and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           assets_dir="$RUNNER_TEMP/release-assets"
@@ -226,6 +231,8 @@ jobs:
           echo "Verified ${wheel_name} (sha256=${verified_sha})."
 
       - name: Fetch existing DSH Discover index
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/existing-market-index.json"
@@ -235,13 +242,81 @@ jobs:
           set -e
           if [ "${ls_rc}" -eq 0 ]; then
             git fetch --no-tags --depth=1 origin refs/heads/dsh-discover:refs/remotes/origin/dsh-discover
+            discover_base_sha="$(git rev-parse refs/remotes/origin/dsh-discover)"
+            if [[ ! "${discover_base_sha}" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Invalid DISCOVER_BASE_SHA (${discover_base_sha})."
+              exit 1
+            fi
+            echo "DISCOVER_BASE_SHA=${discover_base_sha}" >> "$GITHUB_ENV"
             if git cat-file -e origin/dsh-discover:dsh-market-index.json 2>/dev/null; then
               git show origin/dsh-discover:dsh-market-index.json > "$RUNNER_TEMP/existing-market-index.json"
-              echo "Fetched existing dsh-market-index.json from origin/dsh-discover."
+              python - <<'PY'
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          index_path = pathlib.Path(os.environ["RUNNER_TEMP"]) / "existing-market-index.json"
+          repo = os.environ["GITHUB_REPOSITORY"]
+          data = json.loads(index_path.read_text(encoding="utf-8"))
+          if not isinstance(data, dict) or isinstance(data.get("format"), bool) or data.get("format") != 1:
+              sys.exit("::error::Existing dsh-market-index.json must be a Format 1 JSON object.")
+          plugins = data.get("plugins")
+          if not isinstance(plugins, list):
+              sys.exit("::error::Existing dsh-market-index.json must contain a plugins list.")
+          semver_re = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+          seen_versions: list[str] = []
+          for plugin in plugins:
+              if not isinstance(plugin, dict) or plugin.get("name") != "dsh-essay-writer":
+                  bad_name = plugin.get("name") if isinstance(plugin, dict) else type(plugin).__name__
+                  sys.exit(
+                      f"::error::Refusing unexpected plugin entry in existing dsh-market-index.json: {bad_name!r}"
+                  )
+              versions = plugin.get("versions")
+              if not isinstance(versions, list):
+                  sys.exit("::error::Existing dsh-essay-writer entry has non-list versions.")
+              for entry in versions:
+                  if not isinstance(entry, dict):
+                      sys.exit("::error::Existing dsh-essay-writer version entry must be a JSON object.")
+                  ver = entry.get("version")
+                  if not isinstance(ver, str) or semver_re.fullmatch(ver) is None:
+                      sys.exit(f"::error::Invalid version in existing dsh-market-index.json: {ver!r}")
+                  seen_versions.append(ver)
+          for ver in sorted(set(seen_versions)):
+              proc = subprocess.run(
+                  [
+                      "gh",
+                      "release",
+                      "view",
+                      f"v{ver}",
+                      "--repo",
+                      repo,
+                      "--json",
+                      "isDraft,isPrerelease",
+                  ],
+                  check=False,
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  sys.exit(
+                      f"::error::Existing Discover version v{ver} is not backed by a published GitHub release: {proc.stderr.strip()}"
+                  )
+              rel = json.loads(proc.stdout)
+              if rel.get("isDraft") is not False or rel.get("isPrerelease") is not False:
+                  sys.exit(
+                      f"::error::Existing Discover version v{ver} is draft or prerelease (isDraft={rel.get('isDraft')}, isPrerelease={rel.get('isPrerelease')})."
+                  )
+          print(f"Validated existing dsh-market-index.json ({len(set(seen_versions))} published version(s)).")
+          PY
+              echo "Fetched and validated existing dsh-market-index.json from origin/dsh-discover (${discover_base_sha})."
             else
-              echo "Branch origin/dsh-discover exists without dsh-market-index.json; starting fresh."
+              echo "Branch origin/dsh-discover (${discover_base_sha}) exists without dsh-market-index.json; starting fresh."
             fi
           elif [ "${ls_rc}" -eq 2 ]; then
+            echo "DISCOVER_BASE_SHA=" >> "$GITHUB_ENV"
             echo "Branch origin/dsh-discover does not exist yet; starting a fresh Discover index."
           else
             echo "::error::Failed to query origin/dsh-discover (git ls-remote exited ${ls_rc})."
@@ -319,7 +394,168 @@ jobs:
           unset NODE_AUTH_TOKEN NPM_TOKEN
           pkg_spec="dsh-essay-writer@${RELEASE_VERSION}"
           if existing_ver="$(npm view "${pkg_spec}" version 2>/dev/null)" && [ "${existing_ver}" = "${RELEASE_VERSION}" ]; then
-            echo "Package ${pkg_spec} is already published on npm; skipping npm publish."
+            echo "Package ${pkg_spec} is already published on npm; verifying tarball parity and provenance before skipping publish."
+            pub_dir="$RUNNER_TEMP/published-npm"
+            unpacked_dir="$RUNNER_TEMP/published-npm-unpacked"
+            sig_dir="$RUNNER_TEMP/npm-sig-check"
+            rm -rf "${pub_dir}" "${unpacked_dir}" "${sig_dir}"
+            mkdir -p "${pub_dir}" "${unpacked_dir}" "${sig_dir}"
+            npm pack --ignore-scripts "${pkg_spec}" --pack-destination "${pub_dir}"
+            dist_json="$(npm view "${pkg_spec}" dist --json)"
+            DIST_JSON="${dist_json}" PUB_DIR="${pub_dir}" UNPACKED_DIR="${unpacked_dir}" STAGED_DIR="$RUNNER_TEMP/dsh-npm" python - <<'PY'
+          import base64
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import sys
+          import tarfile
+          import urllib.parse
+          import urllib.request
+
+          pub_dir = pathlib.Path(os.environ["PUB_DIR"])
+          unpacked_dir = pathlib.Path(os.environ["UNPACKED_DIR"])
+          staged_dir = pathlib.Path(os.environ["STAGED_DIR"])
+          release_version = os.environ["RELEASE_VERSION"]
+          expected_wheel_sha = os.environ["VERIFIED_WHEEL_SHA256"]
+
+          tarballs = sorted(pub_dir.glob("*.tgz"))
+          if len(tarballs) != 1:
+              sys.exit(f"::error::Expected exactly 1 downloaded npm tarball, found {len(tarballs)}.")
+          tarball = tarballs[0]
+
+          published_hashes: dict[str, str] = {}
+          with tarfile.open(tarball, "r:gz") as tf:
+              for member in tf.getmembers():
+                  if member.issym() or member.islnk():
+                      sys.exit(f"::error::Refusing symlink/hardlink in published npm tarball: {member.name!r}")
+                  if not (member.isfile() or member.isdir()):
+                      sys.exit(f"::error::Refusing non-regular entry in published npm tarball: {member.name!r}")
+                  raw_name = member.name
+                  if "\\" in raw_name or raw_name.startswith("/"):
+                      sys.exit(f"::error::Refusing unsafe path in published npm tarball: {raw_name!r}")
+                  parts = [part for part in raw_name.split("/") if part not in ("", ".")]
+                  if not parts or ".." in parts or parts[0] != "package":
+                      sys.exit(f"::error::Refusing out-of-package entry in published npm tarball: {raw_name!r}")
+                  if member.isdir():
+                      continue
+                  rel = "/".join(parts[1:])
+                  if not rel:
+                      sys.exit(f"::error::Refusing empty relative file path in published npm tarball: {raw_name!r}")
+                  extracted = tf.extractfile(member)
+                  if extracted is None:
+                      sys.exit(f"::error::Unable to read regular member from published npm tarball: {raw_name!r}")
+                  data = extracted.read()
+                  dest = unpacked_dir / rel
+                  dest.parent.mkdir(parents=True, exist_ok=True)
+                  dest.write_bytes(data)
+                  published_hashes[rel] = hashlib.sha256(data).hexdigest()
+
+          staged_hashes: dict[str, str] = {}
+          for path in sorted(staged_dir.rglob("*")):
+              if path.is_file():
+                  rel = path.relative_to(staged_dir).as_posix()
+                  staged_hashes[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+          if set(published_hashes) != set(staged_hashes) or len(published_hashes) != 12:
+              sys.exit(
+                  f"::error::Published npm tarball file set mismatch: published={sorted(published_hashes)}, staged={sorted(staged_hashes)}"
+              )
+          for rel, expected_digest in sorted(staged_hashes.items()):
+              actual_digest = published_hashes[rel]
+              if actual_digest != expected_digest:
+                  sys.exit(
+                      f"::error::Published npm file {rel} SHA-256 ({actual_digest}) does not match staged file ({expected_digest})."
+                  )
+
+          manifest = json.loads((unpacked_dir / "runtime-manifest.json").read_text(encoding="utf-8"))
+          if manifest.get("wheel_sha256") != expected_wheel_sha:
+              sys.exit(
+                  f"::error::Published runtime-manifest.json wheel_sha256 ({manifest.get('wheel_sha256')}) != verified wheel SHA-256 ({expected_wheel_sha})."
+              )
+
+          dist = json.loads(os.environ["DIST_JSON"])
+          attestations = dist.get("attestations") if isinstance(dist, dict) else None
+          if not isinstance(attestations, dict):
+              sys.exit("::error::Published npm package is missing dist.attestations provenance metadata.")
+          provenance = attestations.get("provenance")
+          if not isinstance(provenance, dict) or provenance.get("predicateType") != "https://slsa.dev/provenance/v1":
+              sys.exit(f"::error::Published npm package has unexpected provenance predicateType: {provenance!r}")
+          att_url = attestations.get("url")
+          if not isinstance(att_url, str):
+              sys.exit("::error::Published npm package is missing dist.attestations.url.")
+          parsed_att_url = urllib.parse.urlsplit(att_url)
+          if parsed_att_url.scheme != "https" or parsed_att_url.hostname != "registry.npmjs.org":
+              sys.exit(f"::error::Refusing unexpected npm attestation URL: {att_url!r}")
+          integrity = dist.get("integrity")
+          if not isinstance(integrity, str) or not integrity.startswith("sha512-"):
+              sys.exit(f"::error::Published npm dist.integrity is missing or not sha512: {integrity!r}")
+          expected_tarball_sha512 = base64.b64decode(integrity.removeprefix("sha512-")).hex()
+          actual_tarball_sha512 = hashlib.sha512(tarball.read_bytes()).hexdigest()
+          if actual_tarball_sha512 != expected_tarball_sha512:
+              sys.exit("::error::Downloaded npm tarball SHA-512 does not match dist.integrity.")
+
+          with urllib.request.urlopen(att_url, timeout=30) as resp:  # nosec B310
+              att_doc = json.loads(resp.read().decode("utf-8"))
+          matched_slsa = False
+          for item in att_doc.get("attestations", []):
+              if not isinstance(item, dict) or item.get("predicateType") != "https://slsa.dev/provenance/v1":
+                  continue
+              envelope = item.get("bundle", {}).get("dsseEnvelope", {})
+              payload_b64 = envelope.get("payload")
+              if not isinstance(payload_b64, str):
+                  continue
+              statement = json.loads(base64.b64decode(payload_b64).decode("utf-8"))
+              if statement.get("predicateType") != "https://slsa.dev/provenance/v1":
+                  continue
+              subjects = statement.get("subject", [])
+              subject_ok = any(
+                  isinstance(sub, dict)
+                  and sub.get("name") == f"pkg:npm/dsh-essay-writer@{release_version}"
+                  and sub.get("digest", {}).get("sha512") == expected_tarball_sha512
+                  for sub in subjects
+              )
+              wf = (
+                  statement.get("predicate", {})
+                  .get("buildDefinition", {})
+                  .get("externalParameters", {})
+                  .get("workflow", {})
+              )
+              wf_ok = (
+                  isinstance(wf, dict)
+                  and wf.get("repository") == "https://github.com/4zhmv6zvj2-afk/essay-writer"
+                  and wf.get("path") == ".github/workflows/publish-dsh-npm.yml"
+              )
+              if subject_ok and wf_ok:
+                  matched_slsa = True
+                  break
+          if not matched_slsa:
+              sys.exit(
+                  "::error::Published npm provenance attestation did not match dsh-essay-writer tarball digest and 4zhmv6zvj2-afk/essay-writer/.github/workflows/publish-dsh-npm.yml."
+              )
+          print(f"Verified published tarball (12/12 files identical) and SLSA v1 provenance for dsh-essay-writer@{release_version}.")
+          PY
+            (
+              cd "${sig_dir}"
+              RELEASE_VERSION="${RELEASE_VERSION}" node -e '
+                const fs = require("node:fs");
+                fs.writeFileSync(
+                  "package.json",
+                  JSON.stringify(
+                    {
+                      name: "dsh-npm-sig-check",
+                      private: true,
+                      dependencies: { "dsh-essay-writer": process.env.RELEASE_VERSION },
+                    },
+                    null,
+                    2,
+                  ) + "\n",
+                );
+              '
+              npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+              npm audit signatures
+            )
+            echo "Verified npm registry and provenance signatures for ${pkg_spec}; skipping redundant publish."
           else
             (
               cd "$RUNNER_TEMP/dsh-npm"
@@ -342,6 +578,8 @@ jobs:
           echo "Confirmed ${pkg_spec} is live on npm."
 
       - name: Publish DSH Discover index to dsh-discover branch
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           discover_dir="$RUNNER_TEMP/discover-repo"
@@ -359,15 +597,29 @@ jobs:
           ls_rc=$?
           set -e
           if [ "${ls_rc}" -eq 0 ]; then
+            if [ -z "${DISCOVER_BASE_SHA:-}" ]; then
+              echo "::error::Branch origin/dsh-discover appeared mid-run (expected nonexistent base); aborting."
+              exit 1
+            fi
             branch_exists="true"
             git -c "http.https://github.com/.extraheader=${auth_header}" fetch --no-tags --depth=1 origin refs/heads/dsh-discover
+            fetch_sha="$(git rev-parse FETCH_HEAD)"
+            if [ "${fetch_sha}" != "${DISCOVER_BASE_SHA}" ]; then
+              echo "::error::Branch origin/dsh-discover moved mid-run (expected ${DISCOVER_BASE_SHA}, found ${fetch_sha}); aborting."
+              exit 1
+            fi
             git checkout -q -b dsh-discover FETCH_HEAD
           elif [ "${ls_rc}" -eq 2 ]; then
+            if [ -n "${DISCOVER_BASE_SHA:-}" ]; then
+              echo "::error::Branch origin/dsh-discover disappeared mid-run (expected ${DISCOVER_BASE_SHA}); aborting."
+              exit 1
+            fi
             git checkout -q --orphan dsh-discover
           else
             echo "::error::Failed to query origin/dsh-discover before push (git ls-remote exited ${ls_rc})."
             exit 1
           fi
+          rm -f dsh-market-index.json
           cp "$RUNNER_TEMP/dsh-market-index.json" dsh-market-index.json
           git add dsh-market-index.json
           if [ "${branch_exists}" = "true" ] && git diff --cached --quiet; then

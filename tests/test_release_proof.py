@@ -317,6 +317,25 @@ def test_publish_dsh_npm_workflow_permissions_gate_and_pins() -> None:
     assert re.search(
         r"(?m)^    permissions:\n(?:      .+\n)*      id-token: write(?:\s+#.*)?$", job
     )
+    assert re.search(
+        r"(?m)^    permissions:\n(?:      .+\n)*      attestations: read(?:\s+#.*)?$", job
+    )
+    # GH_TOKEN must be step-scoped, never workflow- or job-level.
+    job_header = job.split("    steps:", 1)[0]
+    assert "GH_TOKEN:" not in workflow.split("jobs:", 1)[0]
+    assert "GH_TOKEN:" not in job_header
+    token_steps = {
+        "Verify the tag and published immutable release",
+        "Download published release assets",
+        "Verify release asset signatures, provenance, and checksum",
+        "Fetch existing DSH Discover index",
+        "Publish DSH Discover index to dsh-discover branch",
+    }
+    for step_name, step_text in _steps(job):
+        if step_name in token_steps:
+            assert "GH_TOKEN: ${{ github.token }}" in step_text, step_name
+        else:
+            assert "GH_TOKEN" not in step_text, f"unexpected GH_TOKEN in {step_name}"
 
     uses_lines = re.findall(r"(?m)^\s*uses:\s*(\S+)", workflow)
     assert uses_lines, "expected pinned actions in publish-dsh-npm.yml"
@@ -372,6 +391,11 @@ def test_publish_dsh_npm_workflow_verifies_release_before_publish_and_updates_di
     assert "--source-ref refs/heads/main" in verify_assets
     assert "sha256sum -c" in verify_assets
 
+    fetch_discover = _step(job, "Fetch existing DSH Discover index")
+    assert "DISCOVER_BASE_SHA" in fetch_discover
+    assert '"dsh-essay-writer"' in fetch_discover
+    assert '"gh"' in fetch_discover and '"release"' in fetch_discover and '"view"' in fetch_discover
+
     stage_step = _step(job, "Stage npm package and DSH Discover index")
     assert "tools/build_dsh_npm_package.py" in stage_step
     assert "$RUNNER_TEMP/dsh-npm" in stage_step
@@ -384,11 +408,21 @@ def test_publish_dsh_npm_workflow_verifies_release_before_publish_and_updates_di
     publish_npm = _step(job, "Publish dsh-essay-writer to npm via OIDC")
     assert "npm publish --provenance --access public" in publish_npm
     assert "unset NODE_AUTH_TOKEN" in publish_npm
+    # Rerun skip branch must verify tarball file parity and npm provenance before promoting.
+    assert 'npm pack --ignore-scripts "${pkg_spec}"' in publish_npm
+    assert "tarfile" in publish_npm
+    assert "VERIFIED_WHEEL_SHA256" in publish_npm
+    assert "https://slsa.dev/provenance/v1" in publish_npm
+    assert ".github/workflows/publish-dsh-npm.yml" in publish_npm
+    assert "npm audit signatures" in publish_npm
 
     publish_discover = _step(job, "Publish DSH Discover index to dsh-discover branch")
     assert "dsh-discover" in publish_discover
     assert "dsh-market-index.json" in publish_discover
     assert "refs/heads/dsh-discover" in publish_discover
+    assert "DISCOVER_BASE_SHA" in publish_discover
+    assert "FETCH_HEAD" in publish_discover
+    assert "rm -f dsh-market-index.json" in publish_discover
 
     ordered_steps = [
         "Verify the tag and published immutable release",
@@ -396,6 +430,7 @@ def test_publish_dsh_npm_workflow_verifies_release_before_publish_and_updates_di
         "Verify npm CLI version and OIDC environment",
         "Download published release assets",
         "Verify release asset signatures, provenance, and checksum",
+        "Fetch existing DSH Discover index",
         "Stage npm package and DSH Discover index",
         "Run DSH Node tests and verify npm pack contents",
         "Publish dsh-essay-writer to npm via OIDC",
