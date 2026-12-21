@@ -6,8 +6,8 @@ Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin adapter alongsid
 
 ### Requirements
 
-- macOS or Linux (full native Windows support is still work-in-progress; DSH CLI discovery, `.exe`/`.cmd` shim safety guards, and UTF-8 bundle writing are cross-platform hardened, while remaining Windows runtime paths are being rolled out incrementally).
-- Python 3.12+ with `essay-writer` installed in its virtual environment — if you have not installed `essay-writer` yet, follow [the Quick Start instructions in README.md](../README.md#other-standard-mcp-hosts-macos--linux) to bootstrap `.venv/bin/essay-writer`.
+- macOS, Linux, or Windows 10/11 (Windows verified on automated Windows CI; hands-on desktop click-through pending).
+- Python 3.12+ with `essay-writer` installed in its virtual environment — if you have not installed `essay-writer` yet, follow [the Quick Start instructions in README.md](../README.md#other-standard-mcp-hosts-macos-windows--linux) to bootstrap `.venv/bin/essay-writer` (or `.venv\Scripts\python.exe -P -m essay_writer` on Windows).
 - DeepSeek Harness Desktop or the `dsh` CLI (optional during bundle creation — if `dsh` is missing or locked, the bundle is still written cleanly for manual import).
 
 ### Attach the plugin bundle
@@ -57,15 +57,15 @@ On **web or headless DeepSeek Harness profiles** where `desktopFiles` is unavail
 The adapter writes **zero** secret values into the bundle. Shared settings and optional API keys continue to live in `~/.essay-writer`:
 
 - `~/.essay-writer/setup.json` — workspace paths and preferences.
-- `~/.essay-writer/setup.secrets.json` — optional API keys stored with mode `0600` (for example via `essay-writer --set-keys` on macOS).
+- `~/.essay-writer/setup.secrets.json` — optional API keys stored with mode `0600` on POSIX or a protected NTFS ACL on Windows (for example via `essay-writer --set-keys` on macOS or Windows).
 
 In `cordis.patch.yml`, the `env` block uses a single `!!js` `Object.fromEntries(...)` expression that forwards only non-empty, trimmed values for `OPENALEX_API_KEY`, `CONSENSUS_API_KEY`, `GEMINI_API_KEY`, `TYPESAFE_API_KEY`, and `OPENROUTER_API_KEY`. Unset or blank variables are omitted cleanly so they never fail schema validation and never shadow `~/.essay-writer/setup.secrets.json`.
 
 Other optional helpers are configured outside that 5-key `cordis.patch.yml` forwarding list:
 
-- **Unpaywall (`ESSAY_WRITER_UNPAYWALL_EMAIL`):** Save your email via `essay-writer --set-keys` on macOS (or `essay_system(action="setup")`), which stores `ESSAY_WRITER_UNPAYWALL_EMAIL` in `~/.essay-writer/setup.secrets.json`, or set `ESSAY_WRITER_UNPAYWALL_EMAIL` in your shell/MCP environment.
-- **Google Cloud (`GOOGLE_CLOUD_PROJECT` / ADC):** Configure via `essay-writer --set-keys --key google_cloud` on macOS alongside local Application Default Credentials (`gcloud auth application-default login` and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`), or set `GOOGLE_CLOUD_PROJECT` in your environment / `setup.secrets.json`.
-- **Linux (and WSL/Linux VM):** Because `--set-keys` uses macOS dialogs, configure Decision AI and optional keys via environment variables or `setup.secrets.json` as described in [decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
+- **Unpaywall (`ESSAY_WRITER_UNPAYWALL_EMAIL`):** Save your email via `essay-writer --set-keys` on macOS or Windows (or `essay_system(action="setup")`), which stores `ESSAY_WRITER_UNPAYWALL_EMAIL` in `~/.essay-writer/setup.secrets.json`, or set `ESSAY_WRITER_UNPAYWALL_EMAIL` in your shell/MCP environment.
+- **Google Cloud (`GOOGLE_CLOUD_PROJECT` / ADC):** Configure via `essay-writer --set-keys --key google_cloud` on macOS or Windows alongside local Application Default Credentials (`gcloud auth application-default login` and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`), or set `GOOGLE_CLOUD_PROJECT` in your environment / `setup.secrets.json`.
+- **Linux (and headless or locked-down Windows environments):** On both macOS and Windows 10/11, `--set-keys` opens a native private pop-up (macOS dialog / Windows WinForms dialog). On Linux — or in headless/locked-down Windows environments (such as SSH or PowerShell Constrained Language Mode) — configure Decision AI and optional keys via environment variables or `setup.secrets.json` as described in [decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
 
 ### Manual registration and Electron lock fallback
 
@@ -78,7 +78,7 @@ dsh plugin --profile <profile> add <bundle_dir>
 and verifies that `<dsh_home>/profiles/<profile>/package.json` lists `@local/essay-writer-mcp` in both `dependencies` and `dsh.profile.bundles`.
 
 - **`DSH_NODE_EXECUTABLE`:** If `dsh` is not on `PATH` and not in the default app path, set `DSH_NODE_EXECUTABLE` to DeepSeek Harness's bundled Node binary so `--attach-dsh` can locate a sibling `cli/bin/dsh` (or `runtime/cli/bin/dsh`) and pass `DSH_NODE_EXECUTABLE` through to the CLI.
-- **Windows CLI hardening (WIP platform):** On Windows, CLI discovery prefers `dsh.exe` over `dsh.cmd`/`dsh.bat` (rejecting `.ps1`), stops upward walks at system/temp/profile roots, resolves sibling `node.exe` + JS entrypoints without following symlinks when invoking `.cmd` shims, and rejects unsafe batch metacharacters on `cmd.exe /d /s /c` fallback.
+- **Windows CLI hardening:** On Windows, CLI discovery prefers `dsh.exe` over `dsh.cmd`/`dsh.bat` (rejecting `.ps1`), stops upward walks at system/temp/profile roots, resolves sibling `node.exe` + JS entrypoints without following symlinks when invoking `.cmd` shims, and rejects unsafe batch metacharacters on `cmd.exe /d /s /c` fallback.
 
 If DeepSeek Harness Desktop was already running, reload the Essay Writer plugin or restart DeepSeek Harness Desktop so the updated tools and sidebar UI load.
 

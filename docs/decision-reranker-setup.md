@@ -7,8 +7,8 @@ If you want smarter paper filtering — to spot **papers from the wrong field th
 To see the plain-English check labels (`supported`, `overclaims`, `contradicted`, `not_addressed`, and `uncertain`) and how the full two-stage checking flow works, see [Verification Methodology](verification-methodology.md). For benchmark results across five independent model families, see the [Decision AI Calibration & Threshold Report](decision-calibration-report.md).
 
 > **No Terminal, no coding, no secrets in chat:**
-> - You do **not** need to open Terminal, type commands, or edit settings files on a Mac. Just ask **Antigravity App** in plain English, and it handles the setup quietly behind the scenes.
-> - **Never paste an API key into chat.** When a key is needed, Antigravity opens a private Mac pop-up window where what you type is hidden and saved only on your computer.
+> - You do **not** need to open Terminal or PowerShell, type commands, or edit settings files on a Mac or Windows PC. Just ask **Antigravity App** in plain English, and it handles the setup quietly behind the scenes.
+> - **Never paste an API key into chat.** When a key is needed, Antigravity opens a private native pop-up window (macOS or Windows) where what you type is hidden and saved only on your computer.
 > - **Already happy with the free built-in option?** You can stop here — Essay Writer works normally without any extra setup.
 
 ## 1-Minute Decision Guide
@@ -35,20 +35,20 @@ If you set up more than one option, Essay Writer tries them in this exact automa
 | Option (`auto` order) | Cost | Setup Effort | What It Checks | Privacy |
 | --- | --- | --- | --- | --- |
 | **Free Local (Default — already on)** | Free forever | None (already on) | Local keyword, page-number, quote, and figure checks | Nothing sent online for filtering or claim checking |
-| **1. Google AI Studio** (`gemini`, `gemini-decision-2`) | Paid / free tier varies by region; check [Google's available regions list](https://aistudio.google.com/docs/available-regions) first | Easy (paste 1 key in the private Mac pop-up) | Paper filtering, text claim checking, **and** optional PDF/chart checking (**Beta / experimental**) | Receives cleaned-up paper details (and, only if you turn on claim checking, short cited excerpts plus up to 3 chart/table pages in memory) |
-| **2. TypeSafe AI** (`typesafe`, `jev-1.16.0`) | Paid API key from TypeSafe AI | Easy (paste 1 key in the private Mac pop-up) | Fast, calibrated paper filtering and **Text Lane** claim checking only (pairs cleanly with Google AI Studio or Google Cloud for optional **beta / experimental** PDF/chart checks when both are saved) | Strictly text-only — **never** receives PDF pages, images, or experimental `TypeSafe-Danger-Zone-*` headers |
-| **3. OpenRouter** (`openrouter`, live Decisions API lookup with built-in fallback) | Pay-as-you-go (plus promotional free routes when offered) | Easy (paste 1 key in the private Mac pop-up; works worldwide) | Paper filtering and **Text Lane** claim checking only across independent decision model families | Text only — **never** receives PDF pages or images; live setup checks no-training / Zero Data Retention (ZDR) status first |
+| **1. Google AI Studio** (`gemini`, `gemini-decision-2`) | Paid / free tier varies by region; check [Google's available regions list](https://aistudio.google.com/docs/available-regions) first | Easy (paste 1 key in the private Mac or Windows pop-up) | Paper filtering, text claim checking, **and** optional PDF/chart checking (**Beta / experimental**) | Receives cleaned-up paper details (and, only if you turn on claim checking, short cited excerpts plus up to 3 chart/table pages in memory) |
+| **2. TypeSafe AI** (`typesafe`, `jev-1.16.0`) | Paid API key from TypeSafe AI | Easy (paste 1 key in the private Mac or Windows pop-up) | Fast, calibrated paper filtering and **Text Lane** claim checking only (pairs cleanly with Google AI Studio or Google Cloud for optional **beta / experimental** PDF/chart checks when both are saved) | Strictly text-only — **never** receives PDF pages, images, or experimental `TypeSafe-Danger-Zone-*` headers |
+| **3. OpenRouter** (`openrouter`, live Decisions API lookup with built-in fallback) | Pay-as-you-go (plus promotional free routes when offered) | Easy (paste 1 key in the private Mac or Windows pop-up; works worldwide) | Paper filtering and **Text Lane** claim checking only across independent decision model families | Text only — **never** receives PDF pages or images; live setup checks no-training / Zero Data Retention (ZDR) status first |
 | **4. Google Cloud** (`google_cloud`, `gemini-decision-2`) | Uses eligible Google Cloud or Developer Program credits (depending on your plan) | Moderate (one-time Google Cloud sign-in; Antigravity guides you) | Paper filtering, text claim checking, **and** optional PDF/chart checking (**Beta / experimental**); tried last automatically, so it pairs cleanly as PDF/chart checker or backup | Same text and in-memory PDF/chart rules as Google AI Studio; Google Cloud Decisions API (Preview) keeps derived image/PDF tokens in memory for up to 24 hours |
 
 > **Where optional Decision AI helps most:** The biggest practical gains are upstream — Phase 2 paper filtering, Stop 1 plan contradiction radar, and prompt-injection screening — while Phase 4 mainly prioritises the independent reviewer's queue on long essays. All current Decision AI benchmarks (`LitSearch`, `SciCiteVal`, `SemanticCite`, and `MuSciClaims`) are predominantly STEM / scientific corpora, so humanities, law, and interpretive essays may see a smaller lift across both paper filtering and claim checking (see [Calibration Report §7](decision-calibration-report.md#7-practical-limitations--threshold-policy)). Optional PDF chart and table checking (Visual Lane) is **beta / experimental** because scientific-figure calibration is still partial due to Vertex AI Preview throttling.
 
-## Quick Setup in Chat (Mac — No Terminal)
+## Quick Setup in Chat (Mac & Windows — No Terminal)
 
 ### Option 1: Google AI Studio (Easiest Text + PDF/Chart Checks)
 
 1. Check that your region is listed on Google's official page (**https://aistudio.google.com/docs/available-regions**), then create an API key in Google AI Studio (**https://aistudio.google.com/apikey**).
 2. Do **not** paste the key into chat. Instead, copy and send this message to **Antigravity App**:
-   > Please turn on optional smarter paper filtering using Google AI Studio. Open the private Mac pop-up so I can save my key safely, then check that it works. Do not ask me to open Terminal or edit any files.
+   > Please turn on optional smarter paper filtering using Google AI Studio. Open the private Mac or Windows pop-up so I can save my key safely, then check that it works. Do not ask me to open Terminal or PowerShell or edit any files.
 
 ### Option 2: TypeSafe AI (Fast Text-Only Checks)
 
@@ -56,13 +56,13 @@ TypeSafe AI (`jev-1.16.0`) handles **Text Lane** checks only. If you also have G
 
 1. Create an API key in your TypeSafe AI account.
 2. Do **not** paste the key into chat. Send this message to **Antigravity App**:
-   > Please turn on optional smarter paper filtering using TypeSafe AI. Open the private Mac pop-up so I can save my key safely, then check that it works. Do not ask me to open Terminal or edit any files.
+   > Please turn on optional smarter paper filtering using TypeSafe AI. Open the private Mac or Windows pop-up so I can save my key safely, then check that it works. Do not ask me to open Terminal or PowerShell or edit any files.
 
 ### Option 3: OpenRouter (Easiest Worldwide 1-Key Text Option)
 
 1. Create an API key in OpenRouter (**https://openrouter.ai/keys**).
 2. Do **not** paste the key into chat. Send this message to **Antigravity App**:
-   > Please turn on optional smarter paper filtering using OpenRouter. First look up OpenRouter's current Decisions API models, prices, and no-training / Zero Data Retention status, recommend 1–2 plain-English options for me to choose from, then open the private Mac pop-up so I can save my key safely and check that it works. Do not ask me to open Terminal or edit any files.
+   > Please turn on optional smarter paper filtering using OpenRouter. First look up OpenRouter's current Decisions API models, prices, and no-training / Zero Data Retention status, recommend 1–2 plain-English options for me to choose from, then open the private Mac or Windows pop-up so I can save my key safely and check that it works. Do not ask me to open Terminal or PowerShell or edit any files.
 
 > **First-time OpenRouter model lookup (instruction for Antigravity App):**
 > Before saving an OpenRouter choice, check OpenRouter's live **Decisions API** model list (**never** normal chat LLMs) for current model IDs, pricing, and no-training / Zero Data Retention (ZDR) status. Present **1–2 plain-English options** to the student and wait for their confirmation. Leaving `ESSAY_WRITER_DECISION_MODEL` unset keeps OpenRouter's built-in 3-model fallback chain and multi-provider `auto` pairing active; saving a `vendor/model` override into `setup.secrets.json` (or MCP `"env"`, not `--set-keys`) disables Gemini (including Visual Lane) and TypeSafe AI in `auto` mode and pins OpenRouter to that single model. If the live lookup fails or is unavailable, fall back cleanly to the built-in list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), which were listed on OpenRouter's Zero Data Retention (ZDR) endpoints list at release time. Essay Writer enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire so OpenRouter only routes to Zero Data Retention / no-training endpoints; students can also set account-level privacy preferences in their OpenRouter settings if desired.
@@ -71,7 +71,7 @@ TypeSafe AI (`jev-1.16.0`) handles **Text Lane** checks only. If you also have G
 
 If you specifically want to spend eligible Google Cloud or Developer Program credits (and unlock optional PDF/chart checking), send this message to **Antigravity App**:
 
-> Please walk me through setting up optional smarter paper filtering with Google Cloud, one simple step at a time. Open the private Mac pop-up when it is time to save my Project ID, and do not ask me to open Terminal or paste any keys into chat.
+> Please walk me through setting up optional smarter paper filtering with Google Cloud, one simple step at a time. Open the private Mac or Windows pop-up when it is time to save my Project ID, and do not ask me to open Terminal or PowerShell or paste any keys into chat.
 
 ### Switching, Pausing, Checking Status, or Removing a Key
 
@@ -88,9 +88,9 @@ Turning on smarter paper filtering **only** helps sort search results. An extra 
 
 - To turn it on or off, just say in chat: *"Turn on optional claim checking."* or *"Turn off optional claim checking."*
 
-### Using Grok Bot, Linux, or Windows (WSL/VM)?
+### Using Grok Bot, Linux, or Headless/Locked-Down Windows?
 
-The private Mac pop-up is only available on macOS. Native Windows is **not supported** (Essay Writer requires POSIX `fcntl` file locking); on Windows, run Essay Writer inside **WSL** or a **Linux VM**. On **Grok Bot**, **Linux**, or **WSL/VM**, ask your host assistant to walk you through saving a key safely in the app's own private settings — **never paste a key into chat** — or pass the [Linux and Windows](#linux-and-windows-non-macos-environment-variables) section below to someone helping you set it up.
+Both **macOS** and **Windows 10/11** support the private native `--set-keys` pop-up (macOS dialog / Windows WinForms pop-up). On **Grok Bot**, **Linux**, or headless/locked-down Windows sessions (such as SSH or PowerShell Constrained Language Mode), ask your host assistant to walk you through saving a key safely in the app's own private settings — **never paste a key into chat** — or pass the [Linux and Windows](#linux-and-windows-non-macos-environment-variables) section below to someone helping you set it up.
 
 ## Privacy at a Glance (Plain English)
 
@@ -103,10 +103,10 @@ The private Mac pop-up is only available on macOS. Native Windows is **not suppo
 
 ## Operator Reference (For Antigravity and Advanced Users)
 
-> **Students do not need to read or type anything in this section.** On macOS, **Antigravity App** runs these steps quietly in the background without asking the student to open Terminal or edit files. Keep student-facing chat replies in plain English with no raw commands, file paths, or error codes unless the student asks.
+> **Students do not need to read or type anything in this section.** On macOS and Windows, **Antigravity App** runs these steps quietly in the background without asking the student to open Terminal or PowerShell or edit files. Keep student-facing chat replies in plain English with no raw commands, file paths, or error codes unless the student asks.
 >
-> - **Private key storage:** On macOS, always save keys through the private native pop-up (`essay-writer --set-keys`), which writes locally to `~/.essay-writer/setup.secrets.json` with `0600` permissions. Never paste API keys into chat.
-> - **Installed macOS binary path:** On Antigravity Mac installs, the `essay-writer ...` commands below run via `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer` if `essay-writer` is not on your shell `PATH`.
+> - **Private key storage:** On macOS and Windows, always save keys through the private native pop-up (`essay-writer --set-keys`), which writes locally to `~/.essay-writer/setup.secrets.json` (mode `0600` on POSIX, protected NTFS ACL on Windows). Never paste API keys into chat.
+> - **Installed binary paths:** On Antigravity Mac installs, the `essay-writer ...` commands below run via `~/Library/Application Support/EssayWriter/install/.venv/bin/essay-writer` if `essay-writer` is not on your shell `PATH`. On Windows installs, run `%LOCALAPPDATA%\EssayWriter\install\.venv\Scripts\python.exe -P -m essay_writer ...`.
 > - **No piped web-installer commands:** Never pipe `curl` output into a shell. Always download Google's official signed installer or archive directly from `https://cloud.google.com/sdk/docs/install`.
 > - **Technical limits (`ESSAY_WRITER_DECISION_RERANK` & `ESSAY_WRITER_DECISION_AUDIT`):**
 >   - Paper filtering (`ESSAY_WRITER_DECISION_RERANK`) sends only the sanitised research question, sub-questions, public paper metadata (title, year, topic, abstract), and a qualitative prompt-injection sentinel (`untrusted_source_warning` when triggered).
@@ -118,7 +118,7 @@ The private Mac pop-up is only available on macOS. Native Windows is **not suppo
 #### Option A: Google AI Studio (`gemini-decision-2`, unlocks `claim_multimodal_audit_v4`)
 
 1. Confirm availability at **https://aistudio.google.com/docs/available-regions**, then create a key at **https://aistudio.google.com/apikey**.
-2. Save it privately on macOS (input is hidden):
+2. Save it privately on macOS or Windows (input is hidden):
    ```text
    essay-writer --set-keys --key gemini
    ```
@@ -132,7 +132,7 @@ The private Mac pop-up is only available on macOS. Native Windows is **not suppo
 Production Essay Writer keeps TypeSafe strictly text-only and **never** sends experimental `TypeSafe-Danger-Zone-*` headers or PDF/image inputs.
 
 1. Create a key from your TypeSafe AI account (`api.typesafe.ai`, `TYPESAFE_API_KEY`).
-2. Save it privately on macOS (input is hidden):
+2. Save it privately on macOS or Windows (input is hidden):
    ```text
    essay-writer --set-keys --key typesafe
    ```
@@ -145,7 +145,7 @@ Production Essay Writer keeps TypeSafe strictly text-only and **never** sends ex
 
 1. Create a key at **https://openrouter.ai/keys**.
 2. Check OpenRouter's live **Decisions API** model list (never normal chat LLMs) for current IDs, pricing, and no-training / ZDR status, and confirm the student's choice. Leaving `ESSAY_WRITER_DECISION_MODEL` unset keeps OpenRouter's built-in 3-model fallback chain and multi-provider `auto` pairing active; if you do record a `vendor/model` override, set `ESSAY_WRITER_DECISION_MODEL` in `setup.secrets.json` or MCP `"env"` directly (not `--set-keys`), and note that a `vendor/model` value disables Gemini (including Visual Lane) and TypeSafe AI in `auto` mode and pins OpenRouter to that single model. If the lookup fails, fall back cleanly to the built-in OpenRouter list (`perplexity/pplx-decider-v1.3:free`, the built-in Liquid decision model fallback, and `microsoft/microsoft-decision-1.1`), listed on OpenRouter's ZDR endpoints list at release time. Essay Writer enforces `"provider": {"zdr": true, "data_collection": "deny"}` on every OpenRouter request on the wire so OpenRouter only routes to ZDR / no-training endpoints; account-level privacy preferences can also be set in OpenRouter settings if desired.
-3. Save the key privately on macOS (input is hidden):
+3. Save the key privately on macOS or Windows (input is hidden):
    ```text
    essay-writer --set-keys --key openrouter
    ```
@@ -191,7 +191,7 @@ Do **not** create a service account or download a service-account `.json` key fi
 
 #### Trap 5: Install the Official Google Cloud CLI (No Piped Shell Scripts) & Sign In Safely
 
-1. Install the official Google Cloud CLI from **https://cloud.google.com/sdk/docs/install** using Google's official signed macOS package/archive installer (or your OS package manager). Never pipe `curl` output directly into a shell.
+1. Install the official Google Cloud CLI from **https://cloud.google.com/sdk/docs/install** using Google's official signed macOS or Windows installer/package (or your OS package manager). Never pipe `curl` output directly into a shell.
 2. Run the one-time user sign-in command:
    ```text
    gcloud auth application-default login
@@ -202,9 +202,9 @@ Do **not** create a service account or download a service-account `.json` key fi
    gcloud auth application-default set-quota-project YOUR_PROJECT_ID
    ```
 
-#### Trap 6: Save Privately via the Mac Pop-up (Never in Chat)
+#### Trap 6: Save Privately via the Mac or Windows Pop-up (Never in Chat)
 
-On macOS, save your Project ID through the private native pop-up:
+On macOS or Windows, save your Project ID through the private native pop-up:
 
 ```text
 essay-writer --set-keys --key google_cloud
@@ -212,7 +212,7 @@ essay-writer --set-keys --key google_cloud
 
 (Or run `essay-writer --set-keys` and pick **Google Cloud Project (Gemini Decision 2)**.)
 
-- Saving works completely offline and writes `GOOGLE_CLOUD_PROJECT` and `ESSAY_WRITER_DECISION_RERANK="1"` to `~/.essay-writer/setup.secrets.json` (mode `0600`).
+- Saving works completely offline and writes `GOOGLE_CLOUD_PROJECT` and `ESSAY_WRITER_DECISION_RERANK="1"` to `~/.essay-writer/setup.secrets.json` (mode `0600` on POSIX, protected NTFS ACL on Windows).
 - Verify your setup with a free OAuth2 token-refresh check (zero paid `/decisions` calls):
   ```text
   essay-writer --test-keys --key google_cloud
@@ -224,7 +224,7 @@ essay-writer --set-keys --key google_cloud
 
 If you have more than one provider saved (for example, both Google Cloud and TypeSafe AI, or OpenRouter) or want to pause smarter paper filtering temporarily without deleting saved keys, set a provider preference:
 
-- **Cross-platform command (macOS, Linux, and WSL/VM on Windows):**
+- **Cross-platform command (macOS, Windows 10/11, and Linux):**
   ```text
   essay-writer --set-provider gemini
   essay-writer --set-provider typesafe
@@ -245,12 +245,12 @@ If you have more than one provider saved (for example, both Google Cloud and Typ
 
 By default, saving a decision provider key or switching providers enables only **paper metadata filtering** (`ESSAY_WRITER_DECISION_RERANK`). Optional **semantic plan evidence auditing** (Stop 1 `semantic_plan_warnings`) and **claim-to-page grounding prioritisation** (Phase 4 `essay_review(inspect)`) stay **off** until turned on separately:
 
-- **Turn on or off (macOS, Linux, and WSL/VM on Windows):**
+- **Turn on or off (macOS, Windows 10/11, and Linux):**
   ```text
   essay-writer --set-audit on
   essay-writer --set-audit off
   ```
-  - Writes `ESSAY_WRITER_DECISION_AUDIT="1"` or `"0"` locally in `~/.essay-writer/setup.secrets.json` (mode `0600`) without altering saved keys, reranker opt-in, or provider preferences.
+  - Writes `ESSAY_WRITER_DECISION_AUDIT="1"` or `"0"` locally in `~/.essay-writer/setup.secrets.json` (mode `0600` on POSIX, protected NTFS ACL on Windows) without altering saved keys, reranker opt-in, or provider preferences.
   - When `ESSAY_WRITER_DECISION_AUDIT=1` and a Gemini provider (`google_cloud` or `gemini`) is active, Phase 4 uses **Two-Lane Claim Grounding** (Visual Lane resolved first, strictly disjoint from Text Lane). TypeSafe AI and OpenRouter handle Text Lane only and never receive PDF slices or page images.
   - Setting `ESSAY_WRITER_DECISION_AUDIT=0` (or `off`/`false`) in your environment overrides any saved setting for that session, and pausing onto `essay-writer --set-provider local` pauses both reranking and semantic auditing with zero network calls.
   - Clearing your last saved decision provider key (`--clear-key`) automatically clears both `ESSAY_WRITER_DECISION_RERANK` and `ESSAY_WRITER_DECISION_AUDIT`.
@@ -279,7 +279,7 @@ By default, saving a decision provider key or switching providers enables only *
 | Signal / Code | Meaning | 1-Step Fix |
 | --- | --- | --- |
 | `adc_missing` / `adc_ready: false` / `adc_present: false` / `adc_authorized_user: false` | Google Cloud project ID is saved, but local Application Default Credentials are missing (or not an `authorized_user` login). | Install the official Google Cloud CLI (`https://cloud.google.com/sdk/docs/install`), then run `gcloud auth application-default login` (first Google Cloud box only) and `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`. |
-| `status: "error"` (invalid ADC message) | Local ADC file (under `~/.config/gcloud/application_default_credentials.json`, or `$CLOUDSDK_CONFIG/application_default_credentials.json` when `CLOUDSDK_CONFIG` is set) is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove that file (or run `gcloud auth application-default revoke`), then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
+| `status: "error"` (invalid ADC message) | Local ADC file (under `~/.config/gcloud/application_default_credentials.json` on macOS/Linux, `%APPDATA%\gcloud\application_default_credentials.json` on Windows, or `$CLOUDSDK_CONFIG/application_default_credentials.json` when `CLOUDSDK_CONFIG` is set) is damaged, a symlink, or a service-account JSON file instead of a regular `authorized_user` login. | Remove that file (or run `gcloud auth application-default revoke`), then run `gcloud auth application-default login`, `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`, and `essay-writer --test-keys --key google_cloud`. |
 | `unauthorized` / `auth_failed` / `HTTP 401` / `HTTP 403` | Rejected API key or Google Cloud project missing `aiplatform.googleapis.com` / billing quota link. (Generic policy/WAF HTTP `403` responses are treated as `forbidden_policy` rather than tripping credential exclusions or wiping a valid saved key.) | For Google Cloud, enable `aiplatform.googleapis.com` (Agent Platform / Vertex AI API, not Vision API) and run `gcloud auth application-default set-quota-project YOUR_PROJECT_ID`; for AI Studio, TypeSafe AI, or OpenRouter, replace or clear the key with `essay-writer --set-keys --key <gemini|typesafe|openrouter>` or `essay-writer --clear-key <gemini|typesafe|openrouter>`. |
 | `429` / `rate_limited` / `529` / `overloaded` | Temporary rate limiting, Vertex AI Free Trial throttling (even with unused credits), Vertex AI `global` Preview Dynamic Shared Quota (DSQ) throttling (which can also affect paid Google Cloud accounts), the 15–60 minute post-upgrade delay, or temporary service overload (`HTTP 529`). Essay Writer automatically fails over to the next configured provider (in `auto` mode) or the free built-in local ranking so your work never stalls. | For Google Cloud, open **Billing -> Overview -> Upgrade** (checking your project ID is linked under **Billing -> Account management**) and wait 15–60 minutes; or configure TypeSafe AI (`essay-writer --set-keys --key typesafe`) or OpenRouter (`essay-writer --set-keys --key openrouter`) with `essay-writer --set-provider auto`. |
 | `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_PROVIDER` set in environment | An environment variable is overriding saved settings in `~/.essay-writer/setup.secrets.json` for this session. | Unset `ESSAY_WRITER_DECISION_RERANK` / `ESSAY_WRITER_DECISION_PROVIDER` in your shell or MCP host `"env"` block and restart your host, then confirm with `essay-writer --health`. |
@@ -288,9 +288,7 @@ By default, saving a decision provider key or switching providers enables only *
 
 ## Linux and Windows (Non-macOS Environment Variables)
 
-**Note: Native Windows is not supported (Essay Writer requires POSIX `fcntl` file locking). On Windows, use WSL or a Linux VM.**
-
-The native `--set-keys` pop-up uses macOS dialogues and is only available on macOS. On **Linux** or **WSL / Linux VM on Windows**, add keys directly into your own MCP host `"env"` block or shell environment — **never paste keys into chat**:
+Both **macOS** and **Windows 10/11** support the native `--set-keys` pop-up (macOS dialog / Windows WinForms pop-up). On **Linux** — or in headless or locked-down Windows sessions (such as SSH or PowerShell Constrained Language Mode) — add keys directly into your own MCP host `"env"` block, shell environment, or `setup.secrets.json` — **never paste keys into chat**:
 
 ```json
 {
