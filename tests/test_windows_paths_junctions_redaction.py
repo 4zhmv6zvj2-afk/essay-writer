@@ -224,6 +224,10 @@ def test_is_allowed_os_link_windows_profile_and_known_folders(
     assert durable.is_allowed_os_link(Path("C:/Temp/evil")) is False
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="POSIX root links use PosixPath semantics; checked on macOS/Linux",
+)
 def test_is_allowed_os_link_posix_only_allows_macos_root_links(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
