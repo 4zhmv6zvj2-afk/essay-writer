@@ -74,7 +74,8 @@ def test_windows_job_runs_the_3_15_line_on_non_docs_prs() -> None:
     assert "needs.changes.result != 'success'" in windows
     assert "windows=true" in changes
     assert "windows=false" in changes
-    assert "tests/test_windows_core_durability.py" in windows
+    assert "python -m pytest" in windows
+    assert "PYTHONUTF8" in windows
 
 
 def test_pull_requests_run_macos_only_for_a_sensitive_path() -> None:
