@@ -237,7 +237,7 @@ jobs:
           set -euo pipefail
           rm -f "$RUNNER_TEMP/existing-market-index.json"
           set +e
-          git ls-remote --exit-code --heads origin dsh-discover >/dev/null 2>&1
+          git ls-remote --exit-code origin refs/heads/dsh-discover >/dev/null 2>&1
           ls_rc=$?
           set -e
           if [ "${ls_rc}" -eq 0 ]; then
@@ -248,8 +248,8 @@ jobs:
               exit 1
             fi
             echo "DISCOVER_BASE_SHA=${discover_base_sha}" >> "$GITHUB_ENV"
-            if git cat-file -e origin/dsh-discover:dsh-market-index.json 2>/dev/null; then
-              git show origin/dsh-discover:dsh-market-index.json > "$RUNNER_TEMP/existing-market-index.json"
+            if git cat-file -e "${discover_base_sha}:dsh-market-index.json" 2>/dev/null; then
+              git show "${discover_base_sha}:dsh-market-index.json" > "$RUNNER_TEMP/existing-market-index.json"
               python - <<'PY'
           import json
           import os
@@ -394,15 +394,36 @@ jobs:
           unset NODE_AUTH_TOKEN NPM_TOKEN
           pkg_spec="dsh-essay-writer@${RELEASE_VERSION}"
           if existing_ver="$(npm view "${pkg_spec}" version 2>/dev/null)" && [ "${existing_ver}" = "${RELEASE_VERSION}" ]; then
-            echo "Package ${pkg_spec} is already published on npm; verifying tarball parity and provenance before skipping publish."
+            echo "Package ${pkg_spec} is already published on npm; verifying tarball parity and npm provenance before skipping publish."
             pub_dir="$RUNNER_TEMP/published-npm"
             unpacked_dir="$RUNNER_TEMP/published-npm-unpacked"
             sig_dir="$RUNNER_TEMP/npm-sig-check"
-            rm -rf "${pub_dir}" "${unpacked_dir}" "${sig_dir}"
+            audit_json="$RUNNER_TEMP/npm-audit-signatures.json"
+            rm -rf "${pub_dir}" "${unpacked_dir}" "${sig_dir}" "${audit_json}"
             mkdir -p "${pub_dir}" "${unpacked_dir}" "${sig_dir}"
             npm pack --ignore-scripts "${pkg_spec}" --pack-destination "${pub_dir}"
             dist_json="$(npm view "${pkg_spec}" dist --json)"
-            DIST_JSON="${dist_json}" PUB_DIR="${pub_dir}" UNPACKED_DIR="${unpacked_dir}" STAGED_DIR="$RUNNER_TEMP/dsh-npm" python - <<'PY'
+            (
+              cd "${sig_dir}"
+              RELEASE_VERSION="${RELEASE_VERSION}" node -e '
+                const fs = require("node:fs");
+                fs.writeFileSync(
+                  "package.json",
+                  JSON.stringify(
+                    {
+                      name: "dsh-npm-sig-check",
+                      private: true,
+                      dependencies: { "dsh-essay-writer": process.env.RELEASE_VERSION },
+                    },
+                    null,
+                    2,
+                  ) + "\n",
+                );
+              '
+              npm install --ignore-scripts --no-audit --no-fund
+              npm audit signatures --json --include-attestations > "${audit_json}"
+            )
+            DIST_JSON="${dist_json}" AUDIT_JSON_PATH="${audit_json}" PUB_DIR="${pub_dir}" UNPACKED_DIR="${unpacked_dir}" STAGED_DIR="$RUNNER_TEMP/dsh-npm" python - <<'PY'
           import base64
           import hashlib
           import json
@@ -411,13 +432,144 @@ jobs:
           import sys
           import tarfile
           import urllib.parse
-          import urllib.request
 
           pub_dir = pathlib.Path(os.environ["PUB_DIR"])
           unpacked_dir = pathlib.Path(os.environ["UNPACKED_DIR"])
           staged_dir = pathlib.Path(os.environ["STAGED_DIR"])
+          audit_json_path = pathlib.Path(os.environ["AUDIT_JSON_PATH"])
           release_version = os.environ["RELEASE_VERSION"]
+          release_tag = os.environ["TAG"]
           expected_wheel_sha = os.environ["VERIFIED_WHEEL_SHA256"]
+
+          def _read_tlv(buf: bytes, pos: int) -> tuple[int, bytes, int]:
+              if pos >= len(buf):
+                  raise ValueError("Truncated DER input")
+              tag = buf[pos]
+              if (tag & 0x1F) == 0x1F:
+                  raise ValueError(f"Unsupported high-tag-number DER tag: 0x{tag:02x}")
+              pos += 1
+              if pos >= len(buf):
+                  raise ValueError("Truncated DER length")
+              first = buf[pos]
+              pos += 1
+              if first < 0x80:
+                  length = first
+              else:
+                  num_octets = first & 0x7F
+                  if num_octets == 0 or num_octets > 4 or pos + num_octets > len(buf):
+                      raise ValueError("Invalid DER length encoding")
+                  length = int.from_bytes(buf[pos : pos + num_octets], "big")
+                  pos += num_octets
+              end = pos + length
+              if end > len(buf):
+                  raise ValueError("DER value exceeds buffer")
+              return tag, buf[pos:end], end
+
+          def _decode_oid(raw: bytes) -> str:
+              if not raw:
+                  raise ValueError("Empty DER OID")
+              first, second = divmod(raw[0], 40)
+              if first > 2:
+                  first = 2
+                  second = raw[0] - 80
+              arcs = [first, second]
+              val = 0
+              in_arc = False
+              for byte in raw[1:]:
+                  val = (val << 7) | (byte & 0x7F)
+                  in_arc = True
+                  if (byte & 0x80) == 0:
+                      arcs.append(val)
+                      val = 0
+                      in_arc = False
+              if in_arc:
+                  raise ValueError("Truncated DER OID arc")
+              return ".".join(str(arc) for arc in arcs)
+
+          def _parse_x509_extensions(cert_der: bytes) -> dict[str, bytes]:
+              tag, cert_seq, end = _read_tlv(cert_der, 0)
+              if tag != 0x30 or end != len(cert_der):
+                  raise ValueError("Certificate is not a single DER SEQUENCE")
+              tbs_tag, tbs_seq, _ = _read_tlv(cert_seq, 0)
+              if tbs_tag != 0x30:
+                  raise ValueError("TBSCertificate is not a DER SEQUENCE")
+              pos = 0
+              first_tag, _, next_pos = _read_tlv(tbs_seq, pos)
+              if first_tag == 0xA0:
+                  pos = next_pos
+              # Skip serialNumber, signature, issuer, validity, subject, subjectPublicKeyInfo.
+              for _ in range(6):
+                  _, _, pos = _read_tlv(tbs_seq, pos)
+              ext_seq_der: bytes | None = None
+              while pos < len(tbs_seq):
+                  field_tag, field_val, pos = _read_tlv(tbs_seq, pos)
+                  if field_tag == 0xA3:
+                      ext_seq_der = field_val
+                      break
+              if ext_seq_der is None:
+                  raise ValueError("Certificate has no X.509 v3 extensions")
+              seq_tag, exts_body, seq_end = _read_tlv(ext_seq_der, 0)
+              if seq_tag != 0x30 or seq_end != len(ext_seq_der):
+                  raise ValueError("Extensions wrapper is not a DER SEQUENCE")
+              extensions: dict[str, bytes] = {}
+              epos = 0
+              while epos < len(exts_body):
+                  etag, ext_body, epos = _read_tlv(exts_body, epos)
+                  if etag != 0x30:
+                      raise ValueError("Extension entry is not a DER SEQUENCE")
+                  oid_tag, oid_raw, ipos = _read_tlv(ext_body, 0)
+                  if oid_tag != 0x06:
+                      raise ValueError("Extension extnID is not an OBJECT IDENTIFIER")
+                  oid = _decode_oid(oid_raw)
+                  next_tag, next_val, ipos = _read_tlv(ext_body, ipos)
+                  if next_tag == 0x01:
+                      next_tag, next_val, ipos = _read_tlv(ext_body, ipos)
+                  if next_tag != 0x04 or ipos != len(ext_body):
+                      raise ValueError(f"Extension {oid} extnValue is not a valid OCTET STRING")
+                  if oid in extensions:
+                      raise ValueError(f"Duplicate X.509 extension OID: {oid}")
+                  extensions[oid] = next_val
+              return extensions
+
+          def _extract_san_uris(san_der: bytes) -> list[str]:
+              tag, body, end = _read_tlv(san_der, 0)
+              if tag != 0x30 or end != len(san_der):
+                  raise ValueError("SAN extension is not a DER SEQUENCE")
+              uris: list[str] = []
+              pos = 0
+              while pos < len(body):
+                  gtag, gval, pos = _read_tlv(body, pos)
+                  if gtag == 0x86:
+                      uris.append(gval.decode("utf-8"))
+              return uris
+
+          def _verify_fulcio_leaf_cert(cert_der: bytes, expected_tag: str) -> None:
+              exts = _parse_x509_extensions(cert_der)
+              if "2.5.29.17" not in exts:
+                  raise ValueError("Fulcio certificate is missing Subject Alternative Name (2.5.29.17)")
+              san_uris = _extract_san_uris(exts["2.5.29.17"])
+              allowed_san_uris = {
+                  f"https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/publish-dsh-npm.yml@refs/tags/{expected_tag}",
+                  "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/publish-dsh-npm.yml@refs/heads/main",
+              }
+              if not san_uris or not all(uri in allowed_san_uris for uri in san_uris):
+                  raise ValueError(
+                      f"Fulcio SAN URI {san_uris!r} did not match allowed workflow identities {sorted(allowed_san_uris)!r}"
+                  )
+              expected_issuer = "https://token.actions.githubusercontent.com"
+              issuers: list[str] = []
+              if "1.3.6.1.4.1.57264.1.1" in exts:
+                  issuers.append(exts["1.3.6.1.4.1.57264.1.1"].decode("utf-8"))
+              if "1.3.6.1.4.1.57264.1.8" in exts:
+                  v2_raw = exts["1.3.6.1.4.1.57264.1.8"]
+                  v2_tag, v2_val, v2_end = _read_tlv(v2_raw, 0)
+                  if v2_tag != 0x0C or v2_end != len(v2_raw):
+                      raise ValueError("Fulcio OIDC Issuer v2 (1.3.6.1.4.1.57264.1.8) is not a DER UTF8String")
+                  issuers.append(v2_val.decode("utf-8"))
+              if not issuers or not all(iss == expected_issuer for iss in issuers):
+                  raise ValueError(
+                      f"Fulcio OIDC issuer {issuers!r} did not match {expected_issuer!r}"
+                  )
 
           tarballs = sorted(pub_dir.glob("*.tgz"))
           if len(tarballs) != 1:
@@ -442,6 +594,8 @@ jobs:
                   rel = "/".join(parts[1:])
                   if not rel:
                       sys.exit(f"::error::Refusing empty relative file path in published npm tarball: {raw_name!r}")
+                  if rel in published_hashes:
+                      sys.exit(f"::error::Refusing duplicate file entry in published npm tarball: {rel!r}")
                   extracted = tf.extractfile(member)
                   if extracted is None:
                       sys.exit(f"::error::Unable to read regular member from published npm tarball: {raw_name!r}")
@@ -485,7 +639,14 @@ jobs:
           if not isinstance(att_url, str):
               sys.exit("::error::Published npm package is missing dist.attestations.url.")
           parsed_att_url = urllib.parse.urlsplit(att_url)
-          if parsed_att_url.scheme != "https" or parsed_att_url.hostname != "registry.npmjs.org":
+          if (
+              parsed_att_url.scheme != "https"
+              or parsed_att_url.hostname != "registry.npmjs.org"
+              or parsed_att_url.port is not None
+              or parsed_att_url.username is not None
+              or parsed_att_url.password is not None
+              or not parsed_att_url.path.startswith("/-/npm/v1/attestations/")
+          ):
               sys.exit(f"::error::Refusing unexpected npm attestation URL: {att_url!r}")
           integrity = dist.get("integrity")
           if not isinstance(integrity, str) or not integrity.startswith("sha512-"):
@@ -495,14 +656,40 @@ jobs:
           if actual_tarball_sha512 != expected_tarball_sha512:
               sys.exit("::error::Downloaded npm tarball SHA-512 does not match dist.integrity.")
 
-          with urllib.request.urlopen(att_url, timeout=30) as resp:  # nosec B310
-              att_doc = json.loads(resp.read().decode("utf-8"))
+          audit_report = json.loads(audit_json_path.read_text(encoding="utf-8"))
+          if not isinstance(audit_report, dict):
+              sys.exit("::error::npm audit signatures --json did not return a JSON object.")
+          if audit_report.get("invalid") != [] or audit_report.get("missing") != []:
+              sys.exit(
+                  f"::error::npm audit signatures reported invalid/missing entries: invalid={audit_report.get('invalid')!r}, missing={audit_report.get('missing')!r}"
+              )
+          verified_entries = audit_report.get("verified")
+          if not isinstance(verified_entries, list):
+              sys.exit("::error::npm audit signatures --json --include-attestations is missing verified entries.")
+          matching_pkg = [
+              entry
+              for entry in verified_entries
+              if isinstance(entry, dict)
+              and entry.get("name") == "dsh-essay-writer"
+              and entry.get("version") == release_version
+          ]
+          if len(matching_pkg) != 1:
+              sys.exit(
+                  f"::error::Expected exactly 1 verified audit entry for dsh-essay-writer@{release_version}, found {len(matching_pkg)}."
+              )
+          bundles = matching_pkg[0].get("attestationBundles")
+          if not isinstance(bundles, list):
+              sys.exit("::error::Verified npm audit entry is missing attestationBundles.")
+
           matched_slsa = False
-          for item in att_doc.get("attestations", []):
+          for item in bundles:
               if not isinstance(item, dict) or item.get("predicateType") != "https://slsa.dev/provenance/v1":
                   continue
-              envelope = item.get("bundle", {}).get("dsseEnvelope", {})
-              payload_b64 = envelope.get("payload")
+              bundle = item.get("bundle")
+              if not isinstance(bundle, dict):
+                  continue
+              envelope = bundle.get("dsseEnvelope")
+              payload_b64 = envelope.get("payload") if isinstance(envelope, dict) else None
               if not isinstance(payload_b64, str):
                   continue
               statement = json.loads(base64.b64decode(payload_b64).decode("utf-8"))
@@ -512,7 +699,7 @@ jobs:
               subject_ok = any(
                   isinstance(sub, dict)
                   and sub.get("name") == f"pkg:npm/dsh-essay-writer@{release_version}"
-                  and sub.get("digest", {}).get("sha512") == expected_tarball_sha512
+                  and sub.get("digest", {}).get("sha512") == actual_tarball_sha512
                   for sub in subjects
               )
               wf = (
@@ -526,36 +713,36 @@ jobs:
                   and wf.get("repository") == "https://github.com/4zhmv6zvj2-afk/essay-writer"
                   and wf.get("path") == ".github/workflows/publish-dsh-npm.yml"
               )
-              if subject_ok and wf_ok:
-                  matched_slsa = True
-                  break
+              if not (subject_ok and wf_ok):
+                  continue
+              ver_mat = bundle.get("verificationMaterial")
+              if not isinstance(ver_mat, dict):
+                  sys.exit("::error::SLSA provenance bundle is missing verificationMaterial.")
+              cert_b64: str | None = None
+              cert_obj = ver_mat.get("certificate")
+              if isinstance(cert_obj, dict) and isinstance(cert_obj.get("rawBytes"), str):
+                  cert_b64 = cert_obj["rawBytes"]
+              else:
+                  chain = ver_mat.get("x509CertificateChain", {}).get("certificates")
+                  if isinstance(chain, list) and chain and isinstance(chain[0], dict) and isinstance(chain[0].get("rawBytes"), str):
+                      cert_b64 = chain[0]["rawBytes"]
+              if not cert_b64:
+                  sys.exit("::error::SLSA provenance bundle is missing Fulcio leaf certificate rawBytes.")
+              try:
+                  _verify_fulcio_leaf_cert(base64.b64decode(cert_b64), release_tag)
+              except Exception as exc:
+                  sys.exit(f"::error::Fulcio leaf certificate verification failed: {exc}")
+              matched_slsa = True
+              break
           if not matched_slsa:
               sys.exit(
-                  "::error::Published npm provenance attestation did not match dsh-essay-writer tarball digest and 4zhmv6zvj2-afk/essay-writer/.github/workflows/publish-dsh-npm.yml."
+                  "::error::Verified npm audit provenance bundle did not match dsh-essay-writer tarball digest, workflow identity, and Fulcio OIDC certificate."
               )
-          print(f"Verified published tarball (12/12 files identical) and SLSA v1 provenance for dsh-essay-writer@{release_version}.")
+          print(
+              f"Verified published tarball (12/12 files identical), npm audit signatures, SLSA v1 provenance, and Fulcio certificate for dsh-essay-writer@{release_version}."
+          )
           PY
-            (
-              cd "${sig_dir}"
-              RELEASE_VERSION="${RELEASE_VERSION}" node -e '
-                const fs = require("node:fs");
-                fs.writeFileSync(
-                  "package.json",
-                  JSON.stringify(
-                    {
-                      name: "dsh-npm-sig-check",
-                      private: true,
-                      dependencies: { "dsh-essay-writer": process.env.RELEASE_VERSION },
-                    },
-                    null,
-                    2,
-                  ) + "\n",
-                );
-              '
-              npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-              npm audit signatures
-            )
-            echo "Verified npm registry and provenance signatures for ${pkg_spec}; skipping redundant publish."
+            echo "Verified published package ${pkg_spec}; skipping redundant publish."
           else
             (
               cd "$RUNNER_TEMP/dsh-npm"
@@ -593,7 +780,7 @@ jobs:
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
           branch_exists="false"
           set +e
-          git -c "http.https://github.com/.extraheader=${auth_header}" ls-remote --exit-code --heads origin dsh-discover >/dev/null 2>&1
+          git -c "http.https://github.com/.extraheader=${auth_header}" ls-remote --exit-code origin refs/heads/dsh-discover >/dev/null 2>&1
           ls_rc=$?
           set -e
           if [ "${ls_rc}" -eq 0 ]; then

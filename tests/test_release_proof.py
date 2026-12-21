@@ -393,6 +393,8 @@ def test_publish_dsh_npm_workflow_verifies_release_before_publish_and_updates_di
 
     fetch_discover = _step(job, "Fetch existing DSH Discover index")
     assert "DISCOVER_BASE_SHA" in fetch_discover
+    assert "git ls-remote --exit-code origin refs/heads/dsh-discover" in fetch_discover
+    assert '"${discover_base_sha}:dsh-market-index.json"' in fetch_discover
     assert '"dsh-essay-writer"' in fetch_discover
     assert '"gh"' in fetch_discover and '"release"' in fetch_discover and '"view"' in fetch_discover
 
@@ -411,15 +413,23 @@ def test_publish_dsh_npm_workflow_verifies_release_before_publish_and_updates_di
     # Rerun skip branch must verify tarball file parity and npm provenance before promoting.
     assert 'npm pack --ignore-scripts "${pkg_spec}"' in publish_npm
     assert "tarfile" in publish_npm
+    assert "if rel in published_hashes:" in publish_npm
     assert "VERIFIED_WHEEL_SHA256" in publish_npm
     assert "https://slsa.dev/provenance/v1" in publish_npm
     assert ".github/workflows/publish-dsh-npm.yml" in publish_npm
-    assert "npm audit signatures" in publish_npm
+    assert "--package-lock-only" not in publish_npm
+    assert "npm audit signatures --json --include-attestations" in publish_npm
+    assert "urlopen" not in _read(PUBLISH_DSH_NPM)
+    assert "publish-dsh-npm.yml@refs/" in publish_npm
+    assert "1.3.6.1.4.1.57264.1.1" in publish_npm
+    assert "1.3.6.1.4.1.57264.1.8" in publish_npm
+    assert CERTIFICATE_OIDC_ISSUER in publish_npm
 
     publish_discover = _step(job, "Publish DSH Discover index to dsh-discover branch")
     assert "dsh-discover" in publish_discover
     assert "dsh-market-index.json" in publish_discover
     assert "refs/heads/dsh-discover" in publish_discover
+    assert "ls-remote --exit-code origin refs/heads/dsh-discover" in publish_discover
     assert "DISCOVER_BASE_SHA" in publish_discover
     assert "FETCH_HEAD" in publish_discover
     assert "rm -f dsh-market-index.json" in publish_discover
