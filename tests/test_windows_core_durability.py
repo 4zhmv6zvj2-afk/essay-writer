@@ -350,7 +350,8 @@ with cache._cross_process_lock(Path(sys.argv[1])):
 
 def _win32_acl_report(path: Path) -> dict[str, Any]:
     ps = (
-        "$acl = Get-Acl -LiteralPath $args[0]; "
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+        "$acl = Get-Acl -LiteralPath $env:ACL_TARGET_PATH; "
         "$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
         "$rules = @($acl.Access | ForEach-Object { "
         "  [PSCustomObject]@{ "
@@ -367,11 +368,17 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
         "} | ConvertTo-Json -Depth 4 -Compress"
     )
     proc = subprocess.run(
-        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps, str(path)],
-        check=True,
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+        env={**os.environ, "ACL_TARGET_PATH": str(path)},
+        check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=30,
+    )
+    assert proc.returncode == 0, (
+        f"Get-Acl failed (rc={proc.returncode}): stderr={proc.stderr!r} stdout={proc.stdout!r}"
     )
     return json.loads(proc.stdout)
 
