@@ -10,7 +10,7 @@ import sys
 import threading
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 
 from essay_writer.workspace.durable import (
@@ -752,7 +752,7 @@ def documents_root(override: Path | None = None) -> Path | None:
     return None
 
 
-_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2,4}[?.][\\/]+")
+_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2,4}[?.][\\/](?P<extra>[\\/]*)")
 _WIN_DEVICE_UNC_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^[\\/]{2,4}[?.][\\/]+UNC[\\/]+", re.IGNORECASE
 )
@@ -765,7 +765,10 @@ def _strip_win_device_prefix(raw: str) -> tuple[str, bool]:
         return "//" + raw[unc_match.end() :], True
     dev_match = _WIN_DEVICE_PREFIX_RE.match(raw)
     if dev_match:
-        return raw[dev_match.end() :], False
+        tail = raw[dev_match.end() :]
+        if dev_match.group("extra") and not _is_windows_drive_prefix(tail):
+            return "/" + tail, False
+        return tail, False
     return raw, False
 
 
@@ -783,7 +786,36 @@ def student_chat_path(raw: object) -> str:
     if len(text) > 1024:
         return "a folder you named on this computer"
     stripped_text, is_device_unc = _strip_win_device_prefix(text)
-    if is_device_unc or stripped_text.startswith("//") or re.match(r"^[A-Za-z]:", stripped_text):
+    is_win_drive = bool(re.match(r"^[A-Za-z]:", stripped_text))
+    if (
+        not is_device_unc
+        and not stripped_text.startswith("//")
+        and stripped_text == text
+        and has_cloud_workspace()
+        and (not is_win_drive or Path(stripped_text).is_absolute())
+    ):
+        try:
+            cloud_expanded = Path(text).expanduser()
+            cloud_resolved = (
+                cloud_expanded.resolve()
+                if cloud_expanded.is_absolute() or text.startswith("~")
+                else cloud_expanded
+            )
+        except OSError:
+            cloud_resolved = Path(text).expanduser()
+        if refuse_internal_volume(cloud_resolved):
+            return "a folder you named on this computer"
+        cloud = CLOUD_WORKSPACE
+        try:
+            tail = cloud_resolved.resolve().relative_to(cloud.resolve())
+        except (OSError, ValueError):
+            tail = None
+        if tail is not None:
+            spoken = tail.as_posix()
+            if spoken and spoken != ".":
+                return spoken
+            return "the cloud computer"
+    if is_device_unc or stripped_text.startswith("//") or is_win_drive:
         win_parts = [part for part in stripped_text.split("/") if part]
         if (
             not is_device_unc
@@ -807,17 +839,6 @@ def student_chat_path(raw: object) -> str:
         resolved = Path(text).expanduser()
     if refuse_internal_volume(resolved):
         return "a folder you named on this computer"
-    if has_cloud_workspace():
-        cloud = CLOUD_WORKSPACE
-        try:
-            tail = resolved.resolve().relative_to(cloud.resolve())
-        except (OSError, ValueError):
-            tail = None
-        if tail is not None:
-            spoken = tail.as_posix()
-            if spoken and spoken != ".":
-                return spoken
-            return "the cloud computer"
     home = Path.home()
     try:
         under_home = resolved.resolve().relative_to(home.resolve())
@@ -828,8 +849,12 @@ def student_chat_path(raw: object) -> str:
             documents_tail = "/".join(under_home.parts[1:])
             return f"Documents/{documents_tail}" if documents_tail else "Documents"
         return "a folder you named on this computer"
-    for candidate in (Path(text).expanduser(), resolved):
-        parts = candidate.parts
+    part_candidates: list[tuple[str, ...]] = []
+    if text.startswith("/") and not text.startswith("//"):
+        part_candidates.append(PurePosixPath(text).parts)
+    part_candidates.append(Path(text).expanduser().parts)
+    part_candidates.append(resolved.parts)
+    for parts in part_candidates:
         folded = tuple(part.casefold() for part in parts)
         if folded[:2] == ("/", "volumes") or folded[:3] == ("/", "private", "volumes"):
             return "a folder you named on this computer"
@@ -955,15 +980,15 @@ def onedrive_roots() -> tuple[Path, ...]:
 _BLOCKED_POSIX_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
     tuple(part.casefold() for part in root.parts)
     for root in (
-        Path("/etc"),
-        Path("/private/etc"),
-        Path("/System"),
-        Path("/usr"),
-        Path("/bin"),
-        Path("/sbin"),
-        Path("/proc"),
-        Path("/sys"),
-        Path("/dev"),
+        PurePosixPath("/etc"),
+        PurePosixPath("/private/etc"),
+        PurePosixPath("/System"),
+        PurePosixPath("/usr"),
+        PurePosixPath("/bin"),
+        PurePosixPath("/sbin"),
+        PurePosixPath("/proc"),
+        PurePosixPath("/sys"),
+        PurePosixPath("/dev"),
     )
 )
 _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
@@ -1005,9 +1030,15 @@ def refuse_system_source_path(src: Path) -> None:
                 and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
             ):
                 raise ValueError("Cannot upload files from operating-system directories.")
+        posix_raw = stripped.replace("\\", "/")
+        if posix_raw.startswith("/") and not posix_raw.startswith("//"):
+            posix_folded = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+            for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
+                if posix_folded[: len(root_parts)] == root_parts:
+                    raise ValueError("Cannot upload files from operating-system directories.")
         if not candidate.is_absolute():
             continue
-        folded_parts = tuple(part.casefold() for part in candidate.parts)
+        folded_parts = tuple(part.casefold() for part in PurePosixPath(candidate.as_posix()).parts)
         for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
             if folded_parts[: len(root_parts)] == root_parts:
                 raise ValueError("Cannot upload files from operating-system directories.")
@@ -1121,6 +1152,11 @@ def is_roam_root(path: Path) -> bool:
         except OSError:
             od_resolved = od_root
         if resolved_norm == os.path.normcase(os.path.normpath(str(od_resolved))):
+            return True
+    posix_raw = raw_str.replace("\\", "/")
+    if posix_raw.startswith("/") and not posix_raw.startswith("//"):
+        posix_parts = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+        if posix_parts == ("/",) or (len(posix_parts) in (2, 3) and posix_parts[1] == "volumes"):
             return True
     if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
         return True

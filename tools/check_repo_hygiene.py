@@ -168,6 +168,8 @@ def main(argv: list[str] | None = None) -> int:
             ["git", "rev-parse", "--show-toplevel"],
             check=False,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
         )
         if completed.returncode != 0:

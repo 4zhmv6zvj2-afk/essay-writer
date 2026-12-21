@@ -289,6 +289,8 @@ def test_copy_out_solo_isolation_subprocess(tmp_path: Path) -> None:
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         cwd=str(tmp_path),
         env=clean_env,
         check=False,

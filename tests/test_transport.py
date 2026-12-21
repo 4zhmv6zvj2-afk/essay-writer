@@ -33,15 +33,33 @@ def test_in_process_health_tool(workspace):
 
 def test_stdio_health(workspace):
     async def run():
+        child_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k.upper()
+            in {
+                "PATH",
+                "SYSTEMROOT",
+                "WINDIR",
+                "COMSPEC",
+                "PATHEXT",
+                "TEMP",
+                "TMP",
+                "TMPDIR",
+                "USERPROFILE",
+                "HOME",
+                "APPDATA",
+                "LOCALAPPDATA",
+            }
+        }
+        child_env["PYTHONPATH"] = str(ROOT / "src")
+        child_env["ESSAY_WRITER_ROOT"] = str(workspace)
+        child_env["PYTHONUTF8"] = "1"
         params = StdioServerParameters(
             command=sys.executable,
             args=["-m", "essay_writer"],
             cwd=str(ROOT),
-            env={
-                "PYTHONPATH": str(ROOT / "src"),
-                "ESSAY_WRITER_ROOT": str(workspace),
-                "PATH": os.environ.get("PATH", ""),
-            },
+            env=child_env,
         )
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:

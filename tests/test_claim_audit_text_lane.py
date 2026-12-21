@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import sys
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -222,7 +223,8 @@ def test_set_audit_cli_clear_key_joint_state_and_vnext_health(
     assert out["decision_audit"]["opted_in"] is True
     assert out["decision_audit"]["enabled"] is True
     assert out["decision_audit"]["mode"] == "openrouter"
-    assert stat.S_IMODE(secret_path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(secret_path.stat().st_mode) == 0o600
     assert setup_store.read_secret_dict(secret_path)["ESSAY_WRITER_DECISION_AUDIT"] == "1"
 
     health = vnext_essay_health()

@@ -49,6 +49,8 @@ def test_ruff_check_exits_zero():
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -62,5 +64,7 @@ def test_ac3_mypy_src_exits_zero():
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert result.returncode == 0, result.stdout + result.stderr

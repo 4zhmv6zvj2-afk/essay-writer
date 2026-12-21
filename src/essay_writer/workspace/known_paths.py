@@ -303,7 +303,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
             "reason": "Internal volumes are not research folders.",
             "path": path.as_posix(),
         }
-    if is_roam_root(path):
+    if is_roam_root(Path(raw_text)) or is_roam_root(path):
         return {
             "allowed": False,
             "kind": "roam",

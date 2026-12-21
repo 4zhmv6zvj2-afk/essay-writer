@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,8 @@ def _forbid_call(*_args: Any, **_kwargs: Any) -> Any:
 
 
 def _make_fake_cli(path: Path) -> Path:
+    if sys.platform == "win32" and not path.suffix:
+        path = path.with_suffix(".exe")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     path.chmod(0o755)
@@ -174,11 +177,12 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     cli_which = _make_fake_cli(tmp_path / "bin" / "dsh")
     assert dsh_plugin.find_dsh_cli(which=lambda _n: str(cli_which)) == cli_which
 
-    # Non-executable which result is ignored.
-    non_exec = tmp_path / "bin" / "dsh-noexec"
-    non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
-    non_exec.chmod(0o644)
-    assert dsh_plugin.find_dsh_cli(which=lambda _n: str(non_exec)) is None
+    # Non-executable which result is ignored (POSIX execute bit).
+    if sys.platform != "win32":
+        non_exec = tmp_path / "bin" / "dsh-noexec"
+        non_exec.write_text("#!/bin/sh\n", encoding="utf-8")
+        non_exec.chmod(0o644)
+        assert dsh_plugin.find_dsh_cli(which=lambda _n: str(non_exec)) is None
 
     # Unsafe control char in which result is ignored.
     assert dsh_plugin.find_dsh_cli(which=lambda _n: f"{cli_which}\n--bad") is None
@@ -198,10 +202,12 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(node_exe))
     assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == derived_cli
 
-    # Upward walk stops before world-writable / temp roots.
+    # Upward walk stops before world-writable / temp / PUBLIC roots.
     ww_root = tmp_path / "world-writable"
     ww_root.mkdir()
     ww_root.chmod(0o777)
+    if sys.platform == "win32":
+        monkeypatch.setenv("PUBLIC", str(ww_root))
     try:
         decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
         ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")

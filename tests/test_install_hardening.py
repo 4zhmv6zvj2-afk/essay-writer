@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import stat
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -478,13 +479,15 @@ def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
     write_secret_text(target, '{"a": "b"}\n')
 
     assert modes == [0o600]
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
 
     target.chmod(0o644)
     write_secret_text(target, '{"c": "d"}\n')
 
-    assert stat.S_IMODE(target.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
     assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
 
 
@@ -508,7 +511,8 @@ def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
 
     assert result["wrote"] is True
     secret = tmp_path / "setup.secrets.json"
-    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(secret.stat().st_mode) == 0o600
     stored = json.loads(secret.read_text(encoding="utf-8"))
     assert stored["CONSENSUS_API_KEY"] == "consensus-value"
     assert stored["OPENALEX_API_KEY"] == "openalex-value"
@@ -520,6 +524,7 @@ def test_mac_handoff_store_is_created_0600(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     folder = tmp_path / "Documents" / "Essay Bot"
 
@@ -528,7 +533,8 @@ def test_mac_handoff_store_is_created_0600(tmp_path, monkeypatch):
     assert remembered["ok"] is True
     secret = cloud / "Essay-writer" / "setup.secrets.json"
     assert secret.is_file()
-    assert stat.S_IMODE(secret.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(secret.stat().st_mode) == 0o600
     assert json.loads(secret.read_text(encoding="utf-8"))["ESSAY_WRITER_MAC_DIR"] == str(
         folder.resolve()
     )
@@ -756,6 +762,7 @@ def test_install_uploaded_copy_uses_isolated_staged_zip_and_rejects_bad_hash(
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = tmp_path / "copy.zip"
     with zipfile.ZipFile(upload, "w") as zf:
         zf.writestr(
@@ -1053,7 +1060,8 @@ def test_setup_chmods_new_dot_essay_writer_0700_and_handles_mirror_error(
     saved = setup.essay_setup(step="save", **args)
     assert saved["ok"] is True
     dot_dir = home / ".essay-writer"
-    assert stat.S_IMODE(dot_dir.stat().st_mode) == 0o700
+    if sys.platform != "win32":
+        assert stat.S_IMODE(dot_dir.stat().st_mode) == 0o700
 
     # Mirror write failure returns a clean refusal instead of raising OSError.
     app_parent2 = tmp_path / "EssayWriter2"

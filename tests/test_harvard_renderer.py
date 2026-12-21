@@ -1508,6 +1508,8 @@ def test_camp_cite_adapter_and_harvard_ctr_import_hygiene() -> None:
         [sys.executable, "-c", code],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=env,
         cwd=str(ROOT),
         check=False,

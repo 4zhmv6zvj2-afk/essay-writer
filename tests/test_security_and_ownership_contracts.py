@@ -451,6 +451,8 @@ def test_update_prompt_snapshot_accepts_write_flag_in_help() -> None:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert proc.returncode == 0
     assert "--write" in proc.stdout

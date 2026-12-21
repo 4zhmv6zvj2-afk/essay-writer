@@ -14,7 +14,7 @@ import stat
 import sys
 import tempfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from essay_writer.install import host_env
@@ -388,6 +388,18 @@ def _validate_mac_handoff_dir(
         return "That Mac handoff folder path is not valid."
     if any(part.startswith(".") for part in resolved.parts if part not in {"", "."}):
         return "Choose a dedicated Mac handoff folder, not a hidden or dot-directory."
+    posix_raw = (raw if raw is not None else str(folder)).replace("\\", "/")
+    if posix_raw.startswith("/") and not posix_raw.startswith("//"):
+        posix_folded = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+        for exact in _SYSTEM_EXACT_ROOTS:
+            if posix_folded == tuple(
+                part.casefold() for part in PurePosixPath(exact.as_posix()).parts
+            ):
+                return "Choose a dedicated Mac handoff folder, not a system directory."
+        for tree in _SYSTEM_TREE_ROOTS:
+            tree_parts = tuple(part.casefold() for part in PurePosixPath(tree.as_posix()).parts)
+            if posix_folded[: len(tree_parts)] == tree_parts:
+                return "Choose a dedicated Mac handoff folder, not a system directory."
     system_exact: set[Path] = set()
     for candidate in (*_SYSTEM_EXACT_ROOTS, Path(tempfile.gettempdir())):
         try:

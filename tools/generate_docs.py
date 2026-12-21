@@ -72,7 +72,7 @@ def main() -> int:
     bot_generated = render_bot()
     if args.write:
         if bot_generated != bot_current:
-            BOT.write_text(bot_generated, encoding="utf-8")
+            BOT.write_text(bot_generated, encoding="utf-8", newline="\n")
     elif bot_generated != bot_current:
         print("docs/templates/bot.md is stale; run with --write", file=sys.stderr)
         return 1
@@ -81,7 +81,7 @@ def main() -> int:
     workflow_generated = render_workflow()
     if args.write:
         if workflow_generated != workflow_current:
-            WORKFLOW.write_text(workflow_generated, encoding="utf-8")
+            WORKFLOW.write_text(workflow_generated, encoding="utf-8", newline="\n")
         print("wrote docs/templates/bot.md and docs/workflow.md")
         return 0
     if workflow_generated != workflow_current:

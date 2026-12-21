@@ -86,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     SNAPSHOT.parent.mkdir(parents=True, exist_ok=True)
-    SNAPSHOT.write_text(text, encoding="utf-8")
+    SNAPSHOT.write_text(text, encoding="utf-8", newline="\n")
     print(f"wrote {SNAPSHOT.relative_to(REPO)} ({len(text.encode('utf-8'))} bytes)")
     return 0
 

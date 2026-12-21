@@ -70,10 +70,15 @@ def test_file_lock_refuses_repo_checkout_and_symlinks_before_mkdir(tmp_path: Pat
 
 
 def test_file_lock_reentrancy_keys_on_resolved_path_and_excludes_processes(tmp_path: Path) -> None:
-    pytest.importorskip("fcntl")
+    import os
+
     lock_a = tmp_path / "sub" / "item.lock"
     lock_a_alias = tmp_path / "sub" / "." / "item.lock"
     lock_b = tmp_path / "sub" / "other.lock"
+    env = os.environ.copy()
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (src, existing) if part)
 
     with durable.file_lock(lock_a):
         assert durable.is_lock_held(lock_a_alias)
@@ -85,18 +90,33 @@ def test_file_lock_reentrancy_keys_on_resolved_path_and_excludes_processes(tmp_p
                 sys.executable,
                 "-c",
                 (
-                    "import fcntl, sys\n"
-                    "fh = open(sys.argv[1], 'a+')\n"
+                    "import sys\n"
+                    "from pathlib import Path\n"
+                    "from essay_writer.workspace import durable\n"
+                    "fd = durable.os.open(\n"
+                    "    Path(sys.argv[1]),\n"
+                    "    durable.os.O_RDWR | durable.os.O_CREAT\n"
+                    "    | getattr(durable.os, 'O_BINARY', 0)\n"
+                    "    | getattr(durable.os, 'O_NOINHERIT', 0),\n"
+                    "    0o600,\n"
+                    ")\n"
                     "try:\n"
-                    "    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
-                    "except BlockingIOError:\n"
-                    "    sys.exit(0)\n"
+                    "    try:\n"
+                    "        durable.try_flock_nonblocking(fd)\n"
+                    "    except BlockingIOError:\n"
+                    "        sys.exit(0)\n"
+                    "    durable.unlock_fd(fd)\n"
+                    "finally:\n"
+                    "    durable.os.close(fd)\n"
                     "sys.exit(2)\n"
                 ),
                 str(lock_a),
             ],
+            env=env,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=False,
         )
         assert probe.returncode == 0, probe.stderr
@@ -329,7 +349,8 @@ def test_paths_read_last_saved_handles_corrupt_utf8_and_adopt_legacy_is_0600(
     dest = tmp_path / "dest_home" / ".essay-writer" / "setup.json"
     paths._adopt_legacy_setup(legacy_rec, dest)
     dest_secret = dest.parent / "setup.secrets.json"
-    assert stat.S_IMODE(dest_secret.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(dest_secret.stat().st_mode) == 0o600
     assert json.loads(dest_secret.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": "oa-123"}
 
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -1793,14 +1794,16 @@ def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
     v2_folder = work_dir(r2["essay_id"])
     for name in private_sidecars:
         assert not (v2_folder / name).exists(), f"normal roll-forward leaked {name}"
-        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+        if sys.platform != "win32":
+            assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
 
     # Fresh-start roll-forward also excludes all 0600 Decision AI sidecars and locks.
     r3 = roll_forward_sequence(v1_id, fresh_start=True)
     v3_folder = work_dir(r3["essay_id"])
     for name in private_sidecars:
         assert not (v3_folder / name).exists(), f"fresh_start roll-forward leaked {name}"
-        assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
+        if sys.platform != "win32":
+            assert stat.S_IMODE((v1_folder / name).stat().st_mode) == 0o600
 
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes
 
@@ -1824,6 +1827,11 @@ def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
         fifo_path = tmp_path / "pipe.fifo"
         os.mkfifo(fifo_path)
         assert _read_regular_file_nofollow(fifo_path) is None
+
+    # Even when os.O_NOFOLLOW is 0 (as on Windows), is_link() still blocks reading.
+    monkeypatch.setattr("essay_writer.engine.roll_forward.is_link", lambda p: p == reg_file)
+    monkeypatch.setattr(os, "O_NOFOLLOW", 0, raising=False)
+    assert _read_regular_file_nofollow(reg_file) is None
 
     # _copy_parent_for_roll_forward copies regular files and skips symlinked files safely.
     copy_src = tmp_path / "copy-src"

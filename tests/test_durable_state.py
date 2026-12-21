@@ -301,19 +301,23 @@ def test_sequence_db_hot_journal_recovery_sidecar_cleanup_and_validation(
     # Capture a real hot rollback journal mid-transaction with spilled dirty pages
     journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
     raw_conn = sqlite3.connect(str(store.db_path), isolation_level=None)
-    raw_conn.execute("PRAGMA journal_mode = DELETE")
-    raw_conn.execute("PRAGMA cache_size = 1")
-    raw_conn.execute("BEGIN IMMEDIATE")
-    raw_conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('marker', 'v2_uncommitted')")
-    for i in range(40):
+    try:
+        raw_conn.execute("PRAGMA journal_mode = DELETE")
+        raw_conn.execute("PRAGMA cache_size = 1")
+        raw_conn.execute("BEGIN IMMEDIATE")
         raw_conn.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-            (f"pad_{i}", "x" * 2048),
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('marker', 'v2_uncommitted')"
         )
-    saved_journal = journal_path.read_bytes()
-    saved_dirty_db = store.db_path.read_bytes()
-    raw_conn.execute("ROLLBACK")
-    raw_conn.close()
+        for i in range(40):
+            raw_conn.execute(
+                "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+                (f"pad_{i}", "x" * 2048),
+            )
+        saved_journal = journal_path.read_bytes()
+        saved_dirty_db = store.db_path.read_bytes()
+        raw_conn.execute("ROLLBACK")
+    finally:
+        raw_conn.close()
 
     # Restore the crashed dirty DB + hot journal pair on disk; reads recover committed_v1 cleanly
     store.db_path.write_bytes(saved_dirty_db)

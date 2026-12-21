@@ -57,6 +57,8 @@ def _make_junction(link: Path, target: Path) -> None:
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert proc.returncode == 0, f"mklink /J failed: {proc.stdout!r} {proc.stderr!r}"
 
@@ -762,3 +764,61 @@ def test_drive_relative_redaction_and_windows_documents_internal_volume() -> Non
     dev_docs_internal = f"{bs}{bs}?{bs}{docs_internal}"
     assert paths.student_chat_path(docs_internal) == "a folder you named on this computer"
     assert paths.student_chat_path(dev_docs_internal) == "a folder you named on this computer"
+
+
+def test_posix_style_paths_scrubbed_and_refused_cross_platform() -> None:
+    """POSIX-style paths scrub, block system dirs, and mark roam roots on every platform."""
+    for private_path in (
+        "/Users/alice/private/notes.txt",
+        "/users/alice/brief.pdf",
+        "/home/bob/notes.md",
+        "/Volumes/Data storage/student/doc.pdf",
+        "/private/Users/alice/secret.pdf",
+        "/System/Volumes/Data/Users/alice/brief.pdf",
+    ):
+        assert paths.student_chat_path(private_path) == "a folder you named on this computer"
+        scrubbed = scrub_paths_in_text(f'See "{private_path}" for context.')
+        assert "alice" not in scrubbed.casefold()
+        assert "bob" not in scrubbed.casefold()
+        assert "data storage" not in scrubbed.casefold()
+
+    assert paths.student_chat_path("/Users/alice/Documents/draft.docx") == "Documents/draft.docx"
+
+    for sys_path in (
+        Path("/private/ETC/hosts"),
+        Path("/system/Library/foo"),
+        Path("/USR/bin/env"),
+        Path(r"\\?\/etc/hosts"),
+    ):
+        with pytest.raises(ValueError):
+            paths.refuse_system_source_path(sys_path)
+
+    for roam_path in (Path("/"), Path("/Volumes"), Path("/Volumes/ResearchDrive")):
+        assert paths.is_roam_root(roam_path) is True
+
+
+def test_student_chat_path_cloud_workspace_does_not_leak_windows_drive_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When cwd sits under CLOUD_WORKSPACE on POSIX, Windows drive paths never leak."""
+    cloud = tmp_path / "cloud"
+    app_dir = cloud / "Essay-writer" / "app"
+    app_dir.mkdir(parents=True)
+    monkeypatch.setattr(paths, "CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr(paths, "has_cloud_workspace", lambda: True)
+    monkeypatch.chdir(app_dir)
+
+    for private_win in (
+        "C:/Users/alice/secret.docx",
+        "C:Users/alice/secret.txt",
+        r"\\?\C:\Users\alice\secret.docx",
+    ):
+        spoken = paths.student_chat_path(private_win)
+        assert spoken == "a folder you named on this computer", (private_win, spoken)
+        assert "alice" not in spoken.casefold()
+        assert "C:" not in spoken
+
+    docs_win = paths.student_chat_path(r"C:\Users\alice\Documents\draft.docx")
+    assert "alice" not in docs_win.casefold()
+    assert "C:" not in docs_win
+    assert docs_win == "Documents/draft.docx"

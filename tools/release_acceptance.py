@@ -227,6 +227,8 @@ def health_version(python: Path, expected: str) -> str:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         env=env,
     )
     try:

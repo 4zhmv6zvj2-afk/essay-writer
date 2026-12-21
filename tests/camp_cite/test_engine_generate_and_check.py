@@ -1120,7 +1120,11 @@ def test_docx_security_relative_tmp_symlink_duplicates_and_xml_parts(
                 if replace_existing and info.filename == extra[0]:
                     continue
                 zout.writestr(info, zin.read(info.filename))
-            zout.writestr(extra[0], extra[1])
+            zinfo = zipfile.ZipInfo("placeholder")
+            zinfo.filename = extra[0]
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+                zout.writestr(zinfo, extra[1])
         return dest
 
     for bad_name in (

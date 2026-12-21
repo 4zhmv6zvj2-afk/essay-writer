@@ -5,6 +5,7 @@ import io
 import json
 import os
 import stat
+import sys
 import zipfile
 from pathlib import Path
 
@@ -437,8 +438,9 @@ def test_logs_and_remote_errors_redact_stored_secrets_tokens_and_paths(
     log_path = debug_log.debug_log_path()
     events_path = log_path.with_name(debug_log.ML_EVENTS_FILENAME)
     assert log_path.is_file() and events_path.is_file()
-    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
-    assert stat.S_IMODE(events_path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
+        assert stat.S_IMODE(events_path.stat().st_mode) == 0o600
     assert stored_key not in log_path.read_text(encoding="utf-8")
     assert "hdrval" not in events_path.read_text(encoding="utf-8")
     assert "/Users/alice" not in log_path.read_text(encoding="utf-8")
@@ -827,7 +829,8 @@ def test_debug_zip_hardening_mode_0600_repo_guard_and_symlink_rejection(
     dest = workspace / debug_log.EXPORT_FILENAME
     debug_log._write_debug_zip(dest, [("debug.log", b"ok\n")])
     assert dest.is_file()
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o600
     assert not dest.with_suffix(".zip.tmp").exists()
     dest.unlink()
 

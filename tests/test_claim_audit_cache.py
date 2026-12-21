@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import sys
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -93,7 +94,8 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
 
     cache_path = seq_folder / audit_cache.AUDIT_CACHE_FILENAME
     assert cache_path.is_file()
-    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     cache_data = json.loads(cache_path.read_text(encoding="utf-8"))
     _no_floats_anywhere(cache_data)
     raw_cache = cache_path.read_text(encoding="utf-8")
@@ -289,33 +291,34 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     )
     assert calls["n"] == 2
 
-    audit_cache.reset_audit_cache_for_tests()
-    ro_dir = tmp_path / "readonly_seq"
-    ro_dir.mkdir()
-    ro_dir.chmod(0o555)
-    calls["n"] = 0
-    try:
-        ro1 = plan_audit.audit_plan_evidence(
-            "URB9100-1",
-            graph,
-            contract=contract,
-            evidence=catalog,
-            source_texts_by_id=texts,
-            cache_dir=ro_dir,
-        )
-        ro2 = plan_audit.audit_plan_evidence(
-            "URB9100-1",
-            graph,
-            contract=contract,
-            evidence=catalog,
-            source_texts_by_id=texts,
-            cache_dir=ro_dir,
-        )
-        assert ro1 == ro2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
-        assert calls["n"] == 1
-        assert not (ro_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-    finally:
-        ro_dir.chmod(0o755)
+    if sys.platform != "win32":
+        audit_cache.reset_audit_cache_for_tests()
+        ro_dir = tmp_path / "readonly_seq"
+        ro_dir.mkdir()
+        ro_dir.chmod(0o555)
+        calls["n"] = 0
+        try:
+            ro1 = plan_audit.audit_plan_evidence(
+                "URB9100-1",
+                graph,
+                contract=contract,
+                evidence=catalog,
+                source_texts_by_id=texts,
+                cache_dir=ro_dir,
+            )
+            ro2 = plan_audit.audit_plan_evidence(
+                "URB9100-1",
+                graph,
+                contract=contract,
+                evidence=catalog,
+                source_texts_by_id=texts,
+                cache_dir=ro_dir,
+            )
+            assert ro1 == ro2 == {"C1::S1": "supports_claim", "C2::S2": "supports_claim"}
+            assert calls["n"] == 1
+            assert not (ro_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+        finally:
+            ro_dir.chmod(0o755)
 
     pin_dir = tmp_path / "pin_seq"
     pin_dir.mkdir()
@@ -1033,7 +1036,8 @@ def test_schema_v2_independent_lru_caps_256kib_ceiling_and_legacy_v1_fail_open(
         [*plan_writes, *mm_writes, *claim_writes],
         provider_preference="gemini",
     )
-    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     raw_bytes = cache_path.read_bytes()
     assert len(raw_bytes) <= audit_cache.MAX_AUDIT_CACHE_BYTES
     doc = json.loads(raw_bytes.decode("utf-8"))
@@ -2169,7 +2173,8 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
 
     prov_file = cache_dir / provenance_store.PROVENANCE_RUNS_FILENAME
     assert prov_file.is_file()
-    assert (prov_file.stat().st_mode & 0o777) == 0o600
+    if sys.platform != "win32":
+        assert (prov_file.stat().st_mode & 0o777) == 0o600
     assert "provenance_runs" not in json.loads(cache_file.read_text(encoding="utf-8"))
     summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None

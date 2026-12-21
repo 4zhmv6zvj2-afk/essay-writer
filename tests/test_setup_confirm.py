@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,7 @@ def test_setup_draft_writes_nothing_and_confirm_builds_the_door_tree(tmp_path, m
     cloud = tmp_path / "cloud"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     app = cloud / "Essay-writer" / "app"
     kb1 = cloud / "Essay-writer" / "KB1"
     draft = essay_setup(step="preview", acknowledge_skipped_searches=True)
@@ -148,8 +150,9 @@ def test_optional_secrets_are_stored_and_not_echoed(tmp_path, monkeypatch):
     from essay_writer.research.resolvers import openalex_api_key as stored_openalex
 
     assert stored_openalex() == "openalex-secret-value"
-    mode = (tmp_path / "setup.secrets.json").stat().st_mode
-    assert mode & stat.S_IRWXO == 0
+    if sys.platform != "win32":
+        mode = (tmp_path / "setup.secrets.json").stat().st_mode
+        assert mode & stat.S_IRWXO == 0
 
 
 def test_a_later_setup_keeps_the_secrets_it_was_not_given(tmp_path, monkeypatch):
@@ -305,6 +308,7 @@ def test_named_save_on_the_cloud_computer_is_the_record_later_tools_read(tmp_pat
     cloud = tmp_path / "cloud"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     app = tmp_path / "named-app"
     kb1 = tmp_path / "named-kb1"
     key = "named-consensus-key"
@@ -460,6 +464,7 @@ def test_install_refuses_the_app_folder_named_on_the_setup_record(tmp_path, monk
     cloud = tmp_path / "cloud"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     app = tmp_path / "named-app"
     record_dir = cloud / "Essay-writer"
     record_dir.mkdir()

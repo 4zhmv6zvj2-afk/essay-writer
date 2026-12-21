@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import stat
 import struct
+import sys
 import zipfile
 from pathlib import Path
 
@@ -373,7 +374,8 @@ def test_write_references_docx_atomic_and_consistent_permissions(tmp_path: Path)
         style_display_name="Harvard",
         overwrite=False,
     )
-    assert stat.S_IMODE(out1.stat().st_mode) == 0o644
+    if sys.platform != "win32":
+        assert stat.S_IMODE(out1.stat().st_mode) == 0o644
     with pytest.raises(DocxRefusalError) as exc_exists:
         write_references_docx(
             [entry],
@@ -392,5 +394,6 @@ def test_write_references_docx_atomic_and_consistent_permissions(tmp_path: Path)
         style_display_name="Harvard",
         overwrite=True,
     )
-    assert stat.S_IMODE(out2.stat().st_mode) == 0o644
+    if sys.platform != "win32":
+        assert stat.S_IMODE(out2.stat().st_mode) == 0o644
     assert list(tmp_path.glob(".camp_cite_*.tmp")) == []

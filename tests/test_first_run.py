@@ -133,6 +133,7 @@ def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = tmp_path / "essay-writer.zip"
     _zip(
         upload,
@@ -195,6 +196,7 @@ def test_upload_into_a_folder_with_an_older_copy_installs_the_new_tree(tmp_path,
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     install = cloud / "essay-writer-install"
     older = install / "grokbot-essay-writer-1.2.4"
     older.mkdir(parents=True)
@@ -237,6 +239,7 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = tmp_path / "essay-writer.zip"
     _zip(
         upload,
@@ -295,6 +298,7 @@ def test_zip_slip_and_clone_urls_do_not_install(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     calls: list[tuple[list[str], Path]] = []
     slipped = tmp_path / "slip.zip"
     _zip(
@@ -718,6 +722,7 @@ def test_upload_with_runtime_requirements_installs_hashes_first(tmp_path, monkey
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = _upload_with_requirements(tmp_path)
     calls: list[tuple[list[str], Path]] = []
     result = install_uploaded_copy(
@@ -752,6 +757,7 @@ def test_upload_stops_when_the_hash_pinned_install_fails(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = _upload_with_requirements(tmp_path)
     calls: list[tuple[list[str], Path]] = []
 
@@ -778,6 +784,7 @@ def test_upload_says_when_the_package_install_fails_after_requirements(tmp_path,
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = _upload_with_requirements(tmp_path)
 
     def pip_runner(command: list[str], cwd: Path) -> dict:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import sys
 import urllib.parse
 from pathlib import Path
 from typing import Any, ClassVar
@@ -648,7 +649,8 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
 
     cache_path = seq_folder / audit_cache.AUDIT_CACHE_FILENAME
     assert cache_path.is_file()
-    assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(cache_path.stat().st_mode) == 0o600
     raw_cache = cache_path.read_text(encoding="utf-8")
     parsed_cache = json.loads(raw_cache)
     _no_floats_anywhere(parsed_cache)

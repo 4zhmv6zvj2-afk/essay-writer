@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import stat
 import subprocess
 import sys
@@ -354,32 +355,72 @@ def test_apply_installs_the_archive_and_checks_health(monkeypatch, tmp_path):
 
 
 _HOLD_LOCK = """
-import fcntl, sys
-handle = open(sys.argv[1], "a+b")
-fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-print("held", flush=True)
-sys.stdin.readline()
+import sys
+from pathlib import Path
+from essay_writer.workspace import durable
+
+lock_path = Path(sys.argv[1])
+fd = durable.os.open(
+    lock_path,
+    durable.os.O_RDWR
+    | durable.os.O_CREAT
+    | getattr(durable.os, "O_BINARY", 0)
+    | getattr(durable.os, "O_NOINHERIT", 0),
+    0o600,
+)
+try:
+    durable.try_flock_nonblocking(fd)
+    print("held", flush=True)
+    sys.stdin.readline()
+    durable.unlock_fd(fd)
+finally:
+    durable.os.close(fd)
 """
 
 _PROBE_LOCK = """
-import fcntl, sys
-handle = open(sys.argv[1], "a+b")
+import sys
+from pathlib import Path
+from essay_writer.workspace import durable
+
+lock_path = Path(sys.argv[1])
+fd = durable.os.open(
+    lock_path,
+    durable.os.O_RDWR
+    | durable.os.O_CREAT
+    | getattr(durable.os, "O_BINARY", 0)
+    | getattr(durable.os, "O_NOINHERIT", 0),
+    0o600,
+)
 try:
-    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError:
-    print("busy")
-else:
-    print("acquired")
-    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    try:
+        durable.try_flock_nonblocking(fd)
+    except OSError:
+        print("busy")
+    else:
+        print("acquired")
+        durable.unlock_fd(fd)
+finally:
+    durable.os.close(fd)
 """
+
+
+def _lock_child_env() -> dict[str, str]:
+    env = os.environ.copy()
+    src = str(Path(__file__).resolve().parents[1] / "src")
+    existing = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = os.pathsep.join(part for part in (src, existing) if part)
+    return env
 
 
 def _probe_lock(path: Path) -> str:
     probe = subprocess.run(
         [sys.executable, "-c", _PROBE_LOCK, str(path)],
+        env=_lock_child_env(),
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return probe.stdout.strip()
 
@@ -401,9 +442,12 @@ def test_a_second_update_is_refused_and_the_lock_is_released(monkeypatch, tmp_pa
 
     holder = subprocess.Popen(
         [sys.executable, "-c", _HOLD_LOCK, str(lock)],
+        env=_lock_child_env(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     pip_calls: list[str] = []
     try:
@@ -694,8 +738,9 @@ def test_update_lock_private_dir_and_rejects_symlinks(
     assert lock_path.parent != tmp_path
     with update._update_lock():
         assert lock_path.is_file()
-        assert stat.S_IMODE(lock_path.parent.stat().st_mode) == 0o700
-        assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
+        if sys.platform != "win32":
+            assert stat.S_IMODE(lock_path.parent.stat().st_mode) == 0o700
+            assert stat.S_IMODE(lock_path.stat().st_mode) == 0o600
 
     sym_target = tmp_path / "real.lock"
     sym_target.write_bytes(b"")
