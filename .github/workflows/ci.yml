@@ -49,6 +49,7 @@ jobs:
           cache-dependency-path: |
             requirements-build.txt
             requirements-ci.txt
+            requirements-runtime.txt
       - name: Show interpreter
         run: |
           python -VV
@@ -122,6 +123,7 @@ jobs:
         run: |
           python tools/generate_docs.py --check
           python tools/update_prompt_snapshot.py --check
+          python tools/update_schema_snapshot.py --check
       - name: Ruff
         if: matrix.python-version == '3.12'
         run: |
@@ -130,11 +132,20 @@ jobs:
       - name: Mypy
         if: matrix.python-version == '3.12'
         run: python -m mypy src
+      - name: Compartment boundary linter
+        if: matrix.python-version == '3.12'
+        run: python tools/check_compartments.py
       - name: DSH Node bridge and launcher tests
         if: matrix.python-version == '3.12'
         run: |
           node --version
           node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs
+      - name: JS/TS strict type-check
+        if: matrix.python-version == '3.12'
+        run: |
+          npm --prefix ui/sources ci --ignore-scripts
+          npm --prefix ui/sources run typecheck
+          ./ui/sources/node_modules/.bin/tsc --strict --noEmit --allowJs --checkJs --module nodenext --moduleResolution nodenext --target es2022 tools/dsh-types/dsh-bridge.d.ts src/essay_writer/install/dsh_plugin/assets/host.mjs src/essay_writer/install/dsh_plugin/assets/client.cjs src/essay_writer/install/dsh_plugin/assets/launcher.mjs
       # Coverage (branch = true) is measured once, on the lowest supported
       # interpreter and one platform, so the number is comparable between runs.
       # The floor is 83 (see [tool.coverage.report] in pyproject.toml); the
@@ -178,20 +189,24 @@ jobs:
           fetch-depth: 0
       - name: Decide which pull-request jobs the diff needs
         id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           # Main and a manual run always take the full macOS suite. A pull
           # request runs it only for a macOS-sensitive path. A failed decision
           # fails this job, and the macOS job then runs anyway.
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          if [ "$EVENT_NAME" != "pull_request" ]; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "artifacts=true" >> "$GITHUB_OUTPUT"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          base="${{ github.event.pull_request.base.sha }}"
-          head="${{ github.event.pull_request.head.sha }}"
+          base="$PR_BASE_SHA"
+          head="$PR_HEAD_SHA"
           for sha in "$base" "$head"; do
             if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then
               echo "::error::refusing a pull-request sha that is not 40 hex characters"
@@ -301,6 +316,7 @@ jobs:
           cache-dependency-path: |
             requirements-build.txt
             requirements-ci.txt
+            requirements-runtime.txt
       - name: Show interpreter
         run: |
           python -VV
@@ -334,7 +350,7 @@ jobs:
         run: python -m pytest -q -n 4 --dist=worksteal --durations=25
 
   test-windows:
-    name: Test (Windows, Python 3.15)
+    name: Test (Windows, Python 3.15, shard ${{ matrix.shard }}/2)
     needs: changes
     if: >-
       github.event_name != 'pull_request' ||
@@ -342,6 +358,10 @@ jobs:
       needs.changes.outputs.windows == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -354,6 +374,7 @@ jobs:
           cache-dependency-path: |
             requirements-build.txt
             requirements-ci.txt
+            requirements-runtime.txt
       - name: Show interpreter
         shell: bash
         run: |
@@ -368,6 +389,7 @@ jobs:
           python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
           python -m pip install --no-build-isolation --no-deps -e .
       - name: Pytest (standalone packages)
+        if: matrix.shard == 1
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
           PYTHONUTF8: "1"
@@ -379,12 +401,46 @@ jobs:
           tests/test_ui_writing_sheet.py
           tests/test_ui_draft.py
           tests/test_decision_model.py
-      - name: Pytest (full suite)
+      - name: Pytest (full suite, shard ${{ matrix.shard }}/2)
+        shell: bash
         env:
           ESSAY_WRITER_SKIP_SUBPROCESS_LINT_TESTS: "1"
           PYTHONUTF8: "1"
-        run: python -m pytest -q -n 4 --dist=worksteal --durations=25 --tb=short
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "2"
+        run: |
+          python - <<'PY'
+          import os
+          import pathlib
+          import subprocess
+          import sys
+
+          shard = int(os.environ["SHARD_INDEX"])
+          total = int(os.environ["SHARD_TOTAL"])
+          files = sorted(p.as_posix() for p in pathlib.Path("tests").rglob("test_*.py"))
+          selected = [f for i, f in enumerate(files) if i % total == shard - 1]
+          print(f"Shard {shard}/{total}: running {len(selected)}/{len(files)} test files", flush=True)
+          if not selected:
+              raise SystemExit(f"Shard {shard}/{total} selected 0 test files")
+          raise SystemExit(
+              subprocess.call(
+                  [
+                      sys.executable,
+                      "-m",
+                      "pytest",
+                      "-q",
+                      "-n",
+                      "4",
+                      "--dist=worksteal",
+                      "--durations=25",
+                      "--tb=short",
+                      *selected,
+                  ]
+              )
+          )
+          PY
       - name: Build and smoke-test Windows wheel (live stdio MCP)
+        if: matrix.shard == 1
         shell: pwsh
         env:
           PYTHONUTF8: "1"
@@ -598,6 +654,7 @@ jobs:
           cache-dependency-path: |
             requirements-build.txt
             requirements-ci.txt
+            requirements-runtime.txt
       - name: Install build and test tooling
         run: python -m pip install --require-hashes -r requirements-build.txt -r requirements-ci.txt
       - name: Set SOURCE_DATE_EPOCH from the commit
@@ -813,7 +870,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/sdist"
-          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json .gitignore; do
+          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json tests/snapshots/mcp_schemas.json .gitignore; do
             test -e "$required" || { echo "the sdist is missing $required"; exit 1; }
           done
           # The suite asks git for HEAD and for the tracked file list, and an

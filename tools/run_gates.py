@@ -39,7 +39,18 @@ STAMP_NAME = "gate-stamp.json"
 STAMP_MAX_AGE = timedelta(minutes=60)
 TAIL_LINES = 40
 MAX_PINS = 18
-FAST_STEPS = ("docs", "snapshot", "ruff", "format", "mypy", "hygiene", "pin_audit", "pytest")
+FAST_STEPS = (
+    "docs",
+    "snapshot",
+    "schemas",
+    "ruff",
+    "format",
+    "mypy",
+    "compartments",
+    "hygiene",
+    "pin_audit",
+    "pytest",
+)
 FULL_STEPS = FAST_STEPS + ("coverage312", "sdist")
 SDIST_REQUIRED = (
     "tests/conftest.py",
@@ -47,6 +58,7 @@ SDIST_REQUIRED = (
     "tests/pty_support.py",
     "tests/fixtures",
     "tests/snapshots/prompts.json",
+    "tests/snapshots/mcp_schemas.json",
     ".gitignore",
 )
 
@@ -247,7 +259,9 @@ def _run_step(name: str, root: Path, *, allow_dirty: bool = False) -> tuple[int,
     flags: dict[str, list[str]] = {
         "docs": ["tools/generate_docs.py", "--check"],
         "snapshot": ["tools/update_prompt_snapshot.py", "--check"],
+        "schemas": ["tools/update_schema_snapshot.py", "--check"],
         "mypy": ["-m", "mypy", "src"],
+        "compartments": ["tools/check_compartments.py"],
         "hygiene": hygiene_args,
         "pin_audit": ["tools/pin_audit.py", "--max-pins", str(MAX_PINS)],
         "pytest": pytest_args,

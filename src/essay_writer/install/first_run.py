@@ -40,7 +40,6 @@ from essay_writer.install.first_run_host import (
     expose_writer_on_path,
     grok_config_home,
     mcp_launch_command,
-    mcp_template,
     render_server_table,
     repo_bot_share,
     resolve_build_config,
@@ -59,7 +58,13 @@ from essay_writer.install.first_run_install import (
     install_self_check,
     install_uploaded_copy,
 )
-from essay_writer.install.host_env import RESIDUALS, HostEnv, first_run_prompt, package_root
+from essay_writer.install.host_env import (
+    RESIDUALS,
+    HostEnv,
+    first_run_prompt,
+    mcp_template,
+    package_root,
+)
 from essay_writer.install.mac_handoff import (
     DELIVERABLE_SUFFIXES,
     MAC_DELIVERABLES_NAME,

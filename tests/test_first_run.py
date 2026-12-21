@@ -124,7 +124,7 @@ def test_project_mcp_attaches_essay_writer_without_the_reviewer(monkeypatch):
             del encoding
             return json.dumps({"mcpServers": {}})
 
-    monkeypatch.setattr("essay_writer.install.first_run_host.files", lambda _pkg: _BadResource())
+    monkeypatch.setattr("essay_writer.install.host_env.files", lambda _pkg: _BadResource())
     with pytest.raises(ValueError, match=r"runtime/mcp\.config\.json"):
         mcp_template()
 
