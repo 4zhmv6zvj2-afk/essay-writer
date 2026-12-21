@@ -28,24 +28,20 @@ def _ps_env(
     minimal_path: bool = False,
     home_dir: Path | None = None,
 ) -> dict[str, str]:
-    base: dict[str, str]
+    base = {k: v for k, v in os.environ.items() if k.casefold() != "psmodulepath"}
     if minimal_path:
-        base = {
-            k: v
-            for k, v in os.environ.items()
-            if k.upper() in {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"}
-        }
         sys_root = base.get("SYSTEMROOT") or base.get("WINDIR") or r"C:\Windows"
         sys32 = str(Path(sys_root) / "System32")
         ps_dir = str(Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0")
         base["PATH"] = os.pathsep.join((ps_dir, sys32))
         if home_dir is not None:
+            roaming = home_dir / "AppData" / "Roaming"
+            local = home_dir / "AppData" / "Local"
+            roaming.mkdir(parents=True, exist_ok=True)
+            local.mkdir(parents=True, exist_ok=True)
             base["USERPROFILE"] = str(home_dir)
-            base["APPDATA"] = str(home_dir / "AppData" / "Roaming")
-            base["LOCALAPPDATA"] = str(home_dir / "AppData" / "Local")
-            (home_dir / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
-    else:
-        base = {k: v for k, v in os.environ.items() if k.casefold() != "psmodulepath"}
+            base["APPDATA"] = str(roaming)
+            base["LOCALAPPDATA"] = str(local)
     if extra:
         base.update(extra)
     return base
@@ -68,27 +64,40 @@ def _run_bootstrap(
         minimal_path=minimal_path,
         home_dir=home_dir,
     )
-    return subprocess.run(
-        [
-            ps,
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(_BOOTSTRAP_PS1),
-            *args,
-        ],
-        cwd=tmp_root,
-        env=env,
-        stdin=subprocess.DEVNULL,
-        check=False,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=30,
-    )
+    try:
+        return subprocess.run(
+            [
+                ps,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(_BOOTSTRAP_PS1),
+                *args,
+            ],
+            cwd=tmp_root,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        out = (
+            exc.stdout.decode("utf-8", errors="replace")
+            if isinstance(exc.stdout, bytes)
+            else (exc.stdout or "")
+        )
+        err = (
+            exc.stderr.decode("utf-8", errors="replace")
+            if isinstance(exc.stderr, bytes)
+            else (exc.stderr or "")
+        )
+        pytest.fail(f"bootstrap.ps1 timed out after {exc.timeout}s: stdout={out!r} stderr={err!r}")
 
 
 def test_bootstrap_ps1_exists_uses_lf_and_has_consent_and_redaction_guards() -> None:

@@ -786,6 +786,28 @@ def student_chat_path(raw: object) -> str:
     if len(text) > 1024:
         return "a folder you named on this computer"
     stripped_text, is_device_unc = _strip_win_device_prefix(text)
+    if not is_device_unc and not stripped_text.startswith("//") and has_cloud_workspace():
+        try:
+            cloud_expanded = Path(text).expanduser()
+            cloud_resolved = (
+                cloud_expanded.resolve()
+                if cloud_expanded.is_absolute() or text.startswith("~")
+                else cloud_expanded
+            )
+        except OSError:
+            cloud_resolved = Path(text).expanduser()
+        if refuse_internal_volume(cloud_resolved):
+            return "a folder you named on this computer"
+        cloud = CLOUD_WORKSPACE
+        try:
+            tail = cloud_resolved.resolve().relative_to(cloud.resolve())
+        except (OSError, ValueError):
+            tail = None
+        if tail is not None:
+            spoken = tail.as_posix()
+            if spoken and spoken != ".":
+                return spoken
+            return "the cloud computer"
     if is_device_unc or stripped_text.startswith("//") or re.match(r"^[A-Za-z]:", stripped_text):
         win_parts = [part for part in stripped_text.split("/") if part]
         if (
@@ -810,17 +832,6 @@ def student_chat_path(raw: object) -> str:
         resolved = Path(text).expanduser()
     if refuse_internal_volume(resolved):
         return "a folder you named on this computer"
-    if has_cloud_workspace():
-        cloud = CLOUD_WORKSPACE
-        try:
-            tail = resolved.resolve().relative_to(cloud.resolve())
-        except (OSError, ValueError):
-            tail = None
-        if tail is not None:
-            spoken = tail.as_posix()
-            if spoken and spoken != ".":
-                return spoken
-            return "the cloud computer"
     home = Path.home()
     try:
         under_home = resolved.resolve().relative_to(home.resolve())

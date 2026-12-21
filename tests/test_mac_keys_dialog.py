@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import stat
 import subprocess
@@ -185,9 +186,9 @@ def test_full_multiselect_flow_saves_secrets_and_hides_keys(
 
     dot_dir = isolated_home / ".essay-writer"
     secret_file = dot_dir / "setup.secrets.json"
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(dot_dir.stat().st_mode) == 0o700
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     stored = json.loads(secret_file.read_text(encoding="utf-8"))
     assert stored == {
@@ -262,7 +263,7 @@ def test_preserves_mac_dir_and_existing_secrets(isolated_home: Path) -> None:
     assert result["ok"] is True
     assert result["saved"] == ["unpaywall"]
     assert result["secret_file_written"] is True
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     stored = json.loads(secret_file.read_text(encoding="utf-8"))
     assert stored == {
@@ -300,7 +301,7 @@ def test_respects_essay_writer_root_run_record(
     assert result["saved"] == ["openalex"]
     run_secret = run_base / "setup.secrets.json"
     assert run_secret.is_file()
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(run_secret.stat().st_mode) == 0o600
     assert json.loads(run_secret.read_text(encoding="utf-8")) == {
         "OPENALEX_API_KEY": "oa-run-root",
@@ -345,9 +346,9 @@ def test_mirrors_beside_app_and_syncs_setup_json_booleans(
 
     home_secret = home_dir / "setup.secrets.json"
     beside_secret = app_parent / "setup.secrets.json"
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(home_secret.stat().st_mode) == 0o600
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(beside_secret.stat().st_mode) == 0o600
     assert home_secret.read_text(encoding="utf-8") == beside_secret.read_text(encoding="utf-8")
 
@@ -605,7 +606,7 @@ def test_server_main_end_to_end_never_leaks_secret_to_stdout_or_stderr(
     raw_key = "oa-e2e-top-secret-999"
     runner = _ScriptedRunner([f"{raw_key}\n"])
     monkeypatch.setattr(subprocess, "run", runner)
-    if sys.platform == "win32":
+    if os.name == "nt":
         monkeypatch.setattr(durable, "_win32_locking_available", lambda: True)
     monkeypatch.setattr(sys, "platform", "darwin")
 
@@ -618,7 +619,7 @@ def test_server_main_end_to_end_never_leaks_secret_to_stdout_or_stderr(
     assert payload["ok"] is True
     assert payload["saved"] == ["openalex"]
     secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {"OPENALEX_API_KEY": raw_key}
 
@@ -854,7 +855,7 @@ def test_invalid_unpaywall_email_preserves_earlier_valid_keys_and_syncs_setup_js
 
     secret_file = dot_dir / "setup.secrets.json"
     assert secret_file.is_file()
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {
         "OPENALEX_API_KEY": oa_val,
@@ -937,7 +938,7 @@ def test_clear_saved_key_removes_target_and_consensus_paid_preserves_others(
     isolated_home: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if sys.platform == "win32":
+    if os.name == "nt":
         monkeypatch.setattr(durable, "_win32_locking_available", lambda: True)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(subprocess, "run", _forbid_runner)
@@ -975,7 +976,7 @@ def test_clear_saved_key_removes_target_and_consensus_paid_preserves_others(
     serialized = json.dumps(res_con)
     for raw in (oa_val, email_val, con_val, mac_dir):
         assert raw not in serialized
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {
         "ESSAY_WRITER_MAC_DIR": mac_dir,
@@ -989,7 +990,7 @@ def test_clear_saved_key_removes_target_and_consensus_paid_preserves_others(
     assert res_oa["secret_file_written"] is True
     assert res_oa["secrets_present"]["openalex"] is False
     assert res_oa["secrets_present"]["unpaywall"] is True
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {
         "ESSAY_WRITER_MAC_DIR": mac_dir,
@@ -1051,9 +1052,9 @@ def test_clear_saved_key_syncs_setup_json_and_beside_app_mirror(
         unpaywall=True,
     )
 
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(home_secret.stat().st_mode) == 0o600
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(beside_secret.stat().st_mode) == 0o600
     assert home_secret.read_text(encoding="utf-8") == beside_secret.read_text(encoding="utf-8")
     assert json.loads(beside_secret.read_text(encoding="utf-8")) == {
@@ -1784,7 +1785,7 @@ def test_google_cloud_dialog_saves_offline_checks_adc_and_never_calls_gcloud(
     assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", script, re.IGNORECASE), script
 
     secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {
         "GOOGLE_CLOUD_PROJECT": "essay-student-2026",
@@ -1883,7 +1884,7 @@ def test_gemini_and_openrouter_dialogs_hide_input_and_save_opt_in(
         assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", script, re.IGNORECASE), script
 
     secret_file = isolated_home / ".essay-writer" / "setup.secrets.json"
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(secret_file.stat().st_mode) == 0o600
     assert json.loads(secret_file.read_text(encoding="utf-8")) == {
         "GEMINI_API_KEY": gem_val,
@@ -2241,7 +2242,7 @@ def test_set_decision_provider_cross_platform_local_pin_auto_and_mirrors(
     home_secret.chmod(0o600)
 
     # Pinning "openrouter" on Linux sets provider + opt-in, mirrors beside app, and syncs record booleans.
-    if sys.platform == "win32":
+    if os.name == "nt":
         monkeypatch.setattr(durable, "_win32_locking_available", lambda: True)
     monkeypatch.setattr(sys, "platform", "linux")
     res_or = mac_keys_dialog.set_decision_provider("OpenRouter")
@@ -2256,9 +2257,9 @@ def test_set_decision_provider_cross_platform_local_pin_auto_and_mirrors(
     assert res_or["decision_reranker"]["mode"] == "openrouter"
     assert res_or["decision_reranker"]["provider_preference"] == "openrouter"
     assert "note" not in res_or
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(home_secret.stat().st_mode) == 0o600
-    if sys.platform != "win32":
+    if os.name != "nt":
         assert stat.S_IMODE(beside_secret.stat().st_mode) == 0o600
     for sensitive in (or_val, oa_val, proj_val, str(isolated_home), str(tmp_path)):
         assert sensitive not in json.dumps(res_or)

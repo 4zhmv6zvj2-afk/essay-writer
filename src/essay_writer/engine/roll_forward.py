@@ -35,7 +35,7 @@ from essay_writer.store.sequence_db import (
     run_readonly_safe,
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
-from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_bytes
+from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import (
     STAGE_POINTER_REL,
     STATE_FILENAME,
@@ -762,8 +762,14 @@ def _read_regular_file_nofollow(path: Path) -> bytes | None:
     )
     fd = -1
     try:
+        if is_link(path):
+            return None
+        lstat_res = path.lstat()
+        if stat.S_ISLNK(lstat_res.st_mode) or not stat.S_ISREG(lstat_res.st_mode):
+            return None
         fd = os.open(path, flags)
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        fstat_res = os.fstat(fd)
+        if not stat.S_ISREG(fstat_res.st_mode) or not os.path.samestat(lstat_res, fstat_res):
             return None
         with os.fdopen(fd, "rb") as handle:
             fd = -1
@@ -789,7 +795,7 @@ def _copy_parent_for_roll_forward(
         dirnames[:] = [
             name
             for name in sorted(dirnames)
-            if name.casefold() not in _EXCLUDED_COPY_DIRS and not (current / name).is_symlink()
+            if name.casefold() not in _EXCLUDED_COPY_DIRS and not is_link(current / name)
         ]
         target_dir = staging_dir / rel
         target_dir.mkdir(parents=True, exist_ok=True)

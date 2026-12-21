@@ -1828,6 +1828,11 @@ def test_roll_forward_excludes_decision_audit_sidecars_and_nofollow_reads(
         os.mkfifo(fifo_path)
         assert _read_regular_file_nofollow(fifo_path) is None
 
+    # Even when os.O_NOFOLLOW is 0 (as on Windows), is_link() still blocks reading.
+    monkeypatch.setattr("essay_writer.engine.roll_forward.is_link", lambda p: p == reg_file)
+    monkeypatch.setattr(os, "O_NOFOLLOW", 0, raising=False)
+    assert _read_regular_file_nofollow(reg_file) is None
+
     # _copy_parent_for_roll_forward copies regular files and skips symlinked files safely.
     copy_src = tmp_path / "copy-src"
     copy_dst = tmp_path / "copy-dst"

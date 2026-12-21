@@ -162,9 +162,9 @@ def test_third_failure_stops_and_the_same_address_is_not_fetched_again(workspace
     assert re.search(r"\bdig\b", annotation, re.IGNORECASE) is None
     assert stopped["annotation_chat"]["deliver"] == "chat"
     assert stopped["annotation_chat"]["name"] == "annotation.docx"
-    papers = zipfile.ZipFile(_output(workspace) / "papers.zip")
-    assert papers.namelist()
-    assert all(name.lower().endswith(".pdf") for name in papers.namelist())
+    with zipfile.ZipFile(_output(workspace) / "papers.zip") as papers:
+        assert papers.namelist()
+        assert all(name.lower().endswith(".pdf") for name in papers.namelist())
     listed = _docx_text(_output(workspace) / "download-list.docx")
     assert "HTML abstract page" in listed
     assert "10.1/bad" in listed
