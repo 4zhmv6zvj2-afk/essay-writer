@@ -223,7 +223,12 @@ _WIN_UNC_HOST = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _WIN_DIR_PART = r"(?:[^\s/\"'`,;}\])<>\\:.]|\.(?!\s))+"
 _WIN_DIR_SEG = rf"{_WIN_DIR_PART}(?: {_WIN_DIR_PART}){{0,3}}"
 _WIN_DRIVE_TEXT_PATH = re.compile(
-    rf"(?<![A-Za-z0-9._/-])(?:(?:\\\\|//)[?.]{_WIN_SEP})?[A-Za-z]:{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}",
+    rf"(?<![A-Za-z0-9._/\\-])(?:(?:\\\\|\\{{4}}|//)[?.]{_WIN_SEP})?[A-Za-z]:(?:"
+    rf"{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}"
+    rf"|OneDrive(?: - {_WIN_DIR_PART})?(?:{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG})?"
+    rf"|Users{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}"
+    rf"|{_WIN_SEG}\\+(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}"
+    rf")",
     re.IGNORECASE,
 )
 _WIN_UNC_TEXT_PATH = re.compile(

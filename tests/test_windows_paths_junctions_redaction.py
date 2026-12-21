@@ -725,3 +725,36 @@ def test_rematch_security_hardening_vectors(
     _mock_win32_junction(monkeypatch, j_path)
     with pytest.raises(_Refusal):
         _docx_security.reject_symlink_chain(j_path / "paper.docx", _Refusal)
+
+
+def test_drive_relative_redaction_and_windows_documents_internal_volume() -> None:
+    """Drive-relative Windows paths redact/scrub cleanly and internal volumes under Documents stay hidden."""
+    bs = "\\"
+    drv_rel_bs = f"C:Users{bs}alice{bs}secret.txt"
+    drv_rel_slash = "C:Users/alice/secret.txt"
+    drv_rel_od = f"D:OneDrive - Contoso{bs}notes.docx"
+    drv_rel_dir = f"C:folder{bs}secret.txt"
+    json_dev = f"{bs}{bs}{bs}{bs}?{bs}{bs}C:{bs}{bs}Users{bs}{bs}alice{bs}{bs}secret.txt"
+    benign = "Meeting at 12:30. Note: hello from https://example.com/C:/foo"
+
+    for sample in (drv_rel_bs, drv_rel_slash, drv_rel_od, drv_rel_dir, json_dev):
+        scrubbed = scrub_paths_in_text(f"pre {sample} post")
+        assert "alice" not in scrubbed, f"leaked in scrub({sample!r}): {scrubbed!r}"
+        assert "C:Users" not in scrubbed, f"leaked in scrub({sample!r}): {scrubbed!r}"
+        assert "Contoso" not in scrubbed, f"leaked in scrub({sample!r}): {scrubbed!r}"
+        assert "secret.txt" not in scrubbed, f"leaked in scrub({sample!r}): {scrubbed!r}"
+        assert scrubbed.startswith("pre ") and scrubbed.endswith(" post")
+
+        redacted = redaction.redact_text(f"pre {sample} post")
+        assert "alice" not in redacted, f"leaked in redact({sample!r}): {redacted!r}"
+        assert "C:Users" not in redacted, f"leaked in redact({sample!r}): {redacted!r}"
+        assert "Contoso" not in redacted, f"leaked in redact({sample!r}): {redacted!r}"
+        assert redaction.redact_text(redacted) == redacted
+
+    assert scrub_paths_in_text(benign) == benign
+    assert redaction.redact_text(benign) == benign
+
+    docs_internal = f"C:{bs}Users{bs}alice{bs}Documents{bs}ResearchDrive{bs}file.pdf"
+    dev_docs_internal = f"{bs}{bs}?{bs}{docs_internal}"
+    assert paths.student_chat_path(docs_internal) == "a folder you named on this computer"
+    assert paths.student_chat_path(dev_docs_internal) == "a folder you named on this computer"

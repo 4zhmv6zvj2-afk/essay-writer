@@ -133,15 +133,15 @@ def _is_stop_walk_root(path: Path) -> bool:
     except OSError:
         pass
     if sys.platform == "win32":
-        sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
-        sys_drive = os.environ.get("SystemDrive", "C:").strip() or "C:"
+        sys_root = Path((os.environ.get("SystemRoot") or "").strip() or "C:\\Windows")
+        sys_drive = (os.environ.get("SystemDrive") or "").strip() or "C:"
         stop_candidates: list[Path] = [
             sys_root,
             sys_root / "Temp",
-            Path(os.environ.get("ProgramData", "C:\\ProgramData")),
-            Path(os.environ.get("ProgramFiles", "C:\\Program Files")),
-            Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)")),
-            Path(os.environ.get("PUBLIC", f"{sys_drive}\\Users\\Public")),
+            Path((os.environ.get("ProgramData") or "").strip() or "C:\\ProgramData"),
+            Path((os.environ.get("ProgramFiles") or "").strip() or "C:\\Program Files"),
+            Path((os.environ.get("ProgramFiles(x86)") or "").strip() or "C:\\Program Files (x86)"),
+            Path((os.environ.get("PUBLIC") or "").strip() or f"{sys_drive}\\Users\\Public"),
         ]
         try:
             stop_candidates.append(Path.home().parent)

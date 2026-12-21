@@ -752,9 +752,9 @@ def documents_root(override: Path | None = None) -> Path | None:
     return None
 
 
-_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2}[?.][\\/]+")
+_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2,4}[?.][\\/]+")
 _WIN_DEVICE_UNC_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^[\\/]{2}[?.][\\/]+UNC[\\/]+", re.IGNORECASE
+    r"^[\\/]{2,4}[?.][\\/]+UNC[\\/]+", re.IGNORECASE
 )
 
 
@@ -792,6 +792,8 @@ def student_chat_path(raw: object) -> str:
             and len(win_parts) >= 3
             and win_parts[1].casefold() == "users"
         ):
+            if any(_normalise_volume(part) in _INTERNAL_VOLUME_PARTS for part in win_parts):
+                return "a folder you named on this computer"
             if len(win_parts) >= 4 and win_parts[3].casefold() == "documents":
                 documents_tail = "/".join(win_parts[4:])
                 return f"Documents/{documents_tail}" if documents_tail else "Documents"
