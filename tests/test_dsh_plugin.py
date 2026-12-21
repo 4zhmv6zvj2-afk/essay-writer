@@ -29,6 +29,8 @@ def _forbid_call(*_args: Any, **_kwargs: Any) -> Any:
 
 
 def _make_fake_cli(path: Path) -> Path:
+    if sys.platform == "win32" and not path.suffix:
+        path = path.with_suffix(".exe")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     path.chmod(0o755)
@@ -200,20 +202,21 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(node_exe))
     assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == derived_cli
 
-    # Upward walk stops before world-writable / temp roots (POSIX mode bits).
-    if sys.platform != "win32":
-        ww_root = tmp_path / "world-writable"
-        ww_root.mkdir()
-        ww_root.chmod(0o777)
-        try:
-            decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
-            ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")
-            candidates = dsh_plugin._node_executable_cli_candidates(str(ww_node))
-            assert decoy_cli not in candidates
-            monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(ww_node))
-            assert dsh_plugin.find_dsh_cli(which=lambda _n: None) is None
-        finally:
-            ww_root.chmod(0o700)
+    # Upward walk stops before world-writable / temp / PUBLIC roots.
+    ww_root = tmp_path / "world-writable"
+    ww_root.mkdir()
+    ww_root.chmod(0o777)
+    if sys.platform == "win32":
+        monkeypatch.setenv("PUBLIC", str(ww_root))
+    try:
+        decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
+        ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")
+        candidates = dsh_plugin._node_executable_cli_candidates(str(ww_node))
+        assert decoy_cli not in candidates
+        monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(ww_node))
+        assert dsh_plugin.find_dsh_cli(which=lambda _n: None) is None
+    finally:
+        ww_root.chmod(0o700)
 
 
 def test_dsh_launch_entry_and_single_quote_yaml_escaping(
