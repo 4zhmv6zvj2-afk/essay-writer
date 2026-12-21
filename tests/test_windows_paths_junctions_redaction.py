@@ -627,7 +627,7 @@ def test_rematch_security_hardening_vectors(
     """Covers device prefixes, space-padded DOS stems, C0 controls, Public/OneDriveEvil, samestat, and camp_cite."""
     from camp_cite import _docx_security
 
-    # 1. setup_store.safe_beside_mirror_dir rejects C:\Users\Public and shared tempdir subdirs on win32
+    # 1. setup_store.safe_beside_mirror_dir rejects PUBLIC and shared tempdir subdirs on win32
     monkeypatch.setattr(setup_store.sys, "platform", "win32")
     monkeypatch.setattr(paths.sys, "platform", "win32")
     fake_home = tmp_path / "user-home"

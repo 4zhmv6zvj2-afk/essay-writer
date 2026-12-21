@@ -34,7 +34,7 @@ _WIN_HOME_PATH_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _WIN_UNC_PATH_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9._:-])(?:(?:\\\\|\\{4})\?(?:\\+|/)UNC(?:\\+|/)|\\\\|\\{4})([A-Za-z0-9][A-Za-z0-9._-]*)(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
+    r"(?<![A-Za-z0-9._:}-])(?:(?:\\\\|\\{4})\?(?:\\+|/)UNC(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)|(?:\\\\|\\{4})([A-Za-z0-9][A-Za-z0-9._-]{1,}))(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
     re.IGNORECASE,
 )
 _ALLOWED_LIST_TEXT = ", ".join(sorted(ALLOWED_PATH_SEGMENTS))
@@ -138,7 +138,7 @@ def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
                 prefix = line[max(0, match.start() - 5) : match.start()]
                 if prefix.endswith("#58;"):
                     continue
-                server = match.group(1)
+                server = match.group(1) or match.group(2)
                 if server not in ALLOWED_PATH_SEGMENTS:
                     violations.append(
                         f"{rel_path}:{lineno}: real Windows UNC path ({match.group(0)}) — "
