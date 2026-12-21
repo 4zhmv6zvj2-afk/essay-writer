@@ -1,6 +1,7 @@
 // @ts-check
 import { constants as fsConstants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
+import { resolve as pathResolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const name = "essay-writer-ui";
@@ -17,7 +18,14 @@ export const ALLOWED_APP_TOOLS = Object.freeze(
 
 export const MAX_UI_HTML_BYTES = 10 * 1024 * 1024 - 1;
 export const MAX_TOOL_CALL_BODY_BYTES = 256 * 1024;
+export const MAX_OPEN_FILE_BODY_BYTES = 16 * 1024;
+export const MAX_OPEN_FILE_URI_LENGTH = 4096;
+export const MAX_ALLOWED_FILE_URIS = 2000;
+export const MAX_OPEN_FILE_CONCURRENT = 4;
+export const OPEN_FILE_RATE_WINDOW_MS = 10_000;
+export const OPEN_FILE_RATE_MAX = 10;
 export const TOOL_CALL_TIMEOUT_MS = 30_000;
+export const OPEN_FILE_TIMEOUT_MS = 15_000;
 
 export const UI_CSP_META =
   `<meta http-equiv="Content-Security-Policy" ` +
@@ -29,10 +37,12 @@ const MAX_OBJECT_DEPTH = 32;
 const READ_CHUNK_BYTES = 64 * 1024;
 const HEAD_OPEN_RE = /<head(?:\s[^>]*)?>/i;
 const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const ALLOWED_DOCUMENT_EXTENSIONS = Object.freeze(new Set([".pdf", ".docx"]));
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const SECRET_SCRUB_RE =
   /(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xai-[A-Za-z0-9_-]{16,}|(?:OPENALEX|CONSENSUS|GEMINI|TYPESAFE|OPENROUTER)_API_KEY\s*=\s*\S+)/g;
 const PATH_SCRUB_RE =
-  /(?:[A-Za-z]:[\\/][^\s"'<>|]+|\/(?:Users|Volumes|home|var|tmp|private|etc|opt|usr)\/[^\s"'<>|]+)/g;
+  /(?:file:\/\/[^\s"'<>|]+|\\\\[^\s"'<>|]+|[A-Za-z]:[\\/][^\s"'<>|]+|\/(?:Users|Volumes|home|var|tmp|private|etc|opt|usr|workspace)\/[^\s"'<>|]+)/g;
 
 /**
  * @param {unknown} value
@@ -241,14 +251,15 @@ export function validateToolCallPayload(payload) {
 }
 
 /**
- * Scrub stack traces, paths, and secret tokens from tool error messages.
+ * Scrub stack traces, paths, and secret tokens from tool or opener error messages.
  *
  * @param {unknown} raw
+ * @param {string} [fallback]
  * @returns {string}
  */
-export function sanitizeErrorText(raw) {
+export function sanitizeErrorText(raw, fallback = "Tool call failed.") {
   if (typeof raw !== "string") {
-    return "Tool call failed.";
+    return fallback;
   }
   const firstLine = raw.split(/\r?\n/)[0] || "";
   const scrubbed = firstLine
@@ -256,9 +267,178 @@ export function sanitizeErrorText(raw) {
     .replace(PATH_SCRUB_RE, "[path]")
     .trim();
   if (!scrubbed) {
-    return "Tool call failed.";
+    return fallback;
   }
   return scrubbed.length > 300 ? scrubbed.slice(0, 297) + "..." : scrubbed;
+}
+
+/**
+ * Check whether an arbitrary parsed JSON value contains prototype-pollution keys
+ * or exceeds the maximum nesting depth.
+ *
+ * @param {unknown} value
+ * @param {number} [depth]
+ * @returns {boolean}
+ */
+function hasForbiddenKeys(value, depth = 0) {
+  if (depth > MAX_OBJECT_DEPTH) {
+    return true;
+  }
+  if (value === null || typeof value !== "object") {
+    return false;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => hasForbiddenKeys(item, depth + 1));
+  }
+  if (!isPlainObject(value)) {
+    return true;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_ARG_KEYS.has(key)) {
+      return true;
+    }
+    if (hasForbiddenKeys(value[key], depth + 1)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Validate a local `file://` URI for an allowed essay document (`.pdf` or `.docx`).
+ * Rejects non-`file:` schemes, remote/UNC hosts, control characters, query/hash,
+ * and unexpected extensions.
+ *
+ * @param {unknown} rawUri
+ * @param {".pdf" | ".docx"} [expectedExt]
+ * @returns {{ uri: string, localPath: string, ext: ".pdf" | ".docx" } | null}
+ */
+export function validateLocalDocumentUri(rawUri, expectedExt) {
+  if (typeof rawUri !== "string" || !rawUri || rawUri.length > MAX_OPEN_FILE_URI_LENGTH) {
+    return null;
+  }
+  if (CONTROL_CHAR_RE.test(rawUri)) {
+    return null;
+  }
+  if (expectedExt !== undefined && !ALLOWED_DOCUMENT_EXTENSIONS.has(expectedExt)) {
+    return null;
+  }
+  /** @type {URL} */
+  let url;
+  try {
+    url = new URL(rawUri);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "file:") {
+    return null;
+  }
+  const hostLower = url.hostname.toLowerCase();
+  if (hostLower !== "" && hostLower !== "localhost") {
+    return null;
+  }
+  if (url.username || url.password || url.port || url.search || url.hash) {
+    return null;
+  }
+  /** @type {string} */
+  let localPath;
+  try {
+    localPath = fileURLToPath(url);
+  } catch {
+    return null;
+  }
+  if (
+    !localPath ||
+    CONTROL_CHAR_RE.test(localPath) ||
+    localPath.startsWith("\\\\") ||
+    localPath.startsWith("//")
+  ) {
+    return null;
+  }
+  const lowerPath = localPath.toLowerCase();
+  /** @type {".pdf" | ".docx" | null} */
+  let matchedExt = null;
+  if (expectedExt !== undefined) {
+    if (lowerPath.endsWith(expectedExt)) {
+      matchedExt = expectedExt;
+    }
+  } else if (lowerPath.endsWith(".pdf")) {
+    matchedExt = ".pdf";
+  } else if (lowerPath.endsWith(".docx")) {
+    matchedExt = ".docx";
+  }
+  if (!matchedExt) {
+    return null;
+  }
+  const baseName = localPath.split(/[\\/]/).pop() || "";
+  if (!baseName || baseName.toLowerCase() === matchedExt) {
+    return null;
+  }
+  return { uri: rawUri, localPath, ext: matchedExt };
+}
+
+/**
+ * Normalize a local filesystem path for ancestor-symlink equality checks,
+ * canonicalizing standard macOS OS-level root symlinks (`/var` -> `/private/var`,
+ * `/tmp` -> `/private/tmp`, `/etc` -> `/private/etc`) and case-folding on Windows.
+ *
+ * @param {string} filePath
+ * @returns {string}
+ */
+function canonicalizeForAncestorCheck(filePath) {
+  let normalized = pathResolve(filePath);
+  const plat = typeof process === "object" && process ? process.platform : "";
+  if (plat === "darwin") {
+    if (
+      normalized === "/var" ||
+      normalized.startsWith("/var/") ||
+      normalized === "/tmp" ||
+      normalized.startsWith("/tmp/") ||
+      normalized === "/etc" ||
+      normalized.startsWith("/etc/")
+    ) {
+      normalized = "/private" + normalized;
+    }
+  } else if (plat === "win32") {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+/**
+ * Dynamically look up the optional DSH Desktop file-opening service without
+ * adding `"desktopFiles"` to Cordis `inject`.
+ *
+ * @param {DshHostContext} ctx
+ * @returns {DshDesktopFilesService | null}
+ */
+function resolveDesktopFilesService(ctx) {
+  /** @type {unknown} */
+  let raw = ctx?.desktopFiles;
+  if (raw === undefined && typeof ctx?.get === "function") {
+    try {
+      raw = ctx.get("desktopFiles");
+    } catch {
+      raw = undefined;
+    }
+  }
+  if (typeof raw !== "object" || raw === null) {
+    return null;
+  }
+  const svc = /** @type {DshDesktopFilesService} */ (raw);
+  if (typeof svc.open !== "function") {
+    return null;
+  }
+  if (typeof svc.canOpen === "function") {
+    try {
+      if (svc.canOpen() !== true) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return svc;
 }
 
 /**
@@ -422,11 +602,12 @@ export async function callAppTool(ctx, toolName, args, signal) {
  * @returns {Promise<{ ok: true, text: string } | { ok: false, status: number, message: string }>}
  */
 async function readBoundedUtf8Body(request, maxBytes) {
+  const limitMsg = `Request body exceeds ${Math.round(maxBytes / 1024)} KiB limit.`;
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const declared = Number(contentLength.trim());
     if (Number.isFinite(declared) && declared > maxBytes) {
-      return { ok: false, status: 413, message: "Request body exceeds 256 KiB limit." };
+      return { ok: false, status: 413, message: limitMsg };
     }
   }
 
@@ -451,7 +632,7 @@ async function readBoundedUtf8Body(request, maxBytes) {
             } catch {
               // Ignore stream cancel errors after rejection.
             }
-            return { ok: false, status: 413, message: "Request body exceeds 256 KiB limit." };
+            return { ok: false, status: 413, message: limitMsg };
           }
           chunks.push(value);
         }
@@ -468,7 +649,7 @@ async function readBoundedUtf8Body(request, maxBytes) {
   } else {
     const buf = await request.arrayBuffer();
     if (buf.byteLength > maxBytes) {
-      return { ok: false, status: 413, message: "Request body exceeds 256 KiB limit." };
+      return { ok: false, status: 413, message: limitMsg };
     }
     bytes = new Uint8Array(buf);
   }
@@ -481,19 +662,96 @@ async function readBoundedUtf8Body(request, maxBytes) {
 }
 
 /**
- * Create the scoped host route handlers (with disposal-scoped HTML cache).
+ * Create the scoped host route handlers (with disposal-scoped HTML cache,
+ * server-minted document URI allowlist, and file-open rate/concurrency guards).
  *
  * @param {DshHostContext} ctx
- * @param {{ htmlPath?: string }} [options]
+ * @param {{ htmlPath?: string, nowFn?: () => number }} [options]
  */
 export function createHostHandlers(ctx, options = {}) {
   const htmlPath =
     options.htmlPath || fileURLToPath(new URL("../assets/sources.html", import.meta.url));
+  const nowFn = options.nowFn || (() => Date.now());
   /** @type {{ ino: number, mtimeMs: number, size: number, html: string } | null} */
   let htmlCache = null;
+  /** @type {Map<string, ".pdf" | ".docx">} */
+  const allowedFileUris = new Map();
+  let openFileInFlightCount = 0;
+  /** @type {number[]} */
+  const openFileRateTimestamps = [];
 
   function clearCache() {
     htmlCache = null;
+    allowedFileUris.clear();
+    openFileRateTimestamps.length = 0;
+    openFileInFlightCount = 0;
+  }
+
+  /**
+   * @param {unknown} rawUri
+   * @param {".pdf" | ".docx"} expectedExt
+   */
+  function rememberAllowedFileUri(rawUri, expectedExt) {
+    const checked = validateLocalDocumentUri(rawUri, expectedExt);
+    if (!checked) {
+      return;
+    }
+    if (allowedFileUris.has(checked.uri)) {
+      allowedFileUris.delete(checked.uri);
+    } else if (allowedFileUris.size >= MAX_ALLOWED_FILE_URIS) {
+      const oldest = allowedFileUris.keys().next().value;
+      if (oldest !== undefined) {
+        allowedFileUris.delete(oldest);
+      }
+    }
+    allowedFileUris.set(checked.uri, checked.ext);
+  }
+
+  /**
+   * Extract server-minted local document URIs ONLY from the exact schema slots
+   * populated by Python `tool_ui_sources.py` (`sources[].pdf_file_uri`,
+   * `activity.events[].deliverables[].file_uri`, and
+   * `activity.readiness.deliverables[].file_uri`).
+   *
+   * @param {Record<string, unknown>} structuredContent
+   */
+  function recordAllowedUrisFromSourcesState(structuredContent) {
+    if (structuredContent.ok === false) {
+      return;
+    }
+    /** @type {Record<string, unknown>} */
+    let payload = structuredContent;
+    if (!Array.isArray(payload.sources) && isPlainObject(payload.data)) {
+      payload = payload.data;
+    }
+    if (Array.isArray(payload.sources)) {
+      for (const item of payload.sources) {
+        if (isPlainObject(item) && typeof item.pdf_file_uri === "string") {
+          rememberAllowedFileUri(item.pdf_file_uri, ".pdf");
+        }
+      }
+    }
+    if (isPlainObject(payload.activity)) {
+      const activity = payload.activity;
+      if (Array.isArray(activity.events)) {
+        for (const ev of activity.events) {
+          if (isPlainObject(ev) && Array.isArray(ev.deliverables)) {
+            for (const deliv of ev.deliverables) {
+              if (isPlainObject(deliv) && typeof deliv.file_uri === "string") {
+                rememberAllowedFileUri(deliv.file_uri, ".docx");
+              }
+            }
+          }
+        }
+      }
+      if (isPlainObject(activity.readiness) && Array.isArray(activity.readiness.deliverables)) {
+        for (const deliv of activity.readiness.deliverables) {
+          if (isPlainObject(deliv) && typeof deliv.file_uri === "string") {
+            rememberAllowedFileUri(deliv.file_uri, ".docx");
+          }
+        }
+      }
+    }
   }
 
   /**
@@ -567,12 +825,252 @@ export function createHostHandlers(ctx, options = {}) {
       validated.arguments,
       request.signal,
     );
+    if (
+      callOutcome.status === 200 &&
+      validated.name === "essay_ui_sources_state" &&
+      isPlainObject(callOutcome.body) &&
+      callOutcome.body.isError !== true &&
+      isPlainObject(callOutcome.body.structuredContent)
+    ) {
+      recordAllowedUrisFromSourcesState(callOutcome.body.structuredContent);
+    }
     return jsonResponse(callOutcome.body, callOutcome.status);
+  }
+
+  /**
+   * @param {Request} request
+   * @returns {Promise<Response>}
+   */
+  async function handleOpenFile(request) {
+    if (request.method && request.method.toUpperCase() !== "POST") {
+      return jsonResponse({ error: { code: -32600, message: "Method not allowed." } }, 405);
+    }
+    const contentType = request.headers.get("content-type") || "";
+    const mimeEssence = contentType.split(";", 1)[0].trim().toLowerCase();
+    if (mimeEssence !== "application/json") {
+      return jsonResponse(
+        { error: { code: -32600, message: "Content-Type must be application/json." } },
+        415,
+      );
+    }
+    const bodyResult = await readBoundedUtf8Body(request, MAX_OPEN_FILE_BODY_BYTES);
+    if ("status" in bodyResult) {
+      return jsonResponse(
+        { error: { code: -32600, message: bodyResult.message } },
+        bodyResult.status,
+      );
+    }
+    /** @type {unknown} */
+    let parsed;
+    try {
+      parsed = JSON.parse(bodyResult.text);
+    } catch {
+      return jsonResponse({ error: { code: -32700, message: "Malformed JSON body." } }, 400);
+    }
+    if (!isPlainObject(parsed)) {
+      return jsonResponse(
+        { error: { code: -32602, message: "Request body must be a JSON object." } },
+        400,
+      );
+    }
+    if (hasForbiddenKeys(parsed, 0)) {
+      return jsonResponse(
+        { error: { code: -32602, message: "Request body contains a forbidden key." } },
+        400,
+      );
+    }
+    if (typeof parsed.uri !== "string" || !parsed.uri) {
+      return jsonResponse(
+        { error: { code: -32602, message: "File URI must be a non-empty string." } },
+        400,
+      );
+    }
+
+    const desktopFiles = resolveDesktopFilesService(ctx);
+    if (!desktopFiles) {
+      return jsonResponse(
+        {
+          supported: false,
+          error: { code: -32601, message: "Desktop file opening is not available in this host." },
+        },
+        501,
+      );
+    }
+
+    const now = nowFn();
+    while (
+      openFileRateTimestamps.length > 0 &&
+      now - openFileRateTimestamps[0] >= OPEN_FILE_RATE_WINDOW_MS
+    ) {
+      openFileRateTimestamps.shift();
+    }
+    if (
+      openFileInFlightCount >= MAX_OPEN_FILE_CONCURRENT ||
+      openFileRateTimestamps.length >= OPEN_FILE_RATE_MAX
+    ) {
+      return jsonResponse(
+        {
+          ok: false,
+          isError: true,
+          error: {
+            code: -32000,
+            message: "Too many file open requests. Please wait a moment.",
+          },
+        },
+        429,
+      );
+    }
+
+    openFileRateTimestamps.push(now);
+    openFileInFlightCount += 1;
+    try {
+      const expectedExt = allowedFileUris.get(parsed.uri);
+      if (!expectedExt) {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: { code: -32602, message: "File is not an allowlisted essay document." },
+          },
+          403,
+        );
+      }
+
+      const validatedUri = validateLocalDocumentUri(parsed.uri, expectedExt);
+      if (!validatedUri) {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: { code: -32602, message: "File is not an allowlisted essay document." },
+          },
+          403,
+        );
+      }
+
+      /** @type {string} */
+      let realTarget;
+      try {
+        const st = await lstat(validatedUri.localPath);
+        if (st.isSymbolicLink() || !st.isFile()) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "File must be a regular non-symlink document." },
+            },
+            403,
+          );
+        }
+        realTarget = await realpath(validatedUri.localPath);
+        const realBase = realTarget.split(/[\\/]/).pop() || "";
+        if (
+          !realTarget ||
+          CONTROL_CHAR_RE.test(realTarget) ||
+          realTarget.startsWith("\\\\") ||
+          realTarget.startsWith("//") ||
+          !realTarget.toLowerCase().endsWith(expectedExt) ||
+          !realBase ||
+          realBase.toLowerCase() === expectedExt
+        ) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "Resolved file path is not an allowed document." },
+            },
+            403,
+          );
+        }
+        const realSt = await lstat(realTarget);
+        if (realSt.isSymbolicLink() || !realSt.isFile()) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: {
+                code: -32602,
+                message: "Resolved file must be a regular non-symlink document.",
+              },
+            },
+            403,
+          );
+        }
+        if (st.ino !== 0 && realSt.ino !== 0 && (realSt.ino !== st.ino || realSt.dev !== st.dev)) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "File changed during validation." },
+            },
+            403,
+          );
+        }
+        if (
+          canonicalizeForAncestorCheck(realTarget) !==
+          canonicalizeForAncestorCheck(validatedUri.localPath)
+        ) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "File path cannot traverse a symbolic link." },
+            },
+            403,
+          );
+        }
+      } catch {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: { code: -32602, message: "File is unavailable or cannot be opened safely." },
+          },
+          403,
+        );
+      }
+
+      const timeoutSignal = AbortSignal.timeout(OPEN_FILE_TIMEOUT_MS);
+      const signal =
+        request.signal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([request.signal, timeoutSignal])
+          : request.signal || timeoutSignal;
+
+      try {
+        const openResult = await desktopFiles.open({ path: realTarget }, signal);
+        if (isPlainObject(openResult) && openResult.opened === false) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32000, message: "Could not open file on desktop." },
+            },
+            200,
+          );
+        }
+        return jsonResponse({ ok: true, opened: true }, 200);
+      } catch {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: {
+              code: -32000,
+              message: "Could not open file on desktop.",
+            },
+          },
+          200,
+        );
+      }
+    } finally {
+      openFileInFlightCount = Math.max(0, openFileInFlightCount - 1);
+    }
   }
 
   return {
     handleUiHtml,
     handleToolCall,
+    handleOpenFile,
     clearCache,
   };
 }
@@ -600,5 +1098,11 @@ export function apply(ctx) {
     methods: ["POST"],
     requestBody: "buffered",
     fetch: handlers.handleToolCall,
+  });
+  ctx.connection.fetch.register({
+    path: "/api/essay-writer/open-file",
+    methods: ["POST"],
+    requestBody: "buffered",
+    fetch: handlers.handleOpenFile,
   });
 }

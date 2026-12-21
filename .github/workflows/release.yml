@@ -159,6 +159,9 @@ jobs:
               "runtime/mcp.config.json",
               "runtime/mid-status.md",
               "runtime/referencing-harvard.md",
+              "install/dsh_plugin/assets/host.mjs",
+              "install/dsh_plugin/assets/client.cjs",
+              "install/dsh_plugin/assets/icon.svg",
           ):
               assert (package / name).is_file(), f"wheel is missing {name}"
           assert "start:" in tip_sheet_text()

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink, truncate, writeFile, mkdir, utimes } from "node:fs/promises";
+import { mkdtemp, realpath, rm, symlink, truncate, writeFile, mkdir, utimes } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 import * as hostPlugin from "../src/essay_writer/install/dsh_plugin/assets/host.mjs";
@@ -46,7 +46,7 @@ test("host plugin exports Cordis metadata and registers authenticated POST route
   };
 
   hostPlugin.apply(ctx);
-  assert.equal(registered.length, 2);
+  assert.equal(registered.length, 3);
   assert.equal(registered[0].path, "/api/essay-writer/ui-html");
   assert.deepEqual(registered[0].methods, ["POST"]);
   assert.equal(registered[0].requestBody, "buffered");
@@ -56,6 +56,11 @@ test("host plugin exports Cordis metadata and registers authenticated POST route
   assert.deepEqual(registered[1].methods, ["POST"]);
   assert.equal(registered[1].requestBody, "buffered");
   assert.equal(typeof registered[1].fetch, "function");
+
+  assert.equal(registered[2].path, "/api/essay-writer/open-file");
+  assert.deepEqual(registered[2].methods, ["POST"]);
+  assert.equal(registered[2].requestBody, "buffered");
+  assert.equal(typeof registered[2].fetch, "function");
   assert.equal(typeof hooks.dispose, "function");
   hooks.dispose();
 });
@@ -400,7 +405,7 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
           {
             async execute() {
               const err = new Error(
-                `Edit failed at /Users/student/secret.db, /Volumes/Data/draft.db, and C:/Users/student/app.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
+                `Edit failed at /Users/student/secret.db, /Volumes/Data/draft.db, /workspace/student/essay.db, and C:/Users/student/app.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
               );
               err.name = "McpToolError";
               err.code = "MCP_TOOL_ERROR";
@@ -418,6 +423,7 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
   assert.ok(!errRes.body.content[0].text.includes(fakeToken));
   assert.ok(!errRes.body.content[0].text.includes("/Users/student/secret.db"));
   assert.ok(!errRes.body.content[0].text.includes("/Volumes/Data/draft.db"));
+  assert.ok(!errRes.body.content[0].text.includes("/workspace/student/essay.db"));
   assert.ok(!errRes.body.content[0].text.includes("C:/Users/student/app.db"));
   assert.ok(!errRes.body.content[0].text.includes("stackFrame"));
 
@@ -658,11 +664,7 @@ test("client bridge enforces postMessage source+origin, SEP-1865 handshake, noti
   assert.equal("id" in posted[beforeQueued].data, false);
 
   // 5. Unsupported methods return -32601.
-  for (const method of [
-    "com.google.antigravity/toggle-aux-pane",
-    "ui/update-model-context",
-    "unknown/method",
-  ]) {
+  for (const method of ["ui/update-model-context", "unknown/method"]) {
     const before = posted.length;
     await bridge.handleMessageEvent({
       source: iframeWin,
@@ -1072,4 +1074,1385 @@ test("client bridge theme detection, probe variable resolution, and debounced to
   });
 
   bridge.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// Desktop file opening (POST /api/essay-writer/open-file & toggle-aux-pane)
+// ---------------------------------------------------------------------------
+
+test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_sources_state and enforces desktopFiles + filesystem guards", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-open-file-"));
+  try {
+    const pdfPath = path.join(dir, "paper.pdf");
+    const eventDocxPath = path.join(dir, "essay-draft.docx");
+    const readyDocxPath = path.join(dir, "essay-final.docx");
+    const unmintedPdfPath = path.join(dir, "secret.pdf");
+    const untrustedNotesPdfPath = path.join(dir, "notes-injected.pdf");
+    const evilShPath = path.join(dir, "payload.sh");
+    const evilAppPath = path.join(dir, "launcher.app");
+    const evilExePath = path.join(dir, "run.exe");
+    const symlinkPdfPath = path.join(dir, "link.pdf");
+    const dirNamedPdfPath = path.join(dir, "folder.pdf");
+    const realSubDir = path.join(dir, "real-sub");
+    const symSubDir = path.join(dir, "sym-sub");
+    const realSubPdfPath = path.join(realSubDir, "nested.pdf");
+    const symAncestorPdfPath = path.join(symSubDir, "nested.pdf");
+
+    await writeFile(pdfPath, "%PDF-1.4\n", "utf8");
+    await writeFile(eventDocxPath, "PK", "utf8");
+    await writeFile(readyDocxPath, "PK", "utf8");
+    await writeFile(unmintedPdfPath, "%PDF-1.4\n", "utf8");
+    await writeFile(untrustedNotesPdfPath, "%PDF-1.4\n", "utf8");
+    await writeFile(evilShPath, "#!/bin/sh\n", "utf8");
+    await writeFile(evilAppPath, "app", "utf8");
+    await writeFile(evilExePath, "MZ", "utf8");
+    await symlink(pdfPath, symlinkPdfPath);
+    await mkdir(dirNamedPdfPath);
+    await mkdir(realSubDir);
+    await writeFile(realSubPdfPath, "%PDF-1.4\n", "utf8");
+    await symlink(realSubDir, symSubDir);
+
+    const pdfUri = pathToFileURL(pdfPath).href;
+    const eventDocxUri = pathToFileURL(eventDocxPath).href;
+    const readyDocxUri = pathToFileURL(readyDocxPath).href;
+    const unmintedPdfUri = pathToFileURL(unmintedPdfPath).href;
+    const untrustedNotesPdfUri = pathToFileURL(untrustedNotesPdfPath).href;
+    const evilShUri = pathToFileURL(evilShPath).href;
+    const evilAppUri = pathToFileURL(evilAppPath).href;
+    const evilExeUri = pathToFileURL(evilExePath).href;
+    const symlinkPdfUri = pathToFileURL(symlinkPdfPath).href;
+    const dirNamedPdfUri = pathToFileURL(dirNamedPdfPath).href;
+    const symAncestorPdfUri = pathToFileURL(symAncestorPdfPath).href;
+    const uncPdfUri = "file://attacker/share/doc.pdf";
+    const doubleSlashUncUri = "file:////attacker/share/doc.pdf";
+
+    /** @type {Array<{ req: any, signal: any }>} */
+    const openCalls = [];
+    let canOpenFlag = true;
+    let openImpl = async (req, signal) => {
+      openCalls.push({ req, signal });
+      return { opened: true };
+    };
+
+    const desktopFilesSvc = {
+      canOpen: () => canOpenFlag,
+      open: (req, signal) => openImpl(req, signal),
+    };
+
+    // Use real Python MCP envelope (`structuredContent.data`) AND verify untrusted fields are ignored.
+    let sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: {
+        ok: true,
+        tool: "essay_ui_sources_state",
+        action: "state",
+        data: {
+          sources: [
+            {
+              source_id: "S1",
+              title: untrustedNotesPdfUri,
+              abstract: untrustedNotesPdfUri,
+              notes: untrustedNotesPdfUri,
+              pdf_file_uri: pdfUri,
+            },
+            { source_id: "S2", pdf_file_uri: symlinkPdfUri },
+            { source_id: "S3", pdf_file_uri: dirNamedPdfUri },
+            { source_id: "S4", pdf_file_uri: evilShUri },
+            { source_id: "S5", pdf_file_uri: evilAppUri },
+            { source_id: "S6", pdf_file_uri: uncPdfUri },
+            { source_id: "S7", pdf_file_uri: doubleSlashUncUri },
+            // Extension mismatch (.docx in pdf slot) must not be minted.
+            { source_id: "S8", pdf_file_uri: readyDocxUri },
+            // Symlinked ancestor directory must be refused by realpath ancestor check.
+            { source_id: "S9", pdf_file_uri: symAncestorPdfUri },
+          ],
+          activity: {
+            events: [
+              {
+                summary: untrustedNotesPdfUri,
+                deliverables: [
+                  { filename: "essay-draft.docx", file_uri: eventDocxUri },
+                  { filename: "run.exe", file_uri: evilExeUri },
+                ],
+              },
+            ],
+            readiness: {
+              deliverables: [{ filename: "essay-final.docx", file_uri: readyDocxUri }],
+            },
+          },
+        },
+      },
+    };
+
+    let exposeDesktopViaGet = false;
+    const ctx = {
+      connection: { fetch: { register() {} } },
+      tools: {
+        registrations: new Map([
+          [
+            "mcp__essay_writer__essay_ui_sources_state",
+            {
+              async execute() {
+                return sourcesStateResponse;
+              },
+            },
+          ],
+        ]),
+      },
+      get desktopFiles() {
+        return exposeDesktopViaGet ? undefined : desktopFilesSvc;
+      },
+      get(serviceName) {
+        if (exposeDesktopViaGet && serviceName === "desktopFiles") {
+          return desktopFilesSvc;
+        }
+        return undefined;
+      },
+    };
+
+    let nowMs = 1_000;
+    const handlers = hostPlugin.createHostHandlers(ctx, { nowFn: () => nowMs });
+
+    const postOpen = (body, headers = { "Content-Type": "application/json" }) => {
+      nowMs += 2_000;
+      return handlers.handleOpenFile(
+        new Request("http://local/api/essay-writer/open-file", {
+          method: "POST",
+          headers,
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }),
+      );
+    };
+
+    // 1. Method / Content-Type / size / malformed / prototype-pollution checks BEFORE opening.
+    const res405 = await handlers.handleOpenFile(
+      new Request("http://local/api/essay-writer/open-file", { method: "GET" }),
+    );
+    assert.equal(res405.status, 405);
+    assert.equal(res405.headers.get("cache-control"), "no-store");
+
+    for (const ct of ["", "text/plain", "application/json-evil"]) {
+      const res415 = await postOpen({ uri: pdfUri }, ct ? { "Content-Type": ct } : {});
+      assert.equal(res415.status, 415, `expected 415 for ${ct}`);
+      assert.equal(res415.headers.get("cache-control"), "no-store");
+    }
+
+    const hugeBody = JSON.stringify({ uri: "file:///" + "a".repeat(16 * 1024 + 64) + ".pdf" });
+    const res413 = await postOpen(hugeBody);
+    assert.equal(res413.status, 413);
+    assert.equal(res413.headers.get("cache-control"), "no-store");
+
+    for (const badBody of [
+      "{not-json",
+      "[]",
+      '{"uri":123}',
+      '{"uri":""}',
+      '{"uri":"file:///a.pdf","__proto__":{"polluted":true}}',
+      '{"uri":"file:///a.pdf","constructor":"x"}',
+      '{"uri":"file:///a.pdf","prototype":{}}',
+      '{"uri":"file:///a.pdf","nested":{"__proto__":{"x":1}}}',
+    ]) {
+      const res400 = await postOpen(badBody);
+      assert.equal(res400.status, 400, `expected 400 for ${badBody}`);
+      assert.equal(res400.headers.get("cache-control"), "no-store");
+    }
+
+    // 2. Before essay_ui_sources_state runs, even a real local PDF is rejected (403).
+    const resBeforeMint = await postOpen({ uri: pdfUri });
+    assert.equal(resBeforeMint.status, 403);
+    assert.equal(openCalls.length, 0);
+
+    // 3. Call essay_ui_sources_state to mint server allowlist entries.
+    const toolRes = await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal(toolRes.status, 200);
+
+    // 4. Valid minted .pdf and .docx succeed, passing realpath + AbortSignal.
+    const resPdf = await postOpen({ uri: pdfUri });
+    assert.equal(resPdf.status, 200);
+    assert.equal(resPdf.headers.get("cache-control"), "no-store");
+    assert.equal(resPdf.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(await resPdf.json(), { ok: true, opened: true });
+    assert.equal(openCalls.length, 1);
+    assert.equal(openCalls[0].req.path, await realpath(pdfPath));
+    assert.ok(openCalls[0].signal instanceof AbortSignal);
+
+    // Dynamic ctx.get("desktopFiles") lookup also works when ctx.desktopFiles is undefined.
+    exposeDesktopViaGet = true;
+    const resEventDocx = await postOpen({ uri: eventDocxUri });
+    assert.equal(resEventDocx.status, 200);
+    assert.deepEqual(await resEventDocx.json(), { ok: true, opened: true });
+    assert.equal(openCalls[1].req.path, await realpath(eventDocxPath));
+
+    const resReadyDocx = await postOpen({ uri: readyDocxUri });
+    assert.equal(resReadyDocx.status, 200);
+    assert.deepEqual(await resReadyDocx.json(), { ok: true, opened: true });
+    assert.equal(openCalls[2].req.path, await realpath(readyDocxPath));
+    exposeDesktopViaGet = false;
+
+    // 5. Reject unminted, untrusted-field, non-pdf/docx, UNC, symlink, symlinked-ancestor, and directory URIs (all 403).
+    const callsBeforeRefusals = openCalls.length;
+    for (const badUri of [
+      unmintedPdfUri,
+      untrustedNotesPdfUri,
+      evilShUri,
+      evilAppUri,
+      evilExeUri,
+      uncPdfUri,
+      doubleSlashUncUri,
+      symlinkPdfUri,
+      symAncestorPdfUri,
+      dirNamedPdfUri,
+    ]) {
+      const res403 = await postOpen({ uri: badUri });
+      assert.equal(res403.status, 403, `expected 403 for ${badUri}`);
+      assert.equal(res403.headers.get("cache-control"), "no-store");
+    }
+    assert.equal(openCalls.length, callsBeforeRefusals);
+
+    // 6. Opener error returns HTTP 200 { ok: false, isError: true } with a static message (zero raw path/error echo).
+    openImpl = async () => {
+      throw new Error(
+        "Failed to open /Volumes/Data Drive/Documents/Essay Bot/MOD1001/paper.pdf and C:/Users/student/essay.docx\n    at nativeOpen (internal:1:1)",
+      );
+    };
+    const resOpenerErr = await postOpen({ uri: pdfUri });
+    assert.equal(resOpenerErr.status, 200);
+    assert.equal(resOpenerErr.headers.get("cache-control"), "no-store");
+    const errJson = await resOpenerErr.json();
+    assert.equal(errJson.ok, false);
+    assert.equal(errJson.isError, true);
+    assert.equal(errJson.error.code, -32000);
+    assert.equal(errJson.error.message, "Could not open file on desktop.");
+
+    // Restore opener.
+    openImpl = async (req, signal) => {
+      openCalls.push({ req, signal });
+      return { opened: true };
+    };
+
+    // 7. When desktopFiles.canOpen() === false -> 501 { supported: false, error.code: -32601 }.
+    canOpenFlag = false;
+    const resCanOpenFalse = await postOpen({ uri: pdfUri });
+    assert.equal(resCanOpenFalse.status, 501);
+    assert.equal(resCanOpenFalse.headers.get("cache-control"), "no-store");
+    const canOpenJson = await resCanOpenFalse.json();
+    assert.equal(canOpenJson.supported, false);
+    assert.equal(canOpenJson.error.code, -32601);
+    canOpenFlag = true;
+
+    // 8. When desktopFiles service is absent (web/headless profile) -> 501.
+    const headlessHandlers = hostPlugin.createHostHandlers({
+      connection: { fetch: { register() {} } },
+      tools: { registrations: new Map() },
+    });
+    const resHeadless = await headlessHandlers.handleOpenFile(
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      }),
+    );
+    assert.equal(resHeadless.status, 501);
+    assert.equal(resHeadless.headers.get("cache-control"), "no-store");
+    assert.equal((await resHeadless.json()).supported, false);
+
+    // 9. clearCache() / dispose clears allowedFileUris -> previously minted URI returns 403.
+    handlers.clearCache();
+    const resAfterClear = await postOpen({ uri: pdfUri });
+    assert.equal(resAfterClear.status, 403);
+
+    // 10. Flat structuredContent (without .data wrapper) also mints URIs when ok !== false.
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: {
+        sources: [{ pdf_file_uri: pdfUri }],
+        activity: { events: [], readiness: { deliverables: [] } },
+      },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    const resFlat = await postOpen({ uri: pdfUri });
+    assert.equal(resFlat.status, 200);
+    assert.deepEqual(await resFlat.json(), { ok: true, opened: true });
+
+    // 11. Opener returning { opened: false } maps to HTTP 200 { ok: false, isError: true }.
+    openImpl = async () => ({ opened: false });
+    const resOpenedFalse = await postOpen({ uri: pdfUri });
+    assert.equal(resOpenedFalse.status, 200);
+    const openedFalseJson = await resOpenedFalse.json();
+    assert.equal(openedFalseJson.ok, false);
+    assert.equal(openedFalseJson.isError, true);
+    openImpl = async (req, signal) => {
+      openCalls.push({ req, signal });
+      return { opened: true };
+    };
+
+    // 12. Missing file on disk (even if minted) returns 403.
+    const missingPdfUri = pathToFileURL(path.join(dir, "deleted.pdf")).href;
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: { sources: [{ pdf_file_uri: missingPdfUri }] },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal((await postOpen({ uri: missingPdfUri })).status, 403);
+
+    // 13. Error responses from essay_ui_sources_state (isError: true or ok: false) never mint URIs.
+    handlers.clearCache();
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "err" }],
+      isError: true,
+      structuredContent: { ok: false, data: { sources: [{ pdf_file_uri: pdfUri }] } },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal((await postOpen({ uri: pdfUri })).status, 403);
+
+    // 14. validateLocalDocumentUri rejects query/hash/control-char/non-file/UNC bypass shapes.
+    for (const bypassUri of [
+      "https://example.com/paper.pdf",
+      "file://attacker/share/paper.pdf",
+      "file:////attacker/share/paper.pdf",
+      `${pdfUri}?download=1`,
+      `${pdfUri}#page=1`,
+      `file:///tmp/bad%00.pdf`,
+      `file:///tmp/bad\n.pdf`,
+      `file:///tmp/.pdf`,
+      `file:///tmp/script.sh`,
+    ]) {
+      assert.equal(hostPlugin.validateLocalDocumentUri(bypassUri), null, `expected null for ${bypassUri}`);
+    }
+
+    // 15. Bounded allowlist evicts oldest entry beyond MAX_ALLOWED_FILE_URIS (2000).
+    handlers.clearCache();
+    const batch = [{ pdf_file_uri: pdfUri }];
+    for (let i = 0; i < hostPlugin.MAX_ALLOWED_FILE_URIS; i += 1) {
+      batch.push({ pdf_file_uri: pathToFileURL(path.join(dir, `filler-${i}.pdf`)).href });
+    }
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: { sources: batch },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    // pdfUri was inserted first and pushed out by 2000 subsequent entries.
+    assert.equal((await postOpen({ uri: pdfUri })).status, 403);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("client bridge forwards com.google.antigravity/toggle-aux-pane to api/essay-writer/open-file and maps 501/200/errors", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data) {
+      posted.push(data);
+    },
+  };
+
+  /** @type {Array<{ url: string, init: any }>} */
+  const fetchCalls = [];
+  /** @type {(url: string, init: any) => Promise<Response>} */
+  let nextFetch = async () =>
+    new Response(JSON.stringify({ ok: true, opened: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    fetchFn: (url, init) => {
+      fetchCalls.push({ url: String(url), init });
+      return nextFetch(String(url), init);
+    },
+  });
+
+  // 1. Invalid params -> JSON-RPC -32602 without calling fetch.
+  for (const [id, params] of [
+    [1, null],
+    [2, { tabType: "other", uri: "file:///tmp/a.pdf" }],
+    [3, { tabType: "fileView", uri: "https://example.com/a.pdf" }],
+    [4, { tabType: "fileView", uri: "file:///" + "a".repeat(4100) + ".pdf" }],
+  ]) {
+    const before = posted.length;
+    await bridge.handleMessageEvent({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id, method: "com.google.antigravity/toggle-aux-pane", params },
+    });
+    assert.equal(posted[before].id, id);
+    assert.equal(posted[before].error.code, -32602);
+  }
+  assert.equal(fetchCalls.length, 0);
+
+  // 2. Host returns 501 (desktopFiles unavailable / canOpen() false) -> JSON-RPC -32601.
+  nextFetch = async () =>
+    new Response(
+      JSON.stringify({
+        supported: false,
+        error: { code: -32601, message: "Desktop file opening is not available in this host." },
+      }),
+      { status: 501, headers: { "Content-Type": "application/json" } },
+    );
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-501",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/paper.pdf" },
+    },
+  });
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, "api/essay-writer/open-file");
+  assert.equal(fetchCalls[0].init.method, "POST");
+  assert.equal(fetchCalls[0].init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(fetchCalls[0].init.body), { uri: "file:///tmp/paper.pdf" });
+  const r501 = posted.find((m) => m.id === "open-501");
+  assert.equal(r501.error.code, -32601);
+
+  // 3. Host returns 200 { ok: true, opened: true } -> { result: { isError: false } }.
+  nextFetch = async () =>
+    new Response(JSON.stringify({ ok: true, opened: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-ok",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/essay.docx" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-ok"),
+    { jsonrpc: "2.0", id: "open-ok", result: { isError: false } },
+  );
+
+  // 4. Host returns 403 / 200 { ok: false, isError: true } / network error -> { result: { isError: true } }.
+  nextFetch = async () =>
+    new Response(JSON.stringify({ ok: false, isError: true, error: { code: -32602, message: "Denied" } }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-403",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/unminted.pdf" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-403"),
+    { jsonrpc: "2.0", id: "open-403", result: { isError: true } },
+  );
+
+  nextFetch = async () =>
+    new Response(JSON.stringify({ ok: false, isError: true, error: { code: -32000, message: "Failed" } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-fail",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/broken.pdf" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-fail"),
+    { jsonrpc: "2.0", id: "open-fail", result: { isError: true } },
+  );
+
+  nextFetch = async () => {
+    throw new Error("network down");
+  };
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-net",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/net.pdf" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-net"),
+    { jsonrpc: "2.0", id: "open-net", result: { isError: true } },
+  );
+
+  // 5. Per-URI in-flight guard suppresses duplicate rapid clicks for the same URI.
+  /** @type {((res: Response) => void) | null} */
+  let releaseOpen = null;
+  const callsBeforeDup = fetchCalls.length;
+  nextFetch = () =>
+    new Promise((resolve) => {
+      releaseOpen = resolve;
+    });
+  const firstOpen = bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "dup-1",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/double-click.pdf" },
+    },
+  });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "dup-2",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/double-click.pdf" },
+    },
+  });
+  assert.equal(fetchCalls.length, callsBeforeDup + 1, "duplicate in-flight open must not spawn second fetch");
+  assert.deepEqual(
+    posted.find((m) => m.id === "dup-2"),
+    { jsonrpc: "2.0", id: "dup-2", result: { isError: false } },
+  );
+  releaseOpen(
+    new Response(JSON.stringify({ ok: true, opened: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  await firstOpen;
+  assert.deepEqual(
+    posted.find((m) => m.id === "dup-1"),
+    { jsonrpc: "2.0", id: "dup-1", result: { isError: false } },
+  );
+
+  bridge.dispose();
+});
+
+test("apply(ctx) dispose hook clears allowedFileUris and host open-file enforces concurrency and rate limits", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-open-dispose-"));
+  try {
+    const pdfPath = path.join(dir, "paper.pdf");
+    await writeFile(pdfPath, "%PDF-1.4\n", "utf8");
+    const pdfUri = pathToFileURL(pdfPath).href;
+
+    // 1. Exercise apply(ctx) -> mint via registered tools/call -> open 200 -> dispose -> open 403.
+    /** @type {Map<string, any>} */
+    const routes = new Map();
+    /** @type {Record<string, Function>} */
+    const hooks = {};
+    const applyCtx = {
+      connection: {
+        fetch: {
+          register(cfg) {
+            routes.set(cfg.path, cfg.fetch);
+          },
+        },
+      },
+      tools: {
+        registrations: new Map([
+          [
+            "mcp__essay_writer__essay_ui_sources_state",
+            {
+              async execute() {
+                return {
+                  content: [{ type: "text", text: "ok" }],
+                  isError: false,
+                  structuredContent: { ok: true, data: { sources: [{ pdf_file_uri: pdfUri }] } },
+                };
+              },
+            },
+          ],
+        ]),
+      },
+      desktopFiles: {
+        canOpen: () => true,
+        async open() {
+          return { opened: true };
+        },
+      },
+      on(event, listener) {
+        hooks[event] = listener;
+      },
+    };
+
+    hostPlugin.apply(applyCtx);
+    const toolsRoute = routes.get("/api/essay-writer/tools/call");
+    const openRoute = routes.get("/api/essay-writer/open-file");
+    assert.equal(typeof toolsRoute, "function");
+    assert.equal(typeof openRoute, "function");
+    assert.equal(typeof hooks.dispose, "function");
+
+    const mintRes = await toolsRoute(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal(mintRes.status, 200);
+
+    const openBeforeDispose = await openRoute(
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      }),
+    );
+    assert.equal(openBeforeDispose.status, 200);
+    assert.deepEqual(await openBeforeDispose.json(), { ok: true, opened: true });
+
+    hooks.dispose();
+
+    const openAfterDispose = await openRoute(
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      }),
+    );
+    assert.equal(openAfterDispose.status, 403);
+
+    // 2. Host concurrency cap (MAX_OPEN_FILE_CONCURRENT = 4) and rate limit (10 per 10s -> 429).
+    /** @type {Array<() => void>} */
+    const releasers = [];
+    let holdOpen = true;
+    let nowMs = 5_000;
+    const limitHandlers = hostPlugin.createHostHandlers(
+      {
+        connection: { fetch: { register() {} } },
+        tools: {
+          registrations: new Map([
+            [
+              "mcp__essay_writer__essay_ui_sources_state",
+              {
+                async execute() {
+                  return {
+                    content: [{ type: "text", text: "ok" }],
+                    isError: false,
+                    structuredContent: { sources: [{ pdf_file_uri: pdfUri }] },
+                  };
+                },
+              },
+            ],
+          ]),
+        },
+        desktopFiles: {
+          canOpen: () => true,
+          open() {
+            if (!holdOpen) {
+              return Promise.resolve({ opened: true });
+            }
+            return new Promise((resolve) => {
+              releasers.push(() => resolve({ opened: true }));
+            });
+          },
+        },
+      },
+      { nowFn: () => nowMs },
+    );
+
+    await limitHandlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+
+    const makeOpenReq = () =>
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      });
+
+    // Launch 4 concurrent opens (all held inside desktopFiles.open).
+    const inflight = [
+      limitHandlers.handleOpenFile(makeOpenReq()),
+      limitHandlers.handleOpenFile(makeOpenReq()),
+      limitHandlers.handleOpenFile(makeOpenReq()),
+      limitHandlers.handleOpenFile(makeOpenReq()),
+    ];
+    // 5th concurrent request returns 429 immediately.
+    const res5th = await limitHandlers.handleOpenFile(makeOpenReq());
+    assert.equal(res5th.status, 429);
+    assert.equal(res5th.headers.get("cache-control"), "no-store");
+    const json5th = await res5th.json();
+    assert.equal(json5th.ok, false);
+    assert.equal(json5th.isError, true);
+
+    // Wait for held opens to reach desktopFiles.open, then release all 4.
+    while (releasers.length < 4) {
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    for (const release of releasers) {
+      release();
+    }
+    const done4 = await Promise.all(inflight);
+    for (const res of done4) {
+      assert.equal(res.status, 200);
+    }
+
+    // Sliding-window rate limit: 4 already used at t=5000; 6 more succeed, 11th returns 429.
+    holdOpen = false;
+    for (let i = 0; i < 6; i += 1) {
+      const res = await limitHandlers.handleOpenFile(makeOpenReq());
+      assert.equal(res.status, 200, `expected 200 for request ${i + 5}`);
+    }
+    const res11th = await limitHandlers.handleOpenFile(makeOpenReq());
+    assert.equal(res11th.status, 429);
+
+    // Advancing clock past 10s window permits opening again.
+    nowMs += hostPlugin.OPEN_FILE_RATE_WINDOW_MS + 1;
+    const resAfterWindow = await limitHandlers.handleOpenFile(makeOpenReq());
+    assert.equal(resAfterWindow.status, 200);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("client bridge toggle-aux-pane enforces concurrency cap, per-URI cooldown, and sliding-window rate limit", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data) {
+      posted.push(data);
+    },
+  };
+  let nowMs = 10_000;
+  let fetchCount = 0;
+  /** @type {Array<(res: Response) => void>} */
+  const pendingFetches = [];
+  let holdFetches = true;
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    nowFn: () => nowMs,
+    fetchFn() {
+      fetchCount += 1;
+      if (!holdFetches) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true, opened: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return new Promise((resolve) => {
+        pendingFetches.push(resolve);
+      });
+    },
+  });
+
+  const sendOpen = (id, uri) =>
+    bridge.handleMessageEvent({
+      source: iframeWin,
+      origin: "null",
+      data: {
+        jsonrpc: "2.0",
+        id,
+        method: "com.google.antigravity/toggle-aux-pane",
+        params: { tabType: "fileView", uri },
+      },
+    });
+
+  // 1. Concurrency cap (max 2 concurrent distinct URIs -> 3rd returns { isError: true } without fetch).
+  const p1 = sendOpen("c1", "file:///tmp/a.pdf");
+  const p2 = sendOpen("c2", "file:///tmp/b.pdf");
+  await sendOpen("c3", "file:///tmp/c.pdf");
+  assert.equal(fetchCount, 2);
+  assert.deepEqual(
+    posted.find((m) => m.id === "c3"),
+    { jsonrpc: "2.0", id: "c3", result: { isError: true } },
+  );
+
+  for (const resolve of pendingFetches) {
+    resolve(
+      new Response(JSON.stringify({ ok: true, opened: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+  await Promise.all([p1, p2]);
+  assert.deepEqual(
+    posted.find((m) => m.id === "c1"),
+    { jsonrpc: "2.0", id: "c1", result: { isError: false } },
+  );
+
+  // 2. Per-URI cooldown (500 ms): reopening a.pdf after 100 ms is throttled without fetch.
+  holdFetches = false;
+  nowMs += 100;
+  await sendOpen("cool-1", "file:///tmp/a.pdf");
+  assert.equal(fetchCount, 2);
+  assert.deepEqual(
+    posted.find((m) => m.id === "cool-1"),
+    { jsonrpc: "2.0", id: "cool-1", result: { isError: true } },
+  );
+
+  // After 500 ms cooldown elapses, a.pdf succeeds again (3rd in window).
+  nowMs += 500;
+  await sendOpen("cool-ok", "file:///tmp/a.pdf");
+  assert.equal(fetchCount, 3);
+  assert.deepEqual(
+    posted.find((m) => m.id === "cool-ok"),
+    { jsonrpc: "2.0", id: "cool-ok", result: { isError: false } },
+  );
+
+  // 3. Sliding-window rate limit (max 6 per 10_000 ms): 3 more succeed, 7th returns { isError: true }.
+  await sendOpen("r4", "file:///tmp/d.pdf");
+  await sendOpen("r5", "file:///tmp/e.pdf");
+  await sendOpen("r6", "file:///tmp/f.pdf");
+  assert.equal(fetchCount, 6);
+  await sendOpen("r7", "file:///tmp/g.pdf");
+  assert.equal(fetchCount, 6);
+  assert.deepEqual(
+    posted.find((m) => m.id === "r7"),
+    { jsonrpc: "2.0", id: "r7", result: { isError: true } },
+  );
+
+  // Advancing past 10_000 ms window permits opening again.
+  nowMs += 10_001;
+  await sendOpen("r8", "file:///tmp/g.pdf");
+  assert.equal(fetchCount, 7);
+  assert.deepEqual(
+    posted.find((m) => m.id === "r8"),
+    { jsonrpc: "2.0", id: "r8", result: { isError: false } },
+  );
+
+  bridge.dispose();
+});
+
+test("EssayWriterPane uses stable useChat(selector), prioritizes slotProps.sessionId, sizes flex iframe, handles hook throws, and wraps in PaneErrorBoundary", async () => {
+  /** @type {Array<{ fn: () => (void | (() => void)), deps?: unknown[] }>} */
+  let effects = [];
+  /** @type {unknown[]} */
+  let stateValues = ["<html><head></head><body>ok</body></html>", null, 0];
+  let stateCursor = 0;
+
+  class FakeComponent {
+    /** @param {any} props */
+    constructor(props) {
+      this.props = props;
+      this.state = {};
+    }
+    /** @param {any} updater */
+    setState(updater) {
+      const patch = typeof updater === "function" ? updater(this.state, this.props) : updater;
+      this.state = { ...this.state, ...patch };
+    }
+  }
+
+  const FRAGMENT_SYMBOL = Symbol("Fragment");
+  const fakeReact = {
+    Component: FakeComponent,
+    Fragment: FRAGMENT_SYMBOL,
+    createElement(type, props, ...children) {
+      return {
+        type,
+        props: {
+          ...(props || {}),
+          ...(children.length === 1
+            ? { children: children[0] }
+            : children.length > 1
+              ? { children }
+              : {}),
+        },
+        children,
+      };
+    },
+    useState(init) {
+      const idx = stateCursor++;
+      const val = idx < stateValues.length ? stateValues[idx] : init;
+      return [val, () => {}];
+    },
+    useRef(init) {
+      return { current: init };
+    },
+    useEffect(fn, deps) {
+      effects.push({ fn, deps });
+    },
+  };
+
+  const plugin = clientModule.createEssayWriterClientPlugin((id) => {
+    assert.equal(id, "react");
+    return fakeReact;
+  });
+
+  /** @type {any[]} */
+  const prompts = [];
+  /** @type {any} */
+  let paneRender = null;
+  const clientCtx = {
+    remote: {
+      session: {
+        async prompt(payload) {
+          prompts.push(payload);
+        },
+      },
+    },
+    inject(_services, cb) {
+      cb({
+        remote: this.remote,
+        sidebarRightTabs: { register() {} },
+        slots: {
+          inject(slotName, factory) {
+            const res = factory();
+            if (slotName === "sidebar.right.pane.tab") {
+              paneRender = res.renderFn;
+            }
+          },
+          register(cfg, renderFn) {
+            return { cfg, renderFn };
+          },
+        },
+      });
+    },
+  };
+
+  plugin.apply(clientCtx);
+  assert.equal(typeof paneRender, "function");
+
+  // 1. Strict DSH 0.3.0-rc.4 useChat(selector) throws TypeError when called without a selector.
+  /** @type {Function[]} */
+  const seenSelectors = [];
+  const strictUseChat = (selector) => {
+    if (typeof selector !== "function") {
+      throw new TypeError("selector is not a function");
+    }
+    seenSelectors.push(selector);
+    return selector({
+      sessionId: "stale-chat-state-session",
+      nodes: new Map(),
+    });
+  };
+
+  const wrappedEl = paneRender({
+    sessionId: "dsh-slot-session-42",
+    useChat: strictUseChat,
+    useTabInfo: () => ({ tab: { visible: true } }),
+  });
+
+  // Must be wrapped in a React.Component error boundary when React.Component exists.
+  assert.equal(typeof wrappedEl.type, "function");
+  assert.ok(wrappedEl.type.prototype instanceof FakeComponent, "pane must be wrapped in PaneErrorBoundary");
+  const boundaryInst = new wrappedEl.type(wrappedEl.props);
+  const boundaryRendered = boundaryInst.render();
+  const paneEl = boundaryRendered.type === FRAGMENT_SYMBOL ? boundaryRendered.children[0] : boundaryRendered;
+
+  // Render EssayWriterPane twice and verify selector identity is module-stable.
+  stateCursor = 0;
+  effects = [];
+  const iframe1 = paneEl.type(paneEl.props);
+  stateCursor = 0;
+  const iframe2 = paneEl.type(paneEl.props);
+
+  assert.equal(seenSelectors.length, 2);
+  assert.strictEqual(seenSelectors[0], seenSelectors[1], "useChat selector must be module-stable");
+
+  assert.equal(iframe1.type, "iframe");
+  assert.equal(iframe1.props.sandbox, "allow-scripts");
+  assert.equal(iframe1.props.src, undefined);
+  assert.equal(iframe1.props.srcDoc, "<html><head></head><body>ok</body></html>");
+  assert.equal(iframe1.props.style.width, "100%");
+  assert.equal(iframe1.props.style.height, "100%");
+  assert.equal(iframe1.props.style.flex, "1 1 auto");
+  assert.equal(iframe1.props.style.minHeight, 0);
+  assert.equal(iframe2.type, "iframe");
+
+  // 2. Verify live bridge receives slotProps.sessionId ("dsh-slot-session-42") over chatState.sessionId.
+  /** @type {any[]} */
+  const posted = [];
+  const fakeIframeWin = { postMessage(data) { posted.push(data); } };
+  iframe1.props.ref.current = { contentWindow: fakeIframeWin };
+
+  /** @type {Array<(ev: any) => void>} */
+  const msgListeners = [];
+  const prevWindow = globalThis.window;
+  const prevDocument = globalThis.document;
+  globalThis.window = /** @type {any} */ ({
+    addEventListener(type, fn) {
+      if (type === "message") msgListeners.push(fn);
+    },
+    removeEventListener() {},
+    getComputedStyle() {
+      return { getPropertyValue: () => "", color: "" };
+    },
+  });
+  globalThis.document = /** @type {any} */ ({
+    body: {
+      hasAttribute: () => false,
+      getAttribute: () => null,
+      appendChild() {},
+    },
+    documentElement: {
+      hasAttribute: () => false,
+      getAttribute: () => null,
+    },
+    createElement() {
+      return { style: {}, remove() {} };
+    },
+  });
+
+  let bridgeCleanup = null;
+  try {
+    // effects[0] is fetchUiHtml, effects[1] is createRpcBridge.
+    bridgeCleanup = effects[1].fn();
+    assert.equal(msgListeners.length, 1);
+    msgListeners[0]({
+      source: fakeIframeWin,
+      origin: "null",
+      data: {
+        jsonrpc: "2.0",
+        id: "msg-slot-sess",
+        method: "ui/message",
+        params: { role: "user", content: [{ type: "text", text: "Check slot sessionId" }] },
+      },
+    });
+    // Flush microtasks for async handleMessageEvent.
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(prompts.length, 1);
+    assert.equal(prompts[0].sessionId, "dsh-slot-session-42");
+    assert.deepEqual(
+      posted.find((m) => m.id === "msg-slot-sess"),
+      { jsonrpc: "2.0", id: "msg-slot-sess", result: {} },
+    );
+  } finally {
+    if (typeof bridgeCleanup === "function") {
+      bridgeCleanup();
+    }
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
+
+  // 3. Throwing useChat / useTabInfo (e.g. transiently uncommitted tab) must NOT crash render.
+  stateCursor = 0;
+  const wrappedThrowEl = paneRender({
+    sessionId: "sess-after-throw",
+    useChat() {
+      throw new Error("store not ready");
+    },
+    useTabInfo() {
+      throw new Error("tab uncommitted");
+    },
+  });
+  const throwBoundaryInst = new wrappedThrowEl.type(wrappedThrowEl.props);
+  const throwBoundaryRendered = throwBoundaryInst.render();
+  const throwPaneEl =
+    throwBoundaryRendered.type === FRAGMENT_SYMBOL ? throwBoundaryRendered.children[0] : throwBoundaryRendered;
+  const renderedAfterThrow = throwPaneEl.type(throwPaneEl.props);
+  assert.equal(renderedAfterThrow.type, "iframe");
+
+  // 4. PaneErrorBoundary catches render errors, displays fallback + Retry button, and resets on Retry.
+  const derived = wrappedEl.type.getDerivedStateFromError(new Error("boom"));
+  assert.deepEqual(derived, { hasError: true });
+  boundaryInst.setState(derived);
+  const fallbackTree = boundaryInst.render();
+  assert.equal(fallbackTree.type, "div");
+  const retryBtn = fallbackTree.children.find((c) => c && c.type === "button");
+  assert.ok(retryBtn, "fallback must include a Retry button");
+  assert.equal(retryBtn.children[0], "Retry");
+  retryBtn.props.onClick();
+  assert.equal(boundaryInst.state.hasError, false);
+  assert.equal(boundaryInst.state.retryKey, 1);
+});
+
+test("collectCompletedToolEvents supports DSH 0.3.0-rc.4 nodes Map, nodes Array, and legacy.nodes", () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { collectCompletedToolEvents } = plugin._internals;
+
+  // 1. DSH nodes: Map with kind="tool-call" and data.root.phase.
+  const nodesMap = new Map([
+    [
+      "n1",
+      {
+        id: "n1",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-draft-end",
+            name: "mcp__essay_writer__essay_draft",
+            phase: "end",
+            args: { essay_id: "MOD2001" },
+          },
+        },
+      },
+    ],
+    [
+      "n2",
+      {
+        id: "n2",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-draft-start",
+            name: "mcp__essay_writer__essay_draft",
+            phase: "start",
+            args: { essay_id: "MOD2001" },
+          },
+        },
+      },
+    ],
+    [
+      "n3",
+      {
+        id: "n3",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-review-done",
+            toolName: "mcp__essay_reviewer__essay_review",
+            phase: "done",
+          },
+        },
+      },
+    ],
+    [
+      "n4",
+      {
+        id: "n4",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-subagent-err",
+            name: "subagent",
+            phase: "error",
+          },
+        },
+      },
+    ],
+    [
+      "n5",
+      {
+        id: "n5",
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "call-ui-self",
+            name: "mcp__essay_writer__essay_ui_sources_state",
+            phase: "end",
+          },
+        },
+      },
+    ],
+  ]);
+
+  const mapEvents = collectCompletedToolEvents({ nodes: nodesMap });
+  assert.deepEqual(mapEvents, [
+    {
+      key: "call-draft-end:mcp__essay_writer__essay_draft",
+      toolName: "mcp__essay_writer__essay_draft",
+      essayId: "MOD2001",
+    },
+    {
+      key: "call-review-done:mcp__essay_reviewer__essay_review",
+      toolName: "mcp__essay_reviewer__essay_review",
+      essayId: null,
+    },
+    {
+      key: "call-subagent-err:subagent",
+      toolName: "subagent",
+      essayId: null,
+    },
+  ]);
+
+  // 2. DSH nodes: Array + legacy.nodes: Array (including data.root, toolCalls, and content blocks).
+  const legacyAndArrayEvents = collectCompletedToolEvents({
+    nodes: [
+      {
+        kind: "tool-call",
+        data: {
+          root: {
+            callId: "arr-1",
+            name: "mcp__essay_writer__essay_research",
+            phase: "result",
+          },
+        },
+      },
+    ],
+    legacy: {
+      nodes: [
+        {
+          id: "leg-1",
+          kind: "tool-call",
+          data: {
+            root: {
+              callId: "leg-call-1",
+              name: "mcp__essay_writer__essay_compile",
+              phase: "completed",
+              structuredContent: { essay_id: "MOD3002" },
+            },
+          },
+        },
+        {
+          id: "leg-2",
+          toolCalls: [
+            {
+              id: "leg-tc-1",
+              name: "workflow",
+              status: "completed",
+            },
+          ],
+          content: [
+            {
+              type: "tool_result",
+              toolCallId: "leg-part-1",
+              toolName: "mcp__essay_writer__essay_project",
+              output: { essay_id: "MOD3003" },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  assert.deepEqual(legacyAndArrayEvents, [
+    {
+      key: "arr-1:mcp__essay_writer__essay_research",
+      toolName: "mcp__essay_writer__essay_research",
+      essayId: null,
+    },
+    {
+      key: "leg-call-1:mcp__essay_writer__essay_compile",
+      toolName: "mcp__essay_writer__essay_compile",
+      essayId: "MOD3002",
+    },
+    {
+      key: "leg-tc-1:workflow",
+      toolName: "workflow",
+      essayId: null,
+    },
+    {
+      key: "leg-part-1:mcp__essay_writer__essay_project",
+      toolName: "mcp__essay_writer__essay_project",
+      essayId: "MOD3003",
+    },
+  ]);
+});
+
+test("client.cjs apply(ctx) and ctx.inject return reverse-order disposers for clean plugin reload", () => {
+  const fakeReact = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children };
+    },
+  };
+  const plugin = clientModule.createEssayWriterClientPlugin(() => fakeReact);
+
+  /** @type {string[]} */
+  const disposed = [];
+  /** @type {(() => void) | undefined} */
+  let innerCleanup;
+
+  const clientCtx = {
+    inject(services, cb) {
+      assert.deepEqual(Array.from(services), ["sidebarRightTabs", "slots"]);
+      innerCleanup = cb({
+        sidebarRightTabs: {
+          register() {
+            return () => {
+              disposed.push("sidebarRightTabs.register");
+            };
+          },
+        },
+        slots: {
+          inject(slotName, factory) {
+            factory();
+            return () => {
+              disposed.push(`slots.inject:${slotName}`);
+              if (slotName === "sidebar.right.pane.tab") {
+                throw new Error("simulated disposer error must not block remaining disposers");
+              }
+            };
+          },
+          register() {
+            return () => {};
+          },
+        },
+      });
+      return () => {
+        disposed.push("ctx.inject:outer");
+        if (typeof innerCleanup === "function") {
+          innerCleanup();
+        }
+      };
+    },
+  };
+
+  const applyDisposer = plugin.apply(clientCtx);
+  assert.equal(typeof innerCleanup, "function", "ctx.inject callback must return a cleanup disposer");
+  assert.equal(typeof applyDisposer, "function", "apply(ctx) must return ctx.inject's disposer");
+
+  applyDisposer();
+  assert.deepEqual(disposed, [
+    "ctx.inject:outer",
+    "slots.inject:sidebar.right.pane.tab.title",
+    "slots.inject:sidebar.right.pane.tab",
+    "sidebarRightTabs.register",
+  ]);
+
+  // Calling innerCleanup again is idempotent (no duplicate disposal).
+  disposed.length = 0;
+  innerCleanup();
+  assert.deepEqual(disposed, []);
 });

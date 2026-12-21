@@ -16,8 +16,25 @@ function createEssayWriterClientPlugin(requireFn) {
     ]),
   );
 
+  /**
+   * Stable identity selector required by DSH's `useChat(selector)` store hook.
+   *
+   * @param {DshChatState} state
+   * @returns {DshChatState}
+   */
+  const IDENTITY_SELECTOR = (state) => state;
+
+  const COMPLETED_TOOL_PHASES = Object.freeze(
+    new Set(["end", "done", "result", "completed", "error", "failed"]),
+  );
+
   const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   const MAX_MESSAGE_CHARS = 16_000;
+  const MAX_OPEN_FILE_URI_CHARS = 4096;
+  const MAX_OPEN_FILE_CONCURRENT = 2;
+  const OPEN_FILE_COOLDOWN_MS = 500;
+  const OPEN_FILE_RATE_WINDOW_MS = 10_000;
+  const OPEN_FILE_RATE_MAX = 6;
   const MAX_OBJECT_DEPTH = 32;
   const REFRESH_DEBOUNCE_MS = 150;
   const MESSAGE_RATE_WINDOW_MS = 10_000;
@@ -366,48 +383,69 @@ function createEssayWriterClientPlugin(requireFn) {
   }
 
   /**
+   * @param {unknown} value
+   * @returns {value is Record<string, any>}
+   */
+  function isRecordObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  /**
    * Extract a validated `essay_id` from a tool invocation or result record.
    *
    * @param {unknown} record
+   * @param {number} [depth]
    * @returns {string | null}
    */
-  function extractValidatedEssayId(record) {
-    if (!isPlainObject(record)) {
+  function extractValidatedEssayId(record, depth = 0) {
+    if (depth > 4 || !isRecordObject(record)) {
       return null;
     }
     const direct = validateEssayId(record.essay_id);
     if (direct) {
       return direct;
     }
-    if (isPlainObject(record.structuredContent)) {
+    if (isRecordObject(record.structuredContent)) {
       const fromStructured = validateEssayId(record.structuredContent.essay_id);
       if (fromStructured) {
         return fromStructured;
       }
     }
-    if (isPlainObject(record.arguments)) {
+    if (isRecordObject(record.arguments)) {
       const fromArgs = validateEssayId(record.arguments.essay_id);
       if (fromArgs) {
         return fromArgs;
       }
     }
-    if (isPlainObject(record.input)) {
+    if (isRecordObject(record.args)) {
+      const fromShortArgs = validateEssayId(record.args.essay_id);
+      if (fromShortArgs) {
+        return fromShortArgs;
+      }
+    }
+    if (isRecordObject(record.input)) {
       const fromInput = validateEssayId(record.input.essay_id);
       if (fromInput) {
         return fromInput;
       }
     }
-    if (isPlainObject(record.result)) {
-      const fromResult = extractValidatedEssayId(record.result);
+    if (isRecordObject(record.result)) {
+      const fromResult = extractValidatedEssayId(record.result, depth + 1);
       if (fromResult) {
         return fromResult;
+      }
+    }
+    if (isRecordObject(record.output)) {
+      const fromOutput = extractValidatedEssayId(record.output, depth + 1);
+      if (fromOutput) {
+        return fromOutput;
       }
     }
     return null;
   }
 
   /**
-   * Extract completed refresh-eligible tool events from a `useChat()` snapshot.
+   * Extract completed refresh-eligible tool events from a `useChat(selector)` snapshot.
    *
    * @param {DshChatState | null | undefined} chatState
    * @returns {Array<{ key: string, toolName: string, essayId: string | null }>}
@@ -418,12 +456,15 @@ function createEssayWriterClientPlugin(requireFn) {
     if (!chatState || typeof chatState !== "object") {
       return out;
     }
+    /** @type {Map<string, number>} */
+    const seenIndexByKey = new Map();
+
     /**
      * @param {unknown} item
      * @param {string} fallbackKey
      */
     const inspectItem = (item, fallbackKey) => {
-      if (!isPlainObject(item)) {
+      if (!isRecordObject(item)) {
         return;
       }
       const toolName =
@@ -438,12 +479,14 @@ function createEssayWriterClientPlugin(requireFn) {
         return;
       }
       const status = typeof item.status === "string" ? item.status.toLowerCase() : "";
+      const phase = typeof item.phase === "string" ? item.phase.toLowerCase() : "";
       const isDone =
         status === "completed" ||
         status === "done" ||
         status === "success" ||
         status === "error" ||
         status === "failed" ||
+        COMPLETED_TOOL_PHASES.has(phase) ||
         item.completed === true ||
         item.result !== undefined ||
         item.output !== undefined ||
@@ -459,12 +502,71 @@ function createEssayWriterClientPlugin(requireFn) {
             : typeof item.toolCallId === "string" && item.toolCallId
               ? item.toolCallId
               : fallbackKey;
+      const fullKey = `${key}:${toolName}`;
+      const essayId = extractValidatedEssayId(item);
+      const existingIdx = seenIndexByKey.get(fullKey);
+      if (existingIdx !== undefined) {
+        if (!out[existingIdx].essayId && essayId) {
+          out[existingIdx].essayId = essayId;
+        }
+        return;
+      }
+      seenIndexByKey.set(fullKey, out.length);
       out.push({
-        key: `${key}:${toolName}`,
+        key: fullKey,
         toolName,
-        essayId: extractValidatedEssayId(item),
+        essayId,
       });
     };
+
+    /**
+     * @param {unknown} node
+     * @param {string} fallbackKey
+     */
+    const inspectNode = (node, fallbackKey) => {
+      if (!isRecordObject(node)) {
+        return;
+      }
+      const nodeId = typeof node.id === "string" && node.id ? node.id : fallbackKey;
+      if (isRecordObject(node.data) && isRecordObject(node.data.root)) {
+        inspectItem(node.data.root, `${nodeId}:root`);
+      }
+      inspectItem(node, nodeId);
+      if (Array.isArray(node.toolCalls)) {
+        node.toolCalls.forEach((tc, tIdx) => inspectItem(tc, `${nodeId}:tc:${tIdx}`));
+      }
+      if (Array.isArray(node.content)) {
+        node.content.forEach((part, pIdx) => {
+          if (
+            isRecordObject(part) &&
+            (part.type === "tool_result" ||
+              part.type === "tool-result" ||
+              part.type === "tool_call" ||
+              part.type === "tool-call")
+          ) {
+            inspectItem(part, `${nodeId}:p:${pIdx}`);
+          }
+        });
+      }
+    };
+
+    if (
+      chatState.nodes instanceof Map ||
+      (isRecordObject(chatState.nodes) &&
+        typeof chatState.nodes.values === "function" &&
+        Object.prototype.toString.call(chatState.nodes) === "[object Map]")
+    ) {
+      let idx = 0;
+      for (const node of chatState.nodes.values()) {
+        inspectNode(node, `n:${idx}`);
+        idx += 1;
+      }
+    } else if (Array.isArray(chatState.nodes)) {
+      chatState.nodes.forEach((node, idx) => inspectNode(node, `n:${idx}`));
+    }
+    if (isRecordObject(chatState.legacy) && Array.isArray(chatState.legacy.nodes)) {
+      chatState.legacy.nodes.forEach((node, idx) => inspectNode(node, `ln:${idx}`));
+    }
 
     if (Array.isArray(chatState.toolResults)) {
       chatState.toolResults.forEach((item, idx) => inspectItem(item, `tr:${idx}`));
@@ -474,7 +576,7 @@ function createEssayWriterClientPlugin(requireFn) {
     }
     if (Array.isArray(chatState.messages)) {
       chatState.messages.forEach((msg, mIdx) => {
-        if (!isPlainObject(msg)) {
+        if (!isRecordObject(msg)) {
           return;
         }
         if (msg.role === "tool" || msg.type === "tool_result") {
@@ -482,7 +584,7 @@ function createEssayWriterClientPlugin(requireFn) {
         }
         if (Array.isArray(msg.content)) {
           msg.content.forEach((part, pIdx) => {
-            if (isPlainObject(part) && (part.type === "tool_result" || part.type === "tool-result")) {
+            if (isRecordObject(part) && (part.type === "tool_result" || part.type === "tool-result")) {
               inspectItem(part, `m:${mIdx}:p:${pIdx}`);
             }
           });
@@ -526,6 +628,12 @@ function createEssayWriterClientPlugin(requireFn) {
     const queuedNotifications = [];
 
     let messageInFlight = false;
+    /** @type {Set<string>} */
+    const openFileInFlight = new Set();
+    /** @type {Map<string, number>} */
+    const lastOpenFileAtByUri = new Map();
+    /** @type {number[]} */
+    const recentOpenFileTimestamps = [];
     /** @type {number[]} */
     const recentMessageTimestamps = [];
     let lastMessageText = "";
@@ -839,6 +947,95 @@ function createEssayWriterClientPlugin(requireFn) {
     }
 
     /**
+     * Forward desktop PDF/Word open requests (`com.google.antigravity/toggle-aux-pane`)
+     * to the authenticated host route `POST api/essay-writer/open-file`.
+     *
+     * @param {string | number} id
+     * @param {unknown} params
+     */
+    async function handleToggleAuxPane(id, params) {
+      if (
+        !isPlainObject(params) ||
+        params.tabType !== "fileView" ||
+        typeof params.uri !== "string" ||
+        !params.uri.startsWith("file://") ||
+        params.uri.length > MAX_OPEN_FILE_URI_CHARS
+      ) {
+        postToIframe(buildJsonRpcError(id, -32602, "Invalid params"));
+        return;
+      }
+
+      const uri = params.uri;
+      if (openFileInFlight.has(uri)) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: false } });
+        return;
+      }
+      if (openFileInFlight.size >= MAX_OPEN_FILE_CONCURRENT) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+        return;
+      }
+      const now = nowFn();
+      const prevAt = lastOpenFileAtByUri.get(uri);
+      if (prevAt !== undefined && now - prevAt < OPEN_FILE_COOLDOWN_MS) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+        return;
+      }
+      while (
+        recentOpenFileTimestamps.length > 0 &&
+        now - recentOpenFileTimestamps[0] >= OPEN_FILE_RATE_WINDOW_MS
+      ) {
+        recentOpenFileTimestamps.shift();
+      }
+      if (recentOpenFileTimestamps.length >= OPEN_FILE_RATE_MAX) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+        return;
+      }
+      if (lastOpenFileAtByUri.size >= 200) {
+        for (const [k, ts] of lastOpenFileAtByUri) {
+          if (now - ts >= OPEN_FILE_COOLDOWN_MS) {
+            lastOpenFileAtByUri.delete(k);
+          }
+        }
+      }
+      openFileInFlight.add(uri);
+      lastOpenFileAtByUri.set(uri, now);
+      recentOpenFileTimestamps.push(now);
+      try {
+        const res = await fetchImpl("api/essay-writer/open-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uri }),
+        });
+        /** @type {unknown} */
+        let data = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+        const dataRec = isPlainObject(data) ? data : null;
+        const errObj = dataRec && isPlainObject(dataRec.error) ? dataRec.error : null;
+        if (
+          res.status === 501 ||
+          dataRec?.supported === false ||
+          errObj?.code === -32601
+        ) {
+          postToIframe(buildJsonRpcError(id, -32601, "Method not found"));
+          return;
+        }
+        if (res.status === 200 && dataRec?.ok === true) {
+          postToIframe({ jsonrpc: "2.0", id, result: { isError: false } });
+          return;
+        }
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+      } catch {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+      } finally {
+        openFileInFlight.delete(uri);
+      }
+    }
+
+    /**
      * Handle a raw browser `MessageEvent` with strict `event.source` AND
      * `event.origin === "null"` checks before touching `event.data`.
      *
@@ -925,8 +1122,13 @@ function createEssayWriterClientPlugin(requireFn) {
         return;
       }
 
-      // `com.google.antigravity/toggle-aux-pane`, `ui/update-model-context`, and
-      // any other unsupported method return JSON-RPC -32601 (Method not found).
+      if (msg.method === "com.google.antigravity/toggle-aux-pane") {
+        await handleToggleAuxPane(id, params);
+        return;
+      }
+
+      // `ui/update-model-context` and any other unsupported method return
+      // JSON-RPC -32601 (Method not found).
       postToIframe(buildJsonRpcError(id, -32601, "Method not found"));
     }
 
@@ -937,6 +1139,9 @@ function createEssayWriterClientPlugin(requireFn) {
         refreshTimer = null;
       }
       queuedNotifications.length = 0;
+      openFileInFlight.clear();
+      lastOpenFileAtByUri.clear();
+      recentOpenFileTimestamps.length = 0;
     }
 
     return {
@@ -1009,14 +1214,105 @@ function createEssayWriterClientPlugin(requireFn) {
       );
     }
 
+    /** @type {any} */
+    let PaneErrorBoundary = null;
+    if (typeof React.Component === "function") {
+      class EssayWriterPaneErrorBoundary extends React.Component {
+        /** @param {any} props */
+        constructor(props) {
+          super(props);
+          this.state = { hasError: false, retryKey: 0 };
+          this.handleRetry = () => {
+            this.setState((/** @type {{ hasError: boolean, retryKey: number }} */ prev) => ({
+              hasError: false,
+              retryKey: (prev ? prev.retryKey : 0) + 1,
+            }));
+          };
+        }
+
+        static getDerivedStateFromError() {
+          return { hasError: true };
+        }
+
+        render() {
+          if (this.state && this.state.hasError) {
+            return React.createElement(
+              "div",
+              {
+                style: {
+                  padding: "16px",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "10px",
+                  fontSize: "13px",
+                },
+              },
+              React.createElement(
+                "div",
+                null,
+                "Essay Writer sidebar encountered an error. Try reloading.",
+              ),
+              React.createElement(
+                "button",
+                {
+                  type: "button",
+                  onClick: this.handleRetry,
+                  style: { alignSelf: "flex-start", padding: "6px 12px", cursor: "pointer" },
+                },
+                "Retry",
+              ),
+            );
+          }
+          const retryKey = this.state ? this.state.retryKey : 0;
+          if (React.Fragment) {
+            return React.createElement(React.Fragment, { key: retryKey }, this.props.children);
+          }
+          return React.createElement(
+            "div",
+            {
+              key: retryKey,
+              style: {
+                display: "flex",
+                flexDirection: "column",
+                flex: "1 1 auto",
+                minHeight: 0,
+                width: "100%",
+                height: "100%",
+              },
+            },
+            this.props.children,
+          );
+        }
+      }
+      PaneErrorBoundary = EssayWriterPaneErrorBoundary;
+    }
+
     /**
      * @param {{ ctx: DshClientContext, slotProps?: DshSlotProps }} props
      */
     function EssayWriterPane(props) {
       const paneCtx = props.ctx;
       const slotProps = props.slotProps || {};
-      const chatState = typeof slotProps.useChat === "function" ? slotProps.useChat() : null;
-      const tabInfo = typeof slotProps.useTabInfo === "function" ? slotProps.useTabInfo() : null;
+
+      /** @type {DshChatState | null | undefined} */
+      let chatState = null;
+      if (typeof slotProps.useChat === "function") {
+        try {
+          chatState = slotProps.useChat(IDENTITY_SELECTOR);
+        } catch {
+          chatState = null;
+        }
+      }
+
+      /** @type {DshTabInfo | null | undefined} */
+      let tabInfo = null;
+      if (typeof slotProps.useTabInfo === "function") {
+        try {
+          tabInfo = slotProps.useTabInfo();
+        } catch {
+          tabInfo = null;
+        }
+      }
 
       const [html, setHtml] = React.useState(/** @type {string | null} */ (null));
       const [errorMsg, setErrorMsg] = React.useState(/** @type {string | null} */ (null));
@@ -1030,13 +1326,15 @@ function createEssayWriterClientPlugin(requireFn) {
       const prevVisibleRef = React.useRef(Boolean(tabInfo?.tab?.visible));
 
       const liveSessionId =
-        chatState && typeof chatState.sessionId === "string" && chatState.sessionId.trim()
-          ? chatState.sessionId.trim()
-          : chatState &&
-              typeof chatState.activeSessionId === "string" &&
-              chatState.activeSessionId.trim()
-            ? chatState.activeSessionId.trim()
-            : null;
+        typeof slotProps.sessionId === "string" && slotProps.sessionId.trim()
+          ? slotProps.sessionId.trim()
+          : chatState && typeof chatState.sessionId === "string" && chatState.sessionId.trim()
+            ? chatState.sessionId.trim()
+            : chatState &&
+                typeof chatState.activeSessionId === "string" &&
+                chatState.activeSessionId.trim()
+              ? chatState.activeSessionId.trim()
+              : null;
       sessionIdRef.current = liveSessionId;
 
       React.useEffect(() => {
@@ -1180,6 +1478,8 @@ function createEssayWriterClientPlugin(requireFn) {
         style: {
           width: "100%",
           height: "100%",
+          flex: "1 1 auto",
+          minHeight: 0,
           border: "0",
           display: "block",
           background: "transparent",
@@ -1187,39 +1487,70 @@ function createEssayWriterClientPlugin(requireFn) {
       });
     }
 
-    ctx.inject(["sidebarRightTabs", "slots"], (injectedCtx) => {
+    const injectDisposer = ctx.inject(["sidebarRightTabs", "slots"], (injectedCtx) => {
       const sidebarRightTabs = injectedCtx.sidebarRightTabs;
       const slots = injectedCtx.slots;
       if (!sidebarRightTabs || !slots) {
         return;
       }
 
-      sidebarRightTabs.register({
-        id: "essay-writer",
-        kind: "essay-writer",
-        keepMounted: true,
-        title: () => "Essay Writer",
-        guide: [
-          {
-            id: "essay-writer",
-            order: 30,
-            title: () => "Essay Writer",
-            description: () => "Sources, Progress, Writing Sheet, and Draft.",
-            icon: QuillIcon,
-          },
-        ],
-      });
+      /** @type {Array<() => void>} */
+      const disposers = [];
+      /** @param {unknown} maybeDisposer */
+      const trackDisposer = (maybeDisposer) => {
+        if (typeof maybeDisposer === "function") {
+          disposers.push(/** @type {() => void} */ (maybeDisposer));
+        }
+      };
 
-      slots.inject("sidebar.right.pane.tab", () =>
-        slots.register({ name: "sidebar.right.pane.tab", key: "essay-writer" }, (slotProps) =>
-          React.createElement(EssayWriterPane, { ctx: injectedCtx, slotProps }),
+      trackDisposer(
+        sidebarRightTabs.register({
+          id: "essay-writer",
+          kind: "essay-writer",
+          keepMounted: true,
+          title: () => "Essay Writer",
+          guide: [
+            {
+              id: "essay-writer",
+              order: 30,
+              title: () => "Essay Writer",
+              description: () => "Sources, Progress, Writing Sheet, and Draft.",
+              icon: QuillIcon,
+            },
+          ],
+        }),
+      );
+
+      trackDisposer(
+        slots.inject("sidebar.right.pane.tab", () =>
+          slots.register({ name: "sidebar.right.pane.tab", key: "essay-writer" }, (slotProps) => {
+            const pane = React.createElement(EssayWriterPane, { ctx: injectedCtx, slotProps });
+            return PaneErrorBoundary ? React.createElement(PaneErrorBoundary, null, pane) : pane;
+          }),
         ),
       );
 
-      slots.inject("sidebar.right.pane.tab.title", () =>
-        slots.register({ name: "sidebar.right.pane.tab.title", key: "essay-writer" }, TabTitle),
+      trackDisposer(
+        slots.inject("sidebar.right.pane.tab.title", () =>
+          slots.register({ name: "sidebar.right.pane.tab.title", key: "essay-writer" }, TabTitle),
+        ),
       );
+
+      return () => {
+        for (let i = disposers.length - 1; i >= 0; i -= 1) {
+          try {
+            disposers[i]();
+          } catch {
+            // Best-effort cleanup during plugin reload/teardown.
+          }
+        }
+        disposers.length = 0;
+      };
     });
+
+    if (typeof injectDisposer === "function") {
+      return injectDisposer;
+    }
   }
 
   return {
