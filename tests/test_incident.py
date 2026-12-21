@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
+import sys
 import threading
 import zipfile
 from pathlib import Path
@@ -46,7 +47,8 @@ def test_the_record_lives_in_the_app_folder_at_mode_0600(workspace) -> None:
     path = incident_path()
     assert path == workspace_root() / FILENAME
     assert path.parent == workspace
-    assert path.stat().st_mode & 0o777 == 0o600
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_an_existing_record_is_tightened_to_0600(workspace) -> None:
@@ -54,7 +56,8 @@ def test_an_existing_record_is_tightened_to_0600(workspace) -> None:
     path.write_text("", encoding="utf-8")
     path.chmod(0o644)
     _plant("word-title-spare")
-    assert path.stat().st_mode & 0o777 == 0o600
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_a_refusal_is_recorded_with_debug_off(workspace, monkeypatch) -> None:
@@ -145,7 +148,8 @@ def test_the_two_hundredth_line_rotates(workspace) -> None:
     _plant("row-200")
     assert len(rotated_path().read_text(encoding="utf-8").splitlines()) == 200
     assert [row["code"] for row in _rows()] == ["row-200"]
-    assert rotated_path().stat().st_mode & 0o777 == 0o600
+    if sys.platform != "win32":
+        assert rotated_path().stat().st_mode & 0o777 == 0o600
 
 
 def test_a_byte_cap_rotates(workspace, monkeypatch) -> None:
@@ -420,7 +424,8 @@ def test_incident_support_zip_mode_0600_and_sequence_length_cap(tmp_path: Path) 
     dest = tmp_path / "support.zip"
     incident._write_zip(dest, [("a.txt", b"hello")])
     assert dest.is_file()
-    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+    if sys.platform != "win32":
+        assert stat.S_IMODE(dest.stat().st_mode) == 0o600
 
     long_seq = "MOD1004AA-" + ("9" * 200)
     assert incident._sequence({"essay_id": long_seq}) == ""

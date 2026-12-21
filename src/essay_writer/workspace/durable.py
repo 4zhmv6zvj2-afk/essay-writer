@@ -31,8 +31,12 @@ except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess t
 
 if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
     import ctypes
-    import msvcrt
     from ctypes import wintypes
+
+    try:
+        import msvcrt
+    except ImportError:
+        msvcrt = None
 else:
     ctypes = None
     msvcrt = None
@@ -71,6 +75,11 @@ _SDDL_REVISION_1 = 1
 _SE_FILE_OBJECT = 1
 _DACL_SECURITY_INFORMATION = 0x00000004
 _PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
+_READ_CONTROL = 0x00020000
+_WRITE_DAC = 0x00040000
+_FILE_SHARE_READ = 0x00000001
+_FILE_SHARE_WRITE = 0x00000002
+_FILE_SHARE_DELETE = 0x00000004
 
 
 def _win32_os_error(code: int, message: str | None = None) -> OSError:
@@ -88,6 +97,46 @@ def _check_win32_acl_status(status: int, target: str) -> None:
     if status == 0 or status in _NON_NTFS_ACL_WINERRORS:
         return
     raise _win32_os_error(status, f"Failed to apply private NTFS ACL on {target} (error {status})")
+
+
+def _require_non_null_dacl(dacl_present: bool, dacl_ptr_value: Any) -> None:
+    """Refuse absent or NULL DACLs before calling ``Set*SecurityInfo``."""
+    if not dacl_present or not dacl_ptr_value:
+        raise OSError(errno.EINVAL, "Refusing to apply missing or NULL NTFS DACL")
+
+
+def _win32_set_handle_dacl(
+    k32: Any,
+    a32: Any,
+    orig_handle: Any,
+    dacl_ptr: Any,
+    dacl_ptr_value: Any,
+    label: str,
+    *,
+    invalid_handle: Any,
+    get_last_error: Callable[[], int],
+) -> None:
+    """Reopen ``orig_handle`` with ``WRITE_DAC | READ_CONTROL`` and apply a protected DACL.
+
+    ``os.open`` / ``tempfile.mkstemp`` handles lack ``WRITE_DAC``. ``ReOpenFile``
+    upgrades access on the exact same open file object without re-resolving any
+    path (zero TOCTOU, zero symlink traversal).
+    """
+    _require_non_null_dacl(True, dacl_ptr_value)
+    access = _READ_CONTROL | _WRITE_DAC
+    share = _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE
+    reopened = k32.ReOpenFile(orig_handle, access, share, 0)
+    if not reopened or reopened == invalid_handle:
+        _check_win32_acl_status(int(get_last_error()), label)
+        return
+    sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+    try:
+        status = int(
+            a32.SetSecurityInfo(reopened, _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None)
+        )
+        _check_win32_acl_status(status, label)
+    finally:
+        k32.CloseHandle(reopened)
 
 
 if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
@@ -154,6 +203,13 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
                 k32.GetCurrentProcess.restype = ctypes.c_void_p
                 k32.CloseHandle.argtypes = [ctypes.c_void_p]
                 k32.CloseHandle.restype = wintypes.BOOL
+                k32.ReOpenFile.argtypes = [
+                    ctypes.c_void_p,
+                    wintypes.DWORD,
+                    wintypes.DWORD,
+                    wintypes.DWORD,
+                ]
+                k32.ReOpenFile.restype = ctypes.c_void_p
                 k32.LocalFree.argtypes = [ctypes.c_void_p]
                 k32.LocalFree.restype = ctypes.c_void_p
                 _WIN32_KERNEL32 = k32
@@ -216,8 +272,10 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
         return _WIN32_KERNEL32, _WIN32_ADVAPI32
 
     def _osfhandle_for_fd(fd: int) -> ctypes.c_void_p:
+        if msvcrt is None:
+            raise require_fcntl(None)
         raw = msvcrt.get_osfhandle(fd)
-        invalid = (1 << (ctypes.sizeof(ctypes.c_void_p) * 8)) - 1
+        invalid = ctypes.c_void_p(-1).value
         if raw in (-1, 0, invalid):
             raise OSError(errno.EBADF, "Invalid Win32 file handle")
         return ctypes.c_void_p(raw)
@@ -282,35 +340,36 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             dacl_present = wintypes.BOOL(False)
             dacl_ptr = ctypes.c_void_p()
             dacl_defaulted = wintypes.BOOL(False)
-            if (
-                not a32.GetSecurityDescriptorDacl(
-                    sd_ptr,
-                    ctypes.byref(dacl_present),
-                    ctypes.byref(dacl_ptr),
-                    ctypes.byref(dacl_defaulted),
-                )
-                or not dacl_present.value
+            if not a32.GetSecurityDescriptorDacl(
+                sd_ptr,
+                ctypes.byref(dacl_present),
+                ctypes.byref(dacl_ptr),
+                ctypes.byref(dacl_defaulted),
             ):
                 raise ctypes.WinError(ctypes.get_last_error())
+            _require_non_null_dacl(bool(dacl_present.value), dacl_ptr.value)
             sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
             if fd is not None:
                 handle = _osfhandle_for_fd(fd)
-                status = int(
-                    a32.SetSecurityInfo(
-                        handle, _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None
-                    )
+                _win32_set_handle_dacl(
+                    k32,
+                    a32,
+                    handle,
+                    dacl_ptr,
+                    dacl_ptr.value,
+                    f"fd:{fd}",
+                    invalid_handle=ctypes.c_void_p(-1).value,
+                    get_last_error=ctypes.get_last_error,
                 )
-                label = f"fd:{fd}"
             elif path is not None:
                 status = int(
                     a32.SetNamedSecurityInfoW(
                         str(path), _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None
                     )
                 )
-                label = str(path)
+                _check_win32_acl_status(status, str(path))
             else:
                 raise ValueError("Either path or fd must be provided")
-            _check_win32_acl_status(status, label)
         finally:
             k32.LocalFree(sd_ptr)
 
@@ -351,15 +410,22 @@ def safe_fchmod(fd: int, mode: int) -> None:
 def harden_private_fd(fd: int, mode: int = 0o600) -> None:
     """Restrict an open private/secret file handle before writing any bytes.
 
-    On Windows NTFS, applies a protected DACL granting full access only to the
-    current user SID and ``SYSTEM`` via ``SetSecurityInfo`` on the open handle
-    (ignoring ``ERROR_INVALID_FUNCTION`` / ``ERROR_NOT_SUPPORTED`` on non-NTFS
-    volumes). On POSIX, applies ``safe_fchmod(fd, mode)``.
+    On Windows NTFS, reopens the open file object with ``WRITE_DAC`` via
+    ``ReOpenFile`` and applies a protected DACL granting full access only to
+    the current user SID and ``SYSTEM`` via ``SetSecurityInfo`` (ignoring
+    ``ERROR_INVALID_FUNCTION`` / ``ERROR_NOT_SUPPORTED`` on non-NTFS volumes).
+    On POSIX, calls ``os.fchmod(fd, mode)`` and fails closed on ``OSError``.
     """
     if _win32_locking_available():
         _win32_apply_private_acl(None, fd, is_dir=False)
     else:
-        safe_fchmod(fd, mode)
+        fchmod = getattr(os, "fchmod", None)
+        if fchmod is None:
+            return
+        try:
+            fchmod(fd, mode)
+        except AttributeError:
+            return
 
 
 def harden_private_dir(path: Path, mode: int = 0o700) -> None:

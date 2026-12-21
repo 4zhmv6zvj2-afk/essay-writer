@@ -510,8 +510,6 @@ def _update_lock() -> Iterator[None]:
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError as exc:
         raise UpdateError(f"update lock directory unavailable: {exc}") from None
-    if not existed:
-        harden_private_dir(parent, 0o700)
     if has_symlink_ancestor(path):
         raise UpdateError("update lock directory is a symbolic link")
     try:
@@ -535,7 +533,9 @@ def _update_lock() -> Iterator[None]:
                 raise UpdateError(f"update lock directory has unsafe permissions: {exc}") from None
             if (st.st_mode & 0o077) != 0:
                 raise UpdateError("update lock directory has unsafe permissions")
-    elif not override:
+        elif not existed:
+            harden_private_dir(parent, 0o700)
+    elif not override or not existed:
         harden_private_dir(parent, 0o700)
     if path.is_symlink():
         raise UpdateError("update lock path is a symbolic link")
@@ -550,11 +550,14 @@ def _update_lock() -> Iterator[None]:
         flags |= os.O_CLOEXEC
     try:
         fd = os.open(path, flags, 0o600)
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise UpdateError("update lock path is not a regular file")
+            harden_private_fd(fd, 0o600)
+            handle = os.fdopen(fd, "a+b")
+        except BaseException:
             os.close(fd)
-            raise UpdateError("update lock path is not a regular file")
-        harden_private_fd(fd, 0o600)
-        handle = os.fdopen(fd, "a+b")
+            raise
     except UpdateError:
         raise
     except OSError as exc:

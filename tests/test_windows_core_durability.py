@@ -380,7 +380,7 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
 def test_windows_ntfs_private_dacls_allow_only_current_user_and_system(
     workspace: Path,
 ) -> None:
-    """Private files and ``.essay-writer`` have protected DACLs allowing only user SID + SYSTEM."""
+    """Private files, ``.essay-writer``, and decision cache have protected user+SYSTEM DACLs."""
     setup_dir = workspace / ".essay-writer"
     setup_store.ensure_setup_dir(setup_dir)
     secret_path = setup_dir / "setup.secrets.json"
@@ -389,9 +389,19 @@ def test_windows_ntfs_private_dacls_allow_only_current_user_and_system(
     incident._append_bytes(incident_path, b'{"code":"test"}\n')
     zip_path = setup_dir / "support.zip"
     incident.write_private_zip(zip_path, [("manifest.json", b"{}\n")])
+    cache_store = HardenedFileCacheStore(setup_dir)
+    cache_store.put_many([("plan", "k1", {"verdict": "supported"})], tenant="t1")
+    cache_lock = setup_dir / ".decision-model-cache.lock"
 
     system_sid = "S-1-5-18"
-    for target in (setup_dir, secret_path, incident_path, zip_path):
+    for target in (
+        setup_dir,
+        secret_path,
+        incident_path,
+        zip_path,
+        cache_store.cache_path,
+        cache_lock,
+    ):
         report = _win32_acl_report(target)
         assert report["AreAccessRulesProtected"] is True, (target, report)
         allowed = {report["CurrentUserSid"], system_sid}
@@ -401,3 +411,135 @@ def test_windows_ntfs_private_dacls_allow_only_current_user_and_system(
             assert rule["IsInherited"] is False, (target, rule)
             assert rule["Sid"] in allowed, (target, rule)
             assert rule["Type"] == "Allow", (target, rule)
+
+
+def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> None:
+    """``_win32_set_handle_dacl`` reopens with ``WRITE_DAC`` and refuses NULL DACLs."""
+    calls: list[tuple[str, Any]] = []
+
+    class _FakeKernel32:
+        def ReOpenFile(self, orig: Any, access: int, share: int, flags: int) -> int:
+            calls.append(("ReOpenFile", (orig, access, share, flags)))
+            return 99
+
+        def CloseHandle(self, handle: Any) -> int:
+            calls.append(("CloseHandle", handle))
+            return 1
+
+    class _FakeAdvapi32:
+        def SetSecurityInfo(
+            self,
+            handle: Any,
+            obj_type: int,
+            sec_info: int,
+            owner: Any,
+            group: Any,
+            dacl: Any,
+            sacl: Any,
+        ) -> int:
+            calls.append(("SetSecurityInfo", (handle, obj_type, sec_info, dacl)))
+            return 0
+
+    durable._win32_set_handle_dacl(
+        _FakeKernel32(),
+        _FakeAdvapi32(),
+        42,
+        object(),
+        1234,
+        "fd:42",
+        invalid_handle=-1,
+        get_last_error=lambda: 0,
+    )
+    assert calls[0][0] == "ReOpenFile"
+    assert calls[0][1][1] & durable._WRITE_DAC
+    assert calls[1][0] == "SetSecurityInfo"
+    assert calls[1][1][0] == 99
+    assert calls[2] == ("CloseHandle", 99)
+
+    with pytest.raises(OSError, match="NULL"):
+        durable._win32_set_handle_dacl(
+            _FakeKernel32(),
+            _FakeAdvapi32(),
+            42,
+            None,
+            0,
+            "fd:42",
+            invalid_handle=-1,
+            get_last_error=lambda: 0,
+        )
+
+    # Non-NTFS error from ReOpenFile is ignored; unexpected error raises OSError.
+    class _NonNtfsKernel32:
+        def ReOpenFile(self, *_args: Any) -> int:
+            return -1
+
+        def CloseHandle(self, _handle: Any) -> int:
+            raise AssertionError("must not close invalid handle")
+
+    durable._win32_set_handle_dacl(
+        _NonNtfsKernel32(),
+        _FakeAdvapi32(),
+        42,
+        object(),
+        1234,
+        "fat32",
+        invalid_handle=-1,
+        get_last_error=lambda: 50,
+    )
+    with pytest.raises(OSError):
+        durable._win32_set_handle_dacl(
+            _NonNtfsKernel32(),
+            _FakeAdvapi32(),
+            42,
+            object(),
+            1234,
+            "denied",
+            invalid_handle=-1,
+            get_last_error=lambda: 5,
+        )
+
+
+def test_harden_private_fd_fails_closed_on_posix_fchmod_oserror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POSIX ``harden_private_fd`` propagates ``OSError`` instead of silently ignoring it."""
+    monkeypatch.setattr(durable, "_win32_locking_available", lambda: False)
+
+    def _boom(_fd: int, _mode: int) -> None:
+        raise OSError(errno.EPERM, "operation not permitted")
+
+    monkeypatch.setattr(durable.os, "fchmod", _boom)
+    with pytest.raises(OSError, match="operation not permitted"):
+        durable.harden_private_fd(3, 0o600)
+
+
+def test_durable_imports_on_win32_when_msvcrt_is_none() -> None:
+    """``durable.py`` imports cleanly even when ``sys.platform == 'win32'`` and ``msvcrt`` is None."""
+    code = """
+import sys
+import tempfile  # preload stdlib before spoofing sys.platform on POSIX
+import shutil  # noqa: F401
+sys.platform = "win32"
+sys.modules["msvcrt"] = None
+from essay_writer.workspace import durable
+assert durable.msvcrt is None
+print("ok")
+"""
+    res = _run_python(code)
+    assert res.returncode == 0, f"stdout={res.stdout!r} stderr={res.stderr!r}"
+    assert res.stdout.strip() == "ok"
+
+
+def test_decision_model_cache_calls_win32_acl_helper_before_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On ``win32``, ``HardenedFileCacheStore`` calls ``_win32_harden_private_fd`` before writing."""
+    from decision_model import cache
+
+    hardened: list[int] = []
+    monkeypatch.setattr(cache.sys, "platform", "win32")
+    monkeypatch.setattr(cache, "_win32_harden_private_fd", lambda fd: hardened.append(fd))
+    store = HardenedFileCacheStore(tmp_path)
+    store._atomic_write_unlocked('{"schema_version":2,"tenants":{}}\n')
+    assert len(hardened) == 1
+    assert store.cache_path.is_file()
