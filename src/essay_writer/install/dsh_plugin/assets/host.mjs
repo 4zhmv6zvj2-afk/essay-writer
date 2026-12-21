@@ -1,6 +1,7 @@
 // @ts-check
 import { constants as fsConstants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
+import { resolve as pathResolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const name = "essay-writer-ui";
@@ -20,6 +21,9 @@ export const MAX_TOOL_CALL_BODY_BYTES = 256 * 1024;
 export const MAX_OPEN_FILE_BODY_BYTES = 16 * 1024;
 export const MAX_OPEN_FILE_URI_LENGTH = 4096;
 export const MAX_ALLOWED_FILE_URIS = 2000;
+export const MAX_OPEN_FILE_CONCURRENT = 4;
+export const OPEN_FILE_RATE_WINDOW_MS = 10_000;
+export const OPEN_FILE_RATE_MAX = 10;
 export const TOOL_CALL_TIMEOUT_MS = 30_000;
 export const OPEN_FILE_TIMEOUT_MS = 15_000;
 
@@ -38,7 +42,7 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const SECRET_SCRUB_RE =
   /(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xai-[A-Za-z0-9_-]{16,}|(?:OPENALEX|CONSENSUS|GEMINI|TYPESAFE|OPENROUTER)_API_KEY\s*=\s*\S+)/g;
 const PATH_SCRUB_RE =
-  /(?:file:\/\/[^\s"'<>|]+|\\\\[^\s"'<>|]+|[A-Za-z]:[\\/][^\s"'<>|]+|\/(?:Users|Volumes|home|var|tmp|private|etc|opt|usr)\/[^\s"'<>|]+)/g;
+  /(?:file:\/\/[^\s"'<>|]+|\\\\[^\s"'<>|]+|[A-Za-z]:[\\/][^\s"'<>|]+|\/(?:Users|Volumes|home|var|tmp|private|etc|opt|usr|workspace)\/[^\s"'<>|]+)/g;
 
 /**
  * @param {unknown} value
@@ -374,6 +378,34 @@ export function validateLocalDocumentUri(rawUri, expectedExt) {
 }
 
 /**
+ * Normalize a local filesystem path for ancestor-symlink equality checks,
+ * canonicalizing standard macOS OS-level root symlinks (`/var` -> `/private/var`,
+ * `/tmp` -> `/private/tmp`, `/etc` -> `/private/etc`) and case-folding on Windows.
+ *
+ * @param {string} filePath
+ * @returns {string}
+ */
+function canonicalizeForAncestorCheck(filePath) {
+  let normalized = pathResolve(filePath);
+  const plat = typeof process === "object" && process ? process.platform : "";
+  if (plat === "darwin") {
+    if (
+      normalized === "/var" ||
+      normalized.startsWith("/var/") ||
+      normalized === "/tmp" ||
+      normalized.startsWith("/tmp/") ||
+      normalized === "/etc" ||
+      normalized.startsWith("/etc/")
+    ) {
+      normalized = "/private" + normalized;
+    }
+  } else if (plat === "win32") {
+    normalized = normalized.toLowerCase();
+  }
+  return normalized;
+}
+
+/**
  * Dynamically look up the optional DSH Desktop file-opening service without
  * adding `"desktopFiles"` to Cordis `inject`.
  *
@@ -630,23 +662,29 @@ async function readBoundedUtf8Body(request, maxBytes) {
 }
 
 /**
- * Create the scoped host route handlers (with disposal-scoped HTML cache and
- * server-minted document URI allowlist).
+ * Create the scoped host route handlers (with disposal-scoped HTML cache,
+ * server-minted document URI allowlist, and file-open rate/concurrency guards).
  *
  * @param {DshHostContext} ctx
- * @param {{ htmlPath?: string }} [options]
+ * @param {{ htmlPath?: string, nowFn?: () => number }} [options]
  */
 export function createHostHandlers(ctx, options = {}) {
   const htmlPath =
     options.htmlPath || fileURLToPath(new URL("../assets/sources.html", import.meta.url));
+  const nowFn = options.nowFn || (() => Date.now());
   /** @type {{ ino: number, mtimeMs: number, size: number, html: string } | null} */
   let htmlCache = null;
   /** @type {Map<string, ".pdf" | ".docx">} */
   const allowedFileUris = new Map();
+  let openFileInFlightCount = 0;
+  /** @type {number[]} */
+  const openFileRateTimestamps = [];
 
   function clearCache() {
     htmlCache = null;
     allowedFileUris.clear();
+    openFileRateTimestamps.length = 0;
+    openFileInFlightCount = 0;
   }
 
   /**
@@ -859,119 +897,173 @@ export function createHostHandlers(ctx, options = {}) {
       );
     }
 
-    const expectedExt = allowedFileUris.get(parsed.uri);
-    if (!expectedExt) {
-      return jsonResponse(
-        {
-          ok: false,
-          isError: true,
-          error: { code: -32602, message: "File is not an allowlisted essay document." },
-        },
-        403,
-      );
+    const now = nowFn();
+    while (
+      openFileRateTimestamps.length > 0 &&
+      now - openFileRateTimestamps[0] >= OPEN_FILE_RATE_WINDOW_MS
+    ) {
+      openFileRateTimestamps.shift();
     }
-
-    const validatedUri = validateLocalDocumentUri(parsed.uri, expectedExt);
-    if (!validatedUri) {
-      return jsonResponse(
-        {
-          ok: false,
-          isError: true,
-          error: { code: -32602, message: "File is not an allowlisted essay document." },
-        },
-        403,
-      );
-    }
-
-    /** @type {string} */
-    let realTarget;
-    try {
-      const st = await lstat(validatedUri.localPath);
-      if (st.isSymbolicLink() || !st.isFile()) {
-        return jsonResponse(
-          {
-            ok: false,
-            isError: true,
-            error: { code: -32602, message: "File must be a regular non-symlink document." },
-          },
-          403,
-        );
-      }
-      realTarget = await realpath(validatedUri.localPath);
-      const realBase = realTarget.split(/[\\/]/).pop() || "";
-      if (
-        !realTarget ||
-        CONTROL_CHAR_RE.test(realTarget) ||
-        realTarget.startsWith("\\\\") ||
-        realTarget.startsWith("//") ||
-        !realTarget.toLowerCase().endsWith(expectedExt) ||
-        !realBase ||
-        realBase.toLowerCase() === expectedExt
-      ) {
-        return jsonResponse(
-          {
-            ok: false,
-            isError: true,
-            error: { code: -32602, message: "Resolved file path is not an allowed document." },
-          },
-          403,
-        );
-      }
-      const realSt = await lstat(realTarget);
-      if (realSt.isSymbolicLink() || !realSt.isFile()) {
-        return jsonResponse(
-          {
-            ok: false,
-            isError: true,
-            error: { code: -32602, message: "Resolved file must be a regular non-symlink document." },
-          },
-          403,
-        );
-      }
-    } catch {
-      return jsonResponse(
-        {
-          ok: false,
-          isError: true,
-          error: { code: -32602, message: "File is unavailable or cannot be opened safely." },
-        },
-        403,
-      );
-    }
-
-    const timeoutSignal = AbortSignal.timeout(OPEN_FILE_TIMEOUT_MS);
-    const signal =
-      request.signal && typeof AbortSignal.any === "function"
-        ? AbortSignal.any([request.signal, timeoutSignal])
-        : request.signal || timeoutSignal;
-
-    try {
-      const openResult = await desktopFiles.open({ path: realTarget }, signal);
-      if (isPlainObject(openResult) && openResult.opened === false) {
-        return jsonResponse(
-          {
-            ok: false,
-            isError: true,
-            error: { code: -32000, message: "Could not open file on desktop." },
-          },
-          200,
-        );
-      }
-      return jsonResponse({ ok: true, opened: true }, 200);
-    } catch (err) {
-      const errRec =
-        typeof err === "object" && err !== null ? /** @type {Record<string, unknown>} */ (err) : {};
+    if (
+      openFileInFlightCount >= MAX_OPEN_FILE_CONCURRENT ||
+      openFileRateTimestamps.length >= OPEN_FILE_RATE_MAX
+    ) {
       return jsonResponse(
         {
           ok: false,
           isError: true,
           error: {
             code: -32000,
-            message: sanitizeErrorText(errRec.message, "Could not open file on desktop."),
+            message: "Too many file open requests. Please wait a moment.",
           },
         },
-        200,
+        429,
       );
+    }
+
+    openFileRateTimestamps.push(now);
+    openFileInFlightCount += 1;
+    try {
+      const expectedExt = allowedFileUris.get(parsed.uri);
+      if (!expectedExt) {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: { code: -32602, message: "File is not an allowlisted essay document." },
+          },
+          403,
+        );
+      }
+
+      const validatedUri = validateLocalDocumentUri(parsed.uri, expectedExt);
+      if (!validatedUri) {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: { code: -32602, message: "File is not an allowlisted essay document." },
+          },
+          403,
+        );
+      }
+
+      /** @type {string} */
+      let realTarget;
+      try {
+        const st = await lstat(validatedUri.localPath);
+        if (st.isSymbolicLink() || !st.isFile()) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "File must be a regular non-symlink document." },
+            },
+            403,
+          );
+        }
+        realTarget = await realpath(validatedUri.localPath);
+        const realBase = realTarget.split(/[\\/]/).pop() || "";
+        if (
+          !realTarget ||
+          CONTROL_CHAR_RE.test(realTarget) ||
+          realTarget.startsWith("\\\\") ||
+          realTarget.startsWith("//") ||
+          !realTarget.toLowerCase().endsWith(expectedExt) ||
+          !realBase ||
+          realBase.toLowerCase() === expectedExt
+        ) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "Resolved file path is not an allowed document." },
+            },
+            403,
+          );
+        }
+        const realSt = await lstat(realTarget);
+        if (realSt.isSymbolicLink() || !realSt.isFile()) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: {
+                code: -32602,
+                message: "Resolved file must be a regular non-symlink document.",
+              },
+            },
+            403,
+          );
+        }
+        if (st.ino !== 0 && realSt.ino !== 0 && (realSt.ino !== st.ino || realSt.dev !== st.dev)) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "File changed during validation." },
+            },
+            403,
+          );
+        }
+        if (
+          canonicalizeForAncestorCheck(realTarget) !==
+          canonicalizeForAncestorCheck(validatedUri.localPath)
+        ) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32602, message: "File path cannot traverse a symbolic link." },
+            },
+            403,
+          );
+        }
+      } catch {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: { code: -32602, message: "File is unavailable or cannot be opened safely." },
+          },
+          403,
+        );
+      }
+
+      const timeoutSignal = AbortSignal.timeout(OPEN_FILE_TIMEOUT_MS);
+      const signal =
+        request.signal && typeof AbortSignal.any === "function"
+          ? AbortSignal.any([request.signal, timeoutSignal])
+          : request.signal || timeoutSignal;
+
+      try {
+        const openResult = await desktopFiles.open({ path: realTarget }, signal);
+        if (isPlainObject(openResult) && openResult.opened === false) {
+          return jsonResponse(
+            {
+              ok: false,
+              isError: true,
+              error: { code: -32000, message: "Could not open file on desktop." },
+            },
+            200,
+          );
+        }
+        return jsonResponse({ ok: true, opened: true }, 200);
+      } catch {
+        return jsonResponse(
+          {
+            ok: false,
+            isError: true,
+            error: {
+              code: -32000,
+              message: "Could not open file on desktop.",
+            },
+          },
+          200,
+        );
+      }
+    } finally {
+      openFileInFlightCount = Math.max(0, openFileInFlightCount - 1);
     }
   }
 

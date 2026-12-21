@@ -43,12 +43,12 @@ Useful flags:
 
 Opening the **Essay Writer** tab in DeepSeek Harness's right sidebar shows the full 4-tab companion UI:
 
-- **Progress** — workflow tracker, independent review findings, Decision AI second-check scorecard, and compiled Word deliverables.
-- **Sources** — verified source cards, formatted references, citation status filters, and PDF verification badges.
+- **Progress & Review** — workflow tracker, independent review findings, Decision AI second-check scorecard, and compiled Word deliverables.
+- **Citations & Sources** — verified source cards, formatted references, citation status filters, and PDF verification badges.
 - **Writing Sheet** — length-scaled planning notes with autosave/save and skip handoff back to chat.
 - **Draft** — section-by-section draft view with flagged-sentence filtering, inline citation-locked sentence editing, and "Ask in chat" handoff.
 
-On **DeepSeek Harness Desktop**, clicking **Open PDF** (in Sources) or **Open Word File** (in Progress) routes through the authenticated `POST /api/essay-writer/open-file` host endpoint to DSH's `desktopFiles` service. Only local `.pdf` and `.docx` `file://` URIs minted by `essay_ui_sources_state` during the session are accepted (symlinks, non-regular files, other extensions, and remote/UNC paths are refused).
+On **DeepSeek Harness Desktop**, clicking **Open PDF** (in **Citations & Sources**) or **Open Word File** (in **Progress & Review**) routes through the authenticated `POST /api/essay-writer/open-file` host endpoint to DSH's `desktopFiles` service. Only local `.pdf` and `.docx` `file://` URIs minted by `essay_ui_sources_state` during the session are accepted (symlinks, non-regular files, other extensions, and remote/UNC paths are refused).
 
 On **web or headless DeepSeek Harness profiles** where `desktopFiles` is unavailable (or `canOpen()` returns `false`), the host returns HTTP `501` and the sidebar bridge maps that to JSON-RPC `-32601`, so the UI calmly hides the Open PDF / Open Word buttons and displays its unsupported notice without errors.
 

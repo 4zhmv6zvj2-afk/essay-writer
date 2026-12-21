@@ -36,9 +36,17 @@ declare module "node:fs/promises" {
   export function realpath(path: string): Promise<string>;
 }
 
+declare module "node:path" {
+  export function resolve(...paths: string[]): string;
+}
+
 declare module "node:url" {
   export function fileURLToPath(url: string | URL): string;
 }
+
+declare const process: {
+  readonly platform: string;
+};
 
 interface DshFetchRouteConfig {
   path: string;

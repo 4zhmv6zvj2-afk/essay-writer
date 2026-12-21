@@ -405,7 +405,7 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
           {
             async execute() {
               const err = new Error(
-                `Edit failed at /Users/student/secret.db, /Volumes/Data/draft.db, and C:/Users/student/app.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
+                `Edit failed at /Users/student/secret.db, /Volumes/Data/draft.db, /workspace/student/essay.db, and C:/Users/student/app.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
               );
               err.name = "McpToolError";
               err.code = "MCP_TOOL_ERROR";
@@ -423,6 +423,7 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
   assert.ok(!errRes.body.content[0].text.includes(fakeToken));
   assert.ok(!errRes.body.content[0].text.includes("/Users/student/secret.db"));
   assert.ok(!errRes.body.content[0].text.includes("/Volumes/Data/draft.db"));
+  assert.ok(!errRes.body.content[0].text.includes("/workspace/student/essay.db"));
   assert.ok(!errRes.body.content[0].text.includes("C:/Users/student/app.db"));
   assert.ok(!errRes.body.content[0].text.includes("stackFrame"));
 
@@ -1092,6 +1093,10 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     const evilExePath = path.join(dir, "run.exe");
     const symlinkPdfPath = path.join(dir, "link.pdf");
     const dirNamedPdfPath = path.join(dir, "folder.pdf");
+    const realSubDir = path.join(dir, "real-sub");
+    const symSubDir = path.join(dir, "sym-sub");
+    const realSubPdfPath = path.join(realSubDir, "nested.pdf");
+    const symAncestorPdfPath = path.join(symSubDir, "nested.pdf");
 
     await writeFile(pdfPath, "%PDF-1.4\n", "utf8");
     await writeFile(eventDocxPath, "PK", "utf8");
@@ -1103,6 +1108,9 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     await writeFile(evilExePath, "MZ", "utf8");
     await symlink(pdfPath, symlinkPdfPath);
     await mkdir(dirNamedPdfPath);
+    await mkdir(realSubDir);
+    await writeFile(realSubPdfPath, "%PDF-1.4\n", "utf8");
+    await symlink(realSubDir, symSubDir);
 
     const pdfUri = pathToFileURL(pdfPath).href;
     const eventDocxUri = pathToFileURL(eventDocxPath).href;
@@ -1114,6 +1122,7 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     const evilExeUri = pathToFileURL(evilExePath).href;
     const symlinkPdfUri = pathToFileURL(symlinkPdfPath).href;
     const dirNamedPdfUri = pathToFileURL(dirNamedPdfPath).href;
+    const symAncestorPdfUri = pathToFileURL(symAncestorPdfPath).href;
     const uncPdfUri = "file://attacker/share/doc.pdf";
     const doubleSlashUncUri = "file:////attacker/share/doc.pdf";
 
@@ -1155,6 +1164,8 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
             { source_id: "S7", pdf_file_uri: doubleSlashUncUri },
             // Extension mismatch (.docx in pdf slot) must not be minted.
             { source_id: "S8", pdf_file_uri: readyDocxUri },
+            // Symlinked ancestor directory must be refused by realpath ancestor check.
+            { source_id: "S9", pdf_file_uri: symAncestorPdfUri },
           ],
           activity: {
             events: [
@@ -1200,16 +1211,19 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
       },
     };
 
-    const handlers = hostPlugin.createHostHandlers(ctx);
+    let nowMs = 1_000;
+    const handlers = hostPlugin.createHostHandlers(ctx, { nowFn: () => nowMs });
 
-    const postOpen = (body, headers = { "Content-Type": "application/json" }) =>
-      handlers.handleOpenFile(
+    const postOpen = (body, headers = { "Content-Type": "application/json" }) => {
+      nowMs += 2_000;
+      return handlers.handleOpenFile(
         new Request("http://local/api/essay-writer/open-file", {
           method: "POST",
           headers,
           body: typeof body === "string" ? body : JSON.stringify(body),
         }),
       );
+    };
 
     // 1. Method / Content-Type / size / malformed / prototype-pollution checks BEFORE opening.
     const res405 = await handlers.handleOpenFile(
@@ -1282,7 +1296,7 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     assert.equal(openCalls[2].req.path, await realpath(readyDocxPath));
     exposeDesktopViaGet = false;
 
-    // 5. Reject unminted, untrusted-field, non-pdf/docx, UNC, symlink, and directory URIs (all 403).
+    // 5. Reject unminted, untrusted-field, non-pdf/docx, UNC, symlink, symlinked-ancestor, and directory URIs (all 403).
     const callsBeforeRefusals = openCalls.length;
     for (const badUri of [
       unmintedPdfUri,
@@ -1293,6 +1307,7 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
       uncPdfUri,
       doubleSlashUncUri,
       symlinkPdfUri,
+      symAncestorPdfUri,
       dirNamedPdfUri,
     ]) {
       const res403 = await postOpen({ uri: badUri });
@@ -1301,10 +1316,10 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     }
     assert.equal(openCalls.length, callsBeforeRefusals);
 
-    // 6. Opener error returns HTTP 200 { ok: false, isError: true } with paths & stack scrubbed.
+    // 6. Opener error returns HTTP 200 { ok: false, isError: true } with a static message (zero raw path/error echo).
     openImpl = async () => {
       throw new Error(
-        "Failed to open /Users/student/paper.pdf, /Volumes/Data/paper.pdf, and C:/Users/student/essay.docx\n    at nativeOpen (internal:1:1)",
+        "Failed to open /Volumes/Data Drive/Documents/Essay Bot/MOD1001/paper.pdf and C:/Users/student/essay.docx\n    at nativeOpen (internal:1:1)",
       );
     };
     const resOpenerErr = await postOpen({ uri: pdfUri });
@@ -1314,10 +1329,7 @@ test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_so
     assert.equal(errJson.ok, false);
     assert.equal(errJson.isError, true);
     assert.equal(errJson.error.code, -32000);
-    assert.ok(!errJson.error.message.includes("/Users/student/paper.pdf"));
-    assert.ok(!errJson.error.message.includes("/Volumes/Data/paper.pdf"));
-    assert.ok(!errJson.error.message.includes("C:/Users/student/essay.docx"));
-    assert.ok(!errJson.error.message.includes("nativeOpen"));
+    assert.equal(errJson.error.message, "Could not open file on desktop.");
 
     // Restore opener.
     openImpl = async (req, signal) => {
@@ -1659,6 +1671,306 @@ test("client bridge forwards com.google.antigravity/toggle-aux-pane to api/essay
   assert.deepEqual(
     posted.find((m) => m.id === "dup-1"),
     { jsonrpc: "2.0", id: "dup-1", result: { isError: false } },
+  );
+
+  bridge.dispose();
+});
+
+test("apply(ctx) dispose hook clears allowedFileUris and host open-file enforces concurrency and rate limits", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-open-dispose-"));
+  try {
+    const pdfPath = path.join(dir, "paper.pdf");
+    await writeFile(pdfPath, "%PDF-1.4\n", "utf8");
+    const pdfUri = pathToFileURL(pdfPath).href;
+
+    // 1. Exercise apply(ctx) -> mint via registered tools/call -> open 200 -> dispose -> open 403.
+    /** @type {Map<string, any>} */
+    const routes = new Map();
+    /** @type {Record<string, Function>} */
+    const hooks = {};
+    const applyCtx = {
+      connection: {
+        fetch: {
+          register(cfg) {
+            routes.set(cfg.path, cfg.fetch);
+          },
+        },
+      },
+      tools: {
+        registrations: new Map([
+          [
+            "mcp__essay_writer__essay_ui_sources_state",
+            {
+              async execute() {
+                return {
+                  content: [{ type: "text", text: "ok" }],
+                  isError: false,
+                  structuredContent: { ok: true, data: { sources: [{ pdf_file_uri: pdfUri }] } },
+                };
+              },
+            },
+          ],
+        ]),
+      },
+      desktopFiles: {
+        canOpen: () => true,
+        async open() {
+          return { opened: true };
+        },
+      },
+      on(event, listener) {
+        hooks[event] = listener;
+      },
+    };
+
+    hostPlugin.apply(applyCtx);
+    const toolsRoute = routes.get("/api/essay-writer/tools/call");
+    const openRoute = routes.get("/api/essay-writer/open-file");
+    assert.equal(typeof toolsRoute, "function");
+    assert.equal(typeof openRoute, "function");
+    assert.equal(typeof hooks.dispose, "function");
+
+    const mintRes = await toolsRoute(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal(mintRes.status, 200);
+
+    const openBeforeDispose = await openRoute(
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      }),
+    );
+    assert.equal(openBeforeDispose.status, 200);
+    assert.deepEqual(await openBeforeDispose.json(), { ok: true, opened: true });
+
+    hooks.dispose();
+
+    const openAfterDispose = await openRoute(
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      }),
+    );
+    assert.equal(openAfterDispose.status, 403);
+
+    // 2. Host concurrency cap (MAX_OPEN_FILE_CONCURRENT = 4) and rate limit (10 per 10s -> 429).
+    /** @type {Array<() => void>} */
+    const releasers = [];
+    let holdOpen = true;
+    let nowMs = 5_000;
+    const limitHandlers = hostPlugin.createHostHandlers(
+      {
+        connection: { fetch: { register() {} } },
+        tools: {
+          registrations: new Map([
+            [
+              "mcp__essay_writer__essay_ui_sources_state",
+              {
+                async execute() {
+                  return {
+                    content: [{ type: "text", text: "ok" }],
+                    isError: false,
+                    structuredContent: { sources: [{ pdf_file_uri: pdfUri }] },
+                  };
+                },
+              },
+            ],
+          ]),
+        },
+        desktopFiles: {
+          canOpen: () => true,
+          open() {
+            if (!holdOpen) {
+              return Promise.resolve({ opened: true });
+            }
+            return new Promise((resolve) => {
+              releasers.push(() => resolve({ opened: true }));
+            });
+          },
+        },
+      },
+      { nowFn: () => nowMs },
+    );
+
+    await limitHandlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+
+    const makeOpenReq = () =>
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      });
+
+    // Launch 4 concurrent opens (all held inside desktopFiles.open).
+    const inflight = [
+      limitHandlers.handleOpenFile(makeOpenReq()),
+      limitHandlers.handleOpenFile(makeOpenReq()),
+      limitHandlers.handleOpenFile(makeOpenReq()),
+      limitHandlers.handleOpenFile(makeOpenReq()),
+    ];
+    // 5th concurrent request returns 429 immediately.
+    const res5th = await limitHandlers.handleOpenFile(makeOpenReq());
+    assert.equal(res5th.status, 429);
+    assert.equal(res5th.headers.get("cache-control"), "no-store");
+    const json5th = await res5th.json();
+    assert.equal(json5th.ok, false);
+    assert.equal(json5th.isError, true);
+
+    // Wait for held opens to reach desktopFiles.open, then release all 4.
+    while (releasers.length < 4) {
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    for (const release of releasers) {
+      release();
+    }
+    const done4 = await Promise.all(inflight);
+    for (const res of done4) {
+      assert.equal(res.status, 200);
+    }
+
+    // Sliding-window rate limit: 4 already used at t=5000; 6 more succeed, 11th returns 429.
+    holdOpen = false;
+    for (let i = 0; i < 6; i += 1) {
+      const res = await limitHandlers.handleOpenFile(makeOpenReq());
+      assert.equal(res.status, 200, `expected 200 for request ${i + 5}`);
+    }
+    const res11th = await limitHandlers.handleOpenFile(makeOpenReq());
+    assert.equal(res11th.status, 429);
+
+    // Advancing clock past 10s window permits opening again.
+    nowMs += hostPlugin.OPEN_FILE_RATE_WINDOW_MS + 1;
+    const resAfterWindow = await limitHandlers.handleOpenFile(makeOpenReq());
+    assert.equal(resAfterWindow.status, 200);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("client bridge toggle-aux-pane enforces concurrency cap, per-URI cooldown, and sliding-window rate limit", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data) {
+      posted.push(data);
+    },
+  };
+  let nowMs = 10_000;
+  let fetchCount = 0;
+  /** @type {Array<(res: Response) => void>} */
+  const pendingFetches = [];
+  let holdFetches = true;
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    nowFn: () => nowMs,
+    fetchFn() {
+      fetchCount += 1;
+      if (!holdFetches) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ok: true, opened: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return new Promise((resolve) => {
+        pendingFetches.push(resolve);
+      });
+    },
+  });
+
+  const sendOpen = (id, uri) =>
+    bridge.handleMessageEvent({
+      source: iframeWin,
+      origin: "null",
+      data: {
+        jsonrpc: "2.0",
+        id,
+        method: "com.google.antigravity/toggle-aux-pane",
+        params: { tabType: "fileView", uri },
+      },
+    });
+
+  // 1. Concurrency cap (max 2 concurrent distinct URIs -> 3rd returns { isError: true } without fetch).
+  const p1 = sendOpen("c1", "file:///tmp/a.pdf");
+  const p2 = sendOpen("c2", "file:///tmp/b.pdf");
+  await sendOpen("c3", "file:///tmp/c.pdf");
+  assert.equal(fetchCount, 2);
+  assert.deepEqual(
+    posted.find((m) => m.id === "c3"),
+    { jsonrpc: "2.0", id: "c3", result: { isError: true } },
+  );
+
+  for (const resolve of pendingFetches) {
+    resolve(
+      new Response(JSON.stringify({ ok: true, opened: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+  await Promise.all([p1, p2]);
+  assert.deepEqual(
+    posted.find((m) => m.id === "c1"),
+    { jsonrpc: "2.0", id: "c1", result: { isError: false } },
+  );
+
+  // 2. Per-URI cooldown (500 ms): reopening a.pdf after 100 ms is throttled without fetch.
+  holdFetches = false;
+  nowMs += 100;
+  await sendOpen("cool-1", "file:///tmp/a.pdf");
+  assert.equal(fetchCount, 2);
+  assert.deepEqual(
+    posted.find((m) => m.id === "cool-1"),
+    { jsonrpc: "2.0", id: "cool-1", result: { isError: true } },
+  );
+
+  // After 500 ms cooldown elapses, a.pdf succeeds again (3rd in window).
+  nowMs += 500;
+  await sendOpen("cool-ok", "file:///tmp/a.pdf");
+  assert.equal(fetchCount, 3);
+  assert.deepEqual(
+    posted.find((m) => m.id === "cool-ok"),
+    { jsonrpc: "2.0", id: "cool-ok", result: { isError: false } },
+  );
+
+  // 3. Sliding-window rate limit (max 6 per 10_000 ms): 3 more succeed, 7th returns { isError: true }.
+  await sendOpen("r4", "file:///tmp/d.pdf");
+  await sendOpen("r5", "file:///tmp/e.pdf");
+  await sendOpen("r6", "file:///tmp/f.pdf");
+  assert.equal(fetchCount, 6);
+  await sendOpen("r7", "file:///tmp/g.pdf");
+  assert.equal(fetchCount, 6);
+  assert.deepEqual(
+    posted.find((m) => m.id === "r7"),
+    { jsonrpc: "2.0", id: "r7", result: { isError: true } },
+  );
+
+  // Advancing past 10_000 ms window permits opening again.
+  nowMs += 10_001;
+  await sendOpen("r8", "file:///tmp/g.pdf");
+  assert.equal(fetchCount, 7);
+  assert.deepEqual(
+    posted.find((m) => m.id === "r8"),
+    { jsonrpc: "2.0", id: "r8", result: { isError: false } },
   );
 
   bridge.dispose();
