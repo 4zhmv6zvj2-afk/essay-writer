@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink, writeFile, mkdir, utimes } from "node:fs/promises";
+import { mkdtemp, rm, symlink, truncate, writeFile, mkdir, utimes } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -76,15 +76,38 @@ test("POST /api/essay-writer/ui-html injects zero-egress CSP, caches by stat, an
     );
 
     const res1 = await handlers.handleUiHtml(
-      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+      new Request("http://local/api/essay-writer/ui-html", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }),
     );
     assert.equal(res1.status, 200);
     assert.equal(res1.headers.get("cache-control"), "no-store");
+    assert.equal(res1.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(res1.headers.get("x-frame-options"), "DENY");
+    assert.equal(
+      res1.headers.get("content-security-policy"),
+      "sandbox; frame-ancestors 'none'; default-src 'none'",
+    );
     assert.match(res1.headers.get("content-type") || "", /^text\/html/i);
     const body1 = await res1.text();
     assert.ok(body1.includes(hostPlugin.UI_CSP_META));
     assert.ok(body1.indexOf(hostPlugin.UI_CSP_META) > body1.indexOf('<HEAD lang="en">'));
     assert.ok(body1.indexOf(hostPlugin.UI_CSP_META) < body1.indexOf("<title>V1</title>"));
+
+    // Non-JSON Content-Type rejected with 415 and Cache-Control: no-store (CSRF defense).
+    for (const ct of ["", "text/plain", "application/json-evil"]) {
+      const res415 = await handlers.handleUiHtml(
+        new Request("http://local/api/essay-writer/ui-html", {
+          method: "POST",
+          headers: ct ? { "Content-Type": ct } : {},
+          body: "{}",
+        }),
+      );
+      assert.equal(res415.status, 415, `expected 415 for ${ct}`);
+      assert.equal(res415.headers.get("cache-control"), "no-store");
+    }
 
     // Update file on disk (simulating `essay-writer --update`) -> cache invalidates immediately.
     await writeFile(
@@ -96,12 +119,34 @@ test("POST /api/essay-writer/ui-html injects zero-egress CSP, caches by stat, an
     await utimes(htmlPath, future, future);
 
     const res2 = await handlers.handleUiHtml(
-      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+      new Request("http://local/api/essay-writer/ui-html", {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: "{}",
+      }),
     );
     assert.equal(res2.status, 200);
     const body2 = await res2.text();
     assert.ok(body2.includes("<title>V2-updated</title>"));
     assert.ok(body2.includes(hostPlugin.UI_CSP_META));
+
+    // Post-dispose cache clearing: clearCache forces fresh read from disk even if mtime/size stayed equal.
+    handlers.clearCache();
+    await writeFile(
+      htmlPath,
+      "<!doctype html><html><head><title>V3-cleared</title></head><body>ok</body></html>",
+      "utf8",
+    );
+    await utimes(htmlPath, future, future);
+    const res3 = await handlers.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      }),
+    );
+    assert.equal(res3.status, 200);
+    assert.ok((await res3.text()).includes("<title>V3-cleared</title>"));
 
     // Non-POST method refused with 405 and Cache-Control: no-store.
     const resGet = await handlers.handleUiHtml(
@@ -122,13 +167,18 @@ test("POST /api/essay-writer/ui-html fails closed on missing <head>, symlinks, d
       tools: { registrations: new Map() },
     };
 
+    const jsonPost = () =>
+      new Request("http://local/api/essay-writer/ui-html", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+
     // 1. Missing <head> (only <header> must NOT match <head>!).
     const noHead = path.join(dir, "no-head.html");
     await writeFile(noHead, "<html><body><header>not head</header></body></html>", "utf8");
     const hNoHead = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: noHead });
-    const rNoHead = await hNoHead.handleUiHtml(
-      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
-    );
+    const rNoHead = await hNoHead.handleUiHtml(jsonPost());
     assert.equal(rNoHead.status, 500);
     assert.equal(rNoHead.headers.get("cache-control"), "no-store");
     const noHeadText = await rNoHead.text();
@@ -140,38 +190,38 @@ test("POST /api/essay-writer/ui-html fails closed on missing <head>, symlinks, d
     const linkFile = path.join(dir, "link.html");
     await symlink(realFile, linkFile);
     const hSym = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: linkFile });
-    const rSym = await hSym.handleUiHtml(
-      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
-    );
+    const rSym = await hSym.handleUiHtml(jsonPost());
     assert.equal(rSym.status, 500);
 
     // 3. Directory refused.
     const subDir = path.join(dir, "subdir.html");
     await mkdir(subDir);
     const hDir = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: subDir });
-    const rDir = await hDir.handleUiHtml(
-      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
-    );
+    const rDir = await hDir.handleUiHtml(jsonPost());
     assert.equal(rDir.status, 500);
 
     // 4. Empty file refused.
     const emptyFile = path.join(dir, "empty.html");
     await writeFile(emptyFile, "", "utf8");
     const hEmpty = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: emptyFile });
-    const rEmpty = await hEmpty.handleUiHtml(
-      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
-    );
+    const rEmpty = await hEmpty.handleUiHtml(jsonPost());
     assert.equal(rEmpty.status, 500);
 
-    // 5. POSIX FIFO refused without hanging.
+    // 5. Oversized file (> MAX_UI_HTML_BYTES) refused.
+    const oversizedFile = path.join(dir, "oversized.html");
+    await writeFile(oversizedFile, "<!doctype html><html><head></head><body></body></html>", "utf8");
+    await truncate(oversizedFile, hostPlugin.MAX_UI_HTML_BYTES + 1);
+    const hOversized = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: oversizedFile });
+    const rOversized = await hOversized.handleUiHtml(jsonPost());
+    assert.equal(rOversized.status, 500);
+
+    // 6. POSIX FIFO refused without hanging.
     if (process.platform !== "win32") {
       const fifoPath = path.join(dir, "pipe.html");
       const mk = spawnSync("mkfifo", [fifoPath]);
       if (mk.status === 0) {
         const hFifo = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: fifoPath });
-        const rFifo = await hFifo.handleUiHtml(
-          new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
-        );
+        const rFifo = await hFifo.handleUiHtml(jsonPost());
         assert.equal(rFifo.status, 500);
       }
     }
@@ -350,7 +400,7 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
           {
             async execute() {
               const err = new Error(
-                `Edit failed at /Users/student/secret.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
+                `Edit failed at /Users/student/secret.db, /Volumes/Data/draft.db, and C:/Users/student/app.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
               );
               err.name = "McpToolError";
               err.code = "MCP_TOOL_ERROR";
@@ -367,6 +417,8 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
   assert.equal(errRes.body.content.length, 1);
   assert.ok(!errRes.body.content[0].text.includes(fakeToken));
   assert.ok(!errRes.body.content[0].text.includes("/Users/student/secret.db"));
+  assert.ok(!errRes.body.content[0].text.includes("/Volumes/Data/draft.db"));
+  assert.ok(!errRes.body.content[0].text.includes("C:/Users/student/app.db"));
   assert.ok(!errRes.body.content[0].text.includes("stackFrame"));
 
   // 5. Non-CallToolResult / input_required shapes rejected defensively.
@@ -564,9 +616,24 @@ test("client bridge enforces postMessage source+origin, SEP-1865 handshake, noti
     styles: { variables: { "--color-background-primary": "rgb(20, 20, 24)" } },
   });
 
+  // 3b. ui/initialize with omitted protocolVersion defaults to "2026-01-26".
+  const beforeDefaultProto = posted.length;
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 11,
+      method: "ui/initialize",
+      params: {},
+    },
+  });
+  assert.equal(posted[beforeDefaultProto].data.result.protocolVersion, "2026-01-26");
+
   // 4. Queued theme notification before ui/notifications/initialized is NOT sent yet, then flushed on initialized.
+  const beforeQueued = posted.length;
   bridge.notifyHostContextChanged();
-  assert.equal(posted.length, 2);
+  assert.equal(posted.length, beforeQueued);
 
   // Notifications NEVER produce a JSON-RPC response.
   await bridge.handleMessageEvent({
@@ -579,16 +646,16 @@ test("client bridge enforces postMessage source+origin, SEP-1865 handshake, noti
     origin: "null",
     data: { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 9 } },
   });
-  assert.equal(posted.length, 2);
+  assert.equal(posted.length, beforeQueued);
 
   await bridge.handleMessageEvent({
     source: iframeWin,
     origin: "null",
     data: { jsonrpc: "2.0", method: "ui/notifications/initialized" },
   });
-  assert.equal(posted.length, 3);
-  assert.equal(posted[2].data.method, "ui/notifications/host-context-changed");
-  assert.equal("id" in posted[2].data, false);
+  assert.equal(posted.length, beforeQueued + 1);
+  assert.equal(posted[beforeQueued].data.method, "ui/notifications/host-context-changed");
+  assert.equal("id" in posted[beforeQueued].data, false);
 
   // 5. Unsupported methods return -32601.
   for (const method of [

@@ -589,6 +589,7 @@ def test_attach_dsh_plugin_graceful_fallbacks(
 
     monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     dsh_home_dir = tmp_path / "dsh-home"
     target = tmp_path / "bundle"
 
@@ -686,6 +687,7 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
     from essay_writer.install import dsh_plugin
 
     monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
     outside = tmp_path / "outside"
     outside.mkdir()
 
@@ -1032,6 +1034,7 @@ def test_attach_dsh_plugin_upgrades_legacy_5_file_bundle_to_8_files(
 
     monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
 
     target = tmp_path / "legacy-5-file-bundle"
     (target / "locale").mkdir(parents=True)
@@ -1078,6 +1081,7 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     from essay_writer.install import dsh_plugin
 
     monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    monkeypatch.delenv("DSH_PROFILE", raising=False)
 
     # 1. Stop-walk roots include LOCALAPPDATA, USERPROFILE, TEMP, TMP on win32.
     local_app = tmp_path / "LocalAppData"
@@ -1212,3 +1216,82 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     assert bad_res["registered"] is False
     assert bad_res["registration_status"] == "cli_failed"
     assert "metacharacters" in bad_res["detail"]
+
+
+def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import dsh_plugin
+
+    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+
+    # 1. cli.parent is a stop-walk root -> returns None immediately.
+    stop_p1 = tmp_path / "stop-p1"
+    stop_p1.mkdir()
+    monkeypatch.setenv("TEMP", str(stop_p1))
+    (stop_p1 / "node.exe").write_text("exe\n", encoding="utf-8")
+    (stop_p1 / "dsh.mjs").write_text("ok\n", encoding="utf-8")
+    p1_cmd = stop_p1 / "dsh.cmd"
+    p1_cmd.write_text('@echo off\nnode "%~dp0\\dsh.mjs" %*\n', encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p1_cmd) is None
+
+    # 2. cli.parent.parent is a stop-walk root -> clamps allowed_root to cli.parent,
+    #    omits p2/node.exe, p2/dist/cli.js, and p3/node/node.exe.
+    stop_p2 = tmp_path / "stop-p2"
+    p2_child = stop_p2 / "bin"
+    p2_child.mkdir(parents=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(stop_p2))
+    (stop_p2 / "node.exe").write_text("exe\n", encoding="utf-8")
+    (stop_p2 / "dist").mkdir()
+    (stop_p2 / "dist" / "cli.js").write_text("ok\n", encoding="utf-8")
+    (tmp_path / "node").mkdir()
+    (tmp_path / "node" / "node.exe").write_text("exe\n", encoding="utf-8")
+    p2_cmd = p2_child / "dsh.cmd"
+    p2_cmd.write_text('@echo off\nnode "%~dp0\\..\\dist\\cli.js" %*\n', encoding="utf-8")
+    # Even if p1 has node.exe, %~dp0\..\dist\cli.js escapes clamped allowed_root (p1) and p2 fallbacks are omitted.
+    (p2_child / "node.exe").write_text("exe\n", encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p2_cmd) is None
+
+    # Without p1/node.exe, p2/node.exe and p3/node/node.exe are NOT used.
+    (p2_child / "node.exe").unlink()
+    (p2_child / "dsh.mjs").write_text("ok\n", encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p2_cmd) is None
+
+    # 3. cli.parent.parent.parent is a stop-walk root -> omits p3/node/node.exe.
+    stop_p3 = tmp_path / "stop-p3"
+    p3_bin = stop_p3 / "app" / "bin"
+    p3_bin.mkdir(parents=True)
+    monkeypatch.setenv("USERPROFILE", str(stop_p3))
+    (stop_p3 / "node").mkdir()
+    (stop_p3 / "node" / "node.exe").write_text("exe\n", encoding="utf-8")
+    (p3_bin / "dsh.mjs").write_text("ok\n", encoding="utf-8")
+    p3_cmd = p3_bin / "dsh.cmd"
+    p3_cmd.write_text("@echo off\n", encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p3_cmd) is None
+
+    # 4. Pre-resolve symlink refusal on %~dp0 JS target (both direct file symlink and symlinked subdir).
+    sym_rt = tmp_path / "sym-rt" / "cli" / "bin"
+    sym_rt.mkdir(parents=True)
+    (sym_rt / "node.exe").write_text("exe\n", encoding="utf-8")
+    real_entry = sym_rt / "real-entry.mjs"
+    real_entry.write_text("console.log('ok');\n", encoding="utf-8")
+    (sym_rt / "linked.mjs").symlink_to(real_entry)
+    cmd_sym_js = sym_rt / "dsh.cmd"
+    cmd_sym_js.write_text('@echo off\nnode "%~dp0\\linked.mjs" %*\n', encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_sym_js) is None
+
+    real_sub = sym_rt / "real-sub"
+    real_sub.mkdir()
+    (real_sub / "entry.mjs").write_text("console.log('ok');\n", encoding="utf-8")
+    (sym_rt / "sym-sub").symlink_to(real_sub)
+    cmd_sym_dir = sym_rt / "dsh2.cmd"
+    cmd_sym_dir.write_text('@echo off\nnode "%~dp0\\sym-sub\\entry.mjs" %*\n', encoding="utf-8")
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_sym_dir) is None
+
+    # Symlinked .cmd shim itself is NOT read for %~dp0 targets.
+    cmd_real = sym_rt / "real-shim.cmd"
+    cmd_real.write_text('@echo off\nnode "%~dp0\\real-entry.mjs" %*\n', encoding="utf-8")
+    cmd_link = sym_rt / "link-shim.cmd"
+    cmd_link.symlink_to(cmd_real)
+    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_link) is None

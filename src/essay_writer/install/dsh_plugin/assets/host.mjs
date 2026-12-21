@@ -32,7 +32,7 @@ const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const SECRET_SCRUB_RE =
   /(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{16,}|(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}|xai-[A-Za-z0-9_-]{16,}|(?:OPENALEX|CONSENSUS|GEMINI|TYPESAFE|OPENROUTER)_API_KEY\s*=\s*\S+)/g;
 const PATH_SCRUB_RE =
-  /(?:[A-Za-z]:\\[^\s"'<>|]+|\/(?:Users|home|var|tmp|private|etc|opt|usr)\/[^\s"'<>|]+)/g;
+  /(?:[A-Za-z]:[\\/][^\s"'<>|]+|\/(?:Users|Volumes|home|var|tmp|private|etc|opt|usr)\/[^\s"'<>|]+)/g;
 
 /**
  * @param {unknown} value
@@ -74,6 +74,8 @@ function htmlResponse(html, status = 200) {
       "Content-Type": "text/html; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Content-Security-Policy": "sandbox; frame-ancestors 'none'; default-src 'none'",
     },
   });
 }
@@ -501,6 +503,14 @@ export function createHostHandlers(ctx, options = {}) {
   async function handleUiHtml(request) {
     if (request.method && request.method.toUpperCase() !== "POST") {
       return jsonResponse({ error: { code: -32600, message: "Method not allowed." } }, 405);
+    }
+    const contentType = request.headers.get("content-type") || "";
+    const mimeEssence = contentType.split(";", 1)[0].trim().toLowerCase();
+    if (mimeEssence !== "application/json") {
+      return jsonResponse(
+        { error: { code: -32600, message: "Content-Type must be application/json." } },
+        415,
+      );
     }
     try {
       htmlCache = await readSafeHtmlFile(htmlPath, htmlCache);

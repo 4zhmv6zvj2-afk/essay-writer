@@ -308,12 +308,24 @@ def find_dsh_cli(*, which: Callable[[str], str | None] | None = None) -> Path | 
 
 def _resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
     """Resolve a sibling ``node.exe`` + JS entrypoint for a Windows ``.cmd``/``.bat`` shim."""
-    node_candidates: list[Path] = [
-        cli.parent / "node.exe",
-        cli.parent.parent / "node.exe",
-        cli.parent.parent.parent / "node" / "node.exe",
-        cli.parent.parent.parent / "node" / "bin" / "node.exe",
-    ]
+    p1 = cli.parent
+    if _is_stop_walk_root(p1):
+        return None
+    p2 = p1.parent
+    p2_allowed = p2 != p1 and not _is_stop_walk_root(p2)
+    p3 = p2.parent
+    p3_allowed = p2_allowed and p3 != p2 and not _is_stop_walk_root(p3)
+
+    node_candidates: list[Path] = [p1 / "node.exe"]
+    if p2_allowed:
+        node_candidates.append(p2 / "node.exe")
+    if p3_allowed:
+        node_candidates.extend(
+            [
+                p3 / "node" / "node.exe",
+                p3 / "node" / "bin" / "node.exe",
+            ]
+        )
     env_node = (os.environ.get("DSH_NODE_EXECUTABLE") or "").strip()
     if env_node and not _has_control_chars(env_node):
         node_candidates.append(Path(env_node).expanduser())
@@ -335,19 +347,29 @@ def _resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
     if node_exe is None:
         return None
 
+    try:
+        allowed_root = p2.resolve() if p2_allowed else p1.resolve()
+    except OSError:
+        return None
+
     js_candidates: list[Path] = []
     try:
-        if not is_link(cli) and cli.is_file() and cli.stat().st_size <= _MAX_CMD_SHIM_BYTES:
+        if (
+            not is_link(cli)
+            and not has_symlink_ancestor(cli)
+            and cli.is_file()
+            and cli.stat().st_size <= _MAX_CMD_SHIM_BYTES
+        ):
             shim_text = cli.read_text(encoding="utf-8", errors="replace")
             for match in _WIN32_DP0_JS_RE.finditer(shim_text):
                 rel_raw = match.group(1).replace("\\", "/")
                 if _has_control_chars(rel_raw):
                     continue
-                resolved_js = (cli.parent / rel_raw).resolve()
-                allowed_root = cli.parent.parent.resolve()
-                try:
-                    resolved_js.relative_to(allowed_root)
-                except ValueError:
+                raw_js = p1 / rel_raw
+                if is_link(raw_js) or has_symlink_ancestor(raw_js):
+                    continue
+                resolved_js = raw_js.resolve()
+                if not resolved_js.is_relative_to(allowed_root) or not resolved_js.is_file():
                     continue
                 js_candidates.append(resolved_js)
     except OSError:
@@ -358,11 +380,16 @@ def _resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
             cli.with_suffix(".mjs"),
             cli.with_suffix(".cjs"),
             cli.with_suffix(".js"),
-            cli.parent.parent / "dist" / "cli.js",
-            cli.parent.parent / "bin" / "dsh.js",
-            cli.parent.parent / "index.js",
         ]
     )
+    if p2_allowed:
+        js_candidates.extend(
+            [
+                p2 / "dist" / "cli.js",
+                p2 / "bin" / "dsh.js",
+                p2 / "index.js",
+            ]
+        )
 
     for js_cand in js_candidates:
         try:
@@ -371,6 +398,7 @@ def _resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
                 and not is_link(js_cand)
                 and not has_symlink_ancestor(js_cand)
                 and js_cand.is_file()
+                and js_cand.resolve().is_relative_to(allowed_root)
                 and not _has_control_chars(str(js_cand))
             ):
                 return node_exe, js_cand
