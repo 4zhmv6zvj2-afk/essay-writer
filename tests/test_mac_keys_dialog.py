@@ -107,7 +107,7 @@ class _ScriptedRunner:
 
 
 def test_refuses_non_macos_without_subprocess_or_files(isolated_home: Path) -> None:
-    for plat in ("linux", "win32"):
+    for plat in ("linux", "freebsd"):
         result = set_keys_via_mac_dialog(runner=_forbid_runner, platform=plat)
         assert result["ok"] is False
         assert result["saved"] == []

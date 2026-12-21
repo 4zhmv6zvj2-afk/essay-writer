@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.decisions import adapter as decision_client
+from essay_writer.install import keys_dialog_win
 from essay_writer.research import safe_url
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.durable import RepoSaveRefused
@@ -410,15 +411,16 @@ def set_keys_via_mac_dialog(
     Stores values locally in setup.secrets.json (mode 0600) and never returns or echoes raw secrets.
     """
     active_platform = platform if platform is not None else sys.platform
-    if active_platform != "darwin":
+    if active_platform not in {"darwin", "win32"}:
         return {
             "ok": False,
             "canceled": False,
             "saved": [],
             "secret_file_written": False,
             "secrets_present": _secrets_present({}),
-            "reason": "The native search-keys dialog is only available on macOS.",
+            "reason": "The native search-keys dialog is only available on macOS and Windows.",
         }
+    is_win = active_platform == "win32"
 
     if only is not None and only not in VALID_KEY_CHOICES:
         return {
@@ -435,27 +437,57 @@ def set_keys_via_mac_dialog(
     existing_secrets = setup_store.read_secret_dict(secret_path)
     exec_runner = runner if runner is not None else subprocess.run
 
+    def _prompt_input(choice: str, mac_script: str) -> tuple[str, str | None]:
+        if is_win:
+            return keys_dialog_win.run_win_input(choice, exec_runner)
+        return _run_osascript(mac_script, exec_runner)
+
+    def _prompt_consensus_plan() -> tuple[str, str | None]:
+        if is_win:
+            return keys_dialog_win.run_win_consensus_plan(exec_runner)
+        return _run_osascript(_CONSENSUS_PLAN_SCRIPT, exec_runner)
+
     if only is None:
-        status, detail = _run_osascript(_build_picker_script(existing_secrets), exec_runner)
-        if status == "error":
-            return _fail_result(detail or "Dialog failed.", existing_secrets)
-        if status == "canceled":
-            return {
-                "ok": True,
-                "canceled": True,
-                "saved": [],
-                "secret_file_written": False,
-                "secrets_present": _secrets_present(existing_secrets),
-            }
-        targets = _parse_picker_selection(detail or "")
-        if not targets:
-            return {
-                "ok": True,
-                "canceled": True,
-                "saved": [],
-                "secret_file_written": False,
-                "secrets_present": _secrets_present(existing_secrets),
-            }
+        if is_win:
+            status, picked = keys_dialog_win.run_win_picker(
+                _secrets_present(existing_secrets), exec_runner
+            )
+            if status == "error":
+                return _fail_result(
+                    picked if isinstance(picked, str) and picked else "Dialog failed.",
+                    existing_secrets,
+                )
+            if status == "canceled" or not isinstance(picked, list) or not picked:
+                return {
+                    "ok": True,
+                    "canceled": True,
+                    "saved": [],
+                    "secret_file_written": False,
+                    "secrets_present": _secrets_present(existing_secrets),
+                }
+            targets = picked
+        else:
+            status, detail = _run_osascript(_build_picker_script(existing_secrets), exec_runner)
+            if status == "error":
+                return _fail_result(detail or "Dialog failed.", existing_secrets)
+            if status == "canceled":
+                return {
+                    "ok": True,
+                    "canceled": True,
+                    "saved": [],
+                    "secret_file_written": False,
+                    "secrets_present": _secrets_present(existing_secrets),
+                }
+            parsed_targets = _parse_picker_selection(detail or "")
+            if not parsed_targets:
+                return {
+                    "ok": True,
+                    "canceled": True,
+                    "saved": [],
+                    "secret_file_written": False,
+                    "secrets_present": _secrets_present(existing_secrets),
+                }
+            targets = parsed_targets
     else:
         targets = [only]
 
@@ -464,7 +496,7 @@ def set_keys_via_mac_dialog(
 
     for choice in targets:
         if choice == "openalex":
-            status, detail = _run_osascript(_OPENALEX_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _OPENALEX_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
@@ -484,7 +516,7 @@ def set_keys_via_mac_dialog(
             updates[_ENV_OPENALEX] = raw_value
             saved.append("openalex")
         elif choice == "unpaywall":
-            status, detail = _run_osascript(_UNPAYWALL_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _UNPAYWALL_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
@@ -504,7 +536,7 @@ def set_keys_via_mac_dialog(
             updates[_ENV_UNPAYWALL] = email
             saved.append("unpaywall")
         elif choice == "consensus":
-            status, detail = _run_osascript(_CONSENSUS_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _CONSENSUS_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
@@ -521,13 +553,20 @@ def set_keys_via_mac_dialog(
                     updates,
                     saved,
                 )
-            plan_status, plan_detail = _run_osascript(_CONSENSUS_PLAN_SCRIPT, exec_runner)
+            plan_status, plan_detail = _prompt_consensus_plan()
             if plan_status == "error":
                 return _fail_result(plan_detail or "Dialog failed.", existing_secrets)
             if plan_status == "canceled":
                 continue
             button = (plan_detail or "").rstrip("\r\n").strip()
-            if button == "Free":
+            if is_win:
+                if button == "free":
+                    paid_flag = "0"
+                elif button == "paid":
+                    paid_flag = "1"
+                else:
+                    continue
+            elif button == "Free":
                 paid_flag = "0"
             elif button == "Pro / Paid":
                 paid_flag = "1"
@@ -537,7 +576,7 @@ def set_keys_via_mac_dialog(
             updates[_ENV_CONSENSUS_PAID] = paid_flag
             saved.append("consensus")
         elif choice == "google_cloud":
-            status, detail = _run_osascript(_GOOGLE_CLOUD_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _GOOGLE_CLOUD_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
@@ -558,7 +597,7 @@ def set_keys_via_mac_dialog(
             updates[_ENV_DECISION_RERANK] = "1"
             saved.append("google_cloud")
         elif choice == "gemini":
-            status, detail = _run_osascript(_GEMINI_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _GEMINI_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
@@ -579,7 +618,7 @@ def set_keys_via_mac_dialog(
             updates[_ENV_DECISION_RERANK] = "1"
             saved.append("gemini")
         elif choice == "typesafe":
-            status, detail = _run_osascript(_TYPESAFE_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _TYPESAFE_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
@@ -600,7 +639,7 @@ def set_keys_via_mac_dialog(
             updates[_ENV_DECISION_RERANK] = "1"
             saved.append("typesafe")
         elif choice == "openrouter":
-            status, detail = _run_osascript(_OPENROUTER_DIALOG_SCRIPT, exec_runner)
+            status, detail = _prompt_input(choice, _OPENROUTER_DIALOG_SCRIPT)
             if status == "error":
                 return _fail_result(detail or "Dialog failed.", existing_secrets)
             if status == "canceled":
