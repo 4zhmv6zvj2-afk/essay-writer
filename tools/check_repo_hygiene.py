@@ -29,6 +29,15 @@ ALLOWED_PATH_SEGMENTS = frozenset(
 
 _LOCAL_NOTE_EXACT = frozenset({"NOTES.local", "LOCAL-NOTES.md"})
 _PATH_PATTERN = re.compile(r"/(Users|Volumes|home)/([A-Za-z0-9][A-Za-z0-9._-]*)")
+_WIN_HOME_PATH_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9._-])[A-Za-z]:(?:\\+|/)Users(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
+    re.IGNORECASE,
+)
+_WIN_UNC_PATH_PATTERN = re.compile(
+    r"(?<![A-Za-z0-9._:}-])(?:(?:\\\\|\\{4})\?(?:\\+|/)UNC(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)|(?:\\\\|\\{4})([A-Za-z0-9][A-Za-z0-9._-]{1,}))(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
+    re.IGNORECASE,
+)
+_ALLOWED_LIST_TEXT = ", ".join(sorted(ALLOWED_PATH_SEGMENTS))
 _SECRET_PATTERN = re.compile(
     r"BEGIN ([A-Z]+ )?PRIVATE KEY"
     r"|(^|[^A-Za-z0-9_-])("
@@ -96,7 +105,10 @@ def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
     )
     for rel_path in candidates:
         if rel_path in tracked_set and _is_local_note(rel_path):
-            violations.append(f"{rel_path}: local notes must stay untracked")
+            violations.append(
+                f"{rel_path}: local notes must stay untracked "
+                f"(remove with: git rm --cached {rel_path})"
+            )
             continue
         if rel_path.startswith(".github/"):
             continue
@@ -112,10 +124,31 @@ def scan_repo(root: Path, *, include_untracked: bool = False) -> list[str]:
                 segment = match.group(2)
                 if segment not in ALLOWED_PATH_SEGMENTS:
                     violations.append(
-                        f"{rel_path}:{lineno}: real home or volume path ({match.group(0)})"
+                        f"{rel_path}:{lineno}: real home or volume path ({match.group(0)}) — "
+                        f"replace with a canonical placeholder ({_ALLOWED_LIST_TEXT})"
+                    )
+            for match in _WIN_HOME_PATH_PATTERN.finditer(line):
+                segment = match.group(1)
+                if segment not in ALLOWED_PATH_SEGMENTS:
+                    violations.append(
+                        f"{rel_path}:{lineno}: real Windows home path ({match.group(0)}) — "
+                        f"replace with a canonical placeholder ({_ALLOWED_LIST_TEXT})"
+                    )
+            for match in _WIN_UNC_PATH_PATTERN.finditer(line):
+                prefix = line[max(0, match.start() - 5) : match.start()]
+                if prefix.endswith("#58;"):
+                    continue
+                server = match.group(1) or match.group(2)
+                if server not in ALLOWED_PATH_SEGMENTS:
+                    violations.append(
+                        f"{rel_path}:{lineno}: real Windows UNC path ({match.group(0)}) — "
+                        f"replace with a canonical placeholder server ({_ALLOWED_LIST_TEXT})"
                     )
             if _SECRET_PATTERN.search(line):
-                violations.append(f"{rel_path}:{lineno}: secret material in a tracked file")
+                violations.append(
+                    f"{rel_path}:{lineno}: secret material in a tracked file — "
+                    "remove it and rotate the credential if real"
+                )
     return violations
 
 

@@ -89,9 +89,18 @@ jobs:
             | grep -vE '/(Users|Volumes|home)/(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
           if [ -n "$path_hits" ]; then
             echo "$path_hits"
-            echo "real home or volume path in a tracked file"
+            echo "real home or volume path in a tracked file — run: python tools/check_repo_hygiene.py"
             exit 1
           fi
+          win_path_hits=$(git ls-files -z | grep -zv '^\.github/' \
+            | xargs -0 -r grep -nioE -- '[A-Za-z]:(\\\\|/|\\)Users(\\\\|/|\\)[A-Za-z0-9][A-Za-z0-9._-]*' \
+            | grep -viE '[A-Za-z]:(\\\\|/|\\)Users(\\\\|/|\\)(student|example|alice|bob|user|you|ResearchDrive|ArchiveDrive|workspace|Data)$' || true)
+          if [ -n "$win_path_hits" ]; then
+            echo "$win_path_hits"
+            echo "real Windows home path in a tracked file — run: python tools/check_repo_hygiene.py"
+            exit 1
+          fi
+          python tools/check_repo_hygiene.py
           # Generic credential material only: private key blocks and well-known
           # token prefixes. This repository is a source-available distribution,
           # so the check polices secrets, not anyone's domain vocabulary.
@@ -359,6 +368,7 @@ jobs:
         run: >-
           python -m pytest -q --tb=short
           tests/test_windows_core_durability.py
+          tests/test_windows_paths_junctions_redaction.py
           tests/test_durable_state.py
           tests/test_hygiene.py
           tests/test_import_graph.py

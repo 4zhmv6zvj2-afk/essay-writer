@@ -27,7 +27,7 @@ from essay_writer.domain.claim_audit import (
 from essay_writer.domain.ir import AssignmentContract, EvidenceRecord
 from essay_writer.domain.source_relevance import sanitize_decision_text
 from essay_writer.workspace import durable
-from essay_writer.workspace.paths import ARCHIVED_NAME
+from essay_writer.workspace.paths import ARCHIVED_NAME, is_link
 from essay_writer.workspace.paths import is_archived as _is_archived_essay
 from essay_writer.workspace.paths import work_dir as _essay_work_dir
 
@@ -139,6 +139,8 @@ def _resolve_cache_dir(essay_id: str, cache_dir: Path | None) -> Path:
 
 
 def _is_safe_regular_dir(directory: Path) -> bool:
+    if is_link(directory):
+        return False
     try:
         st = directory.lstat()
     except OSError:
@@ -524,7 +526,10 @@ def _read_bounded_json_dict(
                 return None
             st = os.lstat(name, dir_fd=dir_fd)
         else:
-            st = Path(path).lstat()
+            child_path = Path(path)
+            if is_link(child_path):
+                return None
+            st = child_path.lstat()
     except OSError:
         return None
     if (
@@ -546,6 +551,8 @@ def _read_bounded_json_dict(
     try:
         fst = os.fstat(fd)
         if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > max_bytes:
+            return None
+        if dir_fd is None and not os.path.samestat(st, fst):
             return None
         chunks: list[bytes] = []
         total = 0

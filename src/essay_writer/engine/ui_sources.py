@@ -51,7 +51,9 @@ from essay_writer.workspace.paths import (
     SEQUENCE_ID,
     SETUP_DIRNAME,
     is_archived,
+    is_link,
     refuse_absolute_symlink_chain,
+    validate_windows_safe_segment,
     workspace_root,
 )
 from essay_writer.workspace.ui_language import load_ui_language
@@ -223,19 +225,19 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
         return []
 
     for mod_dir in mod_dirs:
-        if mod_dir.is_symlink() or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
+        if is_link(mod_dir) or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
             continue
         mod_archived = is_archived(mod_dir.name, folder=mod_dir)
 
         versions_dir = mod_dir / "versions"
-        if versions_dir.is_dir() and not versions_dir.is_symlink():
+        if versions_dir.is_dir() and not is_link(versions_dir):
             numbered: list[tuple[int, Path]] = []
             try:
                 version_children = list(versions_dir.iterdir())
             except OSError:
                 version_children = []
             for child in version_children:
-                if child.is_symlink() or not child.is_dir():
+                if is_link(child) or not child.is_dir():
                     continue
                 ver_num = _parse_version_dirname(child.name)
                 if ver_num is None:
@@ -253,7 +255,7 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
                     continue
 
                 db_file = child / SEQUENCE_DB_NAME
-                if db_file.is_file() and not db_file.is_symlink():
+                if db_file.is_file() and not is_link(db_file):
                     try:
                         refuse_absolute_symlink_chain(db_file)
                         mtime_ns = db_file.stat().st_mtime_ns
@@ -408,11 +410,65 @@ def _has_control_or_bidi(text: str) -> bool:
     return False
 
 
+def _open_confined_regular_fd_non_dirfd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
+    """Windows non-``dir_fd`` safe open checking every component for symlinks/junctions."""
+    try:
+        refuse_absolute_symlink_chain(seq_abs)
+        if is_link(seq_abs) or not seq_abs.is_dir():
+            return None
+        cur = seq_abs
+        for segment in rel_parts[:-1]:
+            cur = cur / segment
+            if is_link(cur) or not cur.is_dir():
+                return None
+        leaf = cur / rel_parts[-1]
+        if is_link(leaf):
+            return None
+        st = leaf.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+            return None
+        seq_resolved = seq_abs.resolve()
+        leaf_resolved = leaf.resolve(strict=True)
+        if not leaf_resolved.is_relative_to(seq_resolved):
+            return None
+        leaf_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_NONBLOCK", 0)
+            | getattr(os, "O_BINARY", 0)
+        )
+        fd = os.open(leaf, leaf_flags)
+    except OSError:
+        return None
+    try:
+        fst = os.fstat(fd)
+        refuse_absolute_symlink_chain(leaf)
+        if (
+            is_link(leaf)
+            or not leaf.resolve(strict=True).is_relative_to(seq_resolved)
+            or not stat.S_ISREG(fst.st_mode)
+            or not os.path.samestat(st, fst)
+        ):
+            os.close(fd)
+            return None
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def _open_confined_regular_fd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
-    """Walk ``rel_parts`` from ``seq_abs`` with ``O_DIRECTORY | O_NOFOLLOW`` and open the leaf."""
+    """Walk ``rel_parts`` from ``seq_abs`` with ``O_DIRECTORY | O_NOFOLLOW`` (or safe fallback)."""
     if not rel_parts or any(not p or p in (".", "..") or p.startswith(".") for p in rel_parts):
         return None
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        for part in rel_parts:
+            validate_windows_safe_segment(part)
+    except ValueError:
+        return None
+    if not hasattr(os, "O_DIRECTORY"):
+        return _open_confined_regular_fd_non_dirfd(seq_abs, rel_parts)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
     leaf_flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
@@ -472,7 +528,7 @@ def _resolve_verified_deliverables(
     seq_resolved: Path | None = None
     try:
         refuse_absolute_symlink_chain(seq_abs)
-        if not seq_abs.is_symlink() and seq_abs.is_dir():
+        if not is_link(seq_abs) and seq_abs.is_dir():
             seq_resolved = seq_abs.resolve()
             seq_dir_ok = True
     except OSError:
@@ -830,7 +886,7 @@ def _read_selected_snapshot(
     seq_id: str,
     db_file: Path,
 ) -> _SelectedSnapshot:
-    if db_file.is_symlink():
+    if is_link(db_file):
         raise OSError("sequence.db cannot be a symlink.")
     refuse_absolute_symlink_chain(db_file)
     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
@@ -1129,7 +1185,7 @@ def build_sources_entrypoint_summary() -> dict[str, Any]:
     source_count = 0
     phase = selected.option.phase
     try:
-        if not selected.db_file.is_symlink():
+        if not is_link(selected.db_file):
             refuse_absolute_symlink_chain(selected.db_file)
             ro_store = SequenceStore.open_readonly(seq_id, db_path=selected.db_file)
             evidence = run_readonly_safe(ro_store.load_evidence)

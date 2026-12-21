@@ -217,10 +217,28 @@ _ABS_TEXT_PATH = re.compile(
     rf"(?:/(?:private|System/Volumes/Data))?(?:/Users/|/home/|/private/|/workspace/)(?:{_DIR_SEG}/)*{_SEG}",
     re.IGNORECASE,
 )
+_WIN_SEP = r"[\\/]+"
+_WIN_SEG = r"[^\s/\"'`,;}\])<>\\:]+"
+_WIN_UNC_HOST = r"[A-Za-z0-9][A-Za-z0-9._-]*"
+_WIN_DIR_PART = r"(?:[^\s/\"'`,;}\])<>\\:.]|\.(?!\s))+"
+_WIN_DIR_SEG = rf"{_WIN_DIR_PART}(?: {_WIN_DIR_PART}){{0,3}}"
+_WIN_DRIVE_TEXT_PATH = re.compile(
+    rf"(?<![A-Za-z0-9._/\\-])(?:(?:\\\\|\\{{4}}|//)[?.]{_WIN_SEP})?[A-Za-z]:(?:"
+    rf"{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}"
+    rf"|OneDrive(?: - {_WIN_DIR_PART})?(?:{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG})?"
+    rf"|Users{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}"
+    rf"|{_WIN_SEG}\\+(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}"
+    rf")",
+    re.IGNORECASE,
+)
+_WIN_UNC_TEXT_PATH = re.compile(
+    rf"(?<![A-Za-z0-9._:\\/-])(?:(?:\\\\|//)[?.]{_WIN_SEP}UNC{_WIN_SEP}|\\\\|//){_WIN_UNC_HOST}{_WIN_SEP}{_WIN_SEG}(?:{_WIN_SEP}{_WIN_DIR_SEG})*(?:{_WIN_SEP}{_WIN_SEG})?",
+    re.IGNORECASE,
+)
 
 
 def scrub_paths_in_text(text: str) -> str:
-    """Replace private host, home, and volume paths inside prose with student-safe labels."""
+    """Replace private host, home, volume, Windows, and UNC paths inside prose with student-safe labels."""
 
     def replace(match: re.Match[str]) -> str:
         raw = match.group(0)
@@ -231,6 +249,8 @@ def scrub_paths_in_text(text: str) -> str:
 
     text = _TILDE_PATH.sub(replace, text)
     text = _VOLUME_TEXT_PATH.sub(replace, text)
+    text = _WIN_DRIVE_TEXT_PATH.sub(replace, text)
+    text = _WIN_UNC_TEXT_PATH.sub(replace, text)
     return _ABS_TEXT_PATH.sub(replace, text)
 
 

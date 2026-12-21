@@ -41,7 +41,11 @@ from essay_writer.workspace.durable import (
     try_flock_nonblocking,
     unlock_fd,
 )
-from essay_writer.workspace.paths import has_symlink_ancestor
+from essay_writer.workspace.paths import (
+    has_symlink_ancestor,
+    is_link,
+    validate_windows_safe_relative_path,
+)
 
 REPO = "4zhmv6zvj2-afk/essay-writer"
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
@@ -415,6 +419,18 @@ def _safe_extract(archive: tarfile.TarFile, dest: Path) -> None:
             raise UpdateError("the release archive carries an unsupported entry")
         if not member.name or "\x00" in member.name:
             raise UpdateError("the release archive has a path outside its folder")
+        trimmed_name = (
+            member.name[:-1]
+            if member.isdir() and member.name.endswith(("/", "\\"))
+            else member.name
+        )
+        if member.isdir() and trimmed_name in {"", "."}:
+            pass
+        else:
+            try:
+                validate_windows_safe_relative_path(trimmed_name)
+            except ValueError as exc:
+                raise UpdateError(f"the release archive has a Windows-unsafe path: {exc}") from None
         if member.pax_headers:
             for k, v in member.pax_headers.items():
                 pax_total_bytes += len(str(k).encode("utf-8", errors="replace")) + len(
@@ -463,7 +479,7 @@ def _project_root(dest: Path) -> Path | None:
     children = sorted(dest.iterdir(), key=lambda item: item.name)
     for candidate in [dest, *children]:
         pyproject = candidate / "pyproject.toml"
-        if not candidate.is_dir() or pyproject.is_symlink() or not pyproject.is_file():
+        if not candidate.is_dir() or is_link(pyproject) or not pyproject.is_file():
             continue
         try:
             data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
@@ -537,7 +553,7 @@ def _update_lock() -> Iterator[None]:
             harden_private_dir(parent, 0o700)
     elif not override or not existed:
         harden_private_dir(parent, 0o700)
-    if path.is_symlink():
+    if is_link(path):
         raise UpdateError("update lock path is a symbolic link")
     flags = (
         os.O_RDWR
@@ -615,7 +631,7 @@ def _health_report() -> dict[str, Any]:
 def _antigravity_reviewer_enabled(plugin_dir: Path) -> bool:
     """Preserve whether the installed Antigravity plugin includes essay-reviewer."""
     mcp_path = plugin_dir / "mcp_config.json"
-    if not mcp_path.is_file() or mcp_path.is_symlink():
+    if not mcp_path.is_file() or is_link(mcp_path):
         return True
     try:
         payload = json.loads(mcp_path.read_text(encoding="utf-8"))
@@ -633,7 +649,7 @@ def _refresh_antigravity_plugin() -> dict[str, Any] | None:
     Returns None when no Antigravity plugin is installed in this user's home.
     """
     plugin_dir = default_antigravity_plugin_dir()
-    if plugin_dir.is_symlink():
+    if is_link(plugin_dir):
         return {"ok": False, "reason": "Antigravity plugin directory is a symbolic link"}
     manifest_path = plugin_dir / "plugin.json"
     mcp_path = plugin_dir / "mcp_config.json"
@@ -673,7 +689,7 @@ def _refresh_dsh_plugin() -> dict[str, Any] | None:
     Returns None when no DeepSeek Harness plugin bundle is installed in this user's home.
     """
     plugin_dir = default_dsh_plugin_dir()
-    if plugin_dir.is_symlink() or has_symlink_ancestor(plugin_dir):
+    if is_link(plugin_dir) or has_symlink_ancestor(plugin_dir):
         return {"ok": False, "reason": "DeepSeek Harness plugin directory is a symbolic link"}
     manifest_path = plugin_dir / "package.json"
     patch_path = plugin_dir / "cordis.patch.yml"

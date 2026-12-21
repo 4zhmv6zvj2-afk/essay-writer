@@ -15,7 +15,7 @@ import time
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Final
 
 from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
@@ -467,7 +467,74 @@ class InMemoryCacheStore:
             self._buckets.clear()
 
 
+_OS_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
+_WIN32_ALLOWED_HOME_JUNCTION_NAMES: Final[frozenset[str]] = frozenset(
+    {"documents", "desktop", "downloads", "appdata"}
+)
+_ONEDRIVE_ENV_VARS: Final[tuple[str, ...]] = (
+    "OneDrive",
+    "OneDriveCommercial",
+    "OneDriveConsumer",
+)
+
+
+def _is_link(path: Path) -> bool:
+    """Return True when ``path`` is a POSIX symlink or a Windows NTFS junction."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction()) if callable(is_junction) else False
+
+
+def _win32_norm_str(raw: str) -> str:
+    return os.path.normcase(os.path.normpath(raw.replace("/", "\\")))
+
+
+def _is_allowed_os_link(path: Path) -> bool:
+    """Allow only OS-managed ancestor links (macOS root or Windows profile/Known-Folder)."""
+    platform_name: str = sys.platform
+    if platform_name != "win32":
+        return (
+            path.is_absolute()
+            and path.parent == path.parent.parent
+            and path.name in _OS_ROOT_SYMLINK_NAMES
+        )
+    win_p = PureWindowsPath(str(path).replace("/", "\\"))
+    if not win_p.is_absolute():
+        return False
+    p_norm = _win32_norm_str(str(win_p))
+    for env_key in _ONEDRIVE_ENV_VARS:
+        configured = os.environ.get(env_key, "").strip()
+        if configured and p_norm == _win32_norm_str(configured):
+            return True
+    try:
+        win_home = PureWindowsPath(str(Path.home()).replace("/", "\\"))
+    except (OSError, RuntimeError):
+        return False
+    home_norm = _win32_norm_str(str(win_home))
+    if p_norm == home_norm:
+        return True
+    if win_p.name.casefold() == "users" and win_p.parent == win_p.parent.parent:
+        sys_drive = os.environ.get("SystemDrive", "").strip()
+        allowed_users_norms = {_win32_norm_str(str(win_home.parent))}
+        if sys_drive:
+            allowed_users_norms.add(_win32_norm_str(f"{sys_drive}\\Users"))
+        if p_norm in allowed_users_norms:
+            return True
+    if _win32_norm_str(str(win_p.parent)) == home_norm:
+        folded = win_p.name.casefold()
+        if (
+            folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES
+            or folded == "onedrive"
+            or folded.startswith("onedrive - ")
+        ):
+            return True
+    return False
+
+
 def _is_safe_regular_dir(directory: Path) -> bool:
+    if _is_link(directory):
+        return False
     try:
         st = directory.lstat()
     except OSError:
@@ -476,10 +543,21 @@ def _is_safe_regular_dir(directory: Path) -> bool:
 
 
 def _has_symlink_ancestor(path: Path) -> bool:
-    current = path
+    leaf = Path(path)
+    current = leaf
+    platform_name: str = sys.platform
     while True:
+        is_ancestor = current != leaf
+        is_posix_root_link = (
+            platform_name != "win32"
+            and current.is_absolute()
+            and current.parent == current.parent.parent
+            and current.name in _OS_ROOT_SYMLINK_NAMES
+        )
         try:
-            if current.is_symlink():
+            if _is_link(current) and not (
+                is_posix_root_link or (is_ancestor and _is_allowed_os_link(current))
+            ):
                 return True
         except OSError:
             return True
@@ -612,6 +690,7 @@ class HardenedFileCacheStore:
             return None
         dir_fd = _open_dir_fd_nofollow(self._root_dir)
         fd: int | None = None
+        lstat_st: os.stat_result | None = None
         try:
             if dir_fd is not None:
                 try:
@@ -628,11 +707,13 @@ class HardenedFileCacheStore:
                     return None
             else:
                 path = self.cache_path
+                if _is_link(path):
+                    return None
                 try:
-                    st = path.lstat()
+                    lstat_st = path.lstat()
                 except OSError:
                     return None
-                if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                if stat.S_ISLNK(lstat_st.st_mode) or not stat.S_ISREG(lstat_st.st_mode):
                     return None
                 flags = (
                     os.O_RDONLY
@@ -646,6 +727,8 @@ class HardenedFileCacheStore:
                     return None
             fst = os.fstat(fd)
             if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > self._max_bytes:
+                return None
+            if lstat_st is not None and not os.path.samestat(lstat_st, fst):
                 return None
             chunks: list[bytes] = []
             total = 0
@@ -774,6 +857,8 @@ class HardenedFileCacheStore:
             fd = -1
             if not _is_safe_regular_dir(self._root_dir):
                 raise OSError("Cache directory became unsafe")
+            if _is_link(self.cache_path):
+                raise OSError("Cache path is not a regular file")
             try:
                 st = self.cache_path.lstat()
                 if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):

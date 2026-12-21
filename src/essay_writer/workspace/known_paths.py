@@ -15,6 +15,8 @@ from essay_writer.research.download_state import load_download_state
 from essay_writer.workspace import durable as _durable
 from essay_writer.workspace.paths import (
     essay_dir,
+    is_allowed_os_link,
+    is_link,
     is_roam_root,
     kb1_module_dir,
     kb1_root,
@@ -62,7 +64,7 @@ def _is_sensitive_or_hidden(path: Path, raw: str | None = None) -> bool:
         if any(part == ".." for part in cleaned.split("/")):
             return True
     try:
-        if path.is_symlink():
+        if is_link(path):
             return True
     except OSError:
         return True
@@ -158,8 +160,8 @@ _MAC_ROOT_SYMLINKS = frozenset({Path("/", "var"), Path("/", "tmp"), Path("/", "e
 
 
 def _has_symlink_component(raw_path: Path, *, relative_root: Path | None = None) -> bool:
-    """True when ``raw_path`` or any intermediate component below its root is a symlink."""
-    if raw_path.is_symlink():
+    """True when ``raw_path`` or any intermediate component below its root is a symlink/junction."""
+    if is_link(raw_path):
         return True
     if relative_root is not None:
         try:
@@ -170,15 +172,17 @@ def _has_symlink_component(raw_path: Path, *, relative_root: Path | None = None)
             cur = relative_root
             for part in rel_parts:
                 cur = cur / part
-                if cur.is_symlink():
+                if is_link(cur):
                     return True
             return False
     cur = Path(raw_path.anchor) if raw_path.anchor else Path(".")
-    for part in raw_path.parts[1:] if raw_path.anchor else raw_path.parts:
+    parts = raw_path.parts[1:] if raw_path.anchor else raw_path.parts
+    for idx, part in enumerate(parts):
         cur = cur / part
-        if cur in _MAC_ROOT_SYMLINKS:
+        is_ancestor = idx < len(parts) - 1
+        if is_ancestor and (cur in _MAC_ROOT_SYMLINKS or is_allowed_os_link(cur)):
             continue
-        if cur.is_symlink():
+        if is_link(cur):
             return True
     return False
 

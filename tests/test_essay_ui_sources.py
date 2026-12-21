@@ -306,7 +306,7 @@ def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
         "file://",
         "file://attacker.example/share/a.pdf",
         "file://localhost/tmp/a.pdf",
-        "file://\\\\attacker\\share\\a.pdf",
+        "file://\\\\example\\share\\a.pdf",
         "file:///",
         "file:///a/../b.pdf",
         "file:///a/%2e%2e/b.pdf",

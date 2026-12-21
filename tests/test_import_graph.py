@@ -1783,3 +1783,60 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
     assert forbidden_leaks == []
     assert non_stdlib_leaks == []
     assert model_io_leaks == []
+
+
+_ALLOWED_CTYPES_OWNERS: dict[str, frozenset[str]] = {
+    "essay_writer": frozenset(
+        {
+            "citations.cite_open",
+            "install.quarantine",
+            "workspace.durable",
+        }
+    ),
+    "decision_model": frozenset({"cache"}),
+    "essay_ui": frozenset(),
+    "camp_cite": frozenset(),
+}
+
+
+def test_ctypes_and_winreg_ownership_boundaries() -> None:
+    """Native OS bindings (ctypes/winreg) stay confined to explicit allowed owner modules."""
+    for pkg_name, allowed in _ALLOWED_CTYPES_OWNERS.items():
+        pkg_root = REPO / "src" / pkg_name
+        ctypes_importers: list[str] = []
+        winreg_importers: list[str] = []
+        for path in sorted(pkg_root.rglob("*.py")):
+            parts = list(path.relative_to(pkg_root).parts)
+            if parts[-1] == "__init__.py":
+                parts = parts[:-1]
+                mod_id = ".".join(parts) if parts else "__init__"
+            else:
+                parts[-1] = parts[-1][: -len(".py")]
+                mod_id = ".".join(parts)
+            if mod_id == "_vendor" or mod_id.startswith("_vendor."):
+                continue
+            tree = _parse_module(path)
+            found_ctypes = False
+            found_winreg = False
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        root = alias.name.split(".")[0]
+                        if root == "ctypes":
+                            found_ctypes = True
+                        elif root == "winreg":
+                            found_winreg = True
+                elif isinstance(node, ast.ImportFrom):
+                    root = (node.module or "").split(".")[0]
+                    if root == "ctypes":
+                        found_ctypes = True
+                    elif root == "winreg":
+                        found_winreg = True
+            if found_ctypes:
+                ctypes_importers.append(mod_id)
+            if found_winreg:
+                winreg_importers.append(mod_id)
+        assert frozenset(ctypes_importers) == allowed, (
+            f"{pkg_name}: ctypes importers {sorted(ctypes_importers)} != {sorted(allowed)}"
+        )
+        assert winreg_importers == [], f"{pkg_name}: unexpected winreg importers {winreg_importers}"

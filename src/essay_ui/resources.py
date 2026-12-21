@@ -5,9 +5,10 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import sys
 from collections.abc import Mapping
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Final
 
 UI_SOURCES_URI: Final[str] = "ui://essay-writer/sources.html"
@@ -18,6 +19,79 @@ OS_ROOT_SYMLINK_NAMES: Final[frozenset[str]] = frozenset({"var", "tmp", "etc"})
 
 _ALLOWED_HTML_SUFFIXES: Final[frozenset[str]] = frozenset({".html", ".htm"})
 _READ_CHUNK_BYTES: Final[int] = 64 * 1024
+_WIN32_ALLOWED_HOME_JUNCTION_NAMES: Final[frozenset[str]] = frozenset(
+    {"documents", "desktop", "downloads", "appdata"}
+)
+_ONEDRIVE_ENV_VARS: Final[tuple[str, ...]] = (
+    "OneDrive",
+    "OneDriveCommercial",
+    "OneDriveConsumer",
+)
+_WINDOWS_ILLEGAL_CHARS: Final[frozenset[str]] = frozenset('<>:"|?*')
+_WINDOWS_RESERVED_STEMS: Final[frozenset[str]] = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
+
+
+def _is_link(path: Path) -> bool:
+    """Return True when ``path`` is a POSIX symlink or a Windows NTFS junction."""
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    return bool(is_junction()) if callable(is_junction) else False
+
+
+def _win32_norm_str(raw: str) -> str:
+    return os.path.normcase(os.path.normpath(raw.replace("/", "\\")))
+
+
+def _is_allowed_os_link(path: Path) -> bool:
+    """Allow only OS-managed ancestor links (macOS root or Windows profile/Known-Folder)."""
+    platform_name: str = sys.platform
+    if platform_name != "win32":
+        return (
+            path.is_absolute()
+            and path.parent == path.parent.parent
+            and path.name in OS_ROOT_SYMLINK_NAMES
+        )
+    win_p = PureWindowsPath(str(path).replace("/", "\\"))
+    if not win_p.is_absolute():
+        return False
+    p_norm = _win32_norm_str(str(win_p))
+    for env_key in _ONEDRIVE_ENV_VARS:
+        configured = os.environ.get(env_key, "").strip()
+        if configured and p_norm == _win32_norm_str(configured):
+            return True
+    try:
+        win_home = PureWindowsPath(str(Path.home()).replace("/", "\\"))
+    except (OSError, RuntimeError):
+        return False
+    home_norm = _win32_norm_str(str(win_home))
+    if p_norm == home_norm:
+        return True
+    if win_p.name.casefold() == "users" and win_p.parent == win_p.parent.parent:
+        sys_drive = os.environ.get("SystemDrive", "").strip()
+        allowed_users_norms = {_win32_norm_str(str(win_home.parent))}
+        if sys_drive:
+            allowed_users_norms.add(_win32_norm_str(f"{sys_drive}\\Users"))
+        if p_norm in allowed_users_norms:
+            return True
+    if _win32_norm_str(str(win_p.parent)) == home_norm:
+        folded = win_p.name.casefold()
+        if (
+            folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES
+            or folded == "onedrive"
+            or folded.startswith("onedrive - ")
+        ):
+            return True
+    return False
 
 
 def _os_error_reason(exc: OSError) -> str:
@@ -27,30 +101,63 @@ def _os_error_reason(exc: OSError) -> str:
 
 
 def _refuse_symlink_chain(path: Path) -> None:
-    cur = path
+    leaf = path
+    cur = leaf
+    platform_name: str = sys.platform
     while True:
-        is_os_root_link = (
-            cur.is_absolute()
+        is_ancestor = cur != leaf
+        is_posix_root_link = (
+            platform_name != "win32"
+            and cur.is_absolute()
             and cur.parent == cur.parent.parent
             and cur.name in OS_ROOT_SYMLINK_NAMES
         )
-        if cur.is_symlink() and not is_os_root_link:
+        if _is_link(cur) and not (is_posix_root_link or (is_ancestor and _is_allowed_os_link(cur))):
             raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink")
         if cur.parent == cur:
             break
         cur = cur.parent
 
 
+def _validate_override_windows_parts(candidate: str, path: Path) -> None:
+    if candidate.startswith(("\\\\", "//")):
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot use UNC paths")
+    # Allow a single Windows drive letter colon at index 1 (e.g. C:\ or C:/); reject all others (ADS).
+    has_drive = (
+        len(candidate) >= 3
+        and candidate[0].isascii()
+        and candidate[0].isalpha()
+        and candidate[1] == ":"
+        and candidate[2] in ("\\", "/")
+    )
+    tail = candidate[3:] if has_drive else candidate
+    if any(ord(ch) <= 0x1F or ch in _WINDOWS_ILLEGAL_CHARS for ch in tail):
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} contains forbidden path characters")
+    raw_segments = [seg for seg in tail.replace("\\", "/").split("/") if seg]
+    for seg in raw_segments:
+        if seg.endswith((".", " ")):
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} contains an invalid path segment")
+        if seg.split(".", 1)[0].rstrip(" ").casefold() in _WINDOWS_RESERVED_STEMS:
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} uses a reserved Windows device name")
+    # Also check parsed Path non-anchor segments in case platform differs.
+    start_idx = 1 if path.anchor else 0
+    for seg in path.parts[start_idx:]:
+        if any(ord(ch) <= 0x1F or ch in _WINDOWS_ILLEGAL_CHARS for ch in seg):
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} contains forbidden path characters")
+
+
 def resolve_sources_html_override(raw_path: str) -> Path:
     """Validate and return an absolute non-symlink HTML override path."""
     if not isinstance(raw_path, str):
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must be a string path")
-    if any(ch in raw_path for ch in ("\x00", "\n", "\r")):
+    if any(ord(ch) <= 0x1F for ch in raw_path):
         raise ValueError(f"{UI_SOURCES_ENV_VAR} contains forbidden control characters")
     candidate = raw_path.strip()
     if not candidate:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot be empty")
-    if candidate.endswith("/"):
+    if raw_path != raw_path.rstrip(" "):
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} contains an invalid path segment")
+    if candidate.endswith(("/", "\\")):
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a file, not a directory")
     if "~" in candidate:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must not use '~' expansion")
@@ -59,6 +166,7 @@ def resolve_sources_html_override(raw_path: str) -> Path:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must be an absolute path")
     if ".." in path.parts:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must not contain '..' path segments")
+    _validate_override_windows_parts(candidate, path)
     if path.suffix.lower() not in _ALLOWED_HTML_SUFFIXES:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must end with .html or .htm")
     _refuse_symlink_chain(path)
@@ -117,13 +225,57 @@ def _step_dir_nofollow(parent_fd: int, segment: str, *, allow_os_root_link: bool
         ) from exc
 
 
+def _open_override_fd_non_dirfd(path: Path) -> int:
+    _refuse_symlink_chain(path)
+    if _is_link(path):
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink")
+    try:
+        st = path.lstat()
+    except OSError as exc:
+        raise ValueError(
+            f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+        ) from exc
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a regular file")
+    leaf_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    try:
+        fd = os.open(path, leaf_flags)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} cannot traverse a symlink") from exc
+        raise ValueError(
+            f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+        ) from exc
+    try:
+        fst = os.fstat(fd)
+        _refuse_symlink_chain(path)
+        if _is_link(path) or not stat.S_ISREG(fst.st_mode) or not os.path.samestat(st, fst):
+            raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a regular file")
+    except ValueError:
+        os.close(fd)
+        raise
+    except OSError as exc:
+        os.close(fd)
+        raise ValueError(
+            f"{UI_SOURCES_ENV_VAR} cannot be opened safely ({_os_error_reason(exc)})"
+        ) from exc
+    return fd
+
+
 def _open_override_fd(path: Path) -> int:
+    if not hasattr(os, "O_DIRECTORY"):
+        return _open_override_fd_non_dirfd(path)
     parts = [p for p in path.parts if p and p != "/"]
     if not parts:
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a regular file")
     dir_parts = parts[:-1]
     leaf = parts[-1]
-    dir_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY
     try:
         dfd = os.open("/", dir_flags)
     except OSError as exc:

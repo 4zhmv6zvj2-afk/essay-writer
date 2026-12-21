@@ -53,6 +53,7 @@ from essay_writer.workspace.paths import (
     essay_dir,
     essay_id_error,
     is_archived,
+    is_link,
     kb1_module_dir,
     module_code,
     refuse_absolute_symlink_chain,
@@ -63,6 +64,7 @@ from essay_writer.workspace.paths import (
     sequence_numbers,
     sequence_write_error,
     uploads_dir,
+    validate_windows_safe_relative_path,
     work_dir,
     workspace_root,
     write_last_saved,
@@ -156,17 +158,17 @@ def _collect_tree(
     skip: Callable[[tuple[str, ...]], bool] | None = None,
 ) -> list[tuple[str, Path]]:
     """Walk base without following symlinks; keep regular, non-hidden files."""
-    if base.is_symlink() or not base.is_dir():
+    if is_link(base) or not base.is_dir():
         return []
     found: list[tuple[str, Path]] = []
     for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
         current = Path(dirpath)
         rel_dir = current.relative_to(base)
-        # Prune hidden directories and symlinks in-place so os.walk skips them.
+        # Prune hidden directories and symlinks/junctions in-place so os.walk skips them.
         kept_dirs: list[str] = []
         for dirname in sorted(dirnames):
             candidate = current / dirname
-            if dirname.startswith(".") or candidate.is_symlink():
+            if dirname.startswith(".") or is_link(candidate):
                 continue
             kept_dirs.append(dirname)
         dirnames[:] = kept_dirs
@@ -181,7 +183,7 @@ def _collect_tree(
             ):
                 continue
             file_path = current / filename
-            if file_path.is_symlink():
+            if is_link(file_path):
                 continue
             try:
                 st = file_path.lstat()
@@ -228,7 +230,7 @@ def _clear_import_drafts(module: str) -> None:
     root = _import_draft_root(module)
     for directory in (root / ".drafts" / TOOL, root / ".drafts", root, root.parent):
         try:
-            if directory.is_dir() and not directory.is_symlink():
+            if directory.is_dir() and not is_link(directory):
                 directory.rmdir()
         except OSError:
             break
@@ -240,13 +242,9 @@ def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
     files: list[tuple[str, Path]] = []
     files.extend(_collect_tree(seq_root, "sequence", skip=_skip_sequence_entry))
 
-    if mod_root.is_dir() and not mod_root.is_symlink():
+    if mod_root.is_dir() and not is_link(mod_root):
         for child in sorted(mod_root.iterdir(), key=lambda item: item.name):
-            if (
-                child.name.startswith(".")
-                or child.name in _EXCLUDED_BASENAMES
-                or child.is_symlink()
-            ):
+            if child.name.startswith(".") or child.name in _EXCLUDED_BASENAMES or is_link(child):
                 continue
             if child.name.casefold() in _MODULE_EXPORT_FILES:
                 try:
@@ -257,11 +255,7 @@ def _collect_export_files(essay_id: str) -> list[tuple[str, Path]]:
                     files.append((f"module/{child.name}", child))
         mod_tracking = mod_root / "tracking"
         mod_databases = mod_tracking / "databases.json"
-        if (
-            mod_tracking.is_dir()
-            and not mod_tracking.is_symlink()
-            and not mod_databases.is_symlink()
-        ):
+        if mod_tracking.is_dir() and not is_link(mod_tracking) and not is_link(mod_databases):
             db_st: os.stat_result | None = None
             try:
                 db_st = mod_databases.lstat()
@@ -594,6 +588,10 @@ def _validate_arcname(raw_name: str, *, is_dir: bool) -> str | None:
         part != part.strip() or part in ("", ".", "..") or part.startswith(".") for part in parts
     ):
         return "The handoff archive contains a hidden or parent-directory path."
+    try:
+        validate_windows_safe_relative_path(trimmed)
+    except ValueError as exc:
+        return f"The handoff archive contains a Windows-unsafe path ({exc})."
     leaf_folded = parts[-1].casefold()
     if leaf_folded in _EXCLUDED_BASENAMES:
         return "The handoff archive contains disallowed setup files."

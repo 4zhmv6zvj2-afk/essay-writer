@@ -173,7 +173,7 @@ def _setup_record_path(app: Path) -> Path:
 
 def _save_where(app: Path, kb1: Path) -> str | None:
 
-    if not essay_paths.CLOUD_WORKSPACE.is_dir():
+    if not essay_paths.has_cloud_workspace():
         return "user-local"
     cloud = essay_paths.CLOUD_WORKSPACE.resolve()
     app_cloud = _under(app, cloud)
@@ -356,7 +356,7 @@ class _SetupContext:
 
 def _should_mirror_beside(app: Path, record_path: Path) -> tuple[Path, bool]:
     beside = app.parent / "setup.json"
-    if essay_paths.CLOUD_WORKSPACE.is_dir() or not safe_beside_mirror_dir(app.parent):
+    if essay_paths.has_cloud_workspace() or not safe_beside_mirror_dir(app.parent):
         return beside, False
     try:
         return beside, beside.resolve() != record_path.resolve()
@@ -651,23 +651,25 @@ def _write_setup_tree_and_record(ctx: _SetupContext) -> dict[str, Any] | None:
     with setup_store.setup_lock(ctx.record_path):
         prior_record = (
             ctx.record_path.read_bytes()
-            if ctx.record_path.is_file() and not ctx.record_path.is_symlink()
+            if ctx.record_path.is_file() and not essay_durable.is_link(ctx.record_path)
             else None
         )
         prior_secret = (
             ctx.secret_path.read_bytes()
-            if ctx.secret_path.is_file() and not ctx.secret_path.is_symlink()
+            if ctx.secret_path.is_file() and not essay_durable.is_link(ctx.secret_path)
             else None
         )
         prior_beside_record = (
             ctx.beside.read_bytes()
-            if ctx.will_mirror and ctx.beside.is_file() and not ctx.beside.is_symlink()
+            if ctx.will_mirror and ctx.beside.is_file() and not essay_durable.is_link(ctx.beside)
             else None
         )
         beside_secret = secrets_path(ctx.beside)
         prior_beside_secret = (
             beside_secret.read_bytes()
-            if ctx.will_mirror and beside_secret.is_file() and not beside_secret.is_symlink()
+            if ctx.will_mirror
+            and beside_secret.is_file()
+            and not essay_durable.is_link(beside_secret)
             else None
         )
 

@@ -15,8 +15,12 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.domain.ir import ManuscriptIR
-from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
-from essay_writer.workspace.paths import OS_ROOT_SYMLINK_NAMES
+from essay_writer.workspace.durable import (
+    is_allowed_os_link,
+    is_link,
+    refuse_repo_write,
+    replace_bytes,
+)
 
 SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
@@ -49,23 +53,15 @@ def is_wal_mode_sqlite_bytes(data: bytes | bytearray) -> bool:
     return len(data) >= 20 and (data[18] == 2 or data[19] == 2)
 
 
-def _is_macos_system_root_symlink(path: Path) -> bool:
-    return (
-        path.is_absolute()
-        and path.parent == path.parent.parent
-        and path.name in OS_ROOT_SYMLINK_NAMES
-    )
-
-
 def refuse_symlinks_on_db_path(target: Path) -> None:
-    """Reject symlinks on ``target`` itself or anywhere in its parent chain."""
-    if target.is_symlink():
+    """Reject symlinks and junctions on ``target`` itself or anywhere in its parent chain."""
+    if is_link(target):
         raise OSError(f"{target.name} cannot be a symlink.")
     starts = (target.parent, Path.cwd()) if not target.is_absolute() else (target.parent,)
     for start in starts:
         current = start
         while True:
-            if current.is_symlink() and not _is_macos_system_root_symlink(current):
+            if is_link(current) and not is_allowed_os_link(current):
                 raise OSError(f"{target.name} cannot live under a symlink ({current.name}).")
             if current.parent == current:
                 break
@@ -167,12 +163,12 @@ def sidecar_paths(db_path: Path) -> tuple[Path, ...]:
 
 
 def has_sqlite_sidecars(db_path: Path) -> bool:
-    return any(sidecar.exists() or sidecar.is_symlink() for sidecar in sidecar_paths(db_path))
+    return any(sidecar.exists() or is_link(sidecar) for sidecar in sidecar_paths(db_path))
 
 
 def refuse_symlink_sidecars(db_path: Path) -> None:
     for sidecar in sidecar_paths(db_path):
-        if sidecar.is_symlink():
+        if is_link(sidecar):
             raise OSError(f"{sidecar.name} cannot be a symlink.")
         if sidecar.exists():
             st = sidecar.lstat()
@@ -210,7 +206,7 @@ def _copy_db_and_sidecars_to_temp(db_path: Path, tmp_dir: Path) -> Path:
     tmp_db = tmp_dir / db_path.name
     replace_bytes(tmp_db, db_path.read_bytes())
     for sidecar in sidecar_paths(db_path):
-        if sidecar.is_file() and not sidecar.is_symlink():
+        if sidecar.is_file() and not is_link(sidecar):
             replace_bytes(tmp_dir / sidecar.name, sidecar.read_bytes())
     return tmp_db
 
@@ -367,7 +363,7 @@ def sanitize_imported_db_conn(
     configure_write: Callable[[Any], None],
 ) -> None:
     """Drop triggers/views and clear forged verdicts, approvals, and pending_tx from imported DB."""
-    if db_path.is_symlink() or not db_path.is_file():
+    if is_link(db_path) or not db_path.is_file():
         return
     conn = sqlite_mod.connect(str(db_path), timeout=5.0, isolation_level=None)
     try:
