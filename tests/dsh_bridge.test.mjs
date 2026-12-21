@@ -1,0 +1,1008 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, symlink, writeFile, mkdir, utimes } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+
+import * as hostPlugin from "../src/essay_writer/install/dsh_plugin/assets/host.mjs";
+
+const require = createRequire(import.meta.url);
+const clientModule = require("../src/essay_writer/install/dsh_plugin/assets/client.cjs");
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const CLIENT_ASSET_PATH = path.join(
+  REPO_ROOT,
+  "src/essay_writer/install/dsh_plugin/assets/client.cjs",
+);
+
+// ---------------------------------------------------------------------------
+// Host bridge (host.mjs) tests
+// ---------------------------------------------------------------------------
+
+test("host plugin exports Cordis metadata and registers authenticated POST routes + dispose", () => {
+  assert.equal(hostPlugin.name, "essay-writer-ui");
+  assert.deepEqual(hostPlugin.inject, ["connection", "tools"]);
+
+  /** @type {any[]} */
+  const registered = [];
+  /** @type {Record<string, Function>} */
+  const hooks = {};
+  const ctx = {
+    connection: {
+      fetch: {
+        register(cfg) {
+          registered.push(cfg);
+        },
+      },
+    },
+    tools: { registrations: new Map() },
+    on(event, fn) {
+      hooks[event] = fn;
+    },
+  };
+
+  hostPlugin.apply(ctx);
+  assert.equal(registered.length, 2);
+  assert.equal(registered[0].path, "/api/essay-writer/ui-html");
+  assert.deepEqual(registered[0].methods, ["POST"]);
+  assert.equal(registered[0].requestBody, "buffered");
+  assert.equal(typeof registered[0].fetch, "function");
+
+  assert.equal(registered[1].path, "/api/essay-writer/tools/call");
+  assert.deepEqual(registered[1].methods, ["POST"]);
+  assert.equal(registered[1].requestBody, "buffered");
+  assert.equal(typeof registered[1].fetch, "function");
+  assert.equal(typeof hooks.dispose, "function");
+  hooks.dispose();
+});
+
+test("POST /api/essay-writer/ui-html injects zero-egress CSP, caches by stat, and invalidates on update", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-ui-html-"));
+  try {
+    const htmlPath = path.join(dir, "sources.html");
+    await writeFile(
+      htmlPath,
+      '<!doctype html><html><HEAD lang="en"><title>V1</title></HEAD><body><header>H</header></body></html>',
+      "utf8",
+    );
+
+    const handlers = hostPlugin.createHostHandlers(
+      { connection: { fetch: { register() {} } }, tools: { registrations: new Map() } },
+      { htmlPath },
+    );
+
+    const res1 = await handlers.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+    );
+    assert.equal(res1.status, 200);
+    assert.equal(res1.headers.get("cache-control"), "no-store");
+    assert.match(res1.headers.get("content-type") || "", /^text\/html/i);
+    const body1 = await res1.text();
+    assert.ok(body1.includes(hostPlugin.UI_CSP_META));
+    assert.ok(body1.indexOf(hostPlugin.UI_CSP_META) > body1.indexOf('<HEAD lang="en">'));
+    assert.ok(body1.indexOf(hostPlugin.UI_CSP_META) < body1.indexOf("<title>V1</title>"));
+
+    // Update file on disk (simulating `essay-writer --update`) -> cache invalidates immediately.
+    await writeFile(
+      htmlPath,
+      "<!doctype html><html><head><title>V2-updated</title></head><body>ok</body></html>",
+      "utf8",
+    );
+    const future = new Date(Date.now() + 5000);
+    await utimes(htmlPath, future, future);
+
+    const res2 = await handlers.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+    );
+    assert.equal(res2.status, 200);
+    const body2 = await res2.text();
+    assert.ok(body2.includes("<title>V2-updated</title>"));
+    assert.ok(body2.includes(hostPlugin.UI_CSP_META));
+
+    // Non-POST method refused with 405 and Cache-Control: no-store.
+    const resGet = await handlers.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "GET" }),
+    );
+    assert.equal(resGet.status, 405);
+    assert.equal(resGet.headers.get("cache-control"), "no-store");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("POST /api/essay-writer/ui-html fails closed on missing <head>, symlinks, directories, empty files, and FIFOs", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-ui-sec-"));
+  try {
+    const dummyCtx = {
+      connection: { fetch: { register() {} } },
+      tools: { registrations: new Map() },
+    };
+
+    // 1. Missing <head> (only <header> must NOT match <head>!).
+    const noHead = path.join(dir, "no-head.html");
+    await writeFile(noHead, "<html><body><header>not head</header></body></html>", "utf8");
+    const hNoHead = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: noHead });
+    const rNoHead = await hNoHead.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+    );
+    assert.equal(rNoHead.status, 500);
+    assert.equal(rNoHead.headers.get("cache-control"), "no-store");
+    const noHeadText = await rNoHead.text();
+    assert.ok(!noHeadText.includes(dir), "must not leak filesystem paths");
+
+    // 2. Symlink refused.
+    const realFile = path.join(dir, "real.html");
+    await writeFile(realFile, "<html><head></head><body>ok</body></html>", "utf8");
+    const linkFile = path.join(dir, "link.html");
+    await symlink(realFile, linkFile);
+    const hSym = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: linkFile });
+    const rSym = await hSym.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+    );
+    assert.equal(rSym.status, 500);
+
+    // 3. Directory refused.
+    const subDir = path.join(dir, "subdir.html");
+    await mkdir(subDir);
+    const hDir = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: subDir });
+    const rDir = await hDir.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+    );
+    assert.equal(rDir.status, 500);
+
+    // 4. Empty file refused.
+    const emptyFile = path.join(dir, "empty.html");
+    await writeFile(emptyFile, "", "utf8");
+    const hEmpty = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: emptyFile });
+    const rEmpty = await hEmpty.handleUiHtml(
+      new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+    );
+    assert.equal(rEmpty.status, 500);
+
+    // 5. POSIX FIFO refused without hanging.
+    if (process.platform !== "win32") {
+      const fifoPath = path.join(dir, "pipe.html");
+      const mk = spawnSync("mkfifo", [fifoPath]);
+      if (mk.status === 0) {
+        const hFifo = hostPlugin.createHostHandlers(dummyCtx, { htmlPath: fifoPath });
+        const rFifo = await hFifo.handleUiHtml(
+          new Request("http://local/api/essay-writer/ui-html", { method: "POST" }),
+        );
+        assert.equal(rFifo.status, 500);
+      }
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("POST /api/essay-writer/tools/call enforces Content-Type, 256 KiB cap, allowlist, and forbidden keys", async () => {
+  let called = 0;
+  const ctx = {
+    connection: { fetch: { register() {} } },
+    tools: {
+      registrations: new Map([
+        [
+          "mcp__essay_writer__essay_ui_sources_state",
+          {
+            async execute(args) {
+              called += 1;
+              return { content: [{ type: "text", text: "ok" }], structuredContent: { ok: true, args } };
+            },
+          },
+        ],
+      ]),
+    },
+  };
+  const { handleToolCall } = hostPlugin.createHostHandlers(ctx);
+
+  // Wrong Content-Type -> 415.
+  for (const ct of ["text/plain", "application/json-evil", ""]) {
+    const req = new Request("http://local/api/essay-writer/tools/call", {
+      method: "POST",
+      headers: ct ? { "Content-Type": ct } : {},
+      body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+    });
+    const res = await handleToolCall(req);
+    assert.equal(res.status, 415, `expected 415 for ${ct}`);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+  }
+
+  // Oversized body (> 256 KiB) -> 413 BEFORE JSON.parse.
+  const hugePayload = JSON.stringify({
+    name: "essay_ui_sources_state",
+    arguments: { pad: "x".repeat(hostPlugin.MAX_TOOL_CALL_BODY_BYTES + 64) },
+  });
+  const resHuge = await handleToolCall(
+    new Request("http://local/api/essay-writer/tools/call", {
+      method: "POST",
+      headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: hugePayload,
+    }),
+  );
+  assert.equal(resHuge.status, 413);
+  assert.equal(resHuge.headers.get("cache-control"), "no-store");
+
+  // Non-allowlisted tool -> 403.
+  for (const forbiddenTool of ["essay_project", "essay_system", "essay_review", "shell"]) {
+    const res403 = await handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: forbiddenTool, arguments: {} }),
+      }),
+    );
+    assert.equal(res403.status, 403, `expected 403 for ${forbiddenTool}`);
+  }
+
+  // Forbidden keys (__proto__, constructor, prototype, top-level & nested db_path) -> 400.
+  const badBodies = [
+    '{"name":"essay_ui_sources_state","arguments":{"__proto__":{"polluted":true}}}',
+    '{"name":"essay_ui_sources_state","arguments":{"nested":{"constructor":"x"}}}',
+    '{"name":"essay_ui_sources_state","arguments":{"arr":[{"prototype":{}}]}}',
+    '{"name":"essay_ui_sources_state","arguments":{"db_path":"/tmp/evil.db"}}',
+    '{"name":"essay_ui_sources_state","arguments":{"deep":{"list":[{"DB_PATH":"x"}]}}}',
+    '{"name":"essay_ui_sources_state","arguments":[1,2,3]}',
+  ];
+  for (const rawBody of badBodies) {
+    const res400 = await handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: rawBody,
+      }),
+    );
+    assert.equal(res400.status, 400, `expected 400 for ${rawBody}`);
+  }
+  assert.equal(called, 0);
+
+  // Valid allowlisted tool succeeds with 200 and Cache-Control: no-store.
+  const resOk = await handleToolCall(
+    new Request("http://local/api/essay-writer/tools/call", {
+      method: "POST",
+      headers: { "Content-Type": "APPLICATION/JSON; charset=utf-8" },
+      body: JSON.stringify({ name: "essay_ui_sources_state", arguments: { essay_id: "MOD1001" } }),
+    }),
+  );
+  assert.equal(resOk.status, 200);
+  assert.equal(resOk.headers.get("cache-control"), "no-store");
+  const jsonOk = await resOk.json();
+  assert.equal(jsonOk.isError, false);
+  assert.deepEqual(jsonOk.structuredContent, { ok: true, args: { essay_id: "MOD1001" } });
+  assert.equal(called, 1);
+});
+
+test("callAppTool handles registrations/get fallback, execute/call binding, McpToolError, missing 503, structuredContent fallback, and input_required", async () => {
+  // 1. Missing tool -> 503 with -32001.
+  const missingRes = await hostPlugin.callAppTool(
+    { connection: { fetch: { register() {} } }, tools: { registrations: new Map() } },
+    "essay_ui_draft_state",
+    {},
+  );
+  assert.equal(missingRes.status, 503);
+  assert.equal(missingRes.body.error.code, -32001);
+
+  // 2. Fallback ctx.tools.get + tool.call binding + structuredContent fallback from content[1].text.
+  const fallbackCtx = {
+    connection: { fetch: { register() {} } },
+    tools: {
+      get(fullName) {
+        if (fullName !== "mcp__essay_writer__essay_ui_writing_sheet") {
+          return undefined;
+        }
+        return {
+          tag: "bound-ok",
+          async call(args, opts) {
+            assert.equal(this.tag, "bound-ok");
+            assert.ok(opts && opts.signal instanceof AbortSignal);
+            return {
+              content: [
+                { type: "text", text: "Summary" },
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    tool: "essay_ui_writing_sheet",
+                    ok: true,
+                    data: { essay_id: args.essay_id },
+                  }),
+                },
+                { type: "image", data: "ignored-non-text" },
+              ],
+            };
+          },
+        };
+      },
+    },
+  };
+  const fallbackRes = await hostPlugin.callAppTool(fallbackCtx, "essay_ui_writing_sheet", {
+    essay_id: "MOD1001",
+  });
+  assert.equal(fallbackRes.status, 200);
+  assert.equal(fallbackRes.body.isError, false);
+  assert.equal(fallbackRes.body.content.length, 2);
+  assert.deepEqual(fallbackRes.body.structuredContent, {
+    tool: "essay_ui_writing_sheet",
+    ok: true,
+    data: { essay_id: "MOD1001" },
+  });
+
+  // 3. Mismatched content[1].text tool name MUST NOT be promoted to structuredContent.
+  const wrongToolRes = hostPlugin.normalizeToolResult("essay_ui_draft_state", {
+    content: [
+      { type: "text", text: "Summary" },
+      { type: "text", text: JSON.stringify({ tool: "other_tool", ok: true }) },
+    ],
+  });
+  assert.equal(wrongToolRes.structuredContent, undefined);
+
+  // 4. Gate 0 McpToolError -> HTTP 200 { isError: true, content: [{ type: "text", text }] } scrubbed!
+  const fakeToken = ["sk", "1234567890", "abcdef1234"].join("-");
+  const mcpErrCtx = {
+    connection: { fetch: { register() {} } },
+    tools: {
+      registrations: new Map([
+        [
+          "mcp__essay_writer__essay_ui_draft_edit_sentence",
+          {
+            async execute() {
+              const err = new Error(
+                `Edit failed at /Users/student/secret.db with OPENALEX_API_KEY=${fakeToken}\n    at stackFrame`,
+              );
+              err.name = "McpToolError";
+              err.code = "MCP_TOOL_ERROR";
+              throw err;
+            },
+          },
+        ],
+      ]),
+    },
+  };
+  const errRes = await hostPlugin.callAppTool(mcpErrCtx, "essay_ui_draft_edit_sentence", {});
+  assert.equal(errRes.status, 200);
+  assert.equal(errRes.body.isError, true);
+  assert.equal(errRes.body.content.length, 1);
+  assert.ok(!errRes.body.content[0].text.includes(fakeToken));
+  assert.ok(!errRes.body.content[0].text.includes("/Users/student/secret.db"));
+  assert.ok(!errRes.body.content[0].text.includes("stackFrame"));
+
+  // 5. Non-CallToolResult / input_required shapes rejected defensively.
+  assert.equal(hostPlugin.normalizeToolResult("essay_ui_draft_state", null).isError, true);
+  assert.equal(
+    hostPlugin.normalizeToolResult("essay_ui_draft_state", { type: "input_required" }).isError,
+    true,
+  );
+  assert.equal(
+    hostPlugin.normalizeToolResult("essay_ui_draft_state", { status: "input_required" }).isError,
+    true,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Client bridge (client.cjs) tests
+// ---------------------------------------------------------------------------
+
+test("client.cjs loads via window.__ModuleLoader__, registers right-sidebar tab/slots, and renders sandboxed srcdoc iframe", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = (await readFile(CLIENT_ASSET_PATH, "utf8")).replaceAll(
+    "__DSH_PACKAGE_NAME__",
+    "@local/essay-writer-mcp",
+  );
+
+  /** @type {any} */
+  let loadedSpec = null;
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(spec) {
+          loadedSpec = spec;
+        },
+      },
+    },
+    globalThis: {},
+    console,
+    setTimeout,
+    clearTimeout,
+    AbortController,
+    Intl,
+    crypto: globalThis.crypto,
+  };
+  vm.runInNewContext(source, sandbox);
+  assert.ok(loadedSpec);
+  assert.equal(loadedSpec.id, "@local/essay-writer-mcp");
+  assert.equal(typeof loadedSpec.factory, "function");
+
+  // Minimal React stub to verify registration and iframe props without DOM deps.
+  const stateValues = ["<html><head></head><body>ok</body></html>", null, 0];
+  let stateCursor = 0;
+  const fakeReact = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children };
+    },
+    useState() {
+      const val = stateValues[stateCursor++];
+      return [val, () => {}];
+    },
+    useRef(init) {
+      return { current: init };
+    },
+    useEffect() {},
+  };
+
+  const plugin = loadedSpec.factory((id) => {
+    assert.equal(id, "react");
+    return fakeReact;
+  });
+  assert.equal(typeof plugin.apply, "function");
+
+  /** @type {any[]} */
+  const tabsRegistered = [];
+  /** @type {any[]} */
+  const slotsRegistered = [];
+  const clientCtx = {
+    inject(services, cb) {
+      assert.deepEqual(Array.from(services), ["sidebarRightTabs", "slots"]);
+      cb({
+        sidebarRightTabs: {
+          register(cfg) {
+            tabsRegistered.push(cfg);
+          },
+        },
+        slots: {
+          inject(slotName, factory) {
+            const res = factory();
+            slotsRegistered.push({ slotName, res });
+          },
+          register(cfg, renderFn) {
+            return { cfg, renderFn };
+          },
+        },
+      });
+    },
+  };
+
+  plugin.apply(clientCtx);
+  assert.equal(tabsRegistered.length, 1);
+  assert.equal(tabsRegistered[0].id, "essay-writer");
+  assert.equal(tabsRegistered[0].kind, "essay-writer");
+  assert.equal(tabsRegistered[0].keepMounted, true);
+  assert.equal(tabsRegistered[0].title(), "Essay Writer");
+  assert.equal(tabsRegistered[0].guide[0].order, 30);
+
+  assert.equal(slotsRegistered.length, 2);
+  assert.equal(slotsRegistered[0].slotName, "sidebar.right.pane.tab");
+  assert.equal(slotsRegistered[1].slotName, "sidebar.right.pane.tab.title");
+
+  // Render the pane element and verify strict sandbox="allow-scripts" + srcDoc (never src / allow-same-origin).
+  const paneRender = slotsRegistered[0].res.renderFn;
+  const paneEl = paneRender({ useChat: () => ({ sessionId: "s1" }), useTabInfo: () => ({ tab: { visible: true } }) });
+  const rendered = paneEl.type(paneEl.props);
+  assert.equal(rendered.type, "iframe");
+  assert.equal(rendered.props.sandbox, "allow-scripts");
+  assert.equal(rendered.props.src, undefined);
+  assert.equal(rendered.props.srcDoc, "<html><head></head><body>ok</body></html>");
+});
+
+test("client bridge enforces postMessage source+origin, SEP-1865 handshake, notifications, and -32601/-32600", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data, targetOrigin) {
+      posted.push({ data, targetOrigin });
+    },
+  };
+
+  // Note: sessionId is initially null, yet ctx.remote.session.prompt IS a function!
+  // hostCapabilities.message MUST check prompt API availability, NOT momentary sessionId.
+  const bridge = createRpcBridge({
+    ctx: {
+      hostVersion: "0.3.0-rc.4",
+      remote: { session: { async prompt() {} } },
+      inject() {},
+    },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => null,
+    getTheme: () => "dark",
+    getStyleVariables: () => ({
+      "--color-background-primary": "rgb(20, 20, 24)",
+      "--dsw-not-whitelisted": "rgb(1, 2, 3)",
+      "--color-text-primary": "var(--dsw-raw-must-not-pass)",
+    }),
+  });
+
+  // 1. Spoofed source or non-null origin ignored completely.
+  await bridge.handleMessageEvent({
+    source: {},
+    origin: "null",
+    data: { jsonrpc: "2.0", id: 1, method: "ping" },
+  });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "https://evil.example.com",
+    data: { jsonrpc: "2.0", id: 2, method: "ping" },
+  });
+  assert.equal(posted.length, 0);
+
+  // 2. ping -> empty result.
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", id: "p-1", method: "ping" },
+  });
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0].data, { jsonrpc: "2.0", id: "p-1", result: {} });
+  assert.equal(posted[0].targetOrigin, "*");
+
+  // 3. ui/initialize -> protocolVersion, hostInfo, hostCapabilities (message present, updateModelContext omitted), filtered hostContext.
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 10,
+      method: "ui/initialize",
+      params: { protocolVersion: "2026-01-26" },
+    },
+  });
+  const initResp = posted[1].data;
+  assert.equal(initResp.id, 10);
+  assert.equal(initResp.result.protocolVersion, "2026-01-26");
+  assert.deepEqual(initResp.result.hostInfo, { name: "DeepSeek Harness", version: "0.3.0-rc.4" });
+  assert.deepEqual(initResp.result.hostCapabilities, {
+    serverTools: {},
+    message: { text: {} },
+  });
+  assert.equal("updateModelContext" in initResp.result.hostCapabilities, false);
+  assert.deepEqual(initResp.result.hostContext, {
+    theme: "dark",
+    styles: { variables: { "--color-background-primary": "rgb(20, 20, 24)" } },
+  });
+
+  // 4. Queued theme notification before ui/notifications/initialized is NOT sent yet, then flushed on initialized.
+  bridge.notifyHostContextChanged();
+  assert.equal(posted.length, 2);
+
+  // Notifications NEVER produce a JSON-RPC response.
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: 400 } },
+  });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 9 } },
+  });
+  assert.equal(posted.length, 2);
+
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", method: "ui/notifications/initialized" },
+  });
+  assert.equal(posted.length, 3);
+  assert.equal(posted[2].data.method, "ui/notifications/host-context-changed");
+  assert.equal("id" in posted[2].data, false);
+
+  // 5. Unsupported methods return -32601.
+  for (const method of [
+    "com.google.antigravity/toggle-aux-pane",
+    "ui/update-model-context",
+    "unknown/method",
+  ]) {
+    const before = posted.length;
+    await bridge.handleMessageEvent({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id: `u-${method}`, method, params: {} },
+    });
+    assert.equal(posted.length, before + 1);
+    assert.equal(posted[before].data.id, `u-${method}`);
+    assert.equal(posted[before].data.error.code, -32601);
+  }
+
+  // 6. Invalid id (null) MUST NEVER emit `id: null`.
+  const beforeNullId = posted.length;
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", id: null, method: "unknown/method" },
+  });
+  assert.equal(posted.length, beforeNullId + 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(posted[beforeNullId].data, "id"), false);
+  assert.equal(posted[beforeNullId].data.error.code, -32600);
+
+  bridge.dispose();
+});
+
+test("client bridge tools/call enforces client-side allowlist, preserves concurrent id types, and maps 503 to -32001", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data) {
+      posted.push(data);
+    },
+  };
+
+  /** @type {any[]} */
+  const fetchCalls = [];
+  /** @type {Record<string, (v: any) => void>} */
+  const resolvers = {};
+
+  const fakeFetch = (url, init) => {
+    fetchCalls.push({ url, init });
+    const body = JSON.parse(init.body);
+    if (body.name === "essay_ui_draft_state") {
+      return Promise.resolve(
+        new Response(JSON.stringify({ error: { code: -32001, message: "Server starting" } }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+    }
+    return new Promise((resolve) => {
+      resolvers[body.arguments.tag] = resolve;
+    });
+  };
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    fetchFn: fakeFetch,
+  });
+
+  // Disallowed tool blocked client-side without calling fetch.
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "essay_project", arguments: {} } },
+  });
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(posted[0].error.code, -32602);
+
+  // Concurrent requests with distinct id types (number 42 vs string "req-43") completing out of order.
+  const p1 = bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 42,
+      method: "tools/call",
+      params: { name: "essay_ui_sources_state", arguments: { tag: "first" } },
+    },
+  });
+  const p2 = bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "req-43",
+      method: "tools/call",
+      params: { name: "essay_ui_writing_sheet", arguments: { tag: "second" } },
+    },
+  });
+
+  // Resolve second before first!
+  resolvers.second(
+    new Response(
+      JSON.stringify({ content: [{ type: "text", text: "two" }], structuredContent: { ok: true }, isError: false }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ),
+  );
+  resolvers.first(
+    new Response(
+      JSON.stringify({ content: [{ type: "text", text: "one" }], structuredContent: { ok: true }, isError: false }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    ),
+  );
+  await Promise.all([p1, p2]);
+
+  assert.equal(fetchCalls[0].url, "api/essay-writer/tools/call");
+  const r43 = posted.find((m) => m.id === "req-43");
+  const r42 = posted.find((m) => m.id === 42);
+  assert.equal(typeof r43.id, "string");
+  assert.equal(typeof r42.id, "number");
+  assert.equal(r43.result.content[0].text, "two");
+  assert.equal(r42.result.content[0].text, "one");
+
+  // 503 response maps to JSON-RPC -32001.
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 99,
+      method: "tools/call",
+      params: { name: "essay_ui_draft_state", arguments: {} },
+    },
+  });
+  const r99 = posted.find((m) => m.id === 99);
+  assert.equal(r99.error.code, -32001);
+
+  bridge.dispose();
+});
+
+test("client bridge ui/message reads dynamic sessionId, validates role/blocks/length, mints UUIDv4, and guards in-flight/dedup", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge, mintRequestId } = plugin._internals;
+
+  // Verify getRandomValues UUIDv4 fallback format when randomUUID is absent.
+  const fallbackUuid = mintRequestId({
+    getRandomValues(arr) {
+      for (let i = 0; i < arr.length; i += 1) {
+        arr[i] = (i * 17 + 3) & 0xff;
+      }
+      return arr;
+    },
+  });
+  assert.match(
+    fallbackUuid,
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+  );
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = { postMessage(data) { posted.push(data); } };
+  /** @type {any[]} */
+  const prompts = [];
+  let currentSessionId = null;
+  let now = 1000;
+  /** @type {(() => void) | null} */
+  let releasePrompt = null;
+
+  const bridge = createRpcBridge({
+    ctx: {
+      remote: {
+        session: {
+          prompt(payload) {
+            prompts.push(payload);
+            if (payload.content[0].text === "hold-me") {
+              return new Promise((resolve) => {
+                releasePrompt = resolve;
+              });
+            }
+            return Promise.resolve();
+          },
+        },
+      },
+      inject() {},
+    },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => currentSessionId,
+    nowFn: () => now,
+  });
+
+  // 1. No active session -> -32000 "No active chat session".
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "Hello" }] },
+    },
+  });
+  assert.equal(posted[0].error.code, -32000);
+  assert.equal(posted[0].error.message, "No active chat session");
+
+  // 2. Dynamically switch to session "sess-live" -> succeeds!
+  currentSessionId = "sess-live";
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "Please revise sentence 2." }] },
+    },
+  });
+  assert.deepEqual(posted[1], { jsonrpc: "2.0", id: 2, result: {} });
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].sessionId, "sess-live");
+  assert.equal(prompts[0].mode, "queue");
+  assert.deepEqual(prompts[0].content, [{ type: "text", text: "Please revise sentence 2." }]);
+  assert.match(prompts[0].requestId, /^[0-9a-f-]{36}$/i);
+  assert.equal(typeof prompts[0].clientTimeZone, "string");
+  assert.ok(prompts[0].clientTimeZone.length > 0);
+
+  // 3. Reject non-user role, non-text block, and >16,000 chars.
+  for (const [id, params] of [
+    [3, { role: "assistant", content: [{ type: "text", text: "hi" }] }],
+    [4, { role: "user", content: [{ type: "image", data: "abc" }] }],
+    [5, { role: "user", content: [{ type: "text", text: "a".repeat(16_001) }] }],
+  ]) {
+    const before = posted.length;
+    await bridge.handleMessageEvent({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id, method: "ui/message", params },
+    });
+    assert.equal(posted[before].error.code, -32602);
+  }
+
+  // 4. Duplicate within cooldown suppressed; in-flight concurrent call rejected.
+  const beforeDup = posted.length;
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 6,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "Please revise sentence 2." }] },
+    },
+  });
+  assert.equal(posted[beforeDup].error.code, -32002);
+
+  now += 2000;
+  const inflight = bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 7,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "hold-me" }] },
+    },
+  });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: 8,
+      method: "ui/message",
+      params: { role: "user", content: [{ type: "text", text: "concurrent-second" }] },
+    },
+  });
+  const r8 = posted.find((m) => m.id === 8);
+  assert.equal(r8.error.code, -32002);
+  releasePrompt();
+  await inflight;
+  const r7 = posted.find((m) => m.id === 7);
+  assert.deepEqual(r7, { jsonrpc: "2.0", id: 7, result: {} });
+
+  bridge.dispose();
+});
+
+test("client bridge theme detection, probe variable resolution, and debounced tool-result refresh", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const {
+    detectHostTheme,
+    resolveHostStyleVariables,
+    shouldTriggerRefreshForToolName,
+    validateEssayId,
+    createRpcBridge,
+  } = plugin._internals;
+
+  // Theme detection on body vs documentElement.
+  const makeEl = (attrs) => ({
+    hasAttribute: (k) => Object.prototype.hasOwnProperty.call(attrs, k),
+    getAttribute: (k) => attrs[k],
+  });
+  assert.equal(detectHostTheme({ body: makeEl({ "data-ds-dark-theme": "" }), documentElement: makeEl({}) }), "dark");
+  assert.equal(detectHostTheme({ body: makeEl({}), documentElement: makeEl({ "data-ds-dark-theme": "true" }) }), "dark");
+  assert.equal(detectHostTheme({ body: makeEl({ "data-ds-dark-theme": "false" }), documentElement: makeEl({}) }), "light");
+  assert.equal(detectHostTheme({ body: makeEl({}), documentElement: makeEl({}) }), "light");
+
+  // Hidden probe resolves DSH --dsw-alias-* tokens to rgb(...) and omits unresolved/raw var(...).
+  let probeRemoved = false;
+  const probe = {
+    style: {},
+    remove() {
+      probeRemoved = true;
+    },
+  };
+  const fakeDoc = {
+    body: {
+      appendChild() {},
+    },
+    documentElement: {},
+    createElement(tag) {
+      assert.equal(tag, "div");
+      return probe;
+    },
+  };
+  const dshDefs = {
+    "--dsw-alias-bg-base": "#181a1f",
+    "--dsw-alias-text-primary": "var(--broken-raw)",
+  };
+  const fakeWin = {
+    getComputedStyle(target) {
+      if (target === fakeDoc.body) {
+        return { getPropertyValue: (k) => dshDefs[k] || "" };
+      }
+      if (target === fakeDoc.documentElement) {
+        return { getPropertyValue: () => "" };
+      }
+      if (target === probe) {
+        if (probe.style.color === "var(--dsw-alias-bg-base)") {
+          return { color: "rgb(24, 26, 31)" };
+        }
+        return { color: "var(--broken-raw)" };
+      }
+      return { color: "" };
+    },
+  };
+  const vars = resolveHostStyleVariables(fakeDoc, fakeWin);
+  assert.deepEqual(vars, { "--color-background-primary": "rgb(24, 26, 31)" });
+  assert.equal(probeRemoved, true);
+
+  // Tool refresh filter & essay_id validation.
+  assert.equal(shouldTriggerRefreshForToolName("mcp__essay_writer__essay_draft"), true);
+  assert.equal(shouldTriggerRefreshForToolName("mcp__essay_reviewer__essay_review"), true);
+  assert.equal(shouldTriggerRefreshForToolName("subagent"), true);
+  assert.equal(shouldTriggerRefreshForToolName("workflow"), true);
+  assert.equal(shouldTriggerRefreshForToolName("mcp__essay_writer__essay_ui_sources_state"), false);
+  assert.equal(shouldTriggerRefreshForToolName("mcp__essay_writer__essay_ui_draft_state"), false);
+  assert.equal(shouldTriggerRefreshForToolName("other_tool"), false);
+
+  assert.equal(validateEssayId("MOD1004AA-1"), "MOD1004AA-1");
+  assert.equal(validateEssayId("../escape"), null);
+  assert.equal(validateEssayId("bad id"), null);
+  assert.equal(validateEssayId("A".repeat(65)), null);
+
+  // Debounced refresh coalesces rapid triggers into one ui/notifications/tool-result.
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = { postMessage(data) { posted.push(data); } };
+  /** @type {Array<() => void>} */
+  const scheduled = [];
+  let timerId = 0;
+  const cancelled = new Set();
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    debounceMs: 150,
+    setTimeoutFn(fn, ms) {
+      assert.equal(ms, 150);
+      const id = ++timerId;
+      scheduled.push(() => {
+        if (!cancelled.has(id)) {
+          fn();
+        }
+      });
+      return /** @type {any} */ (id);
+    },
+    clearTimeoutFn(id) {
+      cancelled.add(id);
+    },
+  });
+
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: { jsonrpc: "2.0", method: "ui/notifications/initialized" },
+  });
+
+  bridge.scheduleToolResultRefresh("../evil");
+  bridge.scheduleToolResultRefresh("MOD1004AA-2");
+  for (const run of scheduled) {
+    run();
+  }
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0], {
+    jsonrpc: "2.0",
+    method: "ui/notifications/tool-result",
+    params: {
+      content: [],
+      structuredContent: { essay_id: "MOD1004AA-2" },
+    },
+  });
+
+  bridge.dispose();
+});
