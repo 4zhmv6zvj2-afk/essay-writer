@@ -36,7 +36,9 @@ KINDS = (
     "test-of-test",
     "filename-pin",
 )
-_TEST_FILE = re.compile(r"(?:tests/)?test_[A-Za-z0-9_]+\.py")
+_TEST_FILE = re.compile(r"(?:tests/)?test_[A-Za-z0-9_]+\.py(?![A-Za-z0-9_])")
+_PY_EXT = re.compile(r"\.py(?![A-Za-z0-9_])")
+_SOURCE_EXT = re.compile(r"\.(?:py|ts|tsx|js|mjs|css)(?![A-Za-z0-9_])")
 _SOURCE_CALLS = frozenset({"count", "index", "find", "startswith", "endswith"})
 _NESTED = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _EMPTY = "pins: 0 (getsource 0, docstring 0, source-string 0, test-of-test 0, filename-pin 0)\n"
@@ -57,14 +59,13 @@ def _target(text: str) -> str:
     return cleaned or "-"
 
 
-def _py_source(node: ast.AST) -> bool:
-    rendered = _text(node)
-    return ".py" in rendered and ".pyc" not in rendered
+def _source_path(node: ast.AST) -> bool:
+    return bool(_SOURCE_EXT.search(_text(node)))
 
 
 def _is_test_path(node: ast.AST) -> bool:
     rendered = _text(node)
-    return "test_" in rendered and ".py" in rendered and ".pyc" not in rendered
+    return "test_" in rendered and bool(_PY_EXT.search(rendered))
 
 
 def _is_source_read(node: ast.AST) -> bool:
@@ -73,9 +74,9 @@ def _is_source_read(node: ast.AST) -> bool:
     func = node.func
     if isinstance(func, ast.Attribute) and func.attr == "read_text":
         receiver = _text(func.value)
-        return _py_source(func.value) or "co_filename" in receiver
+        return _source_path(func.value) or "co_filename" in receiver
     if isinstance(func, ast.Name) and func.id in {"_read", "read_text"}:
-        return any(_py_source(arg) for arg in node.args)
+        return any(_source_path(arg) for arg in node.args)
     return False
 
 
@@ -311,7 +312,10 @@ def main(argv: list[str] | None = None) -> int:
     rows = scan_tree(tests)
     sys.stdout.write(report(rows))
     if parsed.max_pins is not None and len(rows) > parsed.max_pins:
-        sys.stderr.write(f"pin count {len(rows)} exceeds --max-pins {parsed.max_pins}\n")
+        sys.stderr.write(
+            f"pin count {len(rows)} exceeds --max-pins {parsed.max_pins}; "
+            "assert on observable outputs or compiled artifacts instead of reading source files\n"
+        )
         return 1
     return 0
 
