@@ -2392,9 +2392,10 @@ export async function provisionPrivatePythonWithUv(options = {}) {
   }
 
   // 7. Locate installed managed Python and verify venv + ensurepip + codesign checks.
+  // uvEnv already sets UV_PYTHON_PREFERENCE=only-managed; uv rejects combining --managed-python with --python-preference.
   const findRes = await runCapturedProcess(
     uvBinPath,
-    ["python", "find", "3.12", "--managed-python"],
+    ["python", "find", "3.12"],
     {
       cwd,
       env: uvEnv,
