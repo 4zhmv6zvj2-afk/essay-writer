@@ -700,8 +700,8 @@ def test_research_full_save_reuses_preview_payload_and_guards_fingerprint(worksp
     saved = essay_research_full(seq, TOPIC, "save", previewFingerprint=fp)
     assert saved["ok"] is True, saved
     assert saved["stored"] is True
-    archive = zipfile.ZipFile(work_dir(seq) / "output" / "critical-reviews.zip")
-    assert archive.namelist() == ["src-1.docx"]
+    with zipfile.ZipFile(work_dir(seq) / "output" / "critical-reviews.zip") as archive:
+        assert archive.namelist() == ["src-1.docx"]
 
     # Replaying the already-consumed previewFingerprint must be refused.
     replay = essay_research_full(seq, TOPIC, "save", previewFingerprint=fp)

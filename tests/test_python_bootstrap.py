@@ -173,7 +173,7 @@ def test_python_override_is_checked_before_use(tmp_path, capsys):
         probe=lambda _exe: (3, 16, 0),
     )
     assert code == 0
-    assert calls[0][0] == "/fake/python3.16"
+    assert calls[0][0] == str(Path("/fake/python3.16"))
 
 
 def test_python_override_with_a_broken_import_is_refused(tmp_path, capsys):
@@ -238,7 +238,7 @@ def test_attach_uses_the_chosen_interpreter(tmp_path, monkeypatch):
     assert build["ok"] is True
     assert not (project / ".cursor" / "mcp.json").exists()
     text = Path(build["project_config"]).read_text(encoding="utf-8")
-    assert f'command = "{python}"' in text
+    assert f"command = {json.dumps(str(python))}" in text
     assert 'command = "essay-writer"' not in text
     assert 'args = ["-m", "essay_writer"]' in text
     assert 'args = ["-m", "essay_writer", "--reviewer"]' in text

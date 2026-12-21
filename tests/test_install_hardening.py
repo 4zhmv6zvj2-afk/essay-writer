@@ -524,6 +524,7 @@ def test_mac_handoff_store_is_created_0600(tmp_path, monkeypatch):
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     monkeypatch.delenv("ESSAY_WRITER_MAC_DIR", raising=False)
     folder = tmp_path / "Documents" / "Essay Bot"
 
@@ -761,6 +762,7 @@ def test_install_uploaded_copy_uses_isolated_staged_zip_and_rejects_bad_hash(
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)
+    monkeypatch.setattr("essay_writer.workspace.paths.has_cloud_workspace", cloud.is_dir)
     upload = tmp_path / "copy.zip"
     with zipfile.ZipFile(upload, "w") as zf:
         zf.writestr(

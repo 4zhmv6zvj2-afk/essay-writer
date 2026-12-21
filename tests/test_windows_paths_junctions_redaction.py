@@ -764,3 +764,33 @@ def test_drive_relative_redaction_and_windows_documents_internal_volume() -> Non
     dev_docs_internal = f"{bs}{bs}?{bs}{docs_internal}"
     assert paths.student_chat_path(docs_internal) == "a folder you named on this computer"
     assert paths.student_chat_path(dev_docs_internal) == "a folder you named on this computer"
+
+
+def test_posix_style_paths_scrubbed_and_refused_cross_platform() -> None:
+    """POSIX-style paths scrub, block system dirs, and mark roam roots on every platform."""
+    for private_path in (
+        "/Users/alice/private/notes.txt",
+        "/users/alice/brief.pdf",
+        "/home/bob/notes.md",
+        "/Volumes/Data storage/student/doc.pdf",
+        "/private/Users/alice/secret.pdf",
+        "/System/Volumes/Data/Users/alice/brief.pdf",
+    ):
+        assert paths.student_chat_path(private_path) == "a folder you named on this computer"
+        scrubbed = scrub_paths_in_text(f'See "{private_path}" for context.')
+        assert "alice" not in scrubbed.casefold()
+        assert "bob" not in scrubbed.casefold()
+        assert "data storage" not in scrubbed.casefold()
+
+    assert paths.student_chat_path("/Users/alice/Documents/draft.docx") == "Documents/draft.docx"
+
+    for sys_path in (
+        Path("/private/ETC/hosts"),
+        Path("/system/Library/foo"),
+        Path("/USR/bin/env"),
+    ):
+        with pytest.raises(ValueError):
+            paths.refuse_system_source_path(sys_path)
+
+    for roam_path in (Path("/"), Path("/Volumes"), Path("/Volumes/ResearchDrive")):
+        assert paths.is_roam_root(roam_path) is True

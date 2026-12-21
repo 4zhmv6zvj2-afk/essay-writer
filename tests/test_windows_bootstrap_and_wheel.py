@@ -22,7 +22,12 @@ def _powershell_exe() -> str:
     return exe
 
 
-def _ps_env(extra: dict[str, str] | None = None, *, minimal_path: bool = False) -> dict[str, str]:
+def _ps_env(
+    extra: dict[str, str] | None = None,
+    *,
+    minimal_path: bool = False,
+    home_dir: Path | None = None,
+) -> dict[str, str]:
     base: dict[str, str]
     if minimal_path:
         base = {
@@ -31,8 +36,14 @@ def _ps_env(extra: dict[str, str] | None = None, *, minimal_path: bool = False) 
             if k.upper() in {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"}
         }
         sys_root = base.get("SYSTEMROOT") or base.get("WINDIR") or r"C:\Windows"
+        sys32 = str(Path(sys_root) / "System32")
         ps_dir = str(Path(sys_root) / "System32" / "WindowsPowerShell" / "v1.0")
-        base["PATH"] = ps_dir
+        base["PATH"] = os.pathsep.join((ps_dir, sys32))
+        if home_dir is not None:
+            base["USERPROFILE"] = str(home_dir)
+            base["APPDATA"] = str(home_dir / "AppData" / "Roaming")
+            base["LOCALAPPDATA"] = str(home_dir / "AppData" / "Local")
+            (home_dir / "AppData" / "Local").mkdir(parents=True, exist_ok=True)
     else:
         base = {k: v for k, v in os.environ.items() if k.casefold() != "psmodulepath"}
     if extra:
@@ -45,6 +56,7 @@ def _run_bootstrap(
     *args: str,
     env_extra: dict[str, str] | None = None,
     minimal_path: bool = False,
+    home_dir: Path | None = None,
 ) -> subprocess.CompletedProcess[str]:
     ps = _powershell_exe()
     env = _ps_env(
@@ -54,6 +66,7 @@ def _run_bootstrap(
             **(env_extra or {}),
         },
         minimal_path=minimal_path,
+        home_dir=home_dir,
     )
     return subprocess.run(
         [
@@ -68,6 +81,7 @@ def _run_bootstrap(
         ],
         cwd=tmp_root,
         env=env,
+        stdin=subprocess.DEVNULL,
         check=False,
         capture_output=True,
         text=True,
@@ -111,6 +125,7 @@ def test_bootstrap_ps1_parses_without_syntax_errors() -> None:
     proc = subprocess.run(
         [ps, "-NoProfile", "-NonInteractive", "-Command", parse_cmd],
         env=env,
+        stdin=subprocess.DEVNULL,
         check=False,
         capture_output=True,
         text=True,
@@ -183,7 +198,9 @@ def test_bootstrap_ps1_rejects_escaping_venv_dir(tmp_path: Path, bad_venv: str) 
 def test_bootstrap_ps1_cold_start_emits_consent_card_without_downloading(tmp_path: Path) -> None:
     root = tmp_path / "cold"
     root.mkdir()
-    proc = _run_bootstrap(root, minimal_path=True)
+    fake_home = tmp_path / "fake-home"
+    fake_home.mkdir()
+    proc = _run_bootstrap(root, minimal_path=True, home_dir=fake_home)
     assert proc.returncode == 3, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
     payload = json.loads(proc.stdout)
     assert payload["ok"] is False

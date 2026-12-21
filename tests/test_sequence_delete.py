@@ -167,7 +167,7 @@ def test_sequence_both_reuses_saved_mac_path_and_explicit_local_paths_win(worksp
     record = json.loads(
         (sequence_dir(MODULE, 2) / MAC_DELIVERABLES_NAME).read_text(encoding="utf-8")
     )
-    assert saved.resolve().as_posix() in record["paths"]
+    assert str(saved.resolve()) in record["paths"]
 
     draft = vnext_project_delete(MODULE, "preview", where="both", version=f"{MODULE}-2")
     assert draft["ok"] is True

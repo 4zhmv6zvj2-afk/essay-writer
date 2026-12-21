@@ -1,5 +1,7 @@
 import os
 import shutil
+import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -45,6 +47,12 @@ def _isolated_home(tmp_path_factory):
         mp.setenv("USERPROFILE", str(isolated_home))
         mp.setenv("APPDATA", str(isolated_home / "AppData" / "Roaming"))
         mp.setenv("LOCALAPPDATA", str(isolated_home / "AppData" / "Local"))
+        if sys.platform == "win32":
+            iso_temp = isolated_home / "AppData" / "Local" / "Temp"
+            iso_temp.mkdir(parents=True, exist_ok=True)
+            mp.setenv("TEMP", str(iso_temp))
+            mp.setenv("TMP", str(iso_temp))
+            tempfile.tempdir = None
         mp.setenv("ESSAY_WRITER_ROOT", str(isolated_root))
         mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
         mp.setenv("CLOUDSDK_CONFIG", str(isolated_home / ".config" / "gcloud"))
@@ -72,6 +80,8 @@ def _isolated_home(tmp_path_factory):
         finally:
             clear_decision_token_cache()
             reset_audit_cache_for_tests()
+            if sys.platform == "win32":
+                tempfile.tempdir = None
 
 
 @pytest.fixture
@@ -91,6 +101,12 @@ def workspace(tmp_path):
             mp.setenv("USERPROFILE", str(tmp_path))
             mp.setenv("APPDATA", str(tmp_path / "AppData" / "Roaming"))
             mp.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
+            if sys.platform == "win32":
+                ws_temp = tmp_path / "AppData" / "Local" / "Temp"
+                ws_temp.mkdir(parents=True, exist_ok=True)
+                mp.setenv("TEMP", str(ws_temp))
+                mp.setenv("TMP", str(ws_temp))
+                tempfile.tempdir = None
             mp.setenv("ESSAY_WRITER_ROOT", str(tmp_path))
             mp.setenv("ESSAY_WRITER_RESOLVERS", "off")
             mp.setenv("CLOUDSDK_CONFIG", str(tmp_path / ".config" / "gcloud"))
@@ -119,6 +135,8 @@ def workspace(tmp_path):
         finally:
             clear_decision_token_cache()
             reset_audit_cache_for_tests()
+            if sys.platform == "win32":
+                tempfile.tempdir = None
 
 
 @pytest.fixture

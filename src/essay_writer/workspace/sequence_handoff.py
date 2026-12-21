@@ -290,7 +290,15 @@ def _build_zip_bytes(manifest: dict[str, Any], payload_files: list[tuple[str, by
 def _read_export_file(
     path: Path, remaining_budget: int
 ) -> tuple[bytes | None, str | None, str | None]:
-    """Open with O_NOFOLLOW, verify regular file and size before reading, and stream within budget."""
+    """Open with O_NOFOLLOW (and lstat/samestat check on Windows), verify regular file and size."""
+    if is_link(path):
+        return None, None, "read-error"
+    try:
+        lstat_st = path.lstat()
+    except OSError:
+        return None, None, "read-error"
+    if not stat.S_ISREG(lstat_st.st_mode):
+        return None, None, "read-error"
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(path, flags)
@@ -301,7 +309,7 @@ def _read_export_file(
     except OSError:
         os.close(fd)
         return None, None, "read-error"
-    if not stat.S_ISREG(st.st_mode):
+    if not os.path.samestat(lstat_st, st) or not stat.S_ISREG(st.st_mode):
         os.close(fd)
         return None, None, "read-error"
     if st.st_size < 0 or st.st_size > remaining_budget:
@@ -774,6 +782,32 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "Only a .zip handoff file can be imported.",
             next="Choose a .zip handoff archive file.",
         )
+    if is_link(raw_path):
+        return None, refuse(
+            "handoff",
+            "That handoff path is a link, not a regular zip file.",
+            next="Choose the regular .zip handoff archive file itself.",
+        )
+    try:
+        lstat_st = raw_path.lstat()
+    except FileNotFoundError:
+        return None, refuse(
+            "handoff",
+            "I could not find that handoff zip file.",
+            next="Check the zip file path and try importing again.",
+        )
+    except OSError:
+        return None, refuse(
+            "handoff",
+            "I could not read that handoff zip file.",
+            next="Check permissions on the zip file and try importing again.",
+        )
+    if stat.S_ISLNK(lstat_st.st_mode):
+        return None, refuse(
+            "handoff",
+            "That handoff path is a link, not a regular zip file.",
+            next="Choose the regular .zip handoff archive file itself.",
+        )
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
     try:
         fd = os.open(raw_path, flags)
@@ -810,6 +844,13 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "handoff",
             "I could not read that handoff zip file.",
             next="Check permissions on the zip file and try importing again.",
+        )
+    if not os.path.samestat(lstat_st, st):
+        os.close(fd)
+        return None, refuse(
+            "handoff",
+            "That handoff path is a link, not a regular zip file.",
+            next="Choose the regular .zip handoff archive file itself.",
         )
     if stat.S_ISDIR(st.st_mode):
         os.close(fd)

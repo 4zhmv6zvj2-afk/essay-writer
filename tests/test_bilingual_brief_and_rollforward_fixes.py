@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import io
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -509,14 +510,15 @@ def test_reset_for_roll_forward_fail_closed_on_non_canonical_parent_and_non_part
     with pytest.raises(ValueError, match=r"\.N\.partial"):
         bad_store.reset_for_roll_forward("HKB2007-2", target_stage=2, parent_id=v1_id)
 
-    # Trailing newline bypass probe on staging dir name.
-    nl_dir = v1_folder.parent / ".2.partial\n"
-    nl_dir.mkdir(parents=True, exist_ok=True)
-    nl_db = nl_dir / SEQUENCE_DB_NAME
-    nl_db.write_bytes(parent_bytes)
-    nl_store = SequenceStore("HKB2007-2", db_path=nl_db)
-    with pytest.raises(ValueError, match=r"\.N\.partial"):
-        nl_store.reset_for_roll_forward("HKB2007-2", target_stage=2, parent_id=v1_id)
+    # Trailing newline bypass probe on staging dir name (POSIX; invalid on NTFS).
+    if sys.platform != "win32":
+        nl_dir = v1_folder.parent / ".2.partial\n"
+        nl_dir.mkdir(parents=True, exist_ok=True)
+        nl_db = nl_dir / SEQUENCE_DB_NAME
+        nl_db.write_bytes(parent_bytes)
+        nl_store = SequenceStore("HKB2007-2", db_path=nl_db)
+        with pytest.raises(ValueError, match=r"\.N\.partial"):
+            nl_store.reset_for_roll_forward("HKB2007-2", target_stage=2, parent_id=v1_id)
 
     partial_ok = v1_folder.parent / ".2.partial"
     partial_ok.mkdir(parents=True, exist_ok=True)

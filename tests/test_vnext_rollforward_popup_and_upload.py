@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -2042,7 +2043,12 @@ def test_roll_forward_preview_sanitizes_edited_docx_filename(
     v1_hashes = _snapshot_tree_hashes(v1_folder)
 
     # 1. End-to-end check with a real .docx whose filename contains bidi/control/tag chars.
-    dirty_real_name = "essay\x07\x0b\x1f\u200f\u202e\u2066\U000e0041-" + ("A" * 100) + ".docx"
+    prefix = (
+        "essay\u200f\u202e\u2066\U000e0041-"
+        if sys.platform == "win32"
+        else "essay\x07\x0b\x1f\u200f\u202e\u2066\U000e0041-"
+    )
+    dirty_real_name = prefix + ("A" * 100) + ".docx"
     dirty_real_path = tmp_path / dirty_real_name
     dirty_real_path.write_bytes(v1_docx.read_bytes())
 

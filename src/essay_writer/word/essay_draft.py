@@ -305,7 +305,7 @@ def write_papers_zip(path: Path, candidates: list[Path]) -> list[str]:
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             for name, candidate in members:
                 archive.write(candidate, arcname=name)
-        with temporary.open("rb") as written:
+        with temporary.open("r+b") as written:
             os.fsync(written.fileno())
         os.chmod(temporary, NEW_FILE_MODE)
         atomic_replace(temporary, target)

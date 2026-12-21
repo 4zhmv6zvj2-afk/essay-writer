@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import stat
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -41,7 +42,7 @@ from essay_writer.mcp.popup_copy import (
     writing_sheet_skip_popup_body,
 )
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.durable import atomic_replace, refuse_repo_write, replace_text
+from essay_writer.workspace.durable import atomic_replace, is_link, refuse_repo_write, replace_text
 from essay_writer.workspace.paths import (
     essay_id_error,
     kb1_module_dir,
@@ -512,7 +513,15 @@ def cleanup_delete_preview_ledger(fp: Any) -> bool:
     return True
 
 
+_MODULE_DELETE_CLAIM_LOCK = threading.Lock()
+
+
 def _sha256_file_bytes(path: Path) -> str:
+    if is_link(path):
+        raise OSError(f"Refusing to hash symbolic link: {path}")
+    lstat_st = path.lstat()
+    if stat.S_ISLNK(lstat_st.st_mode):
+        raise OSError(f"Refusing to hash symbolic link: {path}")
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
@@ -522,7 +531,10 @@ def _sha256_file_bytes(path: Path) -> str:
     )
     fd = os.open(path, flags)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        fst = os.fstat(fd)
+        if not os.path.samestat(lstat_st, fst):
+            raise OSError(f"Refusing to hash replaced file: {path}")
+        if not stat.S_ISREG(fst.st_mode):
             raise OSError(f"Refusing to hash non-regular file: {path}")
         handle = os.fdopen(fd, "rb")
         fd = -1
@@ -758,14 +770,21 @@ def resolve_module_delete_action[T](
     claim_path = pending_dir / f".claimed-{cleaned_tx_id}-{os.getpid()}-{secrets.token_hex(4)}.json"
     if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
         raise OSError("Module delete preview folder cannot be or sit inside a symlink.")
-    try:
-        atomic_replace(target, claim_path)
-    except FileNotFoundError:
-        return ConfirmResolution(
-            status="missing",
-            tx_id=cleaned_tx_id,
-            message="That preview is no longer waiting. Preview the delete request again to continue.",
-        )
+    with _MODULE_DELETE_CLAIM_LOCK:
+        if not target.is_file():
+            return ConfirmResolution(
+                status="missing",
+                tx_id=cleaned_tx_id,
+                message="That preview is no longer waiting. Preview the delete request again to continue.",
+            )
+        try:
+            atomic_replace(target, claim_path)
+        except FileNotFoundError:
+            return ConfirmResolution(
+                status="missing",
+                tx_id=cleaned_tx_id,
+                message="That preview is no longer waiting. Preview the delete request again to continue.",
+            )
 
     unwrapped_payload = pending.to_dict()["payload"]
     try:

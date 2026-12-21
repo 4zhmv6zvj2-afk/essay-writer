@@ -10,7 +10,7 @@ import sys
 import threading
 from collections.abc import Collection, Iterator
 from contextlib import contextmanager
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 
 from essay_writer.workspace.durable import (
@@ -828,8 +828,12 @@ def student_chat_path(raw: object) -> str:
             documents_tail = "/".join(under_home.parts[1:])
             return f"Documents/{documents_tail}" if documents_tail else "Documents"
         return "a folder you named on this computer"
-    for candidate in (Path(text).expanduser(), resolved):
-        parts = candidate.parts
+    part_candidates: list[tuple[str, ...]] = []
+    if text.startswith("/") and not text.startswith("//"):
+        part_candidates.append(PurePosixPath(text).parts)
+    part_candidates.append(Path(text).expanduser().parts)
+    part_candidates.append(resolved.parts)
+    for parts in part_candidates:
         folded = tuple(part.casefold() for part in parts)
         if folded[:2] == ("/", "volumes") or folded[:3] == ("/", "private", "volumes"):
             return "a folder you named on this computer"
@@ -1005,6 +1009,12 @@ def refuse_system_source_path(src: Path) -> None:
                 and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
             ):
                 raise ValueError("Cannot upload files from operating-system directories.")
+        posix_raw = stripped.replace("\\", "/")
+        if posix_raw.startswith("/") and not posix_raw.startswith("//"):
+            posix_folded = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+            for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
+                if posix_folded[: len(root_parts)] == root_parts:
+                    raise ValueError("Cannot upload files from operating-system directories.")
         if not candidate.is_absolute():
             continue
         folded_parts = tuple(part.casefold() for part in candidate.parts)
@@ -1121,6 +1131,11 @@ def is_roam_root(path: Path) -> bool:
         except OSError:
             od_resolved = od_root
         if resolved_norm == os.path.normcase(os.path.normpath(str(od_resolved))):
+            return True
+    posix_raw = raw_str.replace("\\", "/")
+    if posix_raw.startswith("/") and not posix_raw.startswith("//"):
+        posix_parts = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+        if posix_parts == ("/",) or (len(posix_parts) in (2, 3) and posix_parts[1] == "volumes"):
             return True
     if resolved == Path("/Volumes").resolve() or resolved == Path("/").resolve():
         return True

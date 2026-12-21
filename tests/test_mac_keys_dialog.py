@@ -605,6 +605,8 @@ def test_server_main_end_to_end_never_leaks_secret_to_stdout_or_stderr(
     raw_key = "oa-e2e-top-secret-999"
     runner = _ScriptedRunner([f"{raw_key}\n"])
     monkeypatch.setattr(subprocess, "run", runner)
+    if sys.platform == "win32":
+        monkeypatch.setattr(durable, "_win32_locking_available", lambda: True)
     monkeypatch.setattr(sys, "platform", "darwin")
 
     server_main(["--set-keys", "--key", "openalex"])
@@ -935,6 +937,8 @@ def test_clear_saved_key_removes_target_and_consensus_paid_preserves_others(
     isolated_home: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    if sys.platform == "win32":
+        monkeypatch.setattr(durable, "_win32_locking_available", lambda: True)
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(subprocess, "run", _forbid_runner)
 
@@ -2237,6 +2241,8 @@ def test_set_decision_provider_cross_platform_local_pin_auto_and_mirrors(
     home_secret.chmod(0o600)
 
     # Pinning "openrouter" on Linux sets provider + opt-in, mirrors beside app, and syncs record booleans.
+    if sys.platform == "win32":
+        monkeypatch.setattr(durable, "_win32_locking_available", lambda: True)
     monkeypatch.setattr(sys, "platform", "linux")
     res_or = mac_keys_dialog.set_decision_provider("OpenRouter")
     assert res_or["ok"] is True
