@@ -110,7 +110,7 @@ Essay Writer runs a layered 5-phase core arranged as a strict downward DAG (`dom
 
 ## Architectural guardrails
 
-Permanent `@pytest.mark.contract` guardrails in `tests/test_import_graph.py` lock the downward layer boundaries:
+Permanent `@pytest.mark.contract` guardrails in `tests/test_import_graph.py` and `tools/check_compartments.py` (tested by `tests/test_compartments.py`) lock the downward layer and compartment boundaries:
 
 - DAG enforcement with empty `CYCLE_BREAKERS` and `MUTUAL_PAIRS`
 - `domain/` pure zero-I/O leaf (`test_domain_package_is_pure_zero_io_leaf`)

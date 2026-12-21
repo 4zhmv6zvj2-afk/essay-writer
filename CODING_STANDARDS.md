@@ -29,3 +29,7 @@ Add new tests to the feature's existing test module rather than creating chronol
 ## 7. Keep large modules from growing (Boy Scout Rule)
 
 Avoid growing files already over ~1,500 lines or functions over ~150 lines. When modifying one, extract the piece you touch into a focused helper or sibling module rather than rewriting untouched working code purely to shrink line counts.
+
+## 8. Compartment border ratchets
+
+`tools/check_compartments.py` enforces the default-deny compartment import matrix, 3-way host plugin quarantine, narrow external `install(core)` seam, dynamic-import ban, JS/TS location lock, and shared UI host-neutrality. Allowed edges and seams may shrink as code decouples, and must never widen silently without explicit approval and justification in review.
