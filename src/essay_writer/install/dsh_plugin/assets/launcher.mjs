@@ -1445,9 +1445,10 @@ async function resolveWindowsTarExe(rawEnv) {
   if (
     !sysRootRaw ||
     CONTROL_CHAR_RE.test(sysRootRaw) ||
-    /^(\\\\|\/\/)/.test(sysRootRaw) ||
+    /^[\\/]{2}/.test(sysRootRaw) ||
     sysRootRaw.split(/[\\/]+/).includes("..") ||
-    !isAbsolute(sysRootRaw)
+    !isAbsolute(sysRootRaw) ||
+    (process.platform === "win32" && !/^[A-Za-z]:[\\/]/.test(sysRootRaw))
   ) {
     throw new Error("Windows SystemRoot is invalid; cannot locate System32\\tar.exe.");
   }

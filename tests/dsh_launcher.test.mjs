@@ -2031,7 +2031,7 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
         }),
       /symbolic link.*System32/i,
     );
-    for (const badRoot of ["\\\\example\\share\\Windows", "//example/share/Windows", "relative\\Windows", `${fakeSysRoot}/../fake-windows`]) {
+    for (const badRoot of ["\\\\example\\share\\Windows", "//example/share/Windows", "\\/example\\share\\Windows", "/\\example/share/Windows", "relative\\Windows", `${fakeSysRoot}/../fake-windows`]) {
       await assert.rejects(
         () =>
           launcher.provisionPrivatePythonWithUv({
