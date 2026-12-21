@@ -1,12 +1,12 @@
 # Setting up Essay Writer in DeepSeek Harness (`dsh`)
 
-Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin adapter alongside Antigravity App and Grok Bot (powered by the Grok Build CLI). It writes a local, self-contained 5-file bundle outside the repository (`~/.essay-writer/dsh-plugin` by default) that mounts both the writer server (`essay_writer`) and the isolated reviewer server (`essay_reviewer`) over stdio.
+Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin adapter alongside Antigravity App and Grok Bot (powered by the Grok Build CLI). It writes a local, self-contained 8-file bundle outside the repository (`~/.essay-writer/dsh-plugin` by default) that mounts both the writer server (`essay_writer`), the isolated reviewer server (`essay_reviewer`), and the right-sidebar 4-tab companion UI (`essay-writer-ui`).
 
 ## User Setup
 
 ### Requirements
 
-- macOS or Linux (POSIX `fcntl` locking is required; native Windows is not supported).
+- macOS or Linux (full native Windows support is still work-in-progress; DSH CLI discovery, `.exe`/`.cmd` shim safety guards, and UTF-8 bundle writing are cross-platform hardened, while remaining Windows runtime paths are being rolled out incrementally).
 - Python 3.12+ with `essay-writer` installed in its virtual environment — if you have not installed `essay-writer` yet, follow [the Quick Start instructions in README.md](../README.md#other-standard-mcp-hosts-macos--linux) to bootstrap `.venv/bin/essay-writer`.
 - DeepSeek Harness Desktop or the `dsh` CLI (optional during bundle creation — if `dsh` is missing or locked, the bundle is still written cleanly for manual import).
 
@@ -23,18 +23,34 @@ Useful flags:
 | Flag | Purpose |
 | --- | --- |
 | `--dsh-profile NAME` | Target a specific DeepSeek Harness profile (validated against `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, no `..`). Defaults to `$DSH_PROFILE`, then existing non-symlink `desktop`, then `web`, then `desktop`. |
-| `--plugin-dir FOLDER` | Write the 5-file plugin bundle to a custom directory instead of `~/.essay-writer/dsh-plugin` (must not be a symlink or inside the source checkout). |
+| `--plugin-dir FOLDER` | Write the 8-file plugin bundle to a custom directory instead of `~/.essay-writer/dsh-plugin` (must not be a symlink or inside the source checkout). |
 | `--no-reviewer` | Mount only `essay_writer` (`mcp__essay_writer__*`) and omit `essay_reviewer`. |
 
 #### What gets written
 
-`--attach-dsh` atomically writes five files under the bundle directory (refusing symlinks on the directory, `locale/`, and every file):
+`--attach-dsh` atomically writes eight UTF-8 files under the bundle directory in leaf-first order (refusing symlinks on the target directory, ancestors, subdirectories `lib/`, `assets/`, `locale/`, and every written file):
 
-- `package.json` — `@local/essay-writer-mcp` manifest pointing `dsh.bundle.patch` at `./cordis.patch.yml`.
-- `cordis.patch.yml` — inserts `@deepseek-ai/dsh-mcp-client` stdio rows for `essay_writer` (`toolCallTimeoutMs: 300000`) and, unless `--no-reviewer` is passed, `essay_reviewer` (`toolCallTimeoutMs: 120000`), both with `failOnStartupError: true` and an absolute Python interpreter path.
+- `lib/index.js` — Cordis host bridge (`essay-writer-ui`) registering authenticated `POST /api/essay-writer/ui-html`, `POST /api/essay-writer/tools/call`, and `POST /api/essay-writer/open-file` routes.
+- `lib/client.js` — right-sidebar client plugin registering the **Essay Writer** tab and running the SEP-1865 JSON-RPC 2.0 bridge inside a sandboxed `srcdoc` iframe (`sandbox="allow-scripts"`).
+- `assets/sources.html` — self-contained single-file 4-tab companion UI bundle copied directly from packaged `essay_ui` (`load_sources_html(env={})`, zero external fonts or CDNs).
 - `locale/en.json` — display title and tool summary (`mcp__essay_writer__*`, plus `mcp__essay_reviewer__essay_review` when enabled).
 - `icon.svg` — static local quill icon (no scripts or external URLs).
 - `README.md` — DeepSeek Harness workflow and maintenance notes.
+- `cordis.patch.yml` — inserts `@deepseek-ai/dsh-mcp-client` stdio rows for `essay_writer` (`toolCallTimeoutMs: 300000`) and, unless `--no-reviewer` is passed, `essay_reviewer` (`toolCallTimeoutMs: 120000`) with `failOnStartupError: true` and an absolute Python interpreter path, plus the `essay-writer-ui` sidebar bridge plugin row.
+- `package.json` — `@local/essay-writer-mcp` manifest pointing `dsh.bundle.patch` at `./cordis.patch.yml` and exposing `./lib/index.js` and `./lib/client.js`.
+
+### Right-sidebar companion UI & Desktop file opening
+
+Opening the **Essay Writer** tab in DeepSeek Harness's right sidebar shows the full 4-tab companion UI:
+
+- **Progress** — workflow tracker, independent review findings, Decision AI second-check scorecard, and compiled Word deliverables.
+- **Sources** — verified source cards, formatted references, citation status filters, and PDF verification badges.
+- **Writing Sheet** — length-scaled planning notes with autosave/save and skip handoff back to chat.
+- **Draft** — section-by-section draft view with flagged-sentence filtering, inline citation-locked sentence editing, and "Ask in chat" handoff.
+
+On **DeepSeek Harness Desktop**, clicking **Open PDF** (in Sources) or **Open Word File** (in Progress) routes through the authenticated `POST /api/essay-writer/open-file` host endpoint to DSH's `desktopFiles` service. Only local `.pdf` and `.docx` `file://` URIs minted by `essay_ui_sources_state` during the session are accepted (symlinks, non-regular files, other extensions, and remote/UNC paths are refused).
+
+On **web or headless DeepSeek Harness profiles** where `desktopFiles` is unavailable (or `canOpen()` returns `false`), the host returns HTTP `501` and the sidebar bridge maps that to JSON-RPC `-32601`, so the UI calmly hides the Open PDF / Open Word buttons and displays its unsupported notice without errors.
 
 ### Secrets and settings
 
@@ -53,7 +69,7 @@ Other optional helpers are configured outside that 5-key `cordis.patch.yml` forw
 
 ### Manual registration and Electron lock fallback
 
-When `dsh` is found (via `PATH`, `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`, or `DSH_NODE_EXECUTABLE`), `--attach-dsh` runs:
+When `dsh` is found (via `PATH`, `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`, Windows `%LOCALAPPDATA%\Programs\DeepSeek Harness\resources\runtime\cli\bin\dsh.exe`, or `DSH_NODE_EXECUTABLE`), `--attach-dsh` runs:
 
 ```bash
 dsh plugin --profile <profile> add <bundle_dir>
@@ -61,9 +77,10 @@ dsh plugin --profile <profile> add <bundle_dir>
 
 and verifies that `<dsh_home>/profiles/<profile>/package.json` lists `@local/essay-writer-mcp` in both `dependencies` and `dsh.profile.bundles`.
 
-- **`DSH_NODE_EXECUTABLE`:** If `dsh` is not on `PATH` and not in the default `/Applications/DeepSeek Harness.app` path, set `DSH_NODE_EXECUTABLE` to DeepSeek Harness's bundled Node binary so `--attach-dsh` can locate a sibling `cli/bin/dsh` (or `runtime/cli/bin/dsh`) and pass `DSH_NODE_EXECUTABLE` through to the CLI.
+- **`DSH_NODE_EXECUTABLE`:** If `dsh` is not on `PATH` and not in the default app path, set `DSH_NODE_EXECUTABLE` to DeepSeek Harness's bundled Node binary so `--attach-dsh` can locate a sibling `cli/bin/dsh` (or `runtime/cli/bin/dsh`) and pass `DSH_NODE_EXECUTABLE` through to the CLI.
+- **Windows CLI hardening (WIP platform):** On Windows, CLI discovery prefers `dsh.exe` over `dsh.cmd`/`dsh.bat` (rejecting `.ps1`), stops upward walks at system/temp/profile roots, resolves sibling `node.exe` + JS entrypoints without following symlinks when invoking `.cmd` shims, and rejects unsafe batch metacharacters on `cmd.exe /d /s /c` fallback.
 
-If DeepSeek Harness Desktop was already running, reload the Essay Writer plugin or restart DeepSeek Harness Desktop so the updated tools load.
+If DeepSeek Harness Desktop was already running, reload the Essay Writer plugin or restart DeepSeek Harness Desktop so the updated tools and sidebar UI load.
 
 If registration cannot complete automatically, the written bundle stays intact and the command reports `ok: true`, `registered: false`, and a clear `next_step`:
 

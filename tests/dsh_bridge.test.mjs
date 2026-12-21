@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, symlink, truncate, writeFile, mkdir, utimes } from "node:fs/promises";
+import { mkdtemp, realpath, rm, symlink, truncate, writeFile, mkdir, utimes } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import vm from "node:vm";
 
 import * as hostPlugin from "../src/essay_writer/install/dsh_plugin/assets/host.mjs";
@@ -46,7 +46,7 @@ test("host plugin exports Cordis metadata and registers authenticated POST route
   };
 
   hostPlugin.apply(ctx);
-  assert.equal(registered.length, 2);
+  assert.equal(registered.length, 3);
   assert.equal(registered[0].path, "/api/essay-writer/ui-html");
   assert.deepEqual(registered[0].methods, ["POST"]);
   assert.equal(registered[0].requestBody, "buffered");
@@ -56,6 +56,11 @@ test("host plugin exports Cordis metadata and registers authenticated POST route
   assert.deepEqual(registered[1].methods, ["POST"]);
   assert.equal(registered[1].requestBody, "buffered");
   assert.equal(typeof registered[1].fetch, "function");
+
+  assert.equal(registered[2].path, "/api/essay-writer/open-file");
+  assert.deepEqual(registered[2].methods, ["POST"]);
+  assert.equal(registered[2].requestBody, "buffered");
+  assert.equal(typeof registered[2].fetch, "function");
   assert.equal(typeof hooks.dispose, "function");
   hooks.dispose();
 });
@@ -658,11 +663,7 @@ test("client bridge enforces postMessage source+origin, SEP-1865 handshake, noti
   assert.equal("id" in posted[beforeQueued].data, false);
 
   // 5. Unsupported methods return -32601.
-  for (const method of [
-    "com.google.antigravity/toggle-aux-pane",
-    "ui/update-model-context",
-    "unknown/method",
-  ]) {
+  for (const method of ["ui/update-model-context", "unknown/method"]) {
     const before = posted.length;
     await bridge.handleMessageEvent({
       source: iframeWin,
@@ -1070,6 +1071,595 @@ test("client bridge theme detection, probe variable resolution, and debounced to
       structuredContent: { essay_id: "MOD1004AA-2" },
     },
   });
+
+  bridge.dispose();
+});
+
+// ---------------------------------------------------------------------------
+// Desktop file opening (POST /api/essay-writer/open-file & toggle-aux-pane)
+// ---------------------------------------------------------------------------
+
+test("POST /api/essay-writer/open-file mints allowlist strictly from essay_ui_sources_state and enforces desktopFiles + filesystem guards", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "dsh-open-file-"));
+  try {
+    const pdfPath = path.join(dir, "paper.pdf");
+    const eventDocxPath = path.join(dir, "essay-draft.docx");
+    const readyDocxPath = path.join(dir, "essay-final.docx");
+    const unmintedPdfPath = path.join(dir, "secret.pdf");
+    const untrustedNotesPdfPath = path.join(dir, "notes-injected.pdf");
+    const evilShPath = path.join(dir, "payload.sh");
+    const evilAppPath = path.join(dir, "launcher.app");
+    const evilExePath = path.join(dir, "run.exe");
+    const symlinkPdfPath = path.join(dir, "link.pdf");
+    const dirNamedPdfPath = path.join(dir, "folder.pdf");
+
+    await writeFile(pdfPath, "%PDF-1.4\n", "utf8");
+    await writeFile(eventDocxPath, "PK", "utf8");
+    await writeFile(readyDocxPath, "PK", "utf8");
+    await writeFile(unmintedPdfPath, "%PDF-1.4\n", "utf8");
+    await writeFile(untrustedNotesPdfPath, "%PDF-1.4\n", "utf8");
+    await writeFile(evilShPath, "#!/bin/sh\n", "utf8");
+    await writeFile(evilAppPath, "app", "utf8");
+    await writeFile(evilExePath, "MZ", "utf8");
+    await symlink(pdfPath, symlinkPdfPath);
+    await mkdir(dirNamedPdfPath);
+
+    const pdfUri = pathToFileURL(pdfPath).href;
+    const eventDocxUri = pathToFileURL(eventDocxPath).href;
+    const readyDocxUri = pathToFileURL(readyDocxPath).href;
+    const unmintedPdfUri = pathToFileURL(unmintedPdfPath).href;
+    const untrustedNotesPdfUri = pathToFileURL(untrustedNotesPdfPath).href;
+    const evilShUri = pathToFileURL(evilShPath).href;
+    const evilAppUri = pathToFileURL(evilAppPath).href;
+    const evilExeUri = pathToFileURL(evilExePath).href;
+    const symlinkPdfUri = pathToFileURL(symlinkPdfPath).href;
+    const dirNamedPdfUri = pathToFileURL(dirNamedPdfPath).href;
+    const uncPdfUri = "file://attacker/share/doc.pdf";
+    const doubleSlashUncUri = "file:////attacker/share/doc.pdf";
+
+    /** @type {Array<{ req: any, signal: any }>} */
+    const openCalls = [];
+    let canOpenFlag = true;
+    let openImpl = async (req, signal) => {
+      openCalls.push({ req, signal });
+      return { opened: true };
+    };
+
+    const desktopFilesSvc = {
+      canOpen: () => canOpenFlag,
+      open: (req, signal) => openImpl(req, signal),
+    };
+
+    // Use real Python MCP envelope (`structuredContent.data`) AND verify untrusted fields are ignored.
+    let sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: {
+        ok: true,
+        tool: "essay_ui_sources_state",
+        action: "state",
+        data: {
+          sources: [
+            {
+              source_id: "S1",
+              title: untrustedNotesPdfUri,
+              abstract: untrustedNotesPdfUri,
+              notes: untrustedNotesPdfUri,
+              pdf_file_uri: pdfUri,
+            },
+            { source_id: "S2", pdf_file_uri: symlinkPdfUri },
+            { source_id: "S3", pdf_file_uri: dirNamedPdfUri },
+            { source_id: "S4", pdf_file_uri: evilShUri },
+            { source_id: "S5", pdf_file_uri: evilAppUri },
+            { source_id: "S6", pdf_file_uri: uncPdfUri },
+            { source_id: "S7", pdf_file_uri: doubleSlashUncUri },
+            // Extension mismatch (.docx in pdf slot) must not be minted.
+            { source_id: "S8", pdf_file_uri: readyDocxUri },
+          ],
+          activity: {
+            events: [
+              {
+                summary: untrustedNotesPdfUri,
+                deliverables: [
+                  { filename: "essay-draft.docx", file_uri: eventDocxUri },
+                  { filename: "run.exe", file_uri: evilExeUri },
+                ],
+              },
+            ],
+            readiness: {
+              deliverables: [{ filename: "essay-final.docx", file_uri: readyDocxUri }],
+            },
+          },
+        },
+      },
+    };
+
+    let exposeDesktopViaGet = false;
+    const ctx = {
+      connection: { fetch: { register() {} } },
+      tools: {
+        registrations: new Map([
+          [
+            "mcp__essay_writer__essay_ui_sources_state",
+            {
+              async execute() {
+                return sourcesStateResponse;
+              },
+            },
+          ],
+        ]),
+      },
+      get desktopFiles() {
+        return exposeDesktopViaGet ? undefined : desktopFilesSvc;
+      },
+      get(serviceName) {
+        if (exposeDesktopViaGet && serviceName === "desktopFiles") {
+          return desktopFilesSvc;
+        }
+        return undefined;
+      },
+    };
+
+    const handlers = hostPlugin.createHostHandlers(ctx);
+
+    const postOpen = (body, headers = { "Content-Type": "application/json" }) =>
+      handlers.handleOpenFile(
+        new Request("http://local/api/essay-writer/open-file", {
+          method: "POST",
+          headers,
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }),
+      );
+
+    // 1. Method / Content-Type / size / malformed / prototype-pollution checks BEFORE opening.
+    const res405 = await handlers.handleOpenFile(
+      new Request("http://local/api/essay-writer/open-file", { method: "GET" }),
+    );
+    assert.equal(res405.status, 405);
+    assert.equal(res405.headers.get("cache-control"), "no-store");
+
+    for (const ct of ["", "text/plain", "application/json-evil"]) {
+      const res415 = await postOpen({ uri: pdfUri }, ct ? { "Content-Type": ct } : {});
+      assert.equal(res415.status, 415, `expected 415 for ${ct}`);
+      assert.equal(res415.headers.get("cache-control"), "no-store");
+    }
+
+    const hugeBody = JSON.stringify({ uri: "file:///" + "a".repeat(16 * 1024 + 64) + ".pdf" });
+    const res413 = await postOpen(hugeBody);
+    assert.equal(res413.status, 413);
+    assert.equal(res413.headers.get("cache-control"), "no-store");
+
+    for (const badBody of [
+      "{not-json",
+      "[]",
+      '{"uri":123}',
+      '{"uri":""}',
+      '{"uri":"file:///a.pdf","__proto__":{"polluted":true}}',
+      '{"uri":"file:///a.pdf","constructor":"x"}',
+      '{"uri":"file:///a.pdf","prototype":{}}',
+      '{"uri":"file:///a.pdf","nested":{"__proto__":{"x":1}}}',
+    ]) {
+      const res400 = await postOpen(badBody);
+      assert.equal(res400.status, 400, `expected 400 for ${badBody}`);
+      assert.equal(res400.headers.get("cache-control"), "no-store");
+    }
+
+    // 2. Before essay_ui_sources_state runs, even a real local PDF is rejected (403).
+    const resBeforeMint = await postOpen({ uri: pdfUri });
+    assert.equal(resBeforeMint.status, 403);
+    assert.equal(openCalls.length, 0);
+
+    // 3. Call essay_ui_sources_state to mint server allowlist entries.
+    const toolRes = await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal(toolRes.status, 200);
+
+    // 4. Valid minted .pdf and .docx succeed, passing realpath + AbortSignal.
+    const resPdf = await postOpen({ uri: pdfUri });
+    assert.equal(resPdf.status, 200);
+    assert.equal(resPdf.headers.get("cache-control"), "no-store");
+    assert.equal(resPdf.headers.get("x-content-type-options"), "nosniff");
+    assert.deepEqual(await resPdf.json(), { ok: true, opened: true });
+    assert.equal(openCalls.length, 1);
+    assert.equal(openCalls[0].req.path, await realpath(pdfPath));
+    assert.ok(openCalls[0].signal instanceof AbortSignal);
+
+    // Dynamic ctx.get("desktopFiles") lookup also works when ctx.desktopFiles is undefined.
+    exposeDesktopViaGet = true;
+    const resEventDocx = await postOpen({ uri: eventDocxUri });
+    assert.equal(resEventDocx.status, 200);
+    assert.deepEqual(await resEventDocx.json(), { ok: true, opened: true });
+    assert.equal(openCalls[1].req.path, await realpath(eventDocxPath));
+
+    const resReadyDocx = await postOpen({ uri: readyDocxUri });
+    assert.equal(resReadyDocx.status, 200);
+    assert.deepEqual(await resReadyDocx.json(), { ok: true, opened: true });
+    assert.equal(openCalls[2].req.path, await realpath(readyDocxPath));
+    exposeDesktopViaGet = false;
+
+    // 5. Reject unminted, untrusted-field, non-pdf/docx, UNC, symlink, and directory URIs (all 403).
+    const callsBeforeRefusals = openCalls.length;
+    for (const badUri of [
+      unmintedPdfUri,
+      untrustedNotesPdfUri,
+      evilShUri,
+      evilAppUri,
+      evilExeUri,
+      uncPdfUri,
+      doubleSlashUncUri,
+      symlinkPdfUri,
+      dirNamedPdfUri,
+    ]) {
+      const res403 = await postOpen({ uri: badUri });
+      assert.equal(res403.status, 403, `expected 403 for ${badUri}`);
+      assert.equal(res403.headers.get("cache-control"), "no-store");
+    }
+    assert.equal(openCalls.length, callsBeforeRefusals);
+
+    // 6. Opener error returns HTTP 200 { ok: false, isError: true } with paths & stack scrubbed.
+    openImpl = async () => {
+      throw new Error(
+        "Failed to open /Users/student/paper.pdf, /Volumes/Data/paper.pdf, and C:/Users/student/essay.docx\n    at nativeOpen (internal:1:1)",
+      );
+    };
+    const resOpenerErr = await postOpen({ uri: pdfUri });
+    assert.equal(resOpenerErr.status, 200);
+    assert.equal(resOpenerErr.headers.get("cache-control"), "no-store");
+    const errJson = await resOpenerErr.json();
+    assert.equal(errJson.ok, false);
+    assert.equal(errJson.isError, true);
+    assert.equal(errJson.error.code, -32000);
+    assert.ok(!errJson.error.message.includes("/Users/student/paper.pdf"));
+    assert.ok(!errJson.error.message.includes("/Volumes/Data/paper.pdf"));
+    assert.ok(!errJson.error.message.includes("C:/Users/student/essay.docx"));
+    assert.ok(!errJson.error.message.includes("nativeOpen"));
+
+    // Restore opener.
+    openImpl = async (req, signal) => {
+      openCalls.push({ req, signal });
+      return { opened: true };
+    };
+
+    // 7. When desktopFiles.canOpen() === false -> 501 { supported: false, error.code: -32601 }.
+    canOpenFlag = false;
+    const resCanOpenFalse = await postOpen({ uri: pdfUri });
+    assert.equal(resCanOpenFalse.status, 501);
+    assert.equal(resCanOpenFalse.headers.get("cache-control"), "no-store");
+    const canOpenJson = await resCanOpenFalse.json();
+    assert.equal(canOpenJson.supported, false);
+    assert.equal(canOpenJson.error.code, -32601);
+    canOpenFlag = true;
+
+    // 8. When desktopFiles service is absent (web/headless profile) -> 501.
+    const headlessHandlers = hostPlugin.createHostHandlers({
+      connection: { fetch: { register() {} } },
+      tools: { registrations: new Map() },
+    });
+    const resHeadless = await headlessHandlers.handleOpenFile(
+      new Request("http://local/api/essay-writer/open-file", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ uri: pdfUri }),
+      }),
+    );
+    assert.equal(resHeadless.status, 501);
+    assert.equal(resHeadless.headers.get("cache-control"), "no-store");
+    assert.equal((await resHeadless.json()).supported, false);
+
+    // 9. clearCache() / dispose clears allowedFileUris -> previously minted URI returns 403.
+    handlers.clearCache();
+    const resAfterClear = await postOpen({ uri: pdfUri });
+    assert.equal(resAfterClear.status, 403);
+
+    // 10. Flat structuredContent (without .data wrapper) also mints URIs when ok !== false.
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: {
+        sources: [{ pdf_file_uri: pdfUri }],
+        activity: { events: [], readiness: { deliverables: [] } },
+      },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    const resFlat = await postOpen({ uri: pdfUri });
+    assert.equal(resFlat.status, 200);
+    assert.deepEqual(await resFlat.json(), { ok: true, opened: true });
+
+    // 11. Opener returning { opened: false } maps to HTTP 200 { ok: false, isError: true }.
+    openImpl = async () => ({ opened: false });
+    const resOpenedFalse = await postOpen({ uri: pdfUri });
+    assert.equal(resOpenedFalse.status, 200);
+    const openedFalseJson = await resOpenedFalse.json();
+    assert.equal(openedFalseJson.ok, false);
+    assert.equal(openedFalseJson.isError, true);
+    openImpl = async (req, signal) => {
+      openCalls.push({ req, signal });
+      return { opened: true };
+    };
+
+    // 12. Missing file on disk (even if minted) returns 403.
+    const missingPdfUri = pathToFileURL(path.join(dir, "deleted.pdf")).href;
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: { sources: [{ pdf_file_uri: missingPdfUri }] },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal((await postOpen({ uri: missingPdfUri })).status, 403);
+
+    // 13. Error responses from essay_ui_sources_state (isError: true or ok: false) never mint URIs.
+    handlers.clearCache();
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "err" }],
+      isError: true,
+      structuredContent: { ok: false, data: { sources: [{ pdf_file_uri: pdfUri }] } },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    assert.equal((await postOpen({ uri: pdfUri })).status, 403);
+
+    // 14. validateLocalDocumentUri rejects query/hash/control-char/non-file/UNC bypass shapes.
+    for (const bypassUri of [
+      "https://example.com/paper.pdf",
+      "file://attacker/share/paper.pdf",
+      "file:////attacker/share/paper.pdf",
+      `${pdfUri}?download=1`,
+      `${pdfUri}#page=1`,
+      `file:///tmp/bad%00.pdf`,
+      `file:///tmp/bad\n.pdf`,
+      `file:///tmp/.pdf`,
+      `file:///tmp/script.sh`,
+    ]) {
+      assert.equal(hostPlugin.validateLocalDocumentUri(bypassUri), null, `expected null for ${bypassUri}`);
+    }
+
+    // 15. Bounded allowlist evicts oldest entry beyond MAX_ALLOWED_FILE_URIS (2000).
+    handlers.clearCache();
+    const batch = [{ pdf_file_uri: pdfUri }];
+    for (let i = 0; i < hostPlugin.MAX_ALLOWED_FILE_URIS; i += 1) {
+      batch.push({ pdf_file_uri: pathToFileURL(path.join(dir, `filler-${i}.pdf`)).href });
+    }
+    sourcesStateResponse = {
+      content: [{ type: "text", text: "ok" }],
+      isError: false,
+      structuredContent: { sources: batch },
+    };
+    await handlers.handleToolCall(
+      new Request("http://local/api/essay-writer/tools/call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "essay_ui_sources_state", arguments: {} }),
+      }),
+    );
+    // pdfUri was inserted first and pushed out by 2000 subsequent entries.
+    assert.equal((await postOpen({ uri: pdfUri })).status, 403);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("client bridge forwards com.google.antigravity/toggle-aux-pane to api/essay-writer/open-file and maps 501/200/errors", async () => {
+  const plugin = clientModule.createEssayWriterClientPlugin(() => ({}));
+  const { createRpcBridge } = plugin._internals;
+
+  /** @type {any[]} */
+  const posted = [];
+  const iframeWin = {
+    postMessage(data) {
+      posted.push(data);
+    },
+  };
+
+  /** @type {Array<{ url: string, init: any }>} */
+  const fetchCalls = [];
+  /** @type {(url: string, init: any) => Promise<Response>} */
+  let nextFetch = async () =>
+    new Response(JSON.stringify({ ok: true, opened: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+
+  const bridge = createRpcBridge({
+    ctx: { inject() {} },
+    getIframeWindow: () => iframeWin,
+    getSessionId: () => "s1",
+    fetchFn: (url, init) => {
+      fetchCalls.push({ url: String(url), init });
+      return nextFetch(String(url), init);
+    },
+  });
+
+  // 1. Invalid params -> JSON-RPC -32602 without calling fetch.
+  for (const [id, params] of [
+    [1, null],
+    [2, { tabType: "other", uri: "file:///tmp/a.pdf" }],
+    [3, { tabType: "fileView", uri: "https://example.com/a.pdf" }],
+    [4, { tabType: "fileView", uri: "file:///" + "a".repeat(4100) + ".pdf" }],
+  ]) {
+    const before = posted.length;
+    await bridge.handleMessageEvent({
+      source: iframeWin,
+      origin: "null",
+      data: { jsonrpc: "2.0", id, method: "com.google.antigravity/toggle-aux-pane", params },
+    });
+    assert.equal(posted[before].id, id);
+    assert.equal(posted[before].error.code, -32602);
+  }
+  assert.equal(fetchCalls.length, 0);
+
+  // 2. Host returns 501 (desktopFiles unavailable / canOpen() false) -> JSON-RPC -32601.
+  nextFetch = async () =>
+    new Response(
+      JSON.stringify({
+        supported: false,
+        error: { code: -32601, message: "Desktop file opening is not available in this host." },
+      }),
+      { status: 501, headers: { "Content-Type": "application/json" } },
+    );
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-501",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/paper.pdf" },
+    },
+  });
+  assert.equal(fetchCalls.length, 1);
+  assert.equal(fetchCalls[0].url, "api/essay-writer/open-file");
+  assert.equal(fetchCalls[0].init.method, "POST");
+  assert.equal(fetchCalls[0].init.headers["Content-Type"], "application/json");
+  assert.deepEqual(JSON.parse(fetchCalls[0].init.body), { uri: "file:///tmp/paper.pdf" });
+  const r501 = posted.find((m) => m.id === "open-501");
+  assert.equal(r501.error.code, -32601);
+
+  // 3. Host returns 200 { ok: true, opened: true } -> { result: { isError: false } }.
+  nextFetch = async () =>
+    new Response(JSON.stringify({ ok: true, opened: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-ok",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/essay.docx" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-ok"),
+    { jsonrpc: "2.0", id: "open-ok", result: { isError: false } },
+  );
+
+  // 4. Host returns 403 / 200 { ok: false, isError: true } / network error -> { result: { isError: true } }.
+  nextFetch = async () =>
+    new Response(JSON.stringify({ ok: false, isError: true, error: { code: -32602, message: "Denied" } }), {
+      status: 403,
+      headers: { "Content-Type": "application/json" },
+    });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-403",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/unminted.pdf" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-403"),
+    { jsonrpc: "2.0", id: "open-403", result: { isError: true } },
+  );
+
+  nextFetch = async () =>
+    new Response(JSON.stringify({ ok: false, isError: true, error: { code: -32000, message: "Failed" } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-fail",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/broken.pdf" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-fail"),
+    { jsonrpc: "2.0", id: "open-fail", result: { isError: true } },
+  );
+
+  nextFetch = async () => {
+    throw new Error("network down");
+  };
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "open-net",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/net.pdf" },
+    },
+  });
+  assert.deepEqual(
+    posted.find((m) => m.id === "open-net"),
+    { jsonrpc: "2.0", id: "open-net", result: { isError: true } },
+  );
+
+  // 5. Per-URI in-flight guard suppresses duplicate rapid clicks for the same URI.
+  /** @type {((res: Response) => void) | null} */
+  let releaseOpen = null;
+  const callsBeforeDup = fetchCalls.length;
+  nextFetch = () =>
+    new Promise((resolve) => {
+      releaseOpen = resolve;
+    });
+  const firstOpen = bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "dup-1",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/double-click.pdf" },
+    },
+  });
+  await bridge.handleMessageEvent({
+    source: iframeWin,
+    origin: "null",
+    data: {
+      jsonrpc: "2.0",
+      id: "dup-2",
+      method: "com.google.antigravity/toggle-aux-pane",
+      params: { tabType: "fileView", uri: "file:///tmp/double-click.pdf" },
+    },
+  });
+  assert.equal(fetchCalls.length, callsBeforeDup + 1, "duplicate in-flight open must not spawn second fetch");
+  assert.deepEqual(
+    posted.find((m) => m.id === "dup-2"),
+    { jsonrpc: "2.0", id: "dup-2", result: { isError: false } },
+  );
+  releaseOpen(
+    new Response(JSON.stringify({ ok: true, opened: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  await firstOpen;
+  assert.deepEqual(
+    posted.find((m) => m.id === "dup-1"),
+    { jsonrpc: "2.0", id: "dup-1", result: { isError: false } },
+  );
 
   bridge.dispose();
 });
