@@ -585,3 +585,117 @@ def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_
     assert oa_rec["authors"][-1] == "Final Author"
     assert oa_rec["container"] == "Open Journal"
     assert oa_rec["publisher"] == "Host Org"
+
+
+def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch):
+    from essay_writer.research import resolvers, search
+    from essay_writer.research.oa_links import (
+        extract_openalex_oa_urls,
+        extract_unpaywall_oa_urls,
+    )
+
+    assert "locations" in resolvers._SNOWBALL_SEED_SELECT.split(",")
+    assert "locations" in resolvers._SNOWBALL_WORK_SELECT.split(",")
+
+    work = {
+        "best_oa_location": {
+            "pdf_url": "https://publisher.example/article.pdf",
+            "landing_page_url": "https://publisher.example/article",
+            "is_oa": True,
+        },
+        "locations": [
+            {
+                "pdf_url": None,
+                "landing_page_url": "https://closed.example/paywall",
+                "is_oa": False,
+            },
+            {
+                "pdf_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/main.pdf",
+                "landing_page_url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/",
+                "is_oa": True,
+            },
+            {
+                "pdf_url": "javascript:alert(1)",
+                "landing_page_url": "https://arxiv.org/abs/2401.00001",
+                "is_oa": True,
+            },
+            {
+                "pdf_url": "https://bad.example/ctrl\n.pdf",
+                "landing_page_url": "https://zenodo.org/records/123",
+                "is_oa": True,
+            },
+        ],
+        "open_access": {"is_oa": True, "oa_url": "https://publisher.example/oa-entry"},
+    }
+    mirrors = extract_openalex_oa_urls(work, limit=5)
+    assert mirrors == [
+        "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/main.pdf",
+        "https://publisher.example/article.pdf",
+        "https://arxiv.org/abs/2401.00001",
+        "https://zenodo.org/records/123",
+        "https://publisher.example/oa-entry",
+    ]
+
+    unpaywall_payload = {
+        "best_oa_location": {
+            "url_for_pdf": "https://publisher.example/up.pdf",
+            "url_for_landing_page": "https://publisher.example/up",
+        },
+        "oa_locations": [
+            {
+                "url_for_pdf": "https://europepmc.org/articles/PMC99/pdf/x.pdf",
+                "url_for_landing_page": "https://europepmc.org/article/PMC/99",
+            },
+            {
+                "url_for_pdf": "https://repository.uni.ac.uk/id/1/paper.pdf",
+                "url_for_landing_page": "https://repository.uni.ac.uk/id/1",
+            },
+        ],
+    }
+    up_mirrors = extract_unpaywall_oa_urls(unpaywall_payload, limit=5)
+    assert up_mirrors[:3] == [
+        "https://europepmc.org/articles/PMC99/pdf/x.pdf",
+        "https://repository.uni.ac.uk/id/1/paper.pdf",
+        "https://publisher.example/up.pdf",
+    ]
+
+    hit: dict[str, Any] = {}
+    search._copy_openalex_urls(hit, work)
+    assert hit["oa_url"] == "https://publisher.example/oa-entry"
+    assert hit["pdf_url"] == "https://publisher.example/article.pdf"
+    assert hit["oa_urls"][0] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/main.pdf"
+
+    # Unpaywall mirrors merge into _card_hits_for_summary even when OpenAlex already has oa_url.
+    card = {
+        "openalex": {
+            "hits": [
+                {
+                    "title": "Mirror Test",
+                    "doi": "10.1000/mirror",
+                    "oa_url": "https://publisher.example/oa-entry",
+                    "oa_urls": ["https://publisher.example/oa-entry"],
+                }
+            ]
+        },
+        "consensus": {"hits": []},
+        "unpaywall": [
+            {
+                "doi": "10.1000/mirror",
+                "oa_url": "https://publisher.example/up.pdf",
+                "oa_urls": up_mirrors,
+            }
+        ],
+    }
+    merged_hits = search._card_hits_for_summary(card)
+    assert len(merged_hits) == 1
+    assert merged_hits[0]["oa_url"] == "https://publisher.example/oa-entry"
+    assert "https://europepmc.org/articles/PMC99/pdf/x.pdf" in merged_hits[0]["oa_urls"]
+    assert "https://repository.uni.ac.uk/id/1/paper.pdf" in merged_hits[0]["oa_urls"]
+
+    # resolvers.unpaywall_lookup keeps primary url and adds oa_urls.
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(resolvers, "_lookup_json", lambda _url: unpaywall_payload)
+    rec = resolvers.unpaywall_lookup("10.1000/mirror", "student@example.org")
+    assert rec is not None
+    assert rec["url"] == "https://publisher.example/up"
+    assert rec["oa_urls"][0] == "https://europepmc.org/articles/PMC99/pdf/x.pdf"

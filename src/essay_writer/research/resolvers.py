@@ -32,6 +32,7 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.research import registry_parse, safe_url
+from essay_writer.research.oa_links import extract_unpaywall_oa_urls
 from essay_writer.research.registry_parse import (
     crossref_retraction_info,
     pinned_hosts_for_url,
@@ -499,10 +500,17 @@ def unpaywall_lookup(doi: str, email: str) -> LookupRecord | None:
     if payload is None:
         return None
     best = payload.get("best_oa_location") or {}
+    mirrors = extract_unpaywall_oa_urls(payload, limit=5)
     if isinstance(best, dict):
         landing = best.get("url_for_landing_page") or best.get("url")
         if isinstance(landing, str) and landing.strip():
-            return {"url": landing.strip()}
+            clean_landing = landing.strip()
+            record: LookupRecord = {"url": clean_landing}
+            if mirrors and (len(mirrors) > 1 or mirrors[0] != clean_landing):
+                record["oa_urls"] = mirrors
+            return record
+    if mirrors:
+        return {"url": mirrors[0], "oa_urls": mirrors}
     return None
 
 
@@ -744,11 +752,11 @@ _SNOWBALL_MAX_TOPIC_CHARS: Final[int] = 120
 MAX_ABSTRACT_CHARS: Final[int] = 20_000
 _SNOWBALL_SEED_SELECT: Final[str] = (
     "id,doi,title,publication_year,cited_by_count,referenced_works,"
-    "cited_by_api_url,authorships,primary_location,open_access,best_oa_location,is_retracted"
+    "cited_by_api_url,authorships,primary_location,locations,open_access,best_oa_location,is_retracted"
 )
 _SNOWBALL_WORK_SELECT: Final[str] = (
     "id,doi,title,publication_year,cited_by_count,authorships,"
-    "primary_location,primary_topic,open_access,best_oa_location,is_retracted,abstract_inverted_index"
+    "primary_location,locations,primary_topic,open_access,best_oa_location,is_retracted,abstract_inverted_index"
 )
 _OPENALEX_WORK_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:https?://openalex\.org/)?(W\d{1,15})$",
