@@ -35,7 +35,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 DEFAULT_REPO = "4zhmv6zvj2-afk/essay-writer"
-LOOK_STAGE6 = "The draft is saved in Word."
 ESSAY_SENTINEL = "The fisheries opening stayed on the page."
 PATH_SENTINEL = "/Users/student/essay.txt"
 OLD_STATE = b'{"kept": 1}\n'

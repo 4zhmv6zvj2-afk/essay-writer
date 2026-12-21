@@ -16,9 +16,9 @@ results, files on disk, Word XML) rather than implementation details.
 ./.venv/bin/python tools/update_prompt_snapshot.py --check
 ```
 
-The whole suite passes on macOS and Linux. The terminal-backed tests need a
-real terminal (see `tests/pty_support.py`) and skip where the host refuses a
-pty. Duration depends on the machine and on how many pty cases run.
+The whole suite passes on macOS, Linux, and Windows. The terminal-backed tests
+need a real terminal (see `tests/pty_support.py`) and skip where the host
+refuses a pty. Duration depends on the machine and on how many pty cases run.
 
 ## Coverage
 
@@ -36,12 +36,12 @@ number, which moves with the code. Configuration lives in `pyproject.toml`:
 `fail_under = 83`. Use `--cov-report=term-missing` locally to see the uncovered
 lines.
 
-CI runs the suite on Ubuntu and macOS, then builds the sdist and wheel, installs
-the wheel into a clean environment, extracts the sdist, requires it to carry
-every tracked file, builds a wheel from it that must be byte-identical to the
-checkout wheel, and runs the suite from the extracted sdist. From 0.9.19,
-signing is part of the release flow again. A release is signed after that
-artifact run passes. The release workflow repeats the sdist checks before
+CI runs the suite on Ubuntu, macOS, and Windows, then builds the sdist and
+wheel, installs the wheel into a clean environment, extracts the sdist,
+requires it to carry every tracked file, builds a wheel from it that must be
+byte-identical to the checkout wheel, and runs the suite from the extracted
+sdist. From 0.9.19, signing is part of the release flow again. A release is
+signed after that artifact run passes. The release workflow repeats the sdist checks before
 signing. Releases 0.9.15 through 0.9.18 shipped the wheel, the sdist, and
 `SHA256SUMS`. Those releases were not signed. A separate reproduce workflow
 rebuilds a published release from its tag with the pinned toolchain and
