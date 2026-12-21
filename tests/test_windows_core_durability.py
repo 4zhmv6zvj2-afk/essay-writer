@@ -23,16 +23,22 @@ from decision_model.cache import HardenedFileCacheStore
 from essay_writer.diagnostics import incident, operator_event
 from essay_writer.workspace import durable, setup_store
 
+_REPO = Path(__file__).resolve().parents[1]
+_SRC = _REPO / "src"
+
 
 def _run_python(code: str, *args: str) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
-    env.pop("PYTHONPATH", None)
+    env["PYTHONPATH"] = str(_SRC)
     return subprocess.run(
         [sys.executable, "-c", code, *args],
+        cwd=_REPO,
         env=env,
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=60,
     )
 
@@ -305,7 +311,7 @@ with cache._cross_process_lock(Path(sys.argv[1])):
 
     entered = threading.Event()
     done = threading.Event()
-    child_rc: list[int] = []
+    child_results: list[subprocess.CompletedProcess[str]] = []
 
     def _holder() -> None:
         with cache._cross_process_lock(lock_path):
@@ -318,19 +324,28 @@ with cache._cross_process_lock(Path(sys.argv[1])):
     t_start = time.monotonic()
 
     def _waiter() -> None:
-        proc = _run_python(child, str(lock_path))
-        child_rc.append(proc.returncode)
+        child_results.append(_run_python(child, str(lock_path)))
 
     w = threading.Thread(target=_waiter)
     w.start()
-    time.sleep(0.55)
-    # Child must still be blocked while parent holds the lock.
-    assert w.is_alive()
-    done.set()
-    t.join(timeout=5)
-    w.join(timeout=10)
+    try:
+        time.sleep(0.55)
+        # Child must still be blocked while parent holds the lock.
+        early = child_results[0] if child_results else None
+        assert w.is_alive(), (
+            f"child waiter exited early: rc={early.returncode if early else None} "
+            f"stdout={early.stdout if early else ''!r} stderr={early.stderr if early else ''!r}"
+        )
+    finally:
+        done.set()
+        t.join(timeout=5)
+        w.join(timeout=10)
     assert time.monotonic() - t_start >= 0.5
-    assert child_rc == [2]
+    assert len(child_results) == 1
+    proc = child_results[0]
+    assert proc.returncode == 2, (
+        f"unexpected child rc={proc.returncode} stdout={proc.stdout!r} stderr={proc.stderr!r}"
+    )
 
 
 def _win32_acl_report(path: Path) -> dict[str, Any]:
