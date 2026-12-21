@@ -1976,6 +1976,14 @@ body {
   outline-offset: 1px;
 }
 
+.draft-sent-inline-readonly {
+  cursor: default;
+}
+
+.draft-sent-inline-readonly:hover {
+  background: transparent;
+}
+
 .draft-sent-inline-flagged {
   background: var(--ui-bg-danger);
   border-bottom: 2px solid var(--ui-text-danger);
@@ -2042,6 +2050,14 @@ body {
 .draft-sent-btn:focus-visible {
   outline: 2px solid var(--ui-ring-primary);
   outline-offset: 1px;
+}
+
+.draft-sent-btn-readonly {
+  cursor: default;
+}
+
+.draft-sent-btn-readonly:hover {
+  background: var(--ui-bg-secondary);
 }
 
 .draft-sent-flagged {
