@@ -49,6 +49,7 @@ import {
   buildDraftModelContextText,
   buildDraftReviewMessage,
   findSentenceInPayload,
+  isDraftSentenceInteractive,
   normalizeSingleLineEdit,
   parseDraftPayload,
   renderDraftTab,
@@ -1938,15 +1939,18 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
       Boolean(payload.phase) ||
       payload.read_only ||
       payload.review_passed !== null;
-  if (!payload.essay_title && !payload.essay_question && !hasMeta) {
+  const normalizeHeaderText = (value: string): string => value.trim().replace(/\s+/g, " ");
+  const titleText = payload.essay_title.trim();
+  const questionText = payload.essay_question.trim();
+  if (!titleText && !questionText && !hasMeta) {
     return null;
   }
   const header = el("section", "essay-header");
-  if (payload.essay_title) {
-    header.appendChild(el("h2", "essay-title", payload.essay_title));
+  if (titleText) {
+    header.appendChild(el("h2", "essay-title", titleText));
   }
-  if (payload.essay_question) {
-    header.appendChild(el("p", "essay-question", payload.essay_question));
+  if (questionText && normalizeHeaderText(questionText) !== normalizeHeaderText(titleText)) {
+    header.appendChild(el("p", "essay-question", questionText));
   }
   if (hasMeta) {
     const meta = el("div", "essay-meta");
@@ -3819,6 +3823,7 @@ async function fetchDraftState(
       setNotice(t(currentLang, "draft.loadError"), "error");
       return;
     }
+    const prevReadOnly = Boolean(draftPayload?.read_only);
     const essayChanged = draftEssayId !== parsed.active_essay_id;
     const prevSelected = draftSelectedKey
       ? findSentenceInPayload(draftPayload, draftSelectedKey)
@@ -3838,7 +3843,7 @@ async function fetchDraftState(
       void clearDraftModelContext();
     } else if (draftSelectedKey) {
       const nextSelected = findSentenceInPayload(parsed, draftSelectedKey);
-      if (!nextSelected) {
+      if (!nextSelected || !isDraftSentenceInteractive(parsed, nextSelected)) {
         draftSelectedKey = null;
         draftEditDirty = false;
         if (options.keepEditError) {
@@ -3852,7 +3857,9 @@ async function fetchDraftState(
           ? `${prevSelected.display_text}\n${prevSelected.notes.length}\n${prevSelected.citation_summary}`
           : "";
         const nextSig = `${nextSelected.display_text}\n${nextSelected.notes.length}\n${nextSelected.citation_summary}`;
-        if (prevSig !== nextSig && activeTab === "draft" && !parsed.read_only) {
+        if (!prevReadOnly && parsed.read_only) {
+          void clearDraftModelContext();
+        } else if (prevSig !== nextSig && activeTab === "draft" && !parsed.read_only) {
           void syncDraftModelContext(nextSelected);
         }
         if (
@@ -4144,6 +4151,9 @@ function render(): void {
         void runDraftStageAction(kind);
       },
       onSelectSentence: (sent, fromKeyboard = false) => {
+        if (draftPayload && !isDraftSentenceInteractive(draftPayload, sent)) {
+          return;
+        }
         draftSelectedKey = { sectionId: sent.section_id, sentenceId: sent.sentence_id };
         draftEditText = sent.prose_text;
         draftEditDirty = false;

@@ -1829,6 +1829,9 @@ def test_compiled_sources_html_visual_and_layout_contract() -> None:
     assert tab_row_match is not None
     assert "flex-wrap:nowrap" in tab_row_match.group(1)
 
+    assert ".draft-sent-inline-readonly{" in css
+    assert ".draft-sent-btn-readonly{" in css
+
 
 def test_compiled_sources_html_a11y_and_locale_contract() -> None:
     from essay_ui import load_sources_html

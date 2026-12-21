@@ -378,6 +378,16 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
   };
 }
 
+export function isDraftSentenceInteractive(
+  payload: Pick<DraftViewPayload, "read_only">,
+  sent: Pick<DraftSentenceView, "notes" | "citation_summary">,
+): boolean {
+  if (!payload.read_only) {
+    return true;
+  }
+  return sent.notes.length > 0 || sent.citation_summary.trim().length > 0;
+}
+
 export function findSentenceInPayload(
   payload: DraftViewPayload | null,
   key: { sectionId: string; sentenceId: string } | null,
@@ -854,7 +864,11 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
     wrap.appendChild(draftEl("div", "draft-truncated", t(lang, "draft.truncated")));
   }
 
-  const selectedSentence = findSentenceInPayload(payload, selectedKey);
+  const rawSelectedSentence = findSentenceInPayload(payload, selectedKey);
+  const selectedSentence =
+    rawSelectedSentence && isDraftSentenceInteractive(payload, rawSelectedSentence)
+      ? rawSelectedSentence
+      : null;
   const effectiveDrawerMode: DraftDrawerMode = canSendMessage ? drawerMode : "edit";
   const effectiveScope: DraftAskScope =
     isFiltered || effectiveDrawerMode === "edit" || payload.read_only ? "sentence" : askScope;
@@ -886,6 +900,15 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
 
       const sentList = draftEl("div", "draft-sent-list");
       for (const sent of para.sentences) {
+        const interactive = isDraftSentenceInteractive(payload, sent);
+        if (!interactive) {
+          const item = draftEl("div", "draft-sent-btn draft-sent-btn-readonly");
+          item.dataset.sectionId = sent.section_id;
+          item.dataset.sentenceId = sent.sentence_id;
+          item.appendChild(draftEl("span", "draft-sent-text", sent.display_text));
+          sentList.appendChild(item);
+          continue;
+        }
         const isSelected =
           selectedKey !== null &&
           selectedKey.sectionId === sent.section_id &&
@@ -954,6 +977,15 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
       para.sentences.forEach((sent, sIdx) => {
         if (sIdx > 0) {
           prose.appendChild(document.createTextNode(" "));
+        }
+        const interactive = isDraftSentenceInteractive(payload, sent);
+        if (!interactive) {
+          const span = draftEl("span", "draft-sent-inline draft-sent-inline-readonly");
+          span.dataset.sectionId = sent.section_id;
+          span.dataset.sentenceId = sent.sentence_id;
+          appendSentenceTextWithCitations(span, sent);
+          prose.appendChild(span);
+          return;
         }
         const isSelected =
           selectedKey !== null &&
