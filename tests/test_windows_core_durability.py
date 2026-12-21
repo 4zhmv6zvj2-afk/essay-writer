@@ -354,12 +354,18 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
         "$target = $env:ACL_TARGET_PATH; "
         "if ([string]::IsNullOrWhiteSpace($target)) { throw 'ACL_TARGET_PATH is empty' }; "
-        "$acl = Get-Acl -LiteralPath $target -ErrorAction Stop; "
-        "if ($null -eq $acl) { throw ('Get-Acl returned null for ' + $target) }; "
+        "if ([System.IO.Directory]::Exists($target)) { "
+        "  $acl = [System.IO.Directory]::GetAccessControl($target); "
+        "} elseif ([System.IO.File]::Exists($target)) { "
+        "  $acl = [System.IO.File]::GetAccessControl($target); "
+        "} else { "
+        "  throw ('Path does not exist: ' + $target); "
+        "}; "
         "$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
-        "$rules = @($acl.Access | ForEach-Object { "
+        "$rawRules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]); "
+        "$rules = @($rawRules | ForEach-Object { "
         "  [PSCustomObject]@{ "
-        "    Sid = $_.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; "
+        "    Sid = $_.IdentityReference.Value; "
         "    Rights = $_.FileSystemRights.ToString(); "
         "    Type = $_.AccessControlType.ToString(); "
         "    IsInherited = [bool]$_.IsInherited "
@@ -368,13 +374,17 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
         "[PSCustomObject]@{ "
         "  CurrentUserSid = $me; "
         "  AreAccessRulesProtected = [bool]$acl.AreAccessRulesProtected; "
-        "  Sddl = $acl.Sddl; "
+        "  Sddl = $acl.GetSecurityDescriptorSddlForm("
+        "    [System.Security.AccessControl.AccessControlSections]::Access"
+        "  ); "
         "  Rules = $rules "
         "} | ConvertTo-Json -Depth 4 -Compress"
     )
+    env = {k: v for k, v in os.environ.items() if k.casefold() != "psmodulepath"}
+    env["ACL_TARGET_PATH"] = str(path)
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
-        env={**os.environ, "ACL_TARGET_PATH": str(path)},
+        env=env,
         check=False,
         capture_output=True,
         text=True,
@@ -383,7 +393,7 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
         timeout=30,
     )
     assert proc.returncode == 0 and not proc.stderr.strip(), (
-        f"Get-Acl failed for {path.name} ({path}) "
+        f"ACL check failed for {path.name} ({path}) "
         f"(rc={proc.returncode}): stderr={proc.stderr!r} stdout={proc.stdout!r}"
     )
     return json.loads(proc.stdout)
