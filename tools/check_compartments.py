@@ -4,14 +4,15 @@ Enforces five static repository invariants using only the Python 3.12+ standard
 library and without invoking git, so the check behaves identically in checkouts,
 worktrees, and extracted sdists:
 
-1. Default-deny compartment import matrix (including function/class bodies and
-   ``if TYPE_CHECKING:`` blocks) with an automatic downward ratchet when
-   ``strict_no_stale=True``.
+1. Default-deny compartment import matrix (including function/class bodies,
+   star imports, and ``if TYPE_CHECKING:`` blocks) with an automatic downward
+   ratchet when ``strict_no_stale=True``.
 2. Three-way host plugin quarantine between ``install/dsh_plugin``,
    ``install/antigravity_plugin``, and ``install/first_run_host``, plus a narrow
    external ``install(core)`` seam allowlist.
 3. Zero dynamic import backdoors under ``src/`` (``__import__``,
-   ``import_module``, ``spec_from_file_location``, ``module_from_spec``).
+   ``import_module``, ``spec_from_file_location``, ``module_from_spec``,
+   including aliases and non-call references).
 4. Strict JS/TS file location lock across the repository.
 5. Host-neutrality lock on shared UI code under ``src/essay_ui/`` and
    ``ui/sources/src/``.
@@ -76,6 +77,12 @@ HOST_PLUGIN_COMPARTMENTS: frozenset[str] = frozenset(
 )
 
 INSTALL_COMPARTMENTS: frozenset[str] = HOST_PLUGIN_COMPARTMENTS | frozenset({"install(core)"})
+
+KNOWN_COMPARTMENTS: frozenset[str] = (
+    frozenset({"camp_cite", "decision_model", "essay_ui", "essay_writer(root)"})
+    | INSTALL_COMPARTMENTS
+    | (KNOWN_ESSAY_WRITER_SUBPACKAGES - frozenset({"install"}))
+)
 
 ALLOWED_COMPARTMENT_EDGES: dict[str, frozenset[str]] = {
     "_vendor": frozenset(),
@@ -223,7 +230,7 @@ ALLOWED_EXTERNAL_INSTALL_SEAMS: frozenset[str] = frozenset(
     }
 )
 
-_PRUNED_DIRS: frozenset[str] = frozenset(
+_ALWAYS_PRUNED_DIR_NAMES: frozenset[str] = frozenset(
     {
         ".git",
         ".mypy_cache",
@@ -231,25 +238,49 @@ _PRUNED_DIRS: frozenset[str] = frozenset(
         ".ruff_cache",
         ".venv",
         "__pycache__",
-        "build",
-        "dist",
         "local-references",
-        "node_modules",
     }
 )
+_ROOT_PRUNED_DIRS: frozenset[str] = frozenset({"build", "dist", "node_modules"})
+_SCOPED_PRUNED_DIRS: frozenset[str] = frozenset({"ui/sources/node_modules"})
 
-_JS_TS_SUFFIXES: frozenset[str] = frozenset({".cjs", ".js", ".mjs", ".ts", ".tsx"})
+_JS_TS_SUFFIXES: frozenset[str] = frozenset(
+    {".cjs", ".cts", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"}
+)
 _UI_SOURCE_SUFFIXES: frozenset[str] = _JS_TS_SUFFIXES | frozenset({".css", ".html"})
+# Use alphanumeric boundaries rather than \b so underscore-joined identifiers (e.g. dsh_plugin) match.
 _UI_FORBIDDEN_HOST_RE: re.Pattern[str] = re.compile(
-    r"\b(dsh|deepseek|cordis|grok)\b", re.IGNORECASE
+    r"(?<![A-Za-z0-9])(dsh|deepseek|cordis|grok)(?![A-Za-z0-9])", re.IGNORECASE
 )
 _DYNAMIC_IMPORT_NAMES: frozenset[str] = frozenset(
     {"__import__", "import_module", "module_from_spec", "spec_from_file_location"}
 )
 
 
-def _should_prune_dir(name: str) -> bool:
-    return name in _PRUNED_DIRS or name.endswith(".egg-info")
+def _should_prune_dir(rel_path: str, name: str) -> bool:
+    if name in _ALWAYS_PRUNED_DIR_NAMES or name.endswith(".egg-info"):
+        return True
+    return rel_path in _ROOT_PRUNED_DIRS or rel_path in _SCOPED_PRUNED_DIRS
+
+
+def _filter_walk_dirs(
+    dirpath: str,
+    dirnames: list[str],
+    root: Path,
+    violations: list[str],
+) -> None:
+    base = Path(dirpath)
+    kept: list[str] = []
+    for name in sorted(dirnames):
+        child = base / name
+        rel_path = child.relative_to(root).as_posix()
+        if _should_prune_dir(rel_path, name):
+            continue
+        if child.is_symlink():
+            violations.append(f"SYMLINK DIRECTORY VIOLATION: {rel_path}")
+            continue
+        kept.append(name)
+    dirnames[:] = kept
 
 
 def _module_name_from_src_rel(rel_parts: tuple[str, ...]) -> tuple[str, bool]:
@@ -344,8 +375,18 @@ def _closest_known_module(name: str, known_modules: set[str]) -> str | None:
     return None
 
 
-def _check_host_quarantine_matrix() -> list[str]:
+def _check_matrix_structure() -> list[str]:
     violations: list[str] = []
+    for src_comp, targets in sorted(ALLOWED_COMPARTMENT_EDGES.items()):
+        if src_comp not in KNOWN_COMPARTMENTS:
+            violations.append(f"INVALID COMPARTMENT MATRIX: unknown source compartment {src_comp}")
+        for dst_comp in sorted(targets):
+            if dst_comp not in KNOWN_COMPARTMENTS:
+                violations.append(
+                    f"INVALID COMPARTMENT MATRIX: unknown target compartment {src_comp} -> {dst_comp}"
+                )
+            elif dst_comp == src_comp:
+                violations.append(f"INVALID COMPARTMENT MATRIX: self-edge {src_comp} -> {dst_comp}")
     for src_comp in sorted(HOST_PLUGIN_COMPARTMENTS):
         forbidden = sorted(
             ALLOWED_COMPARTMENT_EDGES.get(src_comp, frozenset()) & HOST_PLUGIN_COMPARTMENTS
@@ -366,7 +407,7 @@ def _collect_python_sources(
     if not src_dir.is_dir():
         return modules, packages, violations
     for dirpath, dirnames, filenames in os.walk(src_dir):
-        dirnames[:] = sorted(name for name in dirnames if not _should_prune_dir(name))
+        _filter_walk_dirs(dirpath, dirnames, root, violations)
         for filename in sorted(filenames):
             if not filename.endswith(".py"):
                 continue
@@ -409,7 +450,7 @@ def _is_allowed_js_ts_path(rel_path: str) -> bool:
 def _check_js_ts_locations(root: Path) -> list[str]:
     violations: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(name for name in dirnames if not _should_prune_dir(name))
+        _filter_walk_dirs(dirpath, dirnames, root, violations)
         for filename in sorted(filenames):
             path = Path(dirpath) / filename
             if path.suffix.lower() not in _JS_TS_SUFFIXES:
@@ -430,7 +471,7 @@ def _check_ui_host_neutrality(root: Path) -> list[str]:
         if not base.is_dir():
             continue
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(name for name in dirnames if not _should_prune_dir(name))
+            _filter_walk_dirs(dirpath, dirnames, root, violations)
             for filename in sorted(filenames):
                 path = Path(dirpath) / filename
                 if path.suffix.lower() not in suffixes:
@@ -455,14 +496,15 @@ def _import_targets_for_node(
     node: ast.Import | ast.ImportFrom,
     known_modules: set[str],
     packages: set[str],
-) -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
-    seen: set[str] = set()
+) -> list[tuple[str, str, bool]]:
+    found: list[tuple[str, str, bool]] = []
+    seen: set[tuple[str, bool]] = set()
 
-    def record(raw_target: str, detail: str) -> None:
-        if raw_target not in seen:
-            seen.add(raw_target)
-            found.append((raw_target, detail))
+    def record(raw_target: str, detail: str, *, is_star: bool = False) -> None:
+        key = (raw_target, is_star)
+        if key not in seen:
+            seen.add(key)
+            found.append((raw_target, detail, is_star))
 
     if isinstance(node, ast.Import):
         for alias in node.names:
@@ -472,8 +514,6 @@ def _import_targets_for_node(
         return found
 
     base = _resolve_import_from_base(current_module, node, packages)
-    if base is None:
-        return found
     if not base:
         return found
     top = base.split(".", 1)[0]
@@ -481,19 +521,18 @@ def _import_targets_for_node(
         return found
     prefix = f"from {'.' * node.level}{node.module or ''} import"
     added_submodule = False
+    has_star = False
     for alias in node.names:
         if alias.name == "*":
+            has_star = True
+            record(base, f"{prefix} *", is_star=True)
             continue
         sub = f"{base}.{alias.name}"
-        if sub in known_modules:
+        if sub in known_modules or base == "essay_writer.install":
             record(sub, f"{prefix} {alias.name}")
             added_submodule = True
-        elif base == "essay_writer.install":
-            record(sub, f"{prefix} {alias.name}")
-            added_submodule = True
-    if not added_submodule or base in known_modules:
-        if base != "essay_writer.install":
-            record(base, f"{prefix} ...")
+    if not has_star and (not added_submodule or base != "essay_writer.install"):
+        record(base, f"{prefix} ...")
     return found
 
 
@@ -501,7 +540,7 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
     """Check all compartment border rules under ``root`` and return sorted violations."""
     resolved_root = root.resolve()
     violations: list[str] = []
-    violations.extend(_check_host_quarantine_matrix())
+    violations.extend(_check_matrix_structure())
 
     src_dir = resolved_root / "src"
     modules, packages, discovery_errors = _collect_python_sources(src_dir, resolved_root)
@@ -509,6 +548,8 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
 
     known_modules = set(modules)
     observed_edges: set[tuple[str, str]] = set()
+    observed_host_callers: dict[str, set[str]] = {}
+    observed_external_seams: set[str] = set()
     allowed_seams_text = ", ".join(sorted(ALLOWED_EXTERNAL_INSTALL_SEAMS))
 
     for current_module, (rel_path, src_comp) in sorted(modules.items()):
@@ -520,7 +561,14 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
             violations.append(f"PARSE ERROR: {rel_path}: {exc}")
             continue
 
-        for node in ast.walk(tree):
+        all_nodes = list(ast.walk(tree))
+        call_func_ids = {
+            id(node.func)
+            for node in all_nodes
+            if isinstance(node, ast.Call) and _dynamic_import_kind(node) is not None
+        }
+
+        for node in all_nodes:
             if isinstance(node, ast.Call):
                 backdoor = _dynamic_import_kind(node)
                 if backdoor is not None:
@@ -529,14 +577,42 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
                     )
                 continue
 
+            if isinstance(node, ast.Name) and node.id in _DYNAMIC_IMPORT_NAMES:
+                if id(node) not in call_func_ids:
+                    violations.append(
+                        f"DYNAMIC IMPORT BACKDOOR: {rel_path}:{node.lineno}: reference {node.id}"
+                    )
+                continue
+
+            if isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_IMPORT_NAMES:
+                if id(node) not in call_func_ids:
+                    violations.append(
+                        f"DYNAMIC IMPORT BACKDOOR: {rel_path}:{node.lineno}: reference .{node.attr}"
+                    )
+                continue
+
             if not isinstance(node, (ast.Import, ast.ImportFrom)):
                 continue
 
-            for target_mod, detail in _import_targets_for_node(
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name in _DYNAMIC_IMPORT_NAMES:
+                        violations.append(
+                            f"DYNAMIC IMPORT BACKDOOR: {rel_path}:{node.lineno}: import {alias.name}"
+                        )
+
+            for target_mod, detail, is_star in _import_targets_for_node(
                 current_module, node, known_modules, packages
             ):
+                if is_star and target_mod == "essay_writer.install":
+                    violations.append(
+                        f"STAR IMPORT VIOLATION: {rel_path}:{node.lineno}: "
+                        f"{src_comp} ({current_module}) star-imports {target_mod} ({detail})"
+                    )
+
                 host_dst = _host_compartment_for_module(target_mod)
                 if host_dst is not None and host_dst != src_comp:
+                    observed_host_callers.setdefault(host_dst, set()).add(current_module)
                     allowed_callers = ALLOWED_HOST_ADAPTER_CALLERS[host_dst]
                     if current_module not in allowed_callers:
                         violations.append(
@@ -544,16 +620,26 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
                             f"{src_comp} ({current_module}) -> {host_dst} ({target_mod})"
                         )
 
-                if src_comp not in INSTALL_COMPARTMENTS and target_mod.startswith(
-                    "essay_writer.install."
+                if src_comp not in INSTALL_COMPARTMENTS and (
+                    target_mod == "essay_writer.install"
+                    or target_mod.startswith("essay_writer.install.")
                 ):
-                    seam = target_mod.split(".", 3)[2]
-                    if seam not in ALLOWED_EXTERNAL_INSTALL_SEAMS:
+                    if target_mod == "essay_writer.install":
                         violations.append(
                             f"INSTALL SEAM VIOLATION: {rel_path}:{node.lineno}: "
                             f"{current_module} -> {target_mod} "
                             f"(allowed seams: {allowed_seams_text})"
                         )
+                    else:
+                        seam = target_mod.split(".", 3)[2]
+                        if seam not in ALLOWED_EXTERNAL_INSTALL_SEAMS:
+                            violations.append(
+                                f"INSTALL SEAM VIOLATION: {rel_path}:{node.lineno}: "
+                                f"{current_module} -> {target_mod} "
+                                f"(allowed seams: {allowed_seams_text})"
+                            )
+                        else:
+                            observed_external_seams.add(seam)
 
                 resolved_mod = _closest_known_module(target_mod, known_modules)
                 if resolved_mod is None:
@@ -574,6 +660,14 @@ def check_compartments(root: Path, *, strict_no_stale: bool = True) -> list[str]
             for dst_comp in sorted(allowed_targets):
                 if (src_comp, dst_comp) not in observed_edges:
                     violations.append(f"STALE ALLOWED EDGE: {src_comp} -> {dst_comp}")
+        for host_comp, allowed_callers in sorted(ALLOWED_HOST_ADAPTER_CALLERS.items()):
+            seen_callers = observed_host_callers.get(host_comp, set())
+            for caller in sorted(allowed_callers):
+                if caller not in seen_callers:
+                    violations.append(f"STALE HOST CALLER: {host_comp}: {caller}")
+        for seam in sorted(ALLOWED_EXTERNAL_INSTALL_SEAMS):
+            if seam not in observed_external_seams:
+                violations.append(f"STALE EXTERNAL INSTALL SEAM: {seam}")
 
     violations.extend(_check_js_ts_locations(resolved_root))
     violations.extend(_check_ui_host_neutrality(resolved_root))
