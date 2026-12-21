@@ -899,15 +899,43 @@ class _BoundedCookieJar(http.cookiejar.CookieJar):
         max_cookies: int = MAX_EPHEMERAL_COOKIES,
         max_bytes: int = MAX_EPHEMERAL_COOKIE_BYTES,
     ) -> None:
-        super().__init__(policy=http.cookiejar.DefaultCookiePolicy(rfc2965=False))
+        # stdlib has no Public Suffix List, so multi-tenant suffixes such as
+        # .github.io/.cloudfront.net remain a known stdlib boundary.
+        # strict_domain + DomainStrictNonDomain block host-only subdomain leaks
+        # and second-level supercookies (.ac.uk/.co.uk) while preserving
+        # legitimate publisher domain cookies (e.g. Domain=.wiley.com).
+        super().__init__(
+            policy=http.cookiejar.DefaultCookiePolicy(
+                rfc2965=False,
+                strict_domain=True,
+                strict_ns_domain=http.cookiejar.DefaultCookiePolicy.DomainStrictNonDomain,
+            )
+        )
         self._max_cookies = max_cookies
         self._max_bytes = max_bytes
 
     @staticmethod
     def _cookie_size(cookie: http.cookiejar.Cookie) -> int:
-        return len(cookie.name.encode("utf-8", "ignore")) + len(
-            (cookie.value or "").encode("utf-8", "ignore")
-        )
+        total = 0
+        for part in (
+            cookie.name,
+            cookie.value or "",
+            cookie.domain or "",
+            cookie.path or "",
+            cookie.comment or "",
+            cookie.comment_url or "",
+        ):
+            total += len(part.encode("utf-8", "ignore"))
+        # Account for '=' and '; ' delimiter overhead between name=value and attributes.
+        total += 4
+        rest = getattr(cookie, "_rest", None)
+        if isinstance(rest, dict):
+            for key, value in rest.items():
+                total += len(str(key).encode("utf-8", "ignore"))
+                if value is not None:
+                    total += len(str(value).encode("utf-8", "ignore"))
+                total += 3
+        return total
 
     def set_cookie(self, cookie: http.cookiejar.Cookie) -> None:
         size = self._cookie_size(cookie)
@@ -926,15 +954,35 @@ class _BoundedCookieJar(http.cookiejar.CookieJar):
         super().set_cookie(cookie)
 
 
+def _clean_response_url(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    if not stripped or len(stripped) > MAX_URL_LENGTH:
+        return None
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in stripped):
+        return None
+    try:
+        parts = urllib.parse.urlsplit(stripped)
+        _ = parts.port
+    except ValueError:
+        return None
+    if parts.scheme.casefold() not in HTTP_SCHEMES:
+        return None
+    if not parts.hostname or "@" in parts.netloc:
+        return None
+    return stripped
+
+
 def _response_url(raw: Any, fallback: str) -> str:
-    candidate = getattr(raw, "url", None)
-    if isinstance(candidate, str) and candidate.strip():
-        return candidate.strip()
+    candidate = _clean_response_url(getattr(raw, "url", None))
+    if candidate is not None:
+        return candidate
     getter = getattr(raw, "geturl", None)
     if callable(getter):
-        got = getter()
-        if isinstance(got, str) and got.strip():
-            return got.strip()
+        got = _clean_response_url(getter())
+        if got is not None:
+            return got
     return fallback
 
 

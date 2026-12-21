@@ -286,17 +286,22 @@ def _classify_fetch_error(exc: BaseException) -> tuple[str, int]:
     return "network-error", 0
 
 
-def _fetch_url_rich(url: str) -> tuple[int, str | None, bytes, str, str | None]:
+def _fetch_url_rich(
+    url: str,
+    *,
+    max_bytes: int | None = None,
+) -> tuple[int, str | None, bytes, str, str | None]:
     """GET one address returning (status, content_type, body, final_url, reason).
 
     Uses ephemeral per-call cookies, bounded retries with deadline, and
     scrubbed structured failure reasons.
     """
+    cap = MAX_PAPER_BYTES if max_bytes is None else min(MAX_PAPER_BYTES, max(1, int(max_bytes)))
     try:
         with safe_url.open_url(
             url,
             timeout=PAPER_TIMEOUT,
-            max_bytes=MAX_PAPER_BYTES,
+            max_bytes=cap,
             max_attempts=3,
             deadline_seconds=PAPER_TIMEOUT * 2,
             use_ephemeral_cookies=True,
@@ -1176,13 +1181,18 @@ def _invoke_fetch(
     getter: Fetch,
     *,
     use_rich: bool,
+    remaining_bytes: int | None = None,
 ) -> tuple[str, bytes, str, str | None, int]:
+    if remaining_bytes is not None and remaining_bytes <= 0:
+        return "empty", b"", url, "budget", 0
     if not _http_url(url):
         return "empty", b"", url, "blocked-url", 0
     try:
         with _host_lock(_url_host(url)):
             if use_rich:
-                status, content_type, body, final_url, err_reason = _fetch_url_rich(url)
+                status, content_type, body, final_url, err_reason = _fetch_url_rich(
+                    url, max_bytes=remaining_bytes
+                )
             else:
                 status, content_type, body = getter(url)
                 final_url = url
@@ -1208,8 +1218,12 @@ def _fetch_with_html_hop(
     remaining_bytes: int,
 ) -> _CandidateOutcome:
     """Fetch one URL and, if it returns html-abstract, follow at most one citation_pdf_url hop."""
+    if remaining_bytes <= 0:
+        return "empty", b"", "budget", 0, 0
     attempted_urls.add(url)
-    bucket, body, resolved_url, reason, http_status = _invoke_fetch(url, getter, use_rich=use_rich)
+    bucket, body, resolved_url, reason, http_status = _invoke_fetch(
+        url, getter, use_rich=use_rich, remaining_bytes=remaining_bytes
+    )
     total_bytes = len(body)
     if bucket == "paper" or bucket != "html-abstract" or total_bytes >= remaining_bytes:
         return bucket, body, reason, http_status, total_bytes
@@ -1218,7 +1232,10 @@ def _fetch_with_html_hop(
         return bucket, body, reason, http_status, total_bytes
     attempted_urls.add(pdf_link)
     hop_bucket, hop_body, _hop_url, hop_reason, hop_status = _invoke_fetch(
-        pdf_link, getter, use_rich=use_rich
+        pdf_link,
+        getter,
+        use_rich=use_rich,
+        remaining_bytes=remaining_bytes - total_bytes,
     )
     total_bytes += len(hop_body)
     if hop_bucket == "paper":
@@ -1236,6 +1253,8 @@ def _fetch_candidate_with_fallbacks(
     remaining_bytes: int,
 ) -> _CandidateOutcome:
     """Fetch primary URL (+ single HTML PDF meta hop), then up to MAX_FALLBACK_URLS mirrors."""
+    if remaining_bytes <= 0:
+        return "empty", b"", "budget", 0, 0
     primary_url = candidate["url"]
     attempted_urls: set[str] = set()
     outcome = _fetch_with_html_hop(

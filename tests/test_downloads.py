@@ -963,10 +963,80 @@ def test_citation_pdf_meta_and_alternate_link_single_hop_and_guards(workspace: P
         )
         is None
     )
+    # <base href> is ignored; HTML-entity-encoded userinfo, control chars, and javascript: are refused.
+    assert (
+        extract_html_pdf_url(
+            b'<html><head><base href="https://evil.example/">'
+            b'<meta name="citation_pdf_url" content="/files/paper.pdf"></head></html>',
+            "https://pub.example.org/article/base",
+        )
+        == "https://pub.example.org/files/paper.pdf"
+    )
+    for bad_entity_html in (
+        b'<meta name="citation_pdf_url" content="https://user&#64;pub.example.org/p.pdf">',
+        b'<meta name="citation_pdf_url" content="https://pub.example.org/a&#x0a;b.pdf">',
+        b'<meta name="citation_pdf_url" content="&#x6a;avascript:alert(1)">',
+    ):
+        assert extract_html_pdf_url(bad_entity_html, "https://pub.example.org/self") is None
     padded = (
         b" " * 70_000
     ) + b'<meta name="citation_pdf_url" content="https://pub.example.org/late.pdf">'
     assert extract_html_pdf_url(padded, "https://pub.example.org/self") is None
+
+    # HTML -> HTML -> PDF stops strictly after 1 hop.
+    hop_calls: list[str] = []
+
+    def hop_fetch(url: str) -> tuple[int, str | None, bytes]:
+        hop_calls.append(url)
+        if url == "https://pub.example.org/page1":
+            return (
+                200,
+                "text/html",
+                b'<html><head><meta name="citation_pdf_url" content="https://pub.example.org/page2"></head></html>',
+            )
+        if url == "https://pub.example.org/page2":
+            return (
+                200,
+                "text/html",
+                b'<html><head><meta name="citation_pdf_url" content="https://pub.example.org/final.pdf"></head></html>',
+            )
+        raise AssertionError(f"must not follow second hop: {url}")
+
+    seq_hop = open_sequence("MOD1009AA")
+    hop_res = run_downloads(
+        seq_hop,
+        [{"url": "https://pub.example.org/page1", "doi": "10.1/twohop"}],
+        fetch=hop_fetch,
+        now=T0,
+    )
+    assert hop_res["papers"] == []
+    assert hop_calls == ["https://pub.example.org/page1", "https://pub.example.org/page2"]
+
+    # remaining_bytes <= 0 skips fetch and caps max_bytes to min(MAX_PAPER_BYTES, remaining_bytes).
+    seen_caps: list[int | None] = []
+
+    def _cap_open_url(url: str, **kwargs: Any) -> Any:
+        seen_caps.append(kwargs.get("max_bytes"))
+        raise urllib.error.URLError("stop")
+
+    seq_cap = open_sequence("MOD1010AA")
+    assert (
+        downloads._invoke_fetch(
+            "https://pub.example.org/skip.pdf",
+            lambda _u: (200, "application/pdf", PDF),
+            use_rich=True,
+            remaining_bytes=0,
+        )[3]
+        == "budget"
+    )
+    assert seq_cap
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(downloads.safe_url, "open_url", _cap_open_url)
+        downloads._fetch_url_rich("https://pub.example.org/capped.pdf", max_bytes=1234)
+        downloads._fetch_url_rich(
+            "https://pub.example.org/huge.pdf", max_bytes=downloads.MAX_PAPER_BYTES + 500
+        )
+    assert seen_caps == [1234, downloads.MAX_PAPER_BYTES]
 
     calls: list[str] = []
 

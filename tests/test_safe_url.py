@@ -1943,3 +1943,89 @@ def test_ephemeral_cookies_carry_within_one_call_discarded_after_and_isolated(mo
     size_jar.set_cookie(_mk_cookie("a", "x" * 2048))
     size_jar.set_cookie(_mk_cookie("b", "x" * 2048))
     assert len(list(size_jar)) == 1
+
+    # 5. Host-only cookies do not leak to subdomains; .ac.uk supercookies are rejected.
+    routes["https://example.org/ho"] = (
+        302,
+        [
+            ("Location", "https://evil.example.org/dest"),
+            ("Set-Cookie", "ho=secret; Path=/"),
+        ],
+        b"",
+    )
+    routes["https://evil.example.org/dest"] = (
+        200,
+        [("Content-Type", "application/pdf")],
+        b"%PDF-1.4",
+    )
+    seen_requests.clear()
+    safe_url.open_url("https://example.org/ho", max_bytes=1024, use_ephemeral_cookies=True)
+    assert seen_requests == [
+        ("https://example.org/ho", None),
+        ("https://evil.example.org/dest", None),
+    ]
+
+    routes["https://evil.ac.uk/super"] = (
+        302,
+        [
+            ("Location", "https://oxford.ac.uk/paper.pdf"),
+            ("Set-Cookie", "super=bad; Domain=.ac.uk; Path=/"),
+        ],
+        b"",
+    )
+    routes["https://oxford.ac.uk/paper.pdf"] = (
+        200,
+        [("Content-Type", "application/pdf")],
+        b"%PDF-1.4",
+    )
+    seen_requests.clear()
+    safe_url.open_url("https://evil.ac.uk/super", max_bytes=1024, use_ephemeral_cookies=True)
+    assert seen_requests == [
+        ("https://evil.ac.uk/super", None),
+        ("https://oxford.ac.uk/paper.pdf", None),
+    ]
+
+    # 6. Oversized cookie attributes (comment/rest/path/domain) count toward byte cap.
+    attr_jar = safe_url._BoundedCookieJar()
+    big_attr_cookie = _mk_cookie("k", "v")
+    big_attr_cookie.comment = "c" * (safe_url.MAX_EPHEMERAL_COOKIE_BYTES + 1)
+    attr_jar.set_cookie(big_attr_cookie)
+    assert len(list(attr_jar)) == 0
+    big_rest_cookie = _mk_cookie("k2", "v2")
+    big_rest_cookie._rest = {"ext": "r" * (safe_url.MAX_EPHEMERAL_COOKIE_BYTES + 1)}
+    attr_jar.set_cookie(big_rest_cookie)
+    assert len(list(attr_jar)) == 0
+
+    # 7. Caller-supplied Cookie header is stripped on cross-host redirect.
+    routes["https://host-a.example.org/caller-cookie"] = (
+        302,
+        [("Location", "https://host-b.example.org/paper.pdf")],
+        b"",
+    )
+    seen_requests.clear()
+    safe_url.open_url(
+        "https://host-a.example.org/caller-cookie",
+        max_bytes=1024,
+        headers={"Cookie": "caller=secret"},
+        use_ephemeral_cookies=True,
+    )
+    assert seen_requests == [
+        ("https://host-a.example.org/caller-cookie", "caller=secret"),
+        ("https://host-b.example.org/paper.pdf", None),
+    ]
+
+    # 8. Malformed Response.url falls back to the validated request URL.
+    class _BadUrlRaw(FakeRaw):
+        def __init__(self, bad_url: str) -> None:
+            super().__init__(b"{}")
+            self.url = bad_url
+
+    for bad_url in (
+        "javascript:alert(1)",
+        "https://user@example.org/x",
+        "https://example.org/bad\r\nurl",
+        "https://example.org/" + ("a" * (safe_url.MAX_URL_LENGTH + 1)),
+    ):
+        monkeypatch.setattr(safe_url, "_open", lambda req, timeout, u=bad_url: _BadUrlRaw(u))
+        resp_bad = safe_url.open_url("https://api.example.org/clean", max_bytes=1024)
+        assert resp_bad.url == "https://api.example.org/clean"
