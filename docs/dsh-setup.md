@@ -7,7 +7,7 @@ Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin adapter alongsid
 ### Requirements
 
 - macOS, Linux, or Windows 10/11 (Windows verified on automated Windows CI; hands-on desktop click-through pending).
-- Python 3.12+ with `essay-writer` installed in its virtual environment — if you have not installed `essay-writer` yet, follow [the Quick Start instructions in README.md](../README.md#other-standard-mcp-hosts-macos--linux) to bootstrap `.venv/bin/essay-writer`.
+- Python 3.12+ with `essay-writer` installed in its virtual environment — if you have not installed `essay-writer` yet, follow [the Quick Start instructions in README.md](../README.md#other-standard-mcp-hosts-macos-windows--linux) to bootstrap `.venv/bin/essay-writer` (or `.venv\Scripts\python.exe -P -m essay_writer` on Windows).
 - DeepSeek Harness Desktop or the `dsh` CLI (optional during bundle creation — if `dsh` is missing or locked, the bundle is still written cleanly for manual import).
 
 ### Attach the plugin bundle

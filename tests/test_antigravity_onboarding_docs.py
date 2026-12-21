@@ -395,15 +395,27 @@ def test_windows_support_classifiers_and_public_docs_are_consistent() -> None:
         "docs/dsh-setup.md",
         "docs/decision-reranker-setup.md",
         "src/essay_writer/FIRST-RUN.txt",
+        "SECURITY.md",
         "THREAT-MODEL.md",
+        "ARCHITECTURE.md",
         "docs/operator-log.md",
+        "docs/runbook.md",
     ):
         text = (REPO / rel).read_text(encoding="utf-8").casefold()
         for phrase in stale_phrases:
             assert phrase not in text, f"stale phrase {phrase!r} in {rel}"
 
     threat_model = (REPO / "THREAT-MODEL.md").read_text(encoding="utf-8")
+    threat_model_low = threat_model.casefold()
     assert "keys_dialog_win.py" in threat_model
     assert "windows-latest" in threat_model
-    assert "pending" in threat_model.casefold()
-    assert "physical windows desktop" in threat_model.casefold()
+    assert "physical windows desktop" in threat_model_low
+    assert "click-through" in threat_model_low
+    assert "desktop click-through" in (REPO / "README.md").read_text(encoding="utf-8").casefold()
+    assert (
+        "desktop click-through"
+        in (REPO / "docs" / "dsh-setup.md").read_text(encoding="utf-8").casefold()
+    )
+    for rel in ("THREAT-MODEL.md", "SECURITY.md"):
+        lowered = (REPO / rel).read_text(encoding="utf-8").casefold()
+        assert "fat32" in lowered and "exfat" in lowered, rel

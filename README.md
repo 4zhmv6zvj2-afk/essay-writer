@@ -94,7 +94,7 @@ flowchart LR
 
 The chat tells you the exact folder where your file was saved and does not invent a Documents path:
 
-- If you chose a Mac folder during setup, copies go to `Documents/Essay Bot/<module>/<essay id>/` (or the custom folder you picked).
+- If you chose a Mac or Windows folder during setup, copies go to `Documents/Essay Bot/<module>/<essay id>/` (or the custom folder you picked).
 - Otherwise, files stay in your local essay folder.
 
 ## Optional Decision AI checks
@@ -130,7 +130,7 @@ Just ask in chat to check for or install updates. Your essays, settings, and Wor
 - **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
 - **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
 - **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
-- **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`--attach-dsh`), and any local Grok Bot install share `~/.essay-writer/setup.json` and `~/Documents/Essay Bot`, and essays move between all three hosts via `essay_project(action="export" | "import")`.
+- **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`--attach-dsh`), and any local Grok Bot install share `~/.essay-writer/setup.json` (`%USERPROFILE%\.essay-writer\setup.json` on Windows) and `~/Documents/Essay Bot` (OneDrive-aware `Documents\Essay Bot` on Windows), and essays move between all three hosts via `essay_project(action="export" | "import")`.
 - **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
 - **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS and Windows, or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
 - **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
@@ -189,9 +189,9 @@ Essay Bot prompts in chat for three choices:
 
 Paste keys only when prompted by the secret input.
 
-### Other standard MCP hosts (macOS & Linux)
+### Other standard MCP hosts (macOS, Windows & Linux)
 
-Download and extract a verified `.tar.gz` sdist release archive (`essay_writer-<version>.tar.gz`) and run `./bootstrap.sh` (which creates `.venv/bin/essay-writer`; or, from a git checkout, run `uv sync --extra dev`), then point your MCP host (e.g. Claude Desktop, Claude Code, Codex CLI, Cherry Studio, Cursor, LM Studio) at the absolute `.venv/bin/essay-writer` binary for both the writer server and the isolated `--reviewer` server:
+Download and extract a verified `.tar.gz` sdist release archive (`essay_writer-<version>.tar.gz`) and run `./bootstrap.sh` on macOS/Linux (creating `.venv/bin/essay-writer`) or `powershell -NoProfile -ExecutionPolicy Bypass -File .\bootstrap.ps1` on Windows (or, from a git checkout, run `uv sync --extra dev`), then point your MCP host (e.g. Claude Desktop, Claude Code, Codex CLI, Cherry Studio, Cursor, LM Studio) at the absolute binary for both the writer server and the isolated `--reviewer` server:
 
 ```json
 {
@@ -203,6 +203,23 @@ Download and extract a verified `.tar.gz` sdist release archive (`essay_writer-<
     "essay-reviewer": {
       "command": "/path/to/essay-writer/.venv/bin/essay-writer",
       "args": ["--reviewer"]
+    }
+  }
+}
+```
+
+On Windows, launch through Python safe path (`-P`) to avoid locked `.exe` shims during updates and prevent current-folder shadowing:
+
+```json
+{
+  "mcpServers": {
+    "essay-writer": {
+      "command": "C:\\Users\\student\\AppData\\Local\\EssayWriter\\install\\.venv\\Scripts\\python.exe",
+      "args": ["-P", "-m", "essay_writer"]
+    },
+    "essay-reviewer": {
+      "command": "C:\\Users\\student\\AppData\\Local\\EssayWriter\\install\\.venv\\Scripts\\python.exe",
+      "args": ["-P", "-m", "essay_writer", "--reviewer"]
     }
   }
 }
