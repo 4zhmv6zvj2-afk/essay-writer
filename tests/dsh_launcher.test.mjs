@@ -1809,9 +1809,11 @@ test("provisionPrivatePythonWithUv enforces opt-out, musl refusal, SHA-256 check
           return makeFakeChild({ code: 0 });
         }
         if (cmd === installedUvPath && args[0] === "python" && args[1] === "find") {
-          assert.deepEqual(args, ["python", "find", "3.12", "--managed-python"]);
+          assert.deepEqual(args, ["python", "find", "3.12"]);
           assert.equal(opts.env.UV_PYTHON_INSTALL_DIR, pythonDir);
+          assert.equal(opts.env.UV_PYTHON_PREFERENCE, "only-managed");
           assert.equal(opts.env.UV_NO_CONFIG, "1");
+          assert.equal(args.includes("--managed-python"), false);
           return makeFakeChild({ code: 0, stdout: `${foundPyPath}\n` });
         }
         if (cmd === foundPyPath) {
