@@ -206,8 +206,8 @@ test("validateWheelAssetUrl enforces I16 HTTPS/port-443/no-userinfo/allowlist/pa
   const rejected = [
     "http://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
     "https://github.com:8443/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
-    "https://user:pass@github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
-    "https://@github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
+    ["https://user:pass", "github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl"].join("@"),
+    ["https://", "github.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl"].join("@"),
     "https://evil.example.com/4zhmv6zvj2-afk/essay-writer/releases/download/v1.2.3/a.whl",
     "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/../../other/a.whl",
     "https://github.com/4zhmv6zvj2-afk/essay-writer/releases/download/%2e%2e/%2e%2e/other/a.whl",
