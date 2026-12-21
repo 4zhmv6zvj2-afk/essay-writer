@@ -385,7 +385,7 @@ const STATUS_LABELS: Record<SourceStatus, string> = {
   unused: "Unused",
 };
 
-const app = new App({ name: "Essay Writer Sources", version: "0.17.1" }, {});
+const app = new App({ name: "Essay Writer Sources", version: "0.18.0" }, {});
 
 let currentPayload: SourcesViewPayload | null = null;
 let currentLang: UiLang = "en";
