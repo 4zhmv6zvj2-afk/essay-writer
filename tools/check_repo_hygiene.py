@@ -34,7 +34,8 @@ _WIN_HOME_PATH_PATTERN = re.compile(
     re.IGNORECASE,
 )
 _WIN_UNC_PATH_PATTERN = re.compile(
-    r"(?<![A-Za-z0-9._:-])(?:\\\\|\\{4})([A-Za-z0-9][A-Za-z0-9._-]{1,})(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)"
+    r"(?<![A-Za-z0-9._:-])(?:(?:\\\\|\\{4})\?(?:\\+|/)UNC(?:\\+|/)|\\\\|\\{4})([A-Za-z0-9][A-Za-z0-9._-]*)(?:\\+|/)([A-Za-z0-9][A-Za-z0-9._-]*)",
+    re.IGNORECASE,
 )
 _ALLOWED_LIST_TEXT = ", ".join(sorted(ALLOWED_PATH_SEGMENTS))
 _SECRET_PATTERN = re.compile(

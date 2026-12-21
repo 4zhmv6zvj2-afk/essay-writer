@@ -61,6 +61,10 @@ def is_zip_symlink(external_attr: int) -> bool:
     return stat.S_ISLNK(external_attr >> 16)
 
 
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
 def _walk_and_reject_symlinks(start: Path, refusal_cls: type[Exception]) -> None:
     cur = start
     while True:
@@ -69,7 +73,7 @@ def _walk_and_reject_symlinks(start: Path, refusal_cls: type[Exception]) -> None
             and cur.parent == cur.parent.parent
             and cur.name in MAC_SYSTEM_ROOT_SYMLINK_NAMES
         )
-        if cur.is_symlink() and not is_os_root_link:
+        if _is_link(cur) and not is_os_root_link:
             raise refusal_cls(
                 "symlink-refused",
                 "Linked files or shortcuts cannot be opened or written for safety.",

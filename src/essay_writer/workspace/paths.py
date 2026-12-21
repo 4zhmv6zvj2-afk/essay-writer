@@ -752,6 +752,23 @@ def documents_root(override: Path | None = None) -> Path | None:
     return None
 
 
+_WIN_DEVICE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^[\\/]{2}[?.][\\/]+")
+_WIN_DEVICE_UNC_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^[\\/]{2}[?.][\\/]+UNC[\\/]+", re.IGNORECASE
+)
+
+
+def _strip_win_device_prefix(raw: str) -> tuple[str, bool]:
+    """Strip Windows ``\\\\?\\`` / ``\\\\.\\`` / ``\\\\?\\UNC\\`` device prefixes for matching."""
+    unc_match = _WIN_DEVICE_UNC_PREFIX_RE.match(raw)
+    if unc_match:
+        return "//" + raw[unc_match.end() :], True
+    dev_match = _WIN_DEVICE_PREFIX_RE.match(raw)
+    if dev_match:
+        return raw[dev_match.end() :], False
+    return raw, False
+
+
 def student_chat_path(raw: object) -> str:
     """Path wording for student chat. Never a volume or internal drive path.
 
@@ -765,6 +782,20 @@ def student_chat_path(raw: object) -> str:
         return text
     if len(text) > 1024:
         return "a folder you named on this computer"
+    stripped_text, is_device_unc = _strip_win_device_prefix(text)
+    if is_device_unc or stripped_text.startswith("//") or re.match(r"^[A-Za-z]:", stripped_text):
+        win_parts = [part for part in stripped_text.split("/") if part]
+        if (
+            not is_device_unc
+            and not stripped_text.startswith("//")
+            and re.match(r"^[A-Za-z]:/", stripped_text)
+            and len(win_parts) >= 3
+            and win_parts[1].casefold() == "users"
+        ):
+            if len(win_parts) >= 4 and win_parts[3].casefold() == "documents":
+                documents_tail = "/".join(win_parts[4:])
+                return f"Documents/{documents_tail}" if documents_tail else "Documents"
+        return "a folder you named on this computer"
     try:
         expanded = Path(text).expanduser()
         resolved = (
@@ -773,13 +804,6 @@ def student_chat_path(raw: object) -> str:
     except OSError:
         resolved = Path(text).expanduser()
     if refuse_internal_volume(resolved):
-        return "a folder you named on this computer"
-    if text.startswith("//") or re.match(r"^[A-Za-z]:/", text):
-        win_parts = [part for part in text.split("/") if part]
-        if not text.startswith("//") and len(win_parts) >= 3 and win_parts[1].casefold() == "users":
-            if len(win_parts) >= 4 and win_parts[3].casefold() == "documents":
-                documents_tail = "/".join(win_parts[4:])
-                return f"Documents/{documents_tail}" if documents_tail else "Documents"
         return "a folder you named on this computer"
     if has_cloud_workspace():
         cloud = CLOUD_WORKSPACE
@@ -868,7 +892,7 @@ def validate_windows_safe_segment(segment: str, *, reject_control_chars: bool = 
         raise ValueError(f"Path segment contains characters not allowed on Windows: {segment!r}")
     if segment.endswith((".", " ")):
         raise ValueError(f"Path segment cannot end with a dot or space: {segment!r}")
-    stem = segment.strip().split(".", 1)[0].casefold()
+    stem = segment.split(".", 1)[0].rstrip(" ").casefold()
     if stem in _WINDOWS_RESERVED_STEMS:
         raise ValueError(f"Path segment uses a reserved Windows device name: {segment!r}")
     return segment
@@ -926,19 +950,81 @@ def onedrive_roots() -> tuple[Path, ...]:
     return tuple(roots)
 
 
+_BLOCKED_POSIX_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
+    tuple(part.casefold() for part in root.parts)
+    for root in (
+        Path("/etc"),
+        Path("/private/etc"),
+        Path("/System"),
+        Path("/usr"),
+        Path("/bin"),
+        Path("/sbin"),
+        Path("/proc"),
+        Path("/sys"),
+        Path("/dev"),
+    )
+)
+_BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata",
+        "system volume information",
+        "$recycle.bin",
+        "recovery",
+    }
+)
+
+
+def refuse_system_source_path(src: Path) -> None:
+    """Reject uploads sourced from POSIX or Windows OS directories, drive roots, or UNC paths."""
+    candidates = [src]
+    try:
+        candidates.append(src.resolve())
+    except OSError:
+        pass
+    for candidate in candidates:
+        raw_text = str(candidate)
+        stripped, is_device_unc = _strip_win_device_prefix(raw_text)
+        if is_device_unc or stripped.startswith(("\\\\", "//")):
+            raise ValueError("Cannot upload files from network UNC paths.")
+        if (
+            len(stripped) >= 3
+            and stripped[0].isascii()
+            and stripped[0].isalpha()
+            and stripped[1:3] in {":\\", ":/"}
+        ):
+            win_path = PureWindowsPath(stripped.replace("/", "\\"))
+            if win_path == win_path.parent:
+                raise ValueError("Cannot upload files from a drive root.")
+            if (
+                len(win_path.parts) >= 2
+                and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
+            ):
+                raise ValueError("Cannot upload files from operating-system directories.")
+        if not candidate.is_absolute():
+            continue
+        folded_parts = tuple(part.casefold() for part in candidate.parts)
+        for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
+            if folded_parts[: len(root_parts)] == root_parts:
+                raise ValueError("Cannot upload files from operating-system directories.")
+
+
 def _is_windows_roam_root(raw_text: str) -> bool:
     if not raw_text:
         return False
-    if raw_text.startswith(("\\\\", "//")):
-        win_path = PureWindowsPath(raw_text.replace("/", "\\"))
+    stripped, is_device_unc = _strip_win_device_prefix(raw_text)
+    if is_device_unc or stripped.startswith(("\\\\", "//")):
+        win_path = PureWindowsPath(stripped.replace("/", "\\"))
         return win_path.drive.startswith("\\\\") and len(win_path.parts) <= 1
     if sys.platform == "win32" or (
-        len(raw_text) >= 3
-        and raw_text[0].isascii()
-        and raw_text[0].isalpha()
-        and raw_text[1:3] in {":\\", ":/"}
+        len(stripped) >= 3
+        and stripped[0].isascii()
+        and stripped[0].isalpha()
+        and stripped[1:3] in {":\\", ":/"}
     ):
-        win_path = PureWindowsPath(raw_text.replace("/", "\\"))
+        win_path = PureWindowsPath(stripped.replace("/", "\\"))
         if win_path == win_path.parent:
             return True
         if len(win_path.parts) == 2 and win_path.parts[1].casefold() in _WINDOWS_SYSTEM_ROOT_NAMES:
@@ -950,6 +1036,8 @@ def confine(base: Path, relative_name: str) -> Path:
     """Resolve relative_name inside base, or raise ValueError."""
     if not isinstance(relative_name, str) or not relative_name.strip():
         raise ValueError("missing file name")
+    if any(ord(ch) <= 0x1F for ch in relative_name):
+        raise ValueError("Path contains forbidden control characters.")
     raw_input = relative_name
     if raw_input.lstrip() != raw_input and raw_input.strip():
         raw_input = raw_input.lstrip()
@@ -1123,6 +1211,7 @@ def validate_upload_source_path(
         raise OSError("Uploaded files cannot be symlinks.")
     refuse_absolute_symlink_chain(src)
     src_anchor = src.anchor
+    # Keep non-NUL/CR/LF C0 checks scoped to win32 so macOS roll_forward previews can sanitize ugly host filenames.
     reject_ctrl = sys.platform == "win32"
     for part in src.parts[1:] if src_anchor else src.parts:
         if part in {"", "."}:

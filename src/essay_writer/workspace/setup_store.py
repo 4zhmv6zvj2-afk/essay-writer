@@ -363,7 +363,8 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
     ]
     if sys.platform == "win32":
         sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
-        raw_temp_roots.append(sys_root / "Temp")
+        win_temp_dir = sys_root / "Temp"
+        raw_temp_roots.extend((win_temp_dir, Path("C:\\Temp")))
     for raw_root in raw_temp_roots:
         try:
             resolved_root = raw_root.resolve()
@@ -374,12 +375,26 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
     if resolved == tempdir or resolved in shared_temp_roots:
         return False
     if sys.platform == "win32":
+        try:
+            home_resolved = Path.home().resolve()
+        except (OSError, RuntimeError):
+            home_resolved = None
+        # Reject ALL subdirectories when tempdir itself is shared (outside Path.home()).
+        if home_resolved is None or not tempdir.is_relative_to(home_resolved):
+            if resolved.is_relative_to(tempdir):
+                return False
         sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
-        win_system_trees: list[Path] = [sys_root]
-        for env_key in ("ProgramFiles", "ProgramFiles(x86)", "ProgramData"):
-            raw_env = os.environ.get(env_key, "").strip()
-            if raw_env:
-                win_system_trees.append(Path(raw_env))
+        sys_drive = os.environ.get("SystemDrive", "C:").strip() or "C:"
+        public_dir = Path(os.environ.get("PUBLIC", f"{sys_drive}\\Users\\Public"))
+        win_system_trees: list[Path] = [
+            sys_root,
+            Path(os.environ.get("ProgramFiles", "C:\\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)")),
+            Path(os.environ.get("ProgramData", "C:\\ProgramData")),
+            public_dir,
+            Path(f"{sys_drive}\\Users\\Default"),
+            Path("C:\\Temp"),
+        ]
         for win_tree in win_system_trees:
             try:
                 tree_resolved = win_tree.resolve()

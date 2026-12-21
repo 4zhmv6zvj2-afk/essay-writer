@@ -1,4 +1,4 @@
-"""PR 2 tests: non-dir_fd fallbacks, junctions, win32 gating, filename/root guards, redaction."""
+"""Tests for non-dir_fd fallbacks, junctions, win32 gating, filename/root guards, and redaction."""
 
 from __future__ import annotations
 
@@ -78,11 +78,6 @@ def _mock_win32_junction(monkeypatch: pytest.MonkeyPatch, target_path: Path) -> 
         return False
 
     monkeypatch.setattr(Path, "is_junction", _fake_is_junction, raising=False)
-
-
-# ---------------------------------------------------------------------------
-# 1. Non-dir_fd fallbacks
-# ---------------------------------------------------------------------------
 
 
 def test_essay_ui_resources_non_dirfd_fallback_happy_and_links(
@@ -208,11 +203,6 @@ def test_provenance_store_non_dirfd_fallback_and_audit_cache_junction_guard(
     assert audit_cache.is_safe_regular_dir(cache_dir) is False
 
 
-# ---------------------------------------------------------------------------
-# 2. Link / junction detection & Windows ancestor allowlist
-# ---------------------------------------------------------------------------
-
-
 def test_is_allowed_os_link_windows_profile_and_known_folders(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -314,11 +304,6 @@ def test_real_windows_junctions_refused_and_profile_ancestor_allowed(
         _remove_junction(docs_junction)
 
 
-# ---------------------------------------------------------------------------
-# 3. Platform-gating POSIX-only checks & Windows gcloud ADC
-# ---------------------------------------------------------------------------
-
-
 def test_cloud_workspace_disabled_on_win32(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_cloud = tmp_path / "workspace"
     fake_cloud.mkdir()
@@ -349,16 +334,19 @@ def test_setup_store_safe_beside_mirror_dir_win32_rules(
     monkeypatch.setattr(paths.sys, "platform", "win32")
     monkeypatch.setenv("SystemRoot", str(tmp_path / "Windows"))
     monkeypatch.setenv("OneDrive", str(tmp_path / "OneDrive"))
-    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
-    (tmp_path / "home").mkdir(exist_ok=True)
+    fake_home = tmp_path / "home"
+    per_user_temp = fake_home / "AppData" / "Local" / "Temp"
+    per_user_temp.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+    monkeypatch.setattr(setup_store.tempfile, "gettempdir", lambda: str(per_user_temp))
 
-    # Legitimate private folder under tmp_path passes even without POSIX 0o002 filtering.
-    good_dir = tmp_path / "local-app-parent"
-    good_dir.mkdir()
+    # Legitimate private folder under per-user %USERPROFILE%\AppData\Local\Temp succeeds.
+    good_dir = per_user_temp / "pytest-run" / "local-app-parent"
+    good_dir.mkdir(parents=True)
     assert setup_store.safe_beside_mirror_dir(good_dir) is True
 
     # tempfile.gettempdir() root rejected
-    assert setup_store.safe_beside_mirror_dir(Path(tempfile.gettempdir())) is False
+    assert setup_store.safe_beside_mirror_dir(per_user_temp) is False
 
     # Windows\Temp rejected
     win_temp = tmp_path / "Windows" / "Temp"
@@ -425,11 +413,6 @@ def test_adc_credentials_path_win32_and_posix(monkeypatch: pytest.MonkeyPatch) -
     assert decisions_adapter._adc_credentials_path() == (
         fake_home / ".config" / "gcloud" / "application_default_credentials.json"
     )
-
-
-# ---------------------------------------------------------------------------
-# 4. Shared Windows filename/path validator & system/roam-root guards
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -561,11 +544,6 @@ def test_tool_intake_refuses_windows_system_roots(sys_candidate: str) -> None:
         tool_intake._refuse_system_source_path(Path(sys_candidate))
 
 
-# ---------------------------------------------------------------------------
-# 5. Windows path redaction & repo hygiene
-# ---------------------------------------------------------------------------
-
-
 def test_redaction_and_student_voice_scrub_windows_and_unc_paths() -> None:
     win_home = r"C:\Users\alice\Documents\Essay Bot\essay.docx"
     win_home_slash = "C:/Users/bob/Downloads/draft.pdf"
@@ -641,3 +619,109 @@ def test_repo_hygiene_flags_windows_home_and_unc_paths(tmp_path: Path) -> None:
     violations = hygiene.scan_repo(repo)
     assert any("Windows home path" in v and "placeholder" in v for v in violations)
     assert any("Windows UNC path" in v and "placeholder" in v for v in violations)
+
+
+def test_rematch_security_hardening_vectors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Covers device prefixes, space-padded DOS stems, C0 controls, Public/OneDriveEvil, samestat, and camp_cite."""
+    from camp_cite import _docx_security
+
+    # 1. setup_store.safe_beside_mirror_dir rejects C:\Users\Public and shared tempdir subdirs on win32
+    monkeypatch.setattr(setup_store.sys, "platform", "win32")
+    monkeypatch.setattr(paths.sys, "platform", "win32")
+    fake_home = tmp_path / "user-home"
+    fake_home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: fake_home)
+    public_dir = tmp_path / "UsersPublic"
+    public_dir.mkdir()
+    monkeypatch.setenv("PUBLIC", str(public_dir))
+    assert setup_store.safe_beside_mirror_dir(public_dir) is False
+    assert setup_store.safe_beside_mirror_dir(public_dir / "nested") is False
+
+    shared_tmp = tmp_path / "shared-system-temp"
+    shared_tmp.mkdir()
+    (shared_tmp / "sub").mkdir()
+    monkeypatch.setattr(setup_store.tempfile, "gettempdir", lambda: str(shared_tmp))
+    assert setup_store.safe_beside_mirror_dir(shared_tmp / "sub") is False
+
+    # 2. is_allowed_os_link rejects OneDriveEvil and \Users on non-system drives
+    monkeypatch.setattr(durable.sys, "platform", "win32")
+    monkeypatch.setattr(ui_resources.sys, "platform", "win32")
+    monkeypatch.setattr(Path, "home", lambda: Path("C:/Users/student"))
+    monkeypatch.setenv("SystemDrive", "C:")
+    monkeypatch.delenv("OneDrive", raising=False)
+    monkeypatch.delenv("OneDriveCommercial", raising=False)
+    monkeypatch.delenv("OneDriveConsumer", raising=False)
+    assert durable.is_allowed_os_link(Path("C:/Users/student/OneDriveEvil")) is False
+    assert durable.is_allowed_os_link(Path("C:/Users/student/onedrive_link")) is False
+    assert durable.is_allowed_os_link(Path("D:/Users")) is False
+    assert durable.is_allowed_os_link(Path("C:/Users/student/OneDrive")) is True
+    assert durable.is_allowed_os_link(Path("C:/Users/student/OneDrive - Contoso")) is True
+    assert ui_resources._is_allowed_os_link(Path("C:/Users/student/OneDriveEvil")) is False
+    assert ui_resources._is_allowed_os_link(Path("D:/Users")) is False
+
+    # 3. decision_model/cache.py verifies samestat on non-dir_fd reads
+    from decision_model import cache as dm_cache
+
+    monkeypatch.delattr(dm_cache.os, "O_DIRECTORY", raising=False)
+    dm_store = HardenedFileCacheStore(tmp_path / "dm")
+    dm_store.root_dir.mkdir(parents=True)
+    dm_store.put_many([("plan", "k1", {"verdict": "supported"})], tenant="t1")
+    assert dm_store.get("plan", "k1", tenant="t1") == {"verdict": "supported"}
+    monkeypatch.setattr(dm_cache.os.path, "samestat", lambda _a, _b: False)
+    assert dm_store._read_doc_unlocked() is None
+
+    # 4. Device prefixes, forward-slash UNC, drive-relative, and URL preservation
+    bs = "\\"
+    bad_host = "corp" + "fs01"
+    dev_drive = f"{bs}{bs}?{bs}C:{bs}Users{bs}alice{bs}secret.txt"
+    dev_unc = f"{bs}{bs}?{bs}UNC{bs}{bad_host}{bs}share{bs}file.txt"
+    fwd_unc = f"//{bad_host}/share/file.txt"
+    drive_rel = f"C:Users{bs}alice{bs}secret.txt"
+    url_with_drive = "https://example.com/C:/foo"
+
+    assert paths.student_chat_path(dev_drive) == "a folder you named on this computer"
+    assert paths.student_chat_path(dev_unc) == "a folder you named on this computer"
+    assert paths.student_chat_path(fwd_unc) == "a folder you named on this computer"
+    assert paths.student_chat_path(drive_rel) == "a folder you named on this computer"
+
+    scrubbed = scrub_paths_in_text(f"a={dev_drive}. b={dev_unc}. c={fwd_unc}. u={url_with_drive}.")
+    assert "alice" not in scrubbed
+    assert "secret.txt" not in scrubbed
+    assert bad_host not in scrubbed
+    assert url_with_drive in scrubbed
+
+    redacted = redaction.redact_text(f"a={dev_drive} b={dev_unc} c={fwd_unc} u={url_with_drive}")
+    assert "alice" not in redacted
+    assert bad_host not in redacted
+    assert url_with_drive in redacted
+
+    # 5. \\?\C:\Windows and \\?\UNC\example\share roam roots refused
+    assert paths.is_roam_root(Path(f"{bs}{bs}?{bs}C:{bs}Windows")) is True
+    assert paths.is_roam_root(Path(f"{bs}{bs}?{bs}C:{bs}ProgramData")) is True
+    assert paths.is_roam_root(Path(f"{bs}{bs}?{bs}UNC{bs}example{bs}share")) is True
+
+    # 6. Space-padded DOS stems and leading C0 controls refused before strip
+    with pytest.raises(ValueError):
+        paths.validate_windows_safe_segment("CON .txt")
+    with pytest.raises(ValueError):
+        paths.confine(tmp_path, "\tbrief.docx")
+    with pytest.raises(ValueError):
+        ui_resources.resolve_sources_html_override("CON .html")
+    with pytest.raises(ValueError):
+        ui_resources.resolve_sources_html_override("\t/tmp/sources.html")
+
+    # 7. dsh_plugin stops upward walk at PUBLIC on win32
+    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    assert dsh_plugin._is_stop_walk_root(public_dir) is True
+
+    # 8. camp_cite rejects Windows junctions
+    class _Refusal(Exception):
+        pass
+
+    j_path = tmp_path / "cc-junction"
+    j_path.mkdir()
+    _mock_win32_junction(monkeypatch, j_path)
+    with pytest.raises(_Refusal):
+        _docx_security.reject_symlink_chain(j_path / "paper.docx", _Refusal)

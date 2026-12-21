@@ -133,12 +133,29 @@ def _is_stop_walk_root(path: Path) -> bool:
     except OSError:
         pass
     if sys.platform == "win32":
+        sys_root = Path(os.environ.get("SystemRoot", "C:\\Windows"))
+        sys_drive = os.environ.get("SystemDrive", "C:").strip() or "C:"
+        stop_candidates: list[Path] = [
+            sys_root,
+            sys_root / "Temp",
+            Path(os.environ.get("ProgramData", "C:\\ProgramData")),
+            Path(os.environ.get("ProgramFiles", "C:\\Program Files")),
+            Path(os.environ.get("ProgramFiles(x86)", "C:\\Program Files (x86)")),
+            Path(os.environ.get("PUBLIC", f"{sys_drive}\\Users\\Public")),
+        ]
         try:
-            win_temp = Path(os.environ.get("SystemRoot", "C:\\Windows")) / "Temp"
-            if path.resolve() == win_temp.resolve():
-                return True
-        except OSError:
+            stop_candidates.append(Path.home().parent)
+        except (OSError, RuntimeError):
             pass
+        path_norm = os.path.normcase(os.path.normpath(str(path)))
+        for cand in stop_candidates:
+            try:
+                if path.resolve() == cand.resolve():
+                    return True
+            except OSError:
+                pass
+            if path_norm == os.path.normcase(os.path.normpath(str(cand))):
+                return True
         return False
     try:
         st = path.lstat()

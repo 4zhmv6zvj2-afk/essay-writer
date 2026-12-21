@@ -685,25 +685,36 @@ def summarize_decision_check_details(
             os.close(dfd)
     else:
         try:
+            dir_resolved = dir_abs.resolve()
             prov_child = dir_abs / PROVENANCE_RUNS_FILENAME
             cache_child = dir_abs / audit_cache.AUDIT_CACHE_FILENAME
+            prov_confined = (
+                not is_link(prov_child)
+                and prov_child.exists()
+                and prov_child.resolve(strict=True).is_relative_to(dir_resolved)
+            )
+            cache_confined = (
+                not is_link(cache_child)
+                and cache_child.exists()
+                and cache_child.resolve(strict=True).is_relative_to(dir_resolved)
+            )
             prov_payload = (
-                None
-                if is_link(prov_child)
-                else audit_cache.read_bounded_json_dict(
+                audit_cache.read_bounded_json_dict(
                     prov_child,
                     max_bytes=MAX_PROVENANCE_BYTES,
                     dir_fd=None,
                 )
+                if prov_confined
+                else None
             )
             cache_payload = (
-                None
-                if is_link(cache_child)
-                else audit_cache.read_bounded_json_dict(
+                audit_cache.read_bounded_json_dict(
                     cache_child,
                     max_bytes=audit_cache.MAX_AUDIT_CACHE_BYTES,
                     dir_fd=None,
                 )
+                if cache_confined
+                else None
             )
             runs, _verdicts, stored_checks = _parse_provenance_payload(prov_payload)
             loaded = audit_cache.parse_disk_cache_payload(cache_payload)

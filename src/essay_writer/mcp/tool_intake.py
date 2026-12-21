@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any, Final
 
 from mcp import types
@@ -58,6 +58,7 @@ from essay_writer.workspace.paths import (
     is_link,
     refuse_absolute_symlink_chain,
     refuse_symlink_chain,
+    refuse_system_source_path,
     resolve_upload_source_path,
     validate_windows_safe_relative_path,
     work_dir,
@@ -87,63 +88,10 @@ _INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
     }
 )
 _MAX_UPLOAD_FILENAME_CHARS: Final[int] = 200
-_BLOCKED_SYSTEM_ROOT_PARTS: Final[tuple[tuple[str, ...], ...]] = tuple(
-    tuple(part.casefold() for part in root.parts)
-    for root in (
-        Path("/etc"),
-        Path("/private/etc"),
-        Path("/System"),
-        Path("/usr"),
-        Path("/bin"),
-        Path("/sbin"),
-        Path("/proc"),
-        Path("/sys"),
-        Path("/dev"),
-    )
-)
-_BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
-    {
-        "windows",
-        "program files",
-        "program files (x86)",
-        "programdata",
-        "system volume information",
-        "$recycle.bin",
-        "recovery",
-    }
-)
 
 
 def _refuse_system_source_path(src: Path) -> None:
-    candidates = [src]
-    try:
-        candidates.append(src.resolve())
-    except OSError:
-        pass
-    for candidate in candidates:
-        raw_text = str(candidate)
-        if raw_text.startswith(("\\\\", "//")):
-            raise ValueError("Cannot upload files from network UNC paths.")
-        if (
-            len(raw_text) >= 3
-            and raw_text[0].isascii()
-            and raw_text[0].isalpha()
-            and raw_text[1:3] in {":\\", ":/"}
-        ):
-            win_path = PureWindowsPath(raw_text.replace("/", "\\"))
-            if win_path == win_path.parent:
-                raise ValueError("Cannot upload files from a drive root.")
-            if (
-                len(win_path.parts) >= 2
-                and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
-            ):
-                raise ValueError("Cannot upload files from operating-system directories.")
-        if not candidate.is_absolute():
-            continue
-        folded_parts = tuple(part.casefold() for part in candidate.parts)
-        for root_parts in _BLOCKED_SYSTEM_ROOT_PARTS:
-            if folded_parts[: len(root_parts)] == root_parts:
-                raise ValueError("Cannot upload files from operating-system directories.")
+    refuse_system_source_path(src)
 
 
 def _normalize_intake_genre(raw_genre: object) -> str:

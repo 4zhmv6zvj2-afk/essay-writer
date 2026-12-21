@@ -219,14 +219,15 @@ _ABS_TEXT_PATH = re.compile(
 )
 _WIN_SEP = r"[\\/]+"
 _WIN_SEG = r"[^\s/\"'`,;}\])<>\\:]+"
+_WIN_UNC_HOST = r"[A-Za-z0-9][A-Za-z0-9._-]*"
 _WIN_DIR_PART = r"(?:[^\s/\"'`,;}\])<>\\:.]|\.(?!\s))+"
 _WIN_DIR_SEG = rf"{_WIN_DIR_PART}(?: {_WIN_DIR_PART}){{0,3}}"
-_WIN_UNC_TEXT_PATH = re.compile(
-    rf"(?<![A-Za-z0-9._:\\-])\\\\{_WIN_SEG}{_WIN_SEP}{_WIN_SEG}(?:{_WIN_SEP}{_WIN_DIR_SEG})*(?:{_WIN_SEP}{_WIN_SEG})?",
+_WIN_DRIVE_TEXT_PATH = re.compile(
+    rf"(?<![A-Za-z0-9._/-])(?:(?:\\\\|//)[?.]{_WIN_SEP})?[A-Za-z]:{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}",
     re.IGNORECASE,
 )
-_WIN_DRIVE_TEXT_PATH = re.compile(
-    rf"(?<![A-Za-z0-9._-])[A-Za-z]:{_WIN_SEP}(?:{_WIN_DIR_SEG}{_WIN_SEP})*{_WIN_SEG}",
+_WIN_UNC_TEXT_PATH = re.compile(
+    rf"(?<![A-Za-z0-9._:\\/-])(?:(?:\\\\|//)[?.]{_WIN_SEP}UNC{_WIN_SEP}|\\\\|//){_WIN_UNC_HOST}{_WIN_SEP}{_WIN_SEG}(?:{_WIN_SEP}{_WIN_DIR_SEG})*(?:{_WIN_SEP}{_WIN_SEG})?",
     re.IGNORECASE,
 )
 
@@ -243,8 +244,8 @@ def scrub_paths_in_text(text: str) -> str:
 
     text = _TILDE_PATH.sub(replace, text)
     text = _VOLUME_TEXT_PATH.sub(replace, text)
-    text = _WIN_UNC_TEXT_PATH.sub(replace, text)
     text = _WIN_DRIVE_TEXT_PATH.sub(replace, text)
+    text = _WIN_UNC_TEXT_PATH.sub(replace, text)
     return _ABS_TEXT_PATH.sub(replace, text)
 
 

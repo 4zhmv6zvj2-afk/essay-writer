@@ -22,6 +22,11 @@ _READ_CHUNK_BYTES: Final[int] = 64 * 1024
 _WIN32_ALLOWED_HOME_JUNCTION_NAMES: Final[frozenset[str]] = frozenset(
     {"documents", "desktop", "downloads", "appdata"}
 )
+_ONEDRIVE_ENV_VARS: Final[tuple[str, ...]] = (
+    "OneDrive",
+    "OneDriveCommercial",
+    "OneDriveConsumer",
+)
 _WINDOWS_ILLEGAL_CHARS: Final[frozenset[str]] = frozenset('<>:"|?*')
 _WINDOWS_RESERVED_STEMS: Final[frozenset[str]] = frozenset(
     {
@@ -43,6 +48,10 @@ def _is_link(path: Path) -> bool:
     return bool(is_junction()) if callable(is_junction) else False
 
 
+def _win32_norm_str(raw: str) -> str:
+    return os.path.normcase(os.path.normpath(raw.replace("/", "\\")))
+
+
 def _is_allowed_os_link(path: Path) -> bool:
     """Allow only OS-managed ancestor links (macOS root or Windows profile/Known-Folder)."""
     platform_name: str = sys.platform
@@ -55,19 +64,32 @@ def _is_allowed_os_link(path: Path) -> bool:
     win_p = PureWindowsPath(str(path).replace("/", "\\"))
     if not win_p.is_absolute():
         return False
-    if win_p.parent == win_p.parent.parent and win_p.name.casefold() == "users":
-        return True
+    p_norm = _win32_norm_str(str(win_p))
+    for env_key in _ONEDRIVE_ENV_VARS:
+        configured = os.environ.get(env_key, "").strip()
+        if configured and p_norm == _win32_norm_str(configured):
+            return True
     try:
         win_home = PureWindowsPath(str(Path.home()).replace("/", "\\"))
     except (OSError, RuntimeError):
         return False
-    p_norm = os.path.normcase(os.path.normpath(str(win_p)))
-    home_norm = os.path.normcase(os.path.normpath(str(win_home)))
+    home_norm = _win32_norm_str(str(win_home))
     if p_norm == home_norm:
         return True
-    if os.path.normcase(os.path.normpath(str(win_p.parent))) == home_norm:
+    if win_p.name.casefold() == "users" and win_p.parent == win_p.parent.parent:
+        sys_drive = os.environ.get("SystemDrive", "").strip()
+        allowed_users_norms = {_win32_norm_str(str(win_home.parent))}
+        if sys_drive:
+            allowed_users_norms.add(_win32_norm_str(f"{sys_drive}\\Users"))
+        if p_norm in allowed_users_norms:
+            return True
+    if _win32_norm_str(str(win_p.parent)) == home_norm:
         folded = win_p.name.casefold()
-        if folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES or folded.startswith("onedrive"):
+        if (
+            folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES
+            or folded == "onedrive"
+            or folded.startswith("onedrive - ")
+        ):
             return True
     return False
 
@@ -115,7 +137,7 @@ def _validate_override_windows_parts(candidate: str, path: Path) -> None:
     for seg in raw_segments:
         if seg.endswith((".", " ")):
             raise ValueError(f"{UI_SOURCES_ENV_VAR} contains an invalid path segment")
-        if seg.strip().split(".", 1)[0].casefold() in _WINDOWS_RESERVED_STEMS:
+        if seg.split(".", 1)[0].rstrip(" ").casefold() in _WINDOWS_RESERVED_STEMS:
             raise ValueError(f"{UI_SOURCES_ENV_VAR} uses a reserved Windows device name")
     # Also check parsed Path non-anchor segments in case platform differs.
     start_idx = 1 if path.anchor else 0
@@ -128,7 +150,7 @@ def resolve_sources_html_override(raw_path: str) -> Path:
     """Validate and return an absolute non-symlink HTML override path."""
     if not isinstance(raw_path, str):
         raise ValueError(f"{UI_SOURCES_ENV_VAR} must be a string path")
-    if any(ch in raw_path for ch in ("\x00", "\n", "\r")):
+    if any(ord(ch) <= 0x1F for ch in raw_path):
         raise ValueError(f"{UI_SOURCES_ENV_VAR} contains forbidden control characters")
     candidate = raw_path.strip()
     if not candidate:
@@ -231,7 +253,8 @@ def _open_override_fd_non_dirfd(path: Path) -> int:
         ) from exc
     try:
         fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or not os.path.samestat(st, fst):
+        _refuse_symlink_chain(path)
+        if _is_link(path) or not stat.S_ISREG(fst.st_mode) or not os.path.samestat(st, fst):
             raise ValueError(f"{UI_SOURCES_ENV_VAR} must point to a regular file")
     except ValueError:
         os.close(fd)

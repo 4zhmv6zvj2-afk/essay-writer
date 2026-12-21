@@ -442,7 +442,13 @@ def _open_confined_regular_fd_non_dirfd(seq_abs: Path, rel_parts: tuple[str, ...
         return None
     try:
         fst = os.fstat(fd)
-        if not stat.S_ISREG(fst.st_mode) or not os.path.samestat(st, fst):
+        refuse_absolute_symlink_chain(leaf)
+        if (
+            is_link(leaf)
+            or not leaf.resolve(strict=True).is_relative_to(seq_resolved)
+            or not stat.S_ISREG(fst.st_mode)
+            or not os.path.samestat(st, fst)
+        ):
             os.close(fd)
             return None
     except OSError:

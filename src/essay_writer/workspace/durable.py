@@ -652,6 +652,7 @@ def is_lock_held(lock_path: Path | str) -> bool:
 
 _OS_ROOT_SYMLINK_NAMES = frozenset({"var", "tmp", "etc"})
 _WIN32_ALLOWED_HOME_JUNCTION_NAMES = frozenset({"documents", "desktop", "downloads", "appdata"})
+_ONEDRIVE_ENV_VARS = ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")
 
 
 def is_link(path: Path | os.PathLike[str] | str) -> bool:
@@ -668,6 +669,10 @@ def is_link(path: Path | os.PathLike[str] | str) -> bool:
     return bool(is_junction()) if callable(is_junction) else False
 
 
+def _win32_norm_str(raw: str) -> str:
+    return os.path.normcase(os.path.normpath(raw.replace("/", "\\")))
+
+
 def is_allowed_os_link(path: Path) -> bool:
     """Return True only for OS-managed ancestor links (macOS root or Windows profile/Known-Folder).
 
@@ -681,19 +686,32 @@ def is_allowed_os_link(path: Path) -> bool:
     win_p = PureWindowsPath(str(p).replace("/", "\\"))
     if not win_p.is_absolute():
         return False
-    if win_p.parent == win_p.parent.parent and win_p.name.casefold() == "users":
-        return True
+    p_norm = _win32_norm_str(str(win_p))
+    for env_key in _ONEDRIVE_ENV_VARS:
+        configured = os.environ.get(env_key, "").strip()
+        if configured and p_norm == _win32_norm_str(configured):
+            return True
     try:
         win_home = PureWindowsPath(str(Path.home()).replace("/", "\\"))
     except (OSError, RuntimeError):
         return False
-    p_norm = os.path.normcase(os.path.normpath(str(win_p)))
-    home_norm = os.path.normcase(os.path.normpath(str(win_home)))
+    home_norm = _win32_norm_str(str(win_home))
     if p_norm == home_norm:
         return True
-    if os.path.normcase(os.path.normpath(str(win_p.parent))) == home_norm:
+    if win_p.name.casefold() == "users" and win_p.parent == win_p.parent.parent:
+        sys_drive = os.environ.get("SystemDrive", "").strip()
+        allowed_users_norms = {_win32_norm_str(str(win_home.parent))}
+        if sys_drive:
+            allowed_users_norms.add(_win32_norm_str(f"{sys_drive}\\Users"))
+        if p_norm in allowed_users_norms:
+            return True
+    if _win32_norm_str(str(win_p.parent)) == home_norm:
         name_folded = win_p.name.casefold()
-        if name_folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES or name_folded.startswith("onedrive"):
+        if (
+            name_folded in _WIN32_ALLOWED_HOME_JUNCTION_NAMES
+            or name_folded == "onedrive"
+            or name_folded.startswith("onedrive - ")
+        ):
             return True
     return False
 
