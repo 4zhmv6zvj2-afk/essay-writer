@@ -39,6 +39,39 @@ export const ALLOWED_WHEEL_HOSTS = Object.freeze(
   ]),
 );
 export const MAX_WHEEL_BYTES = 32 * 1024 * 1024;
+export const MAX_UV_BYTES = 64 * 1024 * 1024;
+export const UV_VERSION = "0.13.7";
+export const UV_MIN_VERSION = "0.13.0";
+export const UV_DOWNLOAD_PREFIX = "/astral-sh/uv/releases/download/";
+export const UV_DOWNLOAD_URL_PREFIX = `https://github.com${UV_DOWNLOAD_PREFIX}`;
+/**
+ * Hash-pinned `uv` release archive manifest (kept byte-for-byte in sync with
+ * `bootstrap.sh` and `bootstrap.ps1`).
+ */
+export const UV_RELEASES = Object.freeze({
+  "darwin/arm64": Object.freeze({
+    filename: "uv-aarch64-apple-darwin.tar.gz",
+    sha256: "81b811b57e4624df7ed3aac148e0359100d9962f3d9dce00aec533dc2e086731",
+  }),
+  "linux/x64": Object.freeze({
+    filename: "uv-x86_64-unknown-linux-gnu.tar.gz",
+    sha256: "c5221ff41b7892bfc223543883600125f6a47fe845093e0f5bdff4f359196d83",
+  }),
+  "linux/arm64": Object.freeze({
+    filename: "uv-aarch64-unknown-linux-gnu.tar.gz",
+    sha256: "71279f8d3c67241e807b9d8db872d1bf541579fb9f08b7d1eb1682196d1e57dc",
+  }),
+  "win32/x64": Object.freeze({
+    filename: "uv-x86_64-pc-windows-msvc.zip",
+    sha256: "0cdc5b38fe5a8168ed6a25814f5ba43c21d313dd3187314fccb37b7cec46e021",
+  }),
+  "win32/arm64": Object.freeze({
+    filename: "uv-aarch64-pc-windows-msvc.zip",
+    sha256: "505d9e65e7692bac3ddf98c66754aa26c5050c409c184af30a881a0a72cc85e3",
+  }),
+});
+export const SANITY_IMPORT_CODE =
+  "import cryptography.hazmat.bindings._rust, lxml.etree, pydantic_core, pypdfium2, rpds, essay_writer, essay_writer.mcp.server_vnext";
 export const DOWNLOAD_TIMEOUT_MS = 120_000;
 export const MAX_REDIRECTS = 3;
 export const LOCK_STALE_MS = 15 * 60 * 1000;
@@ -102,11 +135,19 @@ const O_NOFOLLOW = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NO
  * }} RuntimeManifest
  */
 
+const PYTHON_PROBE_RE = /^cpython-3\.(1[2-5])\b/;
+const MAX_MANAGED_PYTHON_SCAN = 64;
+const UV_VERSION_RE = /\buv\s+(\d+)\.(\d+)\.(\d+)/i;
+
+/**
+ * @typedef {"dsh" | "system" | "managed"} PythonSource
+ */
+
 /**
  * @typedef {{
  *   command: string,
  *   prefixArgs: string[],
- *   source: "dsh" | "system",
+ *   source: PythonSource,
  * }} PythonCandidate
  */
 
@@ -116,8 +157,28 @@ const O_NOFOLLOW = typeof fsConstants.O_NOFOLLOW === "number" ? fsConstants.O_NO
  *   prefixArgs: string[],
  *   executable: string,
  *   version: [number, number, number],
- *   source: "dsh" | "system",
+ *   source: PythonSource,
  * }} SuitablePython
+ */
+
+/**
+ * @typedef {{
+ *   blocked: boolean,
+ *   reason: string,
+ * }} CodesignCheckResult
+ */
+
+/**
+ * @typedef {(
+ *   executablePath: string,
+ *   options?: {
+ *     platform?: string,
+ *     cwd?: string,
+ *     env?: Record<string, string>,
+ *     spawnImpl?: typeof spawn,
+ *     timeoutMs?: number,
+ *   }
+ * ) => Promise<CodesignCheckResult>} CodesignCheckFn
  */
 
 /**
@@ -199,29 +260,32 @@ export function checkSupportedPlatform(platform = process.platform, arch = proce
 }
 
 /**
- * Validate a release wheel or redirect URL with I16 parity (`update.py:_checked_asset_url`):
+ * Validate a GitHub release or redirect asset URL with I16 parity (`update.py:_checked_asset_url`):
  * HTTPS only, port 443 only, no userinfo, no control chars, strict GitHub host allowlist,
  * and path prefix + traversal checks on `github.com`.
  *
  * @param {unknown} rawUrl
+ * @param {{ allowedPathPrefix?: string, label?: string }} [options]
  * @returns {string}
  */
-export function validateWheelAssetUrl(rawUrl) {
+export function validateGithubReleaseUrl(rawUrl, options = {}) {
+  const allowedPathPrefix = options.allowedPathPrefix ?? GITHUB_DOWNLOAD_PREFIX;
+  const label = options.label ?? "Release asset";
   if (typeof rawUrl !== "string" || !rawUrl || rawUrl !== rawUrl.trim() || CONTROL_CHAR_RE.test(rawUrl)) {
-    throw new Error("Release asset URL is invalid or contains control characters.");
+    throw new Error(`${label} URL is invalid or contains control characters.`);
   }
   /** @type {URL} */
   let parsed;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error("Release asset URL could not be parsed.");
+    throw new Error(`${label} URL could not be parsed.`);
   }
   if (parsed.protocol !== "https:") {
-    throw new Error(`Release asset URL must use https: (got ${parsed.protocol}).`);
+    throw new Error(`${label} URL must use https: (got ${parsed.protocol}).`);
   }
   if (parsed.username !== "" || parsed.password !== "") {
-    throw new Error("Release asset URL must not contain userinfo.");
+    throw new Error(`${label} URL must not contain userinfo.`);
   }
   // Guard against raw `@` in authority segment before path/query/hash.
   const schemeEnd = rawUrl.indexOf("://");
@@ -229,14 +293,14 @@ export function validateWheelAssetUrl(rawUrl) {
   const firstDelimiter = authorityAndRest.search(/[/?#]/);
   const rawAuthority = firstDelimiter >= 0 ? authorityAndRest.slice(0, firstDelimiter) : authorityAndRest;
   if (rawAuthority.includes("@")) {
-    throw new Error("Release asset URL must not contain userinfo.");
+    throw new Error(`${label} URL must not contain userinfo.`);
   }
   if (parsed.port !== "" && parsed.port !== "443") {
-    throw new Error(`Release asset URL must use port 443 (got ${parsed.port}).`);
+    throw new Error(`${label} URL must use port 443 (got ${parsed.port}).`);
   }
   const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
   if (!host || !ALLOWED_WHEEL_HOSTS.has(host)) {
-    throw new Error(`Release asset host is not allowed: ${host || "missing host"}.`);
+    throw new Error(`${label} host is not allowed: ${host || "missing host"}.`);
   }
   if (host === "github.com") {
     const rawPath = parsed.pathname;
@@ -245,21 +309,47 @@ export function validateWheelAssetUrl(rawUrl) {
     try {
       decodedPath = decodeURIComponent(rawPath);
     } catch {
-      throw new Error("Release asset URL contains malformed percent-encoding.");
+      throw new Error(`${label} URL contains malformed percent-encoding.`);
     }
     for (const candidate of [rawPath, decodedPath]) {
       if (
-        !candidate.startsWith(GITHUB_DOWNLOAD_PREFIX) ||
+        !candidate.startsWith(allowedPathPrefix) ||
         candidate.includes("\\") ||
         candidate.includes("\x00") ||
         CONTROL_CHAR_RE.test(candidate) ||
         candidate.split("/").includes("..")
       ) {
-        throw new Error(`Release asset path is not allowed on github.com.`);
+        throw new Error(`${label} path is not allowed on github.com.`);
       }
     }
   }
   return parsed.href;
+}
+
+/**
+ * Validate a release wheel or redirect URL pinned strictly to this repository's releases.
+ *
+ * @param {unknown} rawUrl
+ * @returns {string}
+ */
+export function validateWheelAssetUrl(rawUrl) {
+  return validateGithubReleaseUrl(rawUrl, {
+    allowedPathPrefix: GITHUB_DOWNLOAD_PREFIX,
+    label: "Release asset",
+  });
+}
+
+/**
+ * Validate a pinned `uv` release archive or redirect URL (`astral-sh/uv` version `UV_VERSION` only).
+ *
+ * @param {unknown} rawUrl
+ * @returns {string}
+ */
+export function validateUvAssetUrl(rawUrl) {
+  return validateGithubReleaseUrl(rawUrl, {
+    allowedPathPrefix: `${UV_DOWNLOAD_PREFIX}${UV_VERSION}/`,
+    label: "uv release asset",
+  });
 }
 
 /**
@@ -1210,10 +1300,157 @@ export async function isStopWalkRoot(dirPath, options = {}) {
 }
 
 /**
+ * Resolve symlink target for `executablePath` when available, falling back to `executablePath`.
+ *
+ * @param {string} executablePath
+ * @returns {Promise<string>}
+ */
+export async function realpathOrSelf(executablePath) {
+  try {
+    return realpathSync(executablePath);
+  } catch {
+    return executablePath;
+  }
+}
+
+/**
+ * Detect whether a macOS Python binary is signed with Hardened Runtime + a real
+ * TeamIdentifier without `com.apple.security.cs.disable-library-validation`, which
+ * blocks loading third-party native extensions (e.g. `cryptography._rust.abi3.so`).
+ *
+ * @param {string} executablePath
+ * @param {{
+ *   platform?: string,
+ *   cwd?: string,
+ *   env?: Record<string, string>,
+ *   spawnImpl?: typeof spawn,
+ *   timeoutMs?: number,
+ * }} [options]
+ * @returns {Promise<CodesignCheckResult>}
+ */
+export async function checkDarwinLibraryValidation(executablePath, options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "darwin") {
+    return { blocked: false, reason: "" };
+  }
+  const realExe = await realpathOrSelf(executablePath);
+  const res = await runCapturedProcess(
+    "/usr/bin/codesign",
+    ["-dv", "--entitlements", ":-", realExe],
+    {
+      cwd: options.cwd,
+      env: options.env ?? buildBootstrapEnv(process.env, platform),
+      timeoutMs: options.timeoutMs ?? PYTHON_PROBE_TIMEOUT_MS,
+      spawnImpl: options.spawnImpl,
+    },
+  );
+  if (res.timedOut || res.code !== 0) {
+    return { blocked: false, reason: "" };
+  }
+  const combined = `${res.stdout}\n${res.stderr}`;
+  const hasRuntimeFlag = /\bflags=0x[0-9a-f]+\([^)]*\bruntime\b[^)]*\)|\bflags=[^\r\n]*\bruntime\b/i.test(
+    combined,
+  );
+  if (!hasRuntimeFlag) {
+    return { blocked: false, reason: "" };
+  }
+  const teamMatch = combined.match(/^TeamIdentifier=([^\r\n]+)$/m);
+  const teamId = teamMatch && teamMatch[1] ? teamMatch[1].trim() : "";
+  if (!teamId || teamId.toLowerCase() === "not set") {
+    return { blocked: false, reason: "" };
+  }
+  const hasXmlDisable =
+    /<key>\s*com\.apple\.security\.cs\.disable-library-validation\s*<\/key>\s*<true\s*\/>/i.test(
+      combined,
+    );
+  const hasTextDisable =
+    /\[Key\]\s*com\.apple\.security\.cs\.disable-library-validation\s+(?:\[Value\]\s+)?\[Bool\]\s*true\b/i.test(
+      combined,
+    );
+  if (hasXmlDisable || hasTextDisable) {
+    return { blocked: false, reason: "" };
+  }
+  return { blocked: true, reason: "hardened-runtime-library-validation" };
+}
+
+/**
+ * Scan a directory non-recursively for non-symlink `cpython-3.12+` Python binaries.
+ *
+ * @param {string} baseDir
+ * @param {boolean} isWin
+ * @param {{ requireConfined?: boolean, homeDir?: string, segments?: readonly string[], platform?: string, getuid?: (() => number) | undefined }} [options]
+ * @returns {Promise<string[]>}
+ */
+async function scanManagedPythonDir(baseDir, isWin, options = {}) {
+  /** @type {string} */
+  let rootDir = baseDir;
+  if (options.requireConfined && options.homeDir && options.segments) {
+    try {
+      rootDir = await ensureConfinedDir(options.homeDir, options.segments, {
+        create: false,
+        platform: options.platform,
+        getuid: options.getuid,
+      });
+    } catch {
+      return [];
+    }
+  } else {
+    try {
+      const rootSt = await lstat(rootDir);
+      if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) {
+        return [];
+      }
+    } catch {
+      return [];
+    }
+  }
+
+  /** @type {string[]} */
+  let entries;
+  try {
+    entries = await readdir(rootDir);
+  } catch {
+    return [];
+  }
+
+  /** @type {Array<{ minor: number, name: string, pyPath: string }>} */
+  const matches = [];
+  for (const name of entries.slice(0, MAX_MANAGED_PYTHON_SCAN)) {
+    const m = PYTHON_PROBE_RE.exec(name);
+    if (!m || !m[1] || CONTROL_CHAR_RE.test(name)) {
+      continue;
+    }
+    const subDir = join(rootDir, name);
+    try {
+      const subSt = await lstat(subDir);
+      if (subSt.isSymbolicLink() || !subSt.isDirectory()) {
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    const pyPath = isWin ? join(subDir, "python.exe") : join(subDir, "bin", "python3");
+    try {
+      const pySt = await stat(pyPath);
+      if (pySt.isFile()) {
+        matches.push({ minor: Number(m[1]), name, pyPath });
+      }
+    } catch {
+      continue;
+    }
+  }
+  matches.sort((a, b) => b.minor - a.minor || b.name.localeCompare(a.name));
+  return matches.map((item) => item.pyPath);
+}
+
+/**
  * Build prioritized Python 3.12+ discovery candidates:
- * 1. DSH bundled Python (`DSH_PRIMARY_RUNTIME`, `$DSH_HOME/dsh-runtimes/dsh-primary-runtime/...`,
+ * 1. Previously launcher-provisioned private Python under `~/.essay-writer/dsh-runtime/python/`.
+ * 2. DSH bundled Python (`DSH_PRIMARY_RUNTIME`, `$DSH_HOME/dsh-runtimes/dsh-primary-runtime/...`,
  *    packaged Desktop `resources/runtime/primary-runtime/...` via bounded upward sibling walk).
- * 2. System Python fallbacks (`python3.15`..`python3.12`, `python3`, `python`, plus `py -3.x` on Windows).
+ * 3. On macOS, standard trusted Python 3.12+ locations (Homebrew, `/usr/local/bin`, Python.org
+ *    framework, `~/.local/bin`, and `~/.local/share/uv/python/`).
+ * 4. System Python fallbacks (`python3.15`..`python3.12`, `python3`, `python`, plus `py -3.x` on Windows).
  *
  * @param {{
  *   platform?: string,
@@ -1221,6 +1458,7 @@ export async function isStopWalkRoot(dirPath, options = {}) {
  *   execPath?: string,
  *   env?: Record<string, string | undefined>,
  *   tempDir?: string,
+ *   getuid?: (() => number) | undefined,
  * }} [options]
  * @returns {Promise<PythonCandidate[]>}
  */
@@ -1242,7 +1480,7 @@ export async function discoverPythonCandidates(options = {}) {
   /**
    * @param {string} command
    * @param {string[]} prefixArgs
-   * @param {"dsh" | "system"} source
+   * @param {PythonSource} source
    */
   const pushCandidate = (command, prefixArgs, source) => {
     if (!command || CONTROL_CHAR_RE.test(command)) {
@@ -1273,19 +1511,35 @@ export async function discoverPythonCandidates(options = {}) {
     }
   };
 
-  // 1. Explicit DSH_PRIMARY_RUNTIME env var.
+  // 1. Previously launcher-provisioned private Python under ~/.essay-writer/dsh-runtime/python/.
+  const managedPaths = await scanManagedPythonDir(
+    join(homeDir, ".essay-writer", "dsh-runtime", "python"),
+    isWin,
+    {
+      requireConfined: true,
+      homeDir,
+      segments: [".essay-writer", "dsh-runtime", "python"],
+      platform,
+      getuid: options.getuid,
+    },
+  );
+  for (const managedPy of managedPaths) {
+    pushCandidate(managedPy, [], "managed");
+  }
+
+  // 2. Explicit DSH_PRIMARY_RUNTIME env var.
   const primaryRuntimeEnv = (env.DSH_PRIMARY_RUNTIME || "").trim();
   if (primaryRuntimeEnv && !CONTROL_CHAR_RE.test(primaryRuntimeEnv)) {
     await pushIfFileExists(join(primaryRuntimeEnv, ...relPy));
   }
 
-  // 2. $DSH_HOME/dsh-runtimes/dsh-primary-runtime/dependencies/python/...
+  // 3. $DSH_HOME/dsh-runtimes/dsh-primary-runtime/dependencies/python/...
   const dshHomeRaw = (env.DSH_HOME || "").trim();
   const dshHome =
     dshHomeRaw && !CONTROL_CHAR_RE.test(dshHomeRaw) ? dshHomeRaw : join(homeDir, ".dsh");
   await pushIfFileExists(join(dshHome, "dsh-runtimes", "dsh-primary-runtime", ...relPy));
 
-  // 3. Packaged Desktop app upward sibling walk from process.execPath (bounded by stop-walk roots).
+  // 4. Packaged Desktop app upward sibling walk from process.execPath (bounded by stop-walk roots).
   if (execPath && !CONTROL_CHAR_RE.test(execPath) && isAbsolute(execPath)) {
     let current = dirname(execPath);
     for (let depth = 0; depth < 6; depth += 1) {
@@ -1308,7 +1562,35 @@ export async function discoverPythonCandidates(options = {}) {
     }
   }
 
-  // 4. System Python fallbacks.
+  // 5. Standard trusted macOS Python 3.12+ locations (Electron GUI apps have minimal PATH).
+  if (platform === "darwin") {
+    const minors = ["3.15", "3.14", "3.13", "3.12"];
+    for (const prefix of ["/opt/homebrew/bin", "/usr/local/bin"]) {
+      for (const minor of minors) {
+        pushCandidate(join(prefix, `python${minor}`), [], "system");
+      }
+      pushCandidate(join(prefix, "python3"), [], "system");
+    }
+    for (const minor of minors) {
+      pushCandidate(
+        join("/Library/Frameworks/Python.framework/Versions", minor, "bin", "python3"),
+        [],
+        "system",
+      );
+    }
+    for (const minor of minors) {
+      pushCandidate(join(homeDir, ".local", "bin", `python${minor}`), [], "system");
+    }
+    const uvUserPaths = await scanManagedPythonDir(
+      join(homeDir, ".local", "share", "uv", "python"),
+      false,
+    );
+    for (const uvPy of uvUserPaths) {
+      pushCandidate(uvPy, [], "system");
+    }
+  }
+
+  // 6. System Python fallbacks.
   if (isWin) {
     for (const ver of ["-3.15", "-3.14", "-3.13", "-3.12", "-3"]) {
       pushCandidate("py", [ver], "system");
@@ -1403,7 +1685,79 @@ export function runCapturedProcess(command, args, options) {
 }
 
 /**
- * Discover and probe the first working Python 3.12+ interpreter with `venv` and `ensurepip`.
+ * Probe a single Python candidate for version >= 3.12, `venv`, `ensurepip`, and macOS library validation.
+ *
+ * @param {PythonCandidate} cand
+ * @param {{
+ *   platform: string,
+ *   cwd?: string,
+ *   bootstrapEnv: Record<string, string>,
+ *   probeTimeoutMs: number,
+ *   spawnImpl?: typeof spawn,
+ *   codesignCheck: CodesignCheckFn,
+ * }} options
+ * @returns {Promise<SuitablePython | null>}
+ */
+async function probePythonCandidate(cand, options) {
+  const probeCode =
+    "import json, sys, venv, ensurepip; " +
+    "print(json.dumps({'version': list(sys.version_info[:3]), 'executable': sys.executable}))";
+  const res = await runCapturedProcess(
+    cand.command,
+    [...cand.prefixArgs, "-P", "-c", probeCode],
+    {
+      cwd: options.cwd,
+      env: options.bootstrapEnv,
+      timeoutMs: options.probeTimeoutMs,
+      spawnImpl: options.spawnImpl,
+    },
+  );
+  if (res.timedOut || res.code !== 0) {
+    return null;
+  }
+  const lines = res.stdout.trim().split(/\r?\n/);
+  const lastLine = lines[lines.length - 1] || "";
+  try {
+    const parsed = JSON.parse(lastLine);
+    if (
+      isPlainObject(parsed) &&
+      Array.isArray(parsed.version) &&
+      parsed.version.length >= 3 &&
+      typeof parsed.version[0] === "number" &&
+      typeof parsed.version[1] === "number" &&
+      typeof parsed.version[2] === "number" &&
+      typeof parsed.executable === "string" &&
+      parsed.executable.trim() &&
+      (parsed.version[0] > 3 || (parsed.version[0] === 3 && parsed.version[1] >= MIN_PYTHON_MINOR))
+    ) {
+      const executable = parsed.executable.trim();
+      const cs = await options.codesignCheck(executable, {
+        platform: options.platform,
+        cwd: options.cwd,
+        env: options.bootstrapEnv,
+        spawnImpl: options.spawnImpl,
+        timeoutMs: options.probeTimeoutMs,
+      });
+      if (cs.blocked) {
+        return null;
+      }
+      return {
+        command: cand.command,
+        prefixArgs: cand.prefixArgs,
+        executable,
+        version: [parsed.version[0], parsed.version[1], parsed.version[2]],
+        source: cand.source,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Discover and probe the first working Python 3.12+ interpreter with `venv`, `ensurepip`,
+ * and macOS library-validation compatibility.
  *
  * @param {{
  *   platform?: string,
@@ -1412,8 +1766,10 @@ export function runCapturedProcess(command, args, options) {
  *   cwd?: string,
  *   env?: Record<string, string | undefined>,
  *   tempDir?: string,
+ *   getuid?: (() => number) | undefined,
  *   spawnImpl?: typeof spawn,
  *   probeTimeoutMs?: number,
+ *   codesignCheck?: CodesignCheckFn,
  * }} [options]
  * @returns {Promise<SuitablePython>}
  */
@@ -1422,49 +1778,19 @@ export async function findSuitablePython(options = {}) {
   const candidates = await discoverPythonCandidates(options);
   const bootstrapEnv = buildBootstrapEnv(options.env ?? process.env, platform);
   const probeTimeoutMs = options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS;
-  const probeCode =
-    "import json, sys, venv, ensurepip; " +
-    "print(json.dumps({'version': list(sys.version_info[:3]), 'executable': sys.executable}))";
+  const codesignCheck = options.codesignCheck || checkDarwinLibraryValidation;
 
   for (const cand of candidates) {
-    const res = await runCapturedProcess(
-      cand.command,
-      [...cand.prefixArgs, "-P", "-c", probeCode],
-      {
-        cwd: options.cwd,
-        env: bootstrapEnv,
-        timeoutMs: probeTimeoutMs,
-        spawnImpl: options.spawnImpl,
-      },
-    );
-    if (res.timedOut || res.code !== 0) {
-      continue;
-    }
-    const lines = res.stdout.trim().split(/\r?\n/);
-    const lastLine = lines[lines.length - 1] || "";
-    try {
-      const parsed = JSON.parse(lastLine);
-      if (
-        isPlainObject(parsed) &&
-        Array.isArray(parsed.version) &&
-        parsed.version.length >= 3 &&
-        typeof parsed.version[0] === "number" &&
-        typeof parsed.version[1] === "number" &&
-        typeof parsed.version[2] === "number" &&
-        typeof parsed.executable === "string" &&
-        parsed.executable.trim() &&
-        (parsed.version[0] > 3 || (parsed.version[0] === 3 && parsed.version[1] >= MIN_PYTHON_MINOR))
-      ) {
-        return {
-          command: cand.command,
-          prefixArgs: cand.prefixArgs,
-          executable: parsed.executable.trim(),
-          version: [parsed.version[0], parsed.version[1], parsed.version[2]],
-          source: cand.source,
-        };
-      }
-    } catch {
-      continue;
+    const probed = await probePythonCandidate(cand, {
+      platform,
+      cwd: options.cwd,
+      bootstrapEnv,
+      probeTimeoutMs,
+      spawnImpl: options.spawnImpl,
+      codesignCheck,
+    });
+    if (probed) {
+      return probed;
     }
   }
 
@@ -1472,6 +1798,463 @@ export async function findSuitablePython(options = {}) {
     "No suitable Python 3.12+ interpreter (with venv and ensurepip) was found. " +
       "Install Python 3.12+ or update DeepSeek Harness Desktop to include the bundled Python runtime.",
   );
+}
+
+/**
+ * Detect whether a Linux host uses musl libc (unsupported by the glibc `uv` archive).
+ *
+ * @param {{
+ *   platform?: string,
+ *   linuxLibDir?: string,
+ *   detectMusl?: () => Promise<boolean> | boolean,
+ *   spawnImpl?: typeof spawn,
+ *   cwd?: string,
+ *   env?: Record<string, string>,
+ *   timeoutMs?: number,
+ * }} [options]
+ * @returns {Promise<boolean>}
+ */
+async function isLinuxMusl(options = {}) {
+  const platform = options.platform ?? process.platform;
+  if (platform !== "linux") {
+    return false;
+  }
+  if (typeof options.detectMusl === "function") {
+    return Boolean(await options.detectMusl());
+  }
+  const libDir = options.linuxLibDir ?? "/lib";
+  try {
+    const entries = await readdir(libDir);
+    if (entries.some((name) => /^ld-musl-.*\.so\.1$/.test(name))) {
+      return true;
+    }
+  } catch {
+    // Missing libDir falls through to libc probe on real Linux.
+  }
+  if (!options.linuxLibDir && process.platform === "linux") {
+    const env = options.env ?? buildBootstrapEnv(process.env, platform);
+    const timeoutMs = options.timeoutMs ?? PYTHON_PROBE_TIMEOUT_MS;
+    const gc = await runCapturedProcess("getconf", ["GNU_LIBC_VERSION"], {
+      cwd: options.cwd,
+      env,
+      timeoutMs,
+      spawnImpl: options.spawnImpl,
+    });
+    if (!gc.timedOut && gc.code === 0 && /glibc/i.test(gc.stdout)) {
+      return false;
+    }
+    const lddRes = await runCapturedProcess("ldd", ["--version"], {
+      cwd: options.cwd,
+      env,
+      timeoutMs,
+      spawnImpl: options.spawnImpl,
+    });
+    const combined = `${lddRes.stdout}\n${lddRes.stderr}`;
+    if (/musl/i.test(combined)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Compare two `major.minor.patch` tuples. Returns true when `actual >= minimum`.
+ *
+ * @param {string} rawVersionOutput
+ * @param {string} minVersion
+ * @returns {boolean}
+ */
+function isUvVersionAtLeast(rawVersionOutput, minVersion) {
+  const m = UV_VERSION_RE.exec(rawVersionOutput);
+  const minParts = minVersion.split(".").map((s) => Number(s));
+  if (!m || minParts.length < 3) {
+    return false;
+  }
+  const act = [Number(m[1]), Number(m[2]), Number(m[3])];
+  for (let i = 0; i < 3; i += 1) {
+    if (act[i] > minParts[i]) {
+      return true;
+    }
+    if (act[i] < minParts[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Probe whether a confined `uv` binary runs cleanly and meets `UV_MIN_VERSION`.
+ *
+ * @param {string} uvBin
+ * @param {{ cwd?: string, env: Record<string, string>, timeoutMs: number, spawnImpl?: typeof spawn }} options
+ * @returns {Promise<boolean>}
+ */
+async function probeUvBinary(uvBin, options) {
+  const res = await runCapturedProcess(uvBin, ["--version"], options);
+  if (res.timedOut || res.code !== 0) {
+    return false;
+  }
+  return isUvVersionAtLeast(`${res.stdout}\n${res.stderr}`, UV_MIN_VERSION);
+}
+
+/**
+ * Copy strictly one verified regular non-symlink binary into `destDir/destName` atomically (`0o700` on POSIX).
+ *
+ * @param {string} srcPath
+ * @param {string} destDir
+ * @param {string} destName
+ * @param {string} platform
+ */
+async function copySingleBinaryAtomic(srcPath, destDir, destName, platform) {
+  assertSafeSegment(destName);
+  const destPath = join(destDir, destName);
+  try {
+    const existing = await lstat(destPath);
+    if (existing.isSymbolicLink() || !existing.isFile()) {
+      throw new Error(`Refusing symbolic link or non-regular file at ${destName}.`);
+    }
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") {
+      throw err;
+    }
+  }
+  const srcHandle = await open(srcPath, fsConstants.O_RDONLY | O_NOFOLLOW);
+  /** @type {Uint8Array} */
+  let bytes;
+  try {
+    const srcSt = await srcHandle.stat();
+    if (!srcSt.isFile()) {
+      throw new Error("Extracted uv binary is not a regular file.");
+    }
+    const buf = new Uint8Array(srcSt.size);
+    let pos = 0;
+    while (pos < buf.byteLength) {
+      const { bytesRead } = await srcHandle.read(buf, pos, buf.byteLength - pos, pos);
+      if (bytesRead <= 0) {
+        break;
+      }
+      pos += bytesRead;
+    }
+    bytes = pos === buf.byteLength ? buf : buf.subarray(0, pos);
+  } finally {
+    await srcHandle.close().catch(() => {});
+  }
+  const tmpName = `.${destName}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
+  const tmpPath = join(destDir, tmpName);
+  const outFlags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW;
+  const outHandle = await open(tmpPath, outFlags, 0o700);
+  try {
+    if (platform !== "win32") {
+      await outHandle.chmod(0o700);
+    }
+    await writeAll(outHandle, bytes);
+  } catch (err) {
+    await outHandle.close().catch(() => {});
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+  await outHandle.close();
+  try {
+    await rename(tmpPath, destPath);
+  } catch (err) {
+    await unlink(tmpPath).catch(() => {});
+    throw err;
+  }
+}
+
+/**
+ * Provision a private managed Python 3.12 under `~/.essay-writer/dsh-runtime/python/`
+ * using hash-pinned `uv 0.13.7` when no compatible system or bundled Python 3.12+ exists.
+ *
+ * @param {{
+ *   platform?: string,
+ *   arch?: string,
+ *   homeDir?: string,
+ *   runtimeRoot?: string,
+ *   cwd?: string,
+ *   env?: Record<string, string | undefined>,
+ *   getuid?: (() => number) | undefined,
+ *   fetchImpl?: typeof fetch,
+ *   spawnImpl?: typeof spawn,
+ *   downloadTimeoutMs?: number,
+ *   pipTimeoutMs?: number,
+ *   probeTimeoutMs?: number,
+ *   codesignCheck?: CodesignCheckFn,
+ *   stderrWrite?: (s: string) => void,
+ *   linuxLibDir?: string,
+ *   detectMusl?: () => Promise<boolean> | boolean,
+ *   uvReleaseOverride?: { filename: string, sha256: string },
+ * }} [options]
+ * @returns {Promise<SuitablePython>}
+ */
+export async function provisionPrivatePythonWithUv(options = {}) {
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const homeDir = options.homeDir ?? homedir();
+  const rawEnv = options.env ?? process.env;
+  const getuid = options.getuid !== undefined ? options.getuid : process.getuid;
+  const probeTimeoutMs = options.probeTimeoutMs ?? PYTHON_PROBE_TIMEOUT_MS;
+  const pipTimeoutMs = options.pipTimeoutMs ?? PIP_TIMEOUT_MS;
+  const codesignCheck = options.codesignCheck || checkDarwinLibraryValidation;
+  const bootstrapEnv = buildBootstrapEnv(rawEnv, platform);
+
+  // 1. Respect explicit opt-out.
+  const noUvDownload = (rawEnv.ESSAY_WRITER_DSH_NO_UV_DOWNLOAD || "").trim().toLowerCase();
+  if (noUvDownload === "1" || noUvDownload === "true" || noUvDownload === "yes") {
+    throw new Error(
+      "No suitable Python 3.12+ interpreter was found and ESSAY_WRITER_DSH_NO_UV_DOWNLOAD is set. " +
+        "Install Python 3.12+ manually or unset ESSAY_WRITER_DSH_NO_UV_DOWNLOAD to enable automatic private Python provisioning.",
+    );
+  }
+
+  // 2. Refuse musl Linux before downloading the glibc uv archive.
+  if (platform === "linux") {
+    const musl = await isLinuxMusl({
+      platform,
+      linuxLibDir: options.linuxLibDir,
+      detectMusl: options.detectMusl,
+      spawnImpl: options.spawnImpl,
+      cwd: options.cwd,
+      env: bootstrapEnv,
+      timeoutMs: probeTimeoutMs,
+    });
+    if (musl) {
+      throw new Error(
+        "Automatic private Python provisioning via pinned uv is unavailable on musl Linux. " +
+          "Install a glibc-compatible Python 3.12+ interpreter with venv and ensurepip.",
+      );
+    }
+  }
+
+  const releaseKey = `${platform}/${arch}`;
+  const release =
+    options.uvReleaseOverride ??
+    (Object.prototype.hasOwnProperty.call(UV_RELEASES, releaseKey)
+      ? UV_RELEASES[/** @type {keyof typeof UV_RELEASES} */ (releaseKey)]
+      : null);
+  if (!release) {
+    throw new Error(
+      `No pinned uv ${UV_VERSION} archive is configured for platform ${releaseKey}. Install Python 3.12+ manually.`,
+    );
+  }
+
+  // 3. Ensure confined runtime directories (~/.essay-writer/dsh-runtime/{uv-bin,python}).
+  const runtimeRoot =
+    options.runtimeRoot ??
+    (await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime"], {
+      create: true,
+      platform,
+      getuid,
+    }));
+  const uvBinDir = await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", "uv-bin"], {
+    create: true,
+    platform,
+    getuid,
+  });
+  const pythonDir = await ensureConfinedDir(homeDir, [".essay-writer", "dsh-runtime", "python"], {
+    create: true,
+    platform,
+    getuid,
+  });
+
+  const isWin = platform === "win32";
+  const uvExeName = isWin ? "uv.exe" : "uv";
+  const uvBinPath = join(uvBinDir, uvExeName);
+  const cwd = options.cwd ?? runtimeRoot;
+
+  // 4. Reuse confined existing uv binary if valid and >= UV_MIN_VERSION; otherwise fetch + verify + extract.
+  let haveValidUv = false;
+  const existingUvSt = await statConfinedFile(uvBinPath, { platform, getuid });
+  if (existingUvSt) {
+    haveValidUv = await probeUvBinary(uvBinPath, {
+      cwd,
+      env: bootstrapEnv,
+      timeoutMs: probeTimeoutMs,
+      spawnImpl: options.spawnImpl,
+    });
+  }
+
+  if (!haveValidUv) {
+    const uvStagingName = `.uv-staging-${process.pid}-${randomBytes(6).toString("hex")}`;
+    const uvStagingDir = await ensureConfinedDir(
+      homeDir,
+      [".essay-writer", "dsh-runtime", uvStagingName],
+      { create: true, platform, getuid },
+    );
+    try {
+      const uvUrl = `${UV_DOWNLOAD_URL_PREFIX}${UV_VERSION}/${release.filename}`;
+      await logBootstrap(
+        runtimeRoot,
+        `Downloading hash-pinned uv ${UV_VERSION} (${release.filename}) to provision private Python 3.12...`,
+        { platform, getuid, stderrWrite: options.stderrWrite },
+      );
+      const archivePath = await downloadVerifiedAsset(
+        uvUrl,
+        release.sha256,
+        uvStagingDir,
+        release.filename,
+        {
+          fetchImpl: options.fetchImpl,
+          maxBytes: MAX_UV_BYTES,
+          timeoutMs: options.downloadTimeoutMs ?? DOWNLOAD_TIMEOUT_MS,
+          platform,
+          allowedPathPrefix: `${UV_DOWNLOAD_PREFIX}${UV_VERSION}/`,
+          label: "uv release archive",
+        },
+      );
+
+      const extractDir = await ensureConfinedDir(
+        homeDir,
+        [".essay-writer", "dsh-runtime", uvStagingName, "extract"],
+        { create: true, platform, getuid },
+      );
+      const tarCmd = isWin ? "tar.exe" : "/usr/bin/tar";
+      const tarArgs = isWin
+        ? ["-xf", archivePath, "-C", extractDir]
+        : ["-xzf", archivePath, "-C", extractDir];
+      const tarRes = await runCapturedProcess(tarCmd, tarArgs, {
+        cwd: extractDir,
+        env: bootstrapEnv,
+        timeoutMs: pipTimeoutMs,
+        spawnImpl: options.spawnImpl,
+      });
+      if (tarRes.timedOut || tarRes.code !== 0) {
+        throw new Error(
+          `Failed to extract uv archive: ${(tarRes.stderr || tarRes.stdout).trim() || `exit ${tarRes.code}`}`,
+        );
+      }
+
+      // 5. Locate strictly the expected single binary, refusing symlinks and non-regular files.
+      const extractRootSt = await lstat(extractDir);
+      if (extractRootSt.isSymbolicLink() || !extractRootSt.isDirectory()) {
+        throw new Error("Refusing symbolic link or non-directory uv extract root.");
+      }
+      const archiveStem = release.filename.replace(/\.(tar\.gz|zip)$/, "");
+      const candidateRels = isWin
+        ? [[uvExeName], [archiveStem, uvExeName]]
+        : [[archiveStem, uvExeName]];
+
+      /** @type {string | null} */
+      let extractedUvPath = null;
+      for (const relParts of candidateRels) {
+        if (relParts.length === 2) {
+          const parentPath = join(extractDir, relParts[0]);
+          try {
+            const pSt = await lstat(parentPath);
+            if (pSt.isSymbolicLink()) {
+              throw new Error("Refusing symbolic link directory extracted from uv archive.");
+            }
+            if (!pSt.isDirectory()) {
+              continue;
+            }
+          } catch (err) {
+            if (errorCode(err) === "ENOENT") {
+              continue;
+            }
+            throw err;
+          }
+        }
+        const candPath = join(extractDir, ...relParts);
+        try {
+          const cSt = await lstat(candPath);
+          if (cSt.isSymbolicLink()) {
+            throw new Error("Refusing symbolic link binary extracted from uv archive.");
+          }
+          if (!cSt.isFile()) {
+            throw new Error("Expected regular uv binary in extracted archive.");
+          }
+          extractedUvPath = candPath;
+          break;
+        } catch (err) {
+          if (errorCode(err) === "ENOENT") {
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!extractedUvPath) {
+        throw new Error(`Expected ${uvExeName} binary was not found in extracted uv archive.`);
+      }
+
+      await copySingleBinaryAtomic(extractedUvPath, uvBinDir, uvExeName, platform);
+      const okNewUv = await probeUvBinary(uvBinPath, {
+        cwd,
+        env: bootstrapEnv,
+        timeoutMs: probeTimeoutMs,
+        spawnImpl: options.spawnImpl,
+      });
+      if (!okNewUv) {
+        await unlink(uvBinPath).catch(() => {});
+        throw new Error(`Installed uv binary failed version probe (expected >= ${UV_MIN_VERSION}).`);
+      }
+    } finally {
+      await rm(uvStagingDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
+  // 6. Install private managed Python 3.12 strictly into ~/.essay-writer/dsh-runtime/python/.
+  const uvEnv = {
+    ...bootstrapEnv,
+    UV_PYTHON_INSTALL_DIR: pythonDir,
+    UV_PYTHON_PREFERENCE: "only-managed",
+    UV_NO_CONFIG: "1",
+    UV_NO_PROGRESS: "1",
+  };
+  const installRes = await runCapturedProcess(
+    uvBinPath,
+    ["python", "install", "3.12", "--install-dir", pythonDir],
+    {
+      cwd,
+      env: uvEnv,
+      timeoutMs: pipTimeoutMs,
+      spawnImpl: options.spawnImpl,
+    },
+  );
+  if (installRes.timedOut || installRes.code !== 0) {
+    throw new Error(
+      `Failed to install private Python 3.12 via uv: ${(installRes.stderr || installRes.stdout).trim() || `exit ${installRes.code}`}`,
+    );
+  }
+
+  // 7. Locate installed managed Python and verify venv + ensurepip + codesign checks.
+  const findRes = await runCapturedProcess(
+    uvBinPath,
+    ["python", "find", "3.12", "--managed-python"],
+    {
+      cwd,
+      env: uvEnv,
+      timeoutMs: probeTimeoutMs,
+      spawnImpl: options.spawnImpl,
+    },
+  );
+  if (findRes.timedOut || findRes.code !== 0) {
+    throw new Error(
+      `Failed to locate provisioned Python 3.12 via uv: ${(findRes.stderr || findRes.stdout).trim() || `exit ${findRes.code}`}`,
+    );
+  }
+  const foundLines = findRes.stdout.trim().split(/\r?\n/);
+  const managedPyPath = (foundLines[foundLines.length - 1] || "").trim();
+  if (!managedPyPath || CONTROL_CHAR_RE.test(managedPyPath)) {
+    throw new Error("uv python find returned an empty or invalid Python interpreter path.");
+  }
+
+  const probed = await probePythonCandidate(
+    { command: managedPyPath, prefixArgs: [], source: "managed" },
+    {
+      platform,
+      cwd,
+      bootstrapEnv,
+      probeTimeoutMs,
+      spawnImpl: options.spawnImpl,
+      codesignCheck,
+    },
+  );
+  if (!probed) {
+    throw new Error(
+      "Provisioned private Python 3.12 failed venv/ensurepip or macOS library-validation checks.",
+    );
+  }
+  return probed;
 }
 
 /**
@@ -1489,6 +2272,183 @@ export async function writeAll(handle, chunk) {
       throw new Error("Short write failure while saving verified release wheel.");
     }
     offset += bytesWritten;
+  }
+}
+
+/**
+ * Download a verified GitHub release asset with manual redirect re-validation (max 3 hops),
+ * streamed byte cap, timeout, zero auth/cookie headers, and SHA-256 verification.
+ *
+ * @param {string} assetUrl
+ * @param {string} expectedSha256
+ * @param {string} stagingDir
+ * @param {string} filename
+ * @param {{
+ *   fetchImpl?: typeof fetch,
+ *   maxBytes?: number,
+ *   timeoutMs?: number,
+ *   maxRedirects?: number,
+ *   platform?: string,
+ *   allowedPathPrefix?: string,
+ *   label?: string,
+ * }} [options]
+ * @returns {Promise<string>}
+ */
+async function downloadVerifiedAsset(assetUrl, expectedSha256, stagingDir, filename, options = {}) {
+  const allowedPathPrefix = options.allowedPathPrefix ?? GITHUB_DOWNLOAD_PREFIX;
+  const label = options.label ?? "Release wheel";
+  assertSafeSegment(filename);
+  if (!SHA256_RE.test(expectedSha256)) {
+    throw new Error(`Expected ${label} SHA-256 is invalid.`);
+  }
+
+  const fetchImpl = options.fetchImpl || globalThis.fetch;
+  const maxBytes = options.maxBytes ?? MAX_WHEEL_BYTES;
+  const timeoutMs = options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
+  const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
+  const platform = options.platform ?? process.platform;
+
+  let currentUrl = validateGithubReleaseUrl(assetUrl, { allowedPathPrefix, label });
+
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => {
+    controller.abort(new Error(`${label} download timed out after ${timeoutMs}ms.`));
+  }, timeoutMs);
+
+  const destPath = join(stagingDir, filename);
+
+  try {
+    /** @type {Response | null} */
+    let finalResponse = null;
+
+    for (let hop = 0; hop <= maxRedirects; hop += 1) {
+      let response;
+      try {
+        response = await fetchImpl(currentUrl, {
+          method: "GET",
+          redirect: "manual",
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "dsh-essay-writer-launcher",
+            Accept: "application/octet-stream",
+          },
+        });
+      } catch (err) {
+        if (controller.signal.aborted) {
+          throw new Error(`${label} download timed out after ${timeoutMs}ms. Please retry.`);
+        }
+        throw new Error(
+          `Network error while downloading ${label}: ${errorMessage(err)}. Check connectivity and retry.`,
+        );
+      }
+
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) {
+          throw new Error(`Release download redirect (${response.status}) was missing a Location header.`);
+        }
+        if (hop === maxRedirects) {
+          throw new Error(`Release download exceeded maximum redirect hops (${maxRedirects}).`);
+        }
+        /** @type {string} */
+        let nextUrl;
+        try {
+          nextUrl = new URL(location, currentUrl).href;
+        } catch {
+          throw new Error("Release download redirect Location header could not be resolved.");
+        }
+        currentUrl = validateGithubReleaseUrl(nextUrl, { allowedPathPrefix, label });
+        continue;
+      }
+
+      if (response.status !== 200) {
+        if (response.status === 404) {
+          throw new Error(
+            `${label} not found (HTTP 404). If a release was just published, wait a moment and reload the plugin.`,
+          );
+        }
+        throw new Error(
+          `Failed to download ${label} (HTTP ${response.status}). Please check network connectivity and retry.`,
+        );
+      }
+
+      finalResponse = response;
+      break;
+    }
+
+    if (!finalResponse) {
+      throw new Error(`${label} download did not produce a valid HTTP 200 response.`);
+    }
+
+    const contentLengthRaw = finalResponse.headers.get("content-length");
+    if (contentLengthRaw !== null) {
+      const declared = Number(contentLengthRaw);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new Error(`${label} exceeds maximum allowed size of ${maxBytes} bytes.`);
+      }
+    }
+
+    const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW;
+    const handle = await open(destPath, flags, 0o600);
+    const hasher = createHash("sha256");
+    let totalBytes = 0;
+
+    try {
+      if (platform !== "win32") {
+        await handle.chmod(0o600);
+      }
+
+      if (finalResponse.body && typeof finalResponse.body.getReader === "function") {
+        const reader = finalResponse.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          if (!value || value.byteLength === 0) {
+            continue;
+          }
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw new Error(`${label} exceeded maximum allowed size of ${maxBytes} bytes.`);
+          }
+          hasher.update(value);
+          await writeAll(handle, value);
+        }
+      } else {
+        const buf = new Uint8Array(await finalResponse.arrayBuffer());
+        totalBytes = buf.byteLength;
+        if (totalBytes > maxBytes) {
+          throw new Error(`${label} exceeded maximum allowed size of ${maxBytes} bytes.`);
+        }
+        hasher.update(buf);
+        if (buf.byteLength > 0) {
+          await writeAll(handle, buf);
+        }
+      }
+    } catch (err) {
+      await handle.close().catch(() => {});
+      await unlink(destPath).catch(() => {});
+      if (controller.signal.aborted) {
+        throw new Error(`${label} download timed out after ${timeoutMs}ms. Please retry.`);
+      }
+      throw err;
+    }
+
+    await handle.close();
+
+    const actualSha256 = hasher.digest("hex");
+    if (actualSha256 !== expectedSha256) {
+      await unlink(destPath).catch(() => {});
+      throw new Error(
+        `${label} SHA-256 verification failed (expected ${expectedSha256}, got ${actualSha256}).`,
+      );
+    }
+
+    return destPath;
+  } finally {
+    clearTimeout(timeoutHandle);
   }
 }
 
@@ -1516,159 +2476,11 @@ export async function downloadVerifiedWheel(
   wheelFilename,
   options = {},
 ) {
-  assertSafeSegment(wheelFilename);
-  if (!SHA256_RE.test(expectedSha256)) {
-    throw new Error("Expected wheel SHA-256 is invalid.");
-  }
-
-  const fetchImpl = options.fetchImpl || globalThis.fetch;
-  const maxBytes = options.maxBytes ?? MAX_WHEEL_BYTES;
-  const timeoutMs = options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
-  const maxRedirects = options.maxRedirects ?? MAX_REDIRECTS;
-  const platform = options.platform ?? process.platform;
-
-  let currentUrl = validateWheelAssetUrl(wheelUrl);
-
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => {
-    controller.abort(new Error(`Wheel download timed out after ${timeoutMs}ms.`));
-  }, timeoutMs);
-
-  const destPath = join(stagingDir, wheelFilename);
-
-  try {
-    /** @type {Response | null} */
-    let finalResponse = null;
-
-    for (let hop = 0; hop <= maxRedirects; hop += 1) {
-      let response;
-      try {
-        response = await fetchImpl(currentUrl, {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          headers: {
-            "User-Agent": "dsh-essay-writer-launcher",
-            Accept: "application/octet-stream",
-          },
-        });
-      } catch (err) {
-        if (controller.signal.aborted) {
-          throw new Error(`Wheel download timed out after ${timeoutMs}ms. Please retry.`);
-        }
-        throw new Error(
-          `Network error while downloading Essay Writer wheel: ${errorMessage(err)}. Check connectivity and retry.`,
-        );
-      }
-
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get("location");
-        if (!location) {
-          throw new Error(`Release download redirect (${response.status}) was missing a Location header.`);
-        }
-        if (hop === maxRedirects) {
-          throw new Error(`Release download exceeded maximum redirect hops (${maxRedirects}).`);
-        }
-        /** @type {string} */
-        let nextUrl;
-        try {
-          nextUrl = new URL(location, currentUrl).href;
-        } catch {
-          throw new Error("Release download redirect Location header could not be resolved.");
-        }
-        currentUrl = validateWheelAssetUrl(nextUrl);
-        continue;
-      }
-
-      if (response.status !== 200) {
-        if (response.status === 404) {
-          throw new Error(
-            `Essay Writer wheel not found (HTTP 404). If a release was just published, wait a moment and reload the plugin.`,
-          );
-        }
-        throw new Error(
-          `Failed to download Essay Writer wheel (HTTP ${response.status}). Please check network connectivity and retry.`,
-        );
-      }
-
-      finalResponse = response;
-      break;
-    }
-
-    if (!finalResponse) {
-      throw new Error("Release wheel download did not produce a valid HTTP 200 response.");
-    }
-
-    const contentLengthRaw = finalResponse.headers.get("content-length");
-    if (contentLengthRaw !== null) {
-      const declared = Number(contentLengthRaw);
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        throw new Error(`Release wheel exceeds maximum allowed size of ${maxBytes} bytes.`);
-      }
-    }
-
-    const flags = fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY | O_NOFOLLOW;
-    const handle = await open(destPath, flags, 0o600);
-    const hasher = createHash("sha256");
-    let totalBytes = 0;
-
-    try {
-      if (platform !== "win32") {
-        await handle.chmod(0o600);
-      }
-
-      if (finalResponse.body && typeof finalResponse.body.getReader === "function") {
-        const reader = finalResponse.body.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-          if (!value || value.byteLength === 0) {
-            continue;
-          }
-          totalBytes += value.byteLength;
-          if (totalBytes > maxBytes) {
-            await reader.cancel().catch(() => {});
-            throw new Error(`Release wheel exceeded maximum allowed size of ${maxBytes} bytes.`);
-          }
-          hasher.update(value);
-          await writeAll(handle, value);
-        }
-      } else {
-        const buf = new Uint8Array(await finalResponse.arrayBuffer());
-        totalBytes = buf.byteLength;
-        if (totalBytes > maxBytes) {
-          throw new Error(`Release wheel exceeded maximum allowed size of ${maxBytes} bytes.`);
-        }
-        hasher.update(buf);
-        if (buf.byteLength > 0) {
-          await writeAll(handle, buf);
-        }
-      }
-    } catch (err) {
-      await handle.close().catch(() => {});
-      await unlink(destPath).catch(() => {});
-      if (controller.signal.aborted) {
-        throw new Error(`Wheel download timed out after ${timeoutMs}ms. Please retry.`);
-      }
-      throw err;
-    }
-
-    await handle.close();
-
-    const actualSha256 = hasher.digest("hex");
-    if (actualSha256 !== expectedSha256) {
-      await unlink(destPath).catch(() => {});
-      throw new Error(
-        `Release wheel SHA-256 verification failed (expected ${expectedSha256}, got ${actualSha256}).`,
-      );
-    }
-
-    return destPath;
-  } finally {
-    clearTimeout(timeoutHandle);
-  }
+  return downloadVerifiedAsset(wheelUrl, expectedSha256, stagingDir, wheelFilename, {
+    ...options,
+    allowedPathPrefix: GITHUB_DOWNLOAD_PREFIX,
+    label: "Release wheel",
+  });
 }
 
 /**
@@ -1922,6 +2734,9 @@ export function launchMcpServer(venvPython, mcpArgs, options = {}) {
  *   lockWaitTimeoutMs?: number,
  *   lockPollIntervalMs?: number,
  *   errorTtlMs?: number,
+ *   codesignCheck?: CodesignCheckFn,
+ *   findPythonImpl?: typeof findSuitablePython,
+ *   provisionPythonImpl?: typeof provisionPrivatePythonWithUv,
  * }} [options]
  * @returns {Promise<number>}
  */
@@ -2051,16 +2866,48 @@ export async function bootstrapAndLaunch(options = {}) {
       }
 
       // Discover Python 3.12+ with venv & ensurepip using confined runtimeRoot as cwd.
-      const python = await findSuitablePython({
-        platform,
-        homeDir,
-        execPath,
-        cwd: runtimeRoot,
-        env,
-        tempDir: options.tempDir,
-        spawnImpl: options.spawnImpl,
-        probeTimeoutMs: options.probeTimeoutMs,
-      });
+      // When no compatible bundled/system Python exists, fall back to hash-pinned uv 0.13.7.
+      const findPy = options.findPythonImpl || findSuitablePython;
+      const provisionPy = options.provisionPythonImpl || provisionPrivatePythonWithUv;
+      /** @type {SuitablePython} */
+      let python;
+      try {
+        python = await findPy({
+          platform,
+          homeDir,
+          execPath,
+          cwd: runtimeRoot,
+          env,
+          tempDir: options.tempDir,
+          getuid,
+          spawnImpl: options.spawnImpl,
+          probeTimeoutMs: options.probeTimeoutMs,
+          codesignCheck: options.codesignCheck,
+        });
+      } catch (findErr) {
+        await logBootstrap(
+          runtimeRoot,
+          `No compatible bundled or system Python 3.12+ found (${errorMessage(findErr)}). ` +
+            `Provisioning private Python 3.12 via pinned uv ${UV_VERSION}...`,
+          { platform, getuid, stderrWrite: options.stderrWrite },
+        );
+        python = await provisionPy({
+          platform,
+          arch,
+          homeDir,
+          runtimeRoot,
+          cwd: runtimeRoot,
+          env,
+          getuid,
+          fetchImpl: options.fetchImpl,
+          spawnImpl: options.spawnImpl,
+          downloadTimeoutMs: options.downloadTimeoutMs,
+          pipTimeoutMs,
+          probeTimeoutMs: options.probeTimeoutMs,
+          codesignCheck: options.codesignCheck,
+          stderrWrite: options.stderrWrite,
+        });
+      }
 
       // Create same-volume 0o700 staging directory under runtimeRoot.
       stagingDir = await ensureConfinedDir(
@@ -2177,10 +3024,10 @@ export async function bootstrapAndLaunch(options = {}) {
         );
       }
 
-      // Sanity check import before committing `.ready`.
+      // Sanity check native extensions and MCP server entrypoint before committing `.ready`.
       const sanityRes = await runCapturedProcess(
         venvPython,
-        ["-P", "-c", "import essay_writer"],
+        ["-P", "-c", SANITY_IMPORT_CODE],
         {
           cwd: runtimeRoot,
           env: bootstrapEnv,

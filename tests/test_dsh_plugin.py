@@ -1440,6 +1440,7 @@ def test_render_dsh_npm_bundle_cordis_patch_and_package_json(
     assert len(idx1["plugins"]) == 1
     p0 = idx1["plugins"][0]
     assert p0["name"] == "dsh-essay-writer"
+    assert p0["repository"] == {"url": "https://github.com/4zhmv6zvj2-afk/essay-writer"}
     assert p0["icon"].startswith("data:image/svg+xml;base64,")
     decoded_icon = base64.b64decode(p0["icon"].split(",", 1)[1])
     assert 0 < len(decoded_icon) <= 32 * 1024

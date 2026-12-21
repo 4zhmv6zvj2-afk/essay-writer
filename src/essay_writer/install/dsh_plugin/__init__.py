@@ -1216,7 +1216,7 @@ def render_dsh_market_index(
         "icon": icon_data_uri,
         "author": "Ron",
         "homepage": f"https://github.com/{DSH_GITHUB_REPO}",
-        "repository": f"https://github.com/{DSH_GITHUB_REPO}",
+        "repository": {"url": f"https://github.com/{DSH_GITHUB_REPO}"},
         "metadata": {
             "keywords": list(DSH_NPM_KEYWORDS),
         },
