@@ -33,11 +33,20 @@ declare module "node:fs" {
 declare module "node:fs/promises" {
   export function lstat(path: string): Promise<DshFsStats>;
   export function open(path: string, flags: number): Promise<DshFileHandle>;
+  export function realpath(path: string): Promise<string>;
+}
+
+declare module "node:path" {
+  export function resolve(...paths: string[]): string;
 }
 
 declare module "node:url" {
   export function fileURLToPath(url: string | URL): string;
 }
+
+declare const process: {
+  readonly platform: string;
+};
 
 interface DshFetchRouteConfig {
   path: string;
@@ -62,6 +71,14 @@ interface DshToolsService {
   get?(name: string): DshToolRegistration | undefined;
 }
 
+interface DshDesktopFilesService {
+  canOpen?(): boolean;
+  open(
+    request: { path: string; action?: string; application?: string },
+    signal?: AbortSignal,
+  ): Promise<{ opened: boolean }>;
+}
+
 interface DshHostContext {
   connection: {
     fetch: {
@@ -69,6 +86,8 @@ interface DshHostContext {
     };
   };
   tools?: DshToolsService;
+  desktopFiles?: DshDesktopFilesService;
+  get?(name: string): unknown;
   on?(event: string, listener: () => void): (() => void) | void;
 }
 

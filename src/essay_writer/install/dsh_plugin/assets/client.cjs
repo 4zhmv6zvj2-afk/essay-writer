@@ -18,6 +18,11 @@ function createEssayWriterClientPlugin(requireFn) {
 
   const FORBIDDEN_ARG_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   const MAX_MESSAGE_CHARS = 16_000;
+  const MAX_OPEN_FILE_URI_CHARS = 4096;
+  const MAX_OPEN_FILE_CONCURRENT = 2;
+  const OPEN_FILE_COOLDOWN_MS = 500;
+  const OPEN_FILE_RATE_WINDOW_MS = 10_000;
+  const OPEN_FILE_RATE_MAX = 6;
   const MAX_OBJECT_DEPTH = 32;
   const REFRESH_DEBOUNCE_MS = 150;
   const MESSAGE_RATE_WINDOW_MS = 10_000;
@@ -526,6 +531,12 @@ function createEssayWriterClientPlugin(requireFn) {
     const queuedNotifications = [];
 
     let messageInFlight = false;
+    /** @type {Set<string>} */
+    const openFileInFlight = new Set();
+    /** @type {Map<string, number>} */
+    const lastOpenFileAtByUri = new Map();
+    /** @type {number[]} */
+    const recentOpenFileTimestamps = [];
     /** @type {number[]} */
     const recentMessageTimestamps = [];
     let lastMessageText = "";
@@ -839,6 +850,95 @@ function createEssayWriterClientPlugin(requireFn) {
     }
 
     /**
+     * Forward desktop PDF/Word open requests (`com.google.antigravity/toggle-aux-pane`)
+     * to the authenticated host route `POST api/essay-writer/open-file`.
+     *
+     * @param {string | number} id
+     * @param {unknown} params
+     */
+    async function handleToggleAuxPane(id, params) {
+      if (
+        !isPlainObject(params) ||
+        params.tabType !== "fileView" ||
+        typeof params.uri !== "string" ||
+        !params.uri.startsWith("file://") ||
+        params.uri.length > MAX_OPEN_FILE_URI_CHARS
+      ) {
+        postToIframe(buildJsonRpcError(id, -32602, "Invalid params"));
+        return;
+      }
+
+      const uri = params.uri;
+      if (openFileInFlight.has(uri)) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: false } });
+        return;
+      }
+      if (openFileInFlight.size >= MAX_OPEN_FILE_CONCURRENT) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+        return;
+      }
+      const now = nowFn();
+      const prevAt = lastOpenFileAtByUri.get(uri);
+      if (prevAt !== undefined && now - prevAt < OPEN_FILE_COOLDOWN_MS) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+        return;
+      }
+      while (
+        recentOpenFileTimestamps.length > 0 &&
+        now - recentOpenFileTimestamps[0] >= OPEN_FILE_RATE_WINDOW_MS
+      ) {
+        recentOpenFileTimestamps.shift();
+      }
+      if (recentOpenFileTimestamps.length >= OPEN_FILE_RATE_MAX) {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+        return;
+      }
+      if (lastOpenFileAtByUri.size >= 200) {
+        for (const [k, ts] of lastOpenFileAtByUri) {
+          if (now - ts >= OPEN_FILE_COOLDOWN_MS) {
+            lastOpenFileAtByUri.delete(k);
+          }
+        }
+      }
+      openFileInFlight.add(uri);
+      lastOpenFileAtByUri.set(uri, now);
+      recentOpenFileTimestamps.push(now);
+      try {
+        const res = await fetchImpl("api/essay-writer/open-file", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ uri }),
+        });
+        /** @type {unknown} */
+        let data = null;
+        try {
+          data = await res.json();
+        } catch {
+          data = null;
+        }
+        const dataRec = isPlainObject(data) ? data : null;
+        const errObj = dataRec && isPlainObject(dataRec.error) ? dataRec.error : null;
+        if (
+          res.status === 501 ||
+          dataRec?.supported === false ||
+          errObj?.code === -32601
+        ) {
+          postToIframe(buildJsonRpcError(id, -32601, "Method not found"));
+          return;
+        }
+        if (res.status === 200 && dataRec?.ok === true) {
+          postToIframe({ jsonrpc: "2.0", id, result: { isError: false } });
+          return;
+        }
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+      } catch {
+        postToIframe({ jsonrpc: "2.0", id, result: { isError: true } });
+      } finally {
+        openFileInFlight.delete(uri);
+      }
+    }
+
+    /**
      * Handle a raw browser `MessageEvent` with strict `event.source` AND
      * `event.origin === "null"` checks before touching `event.data`.
      *
@@ -925,8 +1025,13 @@ function createEssayWriterClientPlugin(requireFn) {
         return;
       }
 
-      // `com.google.antigravity/toggle-aux-pane`, `ui/update-model-context`, and
-      // any other unsupported method return JSON-RPC -32601 (Method not found).
+      if (msg.method === "com.google.antigravity/toggle-aux-pane") {
+        await handleToggleAuxPane(id, params);
+        return;
+      }
+
+      // `ui/update-model-context` and any other unsupported method return
+      // JSON-RPC -32601 (Method not found).
       postToIframe(buildJsonRpcError(id, -32601, "Method not found"));
     }
 
@@ -937,6 +1042,9 @@ function createEssayWriterClientPlugin(requireFn) {
         refreshTimer = null;
       }
       queuedNotifications.length = 0;
+      openFileInFlight.clear();
+      lastOpenFileAtByUri.clear();
+      recentOpenFileTimestamps.length = 0;
     }
 
     return {
