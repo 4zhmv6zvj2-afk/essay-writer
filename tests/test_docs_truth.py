@@ -148,9 +148,14 @@ def test_glossary_paths_exist_and_the_student_words_stay() -> None:
         "docs/workflow.md",
         "docs/academic-writing-helpers.md",
         "docs/referencing-harvard.md",
-        "FIRST-RUN.txt",
+        "src/essay_writer/FIRST-RUN.txt",
     ):
         assert (ROOT / name).is_file(), name
+    assert not (ROOT / "FIRST-RUN.txt").exists()
+    assert not (ROOT / "Essay-writer" / "README.md").exists()
+    assert not (ROOT / "uploads" / "README.md").exists()
+    assert not (ROOT / "placeholders" / "mcp.config.json").exists()
+    assert not (ROOT / ".grok" / "config.toml").exists()
 
 
 def test_the_mark_column_is_the_rule_and_the_one_ask_is_best_effort() -> None:
@@ -183,7 +188,6 @@ def test_the_docs_cover_a_checksum_file_that_omits_the_zip() -> None:
 def test_one_host_words_describe_grok_build_only() -> None:
     """Setup and workflow prose describe Grok Build only and stop offering Cursor."""
     targets = (
-        "FIRST-RUN.txt",
         "src/essay_writer/FIRST-RUN.txt",
         "README.md",
         "tools/doc_templates/workflow.md",
@@ -203,8 +207,7 @@ def test_one_host_words_describe_grok_build_only() -> None:
         assert "agent login" not in text, rel
         assert "mid_office_shell" not in text, rel
 
-    first_run = _read("FIRST-RUN.txt")
-    assert first_run == _read("src/essay_writer/FIRST-RUN.txt")
+    first_run = _read("src/essay_writer/FIRST-RUN.txt")
     for required in (
         "grok --version",
         "grok 2.",
@@ -255,7 +258,7 @@ def test_one_host_words_describe_grok_build_only() -> None:
     ):
         assert required in security, required
 
-    for rel in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt", "README.md", "SECURITY.md"):
+    for rel in ("src/essay_writer/FIRST-RUN.txt", "README.md", "SECURITY.md"):
         doc = _read(rel)
         for old in (
             "--install-cursor",
@@ -423,6 +426,9 @@ _RETIRED_DOC_PATHS = (
     "docs/writing-type-checklist.md",
     "docs/samples-study.md",
     ".cursor/skills/verify-essay-writer",
+    "Essay-writer/README.md",
+    "uploads/README.md",
+    "placeholders/mcp.config.json",
 )
 _CITED_TEST_FILE_RE = re.compile(r"\btest_[A-Za-z0-9_]+\.py\b")
 _STALE_DOC_PHRASES: tuple[tuple[str, re.Pattern[str], str], ...] = (
@@ -465,7 +471,7 @@ def _iter_active_markdown_files() -> list[Path]:
 def _iter_active_student_operator_docs() -> list[Path]:
     """Return active student/operator docs and prompts (`.md` and `.txt`), excluding archives."""
     docs = list(_iter_active_markdown_files())
-    for rel in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt"):
+    for rel in ("src/essay_writer/FIRST-RUN.txt",):
         path = ROOT / rel
         if path.is_file():
             docs.append(path)

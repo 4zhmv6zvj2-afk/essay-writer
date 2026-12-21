@@ -1,6 +1,6 @@
 # Bot how-to
 
-**Status:** **Switched on.** Essay Bot uses the same MCP command and the same handler tools as Grok Build (`essay-writer`, no arguments, from `placeholders/mcp.config.json`). The share file is `docs/templates/essay-bot.share.json`. Attach also writes `.grok/essay-bot.share.json`. Do not hand-edit the MCP tables. This sheet does not add a tool, call a model, or send Slack. It is not a second product. The handlers are the essay-writer package.
+**Status:** **Switched on.** Essay Bot uses the same MCP command and the same handler tools as Grok Build (`essay-writer`, no arguments, from `src/essay_writer/runtime/mcp.config.json`). The share file is `docs/templates/essay-bot.share.json`. Attach also writes `.grok/essay-bot.share.json`. Do not hand-edit the MCP tables. This sheet does not add a tool, call a model, or send Slack. It is not a second product. The handlers are the essay-writer package.
 
 Essay Bot owns the chat with the student. Grok Build is the UI for heavy file work on this computer. It does not replace the chat.
 
@@ -56,7 +56,7 @@ When a run starts, offer three choices before any leftover module. The continue 
 
 `essay_project(action="list", view="continue")` lists active current (`sequence.db`) essays. If no sequence is there, ask whether to start a new one.
 
-Setup notes in `FIRST-RUN.txt` and internal phase checklists stay out of student chat. Do not recite install steps. Student chat is the helper prose for this assignment.
+Setup notes in `src/essay_writer/FIRST-RUN.txt` and internal phase checklists stay out of student chat. Do not recite install steps. Student chat is the helper prose for this assignment.
 
 ## One essay id per run
 

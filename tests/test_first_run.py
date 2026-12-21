@@ -62,11 +62,10 @@ def _runner(calls: list[tuple[list[str], Path]]):
 def test_prompt_text_ships_with_the_copy(monkeypatch):
     root = package_root() / "FIRST-RUN.txt"
     packaged = package_root() / "src" / "essay_writer" / "FIRST-RUN.txt"
-    assert root.is_file()
+    assert not root.exists()
     assert packaged.is_file()
-    assert root.read_text(encoding="utf-8") == packaged.read_text(encoding="utf-8")
     text = first_run_prompt()
-    assert text == root.read_text(encoding="utf-8")
+    assert text == packaged.read_text(encoding="utf-8")
     assert "pip install -e ." in text
     assert "Custom MCP" in text
     assert "essay-writer" in text
@@ -102,11 +101,32 @@ def test_prompt_text_ships_with_the_copy(monkeypatch):
     assert seen == [(["--attach-mcp"], package_root().resolve())]
 
 
-def test_project_mcp_attaches_essay_writer_without_the_reviewer():
+def test_project_mcp_attaches_essay_writer_without_the_reviewer(monkeypatch):
+    from importlib.resources import files
+
+    assert not (package_root() / "placeholders" / "mcp.config.json").exists()
+    assert not (package_root() / "placeholders").exists()
+    packaged_path = package_root() / "src" / "essay_writer" / "runtime" / "mcp.config.json"
+    assert packaged_path.is_file()
+    raw = files("essay_writer.runtime").joinpath("mcp.config.json").read_text(encoding="utf-8")
+    assert json.loads(raw)["mcpServers"] == mcp_template()
+
     template = mcp_template()
     assert template["essay-writer"]["command"] == "essay-writer"
     assert template["essay-writer"]["args"] == []
     assert template["essay-reviewer"]["args"] == ["--reviewer"]
+
+    class _BadResource:
+        def joinpath(self, _name: str) -> "_BadResource":
+            return self
+
+        def read_text(self, encoding: str = "utf-8") -> str:
+            del encoding
+            return json.dumps({"mcpServers": {}})
+
+    monkeypatch.setattr("essay_writer.install.first_run_host.files", lambda _pkg: _BadResource())
+    with pytest.raises(ValueError, match=r"runtime/mcp\.config\.json"):
+        mcp_template()
 
 
 def test_unpack_then_pip_install_on_the_cloud_computer(tmp_path, monkeypatch):

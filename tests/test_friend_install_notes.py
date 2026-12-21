@@ -12,11 +12,8 @@ from essay_writer.install.first_run import (
 REPO = Path(__file__).resolve().parents[1]
 
 
-def _prompt_copies(name: str) -> tuple[str, str]:
-    root = package_root()
-    disk = (root / name).read_text(encoding="utf-8")
-    packaged = (root / "src" / "essay_writer" / name).read_text(encoding="utf-8")
-    return disk, packaged
+def _packaged_prompt(name: str) -> str:
+    return (package_root() / "src" / "essay_writer" / name).read_text(encoding="utf-8")
 
 
 def _tracked() -> list[str]:
@@ -26,8 +23,8 @@ def _tracked() -> list[str]:
 
 def test_first_time_section_covers_folder_login_consensus():
     """AC1. First-time section names Mac folder, grok login, and Consensus."""
-    first_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
-    assert first_run == packaged_run == first_run_prompt()
+    first_run = _packaged_prompt("FIRST-RUN.txt")
+    assert first_run == first_run_prompt()
     assert "First-time" in first_run
     assert "Essay Bot" in first_run or "four-way" in first_run.casefold()
     assert "login" in first_run.casefold()
@@ -36,7 +33,7 @@ def test_first_time_section_covers_folder_login_consensus():
 
 def test_update_section_keeps_mac_login_and_health_commit():
     """AC2. Update section keeps Mac and login; skips re-ask; health commit SHA."""
-    first_run, _packaged = _prompt_copies("FIRST-RUN.txt")
+    first_run = _packaged_prompt("FIRST-RUN.txt")
     assert "Update" in first_run
     assert "mac folder" in first_run.casefold()
     assert "login" in first_run.casefold()
@@ -48,16 +45,17 @@ def test_update_section_keeps_mac_login_and_health_commit():
 
 def test_ac3_four_way_and_chat_only_wording_unchanged():
     """AC3. Four-way card and later/skip chat-only wording stay intact."""
-    first_run, _packaged = _prompt_copies("FIRST-RUN.txt")
+    first_run = _packaged_prompt("FIRST-RUN.txt")
     assert MAC_FOUR_WAY_CARD in first_run
     assert "do not say the mac folder is ready" in first_run.casefold()
     assert "chat-only" in first_run.casefold()
 
 
 def test_ac4_the_public_tree_tracks_first_run_only():
-    """AC4. Root and packaged FIRST-RUN ship; the friend prompt is local-only."""
+    """AC4. Packaged FIRST-RUN ships; root duplicate and friend prompt do not."""
     tracked = set(_tracked())
-    for name in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt"):
-        assert name in tracked
+    assert "src/essay_writer/FIRST-RUN.txt" in tracked
+    assert "FIRST-RUN.txt" not in tracked
+    assert not (package_root() / "FIRST-RUN.txt").exists()
     assert "FRIEND-PROMPT.txt" not in tracked
     assert "src/essay_writer/FRIEND-PROMPT.txt" not in tracked

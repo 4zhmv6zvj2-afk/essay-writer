@@ -67,11 +67,11 @@ def test_ac4_health_reports_the_build_commit(monkeypatch, workspace):
 
 def test_ac5_the_update_path_is_named_in_first_run_and_readme():
     """AC5. First-run and README name the update CLI; health names the version."""
-    for name in ("FIRST-RUN.txt", "src/essay_writer/FIRST-RUN.txt"):
-        text = (REPO / name).read_text(encoding="utf-8")
-        assert "--check-update" in text
-        assert "--update" in text
-        assert "`build_commit`" not in text
+    text = (REPO / "src" / "essay_writer" / "FIRST-RUN.txt").read_text(encoding="utf-8")
+    assert "--check-update" in text
+    assert "--update" in text
+    assert "`build_commit`" not in text
+    assert not (REPO / "FIRST-RUN.txt").exists()
     readme = (REPO / "README.md").read_text(encoding="utf-8")
     assert "--check-update" in readme
     assert "--update" in readme

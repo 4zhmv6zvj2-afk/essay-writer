@@ -415,6 +415,7 @@ jobs:
               "_vendor/VENDOR.json",
               "prompts/vnext/instructions.md",
               "prompts/vnext/antigravity_skill.md",
+              "runtime/mcp.config.json",
               "runtime/mid-status.md",
               "runtime/referencing-harvard.md",
           ):

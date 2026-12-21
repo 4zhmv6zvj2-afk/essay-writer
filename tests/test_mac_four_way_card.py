@@ -32,20 +32,18 @@ def _bot_and_mac(tmp_path, monkeypatch):
     return linux, mac, cloud
 
 
-def _prompt_copies(name: str) -> tuple[str, str]:
-    root = package_root()
-    disk = (root / name).read_text(encoding="utf-8")
-    packaged = (root / "src" / "essay_writer" / name).read_text(encoding="utf-8")
-    return disk, packaged
+def _packaged_prompt(name: str) -> str:
+    return (package_root() / "src" / "essay_writer" / name).read_text(encoding="utf-8")
 
 
 def test_first_run_shows_four_way_card():
     """AC1. FIRST-RUN shows OK / another / later / skip."""
-    root_run, packaged_run = _prompt_copies("FIRST-RUN.txt")
-    assert root_run == packaged_run == first_run_prompt()
-    for text in (root_run, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
+    packaged_run = _packaged_prompt("FIRST-RUN.txt")
+    assert packaged_run == first_run_prompt()
+    assert not (package_root() / "FIRST-RUN.txt").exists()
+    for text in (packaged_run, SETUP_PROMPT, FIRST_RUN_MAC_SPEECH):
         assert MAC_FOUR_WAY_CARD in text
-    assert "do not say the mac folder is ready" in root_run.casefold()
+    assert "do not say the mac folder is ready" in packaged_run.casefold()
 
 
 def test_ok_creates_essay_bot_consistent_with_canonical_handoff(tmp_path, monkeypatch, capsys):

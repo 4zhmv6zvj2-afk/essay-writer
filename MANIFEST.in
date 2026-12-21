@@ -27,18 +27,13 @@ include requirements-*.txt
 include requirements-runtime.in
 include .pre-commit-config.yaml
 
-# First-run bootstrap and the prompts the suite reads from the repo root.
-include FIRST-RUN.txt
+# First-run bootstrap and root config files.
 include bootstrap.sh
 include bootstrap.ps1
 include first_run.py
 include .env.example
 include .gitignore
 include .githooks/pre-push
-include .grok/config.toml
-include placeholders/mcp.config.json
-include Essay-writer/README.md
-include uploads/README.md
 
 # Version policy files the suite reads (tests/test_version_policy.py).
 include .python-version

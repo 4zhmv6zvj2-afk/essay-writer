@@ -125,7 +125,7 @@ Permanent `@pytest.mark.contract` guardrails in `tests/test_import_graph.py` loc
 
 - Install and run: `README.md`
 - Local Mac setup for Antigravity App: `docs/antigravity-setup.md`
-- Operator setup for Grok Bot: `FIRST-RUN.txt`
+- Operator setup for Grok Bot: `src/essay_writer/FIRST-RUN.txt`
 - Tool contracts & 5-phase flow: `src/essay_writer/mcp/schemas.py`, `src/essay_writer/mcp/server_vnext.py`, and `docs/workflow.md`
 - Companion MCP App UI & design tokens: `docs/companion-ui.md` and `docs/ui-style.md`
 - Public repository history: `HISTORY.md`
