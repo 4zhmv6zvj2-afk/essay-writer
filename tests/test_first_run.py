@@ -819,6 +819,10 @@ def test_expose_writer_on_path_links_an_explicit_script_into_a_temp_dir(tmp_path
     exposed = expose_writer_on_path(
         script=script, search_dirs=[str(search)], which=lambda _name: None
     )
+    if sys.platform == "win32":
+        assert exposed is None
+        assert not (search / "essay-writer").exists()
+        return
     assert exposed == "essay-writer"
     link = search / "essay-writer"
     assert link.is_symlink()
@@ -863,6 +867,7 @@ def test_friend_mac_home_takes_an_explicit_mounted_discovery_policy(tmp_path, mo
     mounted = tmp_path / "Users" / "friend"
     mounted.mkdir(parents=True)
     monkeypatch.setattr("essay_writer.install.host_env.on_mac", lambda: False)
+    monkeypatch.setattr("essay_writer.install.host_env.on_windows", lambda: False)
     monkeypatch.setattr("essay_writer.install.mac_handoff._one_mounted_mac_home", lambda: mounted)
 
     assert friend_mac_home() == mounted

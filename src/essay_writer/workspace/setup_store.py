@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import ntpath
 import os
 import stat
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from essay_writer.workspace import durable as _durable
@@ -425,9 +426,24 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         if resolved.is_relative_to(root) and not _has_private_user_ancestor(resolved, root):
             return False
     try:
-        docs_root = (Path.home() / "Documents").resolve()
-        if resolved == docs_root or resolved.is_relative_to(docs_root):
+        home_docs = (Path.home() / "Documents").resolve()
+        if resolved == home_docs or resolved.is_relative_to(home_docs):
             return False
+        user_docs_raw = _paths.user_documents_dir()
+        user_docs = user_docs_raw.resolve()
+        if resolved == user_docs or resolved.is_relative_to(user_docs):
+            return False
+        if sys.platform == "win32":
+            cand_win = PureWindowsPath(ntpath.normpath(str(app_parent)))
+            docs_win = PureWindowsPath(ntpath.normpath(str(user_docs_raw)))
+            if (
+                len(cand_win.drive) == 2
+                and cand_win.drive[1] == ":"
+                and len(docs_win.drive) == 2
+                and docs_win.drive[1] == ":"
+                and (cand_win == docs_win or cand_win.is_relative_to(docs_win))
+            ):
+                return False
     except OSError:
         return False
     try:

@@ -198,11 +198,27 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
         assert Path(item["command"]).is_absolute()
         assert not {"url", "uri", "serverUrl"} & set(item)
 
-    # 2. which("essay-writer") resolves symlink to absolute path.
+    # 2. POSIX: which("essay-writer") resolves symlink to absolute path.
+    #    Windows: always emits python.exe -m essay_writer (never essay-writer.exe).
     monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
     real_bin = tmp_path / "real" / "essay-writer"
     real_bin.parent.mkdir()
     real_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+    expected_exe = str(Path(sys.executable).resolve())
+    if sys.platform == "win32":
+        writer_win = antigravity_launch_entry(
+            "essay-writer", entry_with_bad_fields, which=lambda _name: str(real_bin)
+        )
+        reviewer_win = antigravity_launch_entry(
+            "essay-reviewer", reviewer_entry, which=lambda _name: str(real_bin)
+        )
+        assert writer_win == {"command": expected_exe, "args": ["-m", "essay_writer"]}
+        assert reviewer_win == {
+            "command": expected_exe,
+            "args": ["-m", "essay_writer", "--reviewer"],
+        }
+        return
+
     link_bin = tmp_path / "bin" / "essay-writer"
     link_bin.parent.mkdir()
     link_bin.symlink_to(real_bin)
@@ -242,7 +258,6 @@ def test_antigravity_launch_entry_resolves_absolute_stdio_precedence(tmp_path, m
     reviewer_sys = antigravity_launch_entry(
         "essay-reviewer", reviewer_entry, which=lambda _name: None
     )
-    expected_exe = str(Path(sys.executable).resolve())
     assert writer_sys == {"command": expected_exe, "args": ["-m", "essay_writer"]}
     assert reviewer_sys == {
         "command": expected_exe,
@@ -256,17 +271,21 @@ def test_render_plugin_mcp_config_reviewer_toggle(tmp_path, monkeypatch):
     script.parent.mkdir()
     script.write_text("#!/bin/sh\n", encoding="utf-8")
 
+    expected_writer_args = ["-m", "essay_writer"] if sys.platform == "win32" else []
+    expected_reviewer_args = (
+        ["-m", "essay_writer", "--reviewer"] if sys.platform == "win32" else ["--reviewer"]
+    )
     with_reviewer = render_plugin_mcp_config(reviewer=True, which=lambda _n: str(script))
     assert list(with_reviewer["mcpServers"]) == ["essay-writer", "essay-reviewer"]
-    assert with_reviewer["mcpServers"]["essay-writer"]["args"] == []
-    assert with_reviewer["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
+    assert with_reviewer["mcpServers"]["essay-writer"]["args"] == expected_writer_args
+    assert with_reviewer["mcpServers"]["essay-reviewer"]["args"] == expected_reviewer_args
     for server in with_reviewer["mcpServers"].values():
         assert Path(server["command"]).is_absolute()
         assert not {"url", "uri", "serverUrl"} & set(server)
 
     without_reviewer = render_plugin_mcp_config(reviewer=False, which=lambda _n: str(script))
     assert list(without_reviewer["mcpServers"]) == ["essay-writer"]
-    assert without_reviewer["mcpServers"]["essay-writer"]["args"] == []
+    assert without_reviewer["mcpServers"]["essay-writer"]["args"] == expected_writer_args
 
 
 def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch):
@@ -315,10 +334,14 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     )
     assert written_files == ["mcp_config.json", "plugin.json", "skills/essay-writer/SKILL.md"]
 
+    expected_writer_args = ["-m", "essay_writer"] if sys.platform == "win32" else []
+    expected_reviewer_args = (
+        ["-m", "essay_writer", "--reviewer"] if sys.platform == "win32" else ["--reviewer"]
+    )
     mcp_json = json.loads(mcp_path.read_text(encoding="utf-8"))
     assert list(mcp_json["mcpServers"]) == ["essay-writer", "essay-reviewer"]
-    assert mcp_json["mcpServers"]["essay-writer"]["args"] == []
-    assert mcp_json["mcpServers"]["essay-reviewer"]["args"] == ["--reviewer"]
+    assert mcp_json["mcpServers"]["essay-writer"]["args"] == expected_writer_args
+    assert mcp_json["mcpServers"]["essay-reviewer"]["args"] == expected_reviewer_args
 
     # Default plugin_dir uses mocked Path.home(), never real ~/.gemini.
     default_res = attach_antigravity_plugin(reviewer=False, which=lambda _name: str(script))
@@ -328,7 +351,7 @@ def test_attach_antigravity_plugin_writes_three_files_only(tmp_path, monkeypatch
     assert default_res["servers"] == ["essay-writer"]
     default_mcp = json.loads((expected_default / "mcp_config.json").read_text(encoding="utf-8"))
     assert list(default_mcp["mcpServers"]) == ["essay-writer"]
-    assert default_mcp["mcpServers"]["essay-writer"]["args"] == []
+    assert default_mcp["mcpServers"]["essay-writer"]["args"] == expected_writer_args
 
     # Facade exports
     assert first_run.attach_antigravity_plugin is attach_antigravity_plugin

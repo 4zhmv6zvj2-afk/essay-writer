@@ -51,12 +51,13 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
+    is_link,
     refuse_repo_write,
     replace_text,
     repo_save_refused,
 )
 from essay_writer.workspace.known_paths import is_roam_root
-from essay_writer.workspace.paths import documents_root, workspace_root
+from essay_writer.workspace.paths import documents_root, user_documents_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_FILENAMES
 
 VOICE_PROFILE_TOOL = "essay_voice_profile"
@@ -1031,12 +1032,19 @@ def _sample_allowed_roots() -> list[tuple[Path, Path]]:
     mac = mac_deliverables_dir()
     if mac is not None:
         candidates.append(mac)
-    home_docs = Path.home() / "Documents"
+    user_docs = user_documents_dir()
     try:
-        if home_docs.exists() and not home_docs.is_symlink() and home_docs.is_dir():
-            candidates.append(home_docs)
+        if user_docs.exists() and not is_link(user_docs) and user_docs.is_dir():
+            candidates.append(user_docs)
     except OSError:
         pass
+    home_docs = Path.home() / "Documents"
+    if home_docs != user_docs:
+        try:
+            if home_docs.exists() and not is_link(home_docs) and home_docs.is_dir():
+                candidates.append(home_docs)
+        except OSError:
+            pass
     roots: list[tuple[Path, Path]] = []
     seen: set[Path] = set()
     for base in candidates:

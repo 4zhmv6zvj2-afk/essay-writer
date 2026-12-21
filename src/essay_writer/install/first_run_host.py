@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import sysconfig
 import tomllib
 from collections.abc import Callable
@@ -74,6 +75,9 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
 def _writer_script_candidates() -> list[Path]:
     """Places pip may have written the essay-writer script."""
 
+    script_names = (
+        ("essay-writer.exe", "essay-writer") if sys.platform == "win32" else ("essay-writer",)
+    )
     found: list[Path] = []
     for scheme in ("posix_user", "nt_user", None):
         try:
@@ -85,7 +89,8 @@ def _writer_script_candidates() -> list[Path]:
         except (KeyError, TypeError):
             scripts = None
         if scripts:
-            found.append(Path(scripts) / "essay-writer")
+            for script_name in script_names:
+                found.append(Path(scripts) / script_name)
     found.append(Path.home() / ".local" / "bin" / "essay-writer")
     unique: list[Path] = []
     seen: set[str] = set()
@@ -158,6 +163,15 @@ def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
         cmd, valid_args = _validate_launch_argv(str(interpreter), args, name)
         return {"command": cmd, "args": valid_args}
     copied = json.loads(json.dumps(entry))
+    if sys.platform == "win32" and copied.get("command") == "essay-writer":
+        raw_args = copied.get("args")
+        if isinstance(raw_args, list) and all(isinstance(arg, str) for arg in raw_args):
+            extra_args = [arg for arg in raw_args if arg != "--vnext"]
+        else:
+            extra_args = ["--reviewer"] if name == "essay-reviewer" else []
+        args = ["-m", "essay_writer", *extra_args]
+        cmd, valid_args = _validate_launch_argv(str(Path(sys.executable).resolve()), args, name)
+        return {"command": cmd, "args": valid_args}
     if copied.get("command") == "essay-writer":
         copied["command"] = mcp_launch_command()
     cmd, valid_args = _validate_launch_argv(copied.get("command"), copied.get("args"), name)
@@ -182,6 +196,8 @@ def expose_writer_on_path(
     finder = which or shutil.which
     if finder("essay-writer"):
         return "essay-writer"
+    if sys.platform == "win32":
+        return None
     resolved = script if script is not None else writer_script()
     if resolved is None:
         return None

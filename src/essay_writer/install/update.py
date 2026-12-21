@@ -944,6 +944,25 @@ def apply_update(
                         reason = "the release install did not finish"
                         if requirements_done:
                             reason += ". The runtime dependencies were installed and were not rolled back."
+                        windows_file_lock = False
+                        if sys.platform == "win32":
+                            combined_output = "\n".join(
+                                str(report.get(key) or "") for key in ("stderr", "stdout")
+                            ).casefold()
+                            if any(
+                                marker in combined_output
+                                for marker in (
+                                    "winerror 5",
+                                    "winerror 32",
+                                    "access is denied",
+                                    "being used by another process",
+                                )
+                            ):
+                                windows_file_lock = True
+                                reason += (
+                                    " A running Essay Writer process may still have files open on Windows — "
+                                    "quit and reopen Antigravity (or your editor), then retry the update."
+                                )
                         body: dict[str, Any] = {
                             "ok": False,
                             "updated": False,
@@ -953,6 +972,8 @@ def apply_update(
                             "pip": steps,
                             "url": check["url"],
                         }
+                        if windows_file_lock:
+                            body["windows_file_lock"] = True
                         if requirements_done:
                             body["environment_changed"] = True
                             body["rolled_back"] = False

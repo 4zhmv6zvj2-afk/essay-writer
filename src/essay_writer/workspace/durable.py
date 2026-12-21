@@ -174,9 +174,87 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
     class _TokenUser(ctypes.Structure):
         _fields_: ClassVar[list[tuple[str, Any]]] = [("User", _SidAndAttributes)]
 
+    class _GUID(ctypes.Structure):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("Data1", wintypes.DWORD),
+            ("Data2", wintypes.WORD),
+            ("Data3", wintypes.WORD),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    _KF_FLAG_DEFAULT = 0
+    _FOLDERID_DOCUMENTS = _GUID(
+        0xFDD39AD0,
+        0x238F,
+        0x46AF,
+        (ctypes.c_ubyte * 8)(0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7),
+    )
+    _FOLDERID_PROFILE = _GUID(
+        0x5E6C858F,
+        0x0E22,
+        0x4760,
+        (ctypes.c_ubyte * 8)(0x9A, 0xFE, 0xEA, 0x33, 0x17, 0xB6, 0x71, 0x73),
+    )
+
     _WIN32_LOCK = threading.Lock()
     _WIN32_KERNEL32: Any = None
     _WIN32_ADVAPI32: Any = None
+    _WIN32_SHELL32: Any = None
+    _WIN32_OLE32: Any = None
+
+    def _win32_known_folder_libs() -> tuple[Any, Any]:
+        global _WIN32_SHELL32, _WIN32_OLE32
+        if _WIN32_SHELL32 is not None and _WIN32_OLE32 is not None:
+            return _WIN32_SHELL32, _WIN32_OLE32
+        with _WIN32_LOCK:
+            if _WIN32_SHELL32 is None:
+                s32 = ctypes.WinDLL("shell32", use_last_error=True)
+                s32.SHGetKnownFolderPath.argtypes = [
+                    ctypes.POINTER(_GUID),
+                    wintypes.DWORD,
+                    ctypes.c_void_p,
+                    ctypes.POINTER(ctypes.c_void_p),
+                ]
+                s32.SHGetKnownFolderPath.restype = ctypes.c_long
+                _WIN32_SHELL32 = s32
+            if _WIN32_OLE32 is None:
+                o32 = ctypes.WinDLL("ole32", use_last_error=True)
+                o32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+                o32.CoTaskMemFree.restype = None
+                _WIN32_OLE32 = o32
+        return _WIN32_SHELL32, _WIN32_OLE32
+
+    def _win32_known_folder(guid: _GUID) -> Path | None:
+        shell32, ole32 = _win32_known_folder_libs()
+        ptr = ctypes.c_void_p()
+        hr = int(
+            shell32.SHGetKnownFolderPath(
+                ctypes.byref(guid),
+                _KF_FLAG_DEFAULT,
+                None,
+                ctypes.byref(ptr),
+            )
+        )
+        try:
+            if hr != 0 or not ptr.value:
+                return None
+            raw = ctypes.wstring_at(ptr.value)
+        finally:
+            if ptr.value:
+                ole32.CoTaskMemFree(ptr)
+        return Path(raw) if raw else None
+
+    def windows_documents_dir() -> Path | None:
+        """Return the Windows Known Folder path for Documents (follows OneDrive redirection)."""
+        if sys.platform != "win32" or ctypes is None or wintypes is None:
+            return None
+        return _win32_known_folder(_FOLDERID_DOCUMENTS)
+
+    def windows_profile_dir() -> Path | None:
+        """Return the Windows Known Folder path for the current user's profile directory."""
+        if sys.platform != "win32" or ctypes is None or wintypes is None:
+            return None
+        return _win32_known_folder(_FOLDERID_PROFILE)
 
     def _win32_libs() -> tuple[Any, Any]:
         global _WIN32_KERNEL32, _WIN32_ADVAPI32
@@ -388,6 +466,14 @@ else:
 
     def _win32_apply_private_acl(path: Path | None, fd: int | None, *, is_dir: bool) -> None:
         del path, fd, is_dir
+
+    def windows_documents_dir() -> Path | None:
+        """Return the Windows Known Folder path for Documents (None on non-Windows)."""
+        return None
+
+    def windows_profile_dir() -> Path | None:
+        """Return the Windows Known Folder path for the user profile (None on non-Windows)."""
+        return None
 
 
 def _win32_locking_available() -> bool:
