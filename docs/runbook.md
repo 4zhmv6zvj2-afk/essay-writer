@@ -4,7 +4,7 @@
 
 A saved file is replaced as a whole. The writer puts the new bytes in a temp file in the same directory, flushes that file, sets the mode, then renames it over the previous file. A crash before the rename leaves the previous file. The published file keeps the previous mode. A new file is mode 0644, not the owner-only temp. Secret files are created at 0600 and do not use this path. A second save of the same bytes, with no earlier crash, leaves one file. A killed save can leave a hidden temp beside that file. The temp is not loaded, and the next save does not delete it, because another writer may still be using a temp of its own.
 
-Current essay sequences persist their contract, verified sources, claim graph, versioned manuscript revisions, review verdicts, staged previews (`pending_tx`), and provenance timeline inside one cloud-sync-safe SQLite file: `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, serialized behind a POSIX `fcntl` lock). Every commit runs inside one atomic transaction and closes immediately so zero `-wal`/`-shm` sidecars linger on disk. A search writes the markdown, then `search-results.json`. The card the product loads is the JSON. A crash after the markdown and before the JSON leaves a new note and the previous card.
+Current essay sequences persist their contract, verified sources, claim graph, versioned manuscript revisions, review verdicts, staged previews (`pending_tx`), and provenance timeline inside one cloud-sync-safe SQLite file: `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, serialized behind a cross-platform lock (`fcntl` on POSIX / Win32 `LockFileEx` on Windows)). Every commit runs inside one atomic transaction and closes immediately so zero `-wal`/`-shm` sidecars linger on disk. A search writes the markdown, then `search-results.json`. The card the product loads is the JSON. A crash after the markdown and before the JSON leaves a new note and the previous card.
 
 These writes stay outside that replace. Each one is a stream, a download, or a tree that is renamed into place:
 
@@ -122,5 +122,5 @@ Before writing ad-hoc inspection scripts for a live or recorded run, use the rea
 
 - `tools/citation_report.py` — inspects recorded citation rendering and Harvard verification cases via `camp_cite_adapter`.
 
-On macOS Antigravity installs, the live workspace and logs live under `~/Library/Application Support/EssayWriter/app/`, and native crash traces (such as `libpdfium.dylib` faults) live under `~/Library/Logs/DiagnosticReports/`.
+On macOS Antigravity installs, the live workspace and logs live under `~/Library/Application Support/EssayWriter/app/` (and on Windows under `%LOCALAPPDATA%\EssayWriter\app\`); native crash traces on macOS (such as `libpdfium.dylib` faults) live under `~/Library/Logs/DiagnosticReports/`.
 

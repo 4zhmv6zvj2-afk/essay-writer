@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -379,3 +380,42 @@ def test_antigravity_skill_calm_fallback_notices_zero_terminal() -> None:
     )
     assert not re.search(r"\b(?:pro|ultra)\b", skill, re.IGNORECASE)
     assert not re.search(r"\b(?:hong\s+kong|hk|pro|ultra)\b", maintenance, re.IGNORECASE)
+
+
+def test_windows_support_classifiers_and_public_docs_are_consistent() -> None:
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    classifiers = pyproject["classifiers"]
+    assert "Operating System :: POSIX" in classifiers
+    assert "Operating System :: Microsoft :: Windows" in classifiers
+
+    stale_phrases = ("windows is not supported", "native windows is not supported")
+    for rel in (
+        "README.md",
+        "docs/antigravity-setup.md",
+        "docs/dsh-setup.md",
+        "docs/decision-reranker-setup.md",
+        "src/essay_writer/FIRST-RUN.txt",
+        "SECURITY.md",
+        "THREAT-MODEL.md",
+        "ARCHITECTURE.md",
+        "docs/operator-log.md",
+        "docs/runbook.md",
+    ):
+        text = (REPO / rel).read_text(encoding="utf-8").casefold()
+        for phrase in stale_phrases:
+            assert phrase not in text, f"stale phrase {phrase!r} in {rel}"
+
+    threat_model = (REPO / "THREAT-MODEL.md").read_text(encoding="utf-8")
+    threat_model_low = threat_model.casefold()
+    assert "keys_dialog_win.py" in threat_model
+    assert "windows-latest" in threat_model
+    assert "physical windows desktop" in threat_model_low
+    assert "click-through" in threat_model_low
+    assert "desktop click-through" in (REPO / "README.md").read_text(encoding="utf-8").casefold()
+    assert (
+        "desktop click-through"
+        in (REPO / "docs" / "dsh-setup.md").read_text(encoding="utf-8").casefold()
+    )
+    for rel in ("THREAT-MODEL.md", "SECURITY.md"):
+        lowered = (REPO / rel).read_text(encoding="utf-8").casefold()
+        assert "fat32" in lowered and "exfat" in lowered, rel
