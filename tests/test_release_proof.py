@@ -353,6 +353,7 @@ def test_publish_dsh_npm_workflow_permissions_gate_and_pins() -> None:
     setup_node = _step(job, "Set up Node 24")
     assert SETUP_NODE_ACTION in setup_node
     assert 'node-version: "24"' in setup_node
+    assert "package-manager-cache: false" in setup_node
     # npm OIDC Trusted Publishing must not configure a dummy registry-url token.
     assert "registry-url:" not in setup_node
 
