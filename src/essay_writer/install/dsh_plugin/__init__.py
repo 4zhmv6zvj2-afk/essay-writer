@@ -20,7 +20,7 @@ from typing import Any, Final, Literal
 import essay_ui
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
-from essay_writer.install.first_run_host import serving_interpreter
+from essay_writer.install.host_env import serving_interpreter
 from essay_writer.workspace.durable import RepoSaveRefused, refuse_repo_write, replace_text
 from essay_writer.workspace.paths import has_symlink_ancestor, is_link
 

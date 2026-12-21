@@ -393,7 +393,7 @@ def test_windows_launch_entries_use_python_module_and_no_symlinks(
 
     # _writer_script_candidates includes essay-writer.exe on win32.
     monkeypatch.setattr(
-        first_run_host.sysconfig,
+        host_env.sysconfig,
         "get_path",
         lambda name, _scheme=None: str(tmp_path / "Scripts") if name == "scripts" else None,
     )
