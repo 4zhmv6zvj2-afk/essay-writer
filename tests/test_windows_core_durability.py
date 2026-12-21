@@ -350,8 +350,12 @@ with cache._cross_process_lock(Path(sys.argv[1])):
 
 def _win32_acl_report(path: Path) -> dict[str, Any]:
     ps = (
+        "$ErrorActionPreference = 'Stop'; "
         "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-        "$acl = Get-Acl -LiteralPath $env:ACL_TARGET_PATH; "
+        "$target = $env:ACL_TARGET_PATH; "
+        "if ([string]::IsNullOrWhiteSpace($target)) { throw 'ACL_TARGET_PATH is empty' }; "
+        "$acl = Get-Acl -LiteralPath $target -ErrorAction Stop; "
+        "if ($null -eq $acl) { throw ('Get-Acl returned null for ' + $target) }; "
         "$me = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; "
         "$rules = @($acl.Access | ForEach-Object { "
         "  [PSCustomObject]@{ "
@@ -364,6 +368,7 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
         "[PSCustomObject]@{ "
         "  CurrentUserSid = $me; "
         "  AreAccessRulesProtected = [bool]$acl.AreAccessRulesProtected; "
+        "  Sddl = $acl.Sddl; "
         "  Rules = $rules "
         "} | ConvertTo-Json -Depth 4 -Compress"
     )
@@ -377,8 +382,9 @@ def _win32_acl_report(path: Path) -> dict[str, Any]:
         errors="replace",
         timeout=30,
     )
-    assert proc.returncode == 0, (
-        f"Get-Acl failed (rc={proc.returncode}): stderr={proc.stderr!r} stdout={proc.stdout!r}"
+    assert proc.returncode == 0 and not proc.stderr.strip(), (
+        f"Get-Acl failed for {path.name} ({path}) "
+        f"(rc={proc.returncode}): stderr={proc.stderr!r} stdout={proc.stdout!r}"
     )
     return json.loads(proc.stdout)
 
@@ -409,15 +415,16 @@ def test_windows_ntfs_private_dacls_allow_only_current_user_and_system(
         cache_store.cache_path,
         cache_lock,
     ):
+        assert target.exists(), f"Missing expected private target {target.name} ({target})"
         report = _win32_acl_report(target)
-        assert report["AreAccessRulesProtected"] is True, (target, report)
+        assert report["AreAccessRulesProtected"] is True, f"{target.name}: {report}"
         allowed = {report["CurrentUserSid"], system_sid}
         rules = report["Rules"]
-        assert rules, (target, report)
+        assert rules, f"{target.name}: {report}"
         for rule in rules:
-            assert rule["IsInherited"] is False, (target, rule)
-            assert rule["Sid"] in allowed, (target, rule)
-            assert rule["Type"] == "Allow", (target, rule)
+            assert rule["IsInherited"] is False, f"{target.name}: {rule}"
+            assert rule["Sid"] in allowed, f"{target.name}: {rule}"
+            assert rule["Type"] == "Allow", f"{target.name}: {rule}"
 
 
 def test_win32_set_handle_dacl_uses_reopen_write_dac_and_refuses_null_dacl() -> None:
