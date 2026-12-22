@@ -231,7 +231,8 @@ def test_readme_contains_mcp_name_ownership_marker() -> None:
     lines = readme.splitlines()
     assert lines[0] == "# Essay Writer"
     assert lines[1] == MCP_MARKER
-    assert "**Not on PyPI.**" in readme
+    assert "**Not on PyPI.**" not in readme
+    assert "essay-writer-mcp" in readme
 
 
 def test_manifest_ships_publishing_files() -> None:

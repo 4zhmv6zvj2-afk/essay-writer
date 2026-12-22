@@ -91,4 +91,4 @@ Tests import `essay_writer.__version__` directly instead of hardcoding version s
 
 To publish, push the tag, create a **draft** GitHub release for it, and dispatch the Release workflow with that tag. The workflow rebuilds twice with pinned tooling and `SOURCE_DATE_EPOCH`, verifies identical hashes, runs tests from the sdist, and signs and attests artifacts on the draft. Publish the draft only after the workflow succeeds, because immutable releases reject uploads after publication.
 
-This project is distributed as source for Essay Bot in Grok Bot and Antigravity App. There is no PyPI release; install from a clone with `uv sync --extra dev` (or hash-pinned `python -m pip install --require-hashes -r requirements-build.txt -r requirements-runtime.txt && python -m pip install --no-build-isolation --no-deps -e .`).
+Published releases ship on GitHub and PyPI (`essay-writer-mcp`); for development, install from a clone with `uv sync --extra dev` (or hash-pinned `python -m pip install --require-hashes -r requirements-build.txt -r requirements-runtime.txt && python -m pip install --no-build-isolation --no-deps -e .`).
