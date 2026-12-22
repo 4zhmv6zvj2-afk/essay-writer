@@ -42,6 +42,10 @@ include .github/workflows/ci.yml
 include .github/workflows/release.yml
 include .github/workflows/reproduce.yml
 include .github/workflows/publish-dsh-npm.yml
+include .github/workflows/publish-pypi.yml
+include .github/workflows/publish-mcp-registry.yml
+include server.json
+include glama.json
 
 # GitHub configuration the checkout carries: dependency updates, the bug report
 # template, and the Scorecard supply-chain workflow. A source distribution is a

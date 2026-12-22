@@ -1,0 +1,183 @@
+name: Publish to Official MCP Registry
+
+# Post-publish workflow for the `io.github.4zhmv6zvj2-afk/essay-writer` entry
+# on the Official MCP Registry. Runs only after a GitHub Release is published
+# (or via manual dispatch for an already-published tag) and only when repository
+# variable `ENABLE_MCP_REGISTRY_PUBLISH` is set to `true`. Uses GitHub OIDC.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to submit to the MCP Registry (for example v0.19.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-mcp-registry
+  cancel-in-progress: false
+
+jobs:
+  publish-mcp-registry:
+    name: Verify PyPI package and publish server.json to MCP Registry
+    if: ${{ vars.ENABLE_MCP_REGISTRY_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write  # mint GitHub OIDC token for MCP Registry publishing
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Check out the tagged tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify the tag and published immutable release
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG}" ]; then
+            echo "::error::No tag supplied; set the workflow_dispatch 'tag' input or publish a release."
+            exit 1
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag ${TAG} does not look like a vX.Y.Z release tag."
+            exit 1
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+          tag_commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
+            exit 1
+          fi
+          default_branch="${DEFAULT_BRANCH}"
+          default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
+          if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${default_commit}"
+          fi
+          if ! git merge-base --is-ancestor "${head_commit}" "${default_commit}"; then
+            echo "::error::Tagged commit ${head_commit} (${TAG}) is not an ancestor of ${default_branch} (${default_commit})."
+            exit 1
+          fi
+          release_json="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft,isPrerelease,publishedAt)"
+          is_draft="$(printf '%s' "${release_json}" | jq -r '.isDraft')"
+          is_prerelease="$(printf '%s' "${release_json}" | jq -r '.isPrerelease')"
+          published_at="$(printf '%s' "${release_json}" | jq -r '.publishedAt // ""')"
+          if [ "${is_draft}" != "false" ] || [ "${is_prerelease}" != "false" ]; then
+            echo "::error::Release ${TAG} must be a published, non-draft, non-prerelease release (isDraft=${is_draft}, isPrerelease=${is_prerelease})."
+            exit 1
+          fi
+          if [ -z "${published_at}" ]; then
+            echo "::error::Release ${TAG} has no publishedAt timestamp."
+            exit 1
+          fi
+          echo "Verified published release ${TAG} (publishedAt=${published_at})."
+
+      - name: Set up Python 3.12.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Verify release version against pyproject.toml and server.json
+        run: |
+          set -euo pipefail
+          python tools/check_release_version.py --tag "${TAG}"
+          release_version="$(python -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])")"
+          if [[ ! "${release_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "v${release_version}" != "${TAG}" ]; then
+            echo "::error::pyproject.toml version (${release_version}) does not match tag ${TAG}."
+            exit 1
+          fi
+          python - "${release_version}" <<'PY_CHECK'
+          import json
+          import pathlib
+          import sys
+
+          expected_version = sys.argv[1]
+          data = json.loads(pathlib.Path("server.json").read_text(encoding="utf-8"))
+          if not isinstance(data, dict):
+              sys.exit("::error::server.json must be a JSON object.")
+          if data.get("name") != "io.github.4zhmv6zvj2-afk/essay-writer":
+              sys.exit(f"::error::Unexpected server.json name: {data.get('name')!r}")
+          if data.get("version") != expected_version:
+              sys.exit(f"::error::server.json version ({data.get('version')!r}) does not match {expected_version!r}.")
+          description = data.get("description")
+          if not isinstance(description, str) or not (1 <= len(description) <= 100):
+              sys.exit("::error::server.json description must be 1..100 characters.")
+          packages = data.get("packages")
+          if not isinstance(packages, list) or not packages or not isinstance(packages[0], dict):
+              sys.exit("::error::server.json must contain at least one package object.")
+          pkg = packages[0]
+          if pkg.get("registryType") != "pypi":
+              sys.exit(f"::error::Expected packages[0].registryType == 'pypi', got {pkg.get('registryType')!r}.")
+          if pkg.get("identifier") != "essay-writer-mcp":
+              sys.exit(f"::error::Expected packages[0].identifier == 'essay-writer-mcp', got {pkg.get('identifier')!r}.")
+          if pkg.get("version") != expected_version:
+              sys.exit(f"::error::Expected packages[0].version == {expected_version!r}, got {pkg.get('version')!r}.")
+          readme = pathlib.Path("README.md").read_text(encoding="utf-8")
+          marker = "mcp-name: io.github.4zhmv6zvj2-afk/essay-writer"
+          if marker not in readme:
+              sys.exit(f"::error::README.md is missing required marker {marker!r}.")
+          print(f"Verified server.json and README marker for {expected_version}.")
+          PY_CHECK
+          echo "RELEASE_VERSION=${release_version}" >> "$GITHUB_ENV"
+
+      - name: Wait for essay-writer-mcp on PyPI
+        run: |
+          set -euo pipefail
+          url="https://pypi.org/pypi/essay-writer-mcp/${RELEASE_VERSION}/json"
+          live="false"
+          for attempt in $(seq 1 30); do
+            if payload="$(curl --proto '=https' --tlsv1.2 -fsS --max-time 15 "${url}" 2>/dev/null)" && \
+              printf '%s' "${payload}" | python -c "import json, os, sys; info = (json.load(sys.stdin) or {}).get('info') or {}; sys.exit(0 if info.get('name') == 'essay-writer-mcp' and info.get('version') == os.environ['RELEASE_VERSION'] else 1)"; then
+              live="true"
+              break
+            fi
+            echo "Waiting for essay-writer-mcp==${RELEASE_VERSION} on PyPI (attempt ${attempt}/30)..."
+            sleep 10
+          done
+          if [ "${live}" != "true" ]; then
+            echo "::error::essay-writer-mcp==${RELEASE_VERSION} is not yet visible on PyPI (${url}). Confirm publish-pypi succeeded, then re-run this workflow via workflow_dispatch for ${TAG}."
+            exit 1
+          fi
+          echo "Confirmed essay-writer-mcp==${RELEASE_VERSION} is live on PyPI."
+
+      - name: Download and verify mcp-publisher v1.8.41
+        run: |
+          set -euo pipefail
+          dl_dir="$RUNNER_TEMP/mcp-publisher-dl"
+          bin_dir="$RUNNER_TEMP/mcp-publisher-bin"
+          archive="${dl_dir}/mcp-publisher_linux_amd64.tar.gz"
+          rm -rf "${dl_dir}" "${bin_dir}"
+          mkdir -p "${dl_dir}" "${bin_dir}"
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 \
+            -o "${archive}" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz"
+          printf '19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  %s\n' "${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C "${bin_dir}" mcp-publisher
+          if [ ! -f "${bin_dir}/mcp-publisher" ]; then
+            echo "::error::Expected mcp-publisher binary after extracting archive."
+            exit 1
+          fi
+          chmod 0755 "${bin_dir}/mcp-publisher"
+          echo "${bin_dir}" >> "$GITHUB_PATH"
+
+      - name: Login via GitHub OIDC and publish to MCP Registry
+        run: |
+          set -euo pipefail
+          mcp-publisher login github-oidc
+          mcp-publisher publish
