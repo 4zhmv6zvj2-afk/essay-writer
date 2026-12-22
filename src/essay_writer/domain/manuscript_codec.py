@@ -402,10 +402,6 @@ def _is_negation_word(word: str) -> bool:
     return word in _SOFT_HYPHEN_NEGATION_WORDS or word.endswith("n't")
 
 
-def _preceding_alpha_word_is_negation(text: str, pos: int) -> bool:
-    return _is_negation_word(_alpha_word_before(text, pos))
-
-
 def _hyphen_wrap_touches_negation(text: str, start: int, end: int) -> bool:
     before = _alpha_word_before(text, start)
     if _is_negation_word(before):

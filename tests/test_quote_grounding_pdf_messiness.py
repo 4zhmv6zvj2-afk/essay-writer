@@ -702,3 +702,20 @@ def test_pdfium_soft_hyphen_sentinels_join_and_preserve_negation() -> None:
             assert _normalize_page_text(f"not{marker}{ws}reduce") == "not reduce"
             assert _normalize_page_text(f"did{marker}{ws}not") == "did not"
         assert _normalize_page_text(f"not{marker}\nReduce") == "not Reduce"
+
+        # Straight and curly apostrophe n't contractions before soft-hyphen wraps stay separated.
+        assert _normalize_page_text(f"didn't{marker}\nreduce errors.") == "didn't reduce errors."
+        assert (
+            _normalize_page_text(f"didn\u2019t{marker}\nreduce errors.")
+            == "didn\u2019t reduce errors."
+        )
+
+    # Cross-page seams preserve right-word negation and split multi-word negation cues.
+    from essay_writer.domain.manuscript_codec import quote_crosses_page_seam
+
+    assert not quote_crosses_page_seam("didnot reduce", "The trial did\u00ad", "not reduce errors.")
+    assert quote_crosses_page_seam("did not reduce", "The trial did\u00ad", "not reduce errors.")
+    assert not quote_crosses_page_seam(
+        "failedto converge", "The study failed\u00ad", "to converge."
+    )
+    assert quote_crosses_page_seam("failed to converge", "The study failed\u00ad", "to converge.")
