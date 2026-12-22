@@ -89,6 +89,7 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "badge.needsFixing": ["Needs fixing", "需要修改", "需要修改"],
   "badge.needsUpdating": ["Needs updating", "需要更新", "需要更新"],
   "badge.needsRevision": ["Needs revision", "需要修訂", "需要修订"],
+  "badge.advisory": ["Advisory", "建議參考", "参考建议"],
   "badge.suggestion": ["Suggestion", "建議", "建议"],
   "badge.supported": ["Supported", "有依據支持", "有依据支持"],
   "badge.noIssuesFound": ["No issues found", "未發現問題", "未发现问题"],
@@ -463,6 +464,7 @@ const CHECK_VERDICT_LABELS: Record<string, LangTuple> = {
   "Goes further than paper": ["Goes further than paper", "超出論文支持範圍", "超出论文支持范围"],
   "Needs a closer look": ["Needs a closer look", "需要進一步確認", "需要进一步确认"],
   "Needs revision": ["Needs revision", "需要修訂", "需要修订"],
+  Advisory: ["Advisory", "建議參考", "参考建议"],
 };
 
 export function localizeCheckLabel(lang: UiLang, label: string): string {
@@ -1381,10 +1383,13 @@ export function fmtWsHandoffMessage(lang: UiLang, kind: "saved" | "skipped", ess
 export function fmtDraftWordRatio(lang: UiLang, sectionWords: number, totalWords: number): string {
   const sFmt = sectionWords.toLocaleString("en-US");
   const tFmt = totalWords.toLocaleString("en-US");
-  if (lang === "zh-HK" || lang === "zh-CN") {
-    return `${sFmt} / ${tFmt} 字`;
+  if (lang === "zh-HK") {
+    return `${sFmt} / ${tFmt} 正文字數`;
   }
-  return `${sFmt} / ${tFmt} words`;
+  if (lang === "zh-CN") {
+    return `${sFmt} / ${tFmt} 正文字数`;
+  }
+  return `${sFmt} / ${tFmt} body words`;
 }
 
 export function fmtDraftParagraphLabel(lang: UiLang, paragraphIndex: number): string {

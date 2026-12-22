@@ -106,7 +106,7 @@ interface ActivityRequestedChange {
 interface ActivityClaimCheck {
   section_label: string;
   source_id: string;
-  status_label: "Supported" | "Needs revision";
+  status_label: "Supported" | "Advisory" | "Needs revision";
   essay_claim: string;
   source_says: string;
   suggested_fix: string;
@@ -684,7 +684,12 @@ function parseActivityPayload(raw: unknown): ActivityViewPayload | null {
           ? ev.claim_checks.filter(isRecord).map((c) => ({
               section_label: asString(c.section_label),
               source_id: asString(c.source_id),
-              status_label: c.status_label === "Needs revision" ? "Needs revision" : "Supported",
+              status_label:
+                c.status_label === "Needs revision"
+                  ? "Needs revision"
+                  : c.status_label === "Advisory"
+                    ? "Advisory"
+                    : "Supported",
               essay_claim: asString(c.essay_claim),
               source_says: asString(c.source_says),
               suggested_fix: asString(c.suggested_fix),
@@ -2834,15 +2839,19 @@ function buildReviewRoundDetail(ev: ActivityTimelineEvent): HTMLElement {
     for (const cc of ev.claim_checks) {
       const card = el("div", "claim-card");
       const head = el("div", "detail-badges");
-      head.appendChild(
-        el(
-          "span",
-          cc.status_label === "Supported" ? "pill pill-cited" : "pill pill-warning",
-          cc.status_label === "Supported"
-            ? t(currentLang, "badge.supported")
-            : t(currentLang, "badge.needsRevision"),
-        ),
-      );
+      const statusPillClass =
+        cc.status_label === "Supported"
+          ? "pill pill-cited"
+          : cc.status_label === "Advisory"
+            ? "pill pill-planned"
+            : "pill pill-warning";
+      const statusPillText =
+        cc.status_label === "Supported"
+          ? t(currentLang, "badge.supported")
+          : cc.status_label === "Advisory"
+            ? t(currentLang, "badge.advisory")
+            : t(currentLang, "badge.needsRevision");
+      head.appendChild(el("span", statusPillClass, statusPillText));
       if (cc.source_id) {
         head.appendChild(el("span", "pill pill-mono", `@${cc.source_id}`));
       }

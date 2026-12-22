@@ -1150,3 +1150,125 @@ def test_disambiguated_narrative_citation_round_trip(
     assert updated_text == "According to @S1, canopy cooling helps."
     assert "[@S1]" not in updated_text
     assert "[@S2]" not in updated_text
+
+
+@pytest.mark.parametrize("exclude_cites", [False, True])
+def test_canonical_rendered_body_word_count_matches_draft_gate_and_cover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exclude_cites: bool
+) -> None:
+    """Draft tab, unified gates, count_rendered_words, and cover word count all agree."""
+    from essay_writer.engine.gates import (
+        evidence_to_word_sources,
+        pack_to_render_draft,
+        run_unified_gates,
+    )
+    from essay_writer.word.render import count_rendered_words, render_word_document
+
+    setup_workspace(tmp_path, monkeypatch)
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Evaluate regional transport reform.",
+        referencing_style="harvard_ctr",
+        word_band=WordBand(
+            min_words=1,
+            target_words=20,
+            max_words=200,
+            exclude_in_text_citations=exclude_cites,
+        ),
+        cover_spec=CoverSpec(required_fields=(), optional_fields=()),
+        required_headings=("Introduction", "Conclusion"),
+        rubric_criteria=(),
+        gather_floor=1,
+    )
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Regional Transit Outcomes",
+                authors=("Ishikura",),
+                year="2026",
+                journal="Transport Studies",
+                doi="10.1000/ishikura.2026",
+                locator="10.1000/ishikura.2026",
+                printed_pages=("8",),
+                quotes=("Rail corridors expanded daily ridership.",),
+                key_findings=("Ridership expanded along rail corridors.",),
+                retracted=False,
+            ),
+        )
+    )
+    store = SequenceStore("URB7010-1")
+    store.save_contract(contract, actor="assistant")
+    c_sha = contract.content_sha256()
+    store.save_evidence(evidence, actor="assistant")
+    e_sha = evidence.catalog_sha256
+    ms = ManuscriptIR(
+        sequence_id="URB7010-1",
+        revision=1,
+        contract_sha256=c_sha,
+        evidence_sha256=e_sha,
+        title="Regional Transport Reform",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Introduction",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec1-s1",
+                            text="Commuter rail ridership rose steadily [@S1, p. 8].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(source_id="S1", page="8", raw_marker="[@S1, p. 8]"),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            SectionIR(
+                section_id="sec-2",
+                heading="Conclusion",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="sec2-s1",
+                            text="Sustained capital investment supports reliability.",
+                            origin="assistant",
+                            locked_citations=(),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_manuscript(ms, actor="assistant")
+
+    draft_state = load_draft_state(essay_id="URB7010-1")
+    draft_total = draft_state.payload.total_word_count
+    sum_sections = sum(sec.word_count for sec in draft_state.payload.sections)
+    gate_report = run_unified_gates(ms, contract=contract, evidence=evidence)
+    render_draft = pack_to_render_draft(ms, referencing_style=contract.referencing_style)
+    word_sources = evidence_to_word_sources(evidence)
+    reqs = {
+        "referencing_style": contract.referencing_style,
+        "exclude_in_text_citations": exclude_cites,
+    }
+    rendered_helper_count = count_rendered_words(render_draft, word_sources, reqs)
+    _docx_bytes, cover_count = render_word_document(render_draft, word_sources, reqs)
+
+    assert "body words" in draft_state.summary
+    assert (
+        draft_total
+        == sum_sections
+        == gate_report.word_count
+        == rendered_helper_count
+        == cover_count
+    )
+    if exclude_cites:
+        assert draft_total == 10
+    else:
+        assert draft_total == 14
