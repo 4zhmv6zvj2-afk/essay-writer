@@ -1,7 +1,7 @@
 """Unified operator event schema, builders, and private JSONL/text sink.
 
-Absorbs the former ``ml_events.py`` door/handoff builders alongside the
-closed-record ``OperatorEvent`` writer so one schema governs every event.
+Door/handoff event builders and the closed-record ``OperatorEvent`` writer
+share one schema so every operator event follows the same contract.
 """
 
 from __future__ import annotations

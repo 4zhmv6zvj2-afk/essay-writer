@@ -10,7 +10,7 @@ Covers:
    ``essay_draft(action="writing_sheet_import")`` persist typed ``StudentSeedNote``s
    and blended live Voice Anchors exclusively into ``sequence.db`` with zero legacy
    ``state.json``/``draft.json``/``.drafts/`` and zero WAL/SHM/journal sidecars.
-4. ``diagnostics/health.py`` and ``diagnostics/pack_backup.py`` awareness and safe restore
+4. ``diagnostics/vnext_health.py`` and ``diagnostics/pack_backup.py`` awareness and safe restore
    of ``sequence.db``.
 """
 

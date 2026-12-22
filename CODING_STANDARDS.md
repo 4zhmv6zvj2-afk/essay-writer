@@ -10,9 +10,9 @@ When a change clears, migrates, or updates one persisted record class (such as `
 
 When broadening a parser, matcher, or regex for a new phrasing (cover-page fields, bullet prefixes, British/US variants, author-year markers, or format cues), verify that unrelated prose outside the target section does not trigger it. Every broadened matcher needs at least one negative test carrying the new keyword in non-matching prose.
 
-## 3. Single-owner consolidation completeness
+## 3. Single-owner consolidation and move/delete completeness
 
-When a change consolidates ownership of a file format, lookup table, or domain invariant into one module (such as `workspace/state.py`, `citations/camp_cite_adapter.py`, or `research/sources.py`), grep across `src/essay_writer/` for shadow copies of constants, tables, or direct file writers left behind in callers.
+When a change consolidates ownership of a file format, lookup table, or domain invariant into one module (such as `workspace/state.py`, `citations/camp_cite_adapter.py`, or `research/sources.py`), or moves, replaces, or removes the last caller of a symbol (including moved helpers, temporary re-export aliases, `_REEXPORTED_*` silencers, constants, or test helpers in `tests/helpers.py`), delete the old definition in the same change and grep across `src/`, `tests/`, and `tools/` for any shadow copies or remaining references before finishing.
 
 ## 4. Observable-artifact assertions
 

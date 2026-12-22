@@ -1,7 +1,7 @@
-"""Zero-legacy read-only health check and shared health helpers for Essay Writer.
+"""Read-only health check and shared health helpers for Essay Writer.
 
-Imports zero modules from ``stages.*``, ``tools``, ``tool_reply``, or
-``workspace.projects``.
+Keeps diagnostics strictly read-only and decoupled from the MCP tool handlers
+and workflow engine.
 """
 
 from __future__ import annotations
