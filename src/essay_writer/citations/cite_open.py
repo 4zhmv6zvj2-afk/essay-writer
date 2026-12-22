@@ -45,7 +45,11 @@ from essay_writer.citations.pdf_grounding_helpers import (
 )
 from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.diagnostics.incident import note
-from essay_writer.domain.manuscript_codec import format_roman_page, parse_roman_page
+from essay_writer.domain.manuscript_codec import (
+    format_roman_page,
+    join_soft_hyphen_wraps,
+    parse_roman_page,
+)
 from essay_writer.research.sources import AUTHOR_PARTICLES
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
@@ -1335,6 +1339,8 @@ def _normalize_page_text(text: str) -> str:
     if not text:
         return ""
     cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    if "\u00ad" in cleaned:
+        cleaned = join_soft_hyphen_wraps(cleaned)
     cleaned = cleaned.translate(_LIGATURE_AND_CONTROL_TABLE)
     if any(mark in cleaned for mark in _SPACING_TO_COMBINING):
         cleaned = _SPACING_DIACRITIC.sub(_combine_spacing_diacritic, cleaned)
