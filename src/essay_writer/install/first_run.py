@@ -43,6 +43,7 @@ from essay_writer.install.first_run_host import (
     render_server_table,
     repo_bot_share,
     resolve_build_config,
+    resolve_cursor_mcp_config,
     write_bot_share,
 )
 from essay_writer.install.first_run_install import (
@@ -121,6 +122,7 @@ __all__ = [
     "render_server_table",
     "repo_bot_share",
     "resolve_build_config",
+    "resolve_cursor_mcp_config",
     "write_bot_share",
     # Mac handoff helpers and their stable constants.
     "DELIVERABLE_SUFFIXES",

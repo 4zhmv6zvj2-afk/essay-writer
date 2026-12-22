@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import runpy
 import stat
 import sys
@@ -23,6 +24,7 @@ from essay_writer.install.first_run import (
     mcp_template,
     package_root,
     resolve_build_config,
+    resolve_cursor_mcp_config,
 )
 from essay_writer.install.first_run import main as first_run_main
 from essay_writer.server import first_run_request
@@ -594,10 +596,10 @@ def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
     assert not (project / ".cursor" / "mcp.json").exists()
     project_config = (project / ".grok" / "config.toml").read_text(encoding="utf-8")
     assert "[mcp_servers.essay-writer]" in project_config
-    if sys.platform == "win32":
-        assert 'args = ["-P", "-m", "essay_writer"]' in project_config
-    else:
-        assert "args = []" in project_config
+    assert 'args = ["-P", "-m", "essay_writer"]' in project_config
+    if sys.platform != "win32":
+        expected_cmd = json.dumps(os.path.abspath(sys.executable))
+        assert f"command = {expected_cmd}" in project_config
     assert "essay-reviewer" not in project_config
 
     enabled.clear()
@@ -607,13 +609,13 @@ def test_attach_merges_essay_writer_and_optional_reviewer(tmp_path):
     loaded = user.read_text(encoding="utf-8")
     assert "[mcp_servers.other]" in loaded
     assert 'command = "other"' in loaded
-    if sys.platform == "win32":
-        expected_cmd = json.dumps(str(Path(sys.executable).resolve()))
-        assert 'args = ["-P", "-m", "essay_writer", "--reviewer"]' in loaded
-        assert f"command = {expected_cmd}" in loaded
-    else:
-        assert 'args = ["--reviewer"]' in loaded
-        assert f'command = "{mcp_launch_command()}"' in loaded
+    expected_cmd = (
+        json.dumps(str(Path(sys.executable).resolve()))
+        if sys.platform == "win32"
+        else json.dumps(os.path.abspath(sys.executable))
+    )
+    assert 'args = ["-P", "-m", "essay_writer", "--reviewer"]' in loaded
+    assert f"command = {expected_cmd}" in loaded
 
 
 def test_copy_to_mac_takes_word_and_zip_only(tmp_path, monkeypatch):
@@ -868,6 +870,156 @@ def test_resolve_user_and_build_config_take_an_explicit_include_user_policy(tmp_
     grok_home.mkdir()
     monkeypatch.setenv("GROK_HOME", str(grok_home))
     assert resolve_build_config() == grok_home / "config.toml"
+
+
+def test_resolve_cursor_mcp_config_policy(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(Path, "home", lambda: home)
+
+    assert resolve_cursor_mcp_config() is None
+    (home / ".cursor").mkdir()
+    assert resolve_cursor_mcp_config() == home / ".cursor" / "mcp.json"
+    assert resolve_cursor_mcp_config(include_user=False) is None
+    explicit = tmp_path / "custom-mcp.json"
+    assert resolve_cursor_mcp_config(explicit, include_user=False) == explicit
+
+
+def test_launch_entry_preserves_venv_symlink_on_posix(tmp_path, monkeypatch):
+    from essay_writer.install import first_run_host
+
+    if sys.platform == "win32":
+        pytest.skip("POSIX venv symlink test")
+
+    base_py = tmp_path / "base" / "python3"
+    base_py.parent.mkdir(parents=True)
+    base_py.write_text("#!/bin/sh\n", encoding="utf-8")
+    venv_py = tmp_path / ".venv" / "bin" / "python"
+    venv_py.parent.mkdir(parents=True)
+    venv_py.symlink_to(base_py)
+
+    monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
+    monkeypatch.setattr(sys, "executable", str(venv_py))
+
+    writer = first_run_host._launch_entry("essay-writer", {"command": "essay-writer", "args": []})
+    reviewer = first_run_host._launch_entry(
+        "essay-reviewer", {"command": "essay-writer", "args": ["--vnext", "--reviewer"]}
+    )
+    assert writer == {
+        "command": os.path.abspath(str(venv_py)),
+        "args": ["-P", "-m", "essay_writer"],
+    }
+    assert writer["command"] != str(base_py.resolve())
+    assert writer["command"] != "essay-writer"
+    assert reviewer == {
+        "command": os.path.abspath(str(venv_py)),
+        "args": ["-P", "-m", "essay_writer", "--reviewer"],
+    }
+
+
+def test_mcp_launch_command_always_returns_absolute_path(tmp_path, monkeypatch):
+    from essay_writer.install import first_run_host
+
+    script_on_path = tmp_path / "bin" / "essay-writer"
+    script_on_path.parent.mkdir(parents=True)
+    script_on_path.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.setattr(first_run_host.shutil, "which", lambda _name: str(script_on_path))
+    found = mcp_launch_command()
+    assert found == os.path.abspath(str(script_on_path))
+    assert found != "essay-writer"
+
+    fallback_script = tmp_path / "local" / "essay-writer"
+    fallback_script.parent.mkdir(parents=True)
+    fallback_script.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setattr(first_run_host.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(first_run_host, "writer_script", lambda: fallback_script)
+    assert mcp_launch_command() == str(fallback_script)
+
+    monkeypatch.setattr(first_run_host, "writer_script", lambda: None)
+    fallback = mcp_launch_command()
+    assert fallback == os.path.abspath(sys.executable)
+    assert fallback != "essay-writer"
+
+
+def test_attach_build_mcp_merges_cursor_user_config_and_refuses_corrupt_json(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    cursor_dir = home / ".cursor"
+    cursor_dir.mkdir(parents=True)
+    cursor_mcp = cursor_dir / "mcp.json"
+    cursor_mcp.write_text(
+        json.dumps(
+            {
+                "theme": "dark",
+                "mcpServers": {"other": {"command": "other", "args": []}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.delenv("GROK_HOME", raising=False)
+
+    project = tmp_path / "project"
+    project.mkdir()
+
+    def enable(name: str) -> dict:
+        return {"identifier": name, "enabled": True}
+
+    both = attach_build_mcp(project, reviewer=True, enable=enable)
+    assert both["ok"] is True
+    assert both["cursor_config"] == str(cursor_mcp)
+    assert str(cursor_mcp) in both["wrote"]
+    assert not (project / ".cursor" / "mcp.json").exists()
+
+    payload = json.loads(cursor_mcp.read_text(encoding="utf-8"))
+    assert payload["theme"] == "dark"
+    assert payload["mcpServers"]["other"] == {"command": "other", "args": []}
+    assert "essay-writer" in payload["mcpServers"]
+    assert "essay-reviewer" in payload["mcpServers"]
+    expected_cmd = (
+        str(Path(sys.executable).resolve())
+        if sys.platform == "win32"
+        else os.path.abspath(sys.executable)
+    )
+    assert payload["mcpServers"]["essay-writer"]["command"] == expected_cmd
+
+    writer_only = attach_build_mcp(project, reviewer=False, enable=enable)
+    assert writer_only["ok"] is True
+    payload_only = json.loads(cursor_mcp.read_text(encoding="utf-8"))
+    assert payload_only["theme"] == "dark"
+    assert payload_only["mcpServers"]["other"] == {"command": "other", "args": []}
+    assert "essay-writer" in payload_only["mcpServers"]
+    assert "essay-reviewer" not in payload_only["mcpServers"]
+
+    # Corrupt JSON is refused without overwriting cursor config or writing project config.
+    corrupt_project = tmp_path / "corrupt-project"
+    corrupt_project.mkdir()
+    corrupt_text = "{not valid json"
+    cursor_mcp.write_text(corrupt_text, encoding="utf-8")
+    corrupt_res = attach_build_mcp(corrupt_project, reviewer=True, enable=enable)
+    assert corrupt_res["ok"] is False
+    assert cursor_mcp.read_text(encoding="utf-8") == corrupt_text
+    assert not (corrupt_project / ".grok" / "config.toml").exists()
+
+    # Non-dict top-level payload is refused without overwriting or writing project config.
+    array_project = tmp_path / "array-project"
+    array_project.mkdir()
+    array_text = json.dumps(["not", "an", "object"])
+    cursor_mcp.write_text(array_text, encoding="utf-8")
+    array_res = attach_build_mcp(array_project, reviewer=True, enable=enable)
+    assert array_res["ok"] is False
+    assert cursor_mcp.read_text(encoding="utf-8") == array_text
+    assert not (array_project / ".grok" / "config.toml").exists()
+
+    # Non-dict mcpServers is refused without overwriting or writing project config.
+    bad_servers_project = tmp_path / "bad-servers-project"
+    bad_servers_project.mkdir()
+    bad_servers_text = json.dumps({"keep": True, "mcpServers": ["nope"]})
+    cursor_mcp.write_text(bad_servers_text, encoding="utf-8")
+    bad_servers_res = attach_build_mcp(bad_servers_project, reviewer=True, enable=enable)
+    assert bad_servers_res["ok"] is False
+    assert cursor_mcp.read_text(encoding="utf-8") == bad_servers_text
+    assert not (bad_servers_project / ".grok" / "config.toml").exists()
 
 
 def test_friend_mac_home_takes_an_explicit_mounted_discovery_policy(tmp_path, monkeypatch):

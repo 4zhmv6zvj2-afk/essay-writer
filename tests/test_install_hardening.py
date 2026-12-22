@@ -1359,6 +1359,55 @@ def test_first_run_host_rejects_symlinked_grok_dir_encodes_toml_and_blocks_bad_a
             first_run_host._launch_entry("essay-writer", {"command": bad, "args": []})
 
 
+def test_first_run_host_rejects_symlinked_cursor_desktop_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install import first_run_host
+
+    monkeypatch.delenv("GROK_HOME", raising=False)
+
+    # 1. Symlinked ~/.cursor dir is rejected before writing project config.
+    outside_dir = tmp_path / "outside-cursor"
+    outside_dir.mkdir()
+    home1 = tmp_path / "home1"
+    home1.mkdir()
+    (home1 / ".cursor").symlink_to(outside_dir)
+    monkeypatch.setattr(Path, "home", lambda: home1)
+
+    project1 = tmp_path / "project1"
+    project1.mkdir()
+    res_dir = first_run_host.attach_build_mcp(
+        project1,
+        reviewer=True,
+        include_user=True,
+        enable=lambda ident: {"identifier": ident, "enabled": True},
+    )
+    assert res_dir["ok"] is False
+    assert list(outside_dir.iterdir()) == []
+    assert not (project1 / ".grok" / "config.toml").exists()
+
+    # 2. Symlinked ~/.cursor/mcp.json file is rejected before writing project config.
+    outside_file = tmp_path / "outside-mcp.json"
+    outside_file.write_text('{"mcpServers": {}}\n', encoding="utf-8")
+    home2 = tmp_path / "home2"
+    cursor2 = home2 / ".cursor"
+    cursor2.mkdir(parents=True)
+    (cursor2 / "mcp.json").symlink_to(outside_file)
+    monkeypatch.setattr(Path, "home", lambda: home2)
+
+    project2 = tmp_path / "project2"
+    project2.mkdir()
+    res_file = first_run_host.attach_build_mcp(
+        project2,
+        reviewer=True,
+        include_user=True,
+        enable=lambda ident: {"identifier": ident, "enabled": True},
+    )
+    assert res_file["ok"] is False
+    assert outside_file.read_text(encoding="utf-8") == '{"mcpServers": {}}\n'
+    assert not (project2 / ".grok" / "config.toml").exists()
+
+
 def test_upload_zip_safe_extract_enforces_member_and_byte_caps(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
