@@ -35,7 +35,6 @@ from essay_writer.citations.camp_cite_adapter import (
     marker_span_to_cluster,
     normalize_essay_style,
 )
-from essay_writer.citations.textutil import count_words
 from essay_writer.citations.writer_markers import (
     MarkerItem,
     MarkerSpan,
@@ -62,6 +61,7 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     strip_citation_markers,
 )
+from essay_writer.engine.gates import count_manuscript_word_breakdown
 from essay_writer.engine.ui_sources import (
     DiscoveredProject,
     discover_projects_readonly,
@@ -225,14 +225,6 @@ def _clean_prose_text(
     stripped = strip_citation_markers(raw_text)
     collapsed = _SPACE_BEFORE_PUNCT_RE.sub(r"\1", stripped)
     return " ".join(collapsed.split()).strip()
-
-
-def _section_word_count(section: SectionIR) -> int:
-    total = 0
-    for para in section.paragraphs:
-        for sent in para:
-            total += count_words(sent.text, exclude_citations=True)
-    return total
 
 
 def _format_fallback_anchor(
@@ -731,11 +723,17 @@ def load_draft_state(
             if node.section_id and node.heading_localized.strip():
                 loc_headings.setdefault(node.section_id, node.heading_localized.strip())
 
-    # Compute section summaries across ALL sections (lightweight metadata only).
+    # Compute canonical rendered body word counts across ALL sections.
+    exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
+    total_word_count, section_word_counts = count_manuscript_word_breakdown(
+        manuscript,
+        evidence=evidence,
+        referencing_style=referencing_style,
+        exclude_in_text_citations=exclude_cites,
+    )
     section_summaries: list[DraftSectionSummary] = []
     sec_index_map: dict[str, int] = {}
     sec_display_heading_map: dict[str, str] = {}
-    total_word_count = 0
     note_count_by_sec: dict[str, int] = {}
     for (n_sec_id, _n_sent_id), n_list in notes_by_key.items():
         note_count_by_sec[n_sec_id] = note_count_by_sec.get(n_sec_id, 0) + len(n_list)
@@ -745,8 +743,7 @@ def load_draft_state(
         loc_heading = loc_headings.get(sec.section_id, "")
         display_heading = loc_heading or eng_heading
         heading_subtitle = eng_heading if loc_heading and loc_heading != eng_heading else ""
-        wc = _section_word_count(sec)
-        total_word_count += wc
+        wc = section_word_counts.get(sec.section_id, 0)
         sec_index_map[sec.section_id] = idx
         sec_display_heading_map[sec.section_id] = _scrub_opt(display_heading) or sec.section_id
         section_summaries.append(
@@ -811,7 +808,7 @@ def load_draft_state(
             manuscript.sections[0],
         )
     selected_section_id = chosen_sec.section_id
-    selected_section_word_count = _section_word_count(chosen_sec)
+    selected_section_word_count = section_word_counts.get(selected_section_id, 0)
 
     # Collect target (section, para_idx, sent_idx, sent, notes) ONLY for returned prose.
     selected_rows: list[
@@ -963,7 +960,7 @@ def load_draft_state(
         advisories=[_scrub_opt(a) for a in advisories if a and a.strip()],
     )
     summary = (
-        f"Loaded draft for {seq_id} ({total_word_count:,} words, "
+        f"Loaded draft for {seq_id} ({total_word_count:,} body words, "
         f"{len(section_summaries)} sections, review: {review_state})."
     )
     return DraftState(

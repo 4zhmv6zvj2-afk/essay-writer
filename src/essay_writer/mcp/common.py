@@ -45,11 +45,13 @@ from essay_writer.store.sequence_db import (
 )
 from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.paths import (
+    essay_dir,
     essay_id_error,
     is_archived,
     module_code,
     refuse_absolute_symlink_chain,
     sequence_numbers,
+    work_dir,
 )
 from essay_writer.workspace.ui_language import load_ui_language, normalize_ui_language
 
@@ -564,6 +566,39 @@ def version_archived_refusal(
         step=action.replace("_", "-"),
         sequence=matched_seq_id,
     )
+    data: dict[str, Any] = {
+        "read_only": True,
+        "version_archived": True,
+        "archived_at": archived_info.get("archived_at"),
+        "format": "current",
+        "status_label": "Completed (archived)",
+    }
+    summary = (
+        f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
+        "Start a new version to make changes."
+    )
+    if action == "delete":
+        folder_path: Path | None = None
+        try:
+            if db_path is not None:
+                folder_path = db_path.parent
+            elif (
+                essay_id is None
+                and isinstance(check_module_versions, str)
+                and check_module_versions.strip()
+                and essay_id_error(check_module_versions.strip()) is None
+            ):
+                folder_path = essay_dir(check_module_versions.strip())
+            else:
+                folder_path = work_dir(matched_seq_id)
+        except (ValueError, OSError):
+            folder_path = None
+        if folder_path is not None:
+            data["folder_path"] = str(folder_path)
+            summary += (
+                " If you genuinely want it gone, remove its folder manually in Finder or "
+                "File Explorer."
+            )
     return make_result(
         tool=tool,
         action=action,
@@ -571,18 +606,9 @@ def version_archived_refusal(
         error_code="version-archived-readonly",
         essay_id=matched_seq_id,
         phase="COMPLETE",
-        summary=(
-            f"Version {matched_seq_id} is finished and archived so your approved Word file stays protected. "
-            "Start a new version to make changes."
-        ),
+        summary=summary,
         next_step="Upload your edited Word file or start a new version to make changes.",
-        data={
-            "read_only": True,
-            "version_archived": True,
-            "archived_at": archived_info.get("archived_at"),
-            "format": "current",
-            "status_label": "Completed (archived)",
-        },
+        data=data,
     )
 
 

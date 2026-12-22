@@ -427,6 +427,7 @@ class _RenderSection:
     heading_surface_scan: MarkerScan
     paragraphs: tuple[_RenderParagraph, ...]
     section_id: str = ""
+    word_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -873,6 +874,7 @@ def _prepare_render_draft(
         _sec_vis,
     ) in staged_sections:
         evaluated_paras: list[_RenderParagraph] = []
+        sec_words = 0
         for surface_text, kind, p_level, surf_scan in para_specs:
             if kind == "empty":
                 evaluated_paras.append(
@@ -896,7 +898,9 @@ def _prepare_render_draft(
                 exclude_citations=exclude_citations,
             )
             if kind != "heading":
-                total_words += len(WORD.findall(rendered))
+                para_words = len(WORD.findall(rendered))
+                sec_words += para_words
+                total_words += para_words
             evaluated_paras.append(
                 _RenderParagraph(
                     surface_text=surface_text,
@@ -912,6 +916,7 @@ def _prepare_render_draft(
                 heading_surface_scan=heading_surface_scan,
                 paragraphs=tuple(evaluated_paras),
                 section_id=sec_id,
+                word_count=sec_words,
             )
         )
 
@@ -1073,7 +1078,11 @@ def _render_visual_table(
             _fill_row(table.rows[row_offset + idx], data_row, bold=False)
 
 
-def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+def _validate_draft(
+    draft: object,
+    *,
+    strict_visuals: bool = True,
+) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     if not isinstance(draft, Mapping):
         raise ValueError("The draft record is not readable.")
     title, raw_sec = draft.get("title"), draft.get("sections")
@@ -1127,7 +1136,7 @@ def _validate_draft(draft: object) -> tuple[str, list[dict[str, Any]], list[dict
                 entry["chart_type"] = ct
             if item.get("headers") is not None or item.get("rows") is not None:
                 headers, rows = _validate_table_grid_strict(
-                    item.get("headers"), item.get("rows"), strict=True
+                    item.get("headers"), item.get("rows"), strict=strict_visuals
                 )
                 if headers is not None:
                     entry["headers"] = headers
@@ -1362,14 +1371,14 @@ def _render_references_section(
                     w_run.font.small_caps = True
 
 
-def count_rendered_words(
+def count_rendered_word_breakdown(
     draft: Mapping[str, Any],
     sources: Sequence[Mapping[str, Any]],
     requirements: Mapping[str, Any] | None = None,
-) -> int:
-    """Compute the exact rendered body word count for ``draft`` under ``referencing_style``."""
+) -> tuple[int, dict[str, int]]:
+    """Compute rendered body word count and per-section breakdown for ``draft``."""
     req = requirements if isinstance(requirements, Mapping) else {}
-    _title, sections, visuals = _validate_draft(draft)
+    _title, sections, visuals = _validate_draft(draft, strict_visuals=False)
     excl = req.get("exclude_in_text_citations")
     if not isinstance(excl, bool):
         band = req.get("word_band")
@@ -1382,7 +1391,18 @@ def count_rendered_words(
         exclude_citations=excl is True,
         referencing_style=str(raw_style),
     )
-    return prepared.word_count
+    return prepared.word_count, {
+        sec.section_id: sec.word_count for sec in prepared.sections if sec.section_id
+    }
+
+
+def count_rendered_words(
+    draft: Mapping[str, Any],
+    sources: Sequence[Mapping[str, Any]],
+    requirements: Mapping[str, Any] | None = None,
+) -> int:
+    """Compute the exact rendered body word count for ``draft`` under ``referencing_style``."""
+    return count_rendered_word_breakdown(draft, sources, requirements)[0]
 
 
 def render_word_document(

@@ -40,7 +40,7 @@ from essay_writer.domain.ir import (
     WordBand,
 )
 from essay_writer.domain.manuscript_codec import is_non_page_locator
-from essay_writer.engine.compiler import _evidence_to_word_sources
+from essay_writer.engine.gates import evidence_to_word_sources
 from essay_writer.engine.word_import import import_edited_word_manuscript
 from essay_writer.mcp.tool_camp_cite import handle_camp_cite
 from essay_writer.word.render import render_word
@@ -996,7 +996,7 @@ def test_essay_writer_extended_sources_compile_word_and_reimport_roundtrip(tmp_p
         ),
     )
     catalog = EvidenceCatalog(records=records)
-    word_sources = _evidence_to_word_sources(catalog)
+    word_sources = evidence_to_word_sources(catalog)
     contract = AssignmentContract(
         brief_sha256="a" * 64,
         rubric_sha256=None,

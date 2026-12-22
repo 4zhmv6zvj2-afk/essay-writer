@@ -1054,3 +1054,67 @@ def test_build_activity_view_decision_checks_mapping_bounds_and_no_jargon() -> N
     sup_pill = next(p for p in clamped.claim_check.pills if p.label == "Supported")
     assert sup_pill.count == 10_000
     assert len(clamped.claim_check.pills) <= 8
+
+
+def test_claim_checks_distinguish_blocker_advisory_and_supported() -> None:
+    from essay_ui import build_activity_view
+
+    sha_v1 = "1" * 64
+    payload = build_activity_view(
+        phase="VERIFY_AND_REVISE",
+        latest_ir_sha256=sha_v1,
+        revisions=[
+            {
+                "revision": 1,
+                "ir_sha256": sha_v1,
+                "created_at": "2026-01-02T10:00:00+00:00",
+                "sections": [{"section_id": "sec-1", "heading": "Analysis", "paragraphs": []}],
+            }
+        ],
+        review_verdicts=[
+            {
+                "ir_sha256": sha_v1,
+                "passed": True,
+                "summary": "Passing verdict with mixed claim notes.",
+                "created_at": "2026-01-02T11:00:00+00:00",
+                "claim_support_notes": [
+                    {
+                        "section_id": "sec-1",
+                        "source_id": "S1",
+                        "severity": "blocker",
+                        "essay_claim": "Claim overstates magnitude.",
+                        "source_says": "Effect was modest.",
+                        "suggested_fix": "Qualify the magnitude.",
+                    },
+                    {
+                        "section_id": "sec-1",
+                        "source_id": "S2",
+                        "severity": "advisory",
+                        "essay_claim": "Clear claim with optional polish.",
+                        "source_says": "Matches finding.",
+                        "suggested_fix": "Consider adding year context.",
+                    },
+                    {
+                        "section_id": "sec-1",
+                        "source_id": "S3",
+                        "severity": "advisory",
+                        "essay_claim": "Well-supported claim.",
+                        "source_says": "Direct match.",
+                        "suggested_fix": "",
+                    },
+                ],
+            }
+        ],
+    )
+    rounds = [e for e in payload.events if e.kind == "review_round"]
+    assert len(rounds) == 1
+    assert [c.status_label for c in rounds[0].claim_checks] == [
+        "Needs revision",
+        "Advisory",
+        "Supported",
+    ]
+    assert [c.severity for c in rounds[0].claim_checks] == [
+        "blocker",
+        "advisory",
+        "advisory",
+    ]

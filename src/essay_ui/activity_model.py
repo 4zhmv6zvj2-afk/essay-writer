@@ -41,7 +41,7 @@ RoleId = Literal["you", "writer", "fact_check", "reviewer"]
 FlowNodeId = Literal["you", "writer", "fact_check", "reviewer", "final"]
 Tone = Literal["neutral", "info", "ok", "warn", "danger"]
 ChangeSeverity = Literal["blocker", "advisory"]
-ClaimCheckStatus = Literal["Supported", "Needs revision"]
+ClaimCheckStatus = Literal["Supported", "Advisory", "Needs revision"]
 
 _MAX_FACT_CHECK_ITEMS: Final[int] = 12
 _MAX_CHANGES: Final[int] = 40
@@ -720,7 +720,9 @@ def _build_claim_checks(
         sev: ChangeSeverity = (
             "blocker" if _str(n.get("severity")).strip() == "blocker" else "advisory"
         )
-        status: ClaimCheckStatus = "Needs revision" if sev == "blocker" or fix else "Supported"
+        status: ClaimCheckStatus = (
+            "Needs revision" if sev == "blocker" else ("Advisory" if fix else "Supported")
+        )
         checks.append(
             ActivityClaimCheck(
                 _section_label(_str(n.get("section_id")), headings),

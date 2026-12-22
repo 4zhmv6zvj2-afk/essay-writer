@@ -573,7 +573,7 @@ def test_unified_gates_clean_manuscript_passes() -> None:
     assert report.passed is True
     assert report.blockers == ()
     assert report.cited_ids == ("S1", "S2")
-    assert report.word_count == count_manuscript_words(manuscript)
+    assert report.word_count == count_manuscript_words(manuscript, evidence=_sample_evidence())
     as_dict = report.to_dict()
     assert as_dict["passed"] is True
     assert as_dict["ir_sha256"] == manuscript.ir_sha256
@@ -670,9 +670,71 @@ def test_unified_gates_gate2_contract_word_band_and_headings() -> None:
     assert any(f.code == "contract-word-count-acknowledged" for f in ack_report.advisories)
 
     # Canonical word counter respects exclude_in_text_citations.
-    with_cites = count_manuscript_words(ms, exclude_in_text_citations=False)
-    without_cites = count_manuscript_words(ms, exclude_in_text_citations=True)
+    ev = _sample_evidence()
+    with_cites = count_manuscript_words(ms, evidence=ev, exclude_in_text_citations=False)
+    without_cites = count_manuscript_words(ms, evidence=ev, exclude_in_text_citations=True)
     assert without_cites < with_cites
+
+
+def test_unified_gates_rendered_word_band_boundary() -> None:
+    """Rendered expanded citations drive min_words / max_words boundary decisions."""
+    ms = _sample_manuscript(
+        body_intro="Compact claim [@S1, p. 12].",
+        body_analysis="Second concise claim [@S2, p. 5].",
+    )
+    ev = _sample_evidence()
+    raw_words = count_manuscript_words(ms, evidence=None, exclude_in_text_citations=False)
+    rendered_words = count_manuscript_words(ms, evidence=ev, exclude_in_text_citations=False)
+    assert rendered_words > raw_words
+
+    # min_words sits between raw marker count and rendered citation count -> passes ONLY when rendered.
+    min_contract = _sample_contract(
+        min_words=rendered_words,
+        max_words=rendered_words + 10,
+        target_words=rendered_words,
+        required_headings=("Introduction", "Analysis"),
+    )
+    min_report = run_unified_gates(ms, contract=min_contract, evidence=ev)
+    assert not any(f.code == "contract-word-count-low" for f in min_report.blockers)
+    assert min_report.word_count == rendered_words
+
+    # max_words sits above raw count but below rendered count -> catches overflow blocker.
+    max_contract = _sample_contract(
+        min_words=1,
+        max_words=rendered_words - 1,
+        target_words=raw_words,
+        required_headings=("Introduction", "Analysis"),
+    )
+    max_report = run_unified_gates(ms, contract=max_contract, evidence=ev)
+    assert any(f.code == "contract-word-count-high" for f in max_report.blockers)
+    assert max_report.word_count == rendered_words
+
+    # With exclude_in_text_citations=True, citations are excluded from rendered body words.
+    excl_words = count_manuscript_words(ms, evidence=ev, exclude_in_text_citations=True)
+    assert excl_words < raw_words
+    excl_contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Test question",
+        referencing_style="harvard_ctr",
+        word_band=WordBand(
+            min_words=excl_words,
+            max_words=excl_words,
+            target_words=excl_words,
+            exclude_in_text_citations=True,
+        ),
+        cover_spec=CoverSpec(required_fields=(), optional_fields=()),
+        required_headings=("Introduction", "Analysis"),
+        rubric_criteria=(),
+        gather_floor=1,
+    )
+    excl_report = run_unified_gates(ms, contract=excl_contract, evidence=ev)
+    assert not any(
+        f.code in {"contract-word-count-low", "contract-word-count-high"}
+        for f in excl_report.blockers
+    )
+    assert excl_report.word_count == excl_words
 
 
 def test_unified_gates_gate3_esl_minimal_repair_vs_ornate_inflation() -> None:

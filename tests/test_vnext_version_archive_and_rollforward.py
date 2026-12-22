@@ -50,7 +50,7 @@ from essay_writer.mcp.server_vnext import (
     dispatch_writer_tool,
 )
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
-from essay_writer.workspace.paths import is_archived, sequence_dir, work_dir
+from essay_writer.workspace.paths import essay_dir, is_archived, sequence_dir, work_dir
 from essay_writer.workspace.vnext_projects import archive_module_direct
 
 
@@ -1035,6 +1035,26 @@ def test_adversarial_delete_mismatch_and_pre_compile_staged_delete_refused(
     assert res_mod_del.is_error is True
     assert res_mod_del.structured_content is not None
     assert res_mod_del.structured_content["error_code"] == "version-archived-readonly"
+    assert res_mod_del.structured_content["data"]["folder_path"] == str(essay_dir("URB9407"))
+    assert "Finder or File Explorer" in res_mod_del.structured_content["summary"]
+    assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
+
+    # 3b. Direct single-version archived delete MUST refuse with version folder_path hint.
+    res_v1_del = dispatch_writer_tool(
+        "essay_project",
+        {
+            "action": "delete",
+            "module": "URB9407",
+            "version": "1",
+            "confirm": True,
+        },
+    )
+    assert res_v1_del.is_error is True
+    assert res_v1_del.structured_content is not None
+    assert res_v1_del.structured_content["error_code"] == "version-archived-readonly"
+    assert res_v1_del.structured_content["data"]["folder_path"] == str(v1_folder)
+    assert "Finder or File Explorer" in res_v1_del.structured_content["summary"]
+    assert v1_folder.is_dir()
     assert _snapshot_tree_hashes(v1_folder) == v1_hashes_before
 
     # 4. Pre-compile staged delete on V2 -> compile & archive V2 -> confirm_action MUST refuse!
