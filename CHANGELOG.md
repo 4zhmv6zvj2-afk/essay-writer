@@ -3,7 +3,7 @@
 ## 0.19.1 — 2026-12-22
 
 - **DeepSeek Harness (`dsh`) plugin description & npm publish reliability** (PRs #622, #624): updated the shared DeepSeek Harness plugin description (`DSH_PLUGIN_DESCRIPTION`) to a concise 149-character summary that fits community Discover listings without truncation across local bundles, npm `package.json`, and `dsh-market-index.json`; extended the post-publish npm registry visibility poll in `publish-dsh-npm.yml` from 2 minutes to 5 minutes so `dsh-discover` updates complete cleanly on slower npm propagation.
-- **Dead-code & documentation cleanup** (PRs #614, #621, #623): removed verified unused symbols across `camp_cite`, `citations`, `research`, `word`, `store`, `workspace`, core engine modules, and test helpers; updated dead-code cleanup standards and refreshed stale diagnostics docstrings.
+- **Dead-code & documentation cleanup** (PRs #614, #621, #623): removed verified unused symbols across `camp_cite`, `citations`, `research`, `word`, `workspace`, core engine modules, `tools/release_acceptance.py`, and test helpers; updated `docs/testing.md` for Windows CI, broadened dead-code cleanup standards, and refreshed stale diagnostics docstrings.
 
 ## 0.19.0 — 2026-12-22
 
