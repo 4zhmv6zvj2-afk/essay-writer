@@ -35,6 +35,10 @@ DSH_NPM_STARTUP_TIMEOUT_MS: Final[int] = 180_000
 DSH_NPM_NODE_ENGINE: Final[str] = "^22.19.0 || >=24.0.0"
 DSH_NPM_DSH_ENGINE: Final[str] = ">=0.3.0-rc.2"
 DSH_GITHUB_REPO: Final[str] = "4zhmv6zvj2-afk/essay-writer"
+DSH_PLUGIN_DESCRIPTION: Final[str] = (
+    "Go from an assignment to a Harvard or APA Word (.docx) essay: "
+    "research and download journal articles, then draft with optional decision model checks."
+)
 DSH_NPM_KEYWORDS: Final[tuple[str, ...]] = (
     "dsh-plugin",
     "deepseek-harness",
@@ -711,10 +715,7 @@ def render_dsh_package_json(
             pkg["private"] = True
         pkg.update(
             {
-                "description": (
-                    "Confirm-gated academic essay workflow with source tracking, "
-                    "independent review, and Word output for DeepSeek Harness."
-                ),
+                "description": DSH_PLUGIN_DESCRIPTION,
                 "type": "module",
                 "main": "lib/index.js",
                 "icon": "icon.svg",
@@ -750,10 +751,7 @@ def render_dsh_package_json(
         "name": validated_name,
         "version": validated_version,
         "license": "AGPL-3.0-only",
-        "description": (
-            "Confirm-gated academic essay workflow with source tracking, "
-            "independent review, and Word output for DeepSeek Harness."
-        ),
+        "description": DSH_PLUGIN_DESCRIPTION,
         "repository": {
             "type": "git",
             "url": f"git+https://github.com/{DSH_GITHUB_REPO}.git",
@@ -1207,12 +1205,7 @@ def render_dsh_market_index(
     plugin_entry: dict[str, Any] = {
         "name": validated_name,
         "title": {"en": "Essay Writer"},
-        "description": {
-            "en": (
-                "Confirm-gated academic essay workflow with source tracking, "
-                "independent review, and Word output for DeepSeek Harness."
-            )
-        },
+        "description": {"en": DSH_PLUGIN_DESCRIPTION},
         "icon": icon_data_uri,
         "author": "Ron",
         "homepage": f"https://github.com/{DSH_GITHUB_REPO}",
