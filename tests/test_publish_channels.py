@@ -132,15 +132,12 @@ def _assert_common_workflow_hardening(
         rf"(?m)^concurrency:\n  group: {re.escape(concurrency_group)}\n  cancel-in-progress: false$",
         workflow,
     )
-    for forbidden_scope in (
-        "write-all",
-        "contents: write",
-        "packages: write",
-        "actions: write",
-        "attestations: write",
-        "security-events: write",
-    ):
-        assert forbidden_scope not in workflow, f"unexpected write scope: {forbidden_scope}"
+    assert "write-all" not in workflow, "unexpected write-all permission"
+    for line in workflow.splitlines():
+        if re.search(r":\s*[\"']?write\b", line):
+            assert re.fullmatch(r"id-token:\s*write(?:\s+#.*)?", line.strip()), (
+                f"unexpected write permission: {line.strip()}"
+            )
     assert "ubuntu-latest" not in _pinned_runner_lines(workflow)
     assert "password:" not in workflow
     assert "user:" not in workflow
@@ -164,13 +161,14 @@ def _assert_common_workflow_hardening(
     job_header = job.split("    steps:", 1)[0]
     assert "GH_TOKEN:" not in workflow.split("jobs:", 1)[0]
     assert "GH_TOKEN:" not in job_header
+    assert not re.search(r"(?m)^\s*-\s+run:", job), "nameless '- run:' step bypasses step checks"
     for step_name, step_text in _steps(job):
         if step_name in token_steps:
             assert "GH_TOKEN: ${{ github.token }}" in step_text, step_name
         else:
             assert "GH_TOKEN" not in step_text, f"unexpected GH_TOKEN in {step_name}"
 
-    uses_lines = re.findall(r"(?m)^\s*uses:\s*(\S+)", workflow)
+    uses_lines = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*(\S+)", workflow)
     assert uses_lines, f"expected pinned actions in {job_name}"
     for action_ref in uses_lines:
         assert re.search(r"@[0-9a-f]{40}$", action_ref), f"unpinned action: {action_ref}"
@@ -287,10 +285,14 @@ def test_publish_pypi_workflow_hardening_and_verification() -> None:
     assert f"--signer-workflow {REPOSITORY}/.github/workflows/release.yml" in verify_assets
     assert "--source-ref refs/heads/main" in verify_assets
     assert "sha256sum -c" in verify_assets
-    assert re.search(
+    matched_grep = re.search(
         r'matched_line="\$\(grep -E .*\$\{sums_path\}" \|\| true\)"',
         verify_assets,
     )
+    assert matched_grep is not None
+    after_grep = verify_assets[matched_grep.end() :]
+    assert '[ -z "${matched_line}" ]' in after_grep
+    assert 'wc -l)" -ne 1' in after_grep
 
     build_tools = _step(job, "Install hash-pinned build tooling")
     assert "--require-hashes -r requirements-build.txt" in build_tools
@@ -354,7 +356,10 @@ def test_publish_mcp_registry_workflow_hardening_and_verification() -> None:
     wait_pypi = _step(job, "Wait for essay-writer-mcp on PyPI")
     assert f"https://pypi.org/pypi/{PYPI_PACKAGE}/${{RELEASE_VERSION}}/json" in wait_pypi
     assert "--max-filesize 5242880" in wait_pypi
-    assert not re.search(r"(?:^|\s)-(?:[A-Za-z]*L|--location)(?:\s|$)", wait_pypi)
+    assert not re.search(
+        r"(?:^|\s)(?:-[A-Za-z]*L[A-Za-z]*|--location(?:-trusted)?)(?:\s|$)",
+        wait_pypi,
+    )
     assert "seq 1 30" in wait_pypi
     assert "sleep 10" in wait_pypi
     assert "exit 1" in wait_pypi
@@ -542,6 +547,8 @@ def test_pypi_extract_script_accepts_valid_sdist(tmp_path: Path) -> None:
     ("label", "entries"),
     [
         ("empty", []),
+        ("abs-path", [("/etc/passwd", b"x", b"")]),
+        ("file-root", [(f"essay_writer-{__version__}", b"x", b"")]),
         ("path-traversal", [("../evil", b"x", b"")]),
         ("nested-traversal", [(f"essay_writer-{__version__}/../evil", b"x", b"")]),
         ("wrong-root", [("other-1.0.0/pyproject.toml", b"x", b"")]),

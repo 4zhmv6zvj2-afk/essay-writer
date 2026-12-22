@@ -1331,7 +1331,7 @@ def test_render_dsh_npm_bundle_cordis_patch_and_package_json(
 
     fake_sha = "a" * 64
     fake_reqs = "mcp==2.3.0 \\\n    --hash=sha256:" + ("b" * 64) + "\n"
-    fake_license = "GNU AFFERO GENERAL PUBLIC LICENSE\nVersion 3\n"
+    fake_license = "Apache License\nVersion 2.0\n"
 
     npm_bundle = dsh_plugin.render_dsh_bundle(
         mode="npm",
