@@ -29,13 +29,17 @@ from essay_writer.domain.manuscript_codec import (
     find_quote_spans,
     format_roman_page,
     is_non_page_locator,
+    is_page_of_footer_layout,
     missing_printed_pages,
     normalize_quote_text,
     normalize_quote_text_with_hyphen_wraps,
+    parse_page_of_line,
     parse_roman_page,
     quote_appears_in_normalized,
     quote_appears_in_text,
+    quote_crosses_page_seam,
     strip_citation_markers,
+    strip_page_seam_boilerplate,
     strip_punctuation_footnote_superscripts,
 )
 from essay_writer.domain.numeric_grounding import (
@@ -557,6 +561,10 @@ _UNICODE_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\.[0-9]+)?", r
 _EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
     r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
+    re.IGNORECASE,
+)
+_EXPLICIT_PAGE_OF_HINT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:page\s++)?[1-9]\d{0,3}\s++of\s++[1-9]\d{0,3}(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _STANDALONE_ARABIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(\d{1,5})\s*$")
@@ -1945,6 +1953,59 @@ def _extract_full_page_text(
     if not lines:
         return None, None, False, False
 
+    # 1a. Publisher running header/footer lines carrying explicit "Page N of M" (checked before
+    # _EXPLICIT_PAGE_HEADER_RE so "Page 2 of 4" is never misparsed as a header with body "of 4",
+    # unless the document already carries non-"of M" explicit markers like "--- Page 4 ---").
+    has_non_pof_explicit = any(
+        _EXPLICIT_PAGE_OF_HINT_RE.search(line) is None
+        and _EXPLICIT_PAGE_HEADER_RE.match(line.strip()) is not None
+        and parse_page_of_line(line) is not None
+        for line in lines
+    )
+    pof_markers = (
+        []
+        if has_non_pof_explicit
+        else [
+            (idx, tok)
+            for idx, line in enumerate(lines)
+            if _EXPLICIT_PAGE_OF_HINT_RE.search(line) is not None
+            and (tok := parse_page_of_line(line)) is not None
+        ]
+    )
+    if len(pof_markers) >= 2:
+        is_pof_footer = is_page_of_footer_layout(lines, [i for i, _t in pof_markers])
+        matched_positions = [
+            pos for pos, (_i, tok) in enumerate(pof_markers) if tok in allowed_tokens
+        ]
+        if matched_positions:
+            collected: list[str] = []
+            total_chars = 0
+            clipped = False
+            for pos in matched_positions:
+                if is_pof_footer:
+                    seg_start = pof_markers[pos - 1][0] + 1 if pos > 0 else 0
+                    seg_end = pof_markers[pos][0]
+                else:
+                    seg_start = pof_markers[pos][0] + 1
+                    seg_end = pof_markers[pos + 1][0] if pos + 1 < len(pof_markers) else len(lines)
+                for idx in range(seg_start, seg_end):
+                    stripped = lines[idx].strip()
+                    if not stripped:
+                        continue
+                    sep = 1 if collected else 0
+                    if total_chars + len(stripped) + sep > max_page_chars:
+                        remaining = max_page_chars - total_chars - sep
+                        if remaining > 0:
+                            collected.append(stripped[:remaining])
+                        clipped = True
+                        break
+                    collected.append(stripped)
+                    total_chars += len(stripped) + sep
+                if clipped:
+                    break
+            if collected:
+                return "\n".join(collected), target_tok, clipped, True
+
     # 1. Explicit page boundary headers: "[p. 12]", "--- Page 12 ---", "[Page 12]", "Page 12", "[p. iv]".
     explicit_idx: int | None = None
     explicit_rest = ""
@@ -1958,7 +2019,7 @@ def _extract_full_page_text(
                 explicit_rest = m.group(2).strip()
     has_multi_explicit_headers = explicit_header_count >= 2
     if explicit_idx is not None:
-        collected: list[str] = []
+        collected = []
         total_chars = 0
         clipped = False
         if explicit_rest:
@@ -1985,6 +2046,11 @@ def _extract_full_page_text(
                             break
                         collected.append(rest)
                         total_chars += len(rest) + sep
+                    continue
+                break
+            pof_tok = parse_page_of_line(stripped)
+            if pof_tok is not None:
+                if pof_tok in allowed_tokens:
                     continue
                 break
             if not has_multi_explicit_headers:
@@ -2690,6 +2756,10 @@ class SourceGroundingIndex:
                 _add(normalize_quote_text_with_hyphen_wraps(stripped_fn))
 
         _add(normalize_quote_text_with_hyphen_wraps(src_text))
+        seam_stripped = strip_page_seam_boilerplate(src_text)
+        if seam_stripped != src_text:
+            _add(normalize_quote_text(seam_stripped))
+            _add(normalize_quote_text_with_hyphen_wraps(seam_stripped))
         _add_with_footnotes(src_text)
         if norm_margin is not None:
             stripped_margin = MARGIN_LINE_NUM_RE.sub("", src_text)
@@ -2757,6 +2827,40 @@ class SourceGroundingIndex:
                 edge_text, page, max_page_chars=12_000
             )
             if edge_page is not None and quote_appears_in_text(norm_quote, edge_page):
+                return True
+        first_tok, allowed = _parse_page_targets(page)
+        if _PAGE_RANGE_SEP_RE.search(page) is None:
+            if first_tok is not None and len(allowed) == 1:
+                next_tok: str | None = None
+                if first_tok.isascii() and first_tok.isdigit():
+                    next_tok = str(int(first_tok) + 1)
+                else:
+                    r_val = parse_roman_page(first_tok)
+                    if r_val is not None:
+                        next_tok = format_roman_page(r_val + 1)
+                if next_tok is not None:
+                    next_page, _ntok, _nclipped, _nexplicit = _extract_full_page_text(
+                        src_text, next_tok, max_page_chars=12_000
+                    )
+                    if next_page is not None and quote_crosses_page_seam(
+                        norm_quote, page_text, next_page, normalized=True
+                    ):
+                        return True
+        elif 2 <= len(allowed) <= 10:
+            ordered_tokens = sorted(
+                allowed,
+                key=lambda t: (
+                    int(t) if (t.isascii() and t.isdigit()) else (parse_roman_page(t) or 0)
+                ),
+            )
+            page_chunks: list[str] = []
+            for tok in ordered_tokens:
+                chunk, _ctok, _cclipped, _cexplicit = _extract_full_page_text(
+                    src_text, tok, max_page_chars=12_000
+                )
+                if chunk is not None:
+                    page_chunks.append(chunk)
+            if len(page_chunks) >= 2 and quote_appears_in_text(norm_quote, "\f".join(page_chunks)):
                 return True
         return False
 

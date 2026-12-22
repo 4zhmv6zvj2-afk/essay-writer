@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Any, Final
 
-from essay_writer.domain.manuscript_codec import parse_roman_page
+from essay_writer.domain.manuscript_codec import parse_page_of_line, parse_roman_page
 
 MAX_BARE_ROMAN_FRONT_MATTER: Final[int] = 30
 PDF_TYPOGRAPHIC_NORMALIZE_MAP: Final[dict[str, str | None]] = {
@@ -27,6 +27,21 @@ HEADER_METADATA_LINE_RE: Final[re.Pattern[str]] = re.compile(
 )
 _HEADER_STRUCTURAL_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[|\u00b7\u2022\t]|\s{2,}")
 _SENTENCE_END_RE: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
+_HEADER_ABBREV_END_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:et\s+al|ed|eds|vol|no|pp?|fig|sec|ch)\.\Z",
+    re.IGNORECASE,
+)
+
+
+def _ends_like_sentence_for_header(line: str) -> bool:
+    if _SENTENCE_END_RE.search(line) is None:
+        return False
+    return not (
+        _HEADER_ABBREV_END_RE.search(line) is not None
+        and _HEADER_STRUCTURAL_SEP_RE.search(line) is not None
+    )
+
+
 _PDF_ENCRYPT_NAME_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"/(?:E|#45)(?:n|#6[eE])(?:c|#63)(?:r|#72)(?:y|#79)(?:p|#70)(?:t|#74)(?![A-Za-z0-9_])"
 )
@@ -54,7 +69,7 @@ def has_header_footer_structure(line: str, skeleton: str) -> bool:
     """Return True when an edge line structurally resembles a running header or footer."""
     if HEADER_METADATA_LINE_RE.search(line) is not None:
         return True
-    if _SENTENCE_END_RE.search(line) is not None:
+    if _ends_like_sentence_for_header(line):
         return False
     if "#" in skeleton:
         return True
@@ -68,12 +83,34 @@ def select_edge_line_indices(
     *,
     min_lines_for_third: int = 5,
 ) -> set[int]:
-    """Return top/bottom 2 edge indices plus 3rd edge lines carrying header/DOI metadata."""
+    """Return top/bottom 2 edge indices plus 3rd edge lines carrying header/DOI/page-of metadata."""
     non_empty = [idx for idx, ln in enumerate(lines) if ln.strip()]
     edges = set(non_empty[:2]) | set(non_empty[-2:])
     if len(non_empty) >= min_lines_for_third:
-        for candidate_idx in (non_empty[2], non_empty[-3]):
-            if HEADER_METADATA_LINE_RE.search(lines[candidate_idx].strip()) is not None:
+        top_outer_meta = any(
+            HEADER_METADATA_LINE_RE.search(lines[i].strip()) is not None
+            or parse_page_of_line(lines[i]) is not None
+            for i in non_empty[:2]
+        )
+        bot_outer_meta = any(
+            HEADER_METADATA_LINE_RE.search(lines[i].strip()) is not None
+            or parse_page_of_line(lines[i]) is not None
+            for i in non_empty[-2:]
+        )
+        for candidate_idx, outer_has_meta in (
+            (non_empty[2], top_outer_meta),
+            (non_empty[-3], bot_outer_meta),
+        ):
+            cand = lines[candidate_idx].strip()
+            if (
+                HEADER_METADATA_LINE_RE.search(cand) is not None
+                or parse_page_of_line(cand) is not None
+                or (
+                    outer_has_meta
+                    and _SENTENCE_END_RE.search(cand) is None
+                    and has_header_footer_structure(cand, re.sub(r"\d+", "#", cand))
+                )
+            ):
                 edges.add(candidate_idx)
     return edges
 
@@ -116,7 +153,7 @@ def repeated_edge_skeletons_for_pages(
             raws = skeleton_raws[skel]
             all_meta = all(HEADER_METADATA_LINE_RE.search(r) is not None for r in raws)
             exact_same = len({r.casefold() for r in raws}) == 1
-            no_sentence_dot = all(_SENTENCE_END_RE.search(r) is None for r in raws)
+            no_sentence_dot = all(not _ends_like_sentence_for_header(r) for r in raws)
             if all_meta or (exact_same and no_sentence_dot):
                 repeated_two.add(skel)
         return repeated_two, bool(repeated_two)
@@ -132,7 +169,8 @@ def repeated_edge_skeletons_for_pages(
         if even_hits >= 2 or odd_hits >= 2:
             raws = skeleton_raws[skel]
             if any(has_header_footer_structure(r, skel) for r in raws) and all(
-                HEADER_METADATA_LINE_RE.search(r) is not None or _SENTENCE_END_RE.search(r) is None
+                HEADER_METADATA_LINE_RE.search(r) is not None
+                or not _ends_like_sentence_for_header(r)
                 for r in raws
             ):
                 repeated.add(skel)
@@ -145,7 +183,7 @@ def repeated_edge_skeletons_for_pages(
             if skel in repeated or "#" not in skel:
                 continue
             raws = skeleton_raws[skel]
-            if any(_SENTENCE_END_RE.search(r) is not None for r in raws):
+            if any(_ends_like_sentence_for_header(r) for r in raws):
                 continue
             tokens = other_token_sets[skel]
             if not (1 <= len(tokens) <= 6):
