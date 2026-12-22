@@ -506,7 +506,7 @@ def test_windows_powershell_safety_and_error_modes(
             )
         assert exc_win.value.code == "desktop-confirmation-unavailable"
 
-    monkeypatch.setenv("SystemRoot", r"\\evil-share\Windows")
+    monkeypatch.setenv("SystemRoot", r"\\example\Windows")
     with pytest.raises(ArchivedTrashError) as exc_unc:
         trash_archived_essay(
             essay_id="WIN1002-1",
