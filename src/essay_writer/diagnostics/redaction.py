@@ -1,6 +1,6 @@
 """Leaf diagnostics configuration, secret redaction, cover-audit, and land metadata.
 
-Sits cleanly below ``diagnostics/operator_event.py``, ``diagnostics/health.py``,
+Sits cleanly below ``diagnostics/operator_event.py``, ``diagnostics/vnext_health.py``,
 and ``diagnostics/debug_log.py`` so telemetry, health, and redaction never form
 circular imports or pierce private helpers across modules.
 """
