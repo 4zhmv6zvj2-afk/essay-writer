@@ -640,3 +640,65 @@ def test_pdfium_soft_hyphen_sentinels_join_and_preserve_negation() -> None:
             ]
         )
         assert _normalize_page_text("\n".join(stray_visual)) == "word"
+
+        # Negation AFTER sentinel (linebreak, inline ws, visual line).
+        assert _normalize_page_text(f"The trial did{marker}\nnot reduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        assert _normalize_page_text(f"The trial did{marker} not reduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        neg_after_visual = _join_visual_lines(
+            [
+                (60.0, 720.0, 120.0, 732.0, "The trial did"),
+                (120.0, 720.0, 124.0, 732.0, marker),
+                (124.0, 720.0, 220.0, 732.0, "not reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(neg_after_visual)) == (
+            "The trial did not reduce errors."
+        )
+
+        # Multi-word negation cues split by soft-hyphen sentinel MUST preserve the space.
+        for first, second in (("failed", "to"), ("unable", "to"), ("lack", "of")):
+            assert _normalize_page_text(f"The study {first}{marker}\n{second} converge.") == (
+                f"The study {first} {second} converge."
+            )
+            assert _normalize_page_text(f"The study {first}{marker} {second} converge.") == (
+                f"The study {first} {second} converge."
+            )
+
+        # Leading sentinel attached to the next token MUST NOT suppress the separating space.
+        leading_always = _join_visual_lines(
+            [
+                (60.0, 720.0, 140.0, 732.0, "The trial did not"),
+                (140.0, 720.0, 240.0, 732.0, f"{marker}always reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(leading_always)) == (
+            "The trial did not always reduce errors."
+        )
+        leading_reduce = _join_visual_lines(
+            [
+                (60.0, 720.0, 140.0, 732.0, "The trial did not"),
+                (140.0, 720.0, 220.0, 732.0, f"{marker}reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(leading_reduce)) == (
+            "The trial did not reduce errors."
+        )
+
+        # Repeated sentinels, CRLF, Unicode whitespace, and uppercase word after sentinel.
+        assert _normalize_page_text(f"gen{marker}{marker}\nerally") == "generally"
+        assert _normalize_page_text(f"The trial did not{marker}{marker}\nreduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        assert _normalize_page_text(f"The trial did{marker}{marker}\nnot reduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        assert _normalize_page_text(f"method{marker}\r\nology") == "methodology"
+        for ws in ("\u00a0", "\u2009", "\u202f"):
+            assert _normalize_page_text(f"gen{marker}{ws}erally") == "generally"
+            assert _normalize_page_text(f"not{marker}{ws}reduce") == "not reduce"
+            assert _normalize_page_text(f"did{marker}{ws}not") == "did not"
+        assert _normalize_page_text(f"not{marker}\nReduce") == "not Reduce"

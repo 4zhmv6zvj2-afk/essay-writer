@@ -7,6 +7,7 @@ small, typed, and independently testable without growing ``cite_open.py``.
 from __future__ import annotations
 
 import itertools
+import math
 import re
 import statistics
 from collections.abc import Callable, Sequence
@@ -50,6 +51,44 @@ _VISUAL_LINE_BASELINE_TOLERANCE_PT: Final[float] = 3.5
 _CLOSING_PUNCT: Final[str] = ".,;:!?)]}"
 _OPENING_PUNCT: Final[str] = "([{"
 _SOFT_HYPHEN_CHARS: Final[str] = "\x02\u00ad\ufffe"
+_PAGE_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^p(?:age)?\.?\s*\d{1,5}(?:\s*[-\u2013\u2014]\s*\d{1,5})?$",
+    re.IGNORECASE,
+)
+
+
+def _is_edge_band_signal(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if HEADER_METADATA_LINE_RE.search(stripped) is not None:
+        return True
+    if parse_page_of_line(stripped) is not None:
+        return True
+    if _PAGE_LABEL_RE.fullmatch(stripped) is not None:
+        return True
+    token = stripped.strip(" -\u2013\u2014[]()|")
+    if not token or len(token) > 12:
+        return False
+    return (token.isascii() and token.isdigit()) or parse_roman_page(token) is not None
+
+
+def _is_edge_band_row(
+    members: Sequence[tuple[int, float, float, float, float, str]],
+) -> bool:
+    if not members:
+        return False
+    texts = [it[5].strip() for it in members if it[5].strip()]
+    if not texts or len(" ".join(texts)) > 200:
+        return False
+    for text in texts:
+        if (
+            _ends_like_sentence_for_header(text)
+            and HEADER_METADATA_LINE_RE.search(text) is None
+            and parse_page_of_line(text) is None
+        ):
+            return False
+    return any(_is_edge_band_signal(text) for text in texts)
 
 
 def has_pdf_encrypt_name(data: bytes) -> bool:
@@ -244,7 +283,7 @@ def _join_visual_lines(col_items: Sequence[tuple[float, float, float, float, str
             if (
                 parts
                 and text[0] not in _CLOSING_PUNCT
-                and text[0] not in _SOFT_HYPHEN_CHARS
+                and not (len(text) == 1 and text in _SOFT_HYPHEN_CHARS)
                 and parts[-1][-1] not in _OPENING_PUNCT
             ):
                 parts.append(" ")
@@ -275,10 +314,19 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
             left, bottom, right, top = obj.get_bounds()
         except (pdfium_mod.PdfiumError, ValueError):
             continue
-        if text:
-            indexed_items.append(
-                (stream_idx, float(left), float(bottom), float(right), float(top), text)
-            )
+        if not text:
+            continue
+        f_left, f_bottom, f_right, f_top = float(left), float(bottom), float(right), float(top)
+        if not (
+            math.isfinite(f_left)
+            and math.isfinite(f_bottom)
+            and math.isfinite(f_right)
+            and math.isfinite(f_top)
+        ):
+            continue
+        if f_right < f_left or f_top < f_bottom:
+            continue
+        indexed_items.append((stream_idx, f_left, f_bottom, f_right, f_top, text))
     if len(indexed_items) < 4:
         return None
 
@@ -290,6 +338,8 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
 
     top_split = 0
     for k in range(min(2, len(rows) - 2)):
+        if not _is_edge_band_row(rows[k][3]):
+            break
         if rows[k][1] - rows[k + 1][2] >= edge_gap_threshold:
             top_split = k + 1
     peeled_header_rows = rows[:top_split]
@@ -299,6 +349,8 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
     for offset in range(1, min(2, len(remaining_rows) - 2) + 1):
         upper_idx = len(remaining_rows) - offset - 1
         lower_idx = len(remaining_rows) - offset
+        if not _is_edge_band_row(remaining_rows[lower_idx][3]):
+            break
         if remaining_rows[upper_idx][1] - remaining_rows[lower_idx][2] >= edge_gap_threshold:
             bot_peel = offset
     if bot_peel:

@@ -245,6 +245,14 @@ _SOFT_HYPHEN_NEGATION_WORDS: Final[frozenset[str]] = frozenset(
         "nothing",
     }
 )
+_SOFT_HYPHEN_MULTI_WORD_NEGATIONS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("failed", "to"),
+        ("unable", "to"),
+        ("lack", "of"),
+    }
+)
+_MULTI_SOFT_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"\u00ad{2,}")
 _TRAILING_HYPHEN_WRAP_RE: Final[re.Pattern[str]] = re.compile(
     rf"(?<=[^\W\d_])[-\u2010\u2011\u00ad]{_PDF_HORIZ_WS}*+\Z"
 )
@@ -374,18 +382,43 @@ _MIN_ELLIPSIS_SEG_WORDS: Final[int] = 2
 _MIN_ELLIPSIS_SEG_CHARS: Final[int] = 6
 
 
-def _preceding_alpha_word_is_negation(text: str, pos: int) -> bool:
+def _alpha_word_before(text: str, pos: int) -> str:
     scan = pos - 1
     min_scan = max(0, pos - 16)
     while scan >= min_scan and (text[scan].isalpha() or text[scan] in "'\u2019"):
         scan -= 1
-    word = text[scan + 1 : pos].casefold().replace("\u2019", "'")
+    return text[scan + 1 : pos].casefold().replace("\u2019", "'")
+
+
+def _alpha_word_after(text: str, pos: int) -> str:
+    end = pos
+    max_end = min(len(text), pos + 16)
+    while end < max_end and (text[end].isalpha() or text[end] in "'\u2019"):
+        end += 1
+    return text[pos:end].casefold().replace("\u2019", "'")
+
+
+def _is_negation_word(word: str) -> bool:
     return word in _SOFT_HYPHEN_NEGATION_WORDS or word.endswith("n't")
+
+
+def _preceding_alpha_word_is_negation(text: str, pos: int) -> bool:
+    return _is_negation_word(_alpha_word_before(text, pos))
+
+
+def _hyphen_wrap_touches_negation(text: str, start: int, end: int) -> bool:
+    before = _alpha_word_before(text, start)
+    if _is_negation_word(before):
+        return True
+    after = _alpha_word_after(text, end)
+    if _is_negation_word(after):
+        return True
+    return (before, after) in _SOFT_HYPHEN_MULTI_WORD_NEGATIONS
 
 
 def _sub_linebreak_hyphens(text: str) -> str:
     def _replace_lb(match: re.Match[str]) -> str:
-        if _preceding_alpha_word_is_negation(text, match.start()):
+        if _hyphen_wrap_touches_negation(text, match.start(), match.end()):
             return " "
         return ""
 
@@ -396,7 +429,7 @@ def join_soft_hyphen_wraps(text: str) -> str:
     """Join soft-hyphen (U+00AD) line/whitespace wraps cleanly without merging negation cues."""
     if "\u00ad" not in text:
         return text
-    cleaned = text
+    cleaned = _MULTI_SOFT_HYPHEN_RE.sub("\u00ad", text) if "\u00ad\u00ad" in text else text
     if "\n" in cleaned or "\r" in cleaned:
         cleaned = _sub_linebreak_hyphens(cleaned)
     if "\u00ad" not in cleaned:
@@ -406,7 +439,7 @@ def join_soft_hyphen_wraps(text: str) -> str:
         next_ch = match.group(1)
         if not next_ch.islower():
             return match.group(0)
-        if _preceding_alpha_word_is_negation(cleaned, match.start()):
+        if _hyphen_wrap_touches_negation(cleaned, match.start(), match.start(1)):
             return match.group(0)
         return next_ch
 
@@ -772,7 +805,8 @@ def normalize_quote_text_with_hyphen_wraps(text: str) -> str:
     cleaned = _SPACE_AFTER_HYPHEN_RE.sub(
         lambda m: (
             m.group(1)
-            if m.group(1).islower() and not _preceding_alpha_word_is_negation(cleaned, m.start())
+            if m.group(1).islower()
+            and not _hyphen_wrap_touches_negation(cleaned, m.start(), m.start(1))
             else m.group(0)
         ),
         cleaned,
@@ -1072,17 +1106,23 @@ def quote_crosses_page_seam(
     left_trimmed = clean_left.rstrip()
     right_trimmed = clean_right.lstrip()
     trail_match = _TRAILING_HYPHEN_WRAP_RE.search(left_trimmed)
+    left_word = _alpha_word_before(left_trimmed, trail_match.start()) if trail_match else ""
+    right_word = _alpha_word_after(right_trimmed, 0)
+    trail_touches_negation = bool(
+        trail_match is not None
+        and (
+            _is_negation_word(left_word)
+            or _is_negation_word(right_word)
+            or (left_word, right_word) in _SOFT_HYPHEN_MULTI_WORD_NEGATIONS
+        )
+    )
     hyphen_join = bool(
         right_trimmed
         and right_trimmed[0].islower()
         and trail_match is not None
-        and not _preceding_alpha_word_is_negation(left_trimmed, trail_match.start())
+        and not trail_touches_negation
     )
-    if hyphen_join:
-        left_trimmed = _TRAILING_HYPHEN_WRAP_RE.sub("", left_trimmed)
-    elif trail_match is not None and _preceding_alpha_word_is_negation(
-        left_trimmed, trail_match.start()
-    ):
+    if hyphen_join or trail_touches_negation:
         left_trimmed = _TRAILING_HYPHEN_WRAP_RE.sub("", left_trimmed)
     left_candidates = [normalize_quote_text(left_trimmed)]
     left_wrapped = normalize_quote_text_with_hyphen_wraps(left_trimmed)
