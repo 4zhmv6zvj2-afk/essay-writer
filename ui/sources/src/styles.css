@@ -345,6 +345,12 @@ body {
   border-color: var(--ui-border-danger);
 }
 
+.notice-bar[data-kind="ok"] {
+  background: var(--ui-bg-success);
+  color: var(--ui-text-success);
+  border-color: var(--ui-border-secondary);
+}
+
 .content {
   max-width: 760px;
   margin: 0 auto;
@@ -395,6 +401,81 @@ body {
 .essay-meta-sep {
   opacity: 0.6;
   user-select: none;
+}
+
+.btn-trash-archived {
+  background: var(--ui-bg-secondary);
+  color: var(--ui-text-danger);
+  border-color: var(--ui-border-danger);
+}
+
+.btn-trash-archived:hover:not(:disabled) {
+  background: var(--ui-bg-danger);
+  border-color: var(--ui-text-danger);
+}
+
+.trash-confirm-strip {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ui-bg-danger);
+  border: 1px solid var(--ui-border-danger);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--ui-text-primary);
+}
+
+.trash-confirm-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.trash-confirm-title {
+  font-weight: 600;
+  color: var(--ui-text-danger);
+}
+
+.trash-confirm-body,
+.trash-confirm-safe,
+.trash-confirm-waiting {
+  margin: 0;
+  color: var(--ui-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.trash-confirm-safe {
+  font-size: 12px;
+  color: var(--ui-text-secondary);
+}
+
+.trash-confirm-waiting {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text-primary);
+}
+
+.trash-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.btn-trash-confirm {
+  background: var(--ui-bg-primary);
+  color: var(--ui-text-danger);
+  border-color: var(--ui-text-danger);
+  font-weight: 600;
+}
+
+.btn-trash-confirm:hover:not(:disabled) {
+  background: var(--ui-bg-danger);
 }
 
 .empty-state {

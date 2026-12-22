@@ -13,6 +13,7 @@ export const ALLOWED_APP_TOOLS = Object.freeze(
     "essay_ui_writing_sheet",
     "essay_ui_draft_state",
     "essay_ui_draft_edit_sentence",
+    "essay_ui_delete_archived",
   ]),
 );
 
@@ -25,6 +26,7 @@ export const MAX_OPEN_FILE_CONCURRENT = 4;
 export const OPEN_FILE_RATE_WINDOW_MS = 10_000;
 export const OPEN_FILE_RATE_MAX = 10;
 export const TOOL_CALL_TIMEOUT_MS = 30_000;
+export const INTERACTIVE_TOOL_CALL_TIMEOUT_MS = 165_000;
 export const OPEN_FILE_TIMEOUT_MS = 15_000;
 
 export const UI_CSP_META =
@@ -557,7 +559,11 @@ export async function callAppTool(ctx, toolName, args, signal) {
     };
   }
 
-  const timeoutSignal = AbortSignal.timeout(TOOL_CALL_TIMEOUT_MS);
+  const timeoutMs =
+    toolName === "essay_ui_delete_archived"
+      ? INTERACTIVE_TOOL_CALL_TIMEOUT_MS
+      : TOOL_CALL_TIMEOUT_MS;
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const combinedSignal =
     signal && typeof AbortSignal.any === "function"
       ? AbortSignal.any([signal, timeoutSignal])

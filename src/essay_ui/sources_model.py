@@ -365,6 +365,9 @@ class SourcesViewPayload:
     decision_ai_audit: DecisionAuditSummary | None = None
     activity: ActivityViewPayload | None = None
     ui_language: str = "en"
+    can_trash_archived: bool = False
+    trash_scope: str = ""
+    trash_state_sha256: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -390,7 +393,101 @@ class SourcesViewPayload:
                 self.decision_ai_audit.to_dict() if self.decision_ai_audit is not None else None
             ),
             "activity": self.activity.to_dict() if self.activity is not None else None,
+            "can_trash_archived": self.can_trash_archived,
+            "trash_scope": self.trash_scope,
+            "trash_state_sha256": self.trash_state_sha256,
         }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> SourcesViewPayload:
+        """Parse a serialized ``SourcesViewPayload`` mapping, defaulting optional fields."""
+        raw_projects = _as_seq(raw.get("projects"))
+        projects = tuple(opt for item in raw_projects if (opt := _coerce_project(item)) is not None)
+        raw_counts = _as_mapping(raw.get("counts")) or {}
+        counts = SourcesCounts(
+            total=_coerce_nonneg_int(raw_counts.get("total")) or 0,
+            cited=_coerce_nonneg_int(raw_counts.get("cited")) or 0,
+            planned=_coerce_nonneg_int(raw_counts.get("planned")) or 0,
+            unused=_coerce_nonneg_int(raw_counts.get("unused")) or 0,
+            retracted=_coerce_nonneg_int(raw_counts.get("retracted")) or 0,
+            missing_pdf=_coerce_nonneg_int(raw_counts.get("missing_pdf")) or 0,
+        )
+        raw_passed = raw.get("review_passed")
+        review_passed = raw_passed if isinstance(raw_passed, bool) else None
+        raw_scope = _str(raw.get("trash_scope")).strip()
+        trash_scope = raw_scope if raw_scope in {"module", "version"} else ""
+        raw_trash_sha = _str(raw.get("trash_state_sha256")).strip().lower()
+        trash_sha = (
+            raw_trash_sha
+            if len(raw_trash_sha) == 64 and all(ch in _HEX_DIGITS for ch in raw_trash_sha)
+            else ""
+        )
+        can_trash = bool(raw.get("can_trash_archived", False)) and bool(trash_scope and trash_sha)
+        raw_sources = _as_seq(raw.get("sources"))
+        sources_out: list[SourceCardView] = []
+        for item in raw_sources:
+            m = _as_mapping(item)
+            if m is None:
+                continue
+            sid = _str(m.get("source_id")).strip()
+            if not sid:
+                continue
+            raw_status = _str(m.get("status"), "unused")
+            status: SourceStatus
+            if raw_status == "cited":
+                status = "cited"
+            elif raw_status == "planned":
+                status = "planned"
+            else:
+                status = "unused"
+            sources_out.append(
+                SourceCardView(
+                    source_id=sid,
+                    status=status,
+                    retracted=bool(m.get("retracted", False)),
+                    missing_pdf=bool(m.get("missing_pdf", False)),
+                    pdf_file_uri=_validate_pdf_file_uri(m.get("pdf_file_uri")),
+                    title=_str(m.get("title")).strip(),
+                    authors=_str_tuple(m.get("authors")),
+                    year=_str(m.get("year")).strip(),
+                    short_citation=_str(m.get("short_citation")).strip(),
+                    doi=_opt_str(m.get("doi")),
+                    journal=_opt_str(m.get("journal")),
+                    locator=_str(m.get("locator")).strip(),
+                    formatted_reference=_str(m.get("formatted_reference")).strip(),
+                    key_findings=_str_tuple(m.get("key_findings")),
+                    planned_claims=(),
+                    draft_sections=(),
+                    review_notes=(),
+                    quotes=_str_tuple(m.get("quotes")),
+                    printed_pages=_str_tuple(m.get("printed_pages")),
+                )
+            )
+        return cls(
+            schema_version=_coerce_nonneg_int(raw.get("schema_version"))
+            or SOURCES_VIEW_SCHEMA_VERSION,
+            active_essay_id=_opt_str(raw.get("active_essay_id")),
+            essay_title=_str(raw.get("essay_title")).strip(),
+            essay_question=_str(raw.get("essay_question")).strip(),
+            phase=_str(raw.get("phase")).strip(),
+            referencing_style=_str(raw.get("referencing_style"), "harvard_ctr").strip()
+            or "harvard_ctr",
+            referencing_style_label=_str(raw.get("referencing_style_label")).strip(),
+            read_only=bool(raw.get("read_only", False)),
+            review_passed=review_passed,
+            review_is_current=bool(raw.get("review_is_current", False)),
+            projects=projects,
+            counts=counts,
+            sources=tuple(sources_out),
+            empty_reason=_opt_str(raw.get("empty_reason")),
+            manuscript_revision=_coerce_nonneg_int(raw.get("manuscript_revision")),
+            manuscript_sha_short=_short_hex_sha(raw.get("manuscript_sha_short")),
+            review_sha_short=_short_hex_sha(raw.get("review_sha_short")),
+            ui_language=_normalize_sources_ui_language(raw.get("ui_language", "en")),
+            can_trash_archived=can_trash,
+            trash_scope=trash_scope if can_trash else "",
+            trash_state_sha256=trash_sha if can_trash else "",
+        )
 
 
 def _as_mapping(value: SupportsToDict | Mapping[str, Any] | None) -> Mapping[str, Any] | None:
@@ -1103,6 +1200,9 @@ def build_sources_view(
     decision_verdicts_by_id: Mapping[str, SourceDecisionVerdicts | Mapping[str, Any]] | None = None,
     activity: ActivityViewPayload | None = None,
     ui_language: str = "en",
+    can_trash_archived: bool = False,
+    trash_scope: str = "",
+    trash_state_sha256: str = "",
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -1311,4 +1411,7 @@ def build_sources_view(
         decision_ai_audit=audit_summary,
         activity=activity,
         ui_language=_normalize_sources_ui_language(ui_language),
+        can_trash_archived=bool(can_trash_archived),
+        trash_scope=trash_scope if trash_scope in {"module", "version"} else "",
+        trash_state_sha256=trash_state_sha256 if len(trash_state_sha256) == 64 else "",
     )

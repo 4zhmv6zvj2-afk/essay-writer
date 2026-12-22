@@ -596,8 +596,8 @@ def version_archived_refusal(
         if folder_path is not None:
             data["folder_path"] = str(folder_path)
             summary += (
-                " If you genuinely want it gone, remove its folder manually in Finder or "
-                "File Explorer."
+                " If you genuinely want it gone, use the Move to Trash button in the "
+                "Companion UI or remove its folder manually in Finder or File Explorer."
             )
     return make_result(
         tool=tool,
