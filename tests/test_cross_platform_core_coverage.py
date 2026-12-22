@@ -368,7 +368,7 @@ def test_papers_to_download_plan_text_titles_and_argument_overlap(workspace: Pat
 
 
 def test_resolvers_oa_url_unpaywall_and_merge_retraction(monkeypatch: pytest.MonkeyPatch) -> None:
-    """registry_parse.openalex_oa_url, unpaywall_lookup, and _merge_record preserve OA links."""
+    """registry_parse.openalex_oa_url, unpaywall_lookup, and _merge_record preserve OA links and retractions."""
     assert (
         registry_parse.openalex_oa_url(
             {"best_oa_location": {"pdf_url": " https://example.org/a.pdf "}}
