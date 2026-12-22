@@ -11,6 +11,7 @@ anything.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -161,3 +162,255 @@ def test_the_release_workflow_runs_the_check_before_building() -> None:
         "Upload the build artifacts to the release",
     ):
         assert workflow.find(later) > guard, f"{later} runs before the version guard"
+
+
+def _write_extra_files(root: Path, version: str = "0.8.0") -> None:
+    """Write all five optional-if-present version-bearing files matching ``version``."""
+    files: dict[str, str] = {
+        "src/essay_writer/__init__.py": f'"""Pkg."""\n\n__version__ = "{version}"\n',
+        "server.json": json.dumps(
+            {
+                "name": "io.github.example/essay-writer",
+                "version": version,
+                "packages": [
+                    {
+                        "registryType": "pypi",
+                        "identifier": "essay-writer-mcp",
+                        "version": version,
+                    }
+                ],
+            }
+        ),
+        "ui/sources/package.json": json.dumps(
+            {"name": "essay-writer-ui-sources", "version": version}
+        ),
+        "ui/sources/package-lock.json": json.dumps(
+            {
+                "name": "essay-writer-ui-sources",
+                "version": version,
+                "lockfileVersion": 3,
+                "packages": {"": {"name": "essay-writer-ui-sources", "version": version}},
+            }
+        ),
+        "ui/sources/src/main.ts": (
+            f'const app = new App({{ name: "Essay Writer Sources", version: "{version}" }}, {{}});\n'
+        ),
+    }
+    for relpath, content in files.items():
+        path = root / relpath
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def test_full_tree_with_all_extra_files_passes(tmp_path: Path) -> None:
+    """A full tree where all five extra version files match pyproject.toml passes."""
+    root = _tree(tmp_path, project="0.8.0", changelog_version="0.8.0")
+    _write_extra_files(root, "0.8.0")
+    result = _run("--tag", "v0.8.0", "--root", str(root))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "agree on 0.8.0." in result.stdout
+
+
+def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
+    """A legacy tree with only pyproject.toml, uv.lock, and CHANGELOG.md still passes."""
+    root = _tree(tmp_path, project="0.2.1", changelog_version="0.2.1")
+    result = _run("--tag", "v0.2.1", "--root", str(root))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "agree on 0.2.1." in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("relpath", "content", "expected_fragment"),
+    [
+        pytest.param(
+            "src/essay_writer/__init__.py",
+            '"""Pkg."""\n\n__version__ = "0.7.0"\n',
+            "src/essay_writer/__init__.py",
+            id="init-stale",
+        ),
+        pytest.param(
+            "src/essay_writer/__init__.py",
+            '"""Pkg without version."""\n',
+            "src/essay_writer/__init__.py",
+            id="init-missing-version",
+        ),
+        pytest.param(
+            "src/essay_writer/__init__.py",
+            "__version__ =\n",
+            "src/essay_writer/__init__.py",
+            id="init-malformed",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"version": "0.7.0", "packages": [{"version": "0.8.0"}]}),
+            "server.json",
+            id="server-json-stale-top-level",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"version": "0.8.0", "packages": [{"version": "0.7.0"}]}),
+            "packages[0].version",
+            id="server-json-stale-package-0",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps(
+                {
+                    "version": "0.8.0",
+                    "packages": [{"version": "0.8.0"}, {"version": "0.6.0"}],
+                }
+            ),
+            "packages[1].version",
+            id="server-json-stale-package-1",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"packages": [{"version": "0.8.0"}]}),
+            "server.json",
+            id="server-json-missing-top-level-version",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"version": "0.8.0"}),
+            "server.json",
+            id="server-json-missing-packages",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"version": "0.8.0", "packages": [{"identifier": "essay-writer-mcp"}]}),
+            "packages[0].version",
+            id="server-json-missing-package-0-version",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps(
+                {
+                    "version": "0.8.0",
+                    "packages": [{"version": "0.8.0"}, {"identifier": "other-mcp"}],
+                }
+            ),
+            "packages[1].version",
+            id="server-json-missing-package-1-version",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"version": "0.8.0", "packages": []}),
+            "server.json",
+            id="server-json-empty-packages",
+        ),
+        pytest.param(
+            "server.json",
+            "{not json",
+            "server.json",
+            id="server-json-malformed",
+        ),
+        pytest.param(
+            "ui/sources/package.json",
+            json.dumps({"name": "essay-writer-ui-sources", "version": "0.7.0"}),
+            "ui/sources/package.json",
+            id="package-json-stale",
+        ),
+        pytest.param(
+            "ui/sources/package.json",
+            json.dumps({"name": "essay-writer-ui-sources"}),
+            "ui/sources/package.json",
+            id="package-json-missing-version",
+        ),
+        pytest.param(
+            "ui/sources/package.json",
+            "{bad json",
+            "ui/sources/package.json",
+            id="package-json-malformed",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps(
+                {
+                    "name": "essay-writer-ui-sources",
+                    "version": "0.7.0",
+                    "packages": {"": {"version": "0.8.0"}},
+                }
+            ),
+            "ui/sources/package-lock.json",
+            id="package-lock-stale-top-level",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps(
+                {
+                    "name": "essay-writer-ui-sources",
+                    "version": "0.8.0",
+                    "packages": {"": {"version": "0.7.0"}},
+                }
+            ),
+            "ui/sources/package-lock.json",
+            id="package-lock-stale-root-package",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps({"name": "essay-writer-ui-sources", "version": "0.8.0"}),
+            "ui/sources/package-lock.json",
+            id="package-lock-missing-packages",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps({"name": "essay-writer-ui-sources", "version": "0.8.0", "packages": []}),
+            "ui/sources/package-lock.json",
+            id="package-lock-non-dict-packages",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps(
+                {
+                    "name": "essay-writer-ui-sources",
+                    "version": "0.8.0",
+                    "packages": {"node_modules/zod": {"version": "4.2.0"}},
+                }
+            ),
+            "ui/sources/package-lock.json",
+            id="package-lock-missing-root-package-entry",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps(
+                {
+                    "name": "essay-writer-ui-sources",
+                    "version": "0.8.0",
+                    "packages": {"": {"name": "essay-writer-ui-sources"}},
+                }
+            ),
+            "ui/sources/package-lock.json",
+            id="package-lock-missing-root-package-version",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            "{bad json",
+            "ui/sources/package-lock.json",
+            id="package-lock-malformed",
+        ),
+        pytest.param(
+            "ui/sources/src/main.ts",
+            'const app = new App({ name: "Essay Writer Sources", version: "0.7.0" }, {});\n',
+            "ui/sources/src/main.ts",
+            id="main-ts-stale",
+        ),
+        pytest.param(
+            "ui/sources/src/main.ts",
+            'const helper = new OtherApp({ name: "Essay Writer Sources", version: "0.8.0" }, {});\n',
+            "ui/sources/src/main.ts",
+            id="main-ts-missing-app-constructor",
+        ),
+    ],
+)
+def test_bad_extra_version_file_fails_with_error(
+    tmp_path: Path, relpath: str, content: str, expected_fragment: str
+) -> None:
+    """Any present extra file that is stale, missing a field, or malformed fails loudly."""
+    root = _tree(tmp_path, project="0.8.0", changelog_version="0.8.0")
+    _write_extra_files(root, "0.8.0")
+    (root / relpath).write_text(content, encoding="utf-8")
+    result = _run("--tag", "v0.8.0", "--root", str(root))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "::error::" in result.stderr
+    assert relpath in result.stderr
+    assert expected_fragment in result.stderr
