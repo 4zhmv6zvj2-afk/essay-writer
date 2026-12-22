@@ -265,9 +265,32 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
         ),
         pytest.param(
             "server.json",
+            json.dumps({"packages": [{"version": "0.8.0"}]}),
+            "server.json",
+            id="server-json-missing-top-level-version",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps({"version": "0.8.0"}),
+            "server.json",
+            id="server-json-missing-packages",
+        ),
+        pytest.param(
+            "server.json",
             json.dumps({"version": "0.8.0", "packages": [{"identifier": "essay-writer-mcp"}]}),
             "packages[0].version",
             id="server-json-missing-package-0-version",
+        ),
+        pytest.param(
+            "server.json",
+            json.dumps(
+                {
+                    "version": "0.8.0",
+                    "packages": [{"version": "0.8.0"}, {"identifier": "other-mcp"}],
+                }
+            ),
+            "packages[1].version",
+            id="server-json-missing-package-1-version",
         ),
         pytest.param(
             "server.json",
@@ -322,6 +345,30 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
             ),
             "ui/sources/package-lock.json",
             id="package-lock-stale-root-package",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps({"name": "essay-writer-ui-sources", "version": "0.8.0"}),
+            "ui/sources/package-lock.json",
+            id="package-lock-missing-packages",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps({"name": "essay-writer-ui-sources", "version": "0.8.0", "packages": []}),
+            "ui/sources/package-lock.json",
+            id="package-lock-non-dict-packages",
+        ),
+        pytest.param(
+            "ui/sources/package-lock.json",
+            json.dumps(
+                {
+                    "name": "essay-writer-ui-sources",
+                    "version": "0.8.0",
+                    "packages": {"node_modules/zod": {"version": "4.2.0"}},
+                }
+            ),
+            "ui/sources/package-lock.json",
+            id="package-lock-missing-root-package-entry",
         ),
         pytest.param(
             "ui/sources/package-lock.json",

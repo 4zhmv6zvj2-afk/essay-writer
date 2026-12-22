@@ -159,32 +159,30 @@ def _check_server_json(path: Path, project: str) -> list[str]:
     if err is not None or data is None:
         return [err] if err is not None else []
     problems = _check_top_level_version(data, SERVER_JSON, project)
-    if "packages" in data:
-        packages = data["packages"]
-        if not isinstance(packages, list) or not packages:
+    packages = data.get("packages")
+    if not isinstance(packages, list) or not packages:
+        problems.append(
+            f'{SERVER_JSON} "packages" must be a non-empty list; '
+            f'set each package version to "{project}".'
+        )
+        return problems
+    for idx, entry in enumerate(packages):
+        if not isinstance(entry, dict):
             problems.append(
-                f'{SERVER_JSON} "packages" must be a non-empty list when present; '
-                f'set each package version to "{project}".'
+                f'{SERVER_JSON} packages[{idx}] must be a JSON object with "version": "{project}".'
             )
-        else:
-            for idx, entry in enumerate(packages):
-                if not isinstance(entry, dict):
-                    problems.append(
-                        f'{SERVER_JSON} packages[{idx}] must be a JSON object with "version": "{project}".'
-                    )
-                    continue
-                if idx == 0 and "version" not in entry:
-                    problems.append(
-                        f'{SERVER_JSON} packages[0].version is missing; set it to "{project}".'
-                    )
-                    continue
-                if "version" in entry:
-                    pkg_ver = entry["version"]
-                    if not isinstance(pkg_ver, str) or pkg_ver != project:
-                        problems.append(
-                            f"{SERVER_JSON} packages[{idx}].version {pkg_ver!r} does not match "
-                            f'pyproject.toml version {project}; update {SERVER_JSON} to "{project}".'
-                        )
+            continue
+        if "version" not in entry:
+            problems.append(
+                f'{SERVER_JSON} packages[{idx}].version is missing; set it to "{project}".'
+            )
+            continue
+        pkg_ver = entry["version"]
+        if not isinstance(pkg_ver, str) or pkg_ver != project:
+            problems.append(
+                f"{SERVER_JSON} packages[{idx}].version {pkg_ver!r} does not match "
+                f'pyproject.toml version {project}; update {SERVER_JSON} to "{project}".'
+            )
     return problems
 
 
@@ -201,23 +199,33 @@ def _check_ui_package_lock(path: Path, project: str) -> list[str]:
         return [err] if err is not None else []
     problems = _check_top_level_version(data, UI_PACKAGE_LOCK, project)
     packages = data.get("packages")
-    if isinstance(packages, dict) and "" in packages:
-        root_pkg = packages[""]
-        if not isinstance(root_pkg, dict):
-            problems.append(
-                f'{UI_PACKAGE_LOCK} packages[""] must be a JSON object with "version": "{project}".'
-            )
-        else:
-            root_ver = root_pkg.get("version")
-            if not isinstance(root_ver, str) or not root_ver:
-                problems.append(
-                    f'{UI_PACKAGE_LOCK} packages[""].version is missing; set it to "{project}".'
-                )
-            elif root_ver != project:
-                problems.append(
-                    f'{UI_PACKAGE_LOCK} packages[""].version {root_ver} does not match '
-                    f'pyproject.toml version {project}; update {UI_PACKAGE_LOCK} to "{project}".'
-                )
+    if not isinstance(packages, dict):
+        problems.append(
+            f'{UI_PACKAGE_LOCK} "packages" must be a JSON object containing "" with '
+            f'"version": "{project}".'
+        )
+        return problems
+    if "" not in packages:
+        problems.append(
+            f'{UI_PACKAGE_LOCK} packages[""] is missing; set packages[""].version to "{project}".'
+        )
+        return problems
+    root_pkg = packages[""]
+    if not isinstance(root_pkg, dict):
+        problems.append(
+            f'{UI_PACKAGE_LOCK} packages[""] must be a JSON object with "version": "{project}".'
+        )
+        return problems
+    root_ver = root_pkg.get("version")
+    if not isinstance(root_ver, str) or not root_ver:
+        problems.append(
+            f'{UI_PACKAGE_LOCK} packages[""].version is missing; set it to "{project}".'
+        )
+    elif root_ver != project:
+        problems.append(
+            f'{UI_PACKAGE_LOCK} packages[""].version {root_ver} does not match '
+            f'pyproject.toml version {project}; update {UI_PACKAGE_LOCK} to "{project}".'
+        )
     return problems
 
 
