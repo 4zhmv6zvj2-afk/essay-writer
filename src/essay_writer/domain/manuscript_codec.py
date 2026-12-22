@@ -383,19 +383,22 @@ def _preceding_alpha_word_is_negation(text: str, pos: int) -> bool:
     return word in _SOFT_HYPHEN_NEGATION_WORDS or word.endswith("n't")
 
 
+def _sub_linebreak_hyphens(text: str) -> str:
+    def _replace_lb(match: re.Match[str]) -> str:
+        if _preceding_alpha_word_is_negation(text, match.start()):
+            return " "
+        return ""
+
+    return LINEBREAK_HYPHEN_RE.sub(_replace_lb, text)
+
+
 def join_soft_hyphen_wraps(text: str) -> str:
     """Join soft-hyphen (U+00AD) line/whitespace wraps cleanly without merging negation cues."""
     if "\u00ad" not in text:
         return text
     cleaned = text
     if "\n" in cleaned or "\r" in cleaned:
-
-        def _replace_lb(match: re.Match[str]) -> str:
-            if _preceding_alpha_word_is_negation(cleaned, match.start()):
-                return " "
-            return ""
-
-        cleaned = LINEBREAK_HYPHEN_RE.sub(_replace_lb, cleaned)
+        cleaned = _sub_linebreak_hyphens(cleaned)
     if "\u00ad" not in cleaned:
         return cleaned
 
@@ -701,7 +704,7 @@ def normalize_quote_text(text: str) -> str:
     if "\u00ad" in cleaned:
         cleaned = join_soft_hyphen_wraps(cleaned)
     if "\n" in cleaned or "\r" in cleaned:
-        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
+        cleaned = _sub_linebreak_hyphens(cleaned)
     if "\u2014" in cleaned or "\u2015" in cleaned:
         cleaned = cleaned.replace("\u2014", " - ").replace("\u2015", " - ")
     cleaned = cleaned.translate(_QUOTE_NORM_TRANS).replace("\u2026", "...")
@@ -765,9 +768,13 @@ def normalize_quote_text_with_hyphen_wraps(text: str) -> str:
     if "\u00ad" in cleaned:
         cleaned = join_soft_hyphen_wraps(cleaned)
     if "\n" in cleaned or "\r" in cleaned:
-        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
+        cleaned = _sub_linebreak_hyphens(cleaned)
     cleaned = _SPACE_AFTER_HYPHEN_RE.sub(
-        lambda m: m.group(1) if m.group(1).islower() else m.group(0),
+        lambda m: (
+            m.group(1)
+            if m.group(1).islower() and not _preceding_alpha_word_is_negation(cleaned, m.start())
+            else m.group(0)
+        ),
         cleaned,
     )
     return normalize_quote_text(cleaned)

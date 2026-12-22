@@ -518,10 +518,21 @@ def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() 
         is False
     )
 
-    # 3. Negation word-fusion across soft-hyphen linebreaks and page seams MUST NOT fuse.
+    # 3. Negation word-fusion across soft/hard/Unicode hyphen linebreaks, inline spaces, and seams.
     assert "notreduce" not in join_soft_hyphen_wraps("The trial did not\u00ad\nreduce errors.")
     assert "notreduce" not in normalize_quote_text("The trial did not\u00ad\nreduce errors.")
     assert not quote_appears_in_text("reduce errors", "The trial did not\u00ad\nreduce errors.")
+    for hard_neg_src in (
+        "The drug did not-\nreduce mortality in trials.",
+        "The drug did not\u2010\nreduce mortality in trials.",
+        "The drug did not- reduce mortality in trials.",
+    ):
+        assert "notreduce" not in normalize_quote_text(hard_neg_src), hard_neg_src
+        assert "notreduce" not in normalize_quote_text_with_hyphen_wraps(hard_neg_src), hard_neg_src
+        assert not quote_appears_in_text("mortality in trials.", hard_neg_src), hard_neg_src
+        assert not quote_appears_in_text("The drug did ... mortality in trials.", hard_neg_src), (
+            hard_neg_src
+        )
     assert not quote_crosses_page_seam(
         "notimprove learning", "The intervention did not\u00ad", "improve learning."
     )
