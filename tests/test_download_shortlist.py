@@ -19,6 +19,15 @@ from docx import Document
 from helpers import OTHER, card_digest_for, open_sequence, write_proof
 
 from essay_writer.brief.assignment_gate import confirmed_question
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    ClaimNode,
+    CoverSpec,
+    EvidenceSpanRef,
+    RubricRow,
+    WordBand,
+)
 from essay_writer.research.min_sources import ASK_QUESTION
 from essay_writer.research.papers_to_download import (
     PLAN_STEP,
@@ -31,6 +40,7 @@ from essay_writer.research.papers_to_download import (
 )
 from essay_writer.research.search import _open_candidates, essay_dig
 from essay_writer.research.sources import stable_source_id
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.word.essay_draft import ship_4a
 from essay_writer.workspace.paths import essay_dir, work_dir
 
@@ -791,4 +801,123 @@ def test_a_draft_plan_does_not_start_downloads(workspace):
     both = choose_downloads(missing_question, _ranked_works())
     assert both["return_to"] == QUESTION_STEP
     assert both["shortlist"] == []
+    assert workspace is not None
+
+
+def _vnext_contract(
+    *,
+    question: str = QUESTION,
+    headings: tuple[str, ...] = ("Introduction", "Coastal recovery costs", "Conclusion"),
+    target_words: int = 2000,
+) -> AssignmentContract:
+    return AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256="b" * 64,
+        genre="essay",
+        question=question,
+        word_band=WordBand(
+            min_words=target_words - 400,
+            max_words=target_words + 400,
+            target_words=target_words,
+        ),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=headings,
+        rubric_criteria=(
+            RubricRow(
+                criterion="Evidence",
+                weight_percent=100.0,
+                top_band_description="Uses peer-reviewed sources.",
+            ),
+        ),
+        gather_floor=12,
+    )
+
+
+def test_overrides_apply_only_when_legacy_brief_and_plan_are_absent(workspace):
+    """Overrides unblock vNext calls without replacing existing legacy brief or plan files."""
+    seq = open_sequence()
+    works = [_source(number) for number in (1, 31, 37)]
+
+    # Without overrides and without brief.md / tracking/3.md, behavior is unchanged.
+    missing = choose_downloads(seq, works)
+    assert missing["ready"] is False
+    assert missing["return_to"] == QUESTION_STEP
+    held_missing = download_hold(seq, works)
+    assert held_missing is not None
+    assert held_missing["return_to"] == QUESTION_STEP
+    assert rows_for_download(seq, works, works) == []
+
+    # Overrides supply fallback question (whitespace-collapsed) and plan text.
+    overridden = choose_downloads(
+        seq,
+        works,
+        question_override=f"  {QUESTION.replace(' ', '  ')}  ",
+        plan_override=PLAN,
+    )
+    assert overridden["ready"] is True
+    assert overridden["return_to"] is None
+    assert [row["id"] for row in overridden["shortlist"]] == ["case01"]
+    assert download_hold(seq, works, question_override=QUESTION, plan_override=PLAN) is None
+    assert [
+        row["id"]
+        for row in rows_for_download(
+            seq, works, works, question_override=QUESTION, plan_override=PLAN
+        )
+    ] == ["case01"]
+
+    # When legacy brief.md and tracking/3.md exist, they take precedence over overrides.
+    legacy_seq = open_sequence(OTHER)
+    _brief(legacy_seq, "The assignment is 2,000 words.\n")
+    _plan(legacy_seq)
+    precedence = choose_downloads(
+        legacy_seq,
+        works,
+        question_override="Quantum entanglement superconductors",
+        plan_override="Quantum superconductors",
+    )
+    assert precedence["ready"] is True
+    assert [row["id"] for row in precedence["shortlist"]] == ["case01"]
+    assert workspace is not None
+
+
+def test_ship_4a_uses_vnext_contract_and_claim_graph_without_legacy_brief(workspace):
+    """ship_4a reads vNext contract/claim-graph when brief.md and tracking/3.md do not exist."""
+    seq = open_sequence()
+    assert not (essay_dir(seq) / "brief.md").exists()
+    assert not note_path(seq, "3").exists()
+
+    store = SequenceStore(seq)
+    store.save_contract(_vnext_contract(), actor="student")
+    sources = [_source(1), _source(31), _source(37)]
+
+    delivered = ship_4a(seq, sources, {})
+    assert "return_to" not in delivered
+    assert delivered.get("download_ready") is not False
+    assert "Question: the brief does not name one" not in str(delivered.get("next") or "")
+    listed = _docx(work_dir(seq) / "output" / "download-list.docx")
+    assert "Coastal community bears fishery closure cost case01" in listed
+    assert "Quantum entanglement superconductors case37" not in listed
+
+    # Saving a ClaimGraph steers the plan filter using thesis_or_purpose + node.claim_text.
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Fair fishery stock access protects local fleets.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Fishery access rules shape stock equity.",
+                    rhetorical_move="argument",
+                    evidence_refs=(EvidenceSpanRef(source_id="S1"),),
+                ),
+            ),
+        ),
+        actor="assistant",
+    )
+    delivered_graph = ship_4a(seq, sources, {})
+    assert "return_to" not in delivered_graph
+    assert delivered_graph.get("download_ready") is not False
+    graph_listed = _docx(work_dir(seq) / "output" / "download-list.docx")
+    assert "Fair fishery stock access case31" in graph_listed
+    assert "Quantum entanglement superconductors case37" not in graph_listed
     assert workspace is not None

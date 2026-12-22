@@ -1093,6 +1093,40 @@ def check_sequence_pdfs(
     return PdfCheckResult(status=pdf_status, phase=phase)
 
 
+def _resolve_open_source_locator(
+    store: SequenceStore,
+    locator: str,
+) -> tuple[str, EvidenceCatalog | None]:
+    """Resolve a saved source ID or DOI to its recorded relative file locator."""
+    cleaned = locator.strip()
+    saved_evidence = store.load_evidence() if store.exists() else None
+    if cleaned and saved_evidence is not None:
+        cleaned_folded = cleaned.casefold()
+        for rec in saved_evidence.records:
+            if rec.source_id.strip().casefold() == cleaned_folded and rec.locator.strip():
+                return rec.locator.strip(), saved_evidence
+    target_doi = canonical_doi(cleaned)
+    if target_doi and saved_evidence is not None:
+        for rec in saved_evidence.records:
+            if canonical_doi(rec.doi) == target_doi and rec.locator.strip():
+                return rec.locator.strip(), saved_evidence
+    if target_doi:
+        try:
+            download_state = load_download_state(store.essay_id)
+        except Exception:
+            download_state = None
+        if isinstance(download_state, Mapping):
+            for paper in download_state.get("papers") or ():
+                if not isinstance(paper, Mapping):
+                    continue
+                if canonical_doi(paper.get("doi")) != target_doi:
+                    continue
+                path = paper.get("path")
+                if isinstance(path, str) and path.strip():
+                    return path.strip(), saved_evidence
+    return locator, saved_evidence
+
+
 def open_sequence_source(
     store: SequenceStore,
     locator: str,
@@ -1102,26 +1136,24 @@ def open_sequence_source(
     base_dir: Path | None = None,
 ) -> OpenedSourceResult:
     """Inspect a downloaded source slice and attach study-quality metadata."""
+    resolved_locator, saved_evidence = _resolve_open_source_locator(store, locator)
     opened = inspect_downloaded_source(
         store.essay_id,
-        locator,
+        resolved_locator,
         base_dir=base_dir,
         offset=offset,
         max_chars=max_chars,
     )
-    store_exists = store.exists()
-    phase = compute_phase(store).value if store_exists else None
+    phase = compute_phase(store).value if store.exists() else None
     matched_title = ""
     matched_year: str | None = None
-    if store_exists:
-        saved_evidence = store.load_evidence()
-        if saved_evidence is not None:
-            opened_loc = str(opened["locator"]).strip().replace("\\", "/")
-            for rec in saved_evidence.records:
-                if rec.locator.strip().replace("\\", "/") == opened_loc:
-                    matched_title = rec.title
-                    matched_year = rec.year
-                    break
+    if saved_evidence is not None:
+        opened_loc = str(opened["locator"]).strip().replace("\\", "/")
+        for rec in saved_evidence.records:
+            if rec.locator.strip().replace("\\", "/") == opened_loc:
+                matched_title = rec.title
+                matched_year = rec.year
+                break
     study_quality = assess_study_quality(
         title=matched_title,
         text=str(opened.get("text") or ""),
