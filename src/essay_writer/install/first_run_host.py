@@ -26,7 +26,7 @@ from essay_writer.install.host_env import (
     writer_script,
     writer_script_candidates,
 )
-from essay_writer.workspace.durable import replace_text
+from essay_writer.workspace.durable import is_link, replace_text
 
 # Canonical client-language rule. Shells and the bot sheet use this text.
 LANGUAGE = (
@@ -124,8 +124,7 @@ def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
             extra_args = [arg for arg in raw_args if arg != "--vnext"]
         else:
             extra_args = ["--reviewer"] if name == "essay-reviewer" else []
-        prefix = ["-P", "-m", "essay_writer"] if sys.platform == "win32" else ["-m", "essay_writer"]
-        args = [*prefix, *extra_args]
+        args = ["-P", "-m", "essay_writer", *extra_args]
         # Preserve venv symlink paths on POSIX so pyvenv.cfg stays active.
         python_cmd = (
             str(Path(sys.executable).resolve())
@@ -415,6 +414,9 @@ def resolve_build_config(
     return None
 
 
+_MAX_CURSOR_MCP_BYTES = 2 * 1024 * 1024
+
+
 def resolve_cursor_mcp_config(
     cursor_config: Path | None = None, *, include_user: bool = True
 ) -> Path | None:
@@ -426,46 +428,60 @@ def resolve_cursor_mcp_config(
     """
     if cursor_config is not None:
         resolved = Path(cursor_config).expanduser()
-        if resolved.parent.is_symlink() or resolved.is_symlink():
+        if is_link(resolved.parent) or is_link(resolved):
             raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
         return resolved
     if not include_user:
         return None
     cursor_dir = Path.home() / ".cursor"
-    if cursor_dir.is_symlink():
+    if is_link(cursor_dir):
         raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
     if cursor_dir.is_dir():
         target = cursor_dir / "mcp.json"
-        if target.is_symlink():
+        if is_link(target):
             raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
         return target
     return None
 
 
-def _merge_cursor_mcp_json(
-    path: Path, servers: dict[str, dict[str, Any]], *, reviewer: bool
-) -> None:
-    if path.parent.is_symlink() or path.is_symlink():
+def _load_cursor_mcp_payload(path: Path) -> dict[str, Any]:
+    if is_link(path.parent) or is_link(path):
         raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
-    if path.is_file():
-        raw = path.read_text(encoding="utf-8")
-        try:
-            payload = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            raise ValueError(f"Grok Build Desktop config is not valid JSON: {exc}") from None
-        if not isinstance(payload, dict):
-            raise ValueError("Grok Build Desktop config must be a JSON object.")
-        if "mcpServers" in payload and not isinstance(payload["mcpServers"], dict):
-            raise ValueError("Grok Build Desktop config mcpServers must be a JSON object.")
-    else:
-        payload = {}
-    mcp_servers = payload.setdefault("mcpServers", {})
+    if not path.is_file():
+        return {}
+    with path.open("rb") as handle:
+        data = handle.read(_MAX_CURSOR_MCP_BYTES + 1)
+    if len(data) > _MAX_CURSOR_MCP_BYTES:
+        raise ValueError("Grok Build Desktop config exceeds maximum supported size.")
+    try:
+        raw = data.decode("utf-8")
+        payload = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        raise ValueError(f"Grok Build Desktop config is not valid JSON: {exc}") from None
+    if not isinstance(payload, dict):
+        raise ValueError("Grok Build Desktop config must be a JSON object.")
+    if "mcpServers" in payload and not isinstance(payload["mcpServers"], dict):
+        raise ValueError("Grok Build Desktop config mcpServers must be a JSON object.")
+    return payload
+
+
+def _merge_cursor_mcp_json(
+    path: Path,
+    servers: dict[str, dict[str, Any]],
+    *,
+    reviewer: bool,
+    payload: dict[str, Any] | None = None,
+) -> None:
+    if is_link(path.parent) or is_link(path):
+        raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
+    data = payload if payload is not None else _load_cursor_mcp_payload(path)
+    mcp_servers = data.setdefault("mcpServers", {})
     mcp_servers["essay-writer"] = dict(servers["essay-writer"])
     if reviewer:
         mcp_servers["essay-reviewer"] = dict(servers["essay-reviewer"])
     else:
         mcp_servers.pop("essay-reviewer", None)
-    _write_json(path, payload)
+    _write_json(path, data)
 
 
 def attach_build_mcp(
@@ -497,7 +513,8 @@ def attach_build_mcp(
         cursor_file = resolve_cursor_mcp_config(
             cursor_config, include_user=(include_user and user_config is None)
         )
-    except ValueError as exc:
+        cursor_payload = _load_cursor_mcp_payload(cursor_file) if cursor_file is not None else None
+    except (OSError, ValueError) as exc:
         return {"ok": False, "reason": str(exc)}
     written = [project_file]
     try:
@@ -506,7 +523,7 @@ def attach_build_mcp(
             _merge_build_toml(user_file, reviewer)
             written.append(user_file)
         if cursor_file is not None:
-            _merge_cursor_mcp_json(cursor_file, servers, reviewer=reviewer)
+            _merge_cursor_mcp_json(cursor_file, servers, reviewer=reviewer, payload=cursor_payload)
             written.append(cursor_file)
         share = write_bot_share(project_path, reviewer=reviewer)
     except (OSError, ValueError) as exc:
