@@ -4,25 +4,6 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-import essay_writer.install.setup as setup
-from essay_writer.install.setup import unified_grok_2
-
-
-def office_version_line(shell: str) -> str | None:
-    """The version line the stage command reads for this shell."""
-    if shell == "grok":
-        binary = setup.grokbuild_binary()
-        return setup.grokbuild_version(binary) if binary else None
-    raise ValueError(shell)
-
-
-def stage_command(base: list[str], shell: str) -> list[str]:
-    """Today's command, with --no-memory when this host is the unified 2.x build."""
-    command = list(base)
-    if unified_grok_2(office_version_line(shell)):
-        command.append("--no-memory")
-    return command
-
 
 def store_confirmed_question(seq: str, question: str) -> None:
     """Store a labelled question on the module brief so a gather can search it.
@@ -105,12 +86,6 @@ def picked(draft: dict) -> dict:
     return {"cardAction": "save", "previewFingerprint": draft.get("digest")}
 
 
-SAMPLE_REFERENCE_LINE = (
-    "Smith, J. (2020) 'Chokepoints and crude', Maritime Policy, 12(3), pp. 4-9. "
-    "Available at: doi:10.1000/strait."
-)
-
-
 def card_digest_for(seq: str, tool: str) -> str | None:
     """The previewFingerprint the last preview for this tool returned. None when none waits."""
     import json
@@ -152,61 +127,6 @@ def card_digest_for(seq: str, tool: str) -> str | None:
         return None
     value = best.get("previewFingerprint")
     return value if isinstance(value, str) else None
-
-
-def with_word_references(pack: dict) -> dict:
-    """Ensure stage 10 and Word writes have at least one reference line."""
-    body = dict(pack)
-    if body.get("sources"):
-        return body
-    if isinstance(body.get("references_markdown"), str) and body["references_markdown"].strip():
-        return body
-    body["references_markdown"] = SAMPLE_REFERENCE_LINE
-    return body
-
-
-def add_citation_field(paragraph, instruction: str, shown: str) -> None:
-    """Append a Word CITATION complex field run sequence to a test paragraph."""
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
-
-    for kind, text in (("begin", None), (None, instruction), ("separate", None)):
-        el = OxmlElement("w:fldChar" if kind else "w:instrText")
-        el.set(qn("w:fldCharType" if kind else "xml:space"), kind or "preserve")
-        if text is not None:
-            el.text = text
-        paragraph.add_run()._r.append(el)
-    paragraph.add_run(shown)
-    end_el = OxmlElement("w:fldChar")
-    end_el.set(qn("w:fldCharType"), "end")
-    paragraph.add_run()._r.append(end_el)
-
-
-def append_sample_references(document, sources=None) -> None:
-    """Append a Harvard References heading and italicised lines for any listed sources."""
-    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
-    from essay_writer.research.saved_sources import usable_sources
-
-    if isinstance(sources, str):
-        listed = usable_sources(sources)
-        rows = [row for row in listed if isinstance(row, dict)] if listed is not None else []
-    elif sources is None:
-        rows = [source()]
-    else:
-        rows = list(sources)
-    if not rows:
-        rows = [source()]
-    document.add_heading("References", level=1)
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        para = document.add_paragraph()
-        _text, runs = format_reference_for_style(row)
-        for part_text, italic in runs:
-            if part_text:
-                run = para.add_run(part_text)
-                if italic:
-                    run.italic = True
 
 
 def _harvard_canonical_id(record: Mapping[str, Any]) -> str:
@@ -435,18 +355,6 @@ def extract_docx_citation_field_ids(doc_or_path) -> set[str]:
     return ids
 
 
-def add_page_number_footer(document) -> None:
-    """Attach a lower-right PAGE field footer to a python-docx Document."""
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
-
-    from essay_writer.word.docx_primitives import page_number
-
-    footer = document.sections[0].footer
-    paragraph = footer.paragraphs[0] if footer.paragraphs else footer.add_paragraph()
-    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    page_number(paragraph)
-
-
 def open_sequence(module=None) -> str:
     """Create the next numbered sequence folder for ``module`` and return its sequence id."""
     from essay_writer.workspace.paths import sequence_dir, sequence_numbers
@@ -472,13 +380,6 @@ ESSAY = "MOD1004AA"
 OTHER = "MOD1011AA"
 TOPIC = "How do chokepoints constrain the corridor?"
 TEXT = "Smith, J. (2020) Chokepoints and crude.\nThe Strait handles a large share of flows.\n"
-
-REPORT_HEADINGS = (
-    "Introduction",
-    "Supply chain context",
-    "Analysis and findings",
-    "Conclusion",
-)
 
 
 def report_sections(
@@ -518,20 +419,6 @@ def marker_source(essay_id=ESSAY, name="smith.md", short_id="S1"):
     row = source(essay_id=essay_id, name=name)
     row["short_id"] = short_id
     return row
-
-
-def marker_pack(essay_id=ESSAY, **overrides):
-    body = pack(essay_id=essay_id)
-    body["sources"] = [marker_source(essay_id)]
-    body["sections"] = [
-        {
-            "heading": section["heading"],
-            "body": section["body"].replace("(Smith, 2020)", "[@S1]"),
-        }
-        for section in body["sections"]
-    ]
-    body.update(overrides)
-    return body
 
 
 def pack(essay_id=ESSAY, **overrides):
