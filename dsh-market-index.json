@@ -14,7 +14,7 @@
         "en": "Essay Writer"
       },
       "description": {
-        "en": "Confirm-gated academic essay workflow with source tracking, independent review, and Word output for DeepSeek Harness."
+        "en": "Go from an assignment to a Harvard or APA Word (.docx) essay: research and download journal articles, then draft with optional decision model checks."
       },
       "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCIgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByb2xlPSJpbWciIGFyaWEtbGFiZWw9IkVzc2F5IFdyaXRlciI+CiAgPHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTQiIGZpbGw9IiMxZTI5M2IiLz4KICA8cGF0aCBkPSJNNDYgMTRDMzQgMTUgMjQgMjMgMTkgMzZsLTQgMTQgMTQtNGMxMy01IDIxLTE1IDIyLTI3LTEtMi0zLTQtNS01eiIgZmlsbD0iI2UyZThmMCIvPgogIDxwYXRoIGQ9Ik0xOSA0NmwxOC0xOCIgc3Ryb2tlPSIjMWUyOTNiIiBzdHJva2Utd2lkdGg9IjIuNSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+CiAgPHBhdGggZD0iTTE2IDUwaDIwIiBzdHJva2U9IiM5NGEzYjgiIHN0cm9rZS13aWR0aD0iMi41IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPC9zdmc+Cg==",
       "author": "Ron",
@@ -34,6 +34,17 @@
         ]
       },
       "versions": [
+        {
+          "version": "0.19.1",
+          "publishTimestamp": 1797916199,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "node": "^22.19.0 || >=24.0.0",
+            "dsh": ">=0.3.0-rc.2"
+          }
+        },
         {
           "version": "0.19.0",
           "publishTimestamp": 1797893490,
