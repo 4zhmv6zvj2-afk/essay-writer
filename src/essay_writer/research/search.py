@@ -136,7 +136,6 @@ OPENALEX_URL = "https://api.openalex.org/works"
 CONSENSUS_URL = "https://api.consensus.app/v1/search"
 _OPERATOR = logging.getLogger("essay_writer.research.search")
 
-UNPAYWALL_URL = "https://api.unpaywall.org/v2/"
 MAX_API_BYTES = 2 * 1024 * 1024
 API_TIMEOUT = 20.0
 MAX_SEARCH_WORKERS = 4

@@ -49,11 +49,6 @@ def text(relative: str, key: str) -> str:
     return sections(relative)[key]
 
 
-def bullets(relative: str, key: str) -> tuple[str, ...]:
-    body = sections(relative)[key]
-    return tuple(line[2:] for line in body.splitlines() if line.startswith("- "))
-
-
 _TOKEN = re.compile(r"\{\{(confirm|chat|install):([a-z0-9_]+)\}\}")
 _TOKEN_FILES = {
     "confirm": "chat/confirm.md",

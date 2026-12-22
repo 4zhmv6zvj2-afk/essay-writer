@@ -54,15 +54,10 @@ _PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
     {"number_mismatch", "no_overlap", "weak_overlap", "excerpt_unlocated"}
 )
 _HIGH_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset({"number_mismatch", "no_overlap"})
-_LOW_PRIORITY_SUPPORT_SIGNALS: Final[frozenset[str]] = frozenset(
-    {"weak_overlap", "excerpt_unlocated"}
-)
-SemanticAuditFlag = Literal["contradicted", "not_addressed", "overclaims"]
 VALID_SEMANTIC_AUDIT_FLAGS: Final[frozenset[str]] = frozenset(
     {"contradicted", "not_addressed", "overclaims"}
 )
 LEGACY_CLAIM_LABEL_ALIASES: Final[dict[str, str]] = {"extrapolatory": "overclaims"}
-SemanticAdvisoryFlag = Literal["secondary_citation_risk", "close_paraphrase_verify"]
 VALID_SEMANTIC_ADVISORY_FLAGS: Final[frozenset[str]] = frozenset(
     {"secondary_citation_risk", "close_paraphrase_verify"}
 )

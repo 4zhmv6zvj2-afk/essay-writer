@@ -426,9 +426,6 @@ _EXCLUDED_COPY_ROOT_FILES: Final[frozenset[str]] = frozenset(
         Path(STAGE_POINTER_REL).name,
     }
 )
-_EXCLUDED_COPY_EXACT_FILES: Final[frozenset[str]] = (
-    _EXCLUDED_COPY_ROOT_FILES | _EXCLUDED_COPY_ALL_DEPTH_FILES
-)
 _EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
     "-final.docx",
     "-findings.docx",

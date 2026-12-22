@@ -38,11 +38,6 @@ UNMAPPED_REASON = (
     "This writing type has no brief-to-assignment mapping. "
     "It does not use the essay or report contract."
 )
-MAPPED_TYPE_OVERLAY = (
-    "The assignment record holds the parts, the title page, the page layout, and the kept decision. "
-    "Follow that record. Print a registration number when that record requires it. "
-    "Put the page number where that record says."
-)
 UNNAMED_NOTE = "The brief did not name these parts."
 
 REQUIRED_MAPPING_KEYS = (
@@ -52,11 +47,6 @@ REQUIRED_MAPPING_KEYS = (
     "lock",
 )
 
-CONTRACT_STAGES = frozenset({"2", "3", "5"})
-
-GENERIC_ENTRY_RE = re.compile(r"(?i)\bentry\s+\d+\b")
-GENERIC_HEADING_RE = re.compile(r"(?i)^entry\s+\d+$")
-REPORT_HEADING_PREFIX_RE = re.compile(r"^\d+(?:\.\d+)*[.)]?\s+")
 _BRIEF_GENRE_LINE = re.compile(
     r"(?im)^[ \t]*+(?:\|[ \t]*+)?genre[ \t]*+(?::[ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)([^\n|]++)$"
 )

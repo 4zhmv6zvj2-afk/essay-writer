@@ -43,7 +43,6 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.research import safe_url
 from essay_writer.research.download_state import (
-    BUCKET_LABELS,
     DownloadCandidate,
     DownloadFailureRow,
     DownloadRunSummary,
@@ -158,7 +157,6 @@ _BOT_BLOCKED_MARKERS = (
     "bot detection",
     "enable javascript and cookies",
 )
-BUCKET_LABELS = BUCKET_LABELS
 
 
 def content_type_base(value: str | None) -> str:
