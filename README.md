@@ -161,7 +161,7 @@ Every cited source must be opened from a real file on disk inside the essay fold
 
 ## Manual setup and updates
 
-Releases ship on GitHub (verifiable reproducible source/wheel archives) and on PyPI as [`essay-writer-mcp`](https://pypi.org/project/essay-writer-mcp/) (`uvx essay-writer-mcp` or `pip install essay-writer-mcp`). The listing is also published to the Official MCP Registry (`io.github.4zhmv6zvj2-afk/essay-writer`).
+Releases ship on GitHub (verifiable reproducible source/wheel archives) and on PyPI as [`essay-writer-mcp`](https://pypi.org/project/essay-writer-mcp/) (`uvx --from essay-writer-mcp essay-writer`, `uvx --from essay-writer-mcp essay-writer --reviewer`, or `pip install essay-writer-mcp`). The listing is also published to the Official MCP Registry (`io.github.4zhmv6zvj2-afk/essay-writer`).
 
 | Host | Protocol / status | Attach method | Guide |
 | --- | --- | --- | --- |

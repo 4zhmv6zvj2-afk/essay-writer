@@ -320,16 +320,22 @@ jobs:
           fi
 
           python - "${dist_dir}/${expected_wheel}" "${dist_dir}/${expected_sdist}" "${RELEASE_VERSION}" <<'PY_VERIFY'
+          import configparser
           import email.parser
           import pathlib
           import sys
           import tarfile
+          import tomllib
           import zipfile
 
           wheel_path = pathlib.Path(sys.argv[1])
           sdist_path = pathlib.Path(sys.argv[2])
           expected_version = sys.argv[3]
           marker = "mcp-name: io.github.4zhmv6zvj2-afk/essay-writer"
+          expected_scripts = {
+              "essay-writer": "essay_writer.server:main",
+              "essay-writer-mcp": "essay_writer.server:main",
+          }
 
           with zipfile.ZipFile(wheel_path, "r") as zf:
               meta_names = [
@@ -346,6 +352,36 @@ jobs:
                   sys.exit(f"::error::Wheel Version mismatch: {msg.get('Version')!r}")
               if marker not in (msg.get_payload() or ""):
                   sys.exit(f"::error::Wheel METADATA description is missing {marker!r}.")
+
+              ep_names = [
+                  name for name in zf.namelist()
+                  if name.endswith(".dist-info/entry_points.txt") and len(name.split("/")) == 2
+              ]
+              if len(ep_names) != 1:
+                  sys.exit(f"::error::Expected 1 wheel entry_points.txt file, found {ep_names}.")
+              try:
+                  ep_text = zf.read(ep_names[0]).decode("utf-8")
+              except UnicodeDecodeError as exc:
+                  sys.exit(f"::error::Wheel entry_points.txt is not valid UTF-8: {exc}")
+              parser = configparser.ConfigParser(interpolation=None, strict=True)
+              parser.optionxform = str
+              try:
+                  parser.read_string(ep_text)
+              except configparser.Error as exc:
+                  sys.exit(f"::error::Malformed wheel entry_points.txt: {exc}")
+              if not parser.has_section("console_scripts"):
+                  sys.exit("::error::Wheel entry_points.txt is missing [console_scripts] section.")
+              for script_name, target in expected_scripts.items():
+                  if not parser.has_option("console_scripts", script_name):
+                      sys.exit(
+                          f"::error::Wheel entry_points.txt is missing console script {script_name!r}."
+                      )
+                  actual_target = parser.get("console_scripts", script_name).strip()
+                  if actual_target != target:
+                      sys.exit(
+                          f"::error::Wheel console script {script_name!r} target mismatch: "
+                          f"expected {target!r}, got {actual_target!r}."
+                      )
 
           with tarfile.open(sdist_path, "r:gz") as tf:
               pkg_infos = [
@@ -365,7 +401,37 @@ jobs:
               if marker not in (msg.get_payload() or ""):
                   sys.exit(f"::error::Sdist PKG-INFO description is missing {marker!r}.")
 
-          print(f"Verified wheel and sdist metadata for essay-writer-mcp=={expected_version}.")
+              expected_pyproject = f"essay_writer_mcp-{expected_version}/pyproject.toml"
+              pyproject_members = [m for m in tf.getmembers() if m.name == expected_pyproject]
+              if len(pyproject_members) != 1 or not pyproject_members[0].isfile():
+                  sys.exit(
+                      f"::error::Expected 1 regular sdist {expected_pyproject} file, "
+                      f"found {[(m.name, m.type) for m in pyproject_members]}."
+                  )
+              pyp_file = tf.extractfile(pyproject_members[0])
+              if pyp_file is None:
+                  sys.exit(f"::error::Could not extract sdist {expected_pyproject}.")
+              try:
+                  pyp_text = pyp_file.read().decode("utf-8")
+              except UnicodeDecodeError as exc:
+                  sys.exit(f"::error::Sdist {expected_pyproject} is not valid UTF-8: {exc}")
+              try:
+                  pyp_data = tomllib.loads(pyp_text)
+              except tomllib.TOMLDecodeError as exc:
+                  sys.exit(f"::error::Malformed sdist {expected_pyproject}: {exc}")
+              project = pyp_data.get("project")
+              scripts = project.get("scripts") if isinstance(project, dict) else None
+              if not isinstance(scripts, dict):
+                  sys.exit(f"::error::Sdist {expected_pyproject} is missing [project.scripts] table.")
+              for script_name, target in expected_scripts.items():
+                  actual_target = scripts.get(script_name)
+                  if actual_target != target:
+                      sys.exit(
+                          f"::error::Sdist [project.scripts] {script_name!r} mismatch: "
+                          f"expected {target!r}, got {actual_target!r}."
+                      )
+
+          print(f"Verified wheel and sdist metadata and console scripts for essay-writer-mcp=={expected_version}.")
           PY_VERIFY
 
       - name: Publish essay-writer-mcp to PyPI via OIDC Trusted Publishing

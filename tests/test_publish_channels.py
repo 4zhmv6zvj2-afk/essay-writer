@@ -15,6 +15,9 @@ import subprocess
 import sys
 import tarfile
 import textwrap
+import tomllib
+import warnings
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -28,6 +31,7 @@ SERVER_JSON = ROOT / "server.json"
 GLAMA_JSON = ROOT / "glama.json"
 README = ROOT / "README.md"
 MANIFEST = ROOT / "MANIFEST.in"
+PYPROJECT = ROOT / "pyproject.toml"
 WORKFLOWS = ROOT / ".github" / "workflows"
 PUBLISH_PYPI = WORKFLOWS / "publish-pypi.yml"
 PUBLISH_MCP_REGISTRY = WORKFLOWS / "publish-mcp-registry.yml"
@@ -35,6 +39,11 @@ PUBLISH_MCP_REGISTRY = WORKFLOWS / "publish-mcp-registry.yml"
 MCP_NAME = "io.github.4zhmv6zvj2-afk/essay-writer"
 MCP_MARKER = f"<!-- mcp-name: {MCP_NAME} -->"
 PYPI_PACKAGE = "essay-writer-mcp"
+CONSOLE_SCRIPT_TARGET = "essay_writer.server:main"
+EXPECTED_CONSOLE_SCRIPTS = {
+    "essay-writer": CONSOLE_SCRIPT_TARGET,
+    PYPI_PACKAGE: CONSOLE_SCRIPT_TARGET,
+}
 PINNED_RUNNER = "ubuntu-24.04"
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
@@ -108,6 +117,12 @@ def _extract_sdist_extract_script(workflow_text: str) -> str:
     job = _job(workflow_text, "publish-pypi")
     stage = _step(job, "Stage sdist and build essay-writer-mcp distribution")
     return _extract_heredoc_script(stage, "PY_EXTRACT")
+
+
+def _extract_verify_script(workflow_text: str) -> str:
+    job = _job(workflow_text, "publish-pypi")
+    stage = _step(job, "Stage sdist and build essay-writer-mcp distribution")
+    return _extract_heredoc_script(stage, "PY_VERIFY")
 
 
 def _extract_pub_extract_script(workflow_text: str) -> str:
@@ -226,6 +241,19 @@ def test_glama_json_declares_schema_and_maintainer() -> None:
     assert data["maintainers"] == ["4zhmv6zvj2-afk"]
 
 
+def test_pyproject_and_server_json_console_scripts() -> None:
+    pyproject = tomllib.loads(_read(PYPROJECT))
+    scripts = pyproject["project"]["scripts"]
+    assert isinstance(scripts, dict)
+    for name, target in EXPECTED_CONSOLE_SCRIPTS.items():
+        assert scripts.get(name) == target, f"pyproject.toml [project.scripts] missing {name!r}"
+
+    server_data = json.loads(_read(SERVER_JSON))
+    identifier = server_data["packages"][0]["identifier"]
+    assert identifier in scripts, f"server.json identifier {identifier!r} not in [project.scripts]"
+    assert scripts[identifier] == CONSOLE_SCRIPT_TARGET
+
+
 def test_readme_contains_mcp_name_ownership_marker() -> None:
     readme = _read(README)
     lines = readme.splitlines()
@@ -233,6 +261,9 @@ def test_readme_contains_mcp_name_ownership_marker() -> None:
     assert lines[1] == MCP_MARKER
     assert "**Not on PyPI.**" not in readme
     assert "essay-writer-mcp" in readme
+    assert "uvx --from essay-writer-mcp essay-writer" in readme
+    assert "uvx --from essay-writer-mcp essay-writer --reviewer" in readme
+    assert "`uvx essay-writer-mcp`" not in readme
 
 
 def test_manifest_ships_publishing_files() -> None:
@@ -306,6 +337,14 @@ def test_publish_pypi_workflow_hardening_and_verification() -> None:
     assert "essay_writer_mcp-${RELEASE_VERSION}-py3-none-any.whl" in stage
     assert "essay_writer_mcp-${RELEASE_VERSION}.tar.gz" in stage
     assert f"mcp-name: {MCP_NAME}" in stage
+
+    py_verify = _extract_verify_script(workflow)
+    assert "entry_points.txt" in py_verify
+    assert "console_scripts" in py_verify
+    assert PYPI_PACKAGE in py_verify
+    assert CONSOLE_SCRIPT_TARGET in py_verify
+    assert "pyproject.toml" in py_verify
+    assert "optionxform" in py_verify
 
     publish = _step(job, "Publish essay-writer-mcp to PyPI via OIDC Trusted Publishing")
     assert PYPI_PUBLISH_ACTION in publish
@@ -422,6 +461,10 @@ name = "essay-writer"
 version = "{__version__}"
 description = "Demo"
 
+[project.scripts]
+essay-writer = "{CONSOLE_SCRIPT_TARGET}"
+{PYPI_PACKAGE} = "{CONSOLE_SCRIPT_TARGET}"
+
 [tool.example]
 name = "essay-writer"
 '''
@@ -431,6 +474,8 @@ name = "essay-writer"
     rewritten = (tmp_path / "src" / "pyproject.toml").read_text(encoding="utf-8")
     assert f'[project]\nname = "{PYPI_PACKAGE}"\nversion = "{__version__}"' in rewritten
     assert '[tool.example]\nname = "essay-writer"' in rewritten
+    parsed = tomllib.loads(rewritten)
+    assert parsed["project"]["scripts"] == EXPECTED_CONSOLE_SCRIPTS
 
 
 @pytest.mark.parametrize(
@@ -659,5 +704,427 @@ def test_mcp_publisher_extract_script_rejects_unsafe_archives(
     entries: list[tuple[str, bytes | str, bytes]],
 ) -> None:
     proc = _run_pub_extract(tmp_path / label, entries)
+    assert proc.returncode != 0, f"expected failure for {label}"
+    assert "::error::" in proc.stderr, proc.stderr
+
+
+def _valid_metadata() -> str:
+    return f"Metadata-Version: 2.1\nName: {PYPI_PACKAGE}\nVersion: {__version__}\n\n{MCP_MARKER}\n"
+
+
+def _valid_entry_points() -> str:
+    return (
+        "[console_scripts]\n"
+        f"essay-writer = {CONSOLE_SCRIPT_TARGET}\n"
+        f"{PYPI_PACKAGE} = {CONSOLE_SCRIPT_TARGET}\n"
+    )
+
+
+def _valid_sdist_pyproject() -> str:
+    return (
+        "[project]\n"
+        f'name = "{PYPI_PACKAGE}"\n'
+        f'version = "{__version__}"\n\n'
+        "[project.scripts]\n"
+        f'essay-writer = "{CONSOLE_SCRIPT_TARGET}"\n'
+        f'{PYPI_PACKAGE} = "{CONSOLE_SCRIPT_TARGET}"\n'
+    )
+
+
+def _write_wheel(path: Path, entries: list[tuple[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
+        with zipfile.ZipFile(path, "w") as zf:
+            for name, content in entries:
+                zf.writestr(name, content)
+
+
+def _run_verify(
+    tmp_path: Path,
+    *,
+    wheel_entries: list[tuple[str, str]],
+    sdist_entries: list[tuple[str, bytes | str, bytes]],
+) -> subprocess.CompletedProcess[str]:
+    script = _extract_verify_script(_read(PUBLISH_PYPI))
+    wheel_path = tmp_path / f"essay_writer_mcp-{__version__}-py3-none-any.whl"
+    sdist_path = tmp_path / f"essay_writer_mcp-{__version__}.tar.gz"
+    _write_wheel(wheel_path, wheel_entries)
+    _write_tar_gz(sdist_path, sdist_entries)
+    return subprocess.run(
+        [sys.executable, "-c", script, str(wheel_path), str(sdist_path), __version__],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_pypi_verify_script_accepts_valid_wheel_and_sdist(tmp_path: Path) -> None:
+    dist_info = f"essay_writer_mcp-{__version__}.dist-info"
+    sdist_root = f"essay_writer_mcp-{__version__}"
+    proc = _run_verify(
+        tmp_path,
+        wheel_entries=[
+            (f"{dist_info}/METADATA", _valid_metadata()),
+            (f"{dist_info}/entry_points.txt", _valid_entry_points()),
+        ],
+        sdist_entries=[
+            (f"{sdist_root}/PKG-INFO", _valid_metadata().encode("utf-8"), b""),
+            (f"{sdist_root}/pyproject.toml", _valid_sdist_pyproject().encode("utf-8"), b""),
+        ],
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("label", "wheel_entries", "sdist_entries"),
+    [
+        (
+            "missing-entry-points",
+            [(f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata())],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "duplicate-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+                ("other-0.0.1.dist-info/entry_points.txt", _valid_entry_points()),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "duplicate-entry-points-same-name",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "missing-console-scripts-section",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    "[gui_scripts]\nfoo = bar:main\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "missing-mcp-script-in-wheel",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    f"[console_scripts]\nessay-writer = {CONSOLE_SCRIPT_TARGET}\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "missing-essay-writer-script-in-wheel",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    f"[console_scripts]\n{PYPI_PACKAGE} = {CONSOLE_SCRIPT_TARGET}\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wrong-script-target-in-wheel",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    (
+                        "[console_scripts]\n"
+                        f"essay-writer = {CONSOLE_SCRIPT_TARGET}\n"
+                        f"{PYPI_PACKAGE} = essay_writer.other:main\n"
+                    ),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wrong-case-script-in-wheel",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    (
+                        "[console_scripts]\n"
+                        f"essay-writer = {CONSOLE_SCRIPT_TARGET}\n"
+                        f"Essay-Writer-MCP = {CONSOLE_SCRIPT_TARGET}\n"
+                    ),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "malformed-ini-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    "[console_scripts\nbroken line without equals\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "duplicate-section-in-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points() + "\n" + _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "missing-sdist-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+            ],
+        ),
+        (
+            "symlinked-sdist-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (f"essay_writer_mcp-{__version__}/pyproject.toml", "sym", b"/etc/passwd"),
+            ],
+        ),
+        (
+            "missing-sdist-scripts-table",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    f'[project]\nname = "{PYPI_PACKAGE}"\nversion = "{__version__}"\n'.encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "missing-sdist-mcp-script",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (
+                        f'[project]\nname = "{PYPI_PACKAGE}"\nversion = "{__version__}"\n'
+                        f'[project.scripts]\nessay-writer = "{CONSOLE_SCRIPT_TARGET}"\n'
+                    ).encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "missing-sdist-essay-writer-script",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (
+                        f'[project]\nname = "{PYPI_PACKAGE}"\nversion = "{__version__}"\n'
+                        f'[project.scripts]\n{PYPI_PACKAGE} = "{CONSOLE_SCRIPT_TARGET}"\n'
+                    ).encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wrong-sdist-script-target",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (
+                        f'[project]\nname = "{PYPI_PACKAGE}"\nversion = "{__version__}"\n'
+                        "[project.scripts]\n"
+                        f'essay-writer = "{CONSOLE_SCRIPT_TARGET}"\n'
+                        f'{PYPI_PACKAGE} = "essay_writer.wrong:main"\n'
+                    ).encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "malformed-sdist-toml",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    b"[project\nname = bad toml",
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "duplicate-sdist-pyproject-with-symlink",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (f"essay_writer_mcp-{__version__}/pyproject.toml", "sym", b"/etc/passwd"),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+    ],
+)
+def test_pypi_verify_script_rejects_bad_scripts_and_metadata(
+    tmp_path: Path,
+    label: str,
+    wheel_entries: list[tuple[str, str]],
+    sdist_entries: list[tuple[str, bytes | str, bytes]],
+) -> None:
+    proc = _run_verify(
+        tmp_path / label,
+        wheel_entries=wheel_entries,
+        sdist_entries=sdist_entries,
+    )
     assert proc.returncode != 0, f"expected failure for {label}"
     assert "::error::" in proc.stderr, proc.stderr
