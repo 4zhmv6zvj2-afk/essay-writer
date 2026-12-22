@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.19.1 — 2026-12-22
+
+- **DeepSeek Harness (`dsh`) plugin description & npm publish reliability** (PRs #622, #624): updated the shared DeepSeek Harness plugin description (`DSH_PLUGIN_DESCRIPTION`) to a concise 149-character summary that fits community Discover listings without truncation across local bundles, npm `package.json`, and `dsh-market-index.json`; extended the post-publish npm registry visibility poll in `publish-dsh-npm.yml` from 2 minutes to 5 minutes so `dsh-discover` updates complete cleanly on slower npm propagation.
+- **Dead-code & documentation cleanup** (PRs #614, #621, #623): removed verified unused symbols across `camp_cite`, `citations`, `research`, `word`, `workspace`, core engine modules, `tools/release_acceptance.py`, and test helpers; updated `docs/testing.md` for Windows CI, broadened dead-code cleanup standards, and refreshed stale diagnostics docstrings.
+
 ## 0.19.0 — 2026-12-22
 
 - **Native Windows 10/11 support** (PRs #597, #598, #599, #602, #604, #605): Win32 `LockFileEx` locking, handle-based protected NTFS DACLs (`ReOpenFile(WRITE_DAC)` + `SetSecurityInfo`), NTFS-safe source filenames, Windows path/junction/UNC guards and redaction, native PowerShell 5.1 WinForms `--set-keys` dialog (`keys_dialog_win.py`), OneDrive-aware `Documents\Essay Bot` redirection via `SHGetKnownFolderPath`, `python.exe -P -m essay_writer` Antigravity launch, Windows CI test suite, and Windows docs/classifier.
