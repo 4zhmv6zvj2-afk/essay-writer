@@ -2821,7 +2821,7 @@ class SourceGroundingIndex:
             return False
         first_tok, allowed = _parse_page_targets(page)
         is_range = _PAGE_RANGE_SEP_RE.search(page) is not None
-        if is_range and 2 <= len(allowed) <= 10:
+        if is_range and 2 <= len(allowed) <= 11:
             numeric_pairs: list[tuple[int, str]] = []
             for tok in allowed:
                 num = int(tok) if (tok.isascii() and tok.isdigit()) else parse_roman_page(tok)

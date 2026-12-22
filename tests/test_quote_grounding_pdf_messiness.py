@@ -517,6 +517,20 @@ def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() 
         )
         is False
     )
+    eleven_page_gapped_src = "\n".join(
+        f"--- Page {p} ---\nSection text for page {p} remains distinct."
+        for p in range(2, 13)
+        if p != 5
+    )
+    idx_11_gap = SourceGroundingIndex({"S1": eleven_page_gapped_src})
+    assert (
+        idx_11_gap.contains_quote_on_page(
+            "S1",
+            "2-12",
+            "Section text for page 4 remains distinct. Section text for page 6 remains distinct.",
+        )
+        is False
+    )
 
     # 3. Negation word-fusion across soft/hard/Unicode hyphen linebreaks, inline spaces, and seams.
     assert "notreduce" not in join_soft_hyphen_wraps("The trial did not\u00ad\nreduce errors.")
