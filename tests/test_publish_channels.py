@@ -731,19 +731,29 @@ def _valid_sdist_pyproject() -> str:
     )
 
 
-def _write_wheel(path: Path, entries: list[tuple[str, str]]) -> None:
+def _write_wheel(
+    path: Path,
+    entries: list[tuple[str, str | bytes] | tuple[str, str | bytes, int]],
+) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="Duplicate name:", category=UserWarning)
         with zipfile.ZipFile(path, "w") as zf:
-            for name, content in entries:
-                zf.writestr(name, content)
+            for entry in entries:
+                if len(entry) == 3:
+                    name, content, mode = entry
+                    zinfo = zipfile.ZipInfo(name)
+                    zinfo.external_attr = mode << 16
+                    zf.writestr(zinfo, content)
+                else:
+                    name, content = entry
+                    zf.writestr(name, content)
 
 
 def _run_verify(
     tmp_path: Path,
     *,
-    wheel_entries: list[tuple[str, str]],
+    wheel_entries: list[tuple[str, str | bytes] | tuple[str, str | bytes, int]],
     sdist_entries: list[tuple[str, bytes | str, bytes]],
 ) -> subprocess.CompletedProcess[str]:
     script = _extract_verify_script(_read(PUBLISH_PYPI))
@@ -1113,12 +1123,680 @@ def test_pypi_verify_script_accepts_valid_wheel_and_sdist(tmp_path: Path) -> Non
                 ),
             ],
         ),
+        (
+            "wheel-mismatched-dist-info",
+            [
+                (f"other_pkg-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (f"other_pkg-{__version__}.dist-info/entry_points.txt", _valid_entry_points()),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-case-variant-duplicate-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/ENTRY_POINTS.TXT",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-case-variant-dist-info-duplicate",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}.DIST-INFO/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-normalized-dotslash-duplicate",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+                (
+                    f"./essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-normalized-double-slash-duplicate",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info//entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-traversal-path",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/sub/../entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-backslash-path",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info\\entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-symlink-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                    0o120777,
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-default-section-shadowing",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    (
+                        "[DEFAULT]\n"
+                        f"{PYPI_PACKAGE} = {CONSOLE_SCRIPT_TARGET}\n"
+                        "[console_scripts]\n"
+                        f"essay-writer = {CONSOLE_SCRIPT_TARGET}\n"
+                    ),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-colon-delimiter",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    (
+                        "[console_scripts]\n"
+                        f"essay-writer: {CONSOLE_SCRIPT_TARGET}\n"
+                        f"{PYPI_PACKAGE}: {CONSOLE_SCRIPT_TARGET}\n"
+                    ),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-semicolon-comment",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    "; comment\n" + _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-multiline-continuation",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points() + "    continued\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-unexpected-gui-scripts-section",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points() + "\n[gui_scripts]\nextra = pkg:main\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-extra-console-script",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points() + "extra-cmd = pkg:main\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-duplicate-option-key",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points() + f"{PYPI_PACKAGE} = {CONSOLE_SCRIPT_TARGET}\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-invalid-utf8-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    b"\xff\xfe[console_scripts]\n",
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "wheel-oversized-entry-points",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points() + "#" + ("x" * (1024 * 1024)),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-hardlink-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    "lnk",
+                    f"essay_writer_mcp-{__version__}/PKG-INFO".encode(),
+                ),
+            ],
+        ),
+        (
+            "sdist-fifo-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (f"essay_writer_mcp-{__version__}/pyproject.toml", "fifo", b""),
+            ],
+        ),
+        (
+            "sdist-dir-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (f"essay_writer_mcp-{__version__}/pyproject.toml", "dir", b""),
+            ],
+        ),
+        (
+            "sdist-duplicate-regular-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-normalized-dotslash-duplicate",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+                (
+                    f"./essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-normalized-double-slash-duplicate",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}//pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-normalized-dot-middle-duplicate",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}/./pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-traversal-path",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/sub/../pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-backslash-path",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}\\pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-case-variant-duplicate-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+                (
+                    f"essay_writer_mcp-{__version__}/PYPROJECT.TOML",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-mismatched-pkg-info-root",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"other_pkg-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    _valid_sdist_pyproject().encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-extra-script",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (_valid_sdist_pyproject() + 'extra = "pkg:main"\n').encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-case-variant-script",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (
+                        "[project]\n"
+                        f'name = "{PYPI_PACKAGE}"\n'
+                        f'version = "{__version__}"\n'
+                        "[project.scripts]\n"
+                        f'essay-writer = "{CONSOLE_SCRIPT_TARGET}"\n'
+                        f'Essay-Writer-MCP = "{CONSOLE_SCRIPT_TARGET}"\n'
+                    ).encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-dynamic-scripts",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (
+                        "[project]\n"
+                        f'name = "{PYPI_PACKAGE}"\n'
+                        f'version = "{__version__}"\n'
+                        'dynamic = ["scripts"]\n'
+                        "[project.scripts]\n"
+                        f'essay-writer = "{CONSOLE_SCRIPT_TARGET}"\n'
+                        f'{PYPI_PACKAGE} = "{CONSOLE_SCRIPT_TARGET}"\n'
+                    ).encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-non-dict-scripts",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (
+                        "[project]\n"
+                        f'name = "{PYPI_PACKAGE}"\n'
+                        f'version = "{__version__}"\n'
+                        'scripts = ["not-a-dict"]\n'
+                    ).encode(),
+                    b"",
+                ),
+            ],
+        ),
+        (
+            "sdist-invalid-utf8-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (f"essay_writer_mcp-{__version__}/pyproject.toml", b"\xff\xfe[project]\n", b""),
+            ],
+        ),
+        (
+            "sdist-oversized-pyproject",
+            [
+                (f"essay_writer_mcp-{__version__}.dist-info/METADATA", _valid_metadata()),
+                (
+                    f"essay_writer_mcp-{__version__}.dist-info/entry_points.txt",
+                    _valid_entry_points(),
+                ),
+            ],
+            [
+                (f"essay_writer_mcp-{__version__}/PKG-INFO", _valid_metadata().encode(), b""),
+                (
+                    f"essay_writer_mcp-{__version__}/pyproject.toml",
+                    (_valid_sdist_pyproject() + "#" + ("x" * (1024 * 1024))).encode(),
+                    b"",
+                ),
+            ],
+        ),
     ],
 )
 def test_pypi_verify_script_rejects_bad_scripts_and_metadata(
     tmp_path: Path,
     label: str,
-    wheel_entries: list[tuple[str, str]],
+    wheel_entries: list[tuple[str, str | bytes] | tuple[str, str | bytes, int]],
     sdist_entries: list[tuple[str, bytes | str, bytes]],
 ) -> None:
     proc = _run_verify(

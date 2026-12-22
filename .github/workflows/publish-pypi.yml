@@ -323,6 +323,8 @@ jobs:
           import configparser
           import email.parser
           import pathlib
+          import posixpath
+          import stat
           import sys
           import tarfile
           import tomllib
@@ -336,15 +338,108 @@ jobs:
               "essay-writer": "essay_writer.server:main",
               "essay-writer-mcp": "essay_writer.server:main",
           }
+          expected_dist_info = f"essay_writer_mcp-{expected_version}.dist-info"
+          expected_root = f"essay_writer_mcp-{expected_version}"
+          MAX_META_BYTES = 1024 * 1024
+
+
+          def _normalize_archive_path(raw_name: str, archive_label: str) -> str:
+              if not raw_name or "\\" in raw_name or raw_name.startswith("/"):
+                  sys.exit(f"::error::Invalid {archive_label} member path: {raw_name!r}")
+              raw_parts = raw_name.split("/")
+              if ".." in raw_parts:
+                  sys.exit(f"::error::Traversal segment in {archive_label} member path: {raw_name!r}")
+              norm = posixpath.normpath(raw_name)
+              if norm in ("", ".") or norm.startswith("/"):
+                  sys.exit(f"::error::Invalid normalized {archive_label} member path: {raw_name!r}")
+              return norm
+
+
+          def _read_zip_utf8(zf: zipfile.ZipFile, info: zipfile.ZipInfo, label: str) -> str:
+              if info.file_size > MAX_META_BYTES:
+                  sys.exit(f"::error::{label} exceeds {MAX_META_BYTES} bytes ({info.file_size}).")
+              with zf.open(info, "r") as fh:
+                  raw = fh.read(MAX_META_BYTES + 1)
+              if len(raw) > MAX_META_BYTES:
+                  sys.exit(f"::error::{label} exceeds {MAX_META_BYTES} bytes after decompression.")
+              try:
+                  return raw.decode("utf-8")
+              except UnicodeDecodeError as exc:
+                  sys.exit(f"::error::{label} is not valid UTF-8: {exc!r}")
+
+
+          def _read_tar_utf8(tf: tarfile.TarFile, member: tarfile.TarInfo, label: str) -> str:
+              if member.size > MAX_META_BYTES:
+                  sys.exit(f"::error::{label} exceeds {MAX_META_BYTES} bytes ({member.size}).")
+              fh = tf.extractfile(member)
+              if fh is None:
+                  sys.exit(f"::error::Could not extract {label}.")
+              with fh:
+                  raw = fh.read(MAX_META_BYTES + 1)
+              if len(raw) > MAX_META_BYTES:
+                  sys.exit(f"::error::{label} exceeds {MAX_META_BYTES} bytes when read.")
+              try:
+                  return raw.decode("utf-8")
+              except UnicodeDecodeError as exc:
+                  sys.exit(f"::error::{label} is not valid UTF-8: {exc!r}")
+
 
           with zipfile.ZipFile(wheel_path, "r") as zf:
-              meta_names = [
-                  name for name in zf.namelist()
-                  if name.endswith(".dist-info/METADATA") and len(name.split("/")) == 2
+              infos = zf.infolist()
+              if not infos:
+                  sys.exit("::error::Wheel archive is empty.")
+              seen_wheel_files: dict[str, str] = {}
+              seen_wheel_dirs: set[str] = set()
+              wheel_files: dict[str, zipfile.ZipInfo] = {}
+              for info in infos:
+                  raw_name = info.filename
+                  norm = _normalize_archive_path(raw_name, "wheel")
+                  mode = stat.S_IFMT(info.external_attr >> 16)
+                  is_dir = info.is_dir()
+                  if is_dir:
+                      if mode not in (0, stat.S_IFDIR):
+                          sys.exit(
+                              f"::error::Disallowed Unix mode {oct(mode)} for wheel dir {raw_name!r}."
+                          )
+                  else:
+                      if mode not in (0, stat.S_IFREG):
+                          sys.exit(
+                              f"::error::Disallowed Unix mode {oct(mode)} for wheel entry {raw_name!r}."
+                          )
+                  key = norm.casefold()
+                  if is_dir:
+                      if key in seen_wheel_files:
+                          sys.exit(
+                              f"::error::Wheel path collision between dir and file: {raw_name!r}."
+                          )
+                      seen_wheel_dirs.add(key)
+                      continue
+                  if key in seen_wheel_files or key in seen_wheel_dirs:
+                      sys.exit(
+                          f"::error::Duplicate or case-colliding wheel file entry: {raw_name!r}."
+                      )
+                  seen_wheel_files[key] = raw_name
+                  wheel_files[norm] = info
+
+              expected_meta = f"{expected_dist_info}/METADATA"
+              expected_ep = f"{expected_dist_info}/entry_points.txt"
+              extra_meta = [
+                  p for p in wheel_files
+                  if p.casefold().endswith(".dist-info/metadata") and p != expected_meta
               ]
-              if len(meta_names) != 1:
-                  sys.exit(f"::error::Expected 1 wheel METADATA file, found {meta_names}.")
-              meta_text = zf.read(meta_names[0]).decode("utf-8")
+              if extra_meta:
+                  sys.exit(f"::error::Unexpected wheel METADATA path(s): {extra_meta!r}.")
+              extra_ep = [
+                  p for p in wheel_files
+                  if p.casefold().endswith(".dist-info/entry_points.txt") and p != expected_ep
+              ]
+              if extra_ep:
+                  sys.exit(f"::error::Unexpected wheel entry_points.txt path(s): {extra_ep!r}.")
+
+              meta_info = wheel_files.get(expected_meta)
+              if meta_info is None:
+                  sys.exit(f"::error::Wheel is missing required {expected_meta!r}.")
+              meta_text = _read_zip_utf8(zf, meta_info, f"wheel {expected_meta}")
               msg = email.parser.Parser().parsestr(meta_text)
               if msg.get("Name") != "essay-writer-mcp":
                   sys.exit(f"::error::Wheel Name mismatch: {msg.get('Name')!r}")
@@ -353,46 +448,80 @@ jobs:
               if marker not in (msg.get_payload() or ""):
                   sys.exit(f"::error::Wheel METADATA description is missing {marker!r}.")
 
-              ep_names = [
-                  name for name in zf.namelist()
-                  if name.endswith(".dist-info/entry_points.txt") and len(name.split("/")) == 2
-              ]
-              if len(ep_names) != 1:
-                  sys.exit(f"::error::Expected 1 wheel entry_points.txt file, found {ep_names}.")
-              try:
-                  ep_text = zf.read(ep_names[0]).decode("utf-8")
-              except UnicodeDecodeError as exc:
-                  sys.exit(f"::error::Wheel entry_points.txt is not valid UTF-8: {exc}")
-              parser = configparser.ConfigParser(interpolation=None, strict=True)
+              ep_info = wheel_files.get(expected_ep)
+              if ep_info is None:
+                  sys.exit(f"::error::Wheel is missing required {expected_ep!r}.")
+              ep_text = _read_zip_utf8(zf, ep_info, f"wheel {expected_ep}")
+              parser = configparser.ConfigParser(
+                  interpolation=None,
+                  strict=True,
+                  delimiters=("=",),
+                  comment_prefixes=("#",),
+                  empty_lines_in_values=False,
+              )
               parser.optionxform = str
               try:
                   parser.read_string(ep_text)
               except configparser.Error as exc:
-                  sys.exit(f"::error::Malformed wheel entry_points.txt: {exc}")
-              if not parser.has_section("console_scripts"):
-                  sys.exit("::error::Wheel entry_points.txt is missing [console_scripts] section.")
-              for script_name, target in expected_scripts.items():
-                  if not parser.has_option("console_scripts", script_name):
-                      sys.exit(
-                          f"::error::Wheel entry_points.txt is missing console script {script_name!r}."
-                      )
-                  actual_target = parser.get("console_scripts", script_name).strip()
-                  if actual_target != target:
-                      sys.exit(
-                          f"::error::Wheel console script {script_name!r} target mismatch: "
-                          f"expected {target!r}, got {actual_target!r}."
-                      )
+                  sys.exit(f"::error::Failed to parse wheel entry_points.txt: {exc!r}")
+              if parser.defaults():
+                  sys.exit("::error::Wheel entry_points.txt must not define [DEFAULT] entries.")
+              if parser.sections() != ["console_scripts"]:
+                  sys.exit(
+                      "::error::Wheel entry_points.txt must contain only [console_scripts], "
+                      f"got {parser.sections()!r}."
+                  )
+              ep_scripts = dict(parser._sections.get("console_scripts", {}))
+              if any("\n" in v or "\r" in v for v in ep_scripts.values()):
+                  sys.exit("::error::Wheel entry_points.txt console script values must be single-line.")
+              if any(k != k.strip() for k in ep_scripts) or {
+                  k: v.strip() for k, v in ep_scripts.items()
+              } != expected_scripts:
+                  sys.exit(
+                      f"::error::Wheel [console_scripts] mismatch: expected {expected_scripts!r}, "
+                      f"got {ep_scripts!r}."
+                  )
 
           with tarfile.open(sdist_path, "r:gz") as tf:
-              pkg_infos = [
-                  m for m in tf.getmembers()
-                  if m.name.endswith("/PKG-INFO") and len(m.name.split("/")) == 2
-              ]
-              if len(pkg_infos) != 1:
-                  sys.exit(f"::error::Expected 1 sdist PKG-INFO file, found {[m.name for m in pkg_infos]}.")
-              extracted = tf.extractfile(pkg_infos[0])
-              assert extracted is not None
-              info_text = extracted.read().decode("utf-8")
+              members = tf.getmembers()
+              if not members:
+                  sys.exit("::error::Sdist archive is empty.")
+              seen_tar_files: dict[str, str] = {}
+              seen_tar_dirs: set[str] = set()
+              tar_files: dict[str, tarfile.TarInfo] = {}
+              for member in members:
+                  raw_name = member.name
+                  norm = _normalize_archive_path(raw_name, "sdist")
+                  if not (member.isfile() or member.isdir()):
+                      sys.exit(
+                          f"::error::Disallowed non-regular member in sdist: {raw_name!r}."
+                      )
+                  if norm.split("/", 1)[0] != expected_root:
+                      sys.exit(
+                          f"::error::Unexpected sdist member root in {raw_name!r} "
+                          f"(expected {expected_root!r})."
+                      )
+                  key = norm.casefold()
+                  if member.isdir():
+                      if key in seen_tar_files:
+                          sys.exit(
+                              f"::error::Sdist path collision between dir and file: {raw_name!r}."
+                          )
+                      seen_tar_dirs.add(key)
+                      continue
+                  if key in seen_tar_files or key in seen_tar_dirs:
+                      sys.exit(
+                          f"::error::Duplicate or case-colliding sdist file entry: {raw_name!r}."
+                      )
+                  seen_tar_files[key] = raw_name
+                  tar_files[norm] = member
+
+              expected_pkg_info = f"{expected_root}/PKG-INFO"
+              expected_pyproject = f"{expected_root}/pyproject.toml"
+              pkg_info_member = tar_files.get(expected_pkg_info)
+              if pkg_info_member is None:
+                  sys.exit(f"::error::Sdist is missing required {expected_pkg_info!r}.")
+              info_text = _read_tar_utf8(tf, pkg_info_member, f"sdist {expected_pkg_info}")
               msg = email.parser.Parser().parsestr(info_text)
               if msg.get("Name") != "essay-writer-mcp":
                   sys.exit(f"::error::Sdist Name mismatch: {msg.get('Name')!r}")
@@ -401,35 +530,33 @@ jobs:
               if marker not in (msg.get_payload() or ""):
                   sys.exit(f"::error::Sdist PKG-INFO description is missing {marker!r}.")
 
-              expected_pyproject = f"essay_writer_mcp-{expected_version}/pyproject.toml"
-              pyproject_members = [m for m in tf.getmembers() if m.name == expected_pyproject]
-              if len(pyproject_members) != 1 or not pyproject_members[0].isfile():
-                  sys.exit(
-                      f"::error::Expected 1 regular sdist {expected_pyproject} file, "
-                      f"found {[(m.name, m.type) for m in pyproject_members]}."
-                  )
-              pyp_file = tf.extractfile(pyproject_members[0])
-              if pyp_file is None:
-                  sys.exit(f"::error::Could not extract sdist {expected_pyproject}.")
-              try:
-                  pyp_text = pyp_file.read().decode("utf-8")
-              except UnicodeDecodeError as exc:
-                  sys.exit(f"::error::Sdist {expected_pyproject} is not valid UTF-8: {exc}")
+              pyp_member = tar_files.get(expected_pyproject)
+              if pyp_member is None:
+                  sys.exit(f"::error::Sdist is missing required {expected_pyproject!r}.")
+              pyp_text = _read_tar_utf8(tf, pyp_member, f"sdist {expected_pyproject}")
               try:
                   pyp_data = tomllib.loads(pyp_text)
-              except tomllib.TOMLDecodeError as exc:
-                  sys.exit(f"::error::Malformed sdist {expected_pyproject}: {exc}")
+              except (tomllib.TOMLDecodeError, RecursionError) as exc:
+                  sys.exit(f"::error::Malformed sdist {expected_pyproject}: {exc!r}")
               project = pyp_data.get("project")
-              scripts = project.get("scripts") if isinstance(project, dict) else None
-              if not isinstance(scripts, dict):
-                  sys.exit(f"::error::Sdist {expected_pyproject} is missing [project.scripts] table.")
-              for script_name, target in expected_scripts.items():
-                  actual_target = scripts.get(script_name)
-                  if actual_target != target:
-                      sys.exit(
-                          f"::error::Sdist [project.scripts] {script_name!r} mismatch: "
-                          f"expected {target!r}, got {actual_target!r}."
-                      )
+              if not isinstance(project, dict):
+                  sys.exit(f"::error::Sdist {expected_pyproject} is missing [project] table.")
+              dynamic = project.get("dynamic")
+              if dynamic is not None and (
+                  not isinstance(dynamic, list)
+                  or not all(isinstance(item, str) for item in dynamic)
+                  or any(item.casefold() == "scripts" for item in dynamic)
+              ):
+                  sys.exit(
+                      f"::error::Sdist {expected_pyproject} must not declare 'scripts' in "
+                      f"[project].dynamic (got {dynamic!r})."
+                  )
+              scripts = project.get("scripts")
+              if not isinstance(scripts, dict) or scripts != expected_scripts:
+                  sys.exit(
+                      f"::error::Sdist [project.scripts] mismatch: expected {expected_scripts!r}, "
+                      f"got {scripts!r}."
+                  )
 
           print(f"Verified wheel and sdist metadata and console scripts for essay-writer-mcp=={expected_version}.")
           PY_VERIFY
