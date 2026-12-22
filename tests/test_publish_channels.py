@@ -8,10 +8,12 @@ repository variables, and free of stored tokens or unnecessary write scopes.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 import subprocess
 import sys
+import tarfile
 import textwrap
 from pathlib import Path
 
@@ -86,16 +88,32 @@ def _pinned_runner_lines(workflow: str) -> list[str]:
     return re.findall(r"(?m)^\s*runs-on:\s*(\S+)\s*$", workflow)
 
 
+def _extract_heredoc_script(step_text: str, marker: str) -> str:
+    match = re.search(
+        rf"python - [^\n]*<<'{re.escape(marker)}'\n(?P<code>.*?)\n          {re.escape(marker)}",
+        step_text,
+        re.DOTALL,
+    )
+    assert match is not None, f"could not locate {marker} script"
+    return textwrap.dedent(match.group("code"))
+
+
 def _extract_rewrite_script(workflow_text: str) -> str:
     job = _job(workflow_text, "publish-pypi")
     stage = _step(job, "Stage sdist and build essay-writer-mcp distribution")
-    match = re.search(
-        r"python - [^\n]*<<'PY_REWRITE'\n(?P<code>.*?)\n          PY_REWRITE",
-        stage,
-        re.DOTALL,
-    )
-    assert match is not None, "could not locate PY_REWRITE script in publish-pypi.yml"
-    return textwrap.dedent(match.group("code"))
+    return _extract_heredoc_script(stage, "PY_REWRITE")
+
+
+def _extract_sdist_extract_script(workflow_text: str) -> str:
+    job = _job(workflow_text, "publish-pypi")
+    stage = _step(job, "Stage sdist and build essay-writer-mcp distribution")
+    return _extract_heredoc_script(stage, "PY_EXTRACT")
+
+
+def _extract_pub_extract_script(workflow_text: str) -> str:
+    job = _job(workflow_text, "publish-mcp-registry")
+    install_pub = _step(job, f"Download and verify mcp-publisher {MCP_PUBLISHER_VERSION}")
+    return _extract_heredoc_script(install_pub, "PY_EXTRACT_PUB")
 
 
 def _assert_common_workflow_hardening(
@@ -114,7 +132,15 @@ def _assert_common_workflow_hardening(
         rf"(?m)^concurrency:\n  group: {re.escape(concurrency_group)}\n  cancel-in-progress: false$",
         workflow,
     )
-    assert "contents: write" not in workflow
+    for forbidden_scope in (
+        "write-all",
+        "contents: write",
+        "packages: write",
+        "actions: write",
+        "attestations: write",
+        "security-events: write",
+    ):
+        assert forbidden_scope not in workflow, f"unexpected write scope: {forbidden_scope}"
     assert "ubuntu-latest" not in _pinned_runner_lines(workflow)
     assert "password:" not in workflow
     assert "user:" not in workflow
@@ -147,7 +173,7 @@ def _assert_common_workflow_hardening(
     uses_lines = re.findall(r"(?m)^\s*uses:\s*(\S+)", workflow)
     assert uses_lines, f"expected pinned actions in {job_name}"
     for action_ref in uses_lines:
-        assert re.search(r"@[0-9a-f]{40}\b", action_ref), f"unpinned action: {action_ref}"
+        assert re.search(r"@[0-9a-f]{40}$", action_ref), f"unpinned action: {action_ref}"
 
     checkout = _step(job, "Check out the tagged tree")
     assert CHECKOUT_ACTION in checkout
@@ -157,13 +183,12 @@ def _assert_common_workflow_hardening(
     assert SETUP_PYTHON_ACTION in setup_python
     assert 'python-version: "3.12.13"' in setup_python
 
-    # Prevent template injection: no raw inputs/event expressions in shell run blocks.
+    # Prevent template injection: no workflow expressions inside shell run blocks.
     for step_name, step_text in _steps(job):
         if "run:" not in step_text:
             continue
         run_block = step_text.split("run:", 1)[1]
-        assert "${{ inputs." not in run_block, f"unsafe inputs interpolation in {step_name}"
-        assert "${{ github.event." not in run_block, f"unsafe event interpolation in {step_name}"
+        assert "${{" not in run_block, f"unsafe expression interpolation in {step_name}"
 
     return job
 
@@ -262,11 +287,17 @@ def test_publish_pypi_workflow_hardening_and_verification() -> None:
     assert f"--signer-workflow {REPOSITORY}/.github/workflows/release.yml" in verify_assets
     assert "--source-ref refs/heads/main" in verify_assets
     assert "sha256sum -c" in verify_assets
+    assert re.search(
+        r'matched_line="\$\(grep -E .*\$\{sums_path\}" \|\| true\)"',
+        verify_assets,
+    )
 
     build_tools = _step(job, "Install hash-pinned build tooling")
     assert "--require-hashes -r requirements-build.txt" in build_tools
 
     stage = _step(job, "Stage sdist and build essay-writer-mcp distribution")
+    assert "member.isfile() or member.isdir()" in stage
+    assert "members=members" in stage
     assert 'filter="data"' in stage
     assert "python -m build --no-isolation" in stage
     assert "essay_writer_mcp-${RELEASE_VERSION}-py3-none-any.whl" in stage
@@ -316,26 +347,40 @@ def test_publish_mcp_registry_workflow_hardening_and_verification() -> None:
     assert MCP_NAME in verify_version
     assert PYPI_PACKAGE in verify_version
     assert f"mcp-name: {MCP_NAME}" in verify_version
+    assert "len(packages) != 1" in verify_version
+    assert 'data.get("repository")' in verify_version
+    assert f"https://github.com/{REPOSITORY}" in verify_version
 
     wait_pypi = _step(job, "Wait for essay-writer-mcp on PyPI")
     assert f"https://pypi.org/pypi/{PYPI_PACKAGE}/${{RELEASE_VERSION}}/json" in wait_pypi
+    assert "--max-filesize 5242880" in wait_pypi
+    assert not re.search(r"(?:^|\s)-(?:[A-Za-z]*L|--location)(?:\s|$)", wait_pypi)
     assert "seq 1 30" in wait_pypi
     assert "sleep 10" in wait_pypi
     assert "exit 1" in wait_pypi
 
     install_pub = _step(job, "Download and verify mcp-publisher v1.8.41")
+    assert "--proto-redir '=https'" in install_pub
     assert (
         f"https://github.com/modelcontextprotocol/registry/releases/download/"
         f"{MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
     ) in install_pub
     assert MCP_PUBLISHER_SHA256 in install_pub
     assert "sha256sum -c -" in install_pub
-    assert install_pub.index("sha256sum -c -") < install_pub.index("tar -xzf")
+    assert "PY_EXTRACT_PUB" in install_pub
+    assert "member.isfile()" in install_pub
+    assert 'filter="data"' in install_pub
+    assert "tar -xzf" not in install_pub
+    assert install_pub.index("sha256sum -c -") < install_pub.index("PY_EXTRACT_PUB")
+    assert '[ -L "${bin_dir}/mcp-publisher" ]' in install_pub
+    assert "GITHUB_PATH" not in workflow
 
     publish = _step(job, "Login via GitHub OIDC and publish to MCP Registry")
-    assert "mcp-publisher login github-oidc" in publish
-    assert "mcp-publisher publish" in publish
-    assert publish.index("mcp-publisher login github-oidc") < publish.index("mcp-publisher publish")
+    expected_bin = '"$RUNNER_TEMP/mcp-publisher-bin/mcp-publisher"'
+    assert f"pub_bin={expected_bin}" in publish
+    assert '"${pub_bin}" login github-oidc' in publish
+    assert '"${pub_bin}" publish' in publish
+    assert publish.index('"${pub_bin}" login github-oidc') < publish.index('"${pub_bin}" publish')
 
     ordered = [
         "Verify the tag and published immutable release",
@@ -430,3 +475,181 @@ def test_pypi_rewrite_script_rejects_malformed_inputs(
 ) -> None:
     proc = _run_rewrite(tmp_path / label, pyproject, readme)
     assert proc.returncode != 0, f"expected failure for {label}"
+
+
+def _write_tar_gz(archive_path: Path, entries: list[tuple[str, bytes | str, bytes]]) -> None:
+    """Create a synthetic .tar.gz archive from (name, kind_or_payload, linkname_bytes) entries.
+
+    When ``kind_or_payload`` is ``bytes``, a regular file is written.
+    Otherwise it must be one of ``"dir"``, ``"sym"``, ``"lnk"``, ``"fifo"``.
+    """
+    archive_path.parent.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive_path, "w:gz") as tf:
+        for name, kind_or_payload, target in entries:
+            info = tarfile.TarInfo(name=name)
+            if isinstance(kind_or_payload, bytes):
+                info.type = tarfile.REGTYPE
+                info.size = len(kind_or_payload)
+                tf.addfile(info, io.BytesIO(kind_or_payload))
+            elif kind_or_payload == "dir":
+                info.type = tarfile.DIRTYPE
+                tf.addfile(info)
+            elif kind_or_payload == "sym":
+                info.type = tarfile.SYMTYPE
+                info.linkname = target.decode("utf-8")
+                tf.addfile(info)
+            elif kind_or_payload == "lnk":
+                info.type = tarfile.LNKTYPE
+                info.linkname = target.decode("utf-8")
+                tf.addfile(info)
+            elif kind_or_payload == "fifo":
+                info.type = tarfile.FIFOTYPE
+                tf.addfile(info)
+            else:
+                raise ValueError(f"unsupported tar entry kind: {kind_or_payload!r}")
+
+
+def _run_sdist_extract(
+    tmp_path: Path, entries: list[tuple[str, bytes | str, bytes]]
+) -> subprocess.CompletedProcess[str]:
+    script = _extract_sdist_extract_script(_read(PUBLISH_PYPI))
+    archive = tmp_path / f"essay_writer-{__version__}.tar.gz"
+    dest = tmp_path / "dest"
+    dest.mkdir(parents=True, exist_ok=True)
+    _write_tar_gz(archive, entries)
+    return subprocess.run(
+        [sys.executable, "-c", script, str(archive), str(dest), __version__],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_pypi_extract_script_accepts_valid_sdist(tmp_path: Path) -> None:
+    root = f"essay_writer-{__version__}"
+    proc = _run_sdist_extract(
+        tmp_path,
+        [
+            (root, "dir", b""),
+            (f"{root}/pyproject.toml", b"[project]\nname = 'essay-writer'\n", b""),
+        ],
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "dest" / root / "pyproject.toml").is_file()
+
+
+@pytest.mark.parametrize(
+    ("label", "entries"),
+    [
+        ("empty", []),
+        ("path-traversal", [("../evil", b"x", b"")]),
+        ("nested-traversal", [(f"essay_writer-{__version__}/../evil", b"x", b"")]),
+        ("wrong-root", [("other-1.0.0/pyproject.toml", b"x", b"")]),
+        (
+            "symlink",
+            [
+                (f"essay_writer-{__version__}", "dir", b""),
+                (f"essay_writer-{__version__}/link", "sym", b"/etc/passwd"),
+            ],
+        ),
+        (
+            "hardlink",
+            [
+                (f"essay_writer-{__version__}/a", b"ok", b""),
+                (f"essay_writer-{__version__}/b", "lnk", f"essay_writer-{__version__}/a".encode()),
+            ],
+        ),
+        (
+            "fifo",
+            [
+                (f"essay_writer-{__version__}", "dir", b""),
+                (f"essay_writer-{__version__}/pipe", "fifo", b""),
+            ],
+        ),
+    ],
+)
+def test_pypi_extract_script_rejects_unsafe_sdists(
+    tmp_path: Path,
+    label: str,
+    entries: list[tuple[str, bytes | str, bytes]],
+) -> None:
+    proc = _run_sdist_extract(tmp_path / label, entries)
+    assert proc.returncode != 0, f"expected failure for {label}"
+    assert "::error::" in proc.stderr, proc.stderr
+
+
+def _run_pub_extract(
+    tmp_path: Path, entries: list[tuple[str, bytes | str, bytes]]
+) -> subprocess.CompletedProcess[str]:
+    script = _extract_pub_extract_script(_read(PUBLISH_MCP_REGISTRY))
+    archive = tmp_path / "mcp-publisher.tar.gz"
+    dest = tmp_path / "bin"
+    dest.mkdir(parents=True, exist_ok=True)
+    _write_tar_gz(archive, entries)
+    return subprocess.run(
+        [sys.executable, "-c", script, str(archive), str(dest)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize("member_name", ["mcp-publisher", "./mcp-publisher"])
+def test_mcp_publisher_extract_script_accepts_regular_binary(
+    tmp_path: Path, member_name: str
+) -> None:
+    proc = _run_pub_extract(
+        tmp_path,
+        [
+            ("README.md", b"docs", b""),
+            (member_name, b"#!/bin/sh\necho ok\n", b""),
+        ],
+    )
+    assert proc.returncode == 0, proc.stderr
+    extracted = tmp_path / "bin" / "mcp-publisher"
+    assert extracted.is_file() and not extracted.is_symlink()
+    assert not (tmp_path / "bin" / "README.md").exists()
+
+
+@pytest.mark.parametrize(
+    ("label", "entries"),
+    [
+        ("empty", []),
+        ("missing", [("README.md", b"docs", b"")]),
+        ("subdir-only", [("sub/mcp-publisher", b"bin", b"")]),
+        ("abs-path", [("/mcp-publisher", b"bin", b"")]),
+        ("traversal", [("../mcp-publisher", b"bin", b"")]),
+        ("symlink", [("mcp-publisher", "sym", b"/bin/sh")]),
+        (
+            "hardlink",
+            [
+                ("other", b"bin", b""),
+                ("mcp-publisher", "lnk", b"other"),
+            ],
+        ),
+        ("directory", [("mcp-publisher", "dir", b"")]),
+        ("fifo", [("mcp-publisher", "fifo", b"")]),
+        (
+            "duplicate-exact",
+            [
+                ("mcp-publisher", b"one", b""),
+                ("mcp-publisher", b"two", b""),
+            ],
+        ),
+        (
+            "duplicate-normalized",
+            [
+                ("mcp-publisher", b"one", b""),
+                ("./mcp-publisher", b"two", b""),
+            ],
+        ),
+    ],
+)
+def test_mcp_publisher_extract_script_rejects_unsafe_archives(
+    tmp_path: Path,
+    label: str,
+    entries: list[tuple[str, bytes | str, bytes]],
+) -> None:
+    proc = _run_pub_extract(tmp_path / label, entries)
+    assert proc.returncode != 0, f"expected failure for {label}"
+    assert "::error::" in proc.stderr, proc.stderr

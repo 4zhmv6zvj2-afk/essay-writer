@@ -118,9 +118,14 @@ jobs:
           description = data.get("description")
           if not isinstance(description, str) or not (1 <= len(description) <= 100):
               sys.exit("::error::server.json description must be 1..100 characters.")
+          if data.get("repository") != {
+              "url": "https://github.com/4zhmv6zvj2-afk/essay-writer",
+              "source": "github",
+          }:
+              sys.exit(f"::error::Unexpected server.json repository: {data.get('repository')!r}")
           packages = data.get("packages")
-          if not isinstance(packages, list) or not packages or not isinstance(packages[0], dict):
-              sys.exit("::error::server.json must contain at least one package object.")
+          if not isinstance(packages, list) or len(packages) != 1 or not isinstance(packages[0], dict):
+              sys.exit("::error::server.json must contain exactly one package object.")
           pkg = packages[0]
           if pkg.get("registryType") != "pypi":
               sys.exit(f"::error::Expected packages[0].registryType == 'pypi', got {pkg.get('registryType')!r}.")
@@ -142,7 +147,7 @@ jobs:
           url="https://pypi.org/pypi/essay-writer-mcp/${RELEASE_VERSION}/json"
           live="false"
           for attempt in $(seq 1 30); do
-            if payload="$(curl --proto '=https' --tlsv1.2 -fsS --max-time 15 "${url}" 2>/dev/null)" && \
+            if payload="$(curl --proto '=https' --tlsv1.2 -fsS --max-time 15 --max-filesize 5242880 "${url}" 2>/dev/null)" && \
               printf '%s' "${payload}" | python -c "import json, os, sys; info = (json.load(sys.stdin) or {}).get('info') or {}; sys.exit(0 if info.get('name') == 'essay-writer-mcp' and info.get('version') == os.environ['RELEASE_VERSION'] else 1)"; then
               live="true"
               break
@@ -164,20 +169,44 @@ jobs:
           archive="${dl_dir}/mcp-publisher_linux_amd64.tar.gz"
           rm -rf "${dl_dir}" "${bin_dir}"
           mkdir -p "${dl_dir}" "${bin_dir}"
-          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 \
+          curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 --max-time 60 \
             -o "${archive}" \
             "https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz"
           printf '19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  %s\n' "${archive}" | sha256sum -c -
-          tar -xzf "${archive}" -C "${bin_dir}" mcp-publisher
-          if [ ! -f "${bin_dir}/mcp-publisher" ]; then
-            echo "::error::Expected mcp-publisher binary after extracting archive."
+          python - "${archive}" "${bin_dir}" <<'PY_EXTRACT_PUB'
+          import pathlib
+          import sys
+          import tarfile
+
+          archive_path = pathlib.Path(sys.argv[1])
+          dest_dir = pathlib.Path(sys.argv[2])
+
+          with tarfile.open(archive_path, "r:gz") as archive:
+              matches = [
+                  member
+                  for member in archive.getmembers()
+                  if pathlib.PurePosixPath(member.name).as_posix() == "mcp-publisher"
+              ]
+              if len(matches) != 1:
+                  sys.exit(
+                      f"::error::Expected exactly one mcp-publisher member in archive, found {len(matches)}."
+                  )
+              member = matches[0]
+              if not member.isfile():
+                  sys.exit(
+                      f"::error::Expected mcp-publisher archive member to be a regular file: {member.name!r}"
+                  )
+              archive.extractall(dest_dir, members=[member], filter="data")
+          PY_EXTRACT_PUB
+          if [ ! -f "${bin_dir}/mcp-publisher" ] || [ -L "${bin_dir}/mcp-publisher" ]; then
+            echo "::error::Expected regular mcp-publisher binary after extracting archive."
             exit 1
           fi
           chmod 0755 "${bin_dir}/mcp-publisher"
-          echo "${bin_dir}" >> "$GITHUB_PATH"
 
       - name: Login via GitHub OIDC and publish to MCP Registry
         run: |
           set -euo pipefail
-          mcp-publisher login github-oidc
-          mcp-publisher publish
+          pub_bin="$RUNNER_TEMP/mcp-publisher-bin/mcp-publisher"
+          "${pub_bin}" login github-oidc
+          "${pub_bin}" publish

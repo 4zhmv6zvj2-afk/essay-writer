@@ -176,7 +176,7 @@ jobs:
           fi
 
           escaped_sdist="${sdist_name//./\\.}"
-          matched_line="$(grep -E "^[0-9a-f]{64}[[:space:]]+\*?${escaped_sdist}$" "${sums_path}")"
+          matched_line="$(grep -E "^[0-9a-f]{64}[[:space:]]+\*?${escaped_sdist}$" "${sums_path}" || true)"
           if [ -z "${matched_line}" ] || [ "$(printf '%s\n' "${matched_line}" | wc -l)" -ne 1 ]; then
             echo "::error::Expected exactly one SHA256SUMS entry for ${sdist_name}."
             exit 1
@@ -225,9 +225,9 @@ jobs:
                   parts = pathlib.PurePosixPath(member.name).parts
                   if not parts or parts[0] != expected_root or ".." in parts:
                       sys.exit(f"::error::Unexpected archive member path: {member.name!r}")
-                  if member.issym() or member.islnk() or member.isdev():
-                      sys.exit(f"::error::Disallowed link or device member in sdist: {member.name!r}")
-              archive.extractall(dest_root, filter="data")
+                  if not (member.isfile() or member.isdir()):
+                      sys.exit(f"::error::Disallowed non-regular member in sdist: {member.name!r}")
+              archive.extractall(dest_root, members=members, filter="data")
 
           extracted = dest_root / expected_root
           if not extracted.is_dir():
