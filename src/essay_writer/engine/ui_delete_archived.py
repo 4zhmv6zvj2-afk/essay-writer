@@ -159,17 +159,19 @@ $label.Size = New-Object System.Drawing.Size(448, 114)
 $label.Text = $dlgMsg
 $form.Controls.Add($label)
 
-$confirmBtn = New-Object System.Windows.Forms.Button
-$confirmBtn.Text = 'Move to Recycle Bin'
-$confirmBtn.Location = New-Object System.Drawing.Point(226, 144)
-$confirmBtn.Size = New-Object System.Drawing.Size(148, 30)
-$form.Controls.Add($confirmBtn)
-
 $cancelBtn = New-Object System.Windows.Forms.Button
 $cancelBtn.Text = 'Cancel'
 $cancelBtn.Location = New-Object System.Drawing.Point(380, 144)
 $cancelBtn.Size = New-Object System.Drawing.Size(84, 30)
+$cancelBtn.TabIndex = 0
 $form.Controls.Add($cancelBtn)
+
+$confirmBtn = New-Object System.Windows.Forms.Button
+$confirmBtn.Text = 'Move to Recycle Bin'
+$confirmBtn.Location = New-Object System.Drawing.Point(226, 144)
+$confirmBtn.Size = New-Object System.Drawing.Size(148, 30)
+$confirmBtn.TabIndex = 1
+$form.Controls.Add($confirmBtn)
 
 # Both Enter (AcceptButton) and Esc (CancelButton) cancel safely so a human must click explicitly.
 $form.AcceptButton = $cancelBtn
@@ -196,6 +198,7 @@ $cancelBtn.Add_Click({
 $form.Add_Shown({
     param($s, $e)
     $s.Activate()
+    $cancelBtn.Focus() | Out-Null
 })
 try {
     $form.ShowDialog() | Out-Null
@@ -215,8 +218,18 @@ if ([string]::IsNullOrWhiteSpace($target)) {
     exit 1
 }
 try {
+    $root = [System.IO.Path]::GetPathRoot($target)
+    if ([string]::IsNullOrWhiteSpace($root) -or $root.StartsWith('\\')) {
+        Emit-EwJson @{ status = 'error'; code = 'non_fixed_drive' }
+        exit 1
+    }
+    $drive = [System.IO.DriveInfo]::new($root)
+    if ($drive.DriveType -ne [System.IO.DriveType]::Fixed) {
+        Emit-EwJson @{ status = 'error'; code = 'non_fixed_drive' }
+        exit 1
+    }
     Add-Type -AssemblyName Microsoft.VisualBasic
-    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($target, 'OnlyErrorDialogs', 'SendToRecycleBin')
+    [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($target, 'AllDialogs', 'SendToRecycleBin')
     Emit-EwJson @{ status = 'ok' }
 } catch {
     Emit-EwJson @{ status = 'error'; code = 'trash_failed' }
@@ -361,7 +374,7 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         )
     cleaned_id = essay_id.strip()
     parsed = parse_sequence_id(cleaned_id)
-    if parsed is None or cleaned_id != essay_id.strip():
+    if parsed is None:
         raise ArchivedTrashError(
             "invalid-input",
             "Use a valid essay ID such as URB7010-1.",
@@ -490,6 +503,7 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         ) from exc
 
     found_versions: list[int] = []
+    has_other_version_dirs = False
     for child in version_children:
         if is_link(child):
             raise ArchivedTrashError(
@@ -503,6 +517,8 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         ver_num = _parse_canonical_version_dir(child.name)
         if ver_num is not None:
             found_versions.append(ver_num)
+        elif child.name != str(seq_num):
+            has_other_version_dirs = True
     sibling_versions = tuple(sorted(set(found_versions)))
     if seq_num not in sibling_versions:
         raise ArchivedTrashError(
@@ -512,7 +528,9 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
             essay_id=canonical_id,
         )
 
-    scope: TrashScope = "module" if sibling_versions == (seq_num,) else "version"
+    scope: TrashScope = (
+        "module" if (sibling_versions == (seq_num,) and not has_other_version_dirs) else "version"
+    )
     target_path = mod_dir if scope == "module" else seq_dir
     clean_title = sanitize_dialog_title(raw_title)
 
@@ -523,6 +541,7 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         "version_archived": bool(version_archived),
         "module_archived": bool(module_archived),
         "sibling_versions": list(sibling_versions),
+        "has_other_version_dirs": has_other_version_dirs,
         "db_stat": {
             "size": int(db_stat.st_size),
             "mtime_ns": int(db_stat.st_mtime_ns),
@@ -606,7 +625,8 @@ def _build_windows_child_env(
     environ: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     source = os.environ if environ is None else environ
-    env = {k: v for k, v in source.items() if k.casefold() != "psmodulepath"}
+    blocked = {"psmodulepath", *(key.casefold() for key in extra)}
+    env = {k: v for k, v in source.items() if k.casefold() not in blocked}
     env.update(extra)
     return env
 
@@ -746,11 +766,11 @@ def _run_mac_trash(target_path: Path, runner: Callable[..., Any]) -> bool:
     return getattr(completed, "returncode", 1) == 0
 
 
-def _run_win_trash(target_path: Path, runner: Callable[..., Any]) -> bool:
+def _run_win_trash(target_path: Path, runner: Callable[..., Any]) -> tuple[bool, str | None]:
     try:
         ps_exe = _resolve_windows_powershell_exe()
     except OSError:
-        return False
+        return False, None
     argv = _build_powershell_argv(ps_exe, _WIN_TRASH_SCRIPT)
     env = _build_windows_child_env({"EW_TRASH_TARGET": str(target_path)})
     try:
@@ -768,11 +788,12 @@ def _run_win_trash(target_path: Path, runner: Callable[..., Any]) -> bool:
             env=env,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return False
+        return False, None
+    status, payload = _parse_framed_json(getattr(completed, "stdout", "") or "")
     if getattr(completed, "returncode", 1) != 0:
-        return False
-    status, _payload = _parse_framed_json(getattr(completed, "stdout", "") or "")
-    return status == "ok"
+        err_code = payload.get("code") if isinstance(payload, dict) else None
+        return False, err_code if isinstance(err_code, str) else None
+    return status == "ok", None
 
 
 def _record_dismiss_time(now_fn: Callable[[], float]) -> None:
@@ -939,17 +960,31 @@ def trash_archived_essay(
                 essay_id=refreshed.essay_id,
             ) from exc
 
+        ls_path_pre = last_saved_path(refreshed.module)
         prior_last_saved = (
-            read_last_saved(refreshed.module) if refreshed.scope == "version" else None
+            read_last_saved(refreshed.module)
+            if refreshed.scope == "version" and not is_link(ls_path_pre)
+            else None
         )
 
+        win_err_code: str | None = None
         if plat == "darwin":
             ok = _run_mac_trash(refreshed.target_path, t_runner)
         else:
-            ok = _run_win_trash(refreshed.target_path, t_runner)
+            ok, win_err_code = _run_win_trash(refreshed.target_path, t_runner)
 
         trash_label = "Recycle Bin" if plat == "win32" else "Trash"
         if not ok or refreshed.target_path.exists() or is_link(refreshed.target_path):
+            if win_err_code == "non_fixed_drive":
+                raise ArchivedTrashError(
+                    "io-error",
+                    (
+                        f"{refreshed.essay_id} is on a removable or network drive where Windows "
+                        "cannot guarantee a reversible Recycle Bin move, so nothing was removed."
+                    ),
+                    next_step="Remove the archived essay folder manually in File Explorer if you want it gone.",
+                    essay_id=refreshed.essay_id,
+                )
             raise ArchivedTrashError(
                 "io-error",
                 f"Could not move {refreshed.essay_id} to the {trash_label}.",

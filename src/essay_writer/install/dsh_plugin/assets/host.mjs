@@ -26,7 +26,7 @@ export const MAX_OPEN_FILE_CONCURRENT = 4;
 export const OPEN_FILE_RATE_WINDOW_MS = 10_000;
 export const OPEN_FILE_RATE_MAX = 10;
 export const TOOL_CALL_TIMEOUT_MS = 30_000;
-export const INTERACTIVE_TOOL_CALL_TIMEOUT_MS = 135_000;
+export const INTERACTIVE_TOOL_CALL_TIMEOUT_MS = 165_000;
 export const OPEN_FILE_TIMEOUT_MS = 15_000;
 
 export const UI_CSP_META =

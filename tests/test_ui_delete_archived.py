@@ -379,6 +379,14 @@ def test_single_and_multi_version_scopes_and_documents_untouched(
     assert read_last_saved("MULTI1002") == 1
     assert delivered.read_bytes() == b"precious-docx"
 
+    # Non-canonical subdirectory under versions/ (e.g. versions/01/) keeps scope="version".
+    seq_noncanon = _seed_version(ws, "NONC1003-1", version_archived=True)
+    extra_dir = seq_noncanon.parent / "01"
+    extra_dir.mkdir()
+    plan_noncanon = compute_archived_trash_plan("NONC1003-1")
+    assert plan_noncanon.scope == "version"
+    assert plan_noncanon.target_path == seq_noncanon
+
 
 def test_macos_osascript_and_jxa_never_interpolate_untrusted_inputs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -476,6 +484,9 @@ def test_windows_powershell_safety_and_error_modes(
     assert "$(Calc)" not in confirm_script
     assert "$form.AcceptButton = $cancelBtn" in confirm_script
     assert "$form.CancelButton = $cancelBtn" in confirm_script
+    assert "$cancelBtn.TabIndex = 0" in confirm_script
+    assert "$confirmBtn.TabIndex = 1" in confirm_script
+    assert "$cancelBtn.Focus()" in confirm_script
     assert "ConstrainedLanguage" not in confirm_script
     assert "LanguageMode -ne 'FullLanguage'" in confirm_script
     assert "[Environment]::UserInteractive" in confirm_script
@@ -483,6 +494,9 @@ def test_windows_powershell_safety_and_error_modes(
 
     trash_script = _decode_encoded_ps_command(seen_trash["argv"])
     assert "WIN1001" not in trash_script
+    assert "DriveType -ne [System.IO.DriveType]::Fixed" in trash_script
+    assert "'AllDialogs'" in trash_script
+    assert "OnlyErrorDialogs" not in trash_script
     assert "SendToRecycleBin" in trash_script
     assert seen_trash["env"]["EW_TRASH_TARGET"] == str(plan.target_path)
 
@@ -514,6 +528,38 @@ def test_windows_powershell_safety_and_error_modes(
             platform="win32",
         )
     assert exc_unc.value.code == "desktop-confirmation-unavailable"
+
+    # Non-fixed drive error from Windows trash script surfaces a clear refusal.
+    monkeypatch.setenv("SystemRoot", str(fake_root))
+
+    def _win_non_fixed(argv: list[str], **_kw: Any) -> Any:
+        payload = json.dumps({"status": "error", "code": "non_fixed_drive"})
+        return subprocess.CompletedProcess(
+            argv, 1, stdout=f"{JSON_START_MARKER}{payload}{JSON_END_MARKER}", stderr=""
+        )
+
+    with pytest.raises(ArchivedTrashError) as exc_drive:
+        trash_archived_essay(
+            essay_id="WIN1002-1",
+            expected_state_sha256=plan2.state_sha256,
+            confirm_runner=_win_confirm_ok,
+            trash_runner=_win_non_fixed,
+            platform="win32",
+        )
+    assert exc_drive.value.code == "io-error"
+    assert "removable or network drive" in exc_drive.value.message
+
+    # _build_windows_child_env strips case-variant duplicates of extra keys and PSModulePath.
+    built_env = ui_delete_archived._build_windows_child_env(
+        {"EW_TRASH_TARGET": "C:\\safe"},
+        environ={
+            "psmodulepath": "bad",
+            "ew_trash_target": "C:\\evil",
+            "EW_TRASH_TARGET": "C:\\dup",
+            "KEEP": "1",
+        },
+    )
+    assert built_env == {"KEEP": "1", "EW_TRASH_TARGET": "C:\\safe"}
 
 
 def test_cancel_cooldown_timeout_concurrency_and_linux_fail_closed(
