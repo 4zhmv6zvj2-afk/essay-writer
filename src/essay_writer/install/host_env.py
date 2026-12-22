@@ -111,7 +111,8 @@ RESIDUALS: dict[str, str] = {
         "Otherwise the copy returns mac-not-mounted and leaves the file in place."
     ),
     "open-grok-session": (
-        "Build attach writes project .grok/config.toml and, when ~/.grok or GROK_HOME exists outside tests, the user config.toml, "
+        "Build attach writes project .grok/config.toml and, when ~/.grok or GROK_HOME exists outside tests, "
+        "the user config.toml, plus user ~/.cursor/mcp.json when ~/.cursor exists, "
         "then runs grok mcp enable when the grok binary is on PATH so an open Grok session picks up essay-writer. "
         "A config write alone is not enough when enable does not run."
     ),

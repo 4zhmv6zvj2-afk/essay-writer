@@ -83,17 +83,18 @@ _has_unsafe_argv_char = has_unsafe_argv_char
 
 
 def mcp_launch_command() -> str:
-    """Bare name when that name is on PATH. Absolute path when it is not.
+    """Absolute path to the essay-writer script or running Python interpreter.
 
-    A host whose PATH omits ~/.local/bin must still start the server from the
-    command written into the MCP entry.
+    A host whose PATH omits ~/.local/bin or virtualenv bin directories must
+    still start the server from the command written into the MCP entry.
     """
-    if shutil.which("essay-writer"):
-        return "essay-writer"
+    found = shutil.which("essay-writer")
+    if found:
+        return os.path.abspath(found)
     script = writer_script()
     if script is not None:
         return str(script)
-    return "essay-writer"
+    return os.path.abspath(sys.executable)
 
 
 def _validate_launch_argv(command: object, args: object, label: str) -> tuple[str, list[str]]:
@@ -117,17 +118,22 @@ def _launch_entry(name: str, entry: dict[str, Any]) -> dict[str, Any]:
         cmd, valid_args = _validate_launch_argv(str(interpreter), args, name)
         return {"command": cmd, "args": valid_args}
     copied = json.loads(json.dumps(entry))
-    if sys.platform == "win32" and copied.get("command") == "essay-writer":
+    if copied.get("command") == "essay-writer":
         raw_args = copied.get("args")
         if isinstance(raw_args, list) and all(isinstance(arg, str) for arg in raw_args):
             extra_args = [arg for arg in raw_args if arg != "--vnext"]
         else:
             extra_args = ["--reviewer"] if name == "essay-reviewer" else []
-        args = ["-P", "-m", "essay_writer", *extra_args]
-        cmd, valid_args = _validate_launch_argv(str(Path(sys.executable).resolve()), args, name)
+        prefix = ["-P", "-m", "essay_writer"] if sys.platform == "win32" else ["-m", "essay_writer"]
+        args = [*prefix, *extra_args]
+        # Preserve venv symlink paths on POSIX so pyvenv.cfg stays active.
+        python_cmd = (
+            str(Path(sys.executable).resolve())
+            if sys.platform == "win32"
+            else os.path.abspath(sys.executable)
+        )
+        cmd, valid_args = _validate_launch_argv(python_cmd, args, name)
         return {"command": cmd, "args": valid_args}
-    if copied.get("command") == "essay-writer":
-        copied["command"] = mcp_launch_command()
     cmd, valid_args = _validate_launch_argv(copied.get("command"), copied.get("args"), name)
     copied["command"] = cmd
     copied["args"] = valid_args
@@ -409,18 +415,74 @@ def resolve_build_config(
     return None
 
 
+def resolve_cursor_mcp_config(
+    cursor_config: Path | None = None, *, include_user: bool = True
+) -> Path | None:
+    """User Grok Build Desktop MCP config (~/.cursor/mcp.json), if applicable.
+
+    Returns an explicit path regardless of ``include_user``. Otherwise returns
+    ``~/.cursor/mcp.json`` only when ``include_user`` is True and ``~/.cursor``
+    exists as a non-symlink directory.
+    """
+    if cursor_config is not None:
+        resolved = Path(cursor_config).expanduser()
+        if resolved.parent.is_symlink() or resolved.is_symlink():
+            raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
+        return resolved
+    if not include_user:
+        return None
+    cursor_dir = Path.home() / ".cursor"
+    if cursor_dir.is_symlink():
+        raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
+    if cursor_dir.is_dir():
+        target = cursor_dir / "mcp.json"
+        if target.is_symlink():
+            raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
+        return target
+    return None
+
+
+def _merge_cursor_mcp_json(
+    path: Path, servers: dict[str, dict[str, Any]], *, reviewer: bool
+) -> None:
+    if path.parent.is_symlink() or path.is_symlink():
+        raise ValueError("Grok Build Desktop config directory cannot be a symbolic link.")
+    if path.is_file():
+        raw = path.read_text(encoding="utf-8")
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Grok Build Desktop config is not valid JSON: {exc}") from None
+        if not isinstance(payload, dict):
+            raise ValueError("Grok Build Desktop config must be a JSON object.")
+        if "mcpServers" in payload and not isinstance(payload["mcpServers"], dict):
+            raise ValueError("Grok Build Desktop config mcpServers must be a JSON object.")
+    else:
+        payload = {}
+    mcp_servers = payload.setdefault("mcpServers", {})
+    mcp_servers["essay-writer"] = dict(servers["essay-writer"])
+    if reviewer:
+        mcp_servers["essay-reviewer"] = dict(servers["essay-reviewer"])
+    else:
+        mcp_servers.pop("essay-reviewer", None)
+    _write_json(path, payload)
+
+
 def attach_build_mcp(
     project: Path,
     *,
     reviewer: bool = True,
     user_config: Path | None = None,
+    cursor_config: Path | None = None,
     include_user: bool = True,
     enable: Enable | None = None,
 ) -> dict[str, Any]:
-    """Merge essay-writer into project .grok/config.toml. Reviewer is on by default.
+    """Merge essay-writer into project .grok/config.toml and user host configs.
 
-    Grok Build reads [mcp_servers.<name>] from that file, so this file is the
-    attach. ``include_user=False`` keeps the write to the project config only.
+    Grok Build reads [mcp_servers.<name>] from .grok/config.toml, and Grok
+    Build Desktop reads ~/.cursor/mcp.json when ~/.cursor exists. Reviewer is
+    on by default. ``include_user=False`` keeps the write to the project config
+    only unless explicit user/cursor config paths are supplied.
     """
     project_path = Path(project)
     project_grok = project_path / ".grok"
@@ -432,6 +494,9 @@ def attach_build_mcp(
         user_file = resolve_build_config(user_config, include_user=include_user)
         if user_file is not None and (user_file.parent.is_symlink() or user_file.is_symlink()):
             raise ValueError("Grok config directory cannot be a symbolic link.")
+        cursor_file = resolve_cursor_mcp_config(
+            cursor_config, include_user=(include_user and user_config is None)
+        )
     except ValueError as exc:
         return {"ok": False, "reason": str(exc)}
     written = [project_file]
@@ -440,6 +505,9 @@ def attach_build_mcp(
         if user_file is not None:
             _merge_build_toml(user_file, reviewer)
             written.append(user_file)
+        if cursor_file is not None:
+            _merge_cursor_mcp_json(cursor_file, servers, reviewer=reviewer)
+            written.append(cursor_file)
         share = write_bot_share(project_path, reviewer=reviewer)
     except (OSError, ValueError) as exc:
         return {"ok": False, "reason": str(exc)}
@@ -451,6 +519,7 @@ def attach_build_mcp(
         "servers": list(servers),
         "project_config": str(project_file),
         "user_config": str(user_file) if user_file is not None else None,
+        "cursor_config": str(cursor_file) if cursor_file is not None else None,
         "wrote": [str(path) for path in written],
         "enabled": enabled,
         "residual_id": "open-grok-session",
