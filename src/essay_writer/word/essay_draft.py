@@ -129,35 +129,6 @@ def chat_docx(path: Path) -> dict[str, Any]:
     }
 
 
-def chat_word_file(path: Path) -> dict[str, object]:
-    """Word file the student submits, encoded for chat handoff."""
-    return chat_docx(path)
-
-
-def chat_word_metadata(chat: Mapping[str, Any]) -> dict[str, Any]:
-    """Lightweight Word delivery metadata without repeating docx_base64."""
-    return {name: value for name, value in chat.items() if name != "docx_base64"}
-
-
-def attach_word_chat(
-    body: dict[str, object], path: Path, *, key: str = "word"
-) -> dict[str, object]:
-    """Record a student Word file for chat delivery on this tool result.
-
-    The base64 payload lives once on ``body["delivery"][key]`` while
-    ``body["chat_docx"]`` retains lightweight metadata so one tool reply
-    never serializes identical .docx bytes twice.
-    """
-    chat = chat_word_file(path)
-    body["chat_docx"] = chat_word_metadata(chat)
-    delivery = body.get("delivery")
-    if not isinstance(delivery, dict):
-        delivery = {}
-    delivery[key] = chat
-    body["delivery"] = delivery
-    return chat
-
-
 def papers_zip_pointer(
     name: str, path: str, *, entries: list[str] | None = None
 ) -> dict[str, object]:
@@ -1188,67 +1159,6 @@ def _append_citations(
         save_docx(annotation, document)
 
 
-def _refresh_4a(
-    essay_id: str, sources: list[dict[str, Any]], papers: list[dict[str, Any]]
-) -> dict[str, Any]:
-    pdfs = gathered_pdfs(essay_id, sources)
-    archive = _output(essay_id) / PAPERS_ZIP_NAME
-    names = write_papers_zip(archive, pdfs)
-    state = load_download_state(essay_id)
-    opened = [item for item in (state.get("papers") or []) if isinstance(item, dict)]
-    saved_urls = {item.get("url") for item in opened}
-    failures = [
-        item
-        for item in (state.get("failures") or [])
-        if isinstance(item, dict)
-        and item.get("url") not in saved_urls
-        and not record_is_opened(item, pdfs, opened)
-    ]
-    hidden = abstract_only_ids(sources, failures, pdfs, opened)
-    bibliography = [source for source in sources if str(source.get("id")) not in hidden]
-    annotation = _output(essay_id) / ANNOTATION_NAME
-    if not annotation.is_file():
-        notes = {
-            source["id"]: source["annotation"]
-            for source in bibliography
-            if isinstance(source.get("annotation"), str) and isinstance(source.get("id"), str)
-        }
-        write_annotation_docx(
-            annotation,
-            _entries(essay_id, bibliography, notes),
-            empty_note="No gathered source is on this bibliography.",
-        )
-    _append_citations(essay_id, annotation, [paper for paper in papers if isinstance(paper, dict)])
-    leftovers = bibliography_leftovers(bibliography, pdfs, opened)
-
-    failures = rows_for_download(essay_id, failures, sources)
-    leftovers = rows_for_download(essay_id, leftovers, sources)
-    listed = write_download_list(
-        essay_id,
-        failures,
-        [],
-        leftovers=leftovers,
-        opened=opened,
-        pdfs=pdfs,
-    )
-    return {
-        "annotation": relative(annotation),
-        "papers_zip": relative(archive),
-        "download_list": listed,
-        "zip_entries": names,
-        "still_listed": [_cite_row(item) for item in leftovers]
-        + [_cite_row(item) for item in failures],
-    }
-
-
-def _cite_row(item: dict[str, Any]) -> str:
-    for key in ("title", "doi", "url", "id"):
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return "Untitled download"
-
-
 def download_annotation(
     path: Path, papers: list[dict[str, Any]], essay_id: str | None = None
 ) -> None:
@@ -1263,17 +1173,3 @@ def download_annotation(
         for item in cited
     ]
     write_annotation_docx(path, entries, empty_note="No PDF was saved.")
-
-
-def annotation_notes(sources: list[dict[str, object]]) -> dict[str, str]:
-    """Annotation text already stored on each source. Nothing is written."""
-    notes: dict[str, str] = {}
-    for source in sources:
-        raw_source: object = source
-        if not isinstance(raw_source, dict):
-            continue
-        ident = source.get("id")
-        note = source.get("annotation")
-        if isinstance(ident, str) and isinstance(note, str):
-            notes[ident] = note
-    return notes

@@ -701,22 +701,7 @@ def span_in_gathered_text(span: str, gathered: str, *, casefold: bool = False) -
     return _matches_marked_linebreak_hyphens(span_kept, marked)
 
 
-_BIBLIO_FILL = (
-    "year",
-    "title",
-    "container",
-    "volume",
-    "issue",
-    "pages",
-    "doi",
-    "url",
-    "accessed",
-    "publisher",
-    "place",
-    "edition",
-    "article_number",
-)
-_REF_HEADINGS = REFERENCE_HEADINGS = frozenset(
+REFERENCE_HEADINGS = frozenset(
     {"references", "reference list", "list of references", "bibliography"}
 )
 
@@ -797,113 +782,7 @@ def same_author_initials(left: str, right: str) -> bool:
     return long[: len(short)] == short
 
 
-def _research_for(
-    source: dict[str, Any], research_by_locator: dict[str, dict[str, Any]]
-) -> dict[str, Any] | None:
-    locator = _field_text(source.get("locator"))
-    if locator and isinstance(research_by_locator.get(locator), dict):
-        return research_by_locator[locator]
-    ident = _field_text(source.get("id"))
-    if ident:
-        for row in research_by_locator.values():
-            if isinstance(row, dict) and _field_text(row.get("id")) == ident:
-                return row
-    author = _field_text(source.get("author"))
-    if not author:
-        return None
-    matches = [
-        row
-        for row in research_by_locator.values()
-        if isinstance(row, dict) and same_author_initials(author, _field_text(row.get("author")))
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    return None
-
-
-def complete_citation_source(
-    source: dict[str, Any], research: dict[str, Any] | None
-) -> dict[str, Any]:
-    """Fill a surname stub from the confirmed gathered source. Nothing is invented."""
-    if not isinstance(research, dict):
-        return source
-    merged = dict(source)
-    for key in _BIBLIO_FILL:
-        if _field_text(merged.get(key)):
-            continue
-        filled = _field_text(research.get(key))
-        if filled:
-            merged[key] = filled
-    stub = _field_text(merged.get("author"))
-    full = _field_text(research.get("author"))
-    if full and (not stub or (bare_surname(stub) and same_author(stub, full))):
-        merged["author"] = full
-    return merged
-
-
-def complete_citation_sources(
-    sources: list[Any], research_by_locator: dict[str, dict[str, Any]]
-) -> list[Any]:
-    """Reference-list rows for Word. A gathered record supplies fields the pack left off."""
-    completed: list[Any] = []
-    for source in sources:
-        if not isinstance(source, dict):
-            completed.append(source)
-            continue
-        completed.append(
-            complete_citation_source(source, _research_for(source, research_by_locator))
-        )
-    return completed
-
-
-def _surname_stub_line(line: str, families: set[str]) -> bool:
-    token = line.strip().rstrip(".").strip()
-    if not token:
-        return True
-    return token.casefold() in families
-
-
-def without_surname_stub_lists(sections: list[Any], sources: list[Any]) -> list[Any]:
-    """Drop a body section that is only surnames. Word prints the full list itself."""
-    families: set[str] = set()
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        author = _field_text(source.get("author"))
-        if not author:
-            continue
-        families.add(author.casefold())
-        families.add(family_name(author).casefold())
-        families.add(family_name(author).split()[-1].casefold())
-    kept: list[Any] = []
-    for section in sections:
-        if not isinstance(section, dict):
-            kept.append(section)
-            continue
-        heading = _field_text(section.get("heading")).casefold()
-        raw_body = section.get("body")
-        body = raw_body if isinstance(raw_body, str) else ""
-        if heading in _REF_HEADINGS:
-            lines = [line.strip() for line in body.splitlines() if line.strip()]
-            if not lines or all(_surname_stub_line(line, families) for line in lines):
-                continue
-        kept.append(section)
-    return kept
-
-
 def count_words(text: str, *, exclude_citations: bool) -> int:
     if exclude_citations:
         text = mask_markers(text)
     return len(WORD.findall(text))
-
-
-def figure_source_line(source: dict[str, Any]) -> str | None:
-    """Author-year source line. A URL is never the figure source."""
-    author = source.get("author")
-    if not author:
-        return None
-    year = source.get("year")
-    label = author.split(",", 1)[0].strip() if "," in author else str(author)
-    if year:
-        return f"Source: {label} ({year})"
-    return f"Source: {label}"

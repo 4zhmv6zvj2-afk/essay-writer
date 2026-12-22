@@ -164,8 +164,8 @@ def test_harvard_runs_styles_saved_and_known_reference_lines() -> None:
     assert all(not r.italic for r in plain.runs)
 
 
-def test_textutil_author_matching_completion_and_stub_lists() -> None:
-    """textutil author matching, source completion, stub list removal, word counting, and figure lines."""
+def test_textutil_author_matching_and_word_counting() -> None:
+    """textutil author matching and word counting."""
     assert textutil.bare_surname("Smith") is True
     assert textutil.bare_surname("Smith, J.") is False
     assert textutil.bare_surname("Smith 2020") is False
@@ -182,50 +182,8 @@ def test_textutil_author_matching_completion_and_stub_lists() -> None:
     assert textutil.same_author_initials("Smith, J.", "Jones, J.") is False
     assert textutil.same_author_initials("Smith, J.", "Smith") is True
 
-    research_by_loc = {
-        "uploads/MOD/a.pdf": {
-            "id": "src-1",
-            "author": "Smith, J.",
-            "year": "2020",
-            "title": "Corridor study",
-            "doi": "10.1000/a",
-        }
-    }
-    completed = textutil.complete_citation_sources(
-        [
-            {"locator": "uploads/MOD/a.pdf", "author": "Smith"},
-            {"id": "src-1", "author": ""},
-            {"author": "Smith"},
-            {"author": ""},
-            "not-a-dict",
-        ],
-        research_by_loc,
-    )
-    assert completed[0]["author"] == "Smith, J."
-    assert completed[0]["doi"] == "10.1000/a"
-    assert completed[1]["title"] == "Corridor study"
-    assert completed[2]["author"] == "Smith, J."
-    assert completed[4] == "not-a-dict"
-    assert textutil.complete_citation_source({"author": "Smith"}, None) == {"author": "Smith"}
-
-    sections = [
-        {"heading": "Body", "body": "Main argument."},
-        {"heading": "References", "body": "Smith.\n"},
-        {"heading": "Bibliography", "body": "Smith, J. (2020) Full line."},
-        "non-dict",
-    ]
-    kept = textutil.without_surname_stub_lists(sections, [{"author": "Smith, J."}, "skip"])
-    assert len(kept) == 3
-    assert all(not (isinstance(s, dict) and s["heading"] == "References") for s in kept)
-
     assert textutil.count_words("Alpha beta [@S1].", exclude_citations=True) == 2
     assert textutil.count_words("Alpha beta [@S1].", exclude_citations=False) == 3
-    assert (
-        textutil.figure_source_line({"author": "Smith, J.", "year": "2020"})
-        == "Source: Smith (2020)"
-    )
-    assert textutil.figure_source_line({"author": "UNCTAD"}) == "Source: UNCTAD"
-    assert textutil.figure_source_line({}) is None
 
 
 def test_workspace_files_png_encoding_and_pdf_target_confinement(workspace: Path) -> None:

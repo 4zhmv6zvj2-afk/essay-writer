@@ -27,21 +27,12 @@ from essay_writer.diagnostics.incident import note
 from essay_writer.model_contract import ContractRefusal, parse_word_title
 from essay_writer.student_voice import for_word, prose_for_surface, strip_word_labels
 from essay_writer.word.docx_ooxml import (
-    MAX_DOCX_COMPRESSION_RATIO,
-    MAX_DOCX_ENTRIES,
     MAX_DOCX_FILE_BYTES,
     MAX_DOCX_MEMBER_BYTES,
-    MAX_DOCX_MEMBER_NAME_BYTES,
-    MAX_DOCX_REL_TARGET_LEN,
-    MAX_DOCX_RELS_BYTES,
     MAX_DOCX_RELS_ENTRIES,
     MAX_DOCX_TABLE_CELLS,
-    MAX_DOCX_TOTAL_UNCOMPRESSED,
-    MIN_COMPRESSION_RATIO_CHECK_BYTES,
     extract_docx_note_paragraphs_from_bytes,
     find_zip_member,
-    has_unsafe_xml_decl,
-    is_unsafe_zip_member_name,
     iter_body_blocks,
     iter_note_part_roots,
     iter_table_row_paragraphs,
@@ -64,7 +55,6 @@ WORD_TITLE_LIMIT = 255
 WORD_TITLE_SPARE = "Essay"
 HASH_HEADING = re.compile(r"^(#{1,6})[ \t]+(\S(?:[^\r\n]*\S)?)[ \t]*$")
 MAX_DOCX_TEXT_CHARS = 2_000_000
-MAX_FOOTER_XML_BYTES = 2 * 1024 * 1024
 
 MAX_TUTOR_COMMENTS: Final[int] = 200
 MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
@@ -92,23 +82,14 @@ _REF_HEADING_EXTRA: Final[frozenset[str]] = frozenset(
 )
 
 _REEXPORTED_OOXML = (
-    MAX_DOCX_COMPRESSION_RATIO,
-    MAX_DOCX_ENTRIES,
     MAX_DOCX_FILE_BYTES,
     MAX_DOCX_MEMBER_BYTES,
-    MAX_DOCX_MEMBER_NAME_BYTES,
-    MAX_DOCX_REL_TARGET_LEN,
-    MAX_DOCX_RELS_BYTES,
     MAX_DOCX_RELS_ENTRIES,
     MAX_DOCX_TABLE_CELLS,
-    MAX_DOCX_TOTAL_UNCOMPRESSED,
-    MIN_COMPRESSION_RATIO_CHECK_BYTES,
     extract_docx_note_paragraphs_from_bytes,
     iter_body_blocks,
     iter_table_row_paragraphs,
 )
-_has_unsafe_xml_decl = has_unsafe_xml_decl
-_is_unsafe_zip_member_name = is_unsafe_zip_member_name
 _find_zip_member = find_zip_member
 
 
@@ -560,7 +541,6 @@ SKIP_REVISION_TAGS = frozenset(
         "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
     }
 )
-_SKIP_REVISION_TAGS = SKIP_REVISION_TAGS
 _SKIP_REVISION_TAGS_KEEP_INSTR = SKIP_REVISION_TAGS - {_W_INSTR_TEXT}
 COVER_WORD_COUNT_RE = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
 

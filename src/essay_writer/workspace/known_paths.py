@@ -31,8 +31,6 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_NAMES
 from essay_writer.workspace.state import read_folder_state
 
-RESEARCH_STAGES = ("annotated-bibliography", "critical-review")
-
 KNOWN_PATHS_LINE = "\n".join(
     (
         "Research file work on this computer opens only a path already allowed for this sequence.",

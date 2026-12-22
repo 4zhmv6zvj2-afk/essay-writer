@@ -304,7 +304,6 @@ _NON_BYLINE_LABELS = frozenset(
 )
 _BYLINE_SPLIT = re.compile(r"\s*(?:,|;|·|•|\band\b|&)\s*", re.IGNORECASE)
 _AFFIL_TAIL_CHARS = "0123456789*†‡§¶"
-_AFFIL_TAIL = re.compile(r"[\d*†‡§¶]++$")
 _ARTICLE = re.compile(
     r"\b(?:article\s*(?:number|no\.?|id)|art\.?\s*(?:number|no\.?|id)|e-?locator)\s*+[:.#]?\s*+([A-Za-z]?\d{3,8})\b(?![-/]\d)",
     re.IGNORECASE,
@@ -399,7 +398,6 @@ class OpenedPaper:
     article_number: str | None
     author: str | None
     unquoted: bool
-    gaps_name: str = GAPS_NAME
     year: str | None = None
     body_text: str = ""
 

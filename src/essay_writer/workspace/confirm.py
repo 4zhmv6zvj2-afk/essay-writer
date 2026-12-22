@@ -32,7 +32,6 @@ from essay_writer.workspace.paths import work_dir
 
 PREVIEW = "preview"
 SAVE = "save"
-PERSON_BLOCK = "You can't clear this review. Only the reviewer can clear it."
 
 
 NO_MATCHING_DRAFT = (
