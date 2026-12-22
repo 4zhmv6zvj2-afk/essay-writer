@@ -45,10 +45,6 @@ from camp_cite.names import (
 )
 from camp_cite.pages import ROMAN_PAGE_PATTERN, parse_locator
 
-# ---------------------------------------------------------------------------
-# Strictly linear-time regexes (bounded windows & possessive quantifiers)
-# ---------------------------------------------------------------------------
-
 PAGE_SPAN_PATTERN: Final[str] = (
     rf"(?:[A-Za-z]?\d{{1,5}}(?:\s*+[-\u2013\u2014]\s*+[A-Za-z]?\d{{1,5}})?"
     rf"|{ROMAN_PAGE_PATTERN}(?:\s*+[-\u2013\u2014]\s*+{ROMAN_PAGE_PATTERN})?)"
@@ -520,11 +516,6 @@ _ABBREV_ENDINGS: Final[tuple[str, ...]] = (
 )
 
 
-# ---------------------------------------------------------------------------
-# Quoted-Span Scanner (O(n), skips "..." and “...”)
-# ---------------------------------------------------------------------------
-
-
 def find_double_quoted_spans(text: str) -> tuple[tuple[int, int], ...]:
     """Return non-overlapping ``(start, end)`` spans enclosed in ``"..."`` or ``“...”``.
 
@@ -580,11 +571,6 @@ def is_strictly_inside_quotes(
         return False
     q_start, q_end = quote_spans[idx - 1]
     return q_start < start and end <= q_end
-
-
-# ---------------------------------------------------------------------------
-# Date, Provenance, and Identifier Helpers
-# ---------------------------------------------------------------------------
 
 
 def normalize_year_token(raw: str) -> tuple[str, str, int | None, str]:
@@ -784,11 +770,6 @@ def tag_parsed_provenance(card: SourceCard) -> SourceCard:
         if present:
             prov[key] = FieldProvenance.PARSED_REFERENCE
     return replace(card, field_provenance=prov)
-
-
-# ---------------------------------------------------------------------------
-# Reference Sentence Splitting & Author / Editor Parsers
-# ---------------------------------------------------------------------------
 
 
 def split_reference_sentences(text: str) -> list[str]:
@@ -1099,11 +1080,6 @@ def parse_natural_editors(raw: str) -> tuple[Contributor, ...]:
         elif seg:
             editors.append(Contributor(family=seg, literal=seg, role="editor"))
     return tuple(editors)
-
-
-# ---------------------------------------------------------------------------
-# Citation Parser (Parenthetical & Narrative, Quote-Aware, Linear-Time)
-# ---------------------------------------------------------------------------
 
 
 def is_plausible_author_phrase(author_text: str) -> bool:

@@ -87,10 +87,6 @@ from camp_cite.styles.base import (
     StylePlugin,
 )
 
-# ---------------------------------------------------------------------------
-# Strictly linear-time regexes (bounded windows & possessive quantifiers)
-# ---------------------------------------------------------------------------
-
 _PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
 
 _YEAR_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
@@ -227,11 +223,6 @@ def _is_unparsed_extended_reference(text: str) -> bool:
     )
 
 
-# ---------------------------------------------------------------------------
-# Public Engine Result Models
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class GeneratedSourceOutput:
     """Rendered parenthetical, narrative, and bibliography output for one source."""
@@ -276,11 +267,6 @@ class TextDraftInput:
     body: str = ""
     references: str = ""
     title: str = ""
-
-
-# ---------------------------------------------------------------------------
-# Input Normalization & Optional Resolution Helpers
-# ---------------------------------------------------------------------------
 
 
 def _clean_str(value: object) -> str:
@@ -477,11 +463,6 @@ def _needs_resolution(card: SourceCard) -> bool:
     )
 
 
-# ---------------------------------------------------------------------------
-# Standalone generate()
-# ---------------------------------------------------------------------------
-
-
 def generate(
     sources: Sequence[SourceCard | Mapping[str, Any] | str],
     *,
@@ -638,11 +619,6 @@ def generate(
         used_online_lookup=used_online,
         summary=summary,
     )
-
-
-# ---------------------------------------------------------------------------
-# Deterministic check() Helpers
-# ---------------------------------------------------------------------------
 
 
 def _normalize_year_token(raw: str) -> tuple[str, str, int | None]:
@@ -1612,10 +1588,6 @@ def check(
         pdf_checks_run=pdf_checks_run,
     )
 
-
-# ---------------------------------------------------------------------------
-# Scoped, Zero-Hallucination Multi-Style convert()
-# ---------------------------------------------------------------------------
 
 _NUMERIC_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9])\[(?:\d{1,3}(?:\s*+[-\u2013,]\s*+\d{1,3}){0,6})\](?!\()",

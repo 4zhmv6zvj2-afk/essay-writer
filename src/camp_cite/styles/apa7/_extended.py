@@ -470,11 +470,6 @@ def _truncate_social_post_apa(text: str, *, max_words: int = 20) -> str:
     return " ".join(words[:max_words])
 
 
-# ---------------------------------------------------------------------------
-# Individual APA 7th extended reference templates
-# ---------------------------------------------------------------------------
-
-
 def _format_software_apa(
     card: SourceCard, *, date_display: str, style: Mapping[str, Any]
 ) -> StyledText:
@@ -1018,11 +1013,6 @@ def format_extended_reference_apa(
     if stype == SourceType.STANDARD:
         return _format_standard_apa(card, date_display=date_display, style=style)
     return None
-
-
-# ---------------------------------------------------------------------------
-# Legal in-text formatting helpers (APA Ch. 11)
-# ---------------------------------------------------------------------------
 
 
 def is_legal_source(card: SourceCard) -> bool:
