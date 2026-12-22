@@ -40,7 +40,6 @@ MAX_PLAN_CACHE_ENTRIES: Final[int] = 64
 MAX_CLAIM_CACHE_ENTRIES: Final[int] = 512
 MAX_MULTIMODAL_CACHE_ENTRIES: Final[int] = 128
 MAX_SENTINEL_CACHE_ENTRIES: Final[int] = 256
-MAX_AUDIT_CACHE_ENTRIES: Final[int] = MAX_PLAN_CACHE_ENTRIES
 AUDIT_CACHE_NAMESPACE_CAPS: Final[dict[AuditKind, int]] = {
     "plan": MAX_PLAN_CACHE_ENTRIES,
     "claim": MAX_CLAIM_CACHE_ENTRIES,
@@ -1272,8 +1271,6 @@ def _has_verified_source_text(
 
 
 # Public names for sibling modules inside essay_writer.decisions (avoiding cross-module _ imports).
-CACHE_NAMESPACES = _CACHE_NAMESPACES
-LoadedDiskCache = _LoadedDiskCache
 MEM_CACHE = _MEM_CACHE
 MEM_CACHE_LOCK = _MEM_CACHE_LOCK
 SAFE_RHETORICAL_MOVES = _SAFE_RHETORICAL_MOVES
@@ -1284,9 +1281,6 @@ is_safe_regular_dir = _is_safe_regular_dir
 is_archived_dir = _is_archived_dir
 has_any_float = _has_any_float
 validate_cache_entry = _validate_cache_entry
-validate_sentinel_entry = _validate_sentinel_entry
-empty_cache_namespaces = _empty_cache_namespaces
-serialize_and_fit_cache_v2 = _serialize_and_fit_cache_v2
 
 
 def read_disk_cache(cache_dir: Path) -> _LoadedDiskCache | None:
@@ -1297,7 +1291,6 @@ read_bounded_json_dict = _read_bounded_json_dict
 
 
 cache_lookup = _cache_lookup
-cache_lookup_with_meta = _cache_lookup_with_meta
 lookup_single_claim_from_snapshot = _lookup_single_claim_from_snapshot
 lookup_sentinel_from_snapshot = _lookup_sentinel_from_snapshot
 has_any_flagged_sentinel_in_snapshot = _has_any_flagged_sentinel_in_snapshot

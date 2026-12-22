@@ -209,10 +209,6 @@ _REF_LINE_LABEL = re.compile(
     r"|(?:引用|引文|參考文獻|参考文献|參考資料|参考资料)(?:格式|體例|体例|標準|标准|風格|风格|方式)?"
     r")[ \t]*+(?:[:：][ \t]*+(?:\|[ \t]*+)?|\|[ \t]*+)"
 )
-_HARVARD_CN_STYLE_CTX = re.compile(
-    r"(?:引用格式|引文格式|參考文獻格式|参考文献格式|參考格式|参考格式|書目格式|书目格式|"
-    r"哈佛\s*+(?:式\s*+)?(?:格式|體例|体例|風格|风格|引用|引文|參考文獻|参考文献))"
-)
 _HARVARD_CN_SUFFIX_ADJACENT = re.compile(
     r"(?<=\S)\s*+(?:式\s*+)?(?:格式|體例|体例|風格|风格|引用|引文|參考文獻|参考文献|標準|标准)"
 )
@@ -380,10 +376,6 @@ _CITY_STYLE_VERB = re.compile(
     r"(?:referenc(?:e|ed|es|ing)|cit(?:e|ed|ing|ations?)|bibliograph(?:y|ies)|"
     r"format(?:ted|ting)?|styled?|written)\s++(?:in|with))\s++(?:the\s++)?"
     r"|(?:使用|採用|采用|遵循|依照|按照|跟從|跟从)\s*+(?:the\s++)?)$"
-)
-_STYLE_VERB_HINT = re.compile(
-    rf"(?i)(?:{_LB}(?:use|using|follow(?:ing)?|adopt(?:ing)?|per|in|with){_RB}"
-    r"|使用|採用|采用|遵循|依照|按照|跟從|跟从)"
 )
 _CITY_STYLES = frozenset({"chicago", "vancouver"})
 _CONTEXT_VERB_STYLES = _CITY_STYLES | frozenset(

@@ -39,7 +39,6 @@ from essay_writer.domain.stylometry_cleaning import (
 )
 
 _WORD_RE = WORD_RE
-_REEXPORTED_CLEANING = (classify_student_seed,)
 _NARRATIVE_CITE_COUNT_RE: Final[re.Pattern[str]] = re.compile(r"@S[1-9][0-9]*+(?![0-9０-９])")
 _PAREN_YEAR_CITE_RE: Final[re.Pattern[str]] = re.compile(
     r"\([A-Z][A-Za-z'\-]{1,30}(?:\s+et\s+al\.)?,\s*(?:19|20)\d{2}[a-z]?\)"

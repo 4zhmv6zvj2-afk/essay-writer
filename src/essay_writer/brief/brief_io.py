@@ -1,11 +1,9 @@
-"""Brief file discovery, reads, per-ask caching, and marking-table extraction."""
+"""Brief file discovery, reads, and marking-table extraction."""
 
 from __future__ import annotations
 
 import re
-from contextvars import ContextVar, Token
 from pathlib import Path
-from typing import Any
 
 from essay_writer.citations.textutil import unmarked_labels
 from essay_writer.workspace.paths import (
@@ -15,11 +13,6 @@ from essay_writer.workspace.paths import (
     refuse_internal_volume,
     work_dir,
     workspace_root,
-)
-
-_BRIEF_ASK: ContextVar[dict[str, str] | None] = ContextVar("essay_writer_brief_ask", default=None)
-_OPENING_ASK: ContextVar[dict[str, Any] | None] = ContextVar(
-    "essay_writer_opening_ask", default=None
 )
 
 _BRIEF_READ_ORDER = ("brief.md", "brief.txt", "brief.docx", "brief.pdf")
@@ -91,35 +84,6 @@ PERCENT_RE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)\s*%")
 _MAX_BRIEF_TEXT_BYTES = 10 * 1024 * 1024
 
 
-def begin_brief_ask() -> tuple[Token[dict[str, str] | None], Token[dict[str, Any] | None]]:
-    """Start one draft ask. The brief file and the basics opening load once."""
-    return _BRIEF_ASK.set({}), _OPENING_ASK.set({})
-
-
-def end_brief_ask(
-    token: tuple[Token[dict[str, str] | None], Token[dict[str, Any] | None]],
-) -> None:
-    _BRIEF_ASK.reset(token[0])
-    _OPENING_ASK.reset(token[1])
-
-
-def brief_ask_active() -> bool:
-    return _BRIEF_ASK.get() is not None
-
-
-def take_opening(essay_id: str) -> Any:
-    cache = _OPENING_ASK.get()
-    if cache is None:
-        return None
-    return cache.get(essay_id)
-
-
-def keep_opening(essay_id: str, opening: Any) -> None:
-    cache = _OPENING_ASK.get()
-    if cache is not None:
-        cache[essay_id] = opening
-
-
 def candidate_brief_folders(essay_id: str) -> list[Path]:
     """Candidate folders for a brief or mark scheme: module folder, then version folder."""
     folders = [essay_dir(essay_id)]
@@ -181,18 +145,8 @@ def brief_path(essay_id: str) -> Path | None:
 
 
 def module_brief_text(essay_id: str) -> str:
-    """Text of the module brief file. Empty when the slot is empty.
-
-    One draft ask reads the file once. A later read in that ask returns the
-    same text. A call outside an ask still reads the file.
-    """
-    cache = _BRIEF_ASK.get()
-    if cache is not None and essay_id in cache:
-        return cache[essay_id]
-    text = _read_module_brief(essay_id)
-    if cache is not None:
-        cache[essay_id] = text
-    return text
+    """Text of the module brief file. Empty when the slot is empty."""
+    return _read_module_brief(essay_id)
 
 
 def _read_module_brief(essay_id: str) -> str:
