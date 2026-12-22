@@ -370,15 +370,17 @@ def test_setup_store_safe_beside_mirror_dir_win32_rules(
 def test_dsh_plugin_win32_stop_walk_and_cmd_exe_lookup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
+
+    monkeypatch.setattr(dsh_plugin_cli.sys, "platform", "win32")
     normal_dir = tmp_path / "world-writable-on-win"
     normal_dir.mkdir()
     if sys.platform != "win32":
         normal_dir.chmod(0o777)
     # Must NOT treat 0o002 as a stop-walk root on win32.
-    assert dsh_plugin._is_stop_walk_root(normal_dir) is False
+    assert dsh_plugin_cli.is_stop_walk_root(normal_dir) is False
     # Temp root MUST still stop upward walk.
-    assert dsh_plugin._is_stop_walk_root(Path(tempfile.gettempdir())) is True
+    assert dsh_plugin_cli.is_stop_walk_root(Path(tempfile.gettempdir())) is True
 
     # find_dsh_cli locates dsh.cmd / dsh.exe on win32.
     dsh_cmd = tmp_path / "dsh.cmd"
@@ -719,8 +721,10 @@ def test_rematch_security_hardening_vectors(
         ui_resources.resolve_sources_html_override("\t/tmp/sources.html")
 
     # 7. dsh_plugin stops upward walk at PUBLIC on win32
-    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
-    assert dsh_plugin._is_stop_walk_root(public_dir) is True
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
+
+    monkeypatch.setattr(dsh_plugin_cli.sys, "platform", "win32")
+    assert dsh_plugin_cli.is_stop_walk_root(public_dir) is True
 
     # 8. camp_cite rejects Windows junctions
     class _Refusal(Exception):
