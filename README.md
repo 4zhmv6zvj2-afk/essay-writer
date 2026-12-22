@@ -169,7 +169,7 @@ Every cited source must be opened from a real file on disk inside the essay fold
 | **Grok Bot** | Verified (`MCP 2025-11-25`) | First-run setup / `--attach-mcp` | [src/essay_writer/FIRST-RUN.txt](src/essay_writer/FIRST-RUN.txt) |
 | **Other local stdio MCP hosts** (macOS, Windows & Linux) | Compatible (`MCP 2025-11-25` floor + `2026-07-28`) | Manual `mcpServers` JSON | Below |
 
-Automatic Grok Build Desktop `~/.cursor/mcp.json` configuration via `--attach-mcp` (and the accompanying absolute Python `-P` launch path) is available on `main` following tagged release `v0.19.1`. The latest published release remains `v0.19.1`.
+Automatic Grok Build Desktop `~/.cursor/mcp.json` configuration via `--attach-mcp` and the absolute Python `-P` launch path are included in `v0.19.2`.
 
 Both macOS and Windows 10/11 support the private `essay-writer --set-keys` pop-up. To enable optional search or Decision AI keys via environment variables on Linux (or in headless or locked-down environments), see [docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables](docs/decision-reranker-setup.md#linux-and-windows-non-macos-environment-variables).
 
@@ -304,7 +304,7 @@ Dependency files: `uv.lock` is the developer lockfile, `requirements-ci.txt` pin
 
 From 0.9.19 onward, each GitHub release ships the wheel, the source distribution (`.tar.gz`), `SHA256SUMS`, a `.sigstore.json` bundle for each of those three files, and `provenance.intoto.jsonl`. (Releases 0.9.15 through 0.9.18 shipped only the wheel, sdist, and `SHA256SUMS` without signatures or attestations.)
 
-Download all `0.19.1` release files into one directory (`essay_writer-0.19.1-py3-none-any.whl`, `essay_writer-0.19.1.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
+Download all `0.19.2` release files into one directory (`essay_writer-0.19.2-py3-none-any.whl`, `essay_writer-0.19.2.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
 
 ```bash
 # 1. Verify SHA-256 checksums
@@ -312,16 +312,16 @@ shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # 2. Verify Sigstore signatures against the release workflow identity on main
 cosign verify-blob \
-  --bundle essay_writer-0.19.1-py3-none-any.whl.sigstore.json \
+  --bundle essay_writer-0.19.2-py3-none-any.whl.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.19.1-py3-none-any.whl
+  essay_writer-0.19.2-py3-none-any.whl
 
 cosign verify-blob \
-  --bundle essay_writer-0.19.1.tar.gz.sigstore.json \
+  --bundle essay_writer-0.19.2.tar.gz.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.19.1.tar.gz
+  essay_writer-0.19.2.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
@@ -330,11 +330,11 @@ cosign verify-blob \
   SHA256SUMS
 
 # 3. Verify GitHub build provenance attestations
-gh attestation verify essay_writer-0.19.1-py3-none-any.whl \
+gh attestation verify essay_writer-0.19.2-py3-none-any.whl \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
-gh attestation verify essay_writer-0.19.1.tar.gz \
+gh attestation verify essay_writer-0.19.2.tar.gz \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
@@ -343,7 +343,7 @@ gh attestation verify essay_writer-0.19.1.tar.gz \
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:
 
 ```bash
-git checkout v0.19.1
+git checkout v0.19.2
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild

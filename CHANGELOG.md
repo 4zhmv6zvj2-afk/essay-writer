@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.2 — 2026-12-22
+
+- **Human-only Move to Trash for archived essays** (PRs #631, #633): added the fifth app-only Companion UI tool (`essay_ui_delete_archived`) and a **Move to Trash** button on archived essays in the Companion UI (`ui/sources/`, rebuilt `src/essay_ui/assets/sources.html`, and DSH sidebar bridge); requires an out-of-band native OS confirmation popup (with safe Cancel focus) and moves archived essay folders to the system Trash/Recycle Bin rather than permanently deleting them, with Windows trash checks, scope guards, and updated refusals/docs.
+- **PDF quote grounding & cross-page seam matching** (PR #632): hardened PDF quote normalization and cross-page seam matching across `manuscript_codec.py`, `pdf_grounding_helpers.py`, `cite_open.py`, and `source_relevance.py`, including running-header guards, page-range contiguity bounds aligned with `_parse_page_targets`, hard and Unicode hyphen-wrap guards after negation cues, and DoS bounds.
+- **Grok Build Desktop & CLI support** (PRs #627, #630): updated `--attach-mcp` to configure Grok Build Desktop (`~/.cursor/mcp.json` when `~/.cursor` exists) alongside `~/.grok/config.toml` and launch via an absolute Python `-P` path; documented verified Grok Build Desktop and CLI setup in `README.md`.
+- **Canonical body word counts, advisory labels, & archived-delete hint** (PR #626): unified rendered body word counts across the engine, Word renderer, and Companion UI; labelled advisory checks clearly in the UI and gates; and included the folder path on archived-delete responses.
+- **Research summarize & source resolution fixes** (PR #628): updated `summarize` to use the contract essay question and resolved saved source IDs and DOIs cleanly in `open_source`.
+- **Sample Word output screenshot & docs sync** (PR #634): added `docs/images/word-output-sample.png` to `README.md` and updated the app-only Companion UI tool count from 4 to 5 across `GLOSSARY.md`, `SECURITY.md`, and `docs/testing.md`.
+
 ## 0.19.1 — 2026-12-22
 
 - **DeepSeek Harness (`dsh`) plugin description & npm publish reliability** (PRs #622, #624): updated the shared DeepSeek Harness plugin description (`DSH_PLUGIN_DESCRIPTION`) to a concise 149-character summary that fits community Discover listings without truncation across local bundles, npm `package.json`, and `dsh-market-index.json`; extended the post-publish npm registry visibility poll in `publish-dsh-npm.yml` from 2 minutes to 5 minutes so `dsh-discover` updates complete cleanly on slower npm propagation.
