@@ -1,0 +1,376 @@
+name: Publish PyPI package
+
+# Post-publish workflow for the `essay-writer-mcp` PyPI distribution.
+# Runs only after a GitHub Release is published (or via manual dispatch for an
+# already-published tag) and only when repository variable `ENABLE_PYPI_PUBLISH`
+# is set to `true`. Uses PyPI OIDC Trusted Publishing (no stored tokens).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag to build and publish to PyPI (for example v0.19.2)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  publish-pypi:
+    name: Verify release sdist and publish essay-writer-mcp to PyPI
+    if: ${{ vars.ENABLE_PYPI_PUBLISH == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write  # mint GitHub OIDC token for PyPI Trusted Publishing
+      attestations: read  # allow gh attestation verify to query GitHub build provenance
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Check out the tagged tree
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Verify the tag and published immutable release
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAG}" ]; then
+            echo "::error::No tag supplied; set the workflow_dispatch 'tag' input or publish a release."
+            exit 1
+          fi
+          if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag ${TAG} does not look like a vX.Y.Z release tag."
+            exit 1
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::Tag ${TAG} does not exist in ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+          tag_commit="$(git rev-list -n 1 "refs/tags/${TAG}")"
+          head_commit="$(git rev-parse HEAD)"
+          if [ "${tag_commit}" != "${head_commit}" ]; then
+            echo "::error::Checked-out commit ${head_commit} is not tag ${TAG} (${tag_commit})."
+            exit 1
+          fi
+          default_branch="${DEFAULT_BRANCH}"
+          default_commit="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/${default_branch}" --jq '.object.sha')"
+          if ! git cat-file -e "${default_commit}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "${default_commit}"
+          fi
+          if ! git merge-base --is-ancestor "${head_commit}" "${default_commit}"; then
+            echo "::error::Tagged commit ${head_commit} (${TAG}) is not an ancestor of ${default_branch} (${default_commit})."
+            exit 1
+          fi
+          release_json="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json isDraft,isPrerelease,publishedAt)"
+          is_draft="$(printf '%s' "${release_json}" | jq -r '.isDraft')"
+          is_prerelease="$(printf '%s' "${release_json}" | jq -r '.isPrerelease')"
+          published_at="$(printf '%s' "${release_json}" | jq -r '.publishedAt // ""')"
+          if [ "${is_draft}" != "false" ] || [ "${is_prerelease}" != "false" ]; then
+            echo "::error::Release ${TAG} must be a published, non-draft, non-prerelease release (isDraft=${is_draft}, isPrerelease=${is_prerelease})."
+            exit 1
+          fi
+          if [ -z "${published_at}" ]; then
+            echo "::error::Release ${TAG} has no publishedAt timestamp."
+            exit 1
+          fi
+          echo "Verified published release ${TAG} (publishedAt=${published_at})."
+
+      - name: Set up Python 3.12.13
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.13"
+
+      - name: Verify release version against pyproject.toml
+        run: |
+          set -euo pipefail
+          python tools/check_release_version.py --tag "${TAG}"
+          release_version="$(python -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))['project']['version'])")"
+          if [[ ! "${release_version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || [ "v${release_version}" != "${TAG}" ]; then
+            echo "::error::pyproject.toml version (${release_version}) does not match tag ${TAG}."
+            exit 1
+          fi
+          echo "RELEASE_VERSION=${release_version}" >> "$GITHUB_ENV"
+          echo "Verified RELEASE_VERSION=${release_version}."
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
+        with:
+          cosign-release: "v3.1.5"
+
+      - name: Download published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets_dir="$RUNNER_TEMP/release-assets"
+          rm -rf "${assets_dir}"
+          mkdir -p "${assets_dir}"
+          sdist_name="essay_writer-${RELEASE_VERSION}.tar.gz"
+          gh release download "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --dir "${assets_dir}" \
+            --pattern "${sdist_name}" \
+            --pattern "${sdist_name}.sigstore.json" \
+            --pattern "SHA256SUMS" \
+            --pattern "SHA256SUMS.sigstore.json"
+          for required in "${sdist_name}" "${sdist_name}.sigstore.json" "SHA256SUMS" "SHA256SUMS.sigstore.json"; do
+            if [ ! -f "${assets_dir}/${required}" ] || [ ! -s "${assets_dir}/${required}" ]; then
+              echo "::error::Published release ${TAG} is missing required asset ${required}."
+              exit 1
+            fi
+          done
+          ls -l "${assets_dir}"
+
+      - name: Verify release asset signatures, provenance, and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          assets_dir="$RUNNER_TEMP/release-assets"
+          sdist_name="essay_writer-${RELEASE_VERSION}.tar.gz"
+          sdist_path="${assets_dir}/${sdist_name}"
+          sums_path="${assets_dir}/SHA256SUMS"
+
+          cosign verify-blob \
+            --bundle "${sdist_path}.sigstore.json" \
+            --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${sdist_path}"
+
+          cosign verify-blob \
+            --bundle "${sums_path}.sigstore.json" \
+            --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${sums_path}"
+
+          verified_attestation="false"
+          for attempt in 1 2 3 4 5; do
+            if gh attestation verify "${sdist_path}" \
+              --repo 4zhmv6zvj2-afk/essay-writer \
+              --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
+              --source-ref refs/heads/main; then
+              verified_attestation="true"
+              break
+            fi
+            echo "::warning::build provenance for ${sdist_name} did not verify (attempt ${attempt}); retrying"
+            sleep 10
+          done
+          if [ "${verified_attestation}" != "true" ]; then
+            echo "::error::Build provenance attestation for ${sdist_name} did not verify."
+            exit 1
+          fi
+
+          escaped_sdist="${sdist_name//./\\.}"
+          matched_line="$(grep -E "^[0-9a-f]{64}[[:space:]]+\*?${escaped_sdist}$" "${sums_path}")"
+          if [ -z "${matched_line}" ] || [ "$(printf '%s\n' "${matched_line}" | wc -l)" -ne 1 ]; then
+            echo "::error::Expected exactly one SHA256SUMS entry for ${sdist_name}."
+            exit 1
+          fi
+          (
+            cd "${assets_dir}"
+            printf '%s\n' "${matched_line}" | sha256sum -c -
+          )
+          verified_sha="$(printf '%s\n' "${matched_line}" | awk '{print $1}')"
+          if [[ ! "${verified_sha}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::Parsed sdist SHA-256 (${verified_sha}) is malformed."
+            exit 1
+          fi
+          echo "Verified ${sdist_name} (sha256=${verified_sha})."
+
+      - name: Install hash-pinned build tooling
+        run: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements-build.txt
+
+      - name: Stage sdist and build essay-writer-mcp distribution
+        run: |
+          set -euo pipefail
+          assets_dir="$RUNNER_TEMP/release-assets"
+          sdist_path="${assets_dir}/essay_writer-${RELEASE_VERSION}.tar.gz"
+          src_root="$RUNNER_TEMP/pypi-src"
+          dist_dir="$RUNNER_TEMP/pypi-dist"
+          rm -rf "${src_root}" "${dist_dir}"
+          mkdir -p "${src_root}" "${dist_dir}"
+
+          python - "${sdist_path}" "${src_root}" "${RELEASE_VERSION}" <<'PY_EXTRACT'
+          import pathlib
+          import sys
+          import tarfile
+
+          sdist_path = pathlib.Path(sys.argv[1])
+          dest_root = pathlib.Path(sys.argv[2])
+          version = sys.argv[3]
+          expected_root = f"essay_writer-{version}"
+
+          with tarfile.open(sdist_path, "r:gz") as archive:
+              members = archive.getmembers()
+              if not members:
+                  sys.exit("::error::Verified sdist archive is empty.")
+              for member in members:
+                  parts = pathlib.PurePosixPath(member.name).parts
+                  if not parts or parts[0] != expected_root or ".." in parts:
+                      sys.exit(f"::error::Unexpected archive member path: {member.name!r}")
+                  if member.issym() or member.islnk() or member.isdev():
+                      sys.exit(f"::error::Disallowed link or device member in sdist: {member.name!r}")
+              archive.extractall(dest_root, filter="data")
+
+          extracted = dest_root / expected_root
+          if not extracted.is_dir():
+              sys.exit(f"::error::Expected extracted directory {extracted} does not exist.")
+          PY_EXTRACT
+
+          staged_src="${src_root}/essay_writer-${RELEASE_VERSION}"
+
+          python - "${staged_src}" "${RELEASE_VERSION}" <<'PY_REWRITE'
+          import copy
+          import pathlib
+          import re
+          import sys
+          import tomllib
+
+          src_dir = pathlib.Path(sys.argv[1])
+          expected_version = sys.argv[2]
+          pyproject_path = src_dir / "pyproject.toml"
+          readme_path = src_dir / "README.md"
+
+          readme_text = readme_path.read_text(encoding="utf-8")
+          marker = "mcp-name: io.github.4zhmv6zvj2-afk/essay-writer"
+          if marker not in readme_text:
+              sys.exit(f"::error::README.md is missing required marker {marker!r}.")
+
+          raw = pyproject_path.read_text(encoding="utf-8")
+          old_data = tomllib.loads(raw)
+          project = old_data.get("project")
+          if not isinstance(project, dict):
+              sys.exit("::error::pyproject.toml is missing [project] table.")
+          if project.get("name") != "essay-writer":
+              sys.exit(f"::error::Expected [project].name == 'essay-writer', got {project.get('name')!r}.")
+          if project.get("version") != expected_version:
+              sys.exit(
+                  f"::error::Expected [project].version == {expected_version!r}, got {project.get('version')!r}."
+              )
+
+          lines = raw.splitlines(keepends=True)
+          table_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
+          name_re = re.compile(r'^(?P<prefix>name\s*=\s*)"essay-writer"(?P<suffix>\s*(?:#.*)?\r?\n?)$')
+
+          project_headers = [
+              idx
+              for idx, line in enumerate(lines)
+              if (m := table_re.match(line)) is not None and m.group(1).strip() == "project"
+          ]
+          if len(project_headers) != 1:
+              sys.exit(f"::error::Expected exactly one [project] header, found {len(project_headers)}.")
+
+          start = project_headers[0] + 1
+          end = len(lines)
+          for idx in range(start, len(lines)):
+              if table_re.match(lines[idx]) is not None:
+                  end = idx
+                  break
+
+          matches = [idx for idx in range(start, end) if name_re.match(lines[idx]) is not None]
+          if len(matches) != 1:
+              sys.exit(
+                  f"::error::Expected exactly one name = \"essay-writer\" line in [project], found {len(matches)}."
+              )
+
+          target_idx = matches[0]
+          match = name_re.match(lines[target_idx])
+          assert match is not None
+          lines[target_idx] = f'{match.group("prefix")}"essay-writer-mcp"{match.group("suffix")}'
+          updated = "".join(lines)
+
+          new_data = tomllib.loads(updated)
+          expected_data = copy.deepcopy(old_data)
+          expected_data["project"]["name"] = "essay-writer-mcp"
+          if new_data != expected_data:
+              sys.exit("::error::Rewritten pyproject.toml changed unexpected fields.")
+
+          pyproject_path.write_text(updated, encoding="utf-8")
+          print(f"Rewrote [project].name to 'essay-writer-mcp' for version {expected_version}.")
+          PY_REWRITE
+
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          python -m build --no-isolation --outdir "${dist_dir}" "${staged_src}"
+
+          expected_wheel="essay_writer_mcp-${RELEASE_VERSION}-py3-none-any.whl"
+          expected_sdist="essay_writer_mcp-${RELEASE_VERSION}.tar.gz"
+          actual_count="$(find "${dist_dir}" -mindepth 1 -maxdepth 1 | wc -l)"
+          if [ "${actual_count}" -ne 2 ] || [ ! -f "${dist_dir}/${expected_wheel}" ] || [ ! -f "${dist_dir}/${expected_sdist}" ]; then
+            echo "::error::Expected exactly ${expected_wheel} and ${expected_sdist} in ${dist_dir}."
+            ls -la "${dist_dir}"
+            exit 1
+          fi
+
+          python - "${dist_dir}/${expected_wheel}" "${dist_dir}/${expected_sdist}" "${RELEASE_VERSION}" <<'PY_VERIFY'
+          import email.parser
+          import pathlib
+          import sys
+          import tarfile
+          import zipfile
+
+          wheel_path = pathlib.Path(sys.argv[1])
+          sdist_path = pathlib.Path(sys.argv[2])
+          expected_version = sys.argv[3]
+          marker = "mcp-name: io.github.4zhmv6zvj2-afk/essay-writer"
+
+          with zipfile.ZipFile(wheel_path, "r") as zf:
+              meta_names = [
+                  name for name in zf.namelist()
+                  if name.endswith(".dist-info/METADATA") and len(name.split("/")) == 2
+              ]
+              if len(meta_names) != 1:
+                  sys.exit(f"::error::Expected 1 wheel METADATA file, found {meta_names}.")
+              meta_text = zf.read(meta_names[0]).decode("utf-8")
+              msg = email.parser.Parser().parsestr(meta_text)
+              if msg.get("Name") != "essay-writer-mcp":
+                  sys.exit(f"::error::Wheel Name mismatch: {msg.get('Name')!r}")
+              if msg.get("Version") != expected_version:
+                  sys.exit(f"::error::Wheel Version mismatch: {msg.get('Version')!r}")
+              if marker not in (msg.get_payload() or ""):
+                  sys.exit(f"::error::Wheel METADATA description is missing {marker!r}.")
+
+          with tarfile.open(sdist_path, "r:gz") as tf:
+              pkg_infos = [
+                  m for m in tf.getmembers()
+                  if m.name.endswith("/PKG-INFO") and len(m.name.split("/")) == 2
+              ]
+              if len(pkg_infos) != 1:
+                  sys.exit(f"::error::Expected 1 sdist PKG-INFO file, found {[m.name for m in pkg_infos]}.")
+              extracted = tf.extractfile(pkg_infos[0])
+              assert extracted is not None
+              info_text = extracted.read().decode("utf-8")
+              msg = email.parser.Parser().parsestr(info_text)
+              if msg.get("Name") != "essay-writer-mcp":
+                  sys.exit(f"::error::Sdist Name mismatch: {msg.get('Name')!r}")
+              if msg.get("Version") != expected_version:
+                  sys.exit(f"::error::Sdist Version mismatch: {msg.get('Version')!r}")
+              if marker not in (msg.get_payload() or ""):
+                  sys.exit(f"::error::Sdist PKG-INFO description is missing {marker!r}.")
+
+          print(f"Verified wheel and sdist metadata for essay-writer-mcp=={expected_version}.")
+          PY_VERIFY
+
+      - name: Publish essay-writer-mcp to PyPI via OIDC Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
+        with:
+          packages-dir: ${{ runner.temp }}/pypi-dist
+          attestations: true
+          skip-existing: false
