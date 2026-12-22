@@ -21,7 +21,7 @@ Secret files are written atomically via `replace_secret_bytes` (`tempfile.mkstem
 
 A read has a connect timeout and a read timeout. The default is 20 seconds for both. A GET or HEAD retries a timeout, a DNS failure, a dropped connection, HTTP 429, or HTTP 500, 502, 503, 504, or 529. It tries three times. The wait doubles from a twentieth of a second and adds a small jitter from the clock. A POST, and any other write, tries once. A retry and the fallback after the last try are recorded in incident.jsonl. The student is not stopped. The message names the next step, such as trying the look-up again or using a direct link or a smaller file.
 
-A response over the byte cap is not returned in part. A redirect stops after three hops. A page cursor that repeats stops the gather. The page cap stops a cursor that keeps changing. None of these write a partial sequence file. The bytes already on disk stay until a later successful save.
+A response over the byte cap is not returned in part. A redirect stops after six hops (allowing one-way `http` → `https` upgrades and blocking `https` → `http` downgrades). A page cursor that repeats stops the gather. The page cap stops a cursor that keeps changing. None of these write a partial sequence file. The bytes already on disk stay until a later successful save.
 
 ## A sequence saved by an earlier 0.9 or 0.10 release
 
@@ -32,7 +32,7 @@ When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loade
 From the repository root, on the commit you are about to call the release:
 
 ```bash
-uv run python tools/check_release_version.py --tag v0.18.1
+uv run python tools/check_release_version.py --tag v0.19.0
 uv run essay-writer --health
 ```
 
