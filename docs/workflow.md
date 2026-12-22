@@ -50,7 +50,7 @@ Every new essay moves through five deterministic phases tracked inside one `sequ
 
 ## Companion UI (MCP App)
 
-On MCP App–capable hosts (such as Antigravity App), bare `essay-writer` also serves the 4-tab SEP-1865 Companion UI resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) backed by four app-only tools (`visibility: ["app"]`): `essay_ui_sources_state` (**Progress & Review** and **Citations & Sources**), `essay_ui_writing_sheet` (**Writing Sheet**), `essay_ui_draft_state` and `essay_ui_draft_edit_sentence` (**Draft**). It features a split module selector with an auto-hiding version selector, automatic light/dark theme sync, 3-language UI chrome (`en`, `zh-HK` / `yue`, `zh-CN`), and citation-locked inline sentence editing (`expected_ir_sha256`). See `docs/companion-ui.md` for screenshots and details.
+On MCP App–capable hosts (such as Antigravity App), bare `essay-writer` also serves the 4-tab SEP-1865 Companion UI resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) backed by five app-only tools (`visibility: ["app"]`): `essay_ui_sources_state` (**Progress & Review** and **Citations & Sources**), `essay_ui_writing_sheet` (**Writing Sheet**), `essay_ui_draft_state` and `essay_ui_draft_edit_sentence` (**Draft**), and `essay_ui_delete_archived` (human-confirmed Move to Trash / Recycle Bin for archived essays). It features a split module selector with an auto-hiding version selector, automatic light/dark theme sync, 3-language UI chrome (`en`, `zh-HK` / `yue`, `zh-CN`), and citation-locked inline sentence editing (`expected_ir_sha256`). See `docs/companion-ui.md` for screenshots and details.
 
 ## Single-database persistence & previous-version safety
 

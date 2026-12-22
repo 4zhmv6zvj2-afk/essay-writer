@@ -41,6 +41,11 @@ from essay_writer.domain.ir import (
     ReviewVerdict,
 )
 from essay_writer.engine.evidence_verify import resolve_verified_pdf_uri
+from essay_writer.engine.ui_delete_archived import (
+    ArchivedTrashError,
+    compute_archived_trash_plan,
+    desktop_trash_supported,
+)
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,
@@ -1150,7 +1155,26 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         ui_language=ui_lang,
         decision_checks=decision_checks_dict,
     )
-    payload = replace(base_payload, activity=activity)
+    can_trash_archived = False
+    trash_scope = ""
+    trash_state_sha256 = ""
+    if (selected.is_effectively_archived or version_archived) and desktop_trash_supported():
+        try:
+            trash_plan = compute_archived_trash_plan(seq_id)
+            can_trash_archived = True
+            trash_scope = trash_plan.scope
+            trash_state_sha256 = trash_plan.state_sha256
+        except (ArchivedTrashError, OSError, ValueError):
+            can_trash_archived = False
+            trash_scope = ""
+            trash_state_sha256 = ""
+    payload = replace(
+        base_payload,
+        activity=activity,
+        can_trash_archived=can_trash_archived,
+        trash_scope=trash_scope,
+        trash_state_sha256=trash_state_sha256,
+    )
     source_count = payload.counts.total
     summary = (
         f"Loaded {source_count} source(s) for {seq_id} "

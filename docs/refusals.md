@@ -77,6 +77,11 @@ The where column is a file name. The test owns the codes.
 | rubric-numeric-score-forbidden | (built at the tool) | refuse | Rewrite the examiner feedback in plain qualitative language tied to the rubric criteria without marks out of 100 or predicted grades, then record the verdict again. | mcp/common.py |
 | evidence-source-in-use | (built at the tool) | refuse | Remove or replace citations to that source in your argument plan or saved draft first, then try removing the source again. | mcp/tool_research.py |
 | review-stale-draft | (built at the tool) | refuse | Inspect the latest saved draft again, then record the review outcome. | mcp/tool_review.py |
+| not-archived | (built at the tool) | refuse | Archive this essay first if you want to remove it. | engine/ui_delete_archived.py |
+| stale-trash-state | (built at the tool) | refuse | Refresh the Companion UI and review the essay before trying again. | engine/ui_delete_archived.py |
+| desktop-confirmation-unavailable | (built at the tool) | refuse | Remove the archived essay folder manually in Finder or File Explorer if you want it gone. | engine/ui_delete_archived.py |
+| delete-confirmation-in-progress | (built at the tool) | refuse | Finish or cancel the open confirmation dialog first. | engine/ui_delete_archived.py |
+| delete-confirmation-cooldown | (built at the tool) | refuse | Wait a few seconds, then click Move to Trash again if you still want to remove it. | engine/ui_delete_archived.py |
 
 ## vNext MCP `error_code` and `WorkflowGateError` refusals
 
@@ -104,3 +109,8 @@ The live 8-tool MCP surface (`server_vnext.py` and per-tool handlers under `src/
 - `archive-failed` / `unarchive-failed` / `check-refused` / `convert-refused` / `compile-error` / `unexpected-error` (`mcp/tool_project.py`, `mcp/tool_camp_cite.py`, `mcp/common.py`) — Fallback error codes emitted when an archive/unarchive refusal, `camp_cite` check/convert refusal, `CompileError`, or unhandled exception lacks a more specific code; follow the returned `next_step` message.
 - `citation-marker-not-allowed` (`engine/ui_draft.py`, `mcp/tool_ui_draft.py`) — In-app Draft sentence edits preserve locked citations and reject raw or forged `@S#` citation markers inside edited prose; remove the marker and save again.
 - `stale-draft` (`engine/ui_draft.py`, `mcp/tool_ui_draft.py`) — In-app Draft sentence edit carried an `expected_ir_sha256` hash that no longer matches the latest saved draft; refresh the **Draft** tab and reapply your edit.
+- `not-archived` (`engine/ui_delete_archived.py`, `mcp/tool_ui_delete_archived.py`, also recorded via `note()` above) — Human-only Trash refused an active (non-archived) essay; archive the essay first if you want to remove it.
+- `stale-trash-state` (`engine/ui_delete_archived.py`, `mcp/tool_ui_delete_archived.py`, also recorded via `note()` above) — `expected_state_sha256` or on-disk essay state changed before or during the native confirmation dialog; refresh the Companion UI and try again.
+- `desktop-confirmation-unavailable` (`engine/ui_delete_archived.py`, `mcp/tool_ui_delete_archived.py`, also recorded via `note()` above) — Native OS confirmation dialog is unavailable, headless, timed out, or restricted by device policy; remove the archived folder manually in Finder or File Explorer.
+- `delete-confirmation-in-progress` (`engine/ui_delete_archived.py`, `mcp/tool_ui_delete_archived.py`, also recorded via `note()` above) — Another archived-essay confirmation dialog is already open; finish or cancel it first.
+- `delete-confirmation-cooldown` (`engine/ui_delete_archived.py`, `mcp/tool_ui_delete_archived.py`, also recorded via `note()` above) — Short cooldown after a canceled or timed-out confirmation dialog; wait a few seconds and try again.

@@ -64,6 +64,35 @@
   },
   "writer_app_tools": [
     {
+      "name": "essay_ui_delete_archived",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "essay_id": {
+          "type": "string"
+        },
+        "expected_state_sha256": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "essay_id",
+        "expected_state_sha256"
+      ],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
       "name": "essay_ui_draft_edit_sentence",
       "output_properties": [
         "action",
