@@ -158,9 +158,10 @@ Every cited source must be opened from a real file on disk inside the essay fold
 - **Not a submission service.**
 - **Not a hosted service.** There is no central server, user account, or bundled API key; it runs locally as an MCP process.
 - **Not a general-purpose Word processor or reference manager.**
-- **Not on PyPI.** Releases ship as source archives and verifiable build artifacts on GitHub.
 
 ## Manual setup and updates
+
+Releases ship on GitHub (verifiable reproducible source/wheel archives) and on PyPI as [`essay-writer-mcp`](https://pypi.org/project/essay-writer-mcp/) (`uvx essay-writer-mcp` or `pip install essay-writer-mcp`). The listing is also published to the Official MCP Registry (`io.github.4zhmv6zvj2-afk/essay-writer`).
 
 | Host | Protocol / status | Attach method | Guide |
 | --- | --- | --- | --- |
