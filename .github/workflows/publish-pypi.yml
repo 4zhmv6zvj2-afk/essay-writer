@@ -322,8 +322,10 @@ jobs:
           python - "${dist_dir}/${expected_wheel}" "${dist_dir}/${expected_sdist}" "${RELEASE_VERSION}" <<'PY_VERIFY'
           import configparser
           import email.parser
+          import importlib.metadata
           import pathlib
           import posixpath
+          import re
           import stat
           import sys
           import tarfile
@@ -344,7 +346,7 @@ jobs:
 
 
           def _normalize_archive_path(raw_name: str, archive_label: str) -> str:
-              if not raw_name or "\\" in raw_name or raw_name.startswith("/"):
+              if not raw_name or "\x00" in raw_name or "\\" in raw_name or raw_name.startswith("/"):
                   sys.exit(f"::error::Invalid {archive_label} member path: {raw_name!r}")
               raw_parts = raw_name.split("/")
               if ".." in raw_parts:
@@ -353,6 +355,21 @@ jobs:
               if norm in ("", ".") or norm.startswith("/"):
                   sys.exit(f"::error::Invalid normalized {archive_label} member path: {raw_name!r}")
               return norm
+
+
+          def _check_parent_prefix_collisions(
+              seen_files: dict[str, str], seen_dirs: set[str], archive_label: str
+          ) -> None:
+              parent_prefixes: set[str] = set()
+              for key in (*seen_files.keys(), *seen_dirs):
+                  parts = key.split("/")
+                  for idx in range(1, len(parts)):
+                      parent_prefixes.add("/".join(parts[:idx]))
+              for key, orig in seen_files.items():
+                  if key in parent_prefixes:
+                      sys.exit(
+                          f"::error::{archive_label} file path collides with parent directory prefix: {orig!r}."
+                      )
 
 
           def _read_zip_utf8(zf: zipfile.ZipFile, info: zipfile.ZipInfo, label: str) -> str:
@@ -420,6 +437,7 @@ jobs:
                       )
                   seen_wheel_files[key] = raw_name
                   wheel_files[norm] = info
+              _check_parent_prefix_collisions(seen_wheel_files, seen_wheel_dirs, "Wheel")
 
               expected_meta = f"{expected_dist_info}/METADATA"
               expected_ep = f"{expected_dist_info}/entry_points.txt"
@@ -452,6 +470,26 @@ jobs:
               if ep_info is None:
                   sys.exit(f"::error::Wheel is missing required {expected_ep!r}.")
               ep_text = _read_zip_utf8(zf, ep_info, f"wheel {expected_ep}")
+              ep_text_norm = ep_text.replace("\r\n", "\n")
+              if re.search(r"[\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", ep_text_norm):
+                  sys.exit(
+                      "::error::Wheel entry_points.txt contains disallowed line-separator control character."
+                  )
+              raw_nonempty = [
+                  line
+                  for line in ep_text_norm.split("\n")
+                  if line.strip() and not line.lstrip().startswith("#")
+              ]
+              if not raw_nonempty or raw_nonempty[0] != "[console_scripts]":
+                  sys.exit(
+                      "::error::Wheel entry_points.txt first non-comment line must be literal "
+                      f"'[console_scripts]' (got {raw_nonempty[0] if raw_nonempty else None!r})."
+                  )
+              for line in raw_nonempty[1:]:
+                  if line.startswith("[") or line[0].isspace():
+                      sys.exit(
+                          f"::error::Disallowed header or indented line in wheel entry_points.txt: {line!r}."
+                      )
               parser = configparser.ConfigParser(
                   interpolation=None,
                   strict=True,
@@ -461,7 +499,7 @@ jobs:
               )
               parser.optionxform = str
               try:
-                  parser.read_string(ep_text)
+                  parser.read_string(ep_text_norm)
               except configparser.Error as exc:
                   sys.exit(f"::error::Failed to parse wheel entry_points.txt: {exc!r}")
               if parser.defaults():
@@ -480,6 +518,14 @@ jobs:
                   sys.exit(
                       f"::error::Wheel [console_scripts] mismatch: expected {expected_scripts!r}, "
                       f"got {ep_scripts!r}."
+                  )
+              parsed_eps = list(importlib.metadata.EntryPoints._from_text(ep_text_norm))
+              expected_ep_tuples = sorted(("console_scripts", k, v) for k, v in expected_scripts.items())
+              actual_ep_tuples = sorted((ep.group, ep.name, ep.value) for ep in parsed_eps)
+              if actual_ep_tuples != expected_ep_tuples:
+                  sys.exit(
+                      "::error::importlib.metadata parsed entry_points.txt mismatch: "
+                      f"expected {expected_ep_tuples!r}, got {actual_ep_tuples!r}."
                   )
 
           with tarfile.open(sdist_path, "r:gz") as tf:
@@ -515,6 +561,7 @@ jobs:
                       )
                   seen_tar_files[key] = raw_name
                   tar_files[norm] = member
+              _check_parent_prefix_collisions(seen_tar_files, seen_tar_dirs, "Sdist")
 
               expected_pkg_info = f"{expected_root}/PKG-INFO"
               expected_pyproject = f"{expected_root}/pyproject.toml"
@@ -541,15 +588,21 @@ jobs:
               project = pyp_data.get("project")
               if not isinstance(project, dict):
                   sys.exit(f"::error::Sdist {expected_pyproject} is missing [project] table.")
+              for forbidden_key in ("gui-scripts", "entry-points"):
+                  if forbidden_key in project:
+                      sys.exit(
+                          f"::error::Sdist {expected_pyproject} must not define [project].{forbidden_key}."
+                      )
+              forbidden_dynamic = {"scripts", "gui-scripts", "entry-points"}
               dynamic = project.get("dynamic")
               if dynamic is not None and (
                   not isinstance(dynamic, list)
                   or not all(isinstance(item, str) for item in dynamic)
-                  or any(item.casefold() == "scripts" for item in dynamic)
+                  or any(item.casefold() in forbidden_dynamic for item in dynamic)
               ):
                   sys.exit(
-                      f"::error::Sdist {expected_pyproject} must not declare 'scripts' in "
-                      f"[project].dynamic (got {dynamic!r})."
+                      f"::error::Sdist {expected_pyproject} must not declare scripts/gui-scripts/entry-points "
+                      f"in [project].dynamic (got {dynamic!r})."
                   )
               scripts = project.get("scripts")
               if not isinstance(scripts, dict) or scripts != expected_scripts:
