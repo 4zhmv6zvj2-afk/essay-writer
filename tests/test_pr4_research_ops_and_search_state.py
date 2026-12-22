@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import setup_workspace
+from helpers import setup_workspace, write_standard_pdf
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -1167,3 +1167,105 @@ def test_check_sequence_pdfs_and_open_sequence_source_route_through_research_ops
         open_sequence_source(store, "uploads/OPN9001/missing.txt")
     with pytest.raises(ValueError):
         open_sequence_source(store, "../outside.txt")
+
+
+def test_open_sequence_source_resolves_source_id_and_doi_with_path_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    seq_id = "OPN9002-1"
+    sequence_dir("OPN9002", 1).mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(seq_id)
+    store.save_contract(_sample_contract(), actor="student")
+
+    pdf_rel = "uploads/OPN9002/bus-study-2024.pdf"
+    write_standard_pdf(
+        ws,
+        pdf_rel,
+        [
+            [
+                "Bus Headway Reliability Trial",
+                "Randomised controlled trial across 300 urban bus corridors.",
+            ]
+        ],
+    )
+    doi_dl = "10.1007/bus-dl-only-2024"
+    dl_state = empty_download_state()
+    dl_state["papers"].append(
+        {
+            "url": "https://example.org/bus-study-2024.pdf",
+            "path": pdf_rel,
+            "bucket": "paper",
+            "doi": doi_dl,
+            "title": "Bus Headway Reliability Trial",
+        }
+    )
+    save_download_state(seq_id, dl_state)
+
+    # (a) Resolves raw DOI and https://doi.org/... URL from download-run.json BEFORE save_evidence.
+    for doi_query in (doi_dl, f"https://doi.org/{doi_dl.upper()}"):
+        opened_dl = open_sequence_source(store, doi_query, offset=0, max_chars=2000)
+        assert opened_dl.data["locator"] == pdf_rel
+        assert "randomised controlled trial" in str(opened_dl.data["text"]).lower()
+        assert isinstance(opened_dl.data["study_quality"], dict)
+
+    # (b) After save_evidence, resolves saved source_id (exact & lowercase) and saved-evidence DOI.
+    doi_saved = "10.1007/bus-saved-2024"
+    save_verified_evidence(
+        store,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Bus Headway Reliability Trial",
+                    authors=("Smith, A.",),
+                    year="2024",
+                    doi=doi_saved,
+                    locator=pdf_rel,
+                    file_sha256="",
+                ),
+            )
+        ),
+        providers=_make_fake_providers(),
+    )
+    for query in ("S1", "s1", doi_saved, f"https://doi.org/{doi_saved.upper()}"):
+        opened = open_sequence_source(store, query, offset=0, max_chars=2000)
+        assert opened.data["locator"] == pdf_rel
+        assert "randomised controlled trial" in str(opened.data["text"]).lower()
+        assert isinstance(opened.data["study_quality"], dict)
+
+    # (c) MCP open_source accepts S1 cleanly and mentions source ID / DOI when locator is missing.
+    mcp_ok = tool_research.handle_research(
+        {"action": "open_source", "essay_id": seq_id, "locator": "S1"},
+        providers=_make_fake_providers(),
+    )
+    assert mcp_ok.is_error is False
+    with pytest.raises(ValueError, match=r"saved source ID.*DOI"):
+        tool_research.handle_research(
+            {"action": "open_source", "essay_id": seq_id},
+            providers=_make_fake_providers(),
+        )
+
+    # (d) Security boundaries: traversal, symlink, and tampered download-run.json path are refused.
+    with pytest.raises(ValueError):
+        open_sequence_source(store, "../outside.pdf")
+
+    outside = tmp_path / "outside-secret.txt"
+    outside.write_text("secret", encoding="utf-8")
+    link_path = ws / "uploads" / "OPN9002" / "escape-link.txt"
+    link_path.symlink_to(outside)
+    with pytest.raises(ValueError):
+        open_sequence_source(store, "uploads/OPN9002/escape-link.txt")
+
+    tampered = empty_download_state()
+    tampered["papers"].append(
+        {
+            "url": "https://example.org/tampered.pdf",
+            "path": "../outside-secret.txt",
+            "bucket": "paper",
+            "doi": "10.1007/tampered-2024",
+        }
+    )
+    save_download_state(seq_id, tampered)
+    with pytest.raises(ValueError):
+        open_sequence_source(store, "10.1007/tampered-2024")

@@ -814,6 +814,38 @@ def ship_annotation_issues(
     return issues
 
 
+def _vnext_contract_question_and_plan(essay_id: str) -> tuple[str | None, str | None]:
+    """Return saved vNext contract question and plan text, if present."""
+    if not isinstance(essay_id, str) or not essay_id.strip():
+        return None, None
+    try:
+        store = SequenceStore(essay_id.strip(), read_only=True)
+        if not store.exists():
+            return None, None
+        contract = store.load_contract()
+        graph = store.load_claim_graph()
+    except Exception:
+        return None, None
+    question = (
+        contract.question.strip() if contract is not None and contract.question.strip() else None
+    )
+    plan_parts: list[str] = []
+    if graph is not None:
+        if graph.thesis_or_purpose.strip():
+            plan_parts.append(graph.thesis_or_purpose.strip())
+        for node in graph.nodes:
+            if node.claim_text.strip():
+                plan_parts.append(node.claim_text.strip())
+    elif contract is not None:
+        for heading in contract.required_headings:
+            if heading.strip():
+                plan_parts.append(heading.strip())
+    if not plan_parts and question:
+        plan_parts.append(question)
+    plan = "\n".join(plan_parts) if plan_parts else None
+    return question, plan
+
+
 def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str]) -> dict[str, Any]:
     """Write the annotated bibliography pack. Called only after confirm."""
 
@@ -853,9 +885,27 @@ def ship_4a(essay_id: str, sources: list[dict[str, Any]], notes: dict[str, str])
     )
     leftovers = bibliography_leftovers(bibliography, pdfs, opened)
 
-    held = download_hold(essay_id, sources)
-    failures = rows_for_download(essay_id, failures, sources)
-    leftovers = rows_for_download(essay_id, leftovers, sources)
+    vnext_question, vnext_plan = _vnext_contract_question_and_plan(essay_id)
+    held = download_hold(
+        essay_id,
+        sources,
+        question_override=vnext_question,
+        plan_override=vnext_plan,
+    )
+    failures = rows_for_download(
+        essay_id,
+        failures,
+        sources,
+        question_override=vnext_question,
+        plan_override=vnext_plan,
+    )
+    leftovers = rows_for_download(
+        essay_id,
+        leftovers,
+        sources,
+        question_override=vnext_question,
+        plan_override=vnext_plan,
+    )
     listed = write_download_list(
         essay_id,
         failures,

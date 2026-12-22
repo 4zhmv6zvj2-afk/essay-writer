@@ -296,7 +296,13 @@ def return_sentence(essay_id: str, step: str) -> str:
     return f"{gap} Go back and confirm the essay question before any papers are downloaded."
 
 
-def choose_downloads(essay_id: str, works: list[dict[str, Any]]) -> dict[str, Any]:
+def choose_downloads(
+    essay_id: str,
+    works: list[dict[str, Any]],
+    *,
+    question_override: str | None = None,
+    plan_override: str | None = None,
+) -> dict[str, Any]:
     """Full list, question filter, then the plan shortlist used for downloads.
 
     A missing question or a missing plan does not use the full gather as
@@ -311,7 +317,11 @@ def choose_downloads(essay_id: str, works: list[dict[str, Any]]) -> dict[str, An
     if not isinstance(maximum, int) or isinstance(maximum, bool):
         maximum = None
     question = _question_text(essay_id)
+    if not question and isinstance(question_override, str) and question_override.strip():
+        question = " ".join(question_override.split())
     plan = _plan_text(essay_id)
+    if not plan and isinstance(plan_override, str) and plan_override.strip():
+        plan = plan_override.strip()
     step = missing_step(question, plan)
     if step is not None:
         return {
@@ -346,7 +356,13 @@ def choose_downloads(essay_id: str, works: list[dict[str, Any]]) -> dict[str, An
     }
 
 
-def download_hold(essay_id: str, works: list[dict[str, Any]]) -> dict[str, Any] | None:
+def download_hold(
+    essay_id: str,
+    works: list[dict[str, Any]],
+    *,
+    question_override: str | None = None,
+    plan_override: str | None = None,
+) -> dict[str, Any] | None:
     """Student return when the download set cannot be chosen yet.
 
     None when the confirmed question and the stage 3 plan are both present.
@@ -354,7 +370,12 @@ def download_hold(essay_id: str, works: list[dict[str, Any]]) -> dict[str, Any] 
     question or a plan, and it does not fetch a file.
     """
 
-    choice = choose_downloads(essay_id, works)
+    choice = choose_downloads(
+        essay_id,
+        works,
+        question_override=question_override,
+        plan_override=plan_override,
+    )
     step = choice.get("return_to")
     if choice.get("ready") is True or not isinstance(step, str):
         return None
@@ -380,13 +401,21 @@ def rows_for_download(
     essay_id: str,
     rows: list[dict[str, Any]],
     works: list[dict[str, Any]],
+    *,
+    question_override: str | None = None,
+    plan_override: str | None = None,
 ) -> list[dict[str, Any]]:
     """Rows from ``rows`` that belong to the download shortlist of ``works``.
 
     A missing question or a missing plan yields no rows. The full gather is
     not returned as the download set.
     """
-    choice = choose_downloads(essay_id, works)
+    choice = choose_downloads(
+        essay_id,
+        works,
+        question_override=question_override,
+        plan_override=plan_override,
+    )
     picked = [item for item in rows if isinstance(item, dict)]
     if not choice["ready"]:
         return []

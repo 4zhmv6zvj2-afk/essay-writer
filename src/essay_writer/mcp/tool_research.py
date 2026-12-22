@@ -393,7 +393,9 @@ def _action_check_pdfs(ctx: _ResearchContext) -> types.CallToolResult:
 
 
 def _action_open_source(ctx: _ResearchContext) -> types.CallToolResult:
-    locator = require_str(ctx.args, "locator", "a downloaded file path inside the essay folder")
+    locator = require_str(
+        ctx.args, "locator", "a downloaded file path, saved source ID (e.g. S1), or DOI"
+    )
     raw_offset = ctx.args.get("offset", 0)
     if isinstance(raw_offset, bool) or not isinstance(raw_offset, int) or raw_offset < 0:
         raise ValueError("offset must be a non-negative integer.")
