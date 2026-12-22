@@ -3,7 +3,7 @@
 ``pyproject.toml`` carries one author record and one maintainer record, both
 pointing at the same GitHub noreply address. The version stays the package's
 current version and the
-licence stays the GNU Affero General Public License v3.0 (AGPL-3.0-only).
+licence stays the Apache License, Version 2.0 (Apache-2.0).
 
 The check that reads the record only ever opens the file for reading. A tree
 whose ``pyproject.toml`` is missing, malformed, or unreadable is reported, not
@@ -46,7 +46,7 @@ MAINTAINERS_LINE = (
 )
 FIELD_LINES = {"authors": AUTHORS_LINE, "maintainers": MAINTAINERS_LINE}
 
-AGPL_CLASSIFIER = "License :: OSI Approved :: GNU Affero General Public License v3 (AGPLv3)"
+APACHE_CLASSIFIER = "License :: OSI Approved :: Apache Software License"
 HOLDER = "Copyright 2026 4zhmv6zvj2-afk"
 
 # The [project] keys the tip already carries, plus the two this slice adds.
@@ -291,23 +291,28 @@ def test_author_and_maintainer_are_the_one_noreply_record(case_id):
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-author-a2", id="essay-author-a2")])
-def test_version_and_agpl_licence_stay_and_no_real_address_ships(case_id):
-    """essay-author-a2: the current package version, AGPL-3.0-only, and no real address."""
+def test_version_and_apache_licence_stay_and_no_real_address_ships(case_id):
+    """essay-author-a2: the current package version, Apache-2.0, and no real address."""
     assert case_id == "essay-author-a2"
     project, problems = _read_project(PYPROJECT)
     assert problems == []
     assert project is not None
     assert project["version"] == VERSION
-    assert project["license"] == "AGPL-3.0-only"
+    assert project["license"] == "Apache-2.0"
     assert project["license-files"] == ["LICENSE"]
-    assert AGPL_CLASSIFIER not in project["classifiers"]
+    assert APACHE_CLASSIFIER not in project["classifiers"]
+    assert not any(c.startswith("License ::") for c in project["classifiers"])
 
     licence = LICENSE.read_text(encoding="utf-8")
     lines = _lines(licence)
-    assert lines[0].strip() == "GNU AFFERO GENERAL PUBLIC LICENSE"
-    assert lines[1].strip() == "Version 3, 19 November 2007"
-    assert "TERMS AND CONDITIONS" in licence
+    assert lines[0] == ""
+    assert lines[1].strip() == "Apache License"
+    assert lines[2].strip() == "Version 2.0, January 2004"
+    assert lines[3].strip() == "http://www.apache.org/licenses/"
+    assert "TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION" in licence
     assert "END OF TERMS AND CONDITIONS" in licence
+    assert f"   {HOLDER}" in lines
+    assert "[yyyy] [name of copyright owner]" not in licence
     assert "289450915" not in licence
 
     strangers = []
@@ -357,7 +362,7 @@ def test_the_address_scan_reads_the_tree_without_git(case_id, monkeypatch, tmp_p
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-author-b1", id="essay-author-b1")])
 def test_neighbouring_names_stay_put(case_id, tmp_path):
-    """essay-author-b1: only the author records move; the AGPL-3.0-only licence stays."""
+    """essay-author-b1: only the author records move; the Apache-2.0 licence stays."""
     assert case_id == "essay-author-b1"
     project, problems = _read_project(PYPROJECT)
     assert problems == []
@@ -365,18 +370,18 @@ def test_neighbouring_names_stay_put(case_id, tmp_path):
     assert set(project) == PROJECT_KEYS
     assert project["name"] == "essay-writer"
     assert project["version"] == VERSION
-    assert project["license"] == "AGPL-3.0-only"
+    assert project["license"] == "Apache-2.0"
     assert project["license-files"] == ["LICENSE"]
-    assert AGPL_CLASSIFIER not in project["classifiers"]
+    assert APACHE_CLASSIFIER not in project["classifiers"]
 
     readme = README.read_text(encoding="utf-8")
     badge = next(line for line in _lines(readme) if "shields.io/badge/license-" in line)
-    assert "agpl" in badge.casefold()
-    assert "3.0" in badge
-    assert "only" in badge.casefold()
-    assert "apache" not in badge.casefold()
+    assert "apache" in badge.casefold()
+    assert "2.0" in badge
+    assert "agpl" not in badge.casefold()
     assert "MIT" not in badge
-    assert "[GNU Affero General Public License v3.0](LICENSE)" in readme
+    assert "[Apache License 2.0](LICENSE)" in readme
+    assert "(`Apache-2.0`)" in readme
     assert "© 2026 `4zhmv6zvj2-afk`" in readme
 
     assert "include LICENSE" in (REPO / "MANIFEST.in").read_text(encoding="utf-8")
