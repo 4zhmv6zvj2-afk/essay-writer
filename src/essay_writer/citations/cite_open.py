@@ -1339,6 +1339,8 @@ def _normalize_page_text(text: str) -> str:
     if not text:
         return ""
     cleaned = text.replace("\r\n", "\n").replace("\r", "\n")
+    if "\x02" in cleaned or "\ufffe" in cleaned:
+        cleaned = cleaned.replace("\x02", "\u00ad").replace("\ufffe", "\u00ad")
     if "\u00ad" in cleaned:
         cleaned = join_soft_hyphen_wraps(cleaned)
     cleaned = cleaned.translate(_LIGATURE_AND_CONTROL_TABLE)

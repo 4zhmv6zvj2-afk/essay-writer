@@ -589,3 +589,54 @@ def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() 
         "https://doi.org/10.1000/example",
     ]
     assert is_page_of_footer_layout(header_with_meta, [1, 3]) is False
+
+
+def test_pdfium_soft_hyphen_sentinels_join_and_preserve_negation() -> None:
+    """PDFium \\x02 and \\ufffe soft-hyphen sentinels join wraps without spaces or negation fusion."""
+    from essay_writer.citations.pdf_grounding_helpers import _join_visual_lines
+
+    for marker in ("\x02", "\ufffe"):
+        joined_lines = _join_visual_lines(
+            [
+                (60.0, 720.0, 120.0, 732.0, "More gen"),
+                (120.0, 720.0, 124.0, 732.0, marker),
+                (60.0, 704.0, 160.0, 716.0, "erally, massed"),
+            ]
+        )
+        assert joined_lines == [f"More gen{marker}", "erally, massed"]
+        assert _normalize_page_text("\n".join(joined_lines)) == "More generally, massed"
+
+        # Inline sentinel (with or without following space).
+        assert _normalize_page_text(f"gen{marker}erally") == "generally"
+        assert _normalize_page_text(f"gen{marker} erally") == "generally"
+
+        # Anti-fabrication: negation word before soft-hyphen wrap must NEVER fuse.
+        neg_wrap = f"The trial did not{marker}\nreduce errors."
+        normalized_neg = _normalize_page_text(neg_wrap)
+        assert normalized_neg == "The trial did not reduce errors."
+        assert "notreduce" not in normalized_neg
+        assert not quote_appears_in_text("reduce errors.", normalized_neg)
+
+        neg_inline_ws = f"The trial did not{marker} reduce errors."
+        assert _normalize_page_text(neg_inline_ws) == "The trial did not reduce errors."
+
+        # Visual-line fragment split before marker after a negation word stays separated.
+        neg_visual = _join_visual_lines(
+            [
+                (60.0, 720.0, 140.0, 732.0, "The trial did not"),
+                (140.0, 720.0, 144.0, 732.0, marker),
+                (60.0, 704.0, 140.0, 716.0, "reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(neg_visual)) == "The trial did not reduce errors."
+
+        # Stray sentinel not followed by a letter strips cleanly without corrupting punctuation.
+        assert _normalize_page_text(f"word{marker} ") == "word "
+        assert _normalize_page_text(f"word{marker}.") == "word."
+        stray_visual = _join_visual_lines(
+            [
+                (60.0, 720.0, 90.0, 732.0, "word"),
+                (90.0, 720.0, 94.0, 732.0, marker),
+            ]
+        )
+        assert _normalize_page_text("\n".join(stray_visual)) == "word"

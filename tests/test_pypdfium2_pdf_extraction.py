@@ -729,3 +729,90 @@ def test_two_column_skips_already_ordered_stream_and_clusters_same_baseline_runs
     assert reordered.index("monsoon shipping surges continue across ports.") < reordered.index(
         "Rail freight corridors absorb excess"
     )
+
+
+def test_two_column_peels_split_running_headers_and_footers(tmp_path: Path) -> None:
+    """Split edge headers/footers do not trigger false reordering or slip between body columns."""
+    import pypdfium2 as pdfium
+
+    from essay_writer.citations.pdf_grounding_helpers import extract_two_column_page_text
+
+    # Case 1: Already-ordered two-column body with split left/right running header
+    # emitted right-then-left in the PDF stream.
+    ordered_with_header = tmp_path / "ordered_with_split_header.pdf"
+    ordered_with_header.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (460, 762, "Page 3 of 18"),
+                    (60, 762, "Author et al. Journal (2024)"),
+                    (60, 720, "Coastal port terminals face acute"),
+                    (60, 704, "seasonal capacity bottlenecks during"),
+                    (60, 688, "monsoon shipping surges that require"),
+                    (320, 720, "coordinated rail freight transfers"),
+                    (320, 704, "across inland distribution yards"),
+                    (320, 688, "operating extended night shifts."),
+                ]
+            ]
+        )
+    )
+    doc = pdfium.PdfDocument(ordered_with_header.read_bytes())
+    try:
+        page = doc[0]
+        textpage = page.get_textpage()
+        assert extract_two_column_page_text(page, textpage, pdfium) is None
+    finally:
+        doc.close()
+
+    opened_ordered = cite_open.open_for_citation(ordered_with_header, write_cache=False)
+    assert "Page 3 of 18" in opened_ordered.text
+    assert "monsoon shipping surges that require" in opened_ordered.text
+    assert "coordinated rail freight transfers" in opened_ordered.text
+    assert opened_ordered.text.index("Page 3 of 18") < opened_ordered.text.index(
+        "Coastal port terminals face acute"
+    )
+    assert opened_ordered.text.index("monsoon shipping surges that require") < (
+        opened_ordered.text.index("coordinated rail freight transfers")
+    )
+
+    # Case 2: Genuinely interleaved two-column body WITH split header and split footer.
+    interleaved_with_edges = tmp_path / "interleaved_with_split_edges.pdf"
+    interleaved_with_edges.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (460, 762, "Page 3 of 18"),
+                    (60, 762, "Author et al. Journal (2024)"),
+                    (60, 720, "Coastal port terminals face acute"),
+                    (320, 720, "Rail freight corridors absorb excess"),
+                    (60, 704, "seasonal capacity bottlenecks during"),
+                    (320, 704, "container volume when inland yards"),
+                    (60, 688, "monsoon shipping surges annually."),
+                    (320, 688, "operate extended night shifts."),
+                    (490, 48, "Page 3"),
+                    (60, 48, "doi:10.1000/jrt.2024.3"),
+                ]
+            ]
+        )
+    )
+    doc2 = pdfium.PdfDocument(interleaved_with_edges.read_bytes())
+    try:
+        page2 = doc2[0]
+        textpage2 = page2.get_textpage()
+        reordered = extract_two_column_page_text(page2, textpage2, pdfium)
+    finally:
+        doc2.close()
+
+    assert reordered is not None
+    lines = reordered.splitlines()
+    assert lines[0] == "Author et al. Journal (2024) Page 3 of 18"
+    assert lines[-1] == "doi:10.1000/jrt.2024.3 Page 3"
+    assert reordered.index("Author et al. Journal (2024) Page 3 of 18") < reordered.index(
+        "Coastal port terminals face acute"
+    )
+    assert reordered.index("monsoon shipping surges annually.") < reordered.index(
+        "Rail freight corridors absorb excess"
+    )
+    assert reordered.index("operate extended night shifts.") < reordered.index(
+        "doi:10.1000/jrt.2024.3 Page 3"
+    )
