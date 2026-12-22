@@ -5,7 +5,7 @@
 [![CI](https://github.com/4zhmv6zvj2-afk/essay-writer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/4zhmv6zvj2-afk/essay-writer/actions/workflows/ci.yml)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16338/badge)](https://www.bestpractices.dev/projects/16338)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
-![License](https://img.shields.io/badge/license-AGPL--3.0--only-blue)
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 
 Essay Writer helps university students research real journal articles, books, and reports, write in their own voice, check quotes and citations against the files on their computer, and export a formatted Microsoft Word document — all privately on their Mac, Windows 10/11, or Linux computer. It also includes **Camp Cite** for standalone reference lists.
 
@@ -361,6 +361,6 @@ Maintained in the open by one person primarily for bug reports; there is no publ
 
 ## License
 
-[GNU Affero General Public License v3.0](LICENSE) (`AGPL-3.0-only`) © 2026 `4zhmv6zvj2-afk`
+[Apache License 2.0](LICENSE) (`Apache-2.0`) © 2026 `4zhmv6zvj2-afk`
 
 The vendored bootstrap files (`bootstrap.sh`, `bootstrap.ps1`, and `src/essay_writer/_vendor/python_mcp_bootstrap.py`) are copied verbatim from [`python-mcp-bootstrap`](https://github.com/4zhmv6zvj2-afk/python-mcp-bootstrap) under the MIT License.

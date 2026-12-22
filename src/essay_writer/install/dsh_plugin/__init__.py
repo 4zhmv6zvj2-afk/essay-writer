@@ -750,7 +750,7 @@ def render_dsh_package_json(
     return {
         "name": validated_name,
         "version": validated_version,
-        "license": "AGPL-3.0-only",
+        "license": "Apache-2.0",
         "description": DSH_PLUGIN_DESCRIPTION,
         "repository": {
             "type": "git",

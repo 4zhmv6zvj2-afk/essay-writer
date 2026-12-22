@@ -1359,7 +1359,7 @@ def test_render_dsh_npm_bundle_cordis_patch_and_package_json(
     assert pkg["name"] == "dsh-essay-writer"
     assert pkg["version"] == "1.2.3"
     assert "private" not in pkg
-    assert pkg["license"] == "AGPL-3.0-only"
+    assert pkg["license"] == "Apache-2.0"
     assert pkg["repository"] == {
         "type": "git",
         "url": "git+https://github.com/4zhmv6zvj2-afk/essay-writer.git",
@@ -1540,7 +1540,7 @@ def test_build_dsh_npm_package_cli_verifies_sha256_and_refuses_tampering_or_repo
     reqs = tmp_path / "requirements-runtime.txt"
     reqs.write_text("mcp==2.3.0 --hash=sha256:" + ("c" * 64) + "\n", encoding="utf-8")
     lic = tmp_path / "LICENSE"
-    lic.write_text("AGPL-3.0-only\n", encoding="utf-8")
+    lic.write_text("Apache-2.0\n", encoding="utf-8")
 
     existing_idx = tmp_path / "existing-index.json"
     existing_idx.write_text(
