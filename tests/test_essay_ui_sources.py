@@ -2020,3 +2020,103 @@ def test_sources_view_preserves_corporate_authors_and_sanitizes_short_citation_o
     overridden_by_id = {card.source_id: card.short_citation for card in overridden.sources}
     assert overridden_by_id["S3"] == "WHO (2021)"
     assert overridden_by_id["S4"] == "World Bank (2023)"
+
+
+def test_compiled_sources_html_trash_archived_contract() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+
+    assert "essay_ui_delete_archived" in decoded
+    assert "expected_state_sha256" in decoded
+    assert "stale-trash-state" in decoded
+    assert "trash-confirm-strip" in decoded
+    assert "btn-trash-archived" in decoded
+    assert "btn-trash-confirm" in decoded
+
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+    for selector in (
+        ".btn-trash-archived{",
+        ".trash-confirm-strip{",
+        ".btn-trash-confirm{",
+    ):
+        assert selector in css, f"Missing CSS rule for {selector}"
+    assert re.search(r"""\.notice-bar\[data-kind=["']?ok["']?\]\{""", css) is not None
+
+    for copy in (
+        "Move to Trash",
+        "移至廢紙簍",
+        "移至废纸篓",
+        "Move archived essay to Trash?",
+        "確定將已封存論文移至廢紙簍？",
+        "确定将已归档论文移至废纸篓？",
+        "This removes the entire archived module folder and moves it to your Trash or Recycle Bin.",
+        "此操作會將整個已封存科目資料夾移至廢紙簍或資源回收筒。",
+        "此操作会将整个已归档科目文件夹移至废纸篓或回收站。",
+        "Only this archived version will move to your Trash or Recycle Bin.",
+        "只會將這個已封存版本移至廢紙簍或資源回收筒",
+        "只会将这个已归档版本移至废纸篓或回收站",
+        "Word copies saved in your Documents folder stay safe and untouched.",
+        "已儲存於「文件」資料夾的 Word 副本不會受影響。",
+        "已保存于「文档」文件夹中的 Word 副本不会受影响。",
+        "Confirm move to Trash",
+        "確認移至廢紙簍",
+        "确认移至废纸篓",
+        "A system confirmation popup will appear on screen.",
+        "畫面上會顯示系統確認視窗",
+        "屏幕上会显示系统确认窗口",
+        "Moved archived essay to Trash.",
+        "已將已封存論文移至廢紙簍。",
+        "已将已归档论文移至废纸篓。",
+        "Canceled. Your archived essay was kept and not moved to Trash.",
+        "已取消。已封存論文會保留不變，未移至廢紙簍。",
+        "已取消。已归档论文会保留不变，未移至废纸篓。",
+        "Could not move this archived essay to Trash.",
+        "無法將此已封存論文移至廢紙簍",
+        "无法将此已归档论文移至废纸篓",
+    ):
+        assert copy in decoded, f"Missing expected Trash copy in compiled HTML: {copy}"
+
+    for forbidden in ("deepseek", "cordis", "grok"):
+        assert forbidden not in decoded.lower(), f"Host-specific token leaked: {forbidden}"
+
+
+def test_sources_payload_trash_fields_fail_closed() -> None:
+    from essay_ui.sources_model import SourcesViewPayload, build_sources_view
+
+    sha = "a" * 64
+    base = build_sources_view(
+        evidence={"records": []},
+        active_essay_id="URB7010-1",
+        read_only=True,
+        can_trash_archived=True,
+        trash_scope="version",
+        trash_state_sha256=sha,
+    )
+    assert base.can_trash_archived is True
+    assert base.trash_scope == "version"
+    assert base.trash_state_sha256 == sha
+
+    roundtripped = SourcesViewPayload.from_dict(base.to_dict())
+    assert roundtripped.can_trash_archived is True
+    assert roundtripped.trash_scope == "version"
+    assert roundtripped.trash_state_sha256 == sha
+
+    bad_scope = dict(base.to_dict(), trash_scope="everything")
+    parsed_bad_scope = SourcesViewPayload.from_dict(bad_scope)
+    assert parsed_bad_scope.can_trash_archived is False
+    assert parsed_bad_scope.trash_scope == ""
+    assert parsed_bad_scope.trash_state_sha256 == ""
+
+    bad_sha = dict(base.to_dict(), trash_state_sha256="not-a-sha")
+    parsed_bad_sha = SourcesViewPayload.from_dict(bad_sha)
+    assert parsed_bad_sha.can_trash_archived is False
+    assert parsed_bad_sha.trash_scope == ""
+    assert parsed_bad_sha.trash_state_sha256 == ""

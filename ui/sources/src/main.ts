@@ -312,6 +312,8 @@ interface DecisionAuditSummary {
   fallback_to_local_count: number;
 }
 
+type TrashScope = "module" | "version" | "";
+
 interface SourcesViewPayload {
   schema_version: number;
   ui_language: UiLang;
@@ -322,6 +324,9 @@ interface SourcesViewPayload {
   referencing_style: string;
   referencing_style_label: string;
   read_only: boolean;
+  can_trash_archived: boolean;
+  trash_scope: TrashScope;
+  trash_state_sha256: string;
   review_passed: boolean | null;
   review_is_current: boolean;
   projects: EssayProjectOption[];
@@ -438,6 +443,9 @@ let draftAskText = "";
 let draftEditText = "";
 let draftEditError: string | null = null;
 const DRAFT_SEARCH_DEBOUNCE_MS = 300;
+let trashConfirmOpenForEssayId: string | null = null;
+let trashInFlight = false;
+let trashOpSeq = 0;
 let isImeComposing = false;
 let pendingDeferredRender = false;
 let lastSrAnnouncement = "";
@@ -1335,6 +1343,13 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
 
   const parsedActivity = parseActivityPayload(candidate.activity);
   const resolvedLang = normalizeUiLang(candidate.ui_language ?? parsedActivity?.ui_language);
+  const rawTrashScope = asString(candidate.trash_scope).trim();
+  const trashScopeCandidate: TrashScope =
+    rawTrashScope === "module" || rawTrashScope === "version" ? rawTrashScope : "";
+  const rawTrashSha = asString(candidate.trash_state_sha256).trim().toLowerCase();
+  const trashShaCandidate = /^[0-9a-f]{64}$/.test(rawTrashSha) ? rawTrashSha : "";
+  const can_trash_archived =
+    asBool(candidate.can_trash_archived) && Boolean(trashScopeCandidate && trashShaCandidate);
 
   return {
     schema_version: asInt(candidate.schema_version, 1),
@@ -1346,6 +1361,9 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
     referencing_style: asString(candidate.referencing_style),
     referencing_style_label: asString(candidate.referencing_style_label),
     read_only: asBool(candidate.read_only),
+    can_trash_archived,
+    trash_scope: can_trash_archived ? trashScopeCandidate : "",
+    trash_state_sha256: can_trash_archived ? trashShaCandidate : "",
     review_passed: typeof candidate.review_passed === "boolean" ? candidate.review_passed : null,
     review_is_current: asBool(candidate.review_is_current),
     projects,
@@ -1646,7 +1664,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-function setNotice(message: string | null, kind: "warn" | "error" = "warn"): void {
+function setNotice(message: string | null, kind: "warn" | "error" | "ok" = "warn"): void {
   if (!message) {
     noticeBar.hidden = true;
     noticeBar.textContent = "";
@@ -1936,8 +1954,174 @@ function renderProjectSelect(payload: SourcesViewPayload | null): void {
   syncRefreshBtnDisabled();
 }
 
+function resetTrashState(): void {
+  trashConfirmOpenForEssayId = null;
+  if (!trashInFlight) {
+    trashOpSeq += 1;
+  }
+}
+
+async function handleTrashConfirm(payload: SourcesViewPayload): Promise<void> {
+  const targetEssayId = payload.active_essay_id;
+  const expectedSha = payload.trash_state_sha256;
+  if (trashInFlight || !targetEssayId || !expectedSha) {
+    return;
+  }
+  const mySeq = ++trashOpSeq;
+  trashInFlight = true;
+  syncRefreshBtnDisabled();
+  setNotice(t(currentLang, "trash.waitingOsPopup"), "warn");
+  render();
+  try {
+    const result = await app.callServerTool({
+      name: "essay_ui_delete_archived",
+      arguments: {
+        essay_id: targetEssayId,
+        expected_state_sha256: expectedSha,
+      },
+    });
+    if (mySeq !== trashOpSeq) {
+      return;
+    }
+    const sc = isRecord(result.structuredContent) ? result.structuredContent : null;
+    const data = sc && isRecord(sc.data) ? sc.data : null;
+    const errorCode = sc ? asString(sc.error_code) : "";
+    const serverSummary = sc ? asString(sc.summary).trim() : "";
+
+    if (!result.isError && data && data.trashed === true) {
+      trashInFlight = false;
+      trashConfirmOpenForEssayId = null;
+      selectedEssayId = undefined;
+      flowSelection = null;
+      selectedEventId = null;
+      resetWsForEssaySwitch();
+      resetDraftForEssaySwitch();
+      const doneText =
+        currentLang === "en" && serverSummary ? serverSummary : t(currentLang, "trash.doneBanner");
+      setNotice(doneText, "ok");
+      await fetchSourcesState(undefined, { keepNotice: true });
+      const nextEssay = currentPayload?.active_essay_id ?? undefined;
+      if (activeTab === "writing_sheet") {
+        void fetchWritingSheetState(nextEssay, { keepNotice: true });
+      } else if (activeTab === "draft") {
+        void fetchDraftState(nextEssay, { keepNotice: true });
+      }
+      return;
+    }
+
+    if (!result.isError && data && data.canceled === true) {
+      trashInFlight = false;
+      trashConfirmOpenForEssayId = null;
+      pendingFocusKey = "trash-archived-btn";
+      const canceledText =
+        currentLang === "en" && serverSummary
+          ? serverSummary
+          : t(currentLang, "trash.canceledBanner");
+      setNotice(canceledText, "warn");
+      render();
+      return;
+    }
+
+    trashInFlight = false;
+    trashConfirmOpenForEssayId = null;
+    const errMsg = serverSummary || t(currentLang, "trash.errorFallback");
+    setNotice(errMsg, "error");
+    if (errorCode === "stale-trash-state") {
+      await fetchSourcesState(targetEssayId, { keepNotice: true });
+      return;
+    }
+    pendingFocusKey = "trash-archived-btn";
+    render();
+  } catch {
+    if (mySeq !== trashOpSeq) {
+      return;
+    }
+    trashInFlight = false;
+    trashConfirmOpenForEssayId = null;
+    pendingFocusKey = "trash-archived-btn";
+    setNotice(t(currentLang, "trash.errorFallback"), "error");
+    render();
+  } finally {
+    syncRefreshBtnDisabled();
+  }
+}
+
+function buildTrashConfirmStrip(payload: SourcesViewPayload): HTMLElement {
+  const strip = el("div", "trash-confirm-strip");
+  strip.id = "trash-confirm-strip";
+  strip.setAttribute("role", "region");
+  strip.setAttribute("aria-label", t(currentLang, "trash.confirmTitle"));
+
+  const head = el("div", "trash-confirm-header");
+  head.appendChild(el("strong", "trash-confirm-title", t(currentLang, "trash.confirmTitle")));
+  if (payload.active_essay_id) {
+    head.appendChild(el("span", "pill pill-mono", payload.active_essay_id));
+  }
+  strip.appendChild(head);
+
+  strip.appendChild(
+    el(
+      "p",
+      "trash-confirm-body",
+      payload.trash_scope === "module"
+        ? t(currentLang, "trash.confirmBodyModule")
+        : t(currentLang, "trash.confirmBodyVersion"),
+    ),
+  );
+  strip.appendChild(el("p", "trash-confirm-safe", t(currentLang, "trash.confirmDocsSafe")));
+
+  if (trashInFlight) {
+    const waiting = el("p", "trash-confirm-waiting", t(currentLang, "trash.waitingOsPopup"));
+    waiting.setAttribute("role", "status");
+    waiting.setAttribute("aria-live", "polite");
+    strip.appendChild(waiting);
+  }
+
+  const actions = el("div", "trash-confirm-actions");
+  const confirmBtn = el(
+    "button",
+    "btn btn-compact btn-trash-confirm",
+    t(currentLang, "trash.confirmAction"),
+  );
+  confirmBtn.type = "button";
+  confirmBtn.dataset.focusKey = "trash-confirm-btn";
+  confirmBtn.disabled = trashInFlight;
+  confirmBtn.addEventListener("click", () => {
+    void handleTrashConfirm(payload);
+  });
+
+  const cancelBtn = el(
+    "button",
+    "btn btn-compact btn-secondary",
+    t(currentLang, "trash.cancelAction"),
+  );
+  cancelBtn.type = "button";
+  cancelBtn.dataset.focusKey = "trash-cancel-btn";
+  cancelBtn.disabled = trashInFlight;
+  cancelBtn.addEventListener("click", () => {
+    if (trashInFlight) {
+      return;
+    }
+    trashConfirmOpenForEssayId = null;
+    pendingFocusKey = "trash-archived-btn";
+    render();
+  });
+
+  actions.appendChild(confirmBtn);
+  actions.appendChild(cancelBtn);
+  strip.appendChild(actions);
+  return strip;
+}
+
 function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
   const hidePhaseAndReview = activeTab === "progress" || activeTab === "draft";
+  const canShowTrash = Boolean(
+    payload.read_only &&
+      payload.active_essay_id &&
+      payload.can_trash_archived &&
+      payload.trash_scope &&
+      payload.trash_state_sha256,
+  );
   const hasMeta = hidePhaseAndReview
     ? Boolean(payload.referencing_style_label) || payload.read_only
     : Boolean(payload.referencing_style_label) ||
@@ -1981,6 +2165,34 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
     if (payload.read_only) {
       meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.readOnly")));
     }
+    if (canShowTrash && payload.active_essay_id) {
+      const targetId = payload.active_essay_id;
+      const isConfirmOpen = trashConfirmOpenForEssayId === targetId;
+      const trashBtn = el(
+        "button",
+        "btn btn-compact btn-trash-archived",
+        t(currentLang, "trash.button"),
+      );
+      trashBtn.type = "button";
+      trashBtn.dataset.focusKey = "trash-archived-btn";
+      trashBtn.setAttribute("aria-expanded", String(isConfirmOpen));
+      trashBtn.setAttribute("aria-controls", "trash-confirm-strip");
+      trashBtn.disabled = trashInFlight;
+      trashBtn.addEventListener("click", () => {
+        if (trashInFlight) {
+          return;
+        }
+        if (trashConfirmOpenForEssayId === targetId) {
+          trashConfirmOpenForEssayId = null;
+          pendingFocusKey = "trash-archived-btn";
+        } else {
+          trashConfirmOpenForEssayId = targetId;
+          pendingFocusKey = "trash-cancel-btn";
+        }
+        render();
+      });
+      meta.appendChild(trashBtn);
+    }
     if (!hidePhaseAndReview && payload.review_passed !== null) {
       if (!payload.review_is_current) {
         meta.appendChild(el("span", "pill pill-warning", t(currentLang, "badge.reviewOutdated")));
@@ -1991,6 +2203,9 @@ function renderEssayHeader(payload: SourcesViewPayload): HTMLElement | null {
       }
     }
     header.appendChild(meta);
+    if (canShowTrash && payload.active_essay_id && trashConfirmOpenForEssayId === payload.active_essay_id) {
+      header.appendChild(buildTrashConfirmStrip(payload));
+    }
   }
   return header;
 }
@@ -3446,7 +3661,7 @@ async function runWsAutoSave(targetEssayId: string): Promise<void> {
 }
 
 function syncRefreshBtnDisabled(): void {
-  const busy = isLoading || wsLoading || draftLoading || draftSaving;
+  const busy = isLoading || wsLoading || draftLoading || draftSaving || trashInFlight;
   const hasProjects = (currentPayload?.projects.length ?? 0) > 0;
   refreshBtn.disabled = busy;
   projectSelect.disabled = busy || !hasProjects;
@@ -3787,6 +4002,7 @@ async function fetchDraftState(
     flaggedOnly?: boolean;
     query?: string;
     keepEditError?: boolean;
+    keepNotice?: boolean;
   } = {},
 ): Promise<void> {
   const mySeq = ++draftLoadSeq;
@@ -3887,7 +4103,7 @@ async function fetchDraftState(
     if (parsed.filter_mode === "section" && normalizeSingleLineEdit(draftQuery).trim() === "") {
       draftQuery = "";
     }
-    if (!options.keepEditError) {
+    if (!options.keepEditError && !options.keepNotice) {
       setNotice(null);
     }
   } catch {
@@ -4244,7 +4460,10 @@ function render(): void {
   announceStatus("");
 
   if (activeTab === "writing_sheet") {
-    pendingFocusKey = null;
+    const shouldRestoreTrashFocus = Boolean(pendingFocusKey?.startsWith("trash-"));
+    if (!shouldRestoreTrashFocus) {
+      pendingFocusKey = null;
+    }
     if (currentPayload) {
       const essayHeader = renderEssayHeader(currentPayload);
       if (essayHeader) {
@@ -4271,7 +4490,9 @@ function render(): void {
     });
     wsStatusChipEl = statusChipEl;
     contentEl.appendChild(root);
-    restoreActiveTextFocus(savedTextFocus);
+    if (!(shouldRestoreTrashFocus && restorePendingFocus())) {
+      restoreActiveTextFocus(savedTextFocus);
+    }
     return;
   }
 
@@ -4349,6 +4570,13 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
   if (parsed.active_essay_id) {
     selectedEssayId = parsed.active_essay_id;
   }
+  if (
+    !trashInFlight &&
+    trashConfirmOpenForEssayId !== null &&
+    (!sameEssay || !parsed.can_trash_archived)
+  ) {
+    trashConfirmOpenForEssayId = null;
+  }
 
   if (sameEssay && isActivelyTypingInContent()) {
     renderChromeOnly();
@@ -4397,7 +4625,7 @@ function applyParsedPayload(parsed: SourcesViewPayload): void {
 
 async function fetchSourcesState(
   essayId?: string,
-  options: { isManualSwitch?: boolean } = {},
+  options: { isManualSwitch?: boolean; keepNotice?: boolean } = {},
 ): Promise<void> {
   const mySeq = ++requestSeq;
   const prevEssayId = currentPayload?.active_essay_id ?? null;
@@ -4434,7 +4662,16 @@ async function fetchSourcesState(
       } else if (essayId) {
         selectedEssayId = essayId;
       }
-      setNotice(null);
+      if (
+        !trashInFlight &&
+        trashConfirmOpenForEssayId !== null &&
+        (parsed.active_essay_id !== trashConfirmOpenForEssayId || !parsed.can_trash_archived)
+      ) {
+        trashConfirmOpenForEssayId = null;
+      }
+      if (!options.keepNotice) {
+        setNotice(null);
+      }
     } else {
       setNotice(t(currentLang, "notice.loadErrorRetry"), "error");
     }
@@ -4486,6 +4723,13 @@ document.addEventListener("keydown", (event) => {
   if (event.isComposing || event.keyCode === 229 || isImeComposing) {
     return;
   }
+  if (trashConfirmOpenForEssayId !== null && !trashInFlight) {
+    event.preventDefault();
+    trashConfirmOpenForEssayId = null;
+    pendingFocusKey = "trash-archived-btn";
+    render();
+    return;
+  }
   if (activeTab === "draft" && draftSelectedKey !== null) {
     event.preventDefault();
     closeDraftDrawer();
@@ -4514,10 +4758,14 @@ document.addEventListener("keydown", (event) => {
 });
 
 function switchSelectedEssay(targetEssayId: string): void {
+  if (trashInFlight) {
+    return;
+  }
   const cleaned = targetEssayId.trim();
   if (!cleaned) {
     return;
   }
+  resetTrashState();
   selectedEssayId = cleaned;
   flowSelection = null;
   selectedEventId = null;
@@ -4631,6 +4879,10 @@ for (let i = 0; i < tabOrder.length; i += 1) {
 }
 
 refreshBtn.addEventListener("click", () => {
+  if (trashInFlight) {
+    return;
+  }
+  resetTrashState();
   const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
   void fetchSourcesState(targetEssay);
   if (activeTab === "writing_sheet") {

@@ -377,6 +377,50 @@ const UI_STRINGS: Record<string, LangTuple> = {
   "draft.saveError": ["Could not save your sentence edit.", "無法儲存你的修改。", "无法保存你的修改。"],
   "draft.sendError": ["Could not send your message to chat.", "無法將訊息傳送至對話。", "无法将消息发送至对话。"],
   "draft.staleRefreshed": ["The draft changed elsewhere. Showing the latest version.", "草稿已在別處更新，已重新載入最新版本。", "草稿已在别处更新，已重新加载最新版本。"],
+
+  "trash.button": ["Move to Trash", "移至廢紙簍", "移至废纸篓"],
+  "trash.confirmTitle": [
+    "Move archived essay to Trash?",
+    "確定將已封存論文移至廢紙簍？",
+    "确定将已归档论文移至废纸篓？",
+  ],
+  "trash.confirmBodyModule": [
+    "This removes the entire archived module folder and moves it to your Trash or Recycle Bin. You can restore it from there if needed.",
+    "此操作會將整個已封存科目資料夾移至廢紙簍或資源回收筒。如有需要，你仍可從中還原。",
+    "此操作会将整个已归档科目文件夹移至废纸篓或回收站。如有需要，你仍可从中还原。",
+  ],
+  "trash.confirmBodyVersion": [
+    "Only this archived version will move to your Trash or Recycle Bin. Other saved versions in this module stay untouched.",
+    "只會將這個已封存版本移至廢紙簍或資源回收筒，此科目的其他已儲存版本會保留不變。",
+    "只会将这个已归档版本移至废纸篓或回收站，此科目的其他已保存版本会保留不变。",
+  ],
+  "trash.confirmDocsSafe": [
+    "Word copies saved in your Documents folder stay safe and untouched.",
+    "已儲存於「文件」資料夾的 Word 副本不會受影響。",
+    "已保存于「文档」文件夹中的 Word 副本不会受影响。",
+  ],
+  "trash.confirmAction": ["Confirm move to Trash", "確認移至廢紙簍", "确认移至废纸篓"],
+  "trash.cancelAction": ["Cancel", "取消", "取消"],
+  "trash.waitingOsPopup": [
+    "A system confirmation popup will appear on screen. Finish or cancel it there to continue.",
+    "畫面上會顯示系統確認視窗，請在該視窗完成確認或取消。",
+    "屏幕上会显示系统确认窗口，请在该窗口完成确认或取消。",
+  ],
+  "trash.doneBanner": [
+    "Moved archived essay to Trash.",
+    "已將已封存論文移至廢紙簍。",
+    "已将已归档论文移至废纸篓。",
+  ],
+  "trash.canceledBanner": [
+    "Canceled. Your archived essay was kept and not moved to Trash.",
+    "已取消。已封存論文會保留不變，未移至廢紙簍。",
+    "已取消。已归档论文会保留不变，未移至废纸篓。",
+  ],
+  "trash.errorFallback": [
+    "Could not move this archived essay to Trash. Try refreshing and checking again.",
+    "無法將此已封存論文移至廢紙簍，請重新整理後再試。",
+    "无法将此已归档论文移至废纸篓，请刷新后重试。",
+  ],
 };
 
 export function t(lang: UiLang, key: string): string {
