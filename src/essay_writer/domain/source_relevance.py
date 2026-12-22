@@ -564,7 +564,7 @@ _EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _EXPLICIT_PAGE_OF_HINT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\b(?:page\s++)?[1-9]\d{0,3}\s++of\s++[1-9]\d{0,3}(?![A-Za-z0-9])",
+    r"\bpage\s++[1-9]\d{0,3}\s++of\s++[1-9]\d{0,3}(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
 _STANDALONE_ARABIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(\d{1,5})\s*$")
@@ -2819,6 +2819,47 @@ class SourceGroundingIndex:
         norm_quote = quote if normalized else normalize_quote_text(quote)
         if not norm_quote:
             return False
+        first_tok, allowed = _parse_page_targets(page)
+        is_range = _PAGE_RANGE_SEP_RE.search(page) is not None
+        if is_range and 2 <= len(allowed) <= 10:
+            numeric_pairs: list[tuple[int, str]] = []
+            for tok in allowed:
+                num = int(tok) if (tok.isascii() and tok.isdigit()) else parse_roman_page(tok)
+                if num is not None:
+                    numeric_pairs.append((num, tok))
+            numeric_pairs.sort(key=lambda pair: pair[0])
+            contiguous = len(numeric_pairs) == len(allowed) and (
+                numeric_pairs[-1][0] - numeric_pairs[0][0] + 1
+            ) == len(numeric_pairs)
+            page_chunks: list[str] = []
+            all_present = contiguous
+            if contiguous:
+                for _num, tok in numeric_pairs:
+                    chunk, _ctok, _cclipped, _cexplicit = _extract_full_page_text(
+                        src_text, tok, max_page_chars=12_000
+                    )
+                    if chunk is None:
+                        all_present = False
+                        break
+                    page_chunks.append(chunk)
+            if not all_present:
+                return False
+            if quote_appears_in_text(norm_quote, page_text):
+                return True
+            edge_text = self._edge_texts.get(source_id)
+            if edge_text:
+                edge_page, _etok, _eclipped, _eexplicit = _extract_full_page_text(
+                    edge_text, page, max_page_chars=12_000
+                )
+                if edge_page is not None and quote_appears_in_text(norm_quote, edge_page):
+                    return True
+            for idx in range(len(page_chunks) - 1):
+                if quote_crosses_page_seam(
+                    norm_quote, page_chunks[idx], page_chunks[idx + 1], normalized=True
+                ):
+                    return True
+            return False
+
         if quote_appears_in_text(norm_quote, page_text):
             return True
         edge_text = self._edge_texts.get(source_id)
@@ -2828,40 +2869,22 @@ class SourceGroundingIndex:
             )
             if edge_page is not None and quote_appears_in_text(norm_quote, edge_page):
                 return True
-        first_tok, allowed = _parse_page_targets(page)
-        if _PAGE_RANGE_SEP_RE.search(page) is None:
-            if first_tok is not None and len(allowed) == 1:
-                next_tok: str | None = None
-                if first_tok.isascii() and first_tok.isdigit():
-                    next_tok = str(int(first_tok) + 1)
-                else:
-                    r_val = parse_roman_page(first_tok)
-                    if r_val is not None:
-                        next_tok = format_roman_page(r_val + 1)
-                if next_tok is not None:
-                    next_page, _ntok, _nclipped, _nexplicit = _extract_full_page_text(
-                        src_text, next_tok, max_page_chars=12_000
-                    )
-                    if next_page is not None and quote_crosses_page_seam(
-                        norm_quote, page_text, next_page, normalized=True
-                    ):
-                        return True
-        elif 2 <= len(allowed) <= 10:
-            ordered_tokens = sorted(
-                allowed,
-                key=lambda t: (
-                    int(t) if (t.isascii() and t.isdigit()) else (parse_roman_page(t) or 0)
-                ),
-            )
-            page_chunks: list[str] = []
-            for tok in ordered_tokens:
-                chunk, _ctok, _cclipped, _cexplicit = _extract_full_page_text(
-                    src_text, tok, max_page_chars=12_000
+        if not is_range and first_tok is not None and len(allowed) == 1:
+            next_tok: str | None = None
+            if first_tok.isascii() and first_tok.isdigit():
+                next_tok = str(int(first_tok) + 1)
+            else:
+                r_val = parse_roman_page(first_tok)
+                if r_val is not None:
+                    next_tok = format_roman_page(r_val + 1)
+            if next_tok is not None:
+                next_page, _ntok, _nclipped, _nexplicit = _extract_full_page_text(
+                    src_text, next_tok, max_page_chars=12_000
                 )
-                if chunk is not None:
-                    page_chunks.append(chunk)
-            if len(page_chunks) >= 2 and quote_appears_in_text(norm_quote, "\f".join(page_chunks)):
-                return True
+                if next_page is not None and quote_crosses_page_seam(
+                    norm_quote, page_text, next_page, normalized=True
+                ):
+                    return True
         return False
 
     def ground_sentence_anchors(

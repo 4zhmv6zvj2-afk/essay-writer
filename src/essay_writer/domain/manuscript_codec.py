@@ -269,6 +269,17 @@ _SEAM_HEADER_META_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _SEAM_STRUCT_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[|\u00b7\u2022\t]|\s{2,}")
+_SEAM_BEFORE_SEP_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:[|\u00b7\u2022\u2013\u2014\-/\t]|\s{2,})\Z"
+)
+_SEAM_BIBLIO_HINT_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:\((?:1[6-9]|20)\d{2}[a-z]?\)|\b\d{1,4}\s*:\s*\d{1,6}\b)"
+)
+_SEAM_NEGATION_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:not|no|nor|never|neither|cannot|without|hardly|barely|scarcely|"
+    r"rarely|seldom|none|nothing|failed\s+to|unable\s+to|lack\s+of|[a-z]+['\u2019]?n['\u2019]t)\b",
+    re.IGNORECASE,
+)
 _SEAM_SENTENCE_END_RE: Final[re.Pattern[str]] = re.compile(r"[.!?][\"'\u201d\u2019)\]]*\Z")
 _SEAM_DIGITS_RE: Final[re.Pattern[str]] = re.compile(r"\d+")
 _SEAM_DASH_TRANS: Final[dict[int, int]] = str.maketrans(
@@ -276,6 +287,8 @@ _SEAM_DASH_TRANS: Final[dict[int, int]] = str.maketrans(
 )
 _SEAM_MAX_HEADER_CHARS: Final[int] = 240
 _SEAM_EDGE_LINES: Final[int] = 3
+_SEAM_MAX_PAGES: Final[int] = 512
+_SEAM_MAX_ALT_SKELETONS: Final[int] = 256
 _LETTER_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[^\W\d_])-(?=[^\W\d_])")
 _FOOTNOTE_ABBREV_BEFORE_DOT: Final[frozenset[str]] = frozenset(
     {
@@ -376,7 +389,13 @@ def join_soft_hyphen_wraps(text: str) -> str:
         return text
     cleaned = text
     if "\n" in cleaned or "\r" in cleaned:
-        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
+
+        def _replace_lb(match: re.Match[str]) -> str:
+            if _preceding_alpha_word_is_negation(cleaned, match.start()):
+                return " "
+            return ""
+
+        cleaned = LINEBREAK_HYPHEN_RE.sub(_replace_lb, cleaned)
     if "\u00ad" not in cleaned:
         return cleaned
 
@@ -426,6 +445,8 @@ def _seam_edge_indices(lines: Sequence[str]) -> set[int]:
 def _has_seam_header_structure(line: str, skeleton: str, *, strict: bool = False) -> bool:
     if _is_page_seam_boilerplate_line(line):
         return True
+    if _SEAM_NEGATION_RE.search(line) is not None:
+        return False
     if _SEAM_SENTENCE_END_RE.search(line) is not None:
         return False
     if "#" in skeleton or _SEAM_STRUCT_SEP_RE.search(line) is not None:
@@ -465,10 +486,18 @@ def parse_page_of_line(line: str) -> str | None:
         after = stripped[m_inl.end() :].strip()
         if after and after[0] not in "|\u00b7\u2022\u2013\u2014-/":
             return None
-        before = stripped[: m_inl.start()].strip()
+        raw_before = stripped[: m_inl.start()]
+        before = raw_before.strip()
         if before:
             last_tok = before.rsplit(None, 1)[-1].casefold().rstrip(",;:")
             if last_tok in _PROSE_BEFORE_PAGE_WORDS:
+                return None
+            has_meta = _SEAM_HEADER_META_RE.search(before) is not None
+            if _SEAM_NEGATION_RE.search(before) is not None and not has_meta:
+                return None
+            has_sep = _SEAM_BEFORE_SEP_RE.search(raw_before) is not None
+            has_biblio = _SEAM_BIBLIO_HINT_RE.search(before) is not None
+            if not (has_meta or has_sep or has_biblio):
                 return None
         return m_inl.group(1)
     return None
@@ -485,53 +514,92 @@ def is_page_of_footer_layout(lines: Sequence[str], marker_indices: Sequence[int]
     trailing = [lines[idx].strip() for idx in non_empty if idx > last_marker]
     if not trailing:
         return True
-    return len(trailing) <= 2 and all(
-        _SEAM_HEADER_META_RE.search(ln) is not None for ln in trailing
-    )
+    if len(trailing) > 2 or not all(_SEAM_HEADER_META_RE.search(ln) is not None for ln in trailing):
+        return False
+    # For header layouts with a title line plus trailing DOI/metadata, body prose (not metadata)
+    # immediately follows the first Page N of M marker.
+    first_marker = marker_indices[0]
+    next_after_first = next((lines[idx].strip() for idx in non_empty if idx > first_marker), "")
+    return bool(next_after_first) and _SEAM_HEADER_META_RE.search(next_after_first) is not None
 
 
 def _strip_edge_lines_across_pages(
     pages: Sequence[str],
     *,
-    strict_skeletons: bool,
+    strict_skeletons: bool = True,
 ) -> list[str]:
-    if len(pages) < 2:
+    if len(pages) < 2 or len(pages) > _SEAM_MAX_PAGES:
         return list(pages)
     page_lines = [page.splitlines() for page in pages]
     edge_sets = [_seam_edge_indices(lines) for lines in page_lines]
     skel_pages: dict[str, set[int]] = {}
     skel_raws: dict[str, list[str]] = {}
+    folio_pages: set[int] = set()
+    folio_tokens: set[str] = set()
     for page_idx, (lines, edges) in enumerate(zip(page_lines, edge_sets, strict=True)):
         for idx in edges:
             raw = lines[idx].strip()
             if not raw or len(raw) > _SEAM_MAX_HEADER_CHARS:
+                continue
+            if _is_standalone_seam_folio(raw):
+                folio_pages.add(page_idx)
+                folio_tokens.add(" ".join(raw.split()).strip(" -\u2013\u2014[]()|").casefold())
                 continue
             skel = _seam_skeleton(raw)
             if skel:
                 skel_pages.setdefault(skel, set()).add(page_idx)
                 skel_raws.setdefault(skel, []).append(raw)
 
+    two_page_has_density = len(pages) != 2 or all(
+        sum(1 for ln in lines if ln.strip()) >= 5 for lines in page_lines
+    )
     repeated_skels: set[str] = set()
     has_alternating = False
     for skel, hit_pages in skel_pages.items():
         if len(hit_pages) < 2:
             continue
         raws = skel_raws[skel]
-        if all(_has_seam_header_structure(r, skel, strict=strict_skeletons) for r in raws):
-            repeated_skels.add(skel)
-            if len(pages) >= 3 and (
-                sum(1 for p in hit_pages if p % 2 == 0) >= 2
-                or sum(1 for p in hit_pages if p % 2 == 1) >= 2
+        if len(pages) == 2:
+            all_meta = all(_is_page_seam_boilerplate_line(r) for r in raws)
+            exact_same = len({r.casefold() for r in raws}) == 1
+            all_biblio = exact_same and all(
+                _SEAM_BIBLIO_HINT_RE.search(r) is not None
+                and _SEAM_SENTENCE_END_RE.search(r) is None
+                and _SEAM_NEGATION_RE.search(r) is None
+                for r in raws
+            )
+            if (
+                not all_meta
+                and not all_biblio
+                and not (
+                    two_page_has_density
+                    and exact_same
+                    and all(
+                        _has_seam_header_structure(r, skel, strict=strict_skeletons) for r in raws
+                    )
+                )
             ):
-                has_alternating = True
+                continue
+        elif not all(_has_seam_header_structure(r, skel, strict=strict_skeletons) for r in raws):
+            continue
+        repeated_skels.add(skel)
+        if len(pages) >= 3 and (
+            sum(1 for p in hit_pages if p % 2 == 0) >= 2
+            or sum(1 for p in hit_pages if p % 2 == 1) >= 2
+        ):
+            has_alternating = True
 
-    if has_alternating:
+    if has_alternating and len(skel_pages) <= _SEAM_MAX_ALT_SKELETONS:
         token_sets = {s: set(re.findall(r"[a-z]{3,}", s)) for s in skel_pages}
         for skel, hit_pages in skel_pages.items():
             if skel in repeated_skels or "#" not in skel:
                 continue
             raws = skel_raws[skel]
-            if any(_SEAM_SENTENCE_END_RE.search(r) is not None for r in raws):
+            if any(
+                _SEAM_SENTENCE_END_RE.search(r) is not None
+                or _SEAM_NEGATION_RE.search(r) is not None
+                for r in raws
+            ):
                 continue
             tokens = token_sets[skel]
             if not (1 <= len(tokens) <= 6):
@@ -543,6 +611,13 @@ def _strip_edge_lines_across_pages(
             ):
                 repeated_skels.add(skel)
 
+    strip_folios = (len(pages) >= 3 and len(folio_pages) >= 3 and len(folio_tokens) >= 3) or (
+        len(pages) == 2
+        and bool(repeated_skels)
+        and len(folio_pages) >= 2
+        and len(folio_tokens) >= 2
+    )
+
     cleaned_pages: list[str] = []
     for lines, edges in zip(page_lines, edge_sets, strict=True):
         kept: list[str] = []
@@ -552,9 +627,12 @@ def _strip_edge_lines_across_pages(
                 if raw and len(raw) <= _SEAM_MAX_HEADER_CHARS:
                     if _is_page_seam_boilerplate_line(raw):
                         continue
-                    if _is_standalone_seam_folio(raw):
+                    if strip_folios and _is_standalone_seam_folio(raw):
                         continue
-                    if _seam_skeleton(raw) in repeated_skels:
+                    if (
+                        _seam_skeleton(raw) in repeated_skels
+                        and _SEAM_NEGATION_RE.search(raw) is None
+                    ):
                         continue
             kept.append(ln)
         cleaned_pages.append("\n".join(kept))
@@ -578,15 +656,15 @@ def strip_page_seam_boilerplate(text: str) -> str:
     if not text:
         return text
     if "\f" in text:
-        raw_pages = text.split("\f")
-        if len(raw_pages) < 2:
+        raw_pages = text.split("\f", _SEAM_MAX_PAGES + 1)
+        if len(raw_pages) < 2 or len(raw_pages) > _SEAM_MAX_PAGES:
             return text
-        cleaned = _strip_edge_lines_across_pages(raw_pages, strict_skeletons=False)
+        cleaned = _strip_edge_lines_across_pages(raw_pages, strict_skeletons=True)
         return "\n".join(page for page in cleaned if page.strip())
 
     lines = text.splitlines()
     marker_indices = [idx for idx, ln in enumerate(lines) if parse_page_of_line(ln) is not None]
-    if len(marker_indices) < 2:
+    if len(marker_indices) < 2 or len(marker_indices) > _SEAM_MAX_PAGES:
         return text
 
     # Determine whether markers sit at page tops (headers) or page bottoms (footers).
@@ -611,19 +689,19 @@ def strip_page_seam_boilerplate(text: str) -> str:
             end = marker_indices[pos + 1] if pos + 1 < len(marker_indices) else len(lines)
             pages.append("\n".join(lines[m_idx + 1 : end]))
 
-    if len(pages) < 2:
+    if len(pages) < 2 or len(pages) > _SEAM_MAX_PAGES:
         return text
-    cleaned = _strip_edge_lines_across_pages(pages, strict_skeletons=False)
+    cleaned = _strip_edge_lines_across_pages(pages, strict_skeletons=True)
     return "\n".join(page for page in cleaned if page.strip())
 
 
 def normalize_quote_text(text: str) -> str:
     """Normalize PDF line-break hyphens, ligatures, soft hyphens, irregular spaces, and quotes."""
     cleaned = unicodedata.normalize("NFC", text).translate(ZERO_WIDTH_TRANS)
-    if "\n" in cleaned or "\r" in cleaned:
-        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
     if "\u00ad" in cleaned:
         cleaned = join_soft_hyphen_wraps(cleaned)
+    if "\n" in cleaned or "\r" in cleaned:
+        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
     if "\u2014" in cleaned or "\u2015" in cleaned:
         cleaned = cleaned.replace("\u2014", " - ").replace("\u2015", " - ")
     cleaned = cleaned.translate(_QUOTE_NORM_TRANS).replace("\u2026", "...")
@@ -684,10 +762,10 @@ def normalize_quote_text_with_hyphen_wraps(text: str) -> str:
     if "-" not in text and "\u2010" not in text and "\u2011" not in text and "\u00ad" not in text:
         return normalize_quote_text(text)
     cleaned = unicodedata.normalize("NFC", text).translate(ZERO_WIDTH_TRANS)
-    if "\n" in cleaned or "\r" in cleaned:
-        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
     if "\u00ad" in cleaned:
         cleaned = join_soft_hyphen_wraps(cleaned)
+    if "\n" in cleaned or "\r" in cleaned:
+        cleaned = LINEBREAK_HYPHEN_RE.sub("", cleaned)
     cleaned = _SPACE_AFTER_HYPHEN_RE.sub(
         lambda m: m.group(1) if m.group(1).islower() else m.group(0),
         cleaned,
@@ -986,12 +1064,18 @@ def quote_crosses_page_seam(
         return False
     left_trimmed = clean_left.rstrip()
     right_trimmed = clean_right.lstrip()
+    trail_match = _TRAILING_HYPHEN_WRAP_RE.search(left_trimmed)
     hyphen_join = bool(
         right_trimmed
-        and right_trimmed[0].isalpha()
-        and _TRAILING_HYPHEN_WRAP_RE.search(left_trimmed) is not None
+        and right_trimmed[0].islower()
+        and trail_match is not None
+        and not _preceding_alpha_word_is_negation(left_trimmed, trail_match.start())
     )
     if hyphen_join:
+        left_trimmed = _TRAILING_HYPHEN_WRAP_RE.sub("", left_trimmed)
+    elif trail_match is not None and _preceding_alpha_word_is_negation(
+        left_trimmed, trail_match.start()
+    ):
         left_trimmed = _TRAILING_HYPHEN_WRAP_RE.sub("", left_trimmed)
     left_candidates = [normalize_quote_text(left_trimmed)]
     left_wrapped = normalize_quote_text_with_hyphen_wraps(left_trimmed)

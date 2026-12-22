@@ -438,3 +438,129 @@ def test_linear_time_on_100kb_adversarial_inputs() -> None:
     assert not quote_appears_in_text("completely fabricated absent phrase", payload)
     elapsed = time.monotonic() - started
     assert elapsed < 1.0, f"Adversarial 100 KB processing took {elapsed:.3f}s"
+
+
+def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() -> None:
+    """Regression coverage for negation/body erasure, folio safety, contiguity, fusion, DoS, and bare N of M."""
+    from essay_writer.domain.manuscript_codec import (
+        is_page_of_footer_layout,
+        join_soft_hyphen_wraps,
+        parse_page_of_line,
+        quote_crosses_page_seam,
+    )
+
+    # 1a. Repeated short negation edge lines ("not" / "did not") across chunks MUST be preserved.
+    neg_edge_src = (
+        "--- Page 1 ---\n"
+        "The intervention did not\n"
+        "reduce anxiety symptoms in the sample.\n"
+        "--- Page 2 ---\n"
+        "The intervention did not\n"
+        "improve sleep quality in the cohort.\n"
+        "--- Page 3 ---\n"
+        "The intervention did not\n"
+        "lower blood pressure at follow-up.\n"
+    )
+    stripped_neg = strip_page_seam_boilerplate(neg_edge_src)
+    assert stripped_neg.count("The intervention did not") == 3
+    assert not quote_appears_in_text("reduce anxiety symptoms in the sample", neg_edge_src)
+
+    # 1b. Standalone quantitative number "42" near a chunk edge MUST be preserved (not dropped as folio).
+    num_edge_src = (
+        "--- Page 1 ---\n"
+        "Participants scored above threshold.\n"
+        "42\n"
+        "--- Page 2 ---\n"
+        "Control group remained near baseline.\n"
+        "42\n"
+        "--- Page 3 ---\n"
+        "Longitudinal follow-up completed cleanly.\n"
+        "42\n"
+    )
+    stripped_num = strip_page_seam_boilerplate(num_edge_src)
+    assert stripped_num.count("\n42") == 3 or stripped_num.splitlines().count("42") == 3
+
+    # 1c. Merged prose before "Page 1 of 4" without header metadata/separator MUST NOT be discarded.
+    assert parse_page_of_line("The drug did not work Page 1 of 4") is None
+    merged_src = (
+        "The drug did not work Page 1 of 4\n"
+        "Follow-up testing was discontinued.\n"
+        "Page 2 of 4\n"
+        "Secondary outcomes showed no benefit.\n"
+    )
+    assert "The drug did not work" in strip_page_seam_boilerplate(merged_src)
+    assert not quote_appears_in_text("work Follow-up testing was discontinued", merged_src)
+
+    # 2. Non-contiguous page range "2-20" and missing-interior-page range "2-4" (no page 3) MUST fail.
+    gapped_src = (
+        "--- Page 2 ---\n"
+        "Early trials observed stable adherence across clinics.\n"
+        "--- Page 4 ---\n"
+        "Later cohorts reported declining retention rates.\n"
+        "--- Page 20 ---\n"
+        "Appendix lists supplementary survey instruments.\n"
+    )
+    idx_gap = SourceGroundingIndex({"S1": gapped_src})
+    assert (
+        idx_gap.contains_quote_on_page(
+            "S1",
+            "2-20",
+            "stable adherence across clinics. Appendix lists supplementary survey instruments.",
+        )
+        is False
+    )
+    assert (
+        idx_gap.contains_quote_on_page(
+            "S1",
+            "2-4",
+            "stable adherence across clinics. Later cohorts reported declining retention rates.",
+        )
+        is False
+    )
+
+    # 3. Negation word-fusion across soft-hyphen linebreaks and page seams MUST NOT fuse.
+    assert "notreduce" not in join_soft_hyphen_wraps("The trial did not\u00ad\nreduce errors.")
+    assert "notreduce" not in normalize_quote_text("The trial did not\u00ad\nreduce errors.")
+    assert not quote_appears_in_text("reduce errors", "The trial did not\u00ad\nreduce errors.")
+    assert not quote_crosses_page_seam(
+        "notimprove learning", "The intervention did not\u00ad", "improve learning."
+    )
+    assert not quote_crosses_page_seam(
+        "improve learning", "The intervention did not\u00ad", "improve learning."
+    )
+    assert quote_crosses_page_seam(
+        "did not improve learning", "The intervention did not\u00ad", "improve learning."
+    )
+
+    # 4. 1,000+ form-feed chunk flood stays linear-time (< 1.0s).
+    flood = "\f".join(f"h{i} alpha beta gamma\nbody {i}\nf{i} delta" for i in range(1200))
+    started = time.monotonic()
+    _ = strip_page_seam_boilerplate(flood)
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.0, f"1200-chunk flood took {elapsed:.3f}s"
+
+    # 5a. Bare "N of M" survey/table lines MUST NOT hijack standalone folios.
+    survey_src = (
+        "1\n"
+        "Survey item summary on page one.\n"
+        "3 of 10\n"
+        "2\n"
+        "Detailed regression table on page two.\n"
+        "4 of 10\n"
+        "3\n"
+        "Concluding remarks on page three.\n"
+    )
+    p2 = extract_full_page_text(survey_src, "2")
+    assert p2 is not None
+    assert "Detailed regression table on page two." in p2
+    assert "Survey item summary" not in p2
+
+    # 5b. Header-style Page N of M with title line + trailing meta line MUST NOT flip to footer layout.
+    header_with_meta = [
+        "Article Title",
+        "Page 1 of 2",
+        "Body paragraph on page one.",
+        "Page 2 of 2",
+        "https://doi.org/10.1000/example",
+    ]
+    assert is_page_of_footer_layout(header_with_meta, [1, 3]) is False
