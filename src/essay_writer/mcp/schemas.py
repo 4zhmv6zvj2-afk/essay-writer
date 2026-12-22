@@ -25,6 +25,7 @@ WRITER_APP_TOOL_NAMES: Final[tuple[str, ...]] = (
     "essay_ui_writing_sheet",
     "essay_ui_draft_state",
     "essay_ui_draft_edit_sentence",
+    "essay_ui_delete_archived",
 )
 
 ALL_WRITER_TOOL_NAMES: Final[tuple[str, ...]] = (*WRITER_TOOL_NAMES, *WRITER_APP_TOOL_NAMES)
@@ -892,6 +893,37 @@ WRITER_APP_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
                 {"required": ["expected_ir_sha256"]},
                 {"required": ["expected_version"]},
             ],
+            "additionalProperties": False,
+        },
+        output_schema=base_output_schema(),
+        _meta={"ui": {"visibility": ["app"]}},
+    ),
+    types.Tool(
+        name="essay_ui_delete_archived",
+        title="Move Archived Essay to Trash",
+        description=(
+            "Human-confirmed app-only tool that moves an archived essay version or sole-version "
+            "module folder to the OS Trash or Recycle Bin after a native confirmation dialog."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Move Archived Essay to Trash",
+            read_only_hint=False,
+            destructive_hint=True,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "essay_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "expected_state_sha256": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-fA-F]{64}$",
+                },
+            },
+            "required": ["essay_id", "expected_state_sha256"],
             "additionalProperties": False,
         },
         output_schema=base_output_schema(),
