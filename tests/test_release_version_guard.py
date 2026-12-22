@@ -164,7 +164,7 @@ def test_the_release_workflow_runs_the_check_before_building() -> None:
         assert workflow.find(later) > guard, f"{later} runs before the version guard"
 
 
-def _write_extra_files(root: Path, version: str = "0.19.2") -> None:
+def _write_extra_files(root: Path, version: str = "0.8.0") -> None:
     """Write all five optional-if-present version-bearing files matching ``version``."""
     files: dict[str, str] = {
         "src/essay_writer/__init__.py": f'"""Pkg."""\n\n__version__ = "{version}"\n',
@@ -204,11 +204,11 @@ def _write_extra_files(root: Path, version: str = "0.19.2") -> None:
 
 def test_full_tree_with_all_extra_files_passes(tmp_path: Path) -> None:
     """A full tree where all five extra version files match pyproject.toml passes."""
-    root = _tree(tmp_path, project="0.19.2", changelog_version="0.19.2")
-    _write_extra_files(root, "0.19.2")
-    result = _run("--tag", "v0.19.2", "--root", str(root))
+    root = _tree(tmp_path, project="0.8.0", changelog_version="0.8.0")
+    _write_extra_files(root, "0.8.0")
+    result = _run("--tag", "v0.8.0", "--root", str(root))
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "agree on 0.19.2." in result.stdout
+    assert "agree on 0.8.0." in result.stdout
 
 
 def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
@@ -224,7 +224,7 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
     [
         pytest.param(
             "src/essay_writer/__init__.py",
-            '"""Pkg."""\n\n__version__ = "0.19.1"\n',
+            '"""Pkg."""\n\n__version__ = "0.7.0"\n',
             "src/essay_writer/__init__.py",
             id="init-stale",
         ),
@@ -242,13 +242,13 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
         ),
         pytest.param(
             "server.json",
-            json.dumps({"version": "0.19.1", "packages": [{"version": "0.19.2"}]}),
+            json.dumps({"version": "0.7.0", "packages": [{"version": "0.8.0"}]}),
             "server.json",
             id="server-json-stale-top-level",
         ),
         pytest.param(
             "server.json",
-            json.dumps({"version": "0.19.2", "packages": [{"version": "0.19.1"}]}),
+            json.dumps({"version": "0.8.0", "packages": [{"version": "0.7.0"}]}),
             "packages[0].version",
             id="server-json-stale-package-0",
         ),
@@ -256,8 +256,8 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
             "server.json",
             json.dumps(
                 {
-                    "version": "0.19.2",
-                    "packages": [{"version": "0.19.2"}, {"version": "0.19.0"}],
+                    "version": "0.8.0",
+                    "packages": [{"version": "0.8.0"}, {"version": "0.6.0"}],
                 }
             ),
             "packages[1].version",
@@ -265,13 +265,13 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
         ),
         pytest.param(
             "server.json",
-            json.dumps({"version": "0.19.2", "packages": [{"identifier": "essay-writer-mcp"}]}),
+            json.dumps({"version": "0.8.0", "packages": [{"identifier": "essay-writer-mcp"}]}),
             "packages[0].version",
             id="server-json-missing-package-0-version",
         ),
         pytest.param(
             "server.json",
-            json.dumps({"version": "0.19.2", "packages": []}),
+            json.dumps({"version": "0.8.0", "packages": []}),
             "server.json",
             id="server-json-empty-packages",
         ),
@@ -283,7 +283,7 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
         ),
         pytest.param(
             "ui/sources/package.json",
-            json.dumps({"name": "essay-writer-ui-sources", "version": "0.19.1"}),
+            json.dumps({"name": "essay-writer-ui-sources", "version": "0.7.0"}),
             "ui/sources/package.json",
             id="package-json-stale",
         ),
@@ -304,8 +304,8 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
             json.dumps(
                 {
                     "name": "essay-writer-ui-sources",
-                    "version": "0.19.1",
-                    "packages": {"": {"version": "0.19.2"}},
+                    "version": "0.7.0",
+                    "packages": {"": {"version": "0.8.0"}},
                 }
             ),
             "ui/sources/package-lock.json",
@@ -316,8 +316,8 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
             json.dumps(
                 {
                     "name": "essay-writer-ui-sources",
-                    "version": "0.19.2",
-                    "packages": {"": {"version": "0.19.1"}},
+                    "version": "0.8.0",
+                    "packages": {"": {"version": "0.7.0"}},
                 }
             ),
             "ui/sources/package-lock.json",
@@ -328,7 +328,7 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
             json.dumps(
                 {
                     "name": "essay-writer-ui-sources",
-                    "version": "0.19.2",
+                    "version": "0.8.0",
                     "packages": {"": {"name": "essay-writer-ui-sources"}},
                 }
             ),
@@ -343,13 +343,13 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
         ),
         pytest.param(
             "ui/sources/src/main.ts",
-            'const app = new App({ name: "Essay Writer Sources", version: "0.19.1" }, {});\n',
+            'const app = new App({ name: "Essay Writer Sources", version: "0.7.0" }, {});\n',
             "ui/sources/src/main.ts",
             id="main-ts-stale",
         ),
         pytest.param(
             "ui/sources/src/main.ts",
-            'const helper = new OtherApp({ name: "Essay Writer Sources", version: "0.19.2" }, {});\n',
+            'const helper = new OtherApp({ name: "Essay Writer Sources", version: "0.8.0" }, {});\n',
             "ui/sources/src/main.ts",
             id="main-ts-missing-app-constructor",
         ),
@@ -359,10 +359,10 @@ def test_bad_extra_version_file_fails_with_error(
     tmp_path: Path, relpath: str, content: str, expected_fragment: str
 ) -> None:
     """Any present extra file that is stale, missing a field, or malformed fails loudly."""
-    root = _tree(tmp_path, project="0.19.2", changelog_version="0.19.2")
-    _write_extra_files(root, "0.19.2")
+    root = _tree(tmp_path, project="0.8.0", changelog_version="0.8.0")
+    _write_extra_files(root, "0.8.0")
     (root / relpath).write_text(content, encoding="utf-8")
-    result = _run("--tag", "v0.19.2", "--root", str(root))
+    result = _run("--tag", "v0.8.0", "--root", str(root))
     assert result.returncode == 1, result.stdout + result.stderr
     assert "::error::" in result.stderr
     assert relpath in result.stderr
