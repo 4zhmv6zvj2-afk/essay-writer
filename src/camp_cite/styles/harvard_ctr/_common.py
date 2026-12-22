@@ -89,20 +89,6 @@ _ENDS_WITH_URL_RE: Final[re.Pattern[str]] = re.compile(
 _ADVANCE_ONLINE_GENRES: Final[frozenset[str]] = frozenset(
     {"in press", "pre-proof", "preproof", "advance online", "advance_online"}
 )
-_JOURNAL_TYPES: Final[frozenset[str]] = frozenset({"article-journal", "journal-article", "journal"})
-_NEWS_WEB_TYPES: Final[frozenset[str]] = frozenset(
-    {
-        "article-newspaper",
-        "newspaper",
-        "article-magazine",
-        "magazine",
-        "webpage",
-        "website",
-        "post-weblog",
-        "post",
-        "blog",
-    }
-)
 
 
 @dataclass(frozen=True)

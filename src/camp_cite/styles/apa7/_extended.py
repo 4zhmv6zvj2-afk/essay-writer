@@ -407,9 +407,6 @@ def is_av_episode(card: SourceCard) -> bool:
     return True
 
 
-_is_av_episode = is_av_episode
-
-
 def _jurisdiction_is_obvious(jurisdiction: str, combined_legal_text: str) -> bool:
     if not jurisdiction:
         return True
@@ -471,11 +468,6 @@ def _truncate_social_post_apa(text: str, *, max_words: int = 20) -> str:
     if len(words) <= max_words:
         return text
     return " ".join(words[:max_words])
-
-
-# ---------------------------------------------------------------------------
-# Individual APA 7th extended reference templates
-# ---------------------------------------------------------------------------
 
 
 def _format_software_apa(
@@ -1021,11 +1013,6 @@ def format_extended_reference_apa(
     if stype == SourceType.STANDARD:
         return _format_standard_apa(card, date_display=date_display, style=style)
     return None
-
-
-# ---------------------------------------------------------------------------
-# Legal in-text formatting helpers (APA Ch. 11)
-# ---------------------------------------------------------------------------
 
 
 def is_legal_source(card: SourceCard) -> bool:
