@@ -605,3 +605,15 @@ def test_readme_and_workflow_cover_all_referencing_guides_and_genres() -> None:
                 "Document all three valid genres (essay, report, reflective diary)."
             )
     assert not missing, "\n".join(missing)
+
+
+def test_readme_and_architecture_cover_dsh_1click_and_setup() -> None:
+    """README and ARCHITECTURE cover DeepSeek Harness 1-click install, setup guide, and OA links."""
+    readme = _read("README.md")
+    for token in ("dsh-essay-writer", "dsh-market-index.json", "docs/dsh-setup.md"):
+        assert token in readme, f"README.md missing {token}"
+    assert (ROOT / "docs/dsh-setup.md").is_file()
+
+    architecture = _read("ARCHITECTURE.md")
+    for token in ("launcher.mjs", "oa_links.py", "docs/dsh-setup.md"):
+        assert token in architecture, f"ARCHITECTURE.md missing {token}"
