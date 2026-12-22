@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.19.3 — 2026-12-23
+
+- **Apache 2.0 relicensing** (PR #636): switched the repository license from `AGPL-3.0-only` to `Apache-2.0` (`LICENSE`, `pyproject.toml`, `README.md`, DSH plugin metadata, and license/author/plugin tests). The `python-mcp-bootstrap` MIT attribution and historical changelog entries remain unchanged.
+- **PyPI, Official MCP Registry, and Glama publishing setup** (PRs #637, #638, #640): added `server.json` (Official MCP Registry schema `2025-12-11` for `io.github.4zhmv6zvj2-afk/essay-writer`), `glama.json` (maintainer `4zhmv6zvj2-afk`), the `mcp-name` ownership marker in `README.md`, and gated OIDC post-publish workflows (`.github/workflows/publish-pypi.yml` for `essay-writer-mcp` with cosign/attestation re-verification and `.github/workflows/publish-mcp-registry.yml` with pinned SHA-256 `mcp-publisher` `v1.8.41` verification and strict Python extraction). Updated `SECURITY.md` to document both release pipelines and tightened `tests/test_publish_channels.py`.
+- **Expanded release version guard** (PR #639): extended `tools/check_release_version.py` to fail closed on mismatches or missing version fields across `src/essay_writer/__init__.py`, `server.json`, `ui/sources/package.json`, `ui/sources/package-lock.json`, and `ui/sources/src/main.ts` when present, while keeping legacy minimal trees passing.
+- **Cleanup**: updated the synthetic `fake_license` fixture in `tests/test_dsh_plugin.py` to Apache License 2.0 text for consistency.
+
 ## 0.19.2 — 2026-12-22
 
 - **Human-only Move to Trash for archived essays** (PRs #631, #633): added the fifth app-only Companion UI tool (`essay_ui_delete_archived`) and a **Move to Trash** button on archived essays in the Companion UI (`ui/sources/`, rebuilt `src/essay_ui/assets/sources.html`, and DSH sidebar bridge); requires an out-of-band native OS confirmation popup (with safe Cancel focus) and moves archived essay folders to the system Trash/Recycle Bin rather than permanently deleting them, with Windows trash checks, scope guards, and updated refusals/docs.
