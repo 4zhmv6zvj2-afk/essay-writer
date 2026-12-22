@@ -87,7 +87,7 @@ Before tagging:
 
 Note that `tests/test_docs_truth.py` runs automatically inside `release.yml` (via `python -m pytest -q`) to catch mechanical drift.
 
-Tests import `essay_writer.__version__` directly instead of hardcoding version strings. `check_release_version.py` checks `pyproject.toml`, `uv.lock`, the newest release heading in `CHANGELOG.md`, and the optional `--tag` (it does not parse `src/essay_writer/__init__.py` or `README.md`).
+Tests import `essay_writer.__version__` directly instead of hardcoding version strings. `check_release_version.py` checks `pyproject.toml`, `uv.lock`, the newest release heading in `CHANGELOG.md`, the optional `--tag`, and—when present—`src/essay_writer/__init__.py`, `server.json`, `ui/sources/package.json`, `ui/sources/package-lock.json`, and `ui/sources/src/main.ts` (it does not parse `README.md`).
 
 To publish, push the tag, create a **draft** GitHub release for it, and dispatch the Release workflow with that tag. The workflow rebuilds twice with pinned tooling and `SOURCE_DATE_EPOCH`, verifies identical hashes, runs tests from the sdist, and signs and attests artifacts on the draft. Publish the draft only after the workflow succeeds, because immutable releases reject uploads after publication.
 
