@@ -132,9 +132,11 @@ def test_operator_instructions_reload_antigravity_after_attach_and_streamline_st
 
 def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
     readme = (REPO / "README.md").read_text(encoding="utf-8")
+    assert "**Antigravity App (Mac)**" not in readme
+    assert "**Antigravity App (Windows)**" not in readme
     quick_start = _section(
         readme,
-        "**Antigravity App (Mac)**",
+        "**Antigravity App**",
         "**DeepSeek Harness**",
     )
     under_hood = _section(
@@ -150,7 +152,9 @@ def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
     assert 'essay_project(action="export" | "import")' in under_hood
 
     blocks = re.findall(r"```text\n(.*?)\n```", quick_start, flags=re.DOTALL)
-    assert blocks, "expected a copy-ready ```text prompt block in README.md"
+    assert len(blocks) == 1, (
+        "expected a single OS-agnostic copy-ready ```text prompt block in README.md"
+    )
     prompt = blocks[0]
     assert REPO_URL in prompt
     assert "Antigravity App" in prompt

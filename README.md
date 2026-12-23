@@ -23,16 +23,10 @@ Essay Writer helps university students research real journal articles, books, an
 
 Pick your app and paste the matching prompt into a new chat — no downloads, no Terminal, and no config files:
 
-**Antigravity App (Mac)**
+**Antigravity App**
 
 ```text
-Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
-```
-
-**Antigravity App (Windows)**
-
-```text
-Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Windows PC (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open PowerShell or edit config files.
+Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App (follow docs/antigravity-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or PowerShell or edit config files.
 ```
 
 **DeepSeek Harness**
