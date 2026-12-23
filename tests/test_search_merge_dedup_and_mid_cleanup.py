@@ -987,3 +987,157 @@ def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
         assert len(stem_b.encode("utf-8")) <= 180
     finally:
         bind_workspace_root(None)
+
+
+def test_search_cards_reexports_and_card_formatting_invariants(
+    workspace: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import search_cards
+
+    del workspace
+    assert search._card_markdown is search_cards.card_markdown
+    assert search._compact_question_slot is search_cards.compact_question_slot
+    assert search._build_floor_card is search_cards.build_floor_card
+    assert search._dig_reply is search_cards.dig_reply
+    assert search._card_hits_for_summary is search_cards.card_hits_for_summary
+
+    slot = {
+        "question": "How do ports shape trade?",
+        "role": "confirmed",
+        "openalex": {
+            "called": True,
+            "next_cursor": "next-1",
+            "hits": [
+                {
+                    "title": "Port Governance",
+                    "year": "2024",
+                    "doi": "10.1000/port",
+                    "authors": ["Ada Lovelace"],
+                    "abstract": "Drop from compact slot",
+                    "oa_url": "https://oa.example.org/port.pdf",
+                }
+            ],
+        },
+        "consensus": {
+            "called": False,
+            "tier": None,
+            "hits": [],
+            "pagination": "Single page",
+        },
+        "unpaywall": [
+            {
+                "doi": "10.1000/port",
+                "oa_url": "https://up.example.org/port.pdf",
+                "title": "Port Governance",
+            }
+        ],
+        "crossref": {"called": False, "note": "none"},
+        "gaps": [],
+        "unpaywall_skipped": "no-email",
+    }
+    compact = search_cards.compact_question_slot(slot)
+    assert compact["openalex"]["next_cursor"] == "next-1"
+    assert "abstract" not in compact["openalex"]["hits"][0]
+    assert "oa_url" not in compact["openalex"]["hits"][0]
+    assert compact["unpaywall"] == [{"doi": "10.1000/port"}]
+    assert compact["unpaywall_skipped"] == "no-email"
+
+    card: dict[str, Any] = {
+        "openalex": {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Port Governance",
+                    "year": "2024",
+                    "doi": "10.1000/port",
+                    "abstract": "Full abstract text",
+                },
+                {
+                    "title": "Retracted Port Paper",
+                    "year": "2020",
+                    "doi": "10.1000/retracted",
+                    "retracted": True,
+                },
+            ],
+        },
+        "consensus": {
+            "called": True,
+            "switch": "on",
+            "enabled": True,
+            "key_present": True,
+            "tier": "free",
+            "remind": "",
+            "refused": {"status": 429, "detail": "Quota reached"},
+            "hits": [],
+        },
+        "unpaywall": [
+            {
+                "doi": "https://doi.org/10.1000/PORT",
+                "oa_url": "https://up.example.org/port.pdf",
+                "oa_urls": ["https://mirror.example.org/port.pdf"],
+            },
+            {
+                "doi": "10.1000/retracted",
+                "oa_url": "https://up.example.org/retracted.pdf",
+            },
+            {"doi": "10.1000/skip", "skipped": "no-email"},
+            {"doi": "10.1000/ref", "refused": {"status": 500, "detail": "Down"}},
+        ],
+        "questions": [compact],
+        "gather": {"note": "Found 1 official source."},
+    }
+    md = search_cards.card_markdown("ports trade", "MOD1004AA-1", card)
+    assert "# Dig card" in md
+    assert "Port Governance (2024). https://doi.org/10.1000/port" in md
+    assert "[RETRACTED — excluded; do not cite]" in md
+    assert "Consensus refused the look-up. HTTP 429: Quota reached" in md
+    assert "- 10.1000/skip: skipped, no email." in md
+    assert "- 10.1000/ref: the look-up was refused. Down" in md
+    assert "Found 1 official source." in md
+
+    preview_reply = search_cards.dig_reply("MOD1004AA-1", "ports trade", "preview", card)
+    assert preview_reply["card"]["openalex"]["hits"][0]["abstract"] == "Full abstract text"
+    assert "HTTP 429: Quota reached" in preview_reply["lookup_note"]
+    assert preview_reply["gather_note"] == "Found 1 official source."
+
+    save_reply = search_cards.dig_reply("MOD1004AA-1", "ports trade", "save", card)
+    assert "abstract" not in save_reply["card"]["openalex"]["hits"][0]
+
+    summary_hits = search_cards.card_hits_for_summary(card)
+    assert [hit["doi"] for hit in summary_hits] == ["10.1000/port"]
+    assert summary_hits[0]["oa_url"] == "https://up.example.org/port.pdf"
+    assert summary_hits[0]["oa_urls"] == [
+        "https://up.example.org/port.pdf",
+        "https://mirror.example.org/port.pdf",
+    ]
+
+    seq = open_sequence()
+    confirm_download_words(seq, "How do ports shape trade?")
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setattr(search, "unpaywall_email", lambda: None)
+    monkeypatch.setattr(
+        search.setup_store,
+        "consensus_status",
+        lambda: {"switch": "off", "enabled": False, "key_present": False, "remind": ""},
+    )
+    monkeypatch.setattr(
+        search,
+        "openalex_search",
+        lambda query, cursor=None: {
+            "called": True,
+            "hits": [
+                {
+                    "title": "Port Trade Evidence",
+                    "year": "2024",
+                    "doi": "10.1000/port-trade",
+                    "authors": ["Ada Lovelace"],
+                    "source": "openalex",
+                }
+            ],
+        },
+    )
+    built = search_cards.build_floor_card("How do ports shape trade?", seq, gather_floor=1)
+    assert built["gather"]["met"] is True
+    assert built["openalex"]["hits"][0]["doi"] == "10.1000/port-trade"
+    assert "abstract" not in built["questions"][0]["openalex"]["hits"][0]

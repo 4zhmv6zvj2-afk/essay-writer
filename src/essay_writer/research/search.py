@@ -46,8 +46,7 @@ from essay_writer.model_contract import (
     parse_smaller_questions,
 )
 from essay_writer.research import min_sources as _min_sources
-from essay_writer.research import safe_url, search_helpers
-from essay_writer.research.download_state import BUCKET_LABELS
+from essay_writer.research import safe_url, search_cards, search_helpers
 from essay_writer.research.downloads import run_downloads
 from essay_writer.research.min_sources import (
     ASK_QUESTION,
@@ -56,7 +55,6 @@ from essay_writer.research.min_sources import (
     decide_gather,
     distinct_works,
     is_gap,
-    question_lines,
     rate_for_words,
     saved_upload_records,
     work_key,
@@ -118,7 +116,6 @@ from essay_writer.workspace.paths import (
     sequence_write_error,
     work_dir,
 )
-from essay_writer.workspace.roll_forward import omit_keepers_from_card
 
 _abstract_from_index = search_helpers.abstract_from_index
 _abstract_hits = search_helpers.abstract_hits
@@ -131,6 +128,16 @@ _merge_pdf_files = search_helpers.merge_pdf_files
 _merge_pdf_record = search_helpers.merge_pdf_record
 _provided_details = search_helpers.provided_details
 _save_lookup_abstracts = search_helpers.save_lookup_abstracts
+_build_floor_card = search_cards.build_floor_card
+_card_hits_for_summary = search_cards.card_hits_for_summary
+_card_markdown = search_cards.card_markdown
+_compact_question_slot = search_cards.compact_question_slot
+_dig_reply = search_cards.dig_reply
+_hit_lines = search_cards.hit_lines
+_http_url = search_cards.http_url
+_same_question = search_cards.same_question
+_save_reply_card = search_cards.save_reply_card
+_slot_hits = search_cards.slot_hits
 
 TOOL = "essay_search"
 OPENALEX_URL = "https://api.openalex.org/works"
@@ -613,122 +620,6 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     return row
 
 
-def _refused_lines(name: str, body: dict[str, Any]) -> list[str]:
-    """One line when the service refused the call. Empty on a real miss."""
-    refused = body.get("refused")
-    if not isinstance(refused, dict):
-        return []
-    status = refused.get("status")
-    detail = refused.get("detail")
-    if not isinstance(detail, str) or not detail.strip():
-        detail = "no reason given"
-    code = f"HTTP {status}: " if isinstance(status, int) and status else ""
-    return [f"- {name} refused the look-up. {code}{detail.strip()[:200]}"]
-
-
-def _card_markdown(query: str, essay_id: str, card: dict[str, Any]) -> str:
-    raw_oa = card.get("openalex")
-    openalex_block: dict[str, Any] = raw_oa if isinstance(raw_oa, dict) else {}
-    raw_cs = card.get("consensus")
-    consensus_block: dict[str, Any] = raw_cs if isinstance(raw_cs, dict) else {}
-    raw_remind = consensus_block.get("remind")
-    remind_line = raw_remind if isinstance(raw_remind, str) else ""
-    raw_oa_hits = openalex_block.get("hits")
-    oa_hits: list[dict[str, Any]] = (
-        [h for h in raw_oa_hits if isinstance(h, dict)] if isinstance(raw_oa_hits, list) else []
-    )
-    raw_cs_hits = consensus_block.get("hits")
-    cs_hits: list[dict[str, Any]] = (
-        [h for h in raw_cs_hits if isinstance(h, dict)] if isinstance(raw_cs_hits, list) else []
-    )
-    raw_up = card.get("unpaywall")
-    unpaywall_rows: list[Any] = raw_up if isinstance(raw_up, list) else []
-    lines = [
-        "# Dig card",
-        "",
-        f"Sequence: {essay_id}",
-        f"Query: {query}",
-        "",
-        remind_line,
-        "",
-        "## OpenAlex",
-    ]
-    lines.extend(_refused_lines("OpenAlex", openalex_block))
-    lines.extend(_hit_lines(oa_hits) or ["- No OpenAlex hits. None were invented."])
-    lines.extend(["", "## Consensus"])
-    tier = consensus_block.get("tier")
-    if consensus_block.get("called"):
-        lines.append(f"Tier: {tier or 'unspecified'}")
-    else:
-        lines.append("Consensus was not called.")
-    lines.extend(_refused_lines("Consensus", consensus_block))
-    lines.extend(_hit_lines(cs_hits) or ["- No Consensus hits. None were invented."])
-    lines.extend(["", "## Unpaywall"])
-    if not unpaywall_rows:
-        lines.append("- Skipped. An email is optional, and none is stored.")
-    else:
-        for item in unpaywall_rows:
-            if not isinstance(item, dict):
-                continue
-            item_doi = str(item.get("doi") or "")
-            if item.get("skipped") == "no-email":
-                lines.append(f"- {item_doi}: skipped, no email.")
-            elif item.get("refused"):
-                refused = item["refused"]
-                detail = (
-                    str(refused.get("detail") or "no reason given")[:200]
-                    if isinstance(refused, dict)
-                    else "no reason given"
-                )
-                lines.append(f"- {item_doi}: the look-up was refused. {detail}")
-            elif item.get("oa_url"):
-                lines.append(f"- {item_doi}: {item['oa_url']}")
-            else:
-                lines.append(f"- {item_doi}: no open copy returned.")
-    lines.extend(_download_lines(card))
-    questions = card.get("questions")
-    if isinstance(questions, list) and questions:
-        lines.extend(["", "## Questions"])
-        lines.extend(question_lines(questions) or ["- No question was stored."])
-    gather = card.get("gather")
-    if isinstance(gather, dict):
-        note = gather.get("note")
-        if isinstance(note, str) and note.strip():
-            lines.extend(["", note.strip()])
-    lines.extend(["", "invent-forbid: a line appears only when that look-up returned it.", ""])
-    return "\n".join(lines)
-
-
-def _download_lines(card: dict[str, Any]) -> list[str]:
-    report = card.get("downloads")
-    if not isinstance(report, dict):
-        return []
-    papers = report.get("papers") or []
-    failures = report.get("failures") or []
-    if not papers and not failures and not report.get("stopped"):
-        return []
-    lines = ["", "## Downloads"]
-    if papers:
-        for item in papers:
-            lines.append(f"- {_download_name(item)}: saved PDF.")
-    else:
-        lines.append("- No PDF was saved.")
-    for item in failures:
-        label = BUCKET_LABELS.get(str(item.get("bucket")), "Not saved")
-        lines.append(f"- {_download_name(item)}: {label}. Not a paper.")
-    if report.get("stopped"):
-        lines.append("- The download path has stopped. Missing files are on the download list.")
-    return lines
-
-
-def _download_name(item: dict[str, Any]) -> str:
-    for key in ("doi", "title", "url"):
-        value = item.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return "Untitled download"
-
-
 def _pdf_dois(downloads: object) -> set[str]:
     if not isinstance(downloads, dict):
         return set()
@@ -878,15 +769,6 @@ def _load_prior_abstract_files(essay_id: str) -> list[dict[str, Any]]:
     return load_prior_abstract_files(essay_id)
 
 
-def _http_url(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if text.startswith("https://") or text.startswith("http://"):
-        return text
-    return None
-
-
 def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
     """OpenAlex and Unpaywall PDF or open-access URLs already on the card.
 
@@ -1004,26 +886,10 @@ def _open_candidates(card: dict[str, Any]) -> list[dict[str, Any]]:
     return candidates
 
 
-def _hit_lines(hits: list[dict[str, Any]]) -> list[str]:
-    lines: list[str] = []
-    for hit in hits:
-        year = f" ({hit['year']})" if hit.get("year") else ""
-        hit_doi = canonical_doi(hit.get("doi"))
-        doi = f" https://doi.org/{hit_doi}" if hit_doi else ""
-        retracted = " [RETRACTED — excluded; do not cite]" if is_retracted_source(hit) else ""
-        lines.append(f"- {hit['title']}{year}.{doi}{retracted}")
-    return lines
-
-
 _PAGE_CAP = 200
 
 
-def _same_question(left: str, right: str) -> bool:
-    return " ".join(left.split()).casefold() == " ".join(right.split()).casefold()
-
-
 def _new_question_slot(text: str, role: str) -> dict[str, Any]:
-
     return {
         "question": text,
         "role": role,
@@ -1038,13 +904,6 @@ def _new_question_slot(text: str, role: str) -> dict[str, Any]:
         "crossref": {"called": False, "note": CROSSREF_NOTE},
         "gaps": [],
     }
-
-
-def _slot_hits(block: dict[str, Any]) -> list[dict[str, Any]]:
-    hits = block.get("hits")
-    if not isinstance(hits, list):
-        return []
-    return [hit for hit in hits if isinstance(hit, dict)]
 
 
 def _refresh_gaps(slot: dict[str, Any]) -> None:
@@ -1347,80 +1206,41 @@ def _further_page(slots: list[dict[str, Any]]) -> bool:
     return False
 
 
-def _compact_slot_unpaywall(row: dict[str, Any]) -> dict[str, Any]:
-    """Minimal per-question Unpaywall pointer; full rows live on card['unpaywall']."""
-    compact: dict[str, Any] = {}
-    doi = row.get("doi")
-    if isinstance(doi, str) and doi.strip():
-        compact["doi"] = doi
-    if row.get("skipped"):
-        compact["skipped"] = row["skipped"]
-    if row.get("refused"):
-        compact["refused"] = row["refused"]
-    return compact
+def _slots_over_budget(slots: list[dict[str, Any]]) -> bool:
+    total_hits = total_bytes = 0
+    for item_slot in slots:
+        for hit in _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"]):
+            total_hits += 1
+            if total_hits >= MAX_FLOOR_CARD_HITS:
+                return True
+            total_bytes += sum(
+                len(val)
+                if isinstance(val, str)
+                else sum(len(x) for x in val if isinstance(x, str))
+                if isinstance(val, list)
+                else 0
+                for val in hit.values()
+            )
+            if total_bytes >= MAX_FLOOR_CARD_BYTES:
+                return True
+    return False
 
 
-def _compact_question_slot(slot: dict[str, Any]) -> dict[str, Any]:
-    """Strip duplicated hit/Unpaywall payloads from one per-question slot."""
-    raw_oa = slot.get("openalex")
-    oa_src: dict[str, Any] = raw_oa if isinstance(raw_oa, dict) else {}
-    oa: dict[str, Any] = {
-        "called": bool(oa_src.get("called")),
-        "hits": [_compact_slot_hit(hit) for hit in _slot_hits(oa_src)],
-    }
-    for field in ("skipped", "refused", "miss", "page_stop", "next_cursor"):
-        if field in oa_src:
-            oa[field] = oa_src[field]
-
-    raw_cs = slot.get("consensus")
-    cs_src: dict[str, Any] = raw_cs if isinstance(raw_cs, dict) else {}
-    cs: dict[str, Any] = {
-        "called": bool(cs_src.get("called")),
-        "tier": cs_src.get("tier"),
-        "hits": [_compact_slot_hit(hit) for hit in _slot_hits(cs_src)],
-    }
-    for field in ("skipped", "refused", "miss", "pagination", "next_page"):
-        if field in cs_src:
-            cs[field] = cs_src[field]
-
-    compact: dict[str, Any] = {
-        "question": slot["question"],
-        "role": slot["role"],
-        "openalex": oa,
-        "consensus": cs,
-        "unpaywall": [
-            _compact_slot_unpaywall(row)
-            for row in (slot.get("unpaywall") or [])
-            if isinstance(row, dict)
-        ],
-        "crossref": slot["crossref"],
-        "gaps": list(slot.get("gaps") or []),
-    }
-    if "unpaywall_skipped" in slot:
-        compact["unpaywall_skipped"] = slot["unpaywall_skipped"]
-    return compact
-
-
-def _build_floor_card(
+def _gather_floor_slots(
     question: str,
     essay_id: str,
-    reply: Any = None,
-    *,
-    target_words: int | None = None,
-    gather_floor: int | None = None,
-    relevance_context: RelevanceContext | None = None,
-) -> dict[str, Any]:
-    """Search each stored question, then further pages until the floor is met."""
-
-    floor_kwargs: dict[str, int] = {}
-    if target_words is not None:
-        floor_kwargs["target_words"] = target_words
-    if gather_floor is not None:
-        floor_kwargs["gather_floor"] = gather_floor
+    reply: Any,
+    target_words: int | None,
+    gather_floor: int | None,
+    relevance_context: RelevanceContext | None,
+) -> tuple[list[str], list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    floor_kwargs = {
+        k: v
+        for k, v in (("target_words", target_words), ("gather_floor", gather_floor))
+        if v is not None
+    }
     floor = assignment_floor(essay_id, **floor_kwargs)
-    searches = _min_sources.accept_smaller_questions(question, reply)
-    if not searches:
-        searches = [question]
+    searches = _min_sources.accept_smaller_questions(question, reply) or [question]
     status = setup_store.consensus_status()
     slots = [
         _new_question_slot(text, "confirmed" if _same_question(text, question) else "split")
@@ -1444,43 +1264,36 @@ def _build_floor_card(
     _remember_unpaywall_slots(slots, seen)
     relevance_cache: dict[int, bool] = {}
 
-    def _measure_counts() -> tuple[int, int]:
+    def _measure() -> tuple[int, int]:
         if relevance_context is None:
             raw = _count_slots(slots)
             return raw, raw
         return _count_slots_with_relevance(slots, relevance_context, relevance_cache)
 
-    raw_count, count = _measure_counts()
+    raw_count, count = _measure()
     raw_floor = floor.get("floor")
-    needed = (
-        raw_floor
-        if isinstance(raw_floor, int) and not isinstance(raw_floor, bool)
-        else rate_for_words(None)
+    needed = max(
+        1,
+        min(
+            raw_floor
+            if isinstance(raw_floor, int) and not isinstance(raw_floor, bool)
+            else rate_for_words(None),
+            MAX_GATHER_FLOOR,
+        ),
     )
-    needed = max(1, min(needed, MAX_GATHER_FLOOR))
-
-    def _slots_over_budget() -> bool:
-        total_hits = 0
-        total_bytes = 0
-        for item_slot in slots:
-            for hit in _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"]):
-                total_hits += 1
-                if total_hits >= MAX_FLOOR_CARD_HITS:
-                    return True
-                for val in hit.values():
-                    if isinstance(val, str):
-                        total_bytes += len(val)
-                    elif isinstance(val, list):
-                        total_bytes += sum(len(x) for x in val if isinstance(x, str))
-                if total_bytes >= MAX_FLOOR_CARD_BYTES:
-                    return True
-        return False
-
     pages = 0
-    while count < needed and pages < _PAGE_CAP and not _slots_over_budget():
+
+    def _advance(slot: dict[str, Any]) -> bool:
+        nonlocal pages, raw_count, count
+        _remember_unpaywall(slot, seen)
+        pages += 1
+        raw_count, count = _measure()
+        return count >= needed or pages >= _PAGE_CAP
+
+    while count < needed and pages < _PAGE_CAP and not _slots_over_budget(slots):
         moved = False
         for slot in slots:
-            if count >= needed or _slots_over_budget():
+            if count >= needed or _slots_over_budget(slots):
                 break
             cursor = slot["openalex"].get("next_cursor")
             if isinstance(cursor, str) and cursor in seen_cursors:
@@ -1489,7 +1302,6 @@ def _build_floor_card(
                     "This page repeated a cursor. The gather stops on this page. "
                     "Try the look-up again."
                 )
-
                 note(
                     "page-cursor-repeat",
                     severity="warn",
@@ -1501,11 +1313,8 @@ def _build_floor_card(
             if isinstance(cursor, str) and not slot["openalex"].get("refused"):
                 seen_cursors.add(cursor)
                 _take_openalex(slot, openalex_search(slot["question"], cursor=cursor), extend=True)
-                _remember_unpaywall(slot, seen)
                 moved = True
-                pages += 1
-                raw_count, count = _measure_counts()
-                if count >= needed or pages >= _PAGE_CAP:
+                if _advance(slot):
                     break
             next_page = slot["consensus"].get("next_page")
             page_key = (slot["question"], next_page) if isinstance(next_page, int) else None
@@ -1517,122 +1326,44 @@ def _build_floor_card(
                 slot["consensus"].pop("next_page", None)
                 if consensus_quota_refused is not None:
                     _take_consensus(
-                        slot,
-                        _quota_skipped_consensus(consensus_quota_refused),
-                        status,
-                        extend=True,
+                        slot, _quota_skipped_consensus(consensus_quota_refused), status, extend=True
                     )
                     continue
                 page_body = consensus_search(slot["question"], page=next_page)
                 if _is_quota_cap_refusal(page_body):
                     consensus_quota_refused = dict(page_body["refused"])
-                _take_consensus(
-                    slot,
-                    page_body,
-                    status,
-                    extend=True,
-                )
-                _remember_unpaywall(slot, seen)
+                _take_consensus(slot, page_body, status, extend=True)
                 moved = True
-                pages += 1
-                raw_count, count = _measure_counts()
-                if count >= needed or pages >= _PAGE_CAP:
+                if _advance(slot):
                     break
         if not moved:
             break
-    page_cursor = None
-    if pages >= _PAGE_CAP and count < needed:
-        for slot in slots:
-            raw_cursor = slot["openalex"].get("next_cursor")
-            if isinstance(raw_cursor, str) and raw_cursor.strip():
-                page_cursor = raw_cursor.strip()
-                break
+    page_capped = pages >= _PAGE_CAP and count < needed
+    page_cursor = next(
+        (
+            raw.strip()
+            for slot in slots
+            if page_capped
+            and isinstance((raw := slot["openalex"].get("next_cursor")), str)
+            and raw.strip()
+        ),
+        None,
+    )
     gather = decide_gather(
         slots,
         floor,
         count,
         _further_page(slots),
         _upload_count(essay_id),
-        page_capped=pages >= _PAGE_CAP and count < needed,
+        page_capped=page_capped,
         page_cursor=page_cursor,
     )
     if relevance_context is not None:
-        gather["raw_count"] = raw_count
-        gather["relevant_count"] = count
-    openalex_hits: list[dict[str, Any]] = []
-    consensus_hits: list[dict[str, Any]] = []
-    unpaywall: list[dict[str, Any]] = []
-    openalex_called = False
-    consensus_called = False
-    openalex_refused = None
-    consensus_refused = None
-    tier = None
-    remind = status["remind"]
-    pagination = None
-    skipped = None
-    for slot in slots:
-        openalex = slot["openalex"]
-        consensus = slot["consensus"]
-        if openalex.get("called"):
-            openalex_called = True
-        if openalex.get("refused") and openalex_refused is None:
-            openalex_refused = openalex["refused"]
-        if openalex.get("skipped") and skipped is None:
-            skipped = openalex["skipped"]
-        openalex_hits.extend(_slot_hits(openalex))
-        if consensus.get("called"):
-            consensus_called = True
-        if consensus.get("tier"):
-            tier = consensus.get("tier")
-        if consensus.get("remind"):
-            remind = consensus["remind"]
-        if consensus.get("refused") and consensus_refused is None:
-            consensus_refused = consensus["refused"]
-        if isinstance(consensus.get("pagination"), str):
-            pagination = consensus["pagination"]
-        consensus_hits.extend(_slot_hits(consensus))
-        for row in slot.get("unpaywall") or []:
-            if isinstance(row, dict):
-                unpaywall.append(row)
-    openalex_body: dict[str, Any] = {"called": openalex_called, "hits": openalex_hits}
-    for slot in slots:
-        page_stop = slot["openalex"].get("page_stop")
-        if isinstance(page_stop, str) and page_stop.strip():
-            openalex_body["page_stop"] = page_stop
-            break
-    if openalex_refused:
-        openalex_body["refused"] = openalex_refused
-        openalex_body["miss"] = "openalex"
-    if skipped and not openalex_called:
-        openalex_body["skipped"] = skipped
-    consensus_body: dict[str, Any] = {
-        "called": consensus_called,
-        "tier": tier,
-        "hits": consensus_hits,
-        "switch": status["switch"],
-        "enabled": status["enabled"],
-        "key_present": status["key_present"],
-        "remind": remind,
-    }
-    if consensus_refused:
-        consensus_body["refused"] = consensus_refused
-        consensus_body["miss"] = "consensus"
-    if pagination:
-        consensus_body["pagination"] = pagination
-    card = {
-        "essay_id": essay_id,
-        "query": question,
-        "question": question,
-        "searches": searches,
-        "questions": [_compact_question_slot(slot) for slot in slots],
-        "gather": gather,
-        "openalex": openalex_body,
-        "consensus": consensus_body,
-        "unpaywall": unpaywall,
-        "invent_forbid": True,
-    }
+        gather.update(raw_count=raw_count, relevant_count=count)
+    return searches, slots, status, gather
 
-    return omit_keepers_from_card(essay_id, card)
+
+search_cards.register_floor_gatherer(_gather_floor_slots)
 
 
 def _dig_fingerprint(query: str) -> dict[str, Any]:
@@ -1671,138 +1402,6 @@ def _stored_dig_card(record: dict[str, Any]) -> dict[str, Any] | None:
     if not isinstance(unpaywall, list):
         return None
     return card
-
-
-def _hit_without_abstract(hit: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in hit.items() if key != "abstract"}
-
-
-def _save_reply_card(card: dict[str, Any]) -> dict[str, Any]:
-    """Compact card view for save replies without repeating top-level payloads or saved abstracts."""
-    compact: dict[str, Any] = {
-        key: value
-        for key, value in card.items()
-        if key not in {"downloads", "abstract_files", "pdf_files"}
-    }
-    for bucket in ("openalex", "consensus"):
-        block = compact.get(bucket)
-        if isinstance(block, dict) and isinstance(block.get("hits"), list):
-            copied_block = dict(block)
-            copied_block["hits"] = [
-                _hit_without_abstract(hit) if isinstance(hit, dict) else hit
-                for hit in block["hits"]
-            ]
-            compact[bucket] = copied_block
-    return compact
-
-
-def _dig_reply(essay_id: str, query: str, step: str, card: dict[str, Any]) -> dict[str, Any]:
-    reply_card = _save_reply_card(card) if step == SAVE else card
-    body = {
-        "ok": True,
-        "essay_id": essay_id,
-        "query": query,
-        "step": step,
-        "wrote": False,
-        "stored": False,
-        "card": reply_card,
-        "consensus": {
-            "switch": card["consensus"]["switch"],
-            "enabled": card["consensus"]["enabled"],
-            "key_present": card["consensus"]["key_present"],
-            "tier": card["consensus"]["tier"],
-            "remind": card["consensus"]["remind"],
-        },
-        "invent_forbid": True,
-    }
-    notes: list[str] = []
-    for name, entry in (("OpenAlex", card["openalex"]), ("Consensus", card["consensus"])):
-        for line in _refused_lines(name, entry):
-            notes.append(say(line.removeprefix("- ")))
-    if notes:
-        # A refused look-up is not an empty result. The front office says this.
-        body["lookup_note"] = " ".join(notes)
-    gather = card.get("gather")
-    if isinstance(gather, dict):
-        note = gather.get("note")
-        if isinstance(note, str) and note.strip():
-            body["gather_note"] = say(note.strip())
-    decision_fallback = card.get("decision_fallback")
-    if isinstance(decision_fallback, Mapping):
-        body["decision_fallback"] = dict(decision_fallback)
-    return body
-
-
-def _card_hits_for_summary(card: dict[str, Any]) -> list[dict[str, Any]]:
-    retracted_dois = retracted_dois_in_search_card(card)
-    retracted_titles = retracted_titles_in_search_card(card)
-    unpaywall_oa: dict[str, str] = {}
-    unpaywall_mirrors: dict[str, list[str]] = {}
-    for item in card.get("unpaywall") or []:
-        if not isinstance(item, dict) or is_retracted_in_index(
-            item, retracted_dois, retracted_titles
-        ):
-            continue
-        doi_key = canonical_doi(item.get("doi"))
-        if not doi_key:
-            continue
-        oa_url = _http_url(item.get("oa_url"))
-        if oa_url and doi_key not in unpaywall_oa:
-            unpaywall_oa[doi_key] = oa_url
-        bucket_mirrors = unpaywall_mirrors.setdefault(doi_key, [])
-        raw_list = item.get("oa_urls")
-        if isinstance(raw_list, list):
-            for entry in raw_list:
-                cleaned = _http_url(entry)
-                if cleaned and cleaned not in bucket_mirrors:
-                    bucket_mirrors.append(cleaned)
-        if oa_url and oa_url not in bucket_mirrors:
-            bucket_mirrors.append(oa_url)
-
-    hits: list[dict[str, Any]] = []
-    for bucket in ("openalex", "consensus"):
-        block = card.get(bucket)
-        raw_hits = block.get("hits") if isinstance(block, dict) else None
-        if not isinstance(raw_hits, list):
-            continue
-        for hit in raw_hits:
-            if not isinstance(hit, dict) or is_retracted_in_index(
-                hit, retracted_dois, retracted_titles
-            ):
-                continue
-            doi_key = canonical_doi(hit.get("doi"))
-            needs_oa_url = (
-                bool(doi_key)
-                and doi_key in unpaywall_oa
-                and not _http_url(hit.get("pdf_url"))
-                and not _http_url(hit.get("oa_url"))
-            )
-            extra_mirrors = unpaywall_mirrors.get(doi_key) if doi_key else None
-            if not needs_oa_url and not extra_mirrors:
-                hits.append(hit)
-                continue
-            copied = dict(hit)
-            if needs_oa_url:
-                copied["oa_url"] = unpaywall_oa[doi_key]
-            merged_urls: list[str] = []
-            for seed in (copied.get("pdf_url"), copied.get("oa_url")):
-                cleaned = _http_url(seed)
-                if cleaned and cleaned not in merged_urls:
-                    merged_urls.append(cleaned)
-            existing_list = copied.get("oa_urls")
-            if isinstance(existing_list, list):
-                for entry in existing_list:
-                    cleaned = _http_url(entry)
-                    if cleaned and cleaned not in merged_urls:
-                        merged_urls.append(cleaned)
-            if extra_mirrors:
-                for entry in extra_mirrors:
-                    if entry not in merged_urls:
-                        merged_urls.append(entry)
-            if merged_urls:
-                copied["oa_urls"] = merged_urls[:8]
-            hits.append(copied)
-    return hits
 
 
 _MERGEABLE_HIT_FIELDS: tuple[str, ...] = (
