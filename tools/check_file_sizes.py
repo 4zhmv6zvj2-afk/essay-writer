@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 160_721
+MAX_TOTAL_SRC_LINES: int = 160_691
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -29,12 +29,12 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/styles/apa7/__init__.py": 900,
     "src/camp_cite/styles/apa7/_common.py": 887,
     "src/camp_cite/styles/apa7/_extended.py": 1008,
-    "src/camp_cite/styles/apa7/_format.py": 732,
+    "src/camp_cite/styles/apa7/_format.py": 727,
     "src/camp_cite/styles/apa7/_parse.py": 574,
     "src/camp_cite/styles/base.py": 638,
     "src/camp_cite/styles/harvard_au/__init__.py": 916,
     "src/camp_cite/styles/harvard_au/_common.py": 674,
-    "src/camp_cite/styles/harvard_au/_extended.py": 932,
+    "src/camp_cite/styles/harvard_au/_extended.py": 919,
     "src/camp_cite/styles/harvard_au/_parse.py": 1143,
     "src/camp_cite/styles/harvard_ctr/__init__.py": 787,
     "src/camp_cite/styles/harvard_ctr/_audit.py": 563,
@@ -95,7 +95,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/install/first_run_host.py": 545,
     "src/essay_writer/install/first_run_install.py": 1153,
     "src/essay_writer/install/keys_dialog_win.py": 778,
-    "src/essay_writer/install/mac_handoff.py": 1103,
+    "src/essay_writer/install/mac_handoff.py": 1102,
     "src/essay_writer/install/mac_keys_dialog.py": 1203,
     "src/essay_writer/install/setup.py": 831,
     "src/essay_writer/install/update.py": 1121,
@@ -103,7 +103,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/mcp/confirm_mw.py": 1350,
     "src/essay_writer/mcp/popup_copy.py": 1755,
     "src/essay_writer/mcp/schemas.py": 1122,
-    "src/essay_writer/mcp/server_vnext.py": 1038,
+    "src/essay_writer/mcp/server_vnext.py": 1031,
     "src/essay_writer/mcp/tool_camp_cite.py": 732,
     "src/essay_writer/mcp/tool_compile.py": 512,
     "src/essay_writer/mcp/tool_draft.py": 700,

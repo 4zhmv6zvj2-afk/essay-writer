@@ -45,11 +45,9 @@ from camp_cite.styles.apa7._common import (
     append_stacked_brackets,
     attach_year_suffix,
     base_year_label,
-    date_sort_group,
     date_sort_key,
     effective_bib_date_obj,
     expand_numeric_page_range,
-    format_accessed_date_us,
     format_bib_date,
     format_book_volume_apa,
     format_container_title,
@@ -674,7 +672,6 @@ def format_reference_styled(
         _append_publisher(builder, card, repo)
 
     else:
-        # Clean general 'other' fallback
         if title and not title_used_as_author:
             builder.space_if_needed()
             builder.append(title, italic=is_standalone_work(card))
@@ -708,9 +705,7 @@ __all__ = [
     "RESERVED_SOURCE_TYPES",
     "attach_year_suffix",
     "base_year_label",
-    "date_sort_group",
     "date_sort_key",
-    "format_accessed_date_us",
     "format_anonymous_in_text_title",
     "format_bib_date",
     "format_container_title",

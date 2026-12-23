@@ -22,10 +22,6 @@ from essay_writer._vendor import python_mcp_bootstrap as _core
 # move this package's supported minimum.
 REQUIRED = (3, 12, 0)
 PIN = _core.PIN
-VENV_DIR = _core.VENV_DIR
-PYTHON_DIR = _core.PYTHON_DIR
-UV_BIN_DIR = _core.UV_BIN_DIR
-PIN_FILE = _core.PIN_FILE
 UV_INSTALL = _core.UV_INSTALL
 CARD = _core.CARD
 
