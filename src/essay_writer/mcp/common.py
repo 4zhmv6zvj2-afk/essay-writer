@@ -143,6 +143,7 @@ def default_next_step_for_code(error_code: str | None) -> str:
         "version-archived-readonly": (
             "Upload your edited Word file or start a new version to make changes."
         ),
+        "module-archived": ("Unarchive the module first, or reopen it to start a new version."),
         "invalid-roll-forward-stage": (
             "Choose Stage 4 (Verify and revise), or pick Stage 1 (brief), Stage 2 (sources and plan), "
             "or Stage 3 (drafting)."

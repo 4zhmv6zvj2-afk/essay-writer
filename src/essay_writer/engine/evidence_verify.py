@@ -41,6 +41,7 @@ from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     essay_dir,
+    is_link,
     kb1_module_dir,
     locator_target,
     refuse_absolute_symlink_chain,
@@ -103,7 +104,7 @@ def _file_path_subject(source_id: str | None) -> str:
     return "The requested file path"
 
 
-def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
+def validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
     subject = _subject_label(source_id)
     if not isinstance(locator, str) or not locator.strip():
         raise ValueError(
@@ -134,12 +135,19 @@ def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
 
 def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str | None) -> Path:
     subject = _subject_label(source_id)
-    if base.is_symlink():
+    if is_link(base):
         raise ValueError(f"{subject} could not be verified because the essay folder is a symlink.")
+    base_abs = base if base.is_absolute() else Path(os.path.abspath(base))
+    try:
+        refuse_absolute_symlink_chain(base_abs)
+    except OSError as exc:
+        raise ValueError(
+            f"{subject} could not be verified because a parent folder is a symlink."
+        ) from exc
     cur = base
     for part in rel_parts:
         cur = cur / part
-        if cur.is_symlink():
+        if is_link(cur):
             raise ValueError(f"{subject} cannot use a symlinked file or folder ({part!r}).")
     base_resolved = base.resolve()
     target_resolved = cur.resolve()
@@ -172,7 +180,7 @@ def _workspace_locator_target_no_symlink(
     return None
 
 
-def _resolve_evidence_path(
+def resolve_evidence_path(
     essay_id: str,
     locator: str,
     *,
@@ -180,7 +188,7 @@ def _resolve_evidence_path(
     base_dir: Path | None = None,
 ) -> Path:
     subject = _subject_label(source_id)
-    parts = _validate_locator_parts(locator, source_id)
+    parts = validate_locator_parts(locator, source_id)
     default_work = work_dir(essay_id)
     root = Path(base_dir) if base_dir is not None else default_work
 
@@ -230,7 +238,7 @@ def _confine_verified_pdf_candidate(
 ) -> tuple[Path | None, bool]:
     """Confine ``locator`` to a non-symlink ``.pdf`` path without opening or parsing its contents."""
     try:
-        parts = _validate_locator_parts(locator, source_id)
+        parts = validate_locator_parts(locator, source_id)
         default_work = work_dir(essay_id)
         root = Path(base_dir) if base_dir is not None else default_work
         root_abs = root if root.is_absolute() else Path(os.path.abspath(root))
@@ -260,7 +268,7 @@ def _confine_verified_pdf_candidate(
                         elif kind == "brief":
                             refuse_absolute_symlink_chain(essay_dir(essay_id))
 
-        target = _resolve_evidence_path(
+        target = resolve_evidence_path(
             essay_id,
             locator,
             source_id=source_id,
@@ -327,7 +335,7 @@ def resolve_verified_pdf_uri(
 
     Checks ``refuse_absolute_symlink_chain`` on the pre-``resolve()`` root (and on any
     workspace fallback root resolved by ``locator_target``) before delegating to
-    ``_resolve_evidence_path`` so symlinked ancestors above ``base_dir`` cannot slip
+    ``resolve_evidence_path`` so symlinked ancestors above ``base_dir`` cannot slip
     through. Returns ``(None, False)`` for valid non-PDF files, ``(None, True)`` for
     missing/invalid/symlinked/escaping/empty/unreadable locators, and never raises.
     """
@@ -388,7 +396,7 @@ def inspect_downloaded_source(
 ) -> dict[str, Any]:
     """Read-only inspection of a downloaded PDF or text file inside the essay folder.
 
-    Reuses ``_resolve_evidence_path`` (symlink-, traversal-, and hidden-path-safe),
+    Reuses ``resolve_evidence_path`` (symlink-, traversal-, and hidden-path-safe),
     ``file_sha256``, and ``_open_verified_file(..., read_only=True)`` so callers get
     verified hashes, printed page numbers, and extracted text slices directly through
     MCP without mutating disk or writing sidecar caches.
@@ -398,7 +406,7 @@ def inspect_downloaded_source(
     if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars <= 0:
         raise ValueError("max_chars must be a positive integer.")
 
-    target = _resolve_evidence_path(
+    target = resolve_evidence_path(
         essay_id,
         locator,
         source_id=None,
@@ -451,7 +459,7 @@ def verify_and_open_evidence(
     gathered_list: list[str] = []
 
     for rec in catalog.records:
-        target = _resolve_evidence_path(
+        target = resolve_evidence_path(
             essay_id,
             rec.locator,
             source_id=rec.source_id,
@@ -537,7 +545,7 @@ def evidence_files_fingerprint(
             entries.append((rec.source_id, "", -1, -1))
             continue
         try:
-            target = _resolve_evidence_path(
+            target = resolve_evidence_path(
                 essay_id,
                 locator,
                 source_id=rec.source_id,
@@ -592,7 +600,7 @@ def load_verified_source_texts(
             continue
 
         try:
-            target = _resolve_evidence_path(
+            target = resolve_evidence_path(
                 essay_id,
                 rec.locator,
                 source_id=rec.source_id,
@@ -702,7 +710,7 @@ def load_verified_source_page_maps(
         if not rec.locator.strip():
             continue
         try:
-            target = _resolve_evidence_path(
+            target = resolve_evidence_path(
                 essay_id,
                 rec.locator,
                 source_id=rec.source_id,
@@ -953,7 +961,7 @@ def load_verified_pdf_page_visual_metrics(
         if not rec.locator.strip():
             continue
         try:
-            target = _resolve_evidence_path(
+            target = resolve_evidence_path(
                 essay_id,
                 rec.locator,
                 source_id=rec.source_id,

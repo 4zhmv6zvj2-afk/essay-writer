@@ -23,6 +23,7 @@ from essay_writer.domain.ir import (
     EvidenceSpanRef,
 )
 from essay_writer.domain.stylometry import recommended_writing_sheet_points
+from essay_writer.engine.add_pdf import add_verified_pdf_source
 from essay_writer.engine.fsm import WorkflowGateError, compute_phase
 from essay_writer.engine.research_ops import (
     ResearchProviders,
@@ -57,6 +58,8 @@ from essay_writer.mcp.confirm_mw import (
 )
 from essay_writer.mcp.popup_copy import approve_plan_popup_body
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.store.sequence_db import ArchivedSequenceError
+from essay_writer.workspace.paths import module_code
 from essay_writer.workspace.ui_language import load_ui_language
 
 
@@ -204,6 +207,7 @@ _ARCHIVED_GUARDED_ACTIONS: Final[frozenset[str]] = frozenset(
         "summarize",
         "critical_review",
         "save_evidence",
+        "add_pdf",
         "prune_evidence",
         "save_claim_graph",
         "approve_plan",
@@ -538,6 +542,83 @@ def _action_save_evidence(ctx: _ResearchContext) -> types.CallToolResult:
     )
 
 
+def _action_add_pdf(ctx: _ResearchContext) -> types.CallToolResult:
+    raw_author = ctx.args.get("author")
+    if raw_author is not None and not isinstance(raw_author, (str, list, tuple)):
+        raise ValueError("author must be a string or list of author strings.")
+    raw_year = ctx.args.get("year")
+    if raw_year is not None and (
+        isinstance(raw_year, bool) or not isinstance(raw_year, (str, int))
+    ):
+        raise ValueError("year must be a 4-digit year string or integer.")
+    store = store_for(ctx.seq_id, ctx.args)
+    try:
+        added = add_verified_pdf_source(
+            store,
+            source_path=optional_str(ctx.args, "source_path"),
+            locator=optional_str(ctx.args, "locator"),
+            author=raw_author,
+            year=raw_year,
+            title=optional_str(ctx.args, "title"),
+            doi=optional_str(ctx.args, "doi"),
+            source_type=optional_str(ctx.args, "source_type"),
+            publisher=optional_str(ctx.args, "publisher"),
+            container_title=optional_str(ctx.args, "container_title"),
+            providers=ctx.providers,
+        )
+    except ArchivedSequenceError as exc:
+        code = exc.code or "version-archived-readonly"
+        if code == "module-archived":
+            try:
+                mod = module_code(ctx.seq_id)
+                next_step = f"Unarchive {mod} first, or reopen it to start a new version."
+            except ValueError:
+                next_step = default_next_step_for_code(code)
+        else:
+            next_step = default_next_step_for_code(code)
+        return make_result(
+            tool="essay_research",
+            action=ctx.action,
+            ok=False,
+            error_code=code,
+            summary=str(exc),
+            next_step=next_step,
+            essay_id=ctx.seq_id,
+        )
+
+    if added.duplicate:
+        summary = (
+            f"Source @{added.source_id} ({added.locator}) is already saved for {ctx.seq_id}; "
+            "no duplicate was added."
+        )
+    else:
+        summary = f"Added and verified @{added.source_id} ({added.locator}) for {ctx.seq_id}."
+    if added.retracted:
+        summary += " Warning: this source is flagged as retracted in public registries and cannot be cited."
+    if added.needs_metadata:
+        summary += (
+            " Author or publication year could not be confirmed automatically; "
+            "please verify the bibliographic details."
+        )
+    if added.seal_invalidated:
+        summary += (
+            " Your previous review sign-off was cleared so the updated source list "
+            "can be checked before export."
+        )
+    payload_data = added.to_dict()
+    payload_data["untrusted"] = True
+    payload_data["untrusted_notice"] = UNTRUSTED_FENCE
+    return make_result(
+        tool="essay_research",
+        action=ctx.action,
+        ok=True,
+        summary=summary,
+        essay_id=ctx.seq_id,
+        phase=added.phase,
+        data=payload_data,
+    )
+
+
 def _action_prune_evidence(ctx: _ResearchContext) -> types.CallToolResult:
     store = store_for(ctx.seq_id, ctx.args)
     pruned = prune_unused_evidence(store, ctx.args.get("drop_source_ids"))
@@ -794,6 +875,7 @@ _ACTION_HANDLERS: Final[dict[str, Callable[[_ResearchContext], types.CallToolRes
     "open_source": _action_open_source,
     "snowball": _action_snowball,
     "save_evidence": _action_save_evidence,
+    "add_pdf": _action_add_pdf,
     "prune_evidence": _action_prune_evidence,
     "save_claim_graph": _action_save_claim_graph,
     "approve_plan": _action_approve_plan,
@@ -851,7 +933,7 @@ def handle_research(
             error_code="unknown-action",
             summary=(
                 "Choose a research action: search, download_remaining, check_pdfs, open_source, "
-                "snowball, summarize, critical_review, save_evidence, prune_evidence, "
+                "snowball, summarize, critical_review, save_evidence, add_pdf, prune_evidence, "
                 "save_claim_graph, approve_plan, or lint_claim_graph."
             ),
             essay_id=seq_id,

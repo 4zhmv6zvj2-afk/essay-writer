@@ -770,6 +770,7 @@
       "properties": {
         "action": {
           "enum": [
+            "add_pdf",
             "approve_plan",
             "check_pdfs",
             "critical_review",
@@ -785,11 +786,23 @@
           ],
           "type": "string"
         },
+        "author": {
+          "type": [
+            "array",
+            "string"
+          ]
+        },
         "candidate_papers": {
           "type": "array"
         },
         "claim_graph": {
           "type": "object"
+        },
+        "container_title": {
+          "type": "string"
+        },
+        "doi": {
+          "type": "string"
         },
         "drop_source_ids": {
           "type": "array"
@@ -821,6 +834,9 @@
         "offset": {
           "type": "integer"
         },
+        "publisher": {
+          "type": "string"
+        },
         "query": {
           "type": "string"
         },
@@ -836,6 +852,12 @@
         "source_ids": {
           "type": "array"
         },
+        "source_path": {
+          "type": "string"
+        },
+        "source_type": {
+          "type": "string"
+        },
         "stage_preview": {
           "type": "boolean"
         },
@@ -848,8 +870,17 @@
         "thesis_or_purpose": {
           "type": "string"
         },
+        "title": {
+          "type": "string"
+        },
         "topic": {
           "type": "string"
+        },
+        "year": {
+          "type": [
+            "integer",
+            "string"
+          ]
         }
       },
       "required": []

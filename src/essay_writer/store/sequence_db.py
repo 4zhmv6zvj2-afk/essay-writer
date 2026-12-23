@@ -35,6 +35,7 @@ from essay_writer.domain.ir import (
     AssignmentContract,
     ClaimGraph,
     EvidenceCatalog,
+    EvidenceRecord,
     ManuscriptIR,
     PendingAction,
     ReviewVerdict,
@@ -42,6 +43,7 @@ from essay_writer.domain.ir import (
     canonical_json,
     content_sha256,
 )
+from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_evidence_record
 from essay_writer.store.sequence_db_recovery import (
     SEQUENCE_DB_NAME,
     has_sqlite_sidecars,
@@ -104,7 +106,11 @@ class ManuscriptHashMismatchError(ValueError):
 
 
 class ArchivedSequenceError(ValueError):
-    """Raised when a write targets an archived, read-only essay version."""
+    """Raised when a write targets an archived, read-only essay version or module."""
+
+    def __init__(self, message: str, *, code: str = "version-archived-readonly") -> None:
+        super().__init__(message)
+        self.code = code
 
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (
@@ -686,7 +692,8 @@ class SequenceStore:
                                 )
                     self._ensure_schema(conn)
                     yield conn
-                    conn.execute("COMMIT")
+                    if conn.in_transaction:
+                        conn.execute("COMMIT")
                 except BaseException:
                     if conn.in_transaction:
                         conn.execute("ROLLBACK")
@@ -1044,6 +1051,151 @@ class SequenceStore:
             if row is None:
                 return None
             return EvidenceCatalog.from_dict(json.loads(row[0]))
+
+    def _refuse_archived_in_tx(self, conn: sqlite3.Connection) -> None:
+        archived_row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_VERSION_ARCHIVED_META_KEY,),
+        ).fetchone()
+        if archived_row is not None and str(archived_row[0]) == "1":
+            raise ArchivedSequenceError(
+                "This completed essay version is archived and read-only.",
+                code="version-archived-readonly",
+            )
+        archive_dirs = [self._db_path.parent]
+        if self._db_path.parent.parent.name == "versions":
+            archive_dirs.append(self._db_path.parent.parent.parent)
+        for candidate_dir in archive_dirs:
+            marker = candidate_dir / ARCHIVED_NAME
+            if marker.is_symlink() or marker.exists():
+                raise ArchivedSequenceError(
+                    "This module is archived and read-only.",
+                    code="module-archived",
+                )
+
+    def _has_active_review_or_compile_seal(
+        self, conn: sqlite3.Connection, prev_ir_sha256: str | None
+    ) -> tuple[bool, bool]:
+        had_meta_or_pending_seal = (
+            conn.execute(
+                "SELECT 1 FROM meta WHERE key IN (?, ?) LIMIT 1",
+                (_DRAFT_APPROVED_META_KEY, _COMPILED_IR_META_KEY),
+            ).fetchone()
+            is not None
+            or conn.execute(
+                "SELECT 1 FROM pending_tx WHERE action = 'approve_draft' LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+        had_passing_verdict = False
+        if prev_ir_sha256:
+            verdict_row = conn.execute(
+                """
+                SELECT passed FROM review_verdicts
+                WHERE ir_sha256 = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (prev_ir_sha256,),
+            ).fetchone()
+            had_passing_verdict = verdict_row is not None and int(verdict_row[0]) == 1
+        return had_meta_or_pending_seal, had_passing_verdict
+
+    def append_evidence_record(
+        self,
+        record: EvidenceRecord,
+        *,
+        same_source_fn: Callable[[EvidenceRecord, EvidenceRecord], bool] | None = None,
+        mint_id_fn: Callable[[Sequence[EvidenceRecord], EvidenceRecord], str] | None = None,
+        actor: str = "assistant",
+        summary: str = "",
+    ) -> AppendEvidenceResult:
+        """Atomically append or deduplicate one ``EvidenceRecord`` without touching ``ClaimGraph`` or Stop 1 approval."""
+        if not isinstance(record, EvidenceRecord):
+            raise TypeError(f"record must be EvidenceRecord, got {type(record).__name__}")
+        now = _utc_now_iso()
+        try:
+            with self._write_tx() as conn:
+                self._refuse_archived_in_tx(conn)
+                ev_row = conn.execute(
+                    "SELECT payload_json FROM evidence_catalogs WHERE id = 1"
+                ).fetchone()
+                existing_catalog = (
+                    EvidenceCatalog.from_dict(json.loads(ev_row[0]))
+                    if ev_row is not None
+                    else EvidenceCatalog(records=())
+                )
+                ms_row = conn.execute(
+                    "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
+                ).fetchone()
+                prev_ir_sha256: str | None = str(ms_row[0]) if ms_row is not None else None
+
+                plan = merge_evidence_record(
+                    existing_catalog,
+                    record,
+                    same_source_fn=same_source_fn,
+                    mint_id_fn=mint_id_fn,
+                )
+                if not plan.mutated:
+                    conn.execute("ROLLBACK")
+                    return AppendEvidenceResult(
+                        record=plan.record,
+                        catalog=plan.catalog,
+                        catalog_sha256=plan.catalog.catalog_sha256,
+                        duplicate=True,
+                        seal_invalidated=False,
+                        ir_sha256=prev_ir_sha256,
+                    )
+
+                had_meta_or_pending_seal, had_passing_verdict = (
+                    self._has_active_review_or_compile_seal(conn, prev_ir_sha256)
+                )
+                digest = plan.catalog.catalog_sha256
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO evidence_catalogs (id, catalog_sha256, payload_json, updated_at)
+                    VALUES (1, ?, ?, ?)
+                    """,
+                    (digest, plan.catalog.canonical_json(), now),
+                )
+                conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFT_APPROVED_META_KEY,))
+                conn.execute("DELETE FROM pending_tx WHERE action = 'approve_draft'")
+                updated_ms = self._sync_latest_manuscript_binding(
+                    conn,
+                    evidence_sha256=digest,
+                    now=now,
+                )
+                result_ir_sha256 = (
+                    updated_ms.ir_sha256 if updated_ms is not None else prev_ir_sha256
+                )
+                seal_invalidated = bool(
+                    had_meta_or_pending_seal or (updated_ms is not None and had_passing_verdict)
+                )
+                self._insert_provenance(
+                    conn,
+                    event_type="evidence_saved",
+                    actor=actor,
+                    summary=summary
+                    or f"Added verified source {plan.record.source_id} ({len(plan.catalog.records)} sources)",
+                    details={
+                        "added_source_id": plan.record.source_id,
+                        "catalog_sha256": digest,
+                        "source_count": len(plan.catalog.records),
+                    },
+                    created_at=now,
+                )
+        except PermissionError as exc:
+            if "archived" in str(exc).lower():
+                raise ArchivedSequenceError(str(exc), code="version-archived-readonly") from exc
+            raise
+        return AppendEvidenceResult(
+            record=plan.record,
+            catalog=plan.catalog,
+            catalog_sha256=digest,
+            duplicate=False,
+            seal_invalidated=seal_invalidated,
+            ir_sha256=result_ir_sha256,
+        )
 
     # --- ClaimGraph ---
 
