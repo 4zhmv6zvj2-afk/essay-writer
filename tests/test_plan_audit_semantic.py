@@ -19,6 +19,7 @@ from tests._decision_audit_helpers import (
     _fake_or_key,
     _no_floats_anywhere,
     _resp,
+    _stub_openrouter_decision_url,
 )
 
 
@@ -90,7 +91,7 @@ def test_stop1_semantic_plan_warnings_separate_key_and_plan_sha_untouched(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_stop1_post)
+    _stub_openrouter_decision_url(monkeypatch, fake_stop1_post)
 
     save_on = dispatch_writer_tool(
         "essay_research",
@@ -273,7 +274,7 @@ def test_stop1_plan_audit_v2_skips_counter_and_method_critique_nodes(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", capture_mixed)
+    _stub_openrouter_decision_url(monkeypatch, capture_mixed)
     verdicts = plan_audit.audit_plan_evidence(
         "URB9801-1",
         mixed_graph,
@@ -428,7 +429,7 @@ def test_stop1_multisource_pinpoint_confidence_threshold_and_no_weak_warnings(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_post)
+    _stub_openrouter_decision_url(monkeypatch, fake_post)
     cache_dir = tmp_path / "conf_cache"
     cache_dir.mkdir()
     verdicts = plan_audit.audit_plan_evidence(
@@ -566,7 +567,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         envelopes_a.append(json.loads(body["state"]))
         return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
-    monkeypatch.setattr(safe_url, "open_url", capture_a)
+    _stub_openrouter_decision_url(monkeypatch, capture_a)
     res_a = plan_audit.audit_plan_evidence(
         "URB9803-a",
         graph_a,
@@ -626,7 +627,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         envelopes_b.append(json.loads(body["state"]))
         return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
-    monkeypatch.setattr(safe_url, "open_url", capture_b)
+    _stub_openrouter_decision_url(monkeypatch, capture_b)
     res_b = plan_audit.audit_plan_evidence(
         "URB9803-b",
         graph_b,
@@ -660,7 +661,7 @@ def test_stop1_fallback_page_match_status_and_300_char_floor_drops_trailing_pair
         envelopes_c.append(json.loads(body["state"]))
         return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
-    monkeypatch.setattr(safe_url, "open_url", capture_c)
+    _stub_openrouter_decision_url(monkeypatch, capture_c)
     res_c = plan_audit.audit_plan_evidence(
         "URB9803-c",
         graph_b,
@@ -1153,7 +1154,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_refused_sentinel)
+    _stub_openrouter_decision_url(monkeypatch, fake_refused_sentinel)
     refused_cache = seq_folder / "refused_sentinel_cache"
     refused_cache.mkdir()
     sentinel_map_refused: dict[str, bool] = {}
@@ -1192,7 +1193,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_clean_sentinel)
+    _stub_openrouter_decision_url(monkeypatch, fake_clean_sentinel)
     clean_cache = seq_folder / "clean_sentinel_cache"
     clean_cache.mkdir()
     sentinel_map_clean: dict[str, bool] = {}
@@ -1235,7 +1236,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_flagged_sentinel)
+    _stub_openrouter_decision_url(monkeypatch, fake_flagged_sentinel)
     save_res = dispatch_writer_tool(
         "essay_research",
         {
@@ -1345,7 +1346,7 @@ def test_plan_audit_reducer_strict_and_sentinel_stop1_warnings(
                 ans[qid] = {"probability": 0.10}
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_uncertain_post)
+    _stub_openrouter_decision_url(monkeypatch, fake_uncertain_post)
     unc_res1 = claim_audit.audit_draft_grounding(
         "URB9960-unc",
         unc_ms,

@@ -59,23 +59,33 @@ def _parse_json_dict(raw_body: bytes, *, max_bytes: int) -> dict[str, Any] | Non
     return payload if isinstance(payload, dict) else None
 
 
+def _parse_nonneg_decimal(value: object) -> Decimal | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    if isinstance(value, str) and (not value or any(ch.isspace() for ch in value) or "_" in value):
+        return None
+    try:
+        dec = Decimal(str(value)) if isinstance(value, float) else Decimal(value)
+    except (InvalidOperation, ValueError, ArithmeticError):
+        return None
+    return dec if dec.is_finite() and dec >= 0 else None
+
+
 def _is_exact_zero_price(value: object) -> bool:
-    """True only when ``value`` represents an exact finite zero price (no float underflow)."""
-    if isinstance(value, bool):
-        return False
-    if isinstance(value, int):
-        return value == 0
-    if isinstance(value, float):
-        return math.isfinite(value) and value == 0.0
-    if isinstance(value, str):
-        if not value or any(ch.isspace() for ch in value) or "_" in value:
-            return False
-        try:
-            dec = Decimal(value)
-        except (InvalidOperation, ValueError, ArithmeticError):
-            return False
-        return dec.is_finite() and dec == 0
-    return False
+    dec = _parse_nonneg_decimal(value)
+    return dec is not None and dec == 0
+
+
+def _paid_model_cost(pricing: object) -> Decimal | None:
+    if not isinstance(pricing, Mapping):
+        return None
+    prompt = _parse_nonneg_decimal(pricing.get("prompt"))
+    completion = _parse_nonneg_decimal(pricing.get("completion"))
+    if prompt is None or completion is None:
+        return None
+    if any(v is not None and _parse_nonneg_decimal(v) is None for v in pricing.values()):
+        return None
+    return prompt + completion
 
 
 def is_free_openrouter_model(
@@ -84,7 +94,7 @@ def is_free_openrouter_model(
 ) -> bool:
     """True when ``pricing`` proves exact zero cost, or (without pricing) ``:free`` suffix.
 
-    Explicit ``pricing`` always takes precedence over the ``:free`` suffix so a model
+    Explicit non-empty ``pricing`` always takes precedence over the ``:free`` suffix so a model
     carrying nonzero, negative (``-1`` dynamic router), subnormal (``1e-400``), or malformed
     pricing is never treated as free.
     """
@@ -92,12 +102,11 @@ def is_free_openrouter_model(
     if raw_pricing is not None:
         if not isinstance(raw_pricing, Mapping):
             return False
-        if "prompt" in raw_pricing or "completion" in raw_pricing:
+        if raw_pricing:
             return (
                 "prompt" in raw_pricing
                 and "completion" in raw_pricing
-                and _is_exact_zero_price(raw_pricing["prompt"])
-                and _is_exact_zero_price(raw_pricing["completion"])
+                and all(v is None or _is_exact_zero_price(v) for v in raw_pricing.values())
             )
     return isinstance(model_id, str) and model_id.endswith(":free")
 
@@ -119,8 +128,8 @@ def parse_openrouter_decision_models(
 
     seen: set[str] = set()
     free: list[str] = []
-    paid: list[str] = []
-    for item in data:
+    paid: list[tuple[Decimal | None, int, str]] = []
+    for idx, item in enumerate(data):
         if not isinstance(item, dict):
             continue
         mid = valid_model_name(item.get("id"))
@@ -136,11 +145,15 @@ def parse_openrouter_decision_models(
         if is_free_openrouter_model(mid, pricing):
             free.append(mid)
         else:
-            paid.append(mid)
+            paid.append((_paid_model_cost(pricing), idx, mid))
 
+    zero = Decimal(0)
+    paid.sort(
+        key=lambda entry: (entry[0] is None, entry[0] if entry[0] is not None else zero, entry[1])
+    )
     free_capped = tuple(free[:max_models])
     paid_budget = max(0, max_models - len(free_capped))
-    paid_capped = tuple(paid[:paid_budget])
+    paid_capped = tuple(mid for _, _, mid in paid[:paid_budget])
     return (free_capped, paid_capped)
 
 

@@ -22,6 +22,7 @@ from tests._decision_audit_helpers import (
     _fake_or_key,
     _no_floats_anywhere,
     _resp,
+    _stub_openrouter_decision_url,
     _write_authorized_user_adc,
 )
 
@@ -76,7 +77,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    _stub_openrouter_decision_url(monkeypatch, fake_open_url)
 
     plan_outcomes: list[str] = []
     res1 = plan_audit.audit_plan_evidence(
@@ -215,7 +216,7 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
             {"answers": {"p01": {"choice": "supports_claim"}, "p02": {"choice": "supports_claim"}}}
         )
 
-    monkeypatch.setattr(safe_url, "open_url", ok_transport)
+    _stub_openrouter_decision_url(monkeypatch, ok_transport)
     out = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
@@ -363,7 +364,16 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
         err_calls["n"] += 1
         return _resp({"error": "rate_limited"}, status=429)
 
-    monkeypatch.setattr(safe_url, "open_url", err_429)
+    decision_client.clear_decision_token_cache()
+    _stub_openrouter_decision_url(
+        monkeypatch,
+        err_429,
+        catalog_models=(
+            ("perplexity/pplx-decider-v1.3:free", "0", "0"),
+            ("liquid/d1.3-ultra", "0.001", "0.001"),
+            ("microsoft/microsoft-decision-1.1", "0.002", "0.002"),
+        ),
+    )
     assert (
         plan_audit.audit_plan_evidence(
             "URB9100-1",
@@ -523,7 +533,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
                 answers[qid] = c_ans
         return _resp({"answers": answers})
 
-    monkeypatch.setattr(safe_url, "open_url", transport_by_host)
+    _stub_openrouter_decision_url(monkeypatch, transport_by_host)
 
     cold_dir = tmp_path / "cold_excluded"
     cold_dir.mkdir()
@@ -1802,7 +1812,7 @@ def test_auto_openrouter_plus_google_cloud_caches_text_and_visual_lanes_separate
         }
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(safe_url, "open_url", transport)
+    _stub_openrouter_decision_url(monkeypatch, transport)
     cache_dir = tmp_path / "cache_or_gc"
     cache_dir.mkdir()
 
@@ -1960,7 +1970,7 @@ def test_dual_lane_cache_typesafe_text_and_gemini_visual_lanes(
         }
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(safe_url, "open_url", transport)
+    _stub_openrouter_decision_url(monkeypatch, transport)
     cache_dir = tmp_path / "cache_ts_gc"
     cache_dir.mkdir()
 
