@@ -2384,3 +2384,32 @@ def test_safe_url_gave_up_propagates_529_retry_after_to_decision_runtime(
     assert outcomes == ["overloaded"]
     assert decision_client.last_decision_outcomes() == {"typesafe": "overloaded"}
     assert "typesafe" not in decision_client.session_excluded_providers()
+
+
+def test_essay_writer_transport_sends_bodyless_get(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.decisions.adapter import EssayWriterTransport
+
+    seen: list[dict[str, Any]] = []
+
+    def fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
+        seen.append({"url": url, **kwargs})
+        return _resp({"data": []})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    tr = EssayWriterTransport()
+    tr.send(
+        decision_client.TransportRequest(
+            url="https://openrouter.ai/api/v1/models?endpoints=/api/v1/decisions",
+            method="GET",
+            headers={"Accept": "application/json"},
+            body=b"",
+            allowed_hosts=frozenset({"openrouter.ai"}),
+        )
+    )
+    assert len(seen) == 1
+    assert seen[0]["method"] == "GET"
+    assert seen[0]["data"] is None
+    assert seen[0]["allow_redirects"] is False
+    assert seen[0]["allowed_hosts"] == frozenset({"openrouter.ai"})

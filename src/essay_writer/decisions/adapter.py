@@ -129,7 +129,7 @@ class EssayWriterTransport:
     def send(self, request: TransportRequest) -> TransportResponse:
         open_kwargs: dict[str, Any] = {
             "method": request.method,
-            "data": request.body,
+            "data": (request.body or None) if request.method.upper() == "GET" else request.body,
             "headers": dict(request.headers),
             "max_bytes": request.max_response_bytes,
             "allow_redirects": request.allow_redirects,
@@ -294,6 +294,8 @@ DEFAULT_RUNTIME: Final[DecisionRuntime] = DecisionRuntime(
     scrubber=EssayWriterTextScrubber(),
     diagnostics=EssayWriterDiagnosticSink(),
     strict_403_auth=True,
+    openrouter_dynamic_models=True,
+    openrouter_check_credits=True,
 )
 
 

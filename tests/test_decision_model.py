@@ -1126,7 +1126,7 @@ def test_sentinel_v2_default_prompt_and_contrastive_criteria() -> None:
     assert "No (do not flag):" in or_map[q.question_id]["instructions"]
 
 
-def test_openrouter_zdr_and_no_training_enforced_strictly_for_openrouter() -> None:
+def test_openrouter_payload_does_not_force_zdr_override() -> None:
     from decision_model.providers import build_request_body
 
     questions = [DecisionQuestion("q1", "noul", "Relevant?")]
@@ -1140,7 +1140,7 @@ def test_openrouter_zdr_and_no_training_enforced_strictly_for_openrouter() -> No
     )
     assert or_raw is not None
     or_payload = json.loads(or_raw.decode("utf-8"))
-    assert or_payload["provider"] == {"zdr": True, "data_collection": "deny"}
+    assert "provider" not in or_payload
 
     for other_provider in ("google_ai_studio", "google_cloud", "typesafe", None):
         raw = build_request_body(
@@ -1168,7 +1168,7 @@ def test_openrouter_zdr_and_no_training_enforced_strictly_for_openrouter() -> No
     or_transport = _StubTransport(ok_handler)
     or_rt = DecisionRuntime(
         credentials=StaticCredentialBroker(
-            api_keys={"openrouter": _fake_or_key("zdr")},
+            api_keys={"openrouter": _fake_or_key("nozdr")},
             provider_preference="openrouter",
         ),
         transport=or_transport,
@@ -1176,7 +1176,7 @@ def test_openrouter_zdr_and_no_training_enforced_strictly_for_openrouter() -> No
     assert or_rt.evaluate_decisions("passage", questions) is not None
     assert len(or_transport.requests) == 1
     wire_or = json.loads(or_transport.requests[0].body.decode("utf-8"))
-    assert wire_or["provider"] == {"zdr": True, "data_collection": "deny"}
+    assert "provider" not in wire_or
 
     for non_or_pref, api_keys in (
         ("gemini", {"google_ai_studio": _fake_gem_key("nozdr")}),
@@ -1638,3 +1638,389 @@ def test_fallback_tracker_snapshot_defensive_and_allowlisted() -> None:
         "success_providers": ["typesafe"],
         "fell_back_to_local": True,
     }
+
+
+def test_openrouter_catalog_parsers_and_security_vectors() -> None:
+    from decision_model.openrouter_catalog import (
+        is_free_openrouter_model,
+        parse_openrouter_credits_has_balance,
+        parse_openrouter_decision_models,
+        parse_openrouter_key_has_credits,
+    )
+    from decision_model.types import MAX_OPENROUTER_CATALOG_BYTES
+
+    # Free detection: :free suffix or finite non-bool zero prompt & completion pricing.
+    assert is_free_openrouter_model("vendor/new-decider:free") is True
+    assert is_free_openrouter_model("vendor/zero", {"prompt": "0", "completion": "0.0"}) is True
+    assert is_free_openrouter_model("vendor/zero-num", {"prompt": 0, "completion": 0.0}) is True
+    # Dynamic router (-1), negative, NaN/Inf, bool, missing, or nonzero pricing rejected.
+    for bad_pricing in (
+        None,
+        {},
+        {"prompt": "0"},
+        {"prompt": "-1", "completion": "-1"},
+        {"prompt": -1, "completion": 0},
+        {"prompt": 0, "completion": "0.0001"},
+        {"prompt": False, "completion": False},
+        {"prompt": True, "completion": 0},
+        {"prompt": "NaN", "completion": "0"},
+        {"prompt": "inf", "completion": "0"},
+        {"prompt": float("nan"), "completion": 0.0},
+        {"prompt": "bad", "completion": "0"},
+    ):
+        assert is_free_openrouter_model("vendor/model", bad_pricing) is False
+
+    # Catalog parsing: validates IDs, rejects URLs/traversal/no-slash, dedups, splits free/paid.
+    raw_catalog = json.dumps(
+        {
+            "data": [
+                {"id": "no-slash-model", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "https://evil.invalid/m:free"},
+                {"id": "vendor/../traversal:free"},
+                {"id": "vendor/bad?query=1:free"},
+                {"id": "vendor/bad#frag:free"},
+                {"id": "/leading/slash:free"},
+                {"id": "trailing/slash/:free"},
+                {"id": "vendor//double:free"},
+                {"id": "vendor/paid-a", "pricing": {"prompt": "0.001", "completion": "0.002"}},
+                {"id": "vendor/router", "pricing": {"prompt": "-1", "completion": "-1"}},
+                {"id": "vendor/free-a:free", "pricing": {"prompt": "0", "completion": "0"}},
+                {"id": "vendor/free-a:free"},
+                {"id": "vendor/free-zero", "pricing": {"prompt": "0", "completion": "0.0"}},
+                {"id": "vendor/paid-b", "pricing": {"prompt": "0.01", "completion": "0.02"}},
+                {"id": "vendor/paid-a"},
+            ]
+        }
+    ).encode("utf-8")
+    free, paid = parse_openrouter_decision_models(raw_catalog, max_models=4)
+    assert free == ("vendor/free-a:free", "vendor/free-zero")
+    assert paid == ("vendor/paid-a", "vendor/router")
+
+    # Malformed or oversized catalogs fail closed.
+    assert parse_openrouter_decision_models(b"not-json") == ((), ())
+    assert parse_openrouter_decision_models(b'{"data": "bad"}') == ((), ())
+    assert parse_openrouter_decision_models(b"[" * 10) == ((), ())
+    assert parse_openrouter_decision_models(b" " * (MAX_OPENROUTER_CATALOG_BYTES + 1)) == ((), ())
+
+    # /api/v1/key parser
+    assert parse_openrouter_key_has_credits(b'{"data":{"is_free_tier":true}}') is False
+    assert (
+        parse_openrouter_key_has_credits(b'{"data":{"is_free_tier":true,"limit_remaining":10}}')
+        is False
+    )
+    assert (
+        parse_openrouter_key_has_credits(b'{"data":{"is_free_tier":false,"limit_remaining":0}}')
+        is False
+    )
+    assert (
+        parse_openrouter_key_has_credits(b'{"data":{"is_free_tier":false,"limit_remaining":-0.5}}')
+        is False
+    )
+    assert (
+        parse_openrouter_key_has_credits(b'{"data":{"is_free_tier":false,"limit_remaining":5.25}}')
+        is True
+    )
+    assert (
+        parse_openrouter_key_has_credits(b'{"data":{"is_free_tier":false,"limit_remaining":null}}')
+        is True
+    )
+    # Reject bools, strings, huge ints, and malformed payloads.
+    for bad_key in (
+        b"bad",
+        b'{"data":[]}',
+        b'{"data":{"is_free_tier":false,"limit_remaining":true}}',
+        b'{"data":{"is_free_tier":false,"limit_remaining":false}}',
+        b'{"data":{"is_free_tier":false,"limit_remaining":"5"}}',
+        b'{"data":{"is_free_tier":"false","limit_remaining":5}}',
+        b"{}",
+        (f'{{"data":{{"is_free_tier":false,"limit_remaining":{10**400}}}}}').encode("ascii"),
+    ):
+        assert parse_openrouter_key_has_credits(bad_key) is None
+
+    # /api/v1/credits parser
+    assert (
+        parse_openrouter_credits_has_balance(b'{"data":{"total_credits":10.0,"total_usage":2.5}}')
+        is True
+    )
+    assert (
+        parse_openrouter_credits_has_balance(b'{"data":{"total_credits":5.0,"total_usage":5.0}}')
+        is False
+    )
+    assert (
+        parse_openrouter_credits_has_balance(b'{"data":{"total_credits":1.0,"total_usage":2.0}}')
+        is False
+    )
+    for bad_credits in (
+        b"bad",
+        b'{"data":{}}',
+        b'{"data":{"total_credits":true,"total_usage":0}}',
+        b'{"data":{"total_credits":10,"total_usage":false}}',
+        b'{"data":{"total_credits":"10","total_usage":0}}',
+        (f'{{"data":{{"total_credits":{10**400},"total_usage":0}}}}').encode("ascii"),
+    ):
+        assert parse_openrouter_credits_has_balance(bad_credits) is None
+
+
+def test_openrouter_happy_path_single_call_and_lazy_free_discovery() -> None:
+    from decision_model.types import OPENROUTER_MODELS_URL, OPENROUTER_URL
+
+    clock = _FakeClock(start=200.0)
+    calls: list[TransportRequest] = []
+    phase = {"step": "happy"}
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        calls.append(req)
+        if req.method == "GET" and req.url == OPENROUTER_MODELS_URL:
+            assert all(k.casefold() != "authorization" for k in req.headers)
+            assert req.allow_redirects is False
+            assert req.allowed_hosts == frozenset({"openrouter.ai"})
+            return TransportResponse(
+                status=200,
+                headers={"Content-Type": "application/json"},
+                body=json.dumps(
+                    {
+                        "data": [
+                            {
+                                "id": "vendor/new-non-zdr-decider:free",
+                                "pricing": {"prompt": "0", "completion": "0"},
+                            },
+                            {
+                                "id": "vendor/paid-decider",
+                                "pricing": {"prompt": "0.001", "completion": "0.001"},
+                            },
+                        ]
+                    }
+                ).encode("utf-8"),
+            )
+        assert req.url == OPENROUTER_URL
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        if phase["step"] == "happy":
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"answers":{"q1":0.8}}',
+            )
+        if model == "perplexity/pplx-decider-v1.3:free":
+            return TransportResponse(status=404, headers={}, body=b'{"error":"model retired"}')
+        if model == "vendor/new-non-zdr-decider:free":
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"answers":{"q1":0.91}}',
+            )
+        raise AssertionError(f"Unexpected model call: {model}")
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("disc")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    # Happy path makes exactly 1 HTTP request (zero catalog or credit probes).
+    res1 = rt.evaluate_decisions_with_meta("passage", q)
+    assert res1 is not None and res1[2] == "perplexity/pplx-decider-v1.3:free"
+    assert len(calls) == 1
+
+    # Retired primary 404 triggers lazy public GET catalog lookup and discovers new :free model.
+    calls.clear()
+    phase["step"] = "retired"
+    res2 = rt.evaluate_decisions_with_meta("passage", q)
+    assert res2 is not None and res2[2] == "vendor/new-non-zdr-decider:free"
+    assert [(r.method, r.url) for r in calls] == [
+        ("POST", OPENROUTER_URL),
+        ("GET", OPENROUTER_MODELS_URL),
+        ("POST", OPENROUTER_URL),
+    ]
+    assert json.loads(calls[2].body.decode("utf-8"))["model"] == "vendor/new-non-zdr-decider:free"
+
+    # Subsequent call uses warm catalog cache directly with 1 HTTP request.
+    calls.clear()
+    res3 = rt.evaluate_decisions_with_meta("passage", q)
+    assert res3 is not None and res3[2] == "vendor/new-non-zdr-decider:free"
+    assert len(calls) == 1
+    assert calls[0].url == OPENROUTER_URL
+
+
+@pytest.mark.parametrize(
+    ("key_body", "credits_status", "credits_body"),
+    [
+        (b'{"data":{"is_free_tier":true}}', 200, b'{"data":{"total_credits":0,"total_usage":0}}'),
+        (
+            b'{"data":{"is_free_tier":false,"limit_remaining":0}}',
+            200,
+            b'{"data":{"total_credits":5,"total_usage":0}}',
+        ),
+        (
+            b'{"data":{"is_free_tier":false,"limit_remaining":null}}',
+            200,
+            b'{"data":{"total_credits":2.0,"total_usage":2.0}}',
+        ),
+    ],
+)
+def test_openrouter_zero_paid_calls_on_zero_dollar_account(
+    key_body: bytes,
+    credits_status: int,
+    credits_body: bytes,
+) -> None:
+    from decision_model.types import OPENROUTER_CREDITS_URL, OPENROUTER_KEY_URL, OPENROUTER_URL
+
+    clock = _FakeClock(start=300.0)
+    calls: list[TransportRequest] = []
+    paid_models_called: list[str] = []
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        calls.append(req)
+        if req.url == OPENROUTER_KEY_URL:
+            assert req.method == "GET"
+            assert req.allow_redirects is False
+            return TransportResponse(status=200, headers={}, body=key_body)
+        if req.url == OPENROUTER_CREDITS_URL:
+            assert req.method == "GET"
+            assert req.allow_redirects is False
+            return TransportResponse(status=credits_status, headers={}, body=credits_body)
+        assert req.url == OPENROUTER_URL
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        if not model.endswith(":free"):
+            paid_models_called.append(model)
+            raise AssertionError(f"Paid model must not be called on $0 account: {model}")
+        return TransportResponse(status=429, headers={}, body=b'{"error":"rate limited"}')
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("zero")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=clock,
+        openrouter_dynamic_models=False,
+        openrouter_check_credits=True,
+    )
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert paid_models_called == []
+    first_probe_count = sum(
+        1 for r in calls if r.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}
+    )
+    assert first_probe_count >= 1
+
+    # Second call reuses cached no-credits result (zero extra /key or /credits probes).
+    calls.clear()
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert paid_models_called == []
+    assert all(r.url == OPENROUTER_URL for r in calls)
+
+    # Explicit paid model_override on a $0 account is blocked before calling /api/v1/decisions.
+    calls.clear()
+    assert rt.evaluate_decisions_with_meta("passage", q, model="liquid/d1.3-ultra") is None
+    assert calls == []
+
+
+def test_openrouter_funded_account_ignores_credits_403_and_falls_back_to_paid() -> None:
+    from decision_model.types import OPENROUTER_CREDITS_URL, OPENROUTER_KEY_URL, OPENROUTER_URL
+
+    calls: list[str] = []
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        calls.append(f"{req.method} {req.url}")
+        if req.url == OPENROUTER_KEY_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"is_free_tier":false,"limit_remaining":12.5}}',
+            )
+        if req.url == OPENROUTER_CREDITS_URL:
+            return TransportResponse(status=403, headers={}, body=b'{"error":"management only"}')
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        if model.endswith(":free"):
+            return TransportResponse(status=429, headers={}, body=b'{"error":"busy"}')
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.88}}')
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("funded")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=False,
+        openrouter_check_credits=True,
+    )
+    res = rt.evaluate_decisions_with_meta(
+        "passage",
+        [DecisionQuestion("q1", "noul", "Relevant?")],
+    )
+    assert res is not None and res[2] == "liquid/d1.3-ultra"
+    assert calls == [
+        f"POST {OPENROUTER_URL}",
+        f"GET {OPENROUTER_KEY_URL}",
+        f"GET {OPENROUTER_CREDITS_URL}",
+        f"POST {OPENROUTER_URL}",
+    ]
+
+
+def test_openrouter_402_latches_until_key_rotation_or_clear_state() -> None:
+    from decision_model.types import OPENROUTER_URL
+
+    broker = StaticCredentialBroker(
+        api_keys={"openrouter": _fake_or_key("key1")},
+        provider_preference="openrouter",
+    )
+    tried_models: list[str] = []
+    mode = {"return_402": True}
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        assert req.url == OPENROUTER_URL
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        tried_models.append(model)
+        if model.endswith(":free"):
+            return TransportResponse(status=429, headers={}, body=b'{"error":"rate limited"}')
+        if mode["return_402"]:
+            return TransportResponse(status=402, headers={}, body=b'{"error":"payment required"}')
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.9}}')
+
+    rt = DecisionRuntime(
+        credentials=broker,
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=False,
+        openrouter_check_credits=False,
+    )
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    # First paid model returns 402 -> stops immediately without trying microsoft-decision-1.1.
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert tried_models == [
+        "perplexity/pplx-decider-v1.3:free",
+        "liquid/d1.3-ultra",
+    ]
+
+    # Latch prevents any paid model call on subsequent requests with the same key.
+    tried_models.clear()
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert tried_models == ["perplexity/pplx-decider-v1.3:free"]
+
+    # Explicit clear_state() clears the 402 latch.
+    mode["return_402"] = False
+    rt.clear_state()
+    tried_models.clear()
+    res_cleared = rt.evaluate_decisions_with_meta("passage", q)
+    assert res_cleared is not None and res_cleared[2] == "liquid/d1.3-ultra"
+
+    # Re-latch, then rotate credential -> latch clears automatically for the new key.
+    mode["return_402"] = True
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    tried_models.clear()
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert tried_models == ["perplexity/pplx-decider-v1.3:free"]
+
+    broker._api_keys["openrouter"] = _fake_or_key("key2")
+    mode["return_402"] = False
+    tried_models.clear()
+    res_rotated = rt.evaluate_decisions_with_meta("passage", q)
+    assert res_rotated is not None and res_rotated[2] == "liquid/d1.3-ultra"
