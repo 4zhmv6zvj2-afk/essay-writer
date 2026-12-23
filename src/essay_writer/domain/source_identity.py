@@ -12,9 +12,6 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
 from camp_cite.identifiers import (
-    MAX_DOI_CHARS as MAX_DOI_CHARS,
-)
-from camp_cite.identifiers import (
     canonical_doi as canonical_doi,
 )
 from essay_writer.domain.manuscript_codec import ZERO_WIDTH_TRANS
