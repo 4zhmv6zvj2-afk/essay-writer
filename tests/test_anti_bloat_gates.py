@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import sys
 from pathlib import Path
@@ -14,6 +15,7 @@ pytestmark = pytest.mark.contract
 REPO = Path(__file__).resolve().parents[1]
 
 
+@functools.cache
 def _load_tool(name: str, filename: str) -> ModuleType:
     path = REPO / "tools" / filename
     spec = importlib.util.spec_from_file_location(name, path)

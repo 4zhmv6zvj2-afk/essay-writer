@@ -426,9 +426,34 @@ jobs:
 
           shard = int(os.environ["SHARD_INDEX"])
           total = int(os.environ["SHARD_TOTAL"])
-          files = sorted(p.as_posix() for p in pathlib.Path("tests").rglob("test_*.py"))
-          selected = [f for i, f in enumerate(files) if i % total == shard - 1]
-          print(f"Shard {shard}/{total}: running {len(selected)}/{len(files)} test files", flush=True)
+          files = sorted(
+              pathlib.Path("tests").rglob("test_*.py"),
+              key=lambda p: (-p.stat().st_size, p.as_posix()),
+          )
+          total_bytes = sum(p.stat().st_size for p in files)
+          # Offset shard 1's standalone-package step (~41s) minus shard 2's wheel smoke (~17s).
+          loads = [int(total_bytes * 0.10), 0]
+          buckets: list[list[str]] = [[] for _ in range(total)]
+          bucket_bytes = [0] * total
+          for p in files:
+              idx = min(range(total), key=lambda i: (loads[i], i))
+              size = p.stat().st_size
+              buckets[idx].append(p.as_posix())
+              loads[idx] += size
+              bucket_bytes[idx] += size
+          selected = sorted(buckets[shard - 1])
+          for idx in range(total):
+              pct = (100.0 * bucket_bytes[idx] / total_bytes) if total_bytes else 0.0
+              print(
+                  f"  bucket {idx + 1}/{total}: {len(buckets[idx])} files, "
+                  f"{bucket_bytes[idx]:,} bytes ({pct:.2f}%)",
+                  flush=True,
+              )
+          print(
+              f"Shard {shard}/{total}: running {len(selected)}/{len(files)} test files "
+              f"({bucket_bytes[shard - 1]:,}/{total_bytes:,} bytes)",
+              flush=True,
+          )
           if not selected:
               raise SystemExit(f"Shard {shard}/{total} selected 0 test files")
           raise SystemExit(
@@ -449,7 +474,7 @@ jobs:
           )
           PY
       - name: Build and smoke-test Windows wheel (live stdio MCP)
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         shell: pwsh
         env:
           PYTHONUTF8: "1"
