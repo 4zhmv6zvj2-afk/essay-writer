@@ -313,33 +313,15 @@ def test_brief_checks_genre_and_word_rules(workspace: Path) -> None:
     assert fallback["exclude_in_text_citations"] is False
 
 
-def test_debug_log_helpers_word_trace_and_traced_wrapper(
-    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_debug_log_helpers_traced_wrapper_and_export(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """debug_log helpers extract ids, trace word steps, wrap exceptions, and write support bundles."""
+    """debug_log helpers wrap exceptions, write support bundles, and export sequence logs."""
     del workspace
     from essay_writer.diagnostics import debug_log
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
-
-    sample_out = tmp_path / "out.docx"
-    sample_out.write_bytes(b"docx-bytes")
-    debug_log.log_word_step(
-        "render",
-        seq,
-        stage="compile",
-        saved_pack="ok",
-        title="Corridor Report",
-        cover=["Corridor Report", ESSAY],
-        sources_count=3,
-        refs_count=3,
-        output_path=sample_out,
-        refused="none",
-        reason="ok",
-    )
-    debug_log.log_word_step("", seq)
-    debug_log.log_word_step("render", "")
 
     _ok = debug_log.traced("essay_system", lambda x: {"ok": True, "x": x})
     assert _ok(7)["x"] == 7

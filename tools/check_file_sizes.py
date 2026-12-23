@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 161_558
+MAX_TOTAL_SRC_LINES: int = 161_458
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -67,7 +67,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/decisions/claim_audit.py": 2180,
     "src/essay_writer/decisions/plan_audit.py": 773,
     "src/essay_writer/decisions/provenance_store.py": 876,
-    "src/essay_writer/diagnostics/debug_log.py": 648,
+    "src/essay_writer/diagnostics/debug_log.py": 554,
     "src/essay_writer/diagnostics/incident.py": 584,
     "src/essay_writer/diagnostics/operator_event.py": 797,
     "src/essay_writer/diagnostics/redaction.py": 690,
@@ -97,7 +97,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/install/keys_dialog_win.py": 778,
     "src/essay_writer/install/mac_handoff.py": 1103,
     "src/essay_writer/install/mac_keys_dialog.py": 1203,
-    "src/essay_writer/install/setup.py": 837,
+    "src/essay_writer/install/setup.py": 831,
     "src/essay_writer/install/update.py": 1121,
     "src/essay_writer/mcp/common.py": 989,
     "src/essay_writer/mcp/confirm_mw.py": 1350,
