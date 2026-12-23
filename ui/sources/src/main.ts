@@ -459,7 +459,6 @@ const versionSelectLabel = document.querySelector(
 ) as HTMLLabelElement | null;
 const tabRowEl = document.getElementById("tab-row") as HTMLElement | null;
 
-const toolbarInner = document.getElementById("toolbar-inner") as HTMLElement;
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
 const versionSelect = document.getElementById("version-select") as HTMLSelectElement;
 const refreshBtn = document.getElementById("refresh-btn") as HTMLButtonElement;
@@ -3534,9 +3533,6 @@ function renderTabBar(): void {
           : "tab-draft",
   );
   filterRow.hidden = !isSources;
-  toolbarInner.classList.toggle("toolbar-inner-wide", isProgress);
-  contentEl.classList.toggle("content-wide", isProgress);
-  noticeBar.classList.toggle("notice-bar-wide", isProgress);
 }
 
 function renderChromeOnly(): void {

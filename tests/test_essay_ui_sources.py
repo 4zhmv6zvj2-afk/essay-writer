@@ -1511,7 +1511,7 @@ def test_sources_html_bundle_static_invariants() -> None:
         "select-chevron",
         "card-disclosures",
         "essay-header",
-        "max-width:760px",
+        "max-width:1040px",
         "Cited in draft",
     ):
         assert token in html_decoded, f"Missing required token in sources.html: {token}"
@@ -1622,7 +1622,6 @@ def test_sources_html_bundle_static_invariants() -> None:
         "flow-node-reviewer",
         "flow-edge-pill",
         "detail-panel",
-        "content-wide",
         "radial-gradient",
         "Changes the Reviewer asked the Writer to make",
         "Claim-by-claim check",
@@ -1651,6 +1650,24 @@ def test_sources_html_bundle_static_invariants() -> None:
     assert html.index('id="tab-progress"') < html.index('id="tab-sources"')
     assert 'aria-labelledby="tab-progress"' in html
     assert 'aria-label="Filter sources by status" hidden' in html
+
+    # Unified shell width across all tabs; legacy wide override classes must be gone.
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+    assert re.search(r"\.toolbar-inner\{[^}]*max-width:1040px(?:[;}])", css) is not None, (
+        ".toolbar-inner must use max-width:1040px"
+    )
+    assert re.search(r"\.content\{[^}]*max-width:1040px(?:[;}])", css) is not None, (
+        ".content must use max-width:1040px"
+    )
+    assert re.search(r"\.notice-bar\{[^}]*1004px[);}]", css) is not None, (
+        ".notice-bar must use 1004px max width"
+    )
+    for removed_class in ("toolbar-inner-wide", "content-wide", "notice-bar-wide"):
+        assert removed_class not in html_decoded, (
+            f"Removed legacy override class still present in sources.html: {removed_class}"
+        )
     for jargon in (
         "sealed review",
         "support flags",
