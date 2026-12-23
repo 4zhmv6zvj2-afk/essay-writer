@@ -423,7 +423,7 @@ def strip_punctuation_footnote_superscripts(text: str) -> str:
             while scan >= max(0, pos - 16) and text[scan].isalpha():
                 scan -= 1
             word = text[scan + 1 : pos].casefold()
-            if len(word) <= 1 or (
+            if pos - (scan + 1) <= 1 or (
                 punct == "."
                 and (
                     word in _FOOTNOTE_ABBREV_BEFORE_DOT

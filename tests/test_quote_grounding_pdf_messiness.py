@@ -752,6 +752,8 @@ def test_page_seam_reexports_and_leaf_helpers() -> None:
     assert page_seam.strip_punctuation_footnote_superscripts("result.12 p.12 3.14") == (
         "result. p.12 3.14"
     )
+    assert page_seam.strip_punctuation_footnote_superscripts("ß:12") == "ß:12"
+    assert page_seam.strip_punctuation_footnote_superscripts("ﬁ.1") == "ﬁ.1"
     assert page_seam.normalize_quote_text_with_hyphen_wraps("interven- tion post- War") == (
         "intervention post- war"
     )
