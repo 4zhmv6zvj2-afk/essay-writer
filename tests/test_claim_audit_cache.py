@@ -353,7 +353,13 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     err_dir.mkdir()
     err_calls = {"n": 0}
 
-    def err_429(_url: str, **_kwargs: Any) -> safe_url.Response:
+    def err_429(url: str, **kwargs: Any) -> safe_url.Response:
+        if kwargs.get("method") == "GET":
+            if "/api/v1/key" in url:
+                return _resp({"data": {"is_free_tier": False, "limit_remaining": 10.0}})
+            if "/api/v1/credits" in url:
+                return _resp({"data": {"total_credits": 10.0, "total_usage": 0.0}})
+            return _resp({"data": []})
         err_calls["n"] += 1
         return _resp({"error": "rate_limited"}, status=429)
 

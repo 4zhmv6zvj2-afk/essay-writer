@@ -13,6 +13,10 @@ from decision_model.cache import (
     build_composite_cache_key,
     sha256_canonical,
 )
+from decision_model.openrouter_catalog import (
+    OpenRouterDiscoveryCache,
+    is_free_openrouter_model,
+)
 from decision_model.providers import (
     GoogleOAuthTokenCache,
     build_multimodal_request_body,
@@ -215,6 +219,8 @@ class DecisionRuntime:
         scrubber: TextScrubber | None = None,
         diagnostics: DiagnosticSink | None = None,
         strict_403_auth: bool = True,
+        openrouter_dynamic_models: bool = False,
+        openrouter_check_credits: bool = False,
         default_diag_tool: str = "decision_rerank",
         allowed_diag_tools: frozenset[str] = frozenset(
             {
@@ -246,9 +252,12 @@ class DecisionRuntime:
         self._cache = cache
         self._diagnostics = diagnostics
         self._strict_403_auth = strict_403_auth
+        self._openrouter_dynamic_models = bool(openrouter_dynamic_models)
+        self._openrouter_check_credits = bool(openrouter_check_credits)
         self._default_diag_tool = default_diag_tool
         self._allowed_diag_tools = allowed_diag_tools
         self._token_cache = GoogleOAuthTokenCache(clock=self._clock)
+        self._openrouter_discovery = OpenRouterDiscoveryCache(clock=self._clock)
         self._state_lock = threading.Lock()
         # Keyed by (tenant, provider) -> credential fingerprint at failure time
         self._auth_failed_exclusions: dict[tuple[str, str], str] = {}
@@ -272,8 +281,9 @@ class DecisionRuntime:
         return self._cache
 
     def clear_state(self) -> None:
-        """Clear OAuth token cache, session auth exclusions, and last provider outcomes."""
+        """Clear OAuth token cache, OpenRouter discovery cache, session auth exclusions, and last provider outcomes."""
         self._token_cache.clear()
+        self._openrouter_discovery.clear()
         with self._state_lock:
             self._auth_failed_exclusions.clear()
             self._last_provider_outcomes.clear()
@@ -942,13 +952,64 @@ class DecisionRuntime:
             api_key = self._credentials.api_key("openrouter")
             if api_key is None:
                 return None
-            candidate_models = models_for_provider(provider, model_override)
-            if not candidate_models:
+            cred_fp = self._credentials.credential_fingerprint("openrouter", tenant=eff_tenant)
+            initial_candidates = models_for_provider(provider, model_override)
+            if not initial_candidates:
                 return None
+            warm_catalog = self._openrouter_discovery.peek_decision_models()
+            warm_free = frozenset(warm_catalog[0]) if warm_catalog is not None else frozenset()
+            if model_override is not None:
+                queue: list[tuple[str, bool]] = [
+                    (m, is_free_openrouter_model(m) or m in warm_free) for m in initial_candidates
+                ]
+            else:
+                primary_model = (
+                    warm_catalog[0][0]
+                    if warm_catalog is not None and warm_catalog[0]
+                    else initial_candidates[0]
+                )
+                queue = [(primary_model, True)]
+
+            tried_models: set[str] = set()
+            fallback_expanded = model_override is not None
             last_status: int | None = None
             last_outcome: HttpErrorOutcome | None = None
-            last_model = candidate_models[0]
-            for model_idx, model in enumerate(candidate_models):
+            last_model = queue[0][0]
+            credits_checked = False
+            credits_usable: bool | None = None
+            q_idx = 0
+
+            def _allow_paid_openrouter_call() -> bool:
+                nonlocal credits_checked, credits_usable
+                if self._openrouter_discovery.is_payment_required(eff_tenant, cred_fp):
+                    return False
+                if not self._openrouter_check_credits:
+                    return True
+                if not credits_checked:
+                    credits_checked = True
+                    rem = self.remaining_budget(deadline_at)
+                    if rem <= 0.0:
+                        credits_usable = None
+                    else:
+                        credits_usable = self._openrouter_discovery.has_usable_credits(
+                            eff_transport,
+                            tenant=eff_tenant,
+                            credential_fp=cred_fp,
+                            api_key=api_key,
+                            deadline_seconds=min(3.0, rem * 0.35),
+                        )
+                return credits_usable is not False
+
+            while q_idx < len(queue):
+                model, is_free = queue[q_idx]
+                q_idx += 1
+                if model in tried_models:
+                    continue
+                if not is_free and not _allow_paid_openrouter_call():
+                    if model_override is not None:
+                        return None
+                    continue
+                tried_models.add(model)
                 last_model = model
                 body = build_request_body(
                     model,
@@ -990,18 +1051,41 @@ class DecisionRuntime:
                         model,
                         is_auth_failure=outcome_obj.is_credential_auth_failure,
                     )
-                has_next = model_idx + 1 < len(candidate_models)
-                if (
-                    has_next
-                    and self.remaining_budget(deadline_at) > 0.0
-                    and _should_try_next_openrouter_model(
-                        status,
-                        outcome_obj,
-                        err_bodies[0] if err_bodies else None,
-                    )
+                if status == 402:
+                    self._openrouter_discovery.mark_payment_required(eff_tenant, cred_fp)
+                    break
+                if not _should_try_next_openrouter_model(
+                    status,
+                    outcome_obj,
+                    err_bodies[0] if err_bodies else None,
                 ):
-                    continue
-                break
+                    break
+                if self.remaining_budget(deadline_at) <= 0.0:
+                    break
+                if not fallback_expanded:
+                    fallback_expanded = True
+                    catalog: tuple[tuple[str, ...], tuple[str, ...]] | None = None
+                    if self._openrouter_dynamic_models:
+                        rem_cat = self.remaining_budget(deadline_at)
+                        if rem_cat > 0.0:
+                            catalog = self._openrouter_discovery.get_decision_models(
+                                eff_transport,
+                                deadline_seconds=min(3.0, rem_cat * 0.35),
+                            )
+                    else:
+                        catalog = self._openrouter_discovery.peek_decision_models()
+                    if catalog is not None:
+                        disc_free, disc_paid = catalog
+                        for m in disc_free:
+                            if m not in tried_models:
+                                queue.append((m, True))
+                        for m in disc_paid:
+                            if m not in tried_models:
+                                queue.append((m, False))
+                    else:
+                        for m in initial_candidates:
+                            if m not in tried_models:
+                                queue.append((m, is_free_openrouter_model(m)))
             if last_outcome is None:
                 return None
             if retry_after_out is not None and last_outcome.retry_after_seconds is not None:

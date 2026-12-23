@@ -1106,6 +1106,12 @@ def test_openrouter_token_cap_and_model_family_routing_guard(
     seen: list[tuple[str, str]] = []
 
     def capture_transport(url: str, **kwargs: Any) -> safe_url.Response:
+        if kwargs.get("method") == "GET":
+            if "/api/v1/key" in url:
+                return _resp({"data": {"is_free_tier": False, "limit_remaining": 10.0}})
+            if "/api/v1/credits" in url:
+                return _resp({"data": {"total_credits": 10.0, "total_usage": 0.0}})
+            return _resp({"data": []})
         host = urllib.parse.urlsplit(url).hostname or ""
         body = json.loads(kwargs["data"].decode("utf-8"))
         seen.append((host, body["model"]))
@@ -1949,7 +1955,13 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
     calls = {"n": 0}
     batch1_sentences: list[str] = []
 
-    def fake_429_second(_url: str, **kwargs: Any) -> safe_url.Response:
+    def fake_429_second(url: str, **kwargs: Any) -> safe_url.Response:
+        if kwargs.get("method") == "GET":
+            if "/api/v1/key" in url:
+                return _resp({"data": {"is_free_tier": False, "limit_remaining": 10.0}})
+            if "/api/v1/credits" in url:
+                return _resp({"data": {"total_credits": 10.0, "total_usage": 0.0}})
+            return _resp({"data": []})
         calls["n"] += 1
         body = json.loads(kwargs["data"].decode("utf-8"))
         env = json.loads(body["state"])
@@ -2692,6 +2704,12 @@ def test_provider_aware_phase4_batching_google_cloud_backup_vs_solo_retry_and_qu
         host = urllib.parse.urlsplit(url).hostname or ""
         if host == "oauth2.googleapis.com":
             return _resp({"access_token": "tok-gc-backup", "expires_in": 3600})
+        if kwargs.get("method") == "GET" and host == "openrouter.ai":
+            if "/api/v1/key" in url:
+                return _resp({"data": {"is_free_tier": False, "limit_remaining": 10.0}})
+            if "/api/v1/credits" in url:
+                return _resp({"data": {"total_credits": 10.0, "total_usage": 0.0}})
+            return _resp({"data": []})
         body = json.loads(kwargs["data"].decode("utf-8"))
         env = json.loads(body.get("input", body.get("state", "{}")))
         posted_batch_claim_counts.append(len(env.get("claims", [])))

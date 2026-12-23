@@ -117,6 +117,14 @@ AISTUDIO_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"generativelanguage.g
 TYPESAFE_URL: Final[str] = "https://api.typesafe.ai/v1/systemone"
 TYPESAFE_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"api.typesafe.ai"})
 OPENROUTER_URL: Final[str] = "https://openrouter.ai/api/v1/decisions"
+OPENROUTER_MODELS_URL: Final[str] = (
+    "https://openrouter.ai/api/v1/models?endpoints=/api/v1/decisions"
+)
+OPENROUTER_KEY_URL: Final[str] = "https://openrouter.ai/api/v1/key"
+OPENROUTER_CREDITS_URL: Final[str] = "https://openrouter.ai/api/v1/credits"
+DEFAULT_OPENROUTER_CATALOG_TTL_SECONDS: Final[float] = 3600.0
+DEFAULT_OPENROUTER_CREDITS_TTL_SECONDS: Final[float] = 300.0
+MAX_OPENROUTER_CATALOG_BYTES: Final[int] = 1024 * 1024
 OPENROUTER_ALLOWED_HOSTS: Final[frozenset[str]] = frozenset({"openrouter.ai"})
 
 PROJECT_RE: Final[re.Pattern[str]] = re.compile(r"^(?:[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20})$")
