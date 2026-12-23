@@ -20,6 +20,7 @@ from essay_writer.research import (
     min_sources,
     papers_to_download,
     registry_parse,
+    research,
     resolvers,
     saved_sources,
 )
@@ -119,8 +120,24 @@ def test_saved_sources_usable_and_reference_lookup(workspace: Path) -> None:
     assert [entry for entry in usable if entry.get("source_id") == "doi:10.1000/keep"]
 
 
-def test_min_sources_reply_parsing() -> None:
-    """min_sources._reply_strings parses list, JSON, bullet, and invalid formats."""
+def test_research_surface_refuse_and_min_sources_reply_parsing() -> None:
+    """research._surface_refuse shapes single/multi-code issues; min_sources._reply_strings parses formats."""
+    single = research._surface_refuse([{"code": "not-in-sources", "reason": "Quote missing."}])
+    assert single["ok"] is False
+    assert single["refused"] == "not-in-sources"
+    assert single["invent_forbid"] == "refuse"
+
+    multi = research._surface_refuse(
+        [
+            {"code": "not-in-sources", "reason": "Quote missing.", "words": ["alpha", "beta"]},
+            {"code": "cross-essay", "reason": "Wrong module.", "words": ["beta", "gamma"]},
+        ]
+    )
+    assert multi["ok"] is False
+    assert multi["refused"] == "misses"
+    assert multi["words"] == ["alpha", "beta", "gamma"]
+    assert len(multi["misses"]) == 2
+
     assert min_sources._reply_strings(None) == []
     assert min_sources._reply_strings("") == []
     assert min_sources._reply_strings(["a", 1, "b"]) == ["a", "b"]

@@ -80,6 +80,7 @@ LEGACY_UNUSED_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
         ("src/essay_writer/install/python_bootstrap.py", "venv_python"),
         ("src/essay_writer/install/setup.py", "mid_office"),
         ("src/essay_writer/install/setup.py", "setup_prompt"),
+        ("src/essay_writer/research/research.py", "_surface_refuse"),
         ("src/essay_writer/research/safe_url.py", "validate_url"),
         ("src/essay_writer/runtime_data.py", "tip_sheet_text"),
         ("src/essay_writer/server.py", "build_vnext_review_server"),
