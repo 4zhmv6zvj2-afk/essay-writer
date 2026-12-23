@@ -48,6 +48,16 @@ from essay_writer.domain.numeric_grounding import (
     find_running_header_start,
     running_header_page_token,
 )
+from essay_writer.domain.relevance_lexicon import (
+    ACADEMIC_BOILERPLATE_TERMS as _ACADEMIC_BOILERPLATE_TERMS,
+)
+from essay_writer.domain.relevance_lexicon import DOUBLE_L_EXCEPTIONS as _DOUBLE_L_EXCEPTIONS
+from essay_writer.domain.relevance_lexicon import ESSAY_TASK_VERBS as _ESSAY_TASK_VERBS
+from essay_writer.domain.relevance_lexicon import ISE_EXCEPTIONS as _ISE_EXCEPTIONS
+from essay_writer.domain.relevance_lexicon import OUR_EXCEPTIONS as _OUR_EXCEPTIONS
+from essay_writer.domain.relevance_lexicon import SHORT_ACADEMIC_TOKENS as _SHORT_ACADEMIC_TOKENS
+from essay_writer.domain.relevance_lexicon import STOPWORDS as _STOPWORDS
+from essay_writer.domain.relevance_lexicon import UK_US_EXACT_MAP as _UK_US_EXACT_MAP
 from essay_writer.domain.source_identity import (
     BIDI_AND_CONTROL_TRANS as _BIDI_AND_CONTROL_TRANS,
 )
@@ -116,443 +126,10 @@ BLEND_SEMANTIC_WEIGHT: Final[float] = 0.65
 # Automatically disabled (1.0) for any normalized term appearing in
 # context.question or context.rubric_criteria.
 _BOILERPLATE_WEIGHT: Final[float] = 0.35
-_ACADEMIC_BOILERPLATE_TERMS: Final[frozenset[str]] = frozenset(
-    {
-        "study",
-        "analysis",
-        "review",
-        "paper",
-        "article",
-        "finding",
-        "result",
-        "evidence",
-        "approach",
-        "model",
-        "method",
-        "framework",
-        "system",
-        "data",
-        "research",
-        "theory",
-        "perspective",
-        "context",
-        "factor",
-        "issue",
-        "problem",
-        "challenge",
-    }
-)
-
 _MAX_CITED_BY_TIEBREAK: Final[int] = 500
 _TITLE_ONLY_ABSTRACT_THRESHOLD: Final[int] = 20
 _MAX_SUMMARY_ITEMS: Final[int] = 25
 _MAX_SUMMARY_ABSTRACT_CHARS: Final[int] = 250
-
-_STOPWORDS: Final[frozenset[str]] = frozenset(
-    {
-        "about",
-        "above",
-        "across",
-        "after",
-        "again",
-        "against",
-        "all",
-        "also",
-        "although",
-        "among",
-        "and",
-        "another",
-        "any",
-        "are",
-        "back",
-        "because",
-        "been",
-        "before",
-        "being",
-        "below",
-        "between",
-        "both",
-        "but",
-        "can",
-        "come",
-        "could",
-        "did",
-        "different",
-        "does",
-        "done",
-        "during",
-        "each",
-        "etc",
-        "even",
-        "few",
-        "for",
-        "from",
-        "get",
-        "had",
-        "has",
-        "have",
-        "hence",
-        "her",
-        "here",
-        "his",
-        "how",
-        "however",
-        "into",
-        "its",
-        "just",
-        "know",
-        "let",
-        "like",
-        "look",
-        "make",
-        "many",
-        "may",
-        "might",
-        "more",
-        "most",
-        "much",
-        "must",
-        "new",
-        "not",
-        "now",
-        "old",
-        "one",
-        "only",
-        "onto",
-        "other",
-        "our",
-        "out",
-        "over",
-        "own",
-        "per",
-        "put",
-        "same",
-        "say",
-        "see",
-        "shall",
-        "she",
-        "should",
-        "since",
-        "some",
-        "still",
-        "such",
-        "take",
-        "than",
-        "that",
-        "the",
-        "their",
-        "them",
-        "then",
-        "there",
-        "therefore",
-        "these",
-        "they",
-        "this",
-        "those",
-        "though",
-        "through",
-        "thus",
-        "time",
-        "too",
-        "toward",
-        "towards",
-        "two",
-        "under",
-        "until",
-        "upon",
-        "use",
-        "very",
-        "via",
-        "was",
-        "way",
-        "well",
-        "were",
-        "what",
-        "when",
-        "where",
-        "whether",
-        "which",
-        "while",
-        "who",
-        "whom",
-        "whose",
-        "why",
-        "will",
-        "with",
-        "within",
-        "without",
-        "would",
-        "year",
-        "you",
-        "your",
-    }
-)
-
-_SHORT_ACADEMIC_TOKENS: Final[frozenset[str]] = frozenset(
-    {
-        "ai",
-        "uk",
-        "eu",
-        "ev",
-        "ml",
-        "un",
-        "5g",
-        "6g",
-        "vr",
-        "ar",
-        "hr",
-        "ip",
-        "qc",
-        "fx",
-        "qe",
-        "ux",
-        "ui",
-    }
-)
-
-_ESSAY_TASK_VERBS: Final[frozenset[str]] = frozenset(
-    {
-        "critically",
-        "discuss",
-        "evaluate",
-        "analyse",
-        "analyze",
-        "examine",
-        "compare",
-        "contrast",
-        "assess",
-        "outline",
-        "explain",
-        "describe",
-        "extent",
-        "role",
-    }
-)
-
-_UK_US_EXACT_MAP: Final[dict[str, str]] = {
-    "acknowledgement": "acknowledgment",
-    "ageing": "aging",
-    "aluminium": "aluminum",
-    "anaemia": "anemia",
-    "anaesthesia": "anesthesia",
-    "anaesthetic": "anesthetic",
-    "analogue": "analog",
-    "analyse": "analyze",
-    "analysed": "analyzed",
-    "analysing": "analyzing",
-    "archaeological": "archeological",
-    "archaeology": "archeology",
-    "artefact": "artifact",
-    "behaviour": "behavior",
-    "behavioural": "behavioral",
-    "buses": "bus",
-    "calibre": "caliber",
-    "catalogue": "catalog",
-    "centre": "center",
-    "colour": "color",
-    "defence": "defense",
-    "dialogue": "dialog",
-    "diarrhoea": "diarrhea",
-    "encyclopaedia": "encyclopedia",
-    "endeavour": "endeavor",
-    "enquiry": "inquiry",
-    "enrol": "enroll",
-    "enrolment": "enrollment",
-    "favour": "favor",
-    "favourable": "favorable",
-    "fibre": "fiber",
-    "flavour": "flavor",
-    "foetal": "fetal",
-    "foetus": "fetus",
-    "fulfil": "fulfill",
-    "fulfilment": "fulfillment",
-    "grey": "gray",
-    "gynaecology": "gynecology",
-    "haematology": "hematology",
-    "haemorrhage": "hemorrhage",
-    "harbour": "harbor",
-    "honour": "honor",
-    "humour": "humor",
-    "judgement": "judgment",
-    "kerb": "curb",
-    "labour": "labor",
-    "leukaemia": "leukemia",
-    "licence": "license",
-    "litre": "liter",
-    "manoeuvre": "maneuver",
-    "meagre": "meager",
-    "mediaeval": "medieval",
-    "metre": "meter",
-    "mould": "mold",
-    "neighbour": "neighbor",
-    "neighbourhood": "neighborhood",
-    "odour": "odor",
-    "oedema": "edema",
-    "oesophagus": "esophagus",
-    "oestrogen": "estrogen",
-    "offence": "offense",
-    "organisation": "organization",
-    "organisational": "organizational",
-    "organise": "organize",
-    "organised": "organized",
-    "organising": "organizing",
-    "orthopaedic": "orthopedic",
-    "paediatric": "pediatric",
-    "palaeontology": "paleontology",
-    "parlour": "parlor",
-    "plough": "plow",
-    "pretence": "pretense",
-    "programme": "program",
-    "randomisation": "randomization",
-    "randomise": "randomize",
-    "randomised": "randomized",
-    "randomising": "randomizing",
-    "rigour": "rigor",
-    "rumour": "rumor",
-    "sceptic": "skeptic",
-    "sceptical": "skeptical",
-    "scepticism": "skepticism",
-    "skilful": "skillful",
-    "smoulder": "smolder",
-    "sombre": "somber",
-    "spectre": "specter",
-    "sulphur": "sulfur",
-    "theatre": "theater",
-    "tumour": "tumor",
-    "tyre": "tire",
-    "valour": "valor",
-    "vapour": "vapor",
-    "vigour": "vigor",
-    "wilful": "willful",
-}
-
-_OUR_EXCEPTIONS: Final[frozenset[str]] = frozenset(
-    {
-        "amour",
-        "contour",
-        "detour",
-        "devour",
-        "flour",
-        "four",
-        "hour",
-        "pour",
-        "scour",
-        "sour",
-        "tour",
-        "velour",
-        "your",
-    }
-)
-
-_ISE_EXCEPTIONS: Final[frozenset[str]] = frozenset(
-    {
-        "advise",
-        "arise",
-        "chastise",
-        "comprise",
-        "compromise",
-        "cruise",
-        "demise",
-        "despise",
-        "devise",
-        "disguise",
-        "enterprise",
-        "excise",
-        "exercise",
-        "franchise",
-        "guise",
-        "improvise",
-        "incise",
-        "merchandise",
-        "noise",
-        "paradise",
-        "poise",
-        "praise",
-        "precise",
-        "premise",
-        "promise",
-        "raise",
-        "revise",
-        "rise",
-        "supervise",
-        "surmise",
-        "surprise",
-        "televise",
-        "treatise",
-        "wise",
-    }
-)
-
-_DOUBLE_L_EXCEPTIONS: Final[frozenset[str]] = frozenset(
-    {
-        "appalling",
-        "billed",
-        "billing",
-        "called",
-        "calling",
-        "chilled",
-        "chilling",
-        "compelling",
-        "controlled",
-        "controlling",
-        "distilled",
-        "distilling",
-        "drilled",
-        "drilling",
-        "dwelled",
-        "dwelling",
-        "enrolled",
-        "enrolling",
-        "expelling",
-        "falling",
-        "filled",
-        "filling",
-        "forestalling",
-        "fulfilled",
-        "fulfilling",
-        "grilled",
-        "grilling",
-        "installed",
-        "installing",
-        "killed",
-        "killing",
-        "patrolled",
-        "patrolling",
-        "polled",
-        "polling",
-        "propelling",
-        "pulled",
-        "pulling",
-        "recalled",
-        "recalling",
-        "repelling",
-        "rolled",
-        "rolling",
-        "scrolled",
-        "scrolling",
-        "selling",
-        "shelled",
-        "shelling",
-        "smelled",
-        "smelling",
-        "spelled",
-        "spelling",
-        "spilled",
-        "spilling",
-        "stalled",
-        "stalling",
-        "swelling",
-        "telling",
-        "thrilled",
-        "thrilling",
-        "trolled",
-        "trolling",
-        "unwilling",
-        "willing",
-        "yelled",
-        "yelling",
-    }
-)
 
 # Strictly linear O(N) regexes (no nested quantifiers, disjoint character classes).
 _POSSESSIVE_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]s\b", re.IGNORECASE)
@@ -774,11 +351,9 @@ def normalize_term(word: str) -> str:
     if not w:
         return ""
 
-    # Irregular plural / exact UK->US lookup before suffix stripping.
     if w in _UK_US_EXACT_MAP:
         return _UK_US_EXACT_MAP[w]
 
-    # Simple plural stripping (-ies -> -y for len > 4, trailing -s excluding -ss/-us/-is for len > 3).
     if len(w) > 4 and w.endswith("ies"):
         w = w[:-3] + "y"
     elif len(w) > 4 and w.endswith(("sses", "ches", "shes", "xes")):
@@ -789,8 +364,6 @@ def normalize_term(word: str) -> str:
     if w in _UK_US_EXACT_MAP:
         return _UK_US_EXACT_MAP[w]
 
-    # General UK -> US orthographic normalization.
-    # 1. -our / -oured / -ouring / -oural / -ourable -> -or...
     if len(w) > 4 and w.endswith("our") and w not in _OUR_EXCEPTIONS:
         w = w[:-3] + "or"
     elif len(w) > 6 and w.endswith("oured"):
@@ -806,7 +379,6 @@ def normalize_term(word: str) -> str:
     elif len(w) > 8 and w.endswith("ourable"):
         w = w[:-7] + "orable"
 
-    # 2. -ise / -ised / -ising / -isation / -iser -> -ize...
     if len(w) >= 8 and w.endswith("isation"):
         w = w[:-7] + "ization"
     elif len(w) >= 5 and w.endswith("ise") and w not in _ISE_EXCEPTIONS:
@@ -818,7 +390,6 @@ def normalize_term(word: str) -> str:
     elif len(w) >= 6 and w.endswith("iser") and (w[:-1] not in _ISE_EXCEPTIONS):
         w = w[:-4] + "izer"
 
-    # 3. -yse / -ysed / -ysing -> -yze...
     if len(w) >= 5 and w.endswith("yse"):
         w = w[:-3] + "yze"
     elif len(w) >= 6 and w.endswith("ysed"):
@@ -826,7 +397,6 @@ def normalize_term(word: str) -> str:
     elif len(w) >= 7 and w.endswith("ysing"):
         w = w[:-5] + "yzing"
 
-    # 4. -lling / -lled -> -ling / -led (UK unstressed double-L)
     if w not in _DOUBLE_L_EXCEPTIONS:
         if len(w) >= 7 and w.endswith("lling") and w[-6] in "aeiou":
             w = w[:-5] + "ling"
@@ -987,11 +557,9 @@ def _prepare_context_profile(context: RelevanceContext) -> _ContextProfile:
             query_weights[tok] = 0.75 * _term_weight(tok, disabled_boilerplate)
     for tok in claim_set:
         if tok not in query_weights:
-            # Plan-level section claims add secondary relevance weight and content bigrams.
             query_weights[tok] = 0.55 * _term_weight(tok, disabled_boilerplate)
     for tok in rubric_set:
         if tok not in query_weights:
-            # Rubric terms add secondary relevance weight when core topic matches.
             query_weights[tok] = 0.35 * _term_weight(tok, disabled_boilerplate)
 
     query_bigrams = _adjacent_bigrams(q_tokens)
@@ -1814,11 +1382,6 @@ def summarize_candidates_for_host(
     return out
 
 
-# ---------------------------------------------------------------------------
-# Full-page & full-text passage extraction
-# ---------------------------------------------------------------------------
-
-
 def _parse_page_targets(page_spec: str) -> tuple[str | None, frozenset[str]]:
     """Return ``(first_page_token, allowed_page_tokens)`` for Arabic or Roman specs."""
     cleaned = page_spec.strip()
@@ -2316,7 +1879,6 @@ def extract_best_passage(
             q_weights[tok] = _BOILERPLATE_WEIGHT if tok in _ACADEMIC_BOILERPLATE_TERMS else 1.0
     q_bigrams = _adjacent_bigrams(q_tokens)
 
-    # Pre-tokenize each segment once in O(N).
     seg_matched_terms: list[frozenset[str]] = []
     seg_matched_bigrams: list[frozenset[tuple[str, str]]] = []
     for seg in segments:
@@ -2327,7 +1889,6 @@ def extract_best_passage(
         else:
             seg_matched_bigrams.append(frozenset())
 
-    # Two-pointer sliding window of consecutive segments fitting within max_chars: O(M).
     term_counts: dict[str, int] = {}
     bigram_counts: dict[tuple[str, str], int] = {}
     unique_term_weight = 0.0
@@ -2964,11 +2525,6 @@ def is_evidence_record_off_topic(
         ):
             return False
     return True
-
-
-# ---------------------------------------------------------------------------
-# Plan-level ClaimGraph <-> EvidenceCatalog auditing
-# ---------------------------------------------------------------------------
 
 
 def _contract_rubric_criteria_texts(contract: AssignmentContract) -> tuple[str, ...]:
