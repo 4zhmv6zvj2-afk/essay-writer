@@ -36,4 +36,4 @@ Avoid growing files already over ~1,500 lines or functions over ~150 lines. When
 
 ## 9. Shared cross-platform contracts
 
-Keep shared policy, endpoints, defaults, and golden test vectors consumed by multiple clients in canonical files under `contracts/` rather than duplicating rules across Core, Desktop, and companion apps; change the contract and its `pytest -m contract` checks together.
+Keep shared policy, endpoints, defaults, localization rules, and golden security test vectors consumed by multiple clients in canonical files under `contracts/` (`contracts/openrouter-policy.json`, `contracts/i18n-shared.json`, and `contracts/security-vectors.json`) rather than duplicating rules across Core, Desktop, and companion apps; change the contract and its `pytest -m contract` checks together.
