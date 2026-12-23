@@ -2505,3 +2505,219 @@ def test_adapter_openrouter_free_only_flag_env_and_secret(
         is None
     )
     assert seen_urls == ["https://openrouter.ai/api/v1/models?endpoints=/api/v1/decisions"]
+
+
+@pytest.mark.parametrize(
+    "first_error_body",
+    [
+        b'{"error":{"message":"state must be a trajectory"}}',
+        b"",
+    ],
+)
+def test_openrouter_422_trajectory_rejection_falls_through_to_next_free_model(
+    first_error_body: bytes,
+) -> None:
+    from decision_model.types import (
+        OPENROUTER_CREDITS_URL,
+        OPENROUTER_KEY_URL,
+        OPENROUTER_MODELS_URL,
+        OPENROUTER_URL,
+    )
+
+    catalog_body = json.dumps(
+        {
+            "data": [
+                {
+                    "id": "langchain/raven-1:free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+                {
+                    "id": "vendor/text-decider:free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+                {
+                    "id": "vendor/paid-decider",
+                    "pricing": {"prompt": "0.001", "completion": "0.001"},
+                },
+            ]
+        }
+    ).encode("utf-8")
+
+    posted_models: list[str] = []
+    probe_urls: list[str] = []
+    mode = {"second_422": False}
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=catalog_body)
+        if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
+            probe_urls.append(req.url)
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"is_free_tier":true}}',
+            )
+        assert req.url == OPENROUTER_URL
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        posted_models.append(model)
+        if model == "vendor/paid-decider":
+            raise AssertionError("Paid model must not be called on $0 account")
+        if model == "langchain/raven-1:free":
+            return TransportResponse(status=422, headers={}, body=first_error_body)
+        if model == "vendor/text-decider:free":
+            if mode["second_422"]:
+                return TransportResponse(
+                    status=422,
+                    headers={},
+                    body=b'{"error":"state must be a trajectory"}',
+                )
+            return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.91}}')
+        raise AssertionError(f"Unexpected model: {model}")
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("422-fallback")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    res = rt.evaluate_decisions_with_meta("passage", q)
+    assert res is not None
+    assert res[1] == "openrouter"
+    assert res[2] == "vendor/text-decider:free"
+    assert posted_models == ["langchain/raven-1:free", "vendor/text-decider:free"]
+    assert probe_urls == []
+
+    # When every discovered free model rejects with 422 on a $0 account, zero paid calls run.
+    posted_models.clear()
+    mode["second_422"] = True
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert posted_models == ["langchain/raven-1:free", "vendor/text-decider:free"]
+    assert OPENROUTER_KEY_URL in probe_urls
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (401, b'{"error":"unauthorized"}'),
+        (402, b'{"error":"payment required"}'),
+        (403, b'{"detail":"waf blocked"}'),
+        (403, b'{"detail":{"error_type":"authentication_error"}}'),
+        (400, b'{"error":"bad request"}'),
+        (400, b'{"error":"state must be a trajectory"}'),
+    ],
+)
+def test_openrouter_fail_closed_statuses_stop_without_trying_next_model(
+    status: int,
+    body: bytes,
+) -> None:
+    from decision_model.types import OPENROUTER_MODELS_URL, OPENROUTER_URL
+
+    catalog_body = json.dumps(
+        {
+            "data": [
+                {
+                    "id": "vendor/free-a:free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+                {
+                    "id": "vendor/free-b:free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+            ]
+        }
+    ).encode("utf-8")
+
+    posted_models: list[str] = []
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=catalog_body)
+        assert req.url == OPENROUTER_URL
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        posted_models.append(model)
+        return TransportResponse(status=status, headers={}, body=body)
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key(f"stop-{status}")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert posted_models == ["vendor/free-a:free"]
+
+
+def test_openrouter_timeout_stops_and_retired_400_falls_through() -> None:
+    from decision_model.types import OPENROUTER_MODELS_URL
+
+    catalog_body = json.dumps(
+        {
+            "data": [
+                {
+                    "id": "vendor/free-a:free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+                {
+                    "id": "vendor/free-b:free",
+                    "pricing": {"prompt": "0", "completion": "0"},
+                },
+            ]
+        }
+    ).encode("utf-8")
+
+    timeout_models: list[str] = []
+
+    def timeout_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=catalog_body)
+        timeout_models.append(json.loads(req.body.decode("utf-8"))["model"])
+        raise TransportError("timeout", "request timed out")
+
+    rt_timeout = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("stop-timeout")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(timeout_handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=True,
+    )
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+    assert rt_timeout.evaluate_decisions_with_meta("passage", q) is None
+    assert timeout_models == ["vendor/free-a:free"]
+
+    retired_models: list[str] = []
+
+    def retired_400_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=catalog_body)
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        retired_models.append(model)
+        if model == "vendor/free-a:free":
+            return TransportResponse(status=400, headers={}, body=b'{"error":"invalid model"}')
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.88}}')
+
+    rt_retired = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("retired-400")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(retired_400_handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=True,
+    )
+    res = rt_retired.evaluate_decisions_with_meta("passage", q)
+    assert res is not None and res[2] == "vendor/free-b:free"
+    assert retired_models == ["vendor/free-a:free", "vendor/free-b:free"]
