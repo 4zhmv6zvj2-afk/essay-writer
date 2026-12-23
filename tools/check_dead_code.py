@@ -78,7 +78,6 @@ LEGACY_UNUSED_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
         ("src/essay_writer/install/python_bootstrap.py", "bootstrap"),
         ("src/essay_writer/install/python_bootstrap.py", "provision"),
         ("src/essay_writer/install/python_bootstrap.py", "venv_python"),
-        ("src/essay_writer/install/setup.py", "mid_office"),
         ("src/essay_writer/install/setup.py", "setup_prompt"),
         ("src/essay_writer/research/papers_to_download.py", "_short_match"),
         ("src/essay_writer/research/research.py", "_surface_refuse"),

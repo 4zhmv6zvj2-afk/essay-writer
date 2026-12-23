@@ -62,7 +62,6 @@ from essay_writer.mcp.schemas import (
     ALL_WRITER_TOOL_SPECS,
     REVIEWER_TOOL_NAMES,
     REVIEWER_TOOL_SPECS,
-    VNEXT_INSTRUCTIONS_PATH,
     WRITER_APP_TOOL_NAMES,
     WRITER_APP_TOOL_SPECS,
     WRITER_TOOL_NAMES,
@@ -112,7 +111,6 @@ __all__ = [
     "ALL_WRITER_TOOL_SPECS",
     "REVIEWER_TOOL_NAMES",
     "REVIEWER_TOOL_SPECS",
-    "VNEXT_INSTRUCTIONS_PATH",
     "WRITER_APP_TOOL_NAMES",
     "WRITER_APP_TOOL_SPECS",
     "WRITER_TOOL_NAMES",
@@ -128,11 +126,6 @@ __all__ = [
     "vnext_instructions",
     "vnext_reviewer_instructions",
 ]
-
-
-# ---------------------------------------------------------------------------
-# Stateless Dispatchers & Low-Level MCP Server Builders
-# ---------------------------------------------------------------------------
 
 
 def dispatch_writer_tool(
