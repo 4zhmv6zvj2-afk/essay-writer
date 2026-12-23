@@ -14,7 +14,12 @@ from camp_cite._audit_helpers import (
     etal_italic_state_in_runs,
     runs_have_title_italics,
 )
-from camp_cite._legal_detect import is_statute_chapter_ref
+from camp_cite._engine_convert_detect import (
+    convertible_plugins,
+    detect_source_style_and_check_mixing,
+    format_style_id_choices,
+    is_quoted_roman_case_line,
+)
 from camp_cite.coerce import (
     mapping_to_source_card,
     normalize_source_type,
@@ -70,20 +75,16 @@ from camp_cite.styles._parse_common import (
     is_strictly_inside_quotes,
     iter_balanced_paren_spans,
     lead_author_key,
-    looks_like_legal_in_text_title,
     looks_like_legal_reference_line,
     normalize_year_token,
     org_acronym,
-    parse_author_date_citations,
     parse_reference_author_slot,
 )
 from camp_cite.styles.base import (
-    DetectionReferenceLine,
     ExtractedCitationInfo,
     InTextCheckContext,
     ParsedReferenceInfo,
     ReferenceAuthorYearSplit,
-    StyleDetectionSignals,
     StylePlugin,
 )
 
@@ -92,10 +93,6 @@ _PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", 
 _YEAR_TOKEN_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<!\d)((?:(?:ca\.\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?)(?!\d)"
     r"|\b(n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?![A-Za-z0-9])",
-    re.IGNORECASE,
-)
-_REF_DATE_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"\(\s*+((?:1[5-9]\d{2}|20\d{2})[a-z]?|n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?)(?:,\s*+[^()]{1,40})?\s*+\)",
     re.IGNORECASE,
 )
 _SECONDARY_IN_RE: Final[re.Pattern[str]] = re.compile(
@@ -111,9 +108,6 @@ _PAGE_PINPOINT_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _DOUBLE_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r",,|(?<!\.)\.\.(?!\.)|,\s*+\)|\(\s*+,")
-_LEGAL_CASE_REPORTER_REF_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?!['\u2018])[^\n]{2,160}?\bv\.?\s++[^\n]{2,120}?\s++(?:\((?:1[5-9]\d{2}|20\d{2})\)\s++\d{1,4}\s++[A-Z]|\[(?:1[5-9]\d{2}|20\d{2})\]\s++(?:\d{1,4}\s++)?[A-Za-z][A-Za-z0-9]{1,14}\b)"
-)
 _JURIS_TAIL_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     r"^\(\s*+(?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT|UK|HK|US|EU|CN)\s*+\)",
     re.IGNORECASE,
@@ -203,14 +197,8 @@ def _has_quoted_platform_social_ref(text: str) -> bool:
     return True
 
 
-def _is_quoted_roman_case_line(text: str) -> bool:
-    if not text.startswith(("'", "\u2018")):
-        return False
-    return looks_like_legal_reference_line(text) or bool(re.search(r"\bv\.?\s++[A-Z]", text[:220]))
-
-
 def _is_legal_reference(raw: str) -> bool:
-    return looks_like_legal_reference_line(raw) or _is_quoted_roman_case_line(raw)
+    return looks_like_legal_reference_line(raw) or is_quoted_roman_case_line(raw)
 
 
 def _is_unparsed_extended_reference(text: str) -> bool:
@@ -629,38 +617,6 @@ def _normalize_year_token(raw: str) -> tuple[str, str, int | None]:
     return (y_norm, status, y_int)
 
 
-def _base_year_key(year_norm: str) -> str:
-    """Strip a disambiguation suffix (``2020a`` -> ``2020``, ``nda`` -> ``nd``) for grouping."""
-    return base_year_key(year_norm)
-
-
-def _lead_author_key(author_text: str) -> str:
-    """Extract a folded primary surname or organisation match key from an author phrase."""
-    return lead_author_key(author_text)
-
-
-def _org_acronym(author_slot: str) -> str:
-    """Compute an uppercase-initial acronym for an organisation author (e.g. 'World Health Organization' -> 'who')."""
-    if "," in author_slot:
-        return ""
-    words = [w for w in author_slot.split() if w and w[0].isupper()]
-    if len(words) < 2:
-        return ""
-    return "".join(w[0].lower() for w in words if w.casefold() not in {"of", "the", "and", "for"})
-
-
-def _is_plausible_author_phrase(author_text: str) -> bool:
-    """Guard against ordinary prose parentheticals triggering citation extraction."""
-    return is_plausible_author_phrase(author_text)
-
-
-def _iter_balanced_paren_spans(
-    text: str, *, min_inner: int = 4, max_inner: int = 220
-) -> list[tuple[int, int, str]]:
-    """Delegate to the single-owner 1-level balanced paren scanner in ``_parse_common``."""
-    return iter_balanced_paren_spans(text, min_inner=min_inner, max_inner=max_inner)
-
-
 def _extract_collapsed_extra_years(after_yr: str) -> list[str]:
     """Extract additional collapsed same-author years (e.g. ``, 2022b`` or ``, n.d.-b``) after first year."""
     rest = after_yr.strip()
@@ -687,7 +643,7 @@ def _extract_citations_from_paragraph(
 ) -> list[ExtractedCitationInfo]:
     found: list[ExtractedCitationInfo] = []
     quote_spans = find_double_quoted_spans(text)
-    for p_start, p_end, raw_inner in _iter_balanced_paren_spans(text):
+    for p_start, p_end, raw_inner in iter_balanced_paren_spans(text, min_inner=4, max_inner=220):
         if is_strictly_inside_quotes(p_start, p_end, quote_spans):
             continue
         inner = raw_inner.strip()
@@ -702,8 +658,7 @@ def _extract_citations_from_paragraph(
             if narr_span is not None:
                 a_start, author_cand, _poss = narr_span
                 if abbr and not (
-                    is_organisation_name(author_cand)
-                    or _org_acronym(author_cand) == abbr.casefold()
+                    is_organisation_name(author_cand) or org_acronym(author_cand) == abbr.casefold()
                 ):
                     narr_span = None
             if narr_span is not None:
@@ -714,7 +669,7 @@ def _extract_citations_from_paragraph(
                 after_narr_yr = inner[narr_m.end() :]
                 extra_years = _extract_collapsed_extra_years(after_narr_yr)
                 loc_m = _PAGE_PINPOINT_RE.search(inner)
-                lead = _lead_author_key(author_cand)
+                lead = lead_author_key(author_cand)
                 for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
                     year_norm, _st, _yi = _normalize_year_token(yr_raw)
                     found.append(
@@ -756,7 +711,7 @@ def _extract_citations_from_paragraph(
             if yr_m is None:
                 if known_yearless_keys:
                     cand_title = _STATUTE_TAIL_LOCATOR_RE.sub("", working).strip(" ,")
-                    cand_key = _lead_author_key(cand_title) if cand_title else ""
+                    cand_key = lead_author_key(cand_title) if cand_title else ""
                     if cand_key and cand_key in known_yearless_keys:
                         found.append(
                             ExtractedCitationInfo(
@@ -777,7 +732,7 @@ def _extract_citations_from_paragraph(
             before_yr_raw = working[: yr_m.start()].rstrip()
             has_ay_comma = before_yr_raw.endswith(",")
             before_yr = before_yr_raw.strip(" ,")
-            if not before_yr or not _is_plausible_author_phrase(before_yr):
+            if not before_yr or not is_plausible_author_phrase(before_yr):
                 continue
             after_yr = working[yr_m.end() :]
             after_yr_stripped = after_yr.lstrip()
@@ -786,7 +741,7 @@ def _extract_citations_from_paragraph(
                 after_yr = after_yr_stripped[j_m.end() :]
             extra_years = [] if is_secondary else _extract_collapsed_extra_years(after_yr)
             loc_m = _PAGE_PINPOINT_RE.search(after_yr)
-            lead = _lead_author_key(before_yr)
+            lead = lead_author_key(before_yr)
             for y_idx, yr_raw in enumerate([first_year_raw, *extra_years]):
                 year_norm, _st, _yi = _normalize_year_token(yr_raw)
                 seg_start = text.find(item_raw, p_start, p_end)
@@ -929,8 +884,8 @@ def _parse_reference_line(
             if ay_norm and ay_norm != year_norm:
                 alt_year_norms.append(ay_norm)
 
-    lead_key = _lead_author_key(author_slot)
-    org_abbr = _org_acronym(author_slot)
+    lead_key = lead_author_key(author_slot)
+    org_abbr = org_acronym(author_slot)
     is_corp = bool(author_slot) and (
         is_organisation_name(author_slot)
         or ("," not in author_slot and len(author_slot.split()) >= 2)
@@ -1432,7 +1387,7 @@ def _check_sources_and_verify(
 
     for card in normalized_cards:
         card_lead = (
-            _lead_author_key(card.authors[0].family or card.authors[0].literal)
+            lead_author_key(card.authors[0].family or card.authors[0].literal)
             if card.authors
             else ""
         )
@@ -1538,7 +1493,7 @@ def check(
     ]
     colliding, org_keys, film_keys, author_counts, known_yearless_keys = (
         build_in_text_check_context(
-            parsed_refs, parse_reference_author_slot, _base_year_key, _is_legal_reference
+            parsed_refs, parse_reference_author_slot, base_year_key, _is_legal_reference
         )
     )
     in_text_ctx = InTextCheckContext(colliding, org_keys, film_keys, author_counts)
@@ -1589,47 +1544,7 @@ def check(
     )
 
 
-_NUMERIC_CITE_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9])\[(?:\d{1,3}(?:\s*+[-\u2013,]\s*+\d{1,3}){0,6})\](?!\()",
-)
 _PLAIN_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9\u00C0-\u024F']+")
-
-
-def _convertible_plugins() -> tuple[StylePlugin, ...]:
-    """Return every registered style plugin advertising author-date conversion support."""
-    return tuple(
-        get_style(meta.style_id)
-        for meta in list_styles()
-        if meta.capabilities.supports_convert and meta.capabilities.supports_parse
-    )
-
-
-def _format_style_id_choices(
-    plugins: Sequence[StylePlugin],
-    *,
-    include_auto: bool = False,
-) -> str:
-    ids = [f"'{p.metadata.style_id}'" for p in plugins]
-    if include_auto:
-        ids.insert(0, "'auto'")
-    if not ids:
-        return "a supported style"
-    if len(ids) == 1:
-        return ids[0]
-    if len(ids) == 2:
-        return f"{ids[0]} or {ids[1]}"
-    return ", ".join(ids[:-1]) + f", or {ids[-1]}"
-
-
-def _format_style_display_names(plugins: Sequence[StylePlugin]) -> str:
-    names = [p.metadata.display_name for p in plugins]
-    if not names:
-        return "supported styles"
-    if len(names) == 1:
-        return names[0]
-    if len(names) == 2:
-        return f"{names[0]} and {names[1]}"
-    return ", ".join(names[:-1]) + f", and {names[-1]}"
 
 
 def _refuse_convert(
@@ -1687,318 +1602,6 @@ def _split_plain_text_preserving_appendix(
         else:
             post_ref.append(line)
     return body, refs, ref_heading, post_ref
-
-
-def _has_unquoted_numeric_citations(paragraphs: Sequence[DocxParagraph]) -> bool:
-    for p in paragraphs:
-        if p.is_heading:
-            continue
-        q_spans = find_double_quoted_spans(p.text)
-        for m in _NUMERIC_CITE_RE.finditer(p.text):
-            if not is_strictly_inside_quotes(m.start(), m.end(), q_spans):
-                return True
-    return False
-
-
-def _earliest_unparen_split(
-    raw: str,
-    plugins: Sequence[StylePlugin],
-) -> ReferenceAuthorYearSplit | None:
-    """Return the earliest unparenthesized author-year split recognized by any registered plugin."""
-    best: ReferenceAuthorYearSplit | None = None
-    for plugin in plugins:
-        split = plugin.split_reference_author_year(raw)
-        if split is None or not split.has_unparen_year:
-            continue
-        if best is None or len(split.author_slot) < len(best.author_slot):
-            best = split
-    return best
-
-
-def _detect_source_style_and_check_mixing(
-    body_paras: Sequence[DocxParagraph],
-    table_paras: Sequence[DocxParagraph],
-    ref_paras: Sequence[DocxParagraph],
-    *,
-    requested_source: str,
-    target_style_id: str,
-) -> tuple[str | None, tuple[str, str, str] | None]:
-    """Detect source style polymorphically across registered convertible plugins and refuse mixed inputs.
-
-    Uses orthogonal per-plugin compatibility sets rather than binary assumptions, so clean
-    styles sharing overlapping cues are never falsely flagged as ``mixed-source-style`` and
-    ambiguous inputs never guess a style.
-    """
-    convertible = _convertible_plugins()
-    if not convertible:
-        return (
-            None,
-            (
-                "unsupported-style",
-                "No convertible citation style plugins are registered.",
-                "Ensure Camp Cite style plugins are properly registered.",
-            ),
-        )
-    style_choices = _format_style_id_choices(convertible)
-    style_names = _format_style_display_names(convertible)
-
-    all_prose = [*body_paras, *table_paras]
-    has_numeric = _has_unquoted_numeric_citations(all_prose)
-
-    # Pre-scan corporate authors, title-led films, and reference date structure across plugins
-    ref_org_keys: set[str] = set()
-    ref_film_keys: set[str] = set()
-    normalized_ref_lines: list[str] = []
-    parsed_ref_lines: list[DetectionReferenceLine] = []
-
-    for rp in ref_paras:
-        raw_rp = " ".join(rp.text.strip().split())
-        if not raw_rp:
-            continue
-        normalized_ref_lines.append(raw_rp)
-        is_legal_reporter_ref = (
-            _LEGAL_CASE_REPORTER_REF_RE.search(raw_rp) is not None
-            or _is_quoted_roman_case_line(raw_rp)
-            or is_statute_chapter_ref(raw_rp)
-        )
-        date_m = None if is_legal_reporter_ref else _REF_DATE_PAREN_RE.search(raw_rp)
-        unparen_sp = None if is_legal_reporter_ref else _earliest_unparen_split(raw_rp, convertible)
-        has_unparen_date = unparen_sp is not None and (
-            date_m is None or len(unparen_sp.author_slot) < date_m.start()
-        )
-        has_paren_date = date_m is not None and not has_unparen_date
-
-        author_slot = (
-            raw_rp[: date_m.start()].strip()
-            if (has_paren_date and date_m is not None)
-            else (
-                unparen_sp.author_slot.strip()
-                if (has_unparen_date and unparen_sp is not None)
-                else ""
-            )
-        )
-        paren_token = date_m.group(1) if (has_paren_date and date_m is not None) else ""
-        parsed_ref_lines.append(
-            DetectionReferenceLine(
-                raw=raw_rp,
-                has_paren_date=has_paren_date,
-                has_unparen_date=has_unparen_date,
-                paren_date_token=paren_token,
-                author_slot=author_slot,
-                is_legal_reporter=is_legal_reporter_ref,
-            )
-        )
-
-        # Also inspect author slot / film marker even if legal reporter matched
-        a_slot_clean = author_slot.strip(" .")
-        if a_slot_clean:
-            lk = _lead_author_key(a_slot_clean)
-            if has_unparen_date and unparen_sp is not None and unparen_sp.is_title_led_film and lk:
-                ref_film_keys.add(lk)
-            if is_organisation_name(a_slot_clean) or (
-                "," not in a_slot_clean and len(a_slot_clean.split()) >= 2
-            ):
-                if lk:
-                    ref_org_keys.add(lk)
-                oa = _org_acronym(a_slot_clean)
-                if oa:
-                    ref_org_keys.add(oa)
-
-    # Orthogonal in-text signal counters
-    cit_amp = 0
-    cit_and = 0
-    narrative_amp = 0
-    cit_as_cited_in = 0
-    cit_cited_in = 0
-    cit_no_date = 0
-    cit_nd = 0
-    cit_no_comma = 0
-    cit_with_comma = 0
-    cit_no_comma_case_count = 0
-    jurisdiction_tails: list[str] = []
-    total_author_year_cits = 0
-    body_texts: list[str] = []
-
-    for p in all_prose:
-        if p.is_heading:
-            continue
-        body_texts.append(p.text)
-        for cand in parse_author_date_citations(p.text):
-            total_author_year_cits += 1
-            if cand.cluster is None:
-                continue
-            parsed_items = cand.extra.get("parsed_items", ())
-            for meta in parsed_items:
-                author_t = str(meta.get("author_text", ""))
-                lead_k = str(meta.get("lead_key", ""))
-                juris_tail = str(meta.get("jurisdiction_tail", ""))
-                is_org = is_organisation_name(author_t) or (bool(lead_k) and lead_k in ref_org_keys)
-                is_film = bool(lead_k) and lead_k in ref_film_keys
-                is_legal_t = looks_like_legal_in_text_title(author_t)
-                is_case_t = re.search(r"\bv\.?\s++[A-Z]", author_t) is not None
-                sec = str(meta.get("secondary_connector", ""))
-                is_paren_ctx = cand.cluster.form == "parenthetical" or bool(sec)
-                if is_paren_ctx:
-                    if meta.get("has_amp") and not is_org:
-                        cit_amp += 1
-                    if (
-                        meta.get("has_and")
-                        and not is_org
-                        and not is_legal_t
-                        and not is_case_t
-                        and not is_film
-                    ):
-                        cit_and += 1
-                    if juris_tail:
-                        jurisdiction_tails.append(juris_tail)
-                    if meta.get("has_author_year_comma") is True:
-                        if not is_film:
-                            cit_with_comma += 1
-                    elif meta.get("has_author_year_comma") is False:
-                        if is_case_t:
-                            cit_no_comma_case_count += 1
-                        elif not is_legal_t:
-                            cit_no_comma += 1
-                elif cand.cluster.form == "narrative":
-                    if meta.get("has_amp") and not is_org:
-                        narrative_amp += 1
-                if sec == "as cited in":
-                    cit_as_cited_in += 1
-                elif sec == "cited in":
-                    cit_cited_in += 1
-                yr_raw = str(meta.get("year_raw", "")).casefold()
-                if yr_raw.startswith("n.d"):
-                    cit_nd += 1
-                elif yr_raw.startswith("no date"):
-                    cit_no_date += 1
-
-    # Numeric citations mixed with author-year (or numeric-only)
-    if has_numeric:
-        if total_author_year_cits > 0 or ref_paras:
-            return (
-                None,
-                (
-                    "mixed-source-style",
-                    "Detected numeric citations (such as '[1]') mixed with author-year referencing.",
-                    f"Standardise the document into a single supported source style ({style_choices}) before converting.",
-                ),
-            )
-        return (
-            None,
-            (
-                "unsupported-style",
-                "Numeric citation styles are not supported for conversion yet.",
-                f"Camp Cite converts between {style_names}.",
-            ),
-        )
-
-    signals = StyleDetectionSignals(
-        cit_amp=cit_amp,
-        cit_and=cit_and,
-        narrative_amp=narrative_amp,
-        cit_as_cited_in=cit_as_cited_in,
-        cit_cited_in=cit_cited_in,
-        cit_no_date=cit_no_date,
-        cit_nd=cit_nd,
-        cit_no_comma=cit_no_comma,
-        cit_with_comma=cit_with_comma,
-        cit_no_comma_case_count=cit_no_comma_case_count,
-        jurisdiction_tails=tuple(jurisdiction_tails),
-        total_author_year_cits=total_author_year_cits,
-        body_texts=tuple(body_texts),
-        reference_lines=tuple(normalized_ref_lines),
-        parsed_ref_lines=tuple(parsed_ref_lines),
-    )
-
-    scores = {p.metadata.style_id: p.score_style_detection(signals) for p in convertible}
-    all_convertible_ids = set(scores)
-
-    body_compat = {sid for sid, sc in scores.items() if sc.body_compatible}
-    exclusive_body_styles = {sid for sid, sc in scores.items() if sc.exclusive_body}
-    if exclusive_body_styles:
-        body_compat &= exclusive_body_styles
-    has_body_signal = any(sc.has_body_signal for sc in scores.values())
-    any_ref_strong = any(sc.ref_strong > 0 for sc in scores.values())
-
-    # Mixed style checks (within body, within references, or body vs references)
-    if not body_compat or (narrative_amp > 0 and (has_body_signal or any_ref_strong)):
-        return (
-            None,
-            (
-                "mixed-source-style",
-                "Detected mixed citation styles in the body text.",
-                f"Make the draft consistent in one source style ({style_choices}) first, then run convert again.",
-            ),
-        )
-
-    active_ref_styles = {sid for sid, sc in scores.items() if sc.ref_strong > 0}
-    if len(active_ref_styles) > 1:
-        return (
-            None,
-            (
-                "mixed-source-style",
-                "Detected mixed reference styles in the References list.",
-                "Clean up mixed-style entries so the source list uses one consistent style before converting.",
-            ),
-        )
-
-    ref_compat: set[str] = active_ref_styles if active_ref_styles else set(all_convertible_ids)
-    overall_compat = body_compat & ref_compat
-    if not overall_compat:
-        return (
-            None,
-            (
-                "mixed-source-style",
-                "Detected conflicting styles between in-text citations and the References list.",
-                "Align in-text citations and References to one consistent source style before converting.",
-            ),
-        )
-
-    if requested_source != "auto":
-        return (requested_source, None)
-
-    if total_author_year_cits == 0 and not ref_paras:
-        return (
-            None,
-            (
-                "empty-input",
-                "No citations or references were found to convert.",
-                "Provide a draft containing citations and a References list.",
-            ),
-        )
-
-    if len(overall_compat) == 1:
-        detected = next(iter(overall_compat))
-    else:
-        # Rank ONLY among styles in overall_compat using strong + soft evidence; never guess when tied!
-        scored = {
-            sid: scores[sid].ref_strong * 4 + scores[sid].body_score * 2 + scores[sid].ref_soft
-            for sid in overall_compat
-        }
-        best_score = max(scored.values())
-        winners = [sid for sid, sc in scored.items() if sc == best_score]
-        if best_score == 0 or len(winners) > 1:
-            return (
-                None,
-                (
-                    "ambiguous-source-style",
-                    "Could not uniquely determine the document's source citation style from style-neutral citations.",
-                    f"Pass source_style explicitly ({style_choices}) and run convert again.",
-                ),
-            )
-        detected = winners[0]
-
-    if detected == target_style_id:
-        tgt_name = get_style(target_style_id).metadata.display_name
-        return (
-            None,
-            (
-                "same-source-and-target-style",
-                f"This document already appears to be formatted in {tgt_name}.",
-                "Choose a different target style or pass source_style explicitly if this is a draft conversion.",
-            ),
-        )
-    return (detected, None)
 
 
 def _card_all_surnames_folded(card: SourceCard) -> tuple[str, ...]:
@@ -2413,9 +2016,9 @@ def _validate_convert_styles(
     target_style: str,
     source_style: str,
 ) -> _ValidatedConvertStyles | ConvertReport:
-    convertible = _convertible_plugins()
-    style_choices = _format_style_id_choices(convertible)
-    source_choices = _format_style_id_choices(convertible, include_auto=True)
+    convertible = convertible_plugins()
+    style_choices = format_style_id_choices(convertible)
+    source_choices = format_style_id_choices(convertible, include_auto=True)
 
     try:
         target_plugin = get_style(target_style)
@@ -2688,7 +2291,7 @@ def _resolve_convert_source_plugin(
     styles: _ValidatedConvertStyles,
 ) -> StylePlugin | ConvertReport:
     coverage = loaded.snapshot.coverage if loaded.snapshot is not None else None
-    detected_source, refusal = _detect_source_style_and_check_mixing(
+    detected_source, refusal = detect_source_style_and_check_mixing(
         loaded.body_paras,
         loaded.table_paras,
         loaded.ref_paras,
