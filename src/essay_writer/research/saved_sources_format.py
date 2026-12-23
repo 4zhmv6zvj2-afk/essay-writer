@@ -192,11 +192,8 @@ def author_count_label(authors: list[dict[str, str]]) -> str:
     if not authors:
         return "0 authors"
     if len(authors) == 1:
-        return (
-            "1 organisation"
-            if authors[0].get("organisation") and not authors[0].get("family")
-            else "1 author"
-        )
+        org = authors[0].get("organisation") and not authors[0].get("family")
+        return "1 organisation" if org else "1 author"
     return f"{len(authors)} authors"
 
 
@@ -278,7 +275,7 @@ def format_writer_source_line(
     referencing_style: str | None = None,
     note_support: Callable[[str], str] | None = None,
     load_gathered: Callable[[], Sequence[Mapping[str, Any]]] | None = None,
-    printed_pages: str | None = None,
+    load_printed_pages: Callable[[], str] | None = None,
 ) -> str:
     short_id = text(entry.get("short_id")) or text(entry.get("source_id"))
     authors = entry_authors(entry)
@@ -286,14 +283,17 @@ def format_writer_source_line(
     supports = support_label(
         entry, authors, gathered, note_support=note_support, load_gathered=load_gathered
     )
-    if printed_pages is None:
-        stored = entry.get("printed_pages")
-        printed_pages = (
+    stored = entry.get("printed_pages")
+    printed = (
+        load_printed_pages()
+        if load_printed_pages is not None
+        else (
             format_printed_pages(stored)
             if isinstance(stored, (list, tuple)) and stored
             else "no printed pages"
         )
-    return f"{short_id} · {label} · {author_count_label(authors)} · {supports} · {printed_pages}"
+    )
+    return f"{short_id} · {label} · {author_count_label(authors)} · {supports} · {printed}"
 
 
 def source_id_for_locator(rows: object, raw_locator: str) -> str:
@@ -335,12 +335,11 @@ def lookup_fields_from_card(stored: Mapping[str, Any] | None, locator: str) -> d
     wanted = locator.strip().replace("\\", "/")
     for key in ("abstract_files", "pdf_files"):
         rows = stored.get(key)
-        if not isinstance(rows, list):
-            continue
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            found = row.get("locator")
-            if isinstance(found, str) and found.strip().replace("\\", "/") == wanted:
+        for row in rows if isinstance(rows, list) else ():
+            if (
+                isinstance(row, dict)
+                and isinstance((found := row.get("locator")), str)
+                and found.strip().replace("\\", "/") == wanted
+            ):
                 return fields_on_row(row)
     return {}

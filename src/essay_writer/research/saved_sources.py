@@ -1205,11 +1205,8 @@ def student_list_text(essay_id: str, *, referencing_style: str | None = None) ->
 
 
 def _note_support(note_raw: str, essay_id: str | None = None) -> str:
-    return (
-        _fmt.note_support_from_body(_read_note(_resolve_note(note_raw, essay_id)))
-        if note_raw
-        else ""
-    )
+    body = _read_note(_resolve_note(note_raw, essay_id)) if note_raw else ""
+    return _fmt.note_support_from_body(body) if body else ""
 
 
 def _printed_pages_label(essay_id: str, entry: Mapping[str, Any]) -> str:
@@ -1234,7 +1231,7 @@ def writer_source_line(
         referencing_style=referencing_style,
         note_support=lambda note_raw: _note_support(note_raw, essay_id),
         load_gathered=lambda: all_gathered(essay_id),
-        printed_pages=_printed_pages_label(essay_id, entry),
+        load_printed_pages=lambda: _printed_pages_label(essay_id, entry),
     )
 
 
@@ -1260,9 +1257,10 @@ def saved_source_id(essay_id: str, locator: str) -> str:
         return ""
     root = work_dir(essay_id)
     listed = read_json(root / "sources.json")
-    if isinstance(listed, dict):
-        if found := _fmt.source_id_for_locator(listed.get("entries"), raw):
-            return found
+    if isinstance(listed, dict) and (
+        found := _fmt.source_id_for_locator(listed.get("entries"), raw)
+    ):
+        return found
     folder = root / "output" / "source-records"
     if not folder.is_dir():
         return ""
@@ -1278,4 +1276,6 @@ def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
     A saved abstract and a kept PDF use the same record. Only fields the
     look-up returned are present. Nothing is invented.
     """
+    if not isinstance(locator, str) or not locator.strip():
+        return {}
     return _fmt.lookup_fields_from_card(load_search_card(essay_id), locator)

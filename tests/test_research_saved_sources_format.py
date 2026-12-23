@@ -253,3 +253,49 @@ def test_saved_sources_wrappers_delegate_io(
         "journal": "Hydrology",
         "container": "Hydrology",
     }
+
+
+@pytest.mark.parametrize("bad_locator", ["", "   ", None])
+def test_abstract_lookup_fields_short_circuits_before_load(
+    monkeypatch: pytest.MonkeyPatch, bad_locator: object
+) -> None:
+    def fail_load(_eid: str) -> dict[str, object]:
+        raise AssertionError("load_search_card must not be called for blank or non-str locator")
+
+    monkeypatch.setattr(saved_sources, "load_search_card", fail_load)
+    assert saved_sources.abstract_lookup_fields("SEQ1", bad_locator) == {}  # type: ignore[arg-type]
+
+
+def test_writer_source_line_preserves_lazy_io_call_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def fake_note_support(note_raw: str, essay_id: str | None = None) -> str:
+        calls.append("note")
+        return ""
+
+    def fake_all_gathered(_eid: str) -> list[dict[str, str]]:
+        calls.append("gathered")
+        return []
+
+    def fake_printed_pages(_source: dict[str, object], _eid: str | None = None) -> tuple[str, ...]:
+        calls.append("printed_pages")
+        return ("12",)
+
+    monkeypatch.setattr(saved_sources, "_note_support", fake_note_support)
+    monkeypatch.setattr(saved_sources, "all_gathered", fake_all_gathered)
+    monkeypatch.setattr(saved_sources, "printed_pages_for", fake_printed_pages)
+
+    line = saved_sources.writer_source_line(
+        "SEQ1",
+        {
+            "short_id": "S1",
+            "source_id": "src-1",
+            "author": "Jane Smith",
+            "year": "2023",
+            "note": "n.md",
+        },
+    )
+    assert calls == ["note", "gathered", "printed_pages"]
+    assert line.endswith("· p. 12")
