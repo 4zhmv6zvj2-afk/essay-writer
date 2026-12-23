@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 from types import MappingProxyType
-from typing import Any, Literal
+from typing import Any
 
 from camp_cite.model import (
     BibliographyLayout,
@@ -22,6 +22,12 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._style_common import (
+    validate_citation_form as validate_citation_form,
+)
+from camp_cite.styles._style_common import (
+    year_suffix_letter,
+)
 from camp_cite.styles.base import (
     BaseStylePlugin,
     ExtractedCitationInfo,
@@ -151,16 +157,6 @@ _ONGOING_YEAR_RE = re.compile(
 )
 
 
-def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
-    """Validate and normalize a Harvard citation form."""
-    value = raw or "parenthetical"
-    if value == "parenthetical":
-        return "parenthetical"
-    if value == "narrative":
-        return "narrative"
-    raise ValueError("The citation form is not parenthetical or narrative.")
-
-
 def _base_year(source: Mapping[str, Any], style: Mapping[str, Any]) -> str:
     yr = clean_text(source.get("year"))
     if yr:
@@ -209,12 +205,6 @@ def year_sort_key(year: str) -> tuple[int, str]:
     return (10**9, year.casefold())
 
 
-def _letter(index: int) -> str:
-    if 0 <= index < 26:
-        return chr(ord("a") + index)
-    raise ValueError("Too many works share this author and year.")
-
-
 def compute_year_letters(
     sources: Sequence[tuple[str, Mapping[str, Any]]],
     style: Mapping[str, Any],
@@ -236,7 +226,7 @@ def compute_year_letters(
         if len(seen) < 2:
             continue
         for index, ident in enumerate(seen):
-            letters[ident] = _letter(index)
+            letters[ident] = year_suffix_letter(index)
     return letters
 
 
@@ -337,7 +327,7 @@ def _compute_harvard_disambiguation(
         if len(sids) < 2:
             continue
         for idx, sid in enumerate(sids):
-            letters[sid] = _letter(idx)
+            letters[sid] = year_suffix_letter(idx)
 
     return cite_overrides, frozenset(initial_ids), letters
 
