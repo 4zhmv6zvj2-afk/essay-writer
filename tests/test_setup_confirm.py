@@ -609,3 +609,90 @@ def test_setup_rejects_uploads_and_write_secret_text_refuses_symlinks_and_repo(
     assert target.read_text(encoding="utf-8") == "keep\n"
     with pytest.raises(RepoSaveRefused):
         write_secret_text(repo_root() / "src" / "essay_writer" / "setup.secrets.json", "{}")
+
+
+def _seed_setup_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    from essay_writer.workspace import setup_store
+
+    ledger = tmp_path / "ledger"
+    secret_path = ledger / "Essay-writer" / "setup.secrets.json"
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ledger))
+    monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", tmp_path / "missing-cloud")
+    for env_name in (
+        "CONSENSUS_API_KEY",
+        "OPENALEX_API_KEY",
+        "ESSAY_WRITER_UNPAYWALL_EMAIL",
+        "OPENROUTER_API_KEY",
+        "ESSAY_WRITER_IGNORE_SETUP_SECRETS",
+    ):
+        monkeypatch.delenv(env_name, raising=False)
+    setup_store.write_secret_text(
+        secret_path,
+        json.dumps(
+            {
+                "CONSENSUS_API_KEY": "stored-consensus-key",
+                "OPENALEX_API_KEY": "stored-openalex-key",
+                "ESSAY_WRITER_UNPAYWALL_EMAIL": "stored@example.com",
+                "OPENROUTER_API_KEY": "stored-openrouter-key",
+            }
+        )
+        + "\n",
+    )
+    return secret_path
+
+
+@pytest.mark.parametrize(
+    ("env_value", "expected_ignored"),
+    [
+        (None, False),
+        ("0", False),
+        ("true", False),
+        ("1", True),
+        (" 1 ", True),
+    ],
+)
+def test_ignore_setup_secrets_env_gates_read_setup_secret(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    env_value: str | None,
+    expected_ignored: bool,
+) -> None:
+    from essay_writer.workspace import setup_store
+
+    secret_path = _seed_setup_secrets(tmp_path, monkeypatch)
+    if env_value is not None:
+        monkeypatch.setenv(setup_store.IGNORE_SETUP_SECRETS_ENV, env_value)
+
+    expected = None if expected_ignored else "stored-consensus-key"
+    assert setup_store.ignore_setup_secrets_enabled() is expected_ignored
+    assert setup_store.read_setup_secret("CONSENSUS_API_KEY") == expected
+    assert secret_path in setup_store.candidate_secret_files()
+    assert setup_store.read_secret_dict(secret_path)["CONSENSUS_API_KEY"] == "stored-consensus-key"
+
+
+def test_ignore_setup_secrets_env_blocks_fallback_but_preserves_explicit_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.decisions.adapter import EssayWriterCredentialBroker
+    from essay_writer.research import registry_check
+    from essay_writer.workspace import setup_store
+
+    _seed_setup_secrets(tmp_path, monkeypatch)
+    monkeypatch.setenv(setup_store.IGNORE_SETUP_SECRETS_ENV, "1")
+    broker = EssayWriterCredentialBroker()
+
+    assert setup_store.consensus_api_key() is None
+    assert registry_check.openalex_api_key() is None
+    assert registry_check.unpaywall_email() is None
+    assert broker.api_key("openrouter") is None
+
+    monkeypatch.setenv("CONSENSUS_API_KEY", "env-consensus-key")
+    monkeypatch.setenv("OPENALEX_API_KEY", "env-openalex-key")
+    monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "env@example.com")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-openrouter-key")
+
+    assert setup_store.consensus_api_key() == "env-consensus-key"
+    assert registry_check.openalex_api_key() == "env-openalex-key"
+    assert registry_check.unpaywall_email() == "env@example.com"
+    assert broker.api_key("openrouter") == "env-openrouter-key"

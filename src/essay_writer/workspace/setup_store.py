@@ -17,12 +17,13 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, Final
 
 from essay_writer.workspace import durable as _durable
 from essay_writer.workspace import paths as _paths
 
 SETUP_SENSITIVE_FILES = frozenset({"setup.json", "setup.secrets.json"})
+IGNORE_SETUP_SECRETS_ENV: Final[str] = "ESSAY_WRITER_IGNORE_SETUP_SECRETS"
 _SETUP_LOCK = ".setup.lock"
 
 
@@ -261,12 +262,22 @@ def update_setup_secrets(
         return updated, mirrored
 
 
+def ignore_setup_secrets_enabled() -> bool:
+    """True when an embedded host disables fallback reads from setup.secrets.json."""
+    return os.environ.get(IGNORE_SETUP_SECRETS_ENV, "").strip() == "1"
+
+
 def read_setup_secret(name: str) -> str | None:
     """Local setup secret. Never returned from a door reply.
 
     When ESSAY_WRITER_ROOT is set, this still reads the file confirm wrote
     beside the chosen app folder, including when the cloud workspace is missing.
+    When ESSAY_WRITER_IGNORE_SETUP_SECRETS is ``"1"``, returns ``None`` so
+    embedded hosts never fall back to stored setup secrets; redaction scans
+    via ``candidate_secret_files()`` and ``read_secret_dict()`` are unaffected.
     """
+    if ignore_setup_secrets_enabled():
+        return None
     env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
     if env_root:
         record = _paths.setup_record_for_run()
@@ -278,19 +289,8 @@ def read_setup_secret(name: str) -> str | None:
             record = _paths.local_setup_record()
     if record is None:
         return None
-    path = secrets_path(record)
-    if not path.is_file():
-        return None
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    value = data.get(name)
-    if not isinstance(value, str) or not value.strip():
-        return None
-    return value.strip()
+    value = read_secret_dict(secrets_path(record)).get(name)
+    return value.strip() if value else None
 
 
 def candidate_secret_files() -> list[Path]:
