@@ -20,6 +20,15 @@ from camp_cite.coerce import (
 from camp_cite.model import FieldProvenance, Locator, SourceType, TextRun, TitleCasing
 from camp_cite.names import split_trailing_editor_paren
 from camp_cite.pages import format_locator
+from camp_cite.styles._style_common import (
+    expand_numeric_page_range as expand_numeric_page_range,
+)
+from camp_cite.styles._style_common import (
+    merge_runs as merge_runs,
+)
+from camp_cite.styles._style_common import (
+    ordinal_suffix,
+)
 from camp_cite.styles.harvard_ctr._authors import (
     clean_genre_key,
     clean_str,
@@ -113,12 +122,6 @@ def article_label(value: object) -> str | None:
     return stripped or text
 
 
-def _ordinal_suffix(number: int) -> str:
-    if 11 <= (number % 100) <= 13:
-        return "th"
-    return {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
-
-
 def edition_label(value: object) -> str | None:
     """A bare ordinal or numeric edition reads as ``2nd edn.``."""
     text = clean_text(value)
@@ -131,7 +134,7 @@ def edition_label(value: object) -> str | None:
     if numeric is not None:
         num = int(numeric.group(1))
         if num >= 1:
-            return f"{num}{_ordinal_suffix(num)} edn."
+            return f"{num}{ordinal_suffix(num)} edn."
     return text
 
 
@@ -271,39 +274,6 @@ def italicize_et_al_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
                 )
             )
     return tuple(out)
-
-
-def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
-    """Coalesce adjacent runs sharing style flags, strip control/bidi chars, and drop empty runs."""
-    merged: list[TextRun] = []
-    for run in runs:
-        clean_t = strip_control_and_bidi(run.text)
-        if not clean_t:
-            continue
-        if merged and (
-            merged[-1].italic == run.italic
-            and merged[-1].bold == run.bold
-            and merged[-1].superscript == run.superscript
-            and merged[-1].small_caps == run.small_caps
-        ):
-            merged[-1] = TextRun(
-                text=merged[-1].text + clean_t,
-                italic=run.italic,
-                bold=run.bold,
-                superscript=run.superscript,
-                small_caps=run.small_caps,
-            )
-        else:
-            merged.append(
-                TextRun(
-                    text=clean_t,
-                    italic=run.italic,
-                    bold=run.bold,
-                    superscript=run.superscript,
-                    small_caps=run.small_caps,
-                )
-            )
-    return tuple(merged)
 
 
 def editor_prefix(source: Mapping[str, Any], style: Mapping[str, Any] | None) -> str:
@@ -534,17 +504,6 @@ def extract_embedded_year(text: str) -> str:
 def resolve_mapping_source_type(source: Mapping[str, Any]) -> SourceType:
     raw = clean_str(source.get("source_type")) or clean_str(source.get("type"))
     return normalize_source_type(raw)
-
-
-def expand_numeric_page_range(start: str, end: str) -> str:
-    """Expand abbreviated Arabic page ranges (e.g. ``90-9`` -> ``90-99`` per CTR 13th Sec. F)."""
-    if not (start.isascii() and start.isdigit() and end.isascii() and end.isdigit()):
-        return end
-    if len(end) < len(start):
-        candidate = start[: len(start) - len(end)] + end
-        if candidate > start:
-            return candidate
-    return end
 
 
 def normalize_ctr_pages(raw_pages: str | None) -> str | None:

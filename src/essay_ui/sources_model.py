@@ -9,7 +9,15 @@ from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
 from essay_ui.activity_model import ActivityViewPayload
-from essay_ui.activity_text import strip_control_and_bidi as _strip_control_and_bidi
+from essay_ui.activity_text import (
+    has_forbidden_control_or_bidi as _has_forbidden_control_or_bidi,
+)
+from essay_ui.activity_text import (
+    strip_control_and_bidi as _strip_control_and_bidi,
+)
+from essay_ui.activity_text import (
+    validate_local_file_uri,
+)
 
 SOURCES_VIEW_SCHEMA_VERSION: Final[int] = 1
 
@@ -50,22 +58,6 @@ _KNOWN_ORGS: Final[frozenset[str]] = frozenset(
 )
 _CORP_CONNECTOR_TOKENS: Final[frozenset[str]] = frozenset(
     {"of", "for", "the", "and", "&", "on", "in", "at", "by", "to"}
-)
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    {
-        "\u061c",
-        "\u200e",
-        "\u200f",
-        "\u202a",
-        "\u202b",
-        "\u202c",
-        "\u202d",
-        "\u202e",
-        "\u2066",
-        "\u2067",
-        "\u2068",
-        "\u2069",
-    }
 )
 _HEX_DIGITS: Final[frozenset[str]] = frozenset("0123456789abcdefABCDEF")
 
@@ -578,66 +570,8 @@ def _str_tuple(value: object) -> tuple[str, ...]:
     return tuple(out)
 
 
-def _has_forbidden_control_or_bidi(text: str) -> bool:
-    for ch in text:
-        code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            return True
-    return False
-
-
-def _percent_decode_strict(raw_path: str) -> str | None:
-    out = bytearray()
-    i = 0
-    length = len(raw_path)
-    while i < length:
-        ch = raw_path[i]
-        if ch == "%":
-            if i + 2 >= length:
-                return None
-            h1 = raw_path[i + 1]
-            h2 = raw_path[i + 2]
-            if h1 not in _HEX_DIGITS or h2 not in _HEX_DIGITS:
-                return None
-            out.append(int(h1 + h2, 16))
-            i += 3
-        else:
-            if 0xD800 <= ord(ch) <= 0xDFFF:
-                return None
-            try:
-                out.extend(ch.encode("utf-8"))
-            except UnicodeEncodeError:
-                return None
-            i += 1
-    try:
-        return out.decode("utf-8", errors="strict")
-    except UnicodeDecodeError:
-        return None
-
-
 def _validate_pdf_file_uri(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    if not raw.startswith("file:///"):
-        return None
-    if any(tok in raw for tok in ("\\", "?", "#", "%25")):
-        return None
-    if _has_forbidden_control_or_bidi(raw):
-        return None
-    decoded = _percent_decode_strict(raw[7:])
-    if decoded is None:
-        return None
-    if "\\" in decoded or _has_forbidden_control_or_bidi(decoded):
-        return None
-    if not decoded.startswith("/") or decoded.startswith("//"):
-        return None
-    segments = decoded.split("/")
-    if any(seg == ".." or seg.startswith(".") for seg in segments if seg):
-        return None
-    filename = segments[-1]
-    if not filename or filename.lower() == ".pdf" or not filename.lower().endswith(".pdf"):
-        return None
-    return raw
+    return validate_local_file_uri(raw, suffix=".pdf")
 
 
 def _is_obvious_corporate_author(cleaned: str) -> bool:

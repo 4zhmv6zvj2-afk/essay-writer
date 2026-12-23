@@ -1084,28 +1084,78 @@ class DecisionRuntime:
 
         return None
 
-    def _evaluate_provider_loop(
+    def _evaluate_decisions_core(
         self,
-        providers: Sequence[str],
-        *,
         input_text: str,
         questions: Sequence[DecisionQuestion],
-        model_override: str | None,
-        deadline_seconds: float,
-        transport: Transport | None,
-        diag_tool: str | None,
-        outcomes_out: list[str] | None,
-        allow_partial: bool,
-        skipped_out: dict[str, str] | None,
-        failed_providers_out: set[str] | None,
-        fallback_tracker: DecisionFallbackTracker | None,
-        solo_429_retry_delay_seconds: float,
+        *,
+        model: str | None = None,
+        deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
+        is_live: IsLiveFn | None = None,
+        transport: Transport | None = None,
+        diag_tool: str | None = None,
+        outcomes_out: list[str] | None = None,
+        allow_partial: bool = False,
+        skipped_out: dict[str, str] | None = None,
+        exclude_providers: Collection[str] = (),
+        failed_providers_out: set[str] | None = None,
+        fallback_tracker: DecisionFallbackTracker | None = None,
+        solo_429_retry_delay_seconds: float = 0.0,
+        multimodal: bool = False,
         image_parts: Sequence[tuple[str, bytes]] | None = None,
         max_post_bytes: int = MAX_POST_BODY_BYTES,
         max_multimodal_post_bytes: int = MAX_MULTIMODAL_POST_BODY_BYTES,
         openrouter_max_tokens: int = OPENROUTER_MAX_ESTIMATED_TOKENS,
         tenant: str | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
+        if is_live is not None and not is_live():
+            return None
+        if not isinstance(input_text, str) or not input_text.strip() or not questions:
+            return None
+        validated_images: Sequence[tuple[str, bytes]] | None = None
+        if multimodal:
+            if image_parts is None:
+                return None
+            validated_images = validate_multimodal_image_parts(image_parts)
+            if validated_images is None:
+                return None
+        seen_qids: set[str] = set()
+        for q in questions:
+            if not isinstance(q, DecisionQuestion) or q.question_id in seen_qids:
+                return None
+            seen_qids.add(q.question_id)
+        model_override, model_ok = self.resolve_model_override(model)
+        if not model_ok:
+            return None
+        if (
+            isinstance(deadline_seconds, bool)
+            or not isinstance(deadline_seconds, (int, float))
+            or not math.isfinite(deadline_seconds)
+            or deadline_seconds <= 0.0
+        ):
+            return None
+        candidates = self.configured_providers()
+        if multimodal:
+            candidates = tuple(p for p in candidates if p in GEMINI_PROVIDERS)
+        configured = self.eligible_providers_for_model(
+            candidates,
+            model_override,
+            exclude_providers=exclude_providers,
+            respect_session_exclusions=False,
+            tenant=tenant,
+        )
+        if not configured:
+            return None
+        providers, session_excluded = self.partition_session_excluded_providers(
+            configured,
+            fallback_tracker=fallback_tracker,
+            failed_providers_out=failed_providers_out,
+            tenant=tenant,
+        )
+        if not providers:
+            if session_excluded and fallback_tracker is not None:
+                fallback_tracker.record_local_fallback()
+            return None
         started = self._clock.monotonic()
         deadline_at = started + float(deadline_seconds)
         last_skipped: dict[str, str] = {}
@@ -1131,7 +1181,7 @@ class DecisionRuntime:
                 transport=transport,
                 diag_tool=diag_tool,
                 outcomes_out=provider_outcomes,
-                image_parts=image_parts,
+                image_parts=validated_images,
                 allow_partial=allow_partial,
                 skipped_out=provider_skipped,
                 max_post_bytes=max_post_bytes,
@@ -1171,7 +1221,7 @@ class DecisionRuntime:
                             transport=transport,
                             diag_tool=diag_tool,
                             outcomes_out=retry_outcomes,
-                            image_parts=image_parts,
+                            image_parts=validated_images,
                             allow_partial=allow_partial,
                             skipped_out=retry_skipped,
                             max_post_bytes=max_post_bytes,
@@ -1238,55 +1288,18 @@ class DecisionRuntime:
         openrouter_max_tokens: int = OPENROUTER_MAX_ESTIMATED_TOKENS,
         tenant: str | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
-        if is_live is not None and not is_live():
-            return None
-        if not isinstance(input_text, str) or not input_text.strip() or not questions:
-            return None
-        seen_qids: set[str] = set()
-        for q in questions:
-            if not isinstance(q, DecisionQuestion) or q.question_id in seen_qids:
-                return None
-            seen_qids.add(q.question_id)
-        model_override, model_ok = self.resolve_model_override(model)
-        if not model_ok:
-            return None
-        if (
-            isinstance(deadline_seconds, bool)
-            or not isinstance(deadline_seconds, (int, float))
-            or not math.isfinite(deadline_seconds)
-            or deadline_seconds <= 0.0
-        ):
-            return None
-        configured = self.eligible_providers_for_model(
-            self.configured_providers(),
-            model_override,
-            exclude_providers=exclude_providers,
-            respect_session_exclusions=False,
-            tenant=tenant,
-        )
-        if not configured:
-            return None
-        providers, session_excluded = self.partition_session_excluded_providers(
-            configured,
-            fallback_tracker=fallback_tracker,
-            failed_providers_out=failed_providers_out,
-            tenant=tenant,
-        )
-        if not providers:
-            if session_excluded and fallback_tracker is not None:
-                fallback_tracker.record_local_fallback()
-            return None
-        return self._evaluate_provider_loop(
-            providers,
-            input_text=input_text,
-            questions=questions,
-            model_override=model_override,
-            deadline_seconds=float(deadline_seconds),
+        return self._evaluate_decisions_core(
+            input_text,
+            questions,
+            model=model,
+            deadline_seconds=deadline_seconds,
+            is_live=is_live,
             transport=transport,
             diag_tool=diag_tool,
             outcomes_out=outcomes_out,
             allow_partial=allow_partial,
             skipped_out=skipped_out,
+            exclude_providers=exclude_providers,
             failed_providers_out=failed_providers_out,
             fallback_tracker=fallback_tracker,
             solo_429_retry_delay_seconds=solo_429_retry_delay_seconds,
@@ -1316,62 +1329,23 @@ class DecisionRuntime:
         max_multimodal_post_bytes: int = MAX_MULTIMODAL_POST_BODY_BYTES,
         tenant: str | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
-        if is_live is not None and not is_live():
-            return None
-        if not isinstance(input_text, str) or not input_text.strip() or not questions:
-            return None
-        validated_images = validate_multimodal_image_parts(image_parts)
-        if validated_images is None:
-            return None
-        seen_qids: set[str] = set()
-        for q in questions:
-            if not isinstance(q, DecisionQuestion) or q.question_id in seen_qids:
-                return None
-            seen_qids.add(q.question_id)
-        model_override, model_ok = self.resolve_model_override(model)
-        if not model_ok:
-            return None
-        if (
-            isinstance(deadline_seconds, bool)
-            or not isinstance(deadline_seconds, (int, float))
-            or not math.isfinite(deadline_seconds)
-            or deadline_seconds <= 0.0
-        ):
-            return None
-        configured = self.eligible_providers_for_model(
-            tuple(p for p in self.configured_providers() if p in GEMINI_PROVIDERS),
-            model_override,
-            exclude_providers=exclude_providers,
-            respect_session_exclusions=False,
-            tenant=tenant,
-        )
-        if not configured:
-            return None
-        providers, session_excluded = self.partition_session_excluded_providers(
-            configured,
-            fallback_tracker=fallback_tracker,
-            failed_providers_out=failed_providers_out,
-            tenant=tenant,
-        )
-        if not providers:
-            if session_excluded and fallback_tracker is not None:
-                fallback_tracker.record_local_fallback()
-            return None
-        return self._evaluate_provider_loop(
-            providers,
-            input_text=input_text,
-            questions=questions,
-            model_override=model_override,
-            deadline_seconds=float(deadline_seconds),
+        return self._evaluate_decisions_core(
+            input_text,
+            questions,
+            model=model,
+            deadline_seconds=deadline_seconds,
+            is_live=is_live,
             transport=transport,
             diag_tool=diag_tool,
             outcomes_out=outcomes_out,
             allow_partial=allow_partial,
             skipped_out=skipped_out,
+            exclude_providers=exclude_providers,
             failed_providers_out=failed_providers_out,
             fallback_tracker=fallback_tracker,
             solo_429_retry_delay_seconds=solo_429_retry_delay_seconds,
-            image_parts=validated_images,
+            multimodal=True,
+            image_parts=image_parts,
             max_multimodal_post_bytes=max_multimodal_post_bytes,
             tenant=tenant,
         )

@@ -21,6 +21,15 @@ from camp_cite.model import (
     TextRun,
 )
 from camp_cite.names import fold_sort_text
+from camp_cite.styles._style_common import (
+    compute_lead_initial_disambiguation,
+    render_bibliography_entries,
+    sole_group_org_key,
+    year_suffix_letter,
+)
+from camp_cite.styles._style_common import (
+    validate_citation_form as validate_citation_form,
+)
 from camp_cite.styles.apa7._audit import (
     apa_reference_sort_author_key,
     apa_reference_sort_key,
@@ -83,55 +92,6 @@ __all__ = [
     "load_style",
     "validate_citation_form",
 ]
-
-
-def validate_citation_form(raw: object) -> Literal["parenthetical", "narrative"]:
-    """Validate and normalize an APA 7th in-text citation form."""
-    value = raw or "parenthetical"
-    if value == "parenthetical":
-        return "parenthetical"
-    if value == "narrative":
-        return "narrative"
-    raise ValueError("The citation form is not parenthetical or narrative.")
-
-
-def _letter(index: int) -> str:
-    if 0 <= index < 26:
-        return chr(ord("a") + index)
-    raise ValueError("Too many works share this author and year.")
-
-
-def _sole_group_org_key(card: SourceCard) -> tuple[str, str, str] | None:
-    """Return ``(org_key, full_name, abbreviation)`` when ``card`` has a sole group author with a verified abbreviation."""
-    creators, _role = primary_creators(card)
-    if len(creators) != 1 or card.has_et_al:
-        return None
-    sole = creators[0]
-    abbr = verified_group_abbreviation(sole)
-    if not abbr:
-        return None
-    full_name = group_in_text_name(sole)
-    if not full_name:
-        return None
-    return (fold_sort_text(full_name), full_name, abbr)
-
-
-def _compute_lead_initial_disambiguation(cards: Sequence[SourceCard]) -> frozenset[str]:
-    """Identify source IDs whose lead authors share a surname with different initials (APA 7th 8.20)."""
-    by_surname: dict[str, dict[str, list[str]]] = {}
-    for card in cards:
-        info = lead_author_surname_and_initials(card)
-        if info is None:
-            continue
-        sur, inits = info
-        by_surname.setdefault(sur, {}).setdefault(inits, []).append(card.source_id)
-
-    flagged: set[str] = set()
-    for initials_map in by_surname.values():
-        if len(initials_map) >= 2:
-            for sids in initials_map.values():
-                flagged.update(sids)
-    return frozenset(flagged)
 
 
 def _compute_et_al_shown_counts(
@@ -231,7 +191,12 @@ def _compute_year_suffixes(
     groups: dict[tuple[str, str], list[str]] = {}
     for card in ordered_cards:
         sid = card.source_id
-        org_info = _sole_group_org_key(card)
+        org_info = sole_group_org_key(
+            card,
+            primary_creators_fn=primary_creators,
+            verified_group_abbreviation_fn=verified_group_abbreviation,
+            group_in_text_name_fn=group_in_text_name,
+        )
         if org_info is not None:
             creator_key = f"org:{org_info[0]}"
         else:
@@ -270,7 +235,7 @@ def _compute_year_suffixes(
         if len(sids) < 2:
             continue
         for idx, sid in enumerate(sids):
-            suffixes[sid] = _letter(idx)
+            suffixes[sid] = year_suffix_letter(idx)
     return suffixes
 
 
@@ -362,7 +327,12 @@ class Apa7Plugin(BaseStylePlugin):
                         seen.add(item.source_id)
                         cited_ids.append(item.source_id)
                     if not cluster.suppress_author:
-                        org_info = _sole_group_org_key(card_map[item.source_id])
+                        org_info = sole_group_org_key(
+                            card_map[item.source_id],
+                            primary_creators_fn=primary_creators,
+                            verified_group_abbreviation_fn=verified_group_abbreviation,
+                            group_in_text_name_fn=group_in_text_name,
+                        )
                         if org_info is not None and org_info[0] not in group_first_mention:
                             group_first_mention[org_info[0]] = cluster.occurrence_id
         else:
@@ -374,7 +344,10 @@ class Apa7Plugin(BaseStylePlugin):
         missing_year = str(self._style.get("missing_year", "n.d."))
         et_al_from = int(self._style.get("et_al_from", 3))
 
-        lead_initial_ids = _compute_lead_initial_disambiguation(ordered_cards)
+        lead_initial_ids = compute_lead_initial_disambiguation(
+            ordered_cards,
+            lead_author_fn=lead_author_surname_and_initials,
+        )
         et_al_shown = _compute_et_al_shown_counts(
             ordered_cards,
             lead_initials_ids=lead_initial_ids,
@@ -430,7 +403,12 @@ class Apa7Plugin(BaseStylePlugin):
             runs, key = format_legal_in_text_runs(card)
             return (runs, key, False, "")
 
-        org_info = _sole_group_org_key(card)
+        org_info = sole_group_org_key(
+            card,
+            primary_creators_fn=primary_creators,
+            verified_group_abbreviation_fn=verified_group_abbreviation,
+            group_in_text_name_fn=group_in_text_name,
+        )
         if org_info is not None:
             org_key, full_name, abbr = org_info
             first_occ = plan.group_first_mention.get(org_key)
@@ -788,28 +766,12 @@ class Apa7Plugin(BaseStylePlugin):
         self,
         plan: DocumentCitationPlan,
     ) -> tuple[ReferenceEntry, ...]:
-        missing_year = str(self._style.get("missing_year", "n.d."))
-        entries: list[ReferenceEntry] = []
-        for sid in plan.bibliography_order:
-            card = plan.cards.get(sid)
-            if card is None:
-                continue
-            year_suffix = plan.year_suffixes.get(sid, "")
-            styled = format_reference_styled(card, year_suffix=year_suffix, style=self._style)
-            year_display = format_in_text_date(
-                card,
-                year_suffix=year_suffix,
-                missing_year=missing_year,
-            )
-            entries.append(
-                ReferenceEntry(
-                    source_id=sid,
-                    text=styled.text,
-                    runs=styled.runs,
-                    year_display=year_display,
-                )
-            )
-        return tuple(entries)
+        return render_bibliography_entries(
+            plan,
+            style=self._style,
+            format_reference_styled_fn=format_reference_styled,
+            format_in_text_date_fn=format_in_text_date,
+        )
 
     def check_missing_fields(
         self,

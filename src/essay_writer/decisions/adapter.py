@@ -628,6 +628,14 @@ def call_provider_with_model(
     )
 
 
+def _opt_in_allowed(opt_in_gate: object) -> bool:
+    if opt_in_gate == "audit":
+        return decision_audit_opted_in()
+    if opt_in_gate == "rerank":
+        return rerank_opted_in()
+    return False
+
+
 def evaluate_decisions_with_meta(
     input_text: str,
     questions: Sequence[DecisionQuestion],
@@ -647,14 +655,7 @@ def evaluate_decisions_with_meta(
     solo_429_retry_delay_seconds: float = 0.0,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate structured questions and return ``(answers, provider_name, model_name)`` or ``None``."""
-    raw_gate: object = opt_in_gate
-    if raw_gate == "audit":
-        if not decision_audit_opted_in():
-            return None
-    elif raw_gate == "rerank":
-        if not rerank_opted_in():
-            return None
-    else:
+    if not _opt_in_allowed(opt_in_gate):
         return None
     live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
     return DEFAULT_RUNTIME.evaluate_decisions_with_meta(
@@ -697,14 +698,7 @@ def evaluate_multimodal_decisions_with_meta(
     solo_429_retry_delay_seconds: float = 0.0,
 ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
     """Evaluate Gemini-only multimodal Decisions API questions and return ``(answers, provider, model)``."""
-    raw_gate: object = opt_in_gate
-    if raw_gate == "audit":
-        if not decision_audit_opted_in():
-            return None
-    elif raw_gate == "rerank":
-        if not rerank_opted_in():
-            return None
-    else:
+    if not _opt_in_allowed(opt_in_gate):
         return None
     live_check = is_live or (lambda: safe_url.resolver_mode() == "live")
     return DEFAULT_RUNTIME.evaluate_multimodal_decisions_with_meta(
