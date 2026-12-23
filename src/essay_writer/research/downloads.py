@@ -719,7 +719,7 @@ def _host_lock(host: str) -> threading.Lock:
         return lock
 
 
-def _call_in_context[T](
+def call_in_context[T](
     bound_root: Path | None,
     ctx: contextvars.Context,
     fn: Callable[..., T],
@@ -1035,7 +1035,7 @@ def _run_work_loop(
                     busy_hosts.add(host)
                     remaining = max(0, MAX_RUN_BYTES - (run_bytes + buffered_bytes))
                     future = pool.submit(
-                        _call_in_context,
+                        call_in_context,
                         bound_root,
                         contextvars.copy_context(),
                         _fetch_candidate_with_fallbacks,

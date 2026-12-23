@@ -10,14 +10,7 @@ from pathlib import Path
 
 from helpers import ESSAY
 
-from essay_writer.brief.assignment_gate import resolve_cover_spec
-from essay_writer.brief.cover_spec import missing_cover_fields_from_resolved, title_page_spec
-
-BRIEF = (
-    "Genre: report\n"
-    "Question: How do chokepoints constrain the corridor?\n"
-    "Title page: candidate number, module code, and word count.\n"
-)
+from essay_writer.brief.cover_spec import title_page_spec
 
 
 def _plant(workspace: Path, text: str) -> None:
@@ -48,23 +41,6 @@ def test_a_negated_ask_is_not_an_ask():
     spec = title_page_spec("Do not include your candidate number on the title page.")
     assert spec["registration"] is False
     assert "registration" not in spec["fields"]
-
-
-def test_ac3_a_missing_named_field_blocks_word_until_supplied(workspace):
-    """AC3. Word asks for the named field, and accepts the number the student supplies."""
-    _plant(workspace, BRIEF)
-
-    def _missing(pack: dict, report: dict) -> list[str]:
-        return missing_cover_fields_from_resolved(
-            resolve_cover_spec(ESSAY, pack, report, fallback_to_brief_spec=False)
-        )
-
-    missing = _missing({}, {"word_count": {}})
-    assert "registration number" in missing
-    supplied = {"registration_number": "102938"}
-    assert "registration number" not in _missing(supplied, {"word_count": {}})
-    student = {"student_number": "102938"}
-    assert "registration number" not in _missing(student, {"word_count": {}})
 
 
 def test_mark_scheme_anonymous_marking_overrides_brief_student_name(workspace: Path) -> None:

@@ -21,13 +21,10 @@ from docx import Document
 from helpers import open_sequence
 
 from essay_writer.brief.assignment_gate import (
-    FORMAT_NAMED_ONE,
-    FORMAT_UNREAD,
     QUESTION_NAMED_ONE,
     QUESTION_UNREAD,
     assignment_requirements,
-    assignment_silence_gaps,
-    percentage_weights_only,
+    question_gap_line,
     read_assignment,
 )
 from essay_writer.workspace.paths import essay_dir
@@ -90,12 +87,9 @@ def test_essay_brief_a1_prose_brief_says_the_read_failed(case_id, workspace):
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] == EVALUATE
-    gaps = assignment_silence_gaps(seq)
-    assert FORMAT_UNREAD not in gaps
-    assert QUESTION_UNREAD not in gaps
-    assert FORMAT_NAMED_ONE not in gaps
-    assert QUESTION_NAMED_ONE not in gaps
-    assert percentage_weights_only(seq) is True
+    assert question_gap_line(seq, record["question"]) == f"Question: {EVALUATE}"
+    assert record["highest_band"] is None
+    assert record["mark_scheme"] is False
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-a2", id="essay-brief-a2")])
@@ -103,8 +97,12 @@ def test_essay_brief_a2_module_code_only_keeps_the_silent_sentence(case_id, work
     """a2: A brief that is only a module code has none of those signals."""
     assert case_id == "essay-brief-a2"
     seq = _plant("MOD3001AA", MODULE_ONLY)
-    gaps = assignment_silence_gaps(seq)
-    assert gaps == [FORMAT_NAMED_ONE, QUESTION_NAMED_ONE, "Word band: the brief does not name one."]
+    record = read_assignment(seq)
+    assert record["active"] is True
+    assert record["format"] is None
+    assert record["question"] is None
+    assert record["word_band"] == {}
+    assert question_gap_line(seq, record["question"]) == QUESTION_NAMED_ONE
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-a3", id="essay-brief-a3")])
@@ -120,10 +118,8 @@ def test_essay_brief_a3_labelled_fields_keep_their_reading(case_id, workspace):
         record = read_assignment(seq)
         assert record["format"] == format_value
         assert record["question"] == question
-        gaps = assignment_silence_gaps(seq)
-        assert FORMAT_UNREAD not in gaps
         if question is None:
-            assert QUESTION_UNREAD in gaps
+            assert question_gap_line(seq, record["question"]) == QUESTION_UNREAD
 
     label_only = {
         "MOD4003AA": "Format: essay\nTask: Evaluate the firm's actions.\n",
@@ -149,9 +145,7 @@ def test_essay_brief_a4_a_labelled_format_keeps_the_read_format(case_id, workspa
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] is None
-    gaps = assignment_silence_gaps(seq)
-    assert FORMAT_UNREAD not in gaps
-    assert QUESTION_UNREAD in gaps
+    assert question_gap_line(seq, record["question"]) == QUESTION_UNREAD
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-b1", id="essay-brief-b1")])
@@ -159,7 +153,6 @@ def test_essay_brief_b1_percentage_weights_name_no_band(case_id, workspace):
     """b1: A Mark scheme block of percentages says so and invents no band."""
     assert case_id == "essay-brief-b1"
     seq = _plant("MOD1004AA", WALK)
-    assert percentage_weights_only(seq) is True
     record = read_assignment(seq)
     assert record["highest_band"] is None
     assert record["mark_scheme"] is False
@@ -174,8 +167,9 @@ def test_essay_brief_b2_a_brief_with_no_scheme_keeps_the_no_scheme_line(case_id,
     """b2: With no mark scheme at all, the no-scheme sentence stays."""
     assert case_id == "essay-brief-b2"
     seq = _plant("MOD6001AA", PLAIN)
-    assert percentage_weights_only(seq) is False
     record = read_assignment(seq)
+    assert record["mark_scheme"] is False
+    assert record["highest_band"] is None
     assert record["format"] == "report"
     assert record["question"] == "How do chokepoints constrain the corridor?"
 
@@ -193,7 +187,6 @@ def test_essay_brief_b3_a_named_band_or_range_keeps_todays_reading(case_id, work
         record = read_assignment(seq)
         assert record["highest_band"] == band, module
         assert record["mark_scheme"] is True
-        assert percentage_weights_only(seq) is False
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-b4", id="essay-brief-b4")])
@@ -208,7 +201,6 @@ def test_essay_brief_b4_the_official_weight_fixture_names_no_band(case_id, works
     folder = essay_dir("SYN6004AA")
     before = (folder / "brief.md").read_bytes()
 
-    assert percentage_weights_only(seq) is True
     record = read_assignment(seq)
     assert record["highest_band"] is None
     assert record["mark_scheme"] is False
@@ -236,48 +228,11 @@ def test_essay_brief_b5_a_section_weights_table_is_read_without_a_scheme_heading
     assert "Mark scheme" not in table_only
     assert "Rubric" not in table_only
     seq = _plant("SYN7101AA", table_only)
-    assert percentage_weights_only(seq) is True
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] == "How do chokepoints constrain the corridor?"
-
-    plain_rows = (
-        "Genre: report\n"
-        "Question: How do chokepoints constrain the corridor?\n"
-        "\n"
-        "Section weights:\n"
-        "Drivers 20%\n"
-        "Benefits 30%\n"
-        "Conclusion 50%\n"
-    )
-    plain_seq = _plant("SYN7102AA", plain_rows)
-    assert percentage_weights_only(plain_seq) is True
-
-    ranged = (
-        "Genre: report\n"
-        "Question: How do chokepoints constrain the corridor?\n"
-        "\n"
-        "Section weights:\n"
-        "\n"
-        "| Section | Weight |\n"
-        "| --- | --- |\n"
-        "| Analysis | 70-80 |\n"
-    )
-    ranged_seq = _plant("SYN7103AA", ranged)
-    assert percentage_weights_only(ranged_seq) is False
-
-    banded = (
-        "Genre: report\n"
-        "Question: How do chokepoints constrain the corridor?\n"
-        "\n"
-        "Section weights:\n"
-        "\n"
-        "| Section | Weight |\n"
-        "| --- | --- |\n"
-        "| Distinction analysis | 80% |\n"
-    )
-    banded_seq = _plant("SYN7104AA", banded)
-    assert percentage_weights_only(banded_seq) is False
+    assert record["highest_band"] is None
+    assert record["mark_scheme"] is False
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-b6", id="essay-brief-b6")])
@@ -295,10 +250,11 @@ def test_essay_brief_b6_an_empty_mark_scheme_heading_captures_nothing(case_id, w
     seq = _plant("SYN9201AA", labelled)
     folder = essay_dir("SYN9201AA")
     before = (folder / "brief.md").read_bytes()
-    assert percentage_weights_only(seq) is False
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] == "How do chokepoints constrain the corridor?"
+    assert record["highest_band"] is None
+    assert record["mark_scheme"] is False
     assert (folder / "brief.md").read_bytes() == before
 
     variants = {
@@ -315,20 +271,9 @@ def test_essay_brief_b6_an_empty_mark_scheme_heading_captures_nothing(case_id, w
             f"{following}"
         )
         other = _plant(module, brief)
-        assert percentage_weights_only(other) is False, module
-
-    still_weighted = (
-        "Genre: report\n"
-        "Question: How do chokepoints constrain the corridor?\n"
-        "\n"
-        "Section weights:\n"
-        "\n"
-        "| Section | Weight |\n"
-        "| --- | --- |\n"
-        "| Analysis | 60% |\n"
-    )
-    weighted = _plant("SYN9204AA", still_weighted)
-    assert percentage_weights_only(weighted) is True
+        other_rec = read_assignment(other)
+        assert other_rec["highest_band"] is None, module
+        assert other_rec["mark_scheme"] is False, module
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-b7", id="essay-brief-b7")])
@@ -348,10 +293,11 @@ def test_essay_brief_b7_an_empty_section_weights_heading_keeps_the_no_scheme_lin
     seq = _plant("SYN7201AA", labelled)
     folder = essay_dir("SYN7201AA")
     before = (folder / "brief.md").read_bytes()
-    assert percentage_weights_only(seq) is False
     record = read_assignment(seq)
     assert record["format"] == "report"
     assert record["question"] == "How do chokepoints constrain the corridor?"
+    assert record["highest_band"] is None
+    assert record["mark_scheme"] is False
     assert (folder / "brief.md").read_bytes() == before
 
     prose = (
@@ -363,21 +309,9 @@ def test_essay_brief_b7_an_empty_section_weights_heading_keeps_the_no_scheme_lin
         "This module is 30% coursework and 70% examination.\n"
     )
     other = _plant("SYN7202AA", prose)
-    assert percentage_weights_only(other) is False
-
-    still_weighted = (
-        "Genre: report\n"
-        "Question: How do chokepoints constrain the corridor?\n"
-        "\n"
-        "Section weights:\n"
-        "\n"
-        "| Section | Weight |\n"
-        "| --- | --- |\n"
-        "| Analysis | 60% |\n"
-        "| Evidence | 40% |\n"
-    )
-    weighted = _plant("SYN7203AA", still_weighted)
-    assert percentage_weights_only(weighted) is True
+    other_rec = read_assignment(other)
+    assert other_rec["highest_band"] is None
+    assert other_rec["mark_scheme"] is False
 
 
 @pytest.mark.parametrize("case_id", [pytest.param("essay-brief-c1", id="essay-brief-c1")])
@@ -445,4 +379,3 @@ def test_essay_brief_d1_reading_leaves_brief_bytes_and_never_invents_band(case_i
     written_after = sorted(str(path.relative_to(folder)) for path in folder.rglob("*"))
     assert written_after == written_before
     assert not (folder / "brief-meta.json").exists()
-    assert percentage_weights_only(seq) is True

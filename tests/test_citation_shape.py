@@ -7,10 +7,7 @@ from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence
 
 from camp_cite.styles.harvard_ctr import format_reference
-from essay_writer.citations.citation_grounding import (
-    apply_opened_citation,
-    in_text_page_issues,
-)
+from essay_writer.citations.citation_grounding import apply_opened_citation
 from essay_writer.citations.not_in_sources import read_gathered_text
 from essay_writer.citations.pdf_metadata import compound_author
 from essay_writer.research.research import essay_research_summary
@@ -139,18 +136,6 @@ def test_citation_check_opens_a_large_pdf(workspace):
     assert refused["ok"] is False
     assert "too large" not in refused["reason"].casefold()
     assert "cannot verify citations against .pdf" not in refused["reason"]
-    pages = in_text_page_issues(
-        [{"heading": "Introduction", "body": "The point is narrow (Smith, 2020, p. 1)."}],
-        [source],
-    )
-    assert pages and "viewer index" in pages[0]["reason"]
-    assert (
-        in_text_page_issues(
-            [{"heading": "Introduction", "body": "The point is narrow (Smith, 2020, p. 32)."}],
-            [source],
-        )
-        == []
-    )
 
 
 def test_blank_pdf_page_is_recorded_and_not_quoted(workspace):
@@ -363,69 +348,6 @@ def test_stage9_printer_emits_tutorial_lines(tmp_path):
     assert any("Chokepoints and crude" in piece for piece in plain)
 
 
-def test_in_text_page_check_sees_each_source_in_one_bracket(workspace):
-    """Every source named in one bracket is checked against its own opened file."""
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    (folder / "smith.pdf").write_bytes(
-        _pdf(["Smith, J. (2020) Chokepoints and crude\n" + QUOTE + "\n32\n"])
-    )
-    (folder / "jones.pdf").write_bytes(_pdf(["Jones, K. (2019) Port limits\n" + FIRM + "\n4\n"]))
-    (folder / "team.pdf").write_bytes(
-        _pdf(["Smith, J., Lee, C., Patel, A., and Wu, B. (2020) Team work\n" + QUOTE + "\n7\n"])
-    )
-    seq = open_sequence()
-    draft = essay_research_summary(
-        seq,
-        TOPIC,
-        "preview",
-        [
-            _row("smith.pdf", pages="32"),
-            _row(
-                "jones.pdf",
-                id="src-2",
-                author="Jones, K.",
-                year="2019",
-                title="Port limits",
-                pages="4",
-                quote=FIRM,
-            ),
-            _row(
-                "team.pdf",
-                id="src-3",
-                author="Smith, J., Lee, C., Patel, A., and Wu, B.",
-                year="2020",
-                title="Team work",
-                pages="7",
-            ),
-        ],
-    )
-    assert draft["ok"] is True, draft
-    sources = draft["sources"]
-    bad = in_text_page_issues(
-        [{"heading": "Body", "body": "Two points (Smith, 2020, p. 32; Jones, 2019, p. 99)."}],
-        sources,
-    )
-    assert bad, "the second source's page is not printed in that file"
-    good = in_text_page_issues(
-        [{"heading": "Body", "body": "Two points (Smith, 2020, p. 32; Jones, 2019, p. 4)."}],
-        sources,
-    )
-    assert good == []
-    team = [source for source in sources if source.get("locator", "").endswith("team.pdf")]
-    assert team
-    bad_team = in_text_page_issues(
-        [{"heading": "Body", "body": "One point (Smith et al., 2020, p. 99)."}],
-        team,
-    )
-    assert bad_team
-    good_team = in_text_page_issues(
-        [{"heading": "Body", "body": "One point (Smith et al., 2020, p. 7)."}],
-        team,
-    )
-    assert good_team == []
-
-
 def test_a_looked_up_single_page_is_not_dropped(workspace):
     """A single page from a matching look-up stays when the PDF prints no page line."""
     folder = workspace / "uploads" / ESSAY
@@ -440,42 +362,6 @@ def test_a_looked_up_single_page_is_not_dropped(workspace):
     opened = apply_opened_citation(source)
     assert opened["pages"] == "27"
     assert ", p. 27." in reference_line(opened)
-
-
-def test_an_in_text_page_from_a_matching_look_up_is_not_refused(workspace):
-    """A looked-up page supports an in-text page when the file prints no page line."""
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    (folder / "single.pdf").write_bytes(_pdf(["Smith, J. (2020) Chokepoints and crude\n" + QUOTE]))
-    looked_up = _row(
-        "single.pdf",
-        container="Maritime Policy",
-        pages="27",
-        field_sources={"pages": "lookup"},
-    )
-    body = [{"heading": "Body", "body": "One point (Smith, 2020, p. 27)."}]
-    assert in_text_page_issues(body, [looked_up]) == []
-
-    spanned = {**looked_up, "pages": "27-29"}
-    between = [{"heading": "Body", "body": "One point (Smith, 2020, p. 28)."}]
-    assert in_text_page_issues(between, [spanned]) == []
-
-    bare = _row("single.pdf", container="Maritime Policy", pages="27")
-    assert in_text_page_issues(body, [bare])
-
-
-def test_a_page_cite_after_a_lead_in_is_still_checked(workspace):
-    """A short lead-in in the bracket does not hide the page claim."""
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    (folder / "lead.pdf").write_bytes(
-        _pdf(["Smith, J. (2020) Chokepoints and crude\n" + QUOTE + "\n9\n"])
-    )
-    source = _row("lead.pdf", container="Maritime Policy", pages="9")
-    bad = [{"heading": "Body", "body": "One point (see Smith, 2020, p. 99)."}]
-    assert in_text_page_issues(bad, [source])
-    good = [{"heading": "Body", "body": "One point (see Smith, 2020, p. 9)."}]
-    assert in_text_page_issues(good, [source]) == []
 
 
 def test_printer_does_not_repeat_a_page_or_doi_label():
@@ -597,56 +483,6 @@ def test_printer_writes_a_bare_ordinal_edition_as_edn():
     assert reference_line(book) == ("Smith, J. (2020) Port economics. 2nd edn. Harbour Press.")
     assert "2nd." not in reference_line(book).replace("2nd edn.", "")
     assert "3rd edn." in raw_reference_line({**book, "edition": "3RD"})
-
-
-def test_in_text_page_check_reads_a_joint_narrative_label(workspace):
-    """A joint or et al. narrative label is checked against its opened file."""
-    folder = workspace / "uploads" / ESSAY
-    folder.mkdir(parents=True)
-    (folder / "smith.pdf").write_bytes(
-        _pdf(["Smith, J. (2020) Chokepoints and crude\n" + QUOTE + "\n32\n"])
-    )
-    (folder / "jones.pdf").write_bytes(_pdf(["Jones, K. (2019) Port limits\n" + FIRM + "\n4\n"]))
-    (folder / "team.pdf").write_bytes(
-        _pdf(["Smith, J., Lee, C., Patel, A., and Wu, B. (2020) Team work\n" + QUOTE + "\n7\n"])
-    )
-    seq = open_sequence()
-    draft = essay_research_summary(
-        seq,
-        TOPIC,
-        "preview",
-        [
-            _row("smith.pdf", pages="32"),
-            _row(
-                "jones.pdf",
-                id="src-2",
-                author="Jones, K.",
-                year="2019",
-                title="Port limits",
-                pages="4",
-                quote=FIRM,
-            ),
-            _row(
-                "team.pdf",
-                id="src-3",
-                author="Smith, J., Lee, C., Patel, A., and Wu, B.",
-                year="2020",
-                title="Team work",
-                pages="7",
-            ),
-        ],
-    )
-    assert draft["ok"] is True, draft
-    sources = draft["sources"]
-
-    def issues(body: str) -> list[dict[str, str]]:
-        return in_text_page_issues([{"heading": "Body", "body": body}], sources)
-
-    assert issues("Smith and Jones (2020, p. 99) argue this.")
-    assert issues("Smith and Jones (2020, p. 32) argue this.") == []
-    assert issues("Smith et al. (2020, p. 99) argue this.")
-    assert issues("Smith et al. (2020, p. 7) argue this.") == []
-    assert issues("Smith and Jones (2020) summarise the whole study.") == []
 
 
 def test_a_page_of_a_word_export_footer_is_a_printed_page(workspace):

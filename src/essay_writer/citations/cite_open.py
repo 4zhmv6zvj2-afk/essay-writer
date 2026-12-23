@@ -226,16 +226,6 @@ def extract_printed_page_index_map_and_total(
     return index_map, total_pages
 
 
-def extract_printed_page_index_map(
-    path: Path,
-    *,
-    essay_id: str | None = None,
-) -> dict[str, tuple[int, int]]:
-    """Return a read-only ``printed_page_token -> (0-based_pdf_page_index, stripped_char_count)`` map."""
-    index_map, _total_pages = extract_printed_page_index_map_and_total(path, essay_id=essay_id)
-    return index_map
-
-
 def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
     """Text of a gathered file. A PDF is opened, including one larger than 2MB."""
     if essay_id:

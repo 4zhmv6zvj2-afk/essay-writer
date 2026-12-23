@@ -13,7 +13,6 @@ from __future__ import annotations
 import base64
 import io
 import os
-import posixpath
 import re
 import tempfile
 import zipfile
@@ -51,7 +50,6 @@ from essay_writer.research.download_state import (
 from essay_writer.research.min_sources import NO_PAPERS, exhaustion_sentence
 from essay_writer.research.papers_to_download import download_hold, rows_for_download
 from essay_writer.research.saved_sources import (
-    abstract_lookup_fields,
     entry_among,
     note_file,
     record_empty_gather,
@@ -66,13 +64,11 @@ from essay_writer.student_voice import (
     scrub_paths_in_text,
     strip_word_labels,
 )
-from essay_writer.word import docx_primitives as _docx_primitives
 from essay_writer.word.docx_primitives import (
     document_title,
     font,
     hanging_paragraph,
     paragraph,
-    paragraph_text,
     save_docx,
     style_document,
 )
@@ -91,7 +87,6 @@ from essay_writer.workspace.known_paths import (
 )
 from essay_writer.workspace.paths import relative, work_dir, workspace_root
 from essay_writer.workspace.roll_forward import without_keepers
-from essay_writer.workspace.state import load_state
 
 DOCX_MEDIA = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ZIP_MEDIA = "application/zip"
@@ -634,110 +629,6 @@ def _entries(
     return entries
 
 
-def _norm_source_id(value: object) -> str:
-    if not isinstance(value, str):
-        return ""
-    return value.strip().casefold()
-
-
-def _norm_source_locator(value: object) -> str:
-    if not isinstance(value, str) or not value.strip():
-        return ""
-    norm = posixpath.normpath(value.strip().replace("\\", "/")).lstrip("/")
-    if norm in {"", "."}:
-        return ""
-    return norm.casefold()
-
-
-def _merge_source_records(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
-    """Overlay non-empty fields from incoming onto existing without mutating either."""
-    merged = dict(existing)
-    for key, value in incoming.items():
-        if value is None:
-            continue
-        if isinstance(value, str) and not value.strip():
-            if key not in merged:
-                merged[key] = value
-            continue
-        if isinstance(value, (list, dict)) and not value:
-            if key not in merged:
-                merged[key] = value
-            continue
-        merged[key] = value
-    return merged
-
-
-def bibliography_sources(essay_id: str) -> list[dict[str, Any]]:
-    """Gathered sources already stored for this sequence. Nothing is invented."""
-
-    found: list[dict[str, Any]] = []
-    by_id: dict[str, int] = {}
-    by_locator: dict[str, int] = {}
-    research = load_state(essay_id).get("research") or {}
-    if isinstance(research, dict):
-        for depth in ("summary", "full"):
-            record = research.get(depth)
-            if not isinstance(record, dict):
-                continue
-            sources = record.get("sources")
-            if not isinstance(sources, list):
-                continue
-            for item in sources:
-                if not isinstance(item, dict):
-                    continue
-                id_key = _norm_source_id(item.get("id"))
-                if not id_key:
-                    continue
-                loc_key = _norm_source_locator(item.get("locator"))
-                match_idx = by_id.get(id_key)
-                if match_idx is None and loc_key:
-                    match_idx = by_locator.get(loc_key)
-                if match_idx is None:
-                    match_idx = len(found)
-                    found.append(dict(item))
-                else:
-                    found[match_idx] = _merge_source_records(found[match_idx], item)
-                by_id[id_key] = match_idx
-                if loc_key:
-                    by_locator[loc_key] = match_idx
-                merged_loc = _norm_source_locator(found[match_idx].get("locator"))
-                if merged_loc:
-                    by_locator.setdefault(merged_loc, match_idx)
-    if found:
-        return found
-    for paper in load_download_state(essay_id).get("papers") or []:
-        if not isinstance(paper, dict):
-            continue
-        ident = paper.get("title") or paper.get("path") or paper.get("url")
-        if not isinstance(ident, str) or not ident.strip():
-            continue
-        row: dict[str, Any] = {"id": ident.strip()}
-        for key in ("title", "doi", "url", "author", "year", "path"):
-            value = paper.get(key)
-            if isinstance(value, str) and value.strip():
-                row[key] = value.strip()
-        if isinstance(paper.get("path"), str):
-            row["locator"] = paper["path"]
-            for key, value in abstract_lookup_fields(essay_id, paper["path"]).items():
-                if value and not row.get(key):
-                    row[key] = value
-        found.append(row)
-    if found:
-        return found
-    for pdf in gathered_pdfs(essay_id, []):
-        locator = relative(pdf)
-        row = {
-            "id": pdf.stem,
-            "title": pdf.stem,
-            "locator": locator,
-        }
-        for key, value in abstract_lookup_fields(essay_id, locator).items():
-            if value and (not row.get(key) or (key == "title" and row[key] == pdf.stem)):
-                row[key] = value
-        found.append(row)
-    return found
-
-
 def _gathered_texts(essay_id: str, sources: list[dict[str, Any]]) -> dict[str, str]:
 
     texts: dict[str, str] = {}
@@ -1149,64 +1040,6 @@ def ship_4b(
         "citation_list": presented,
         "student_note": student_note,
     }
-
-
-def _norm_citation_line(text: str) -> str:
-    return " ".join(text.split()).casefold()
-
-
-def _append_citations(
-    essay_id: str,
-    annotation: Path,
-    papers: Sequence[Mapping[str, Any]],
-) -> None:
-    """Append missing Harvard citation lines in one open/save pass with hanging indent and italics."""
-
-    style = essay_referencing_style(essay_id)
-    styled_entries: list[tuple[tuple[tuple[str, bool], ...], str]] = []
-    for paper in papers:
-        raw_paper: object = paper
-        if not isinstance(raw_paper, Mapping):
-            continue
-        cited = _with_pdf_year(essay_id, dict(paper))
-        _text, runs = format_reference_for_style(cited, referencing_style=style)
-        rendered = "".join(prose_for_surface(text, "annotation") for text, _italic in runs)
-        norm_key = _norm_citation_line(rendered)
-        if not norm_key:
-            continue
-        styled_entries.append((runs, norm_key))
-    if not styled_entries:
-        return
-    if not annotation.is_file():
-        seen_new: set[str] = set()
-        fresh: list[dict[str, Any]] = []
-        for runs, norm_key in styled_entries:
-            if norm_key in seen_new:
-                continue
-            seen_new.add(norm_key)
-            fresh.append({"parts": list(runs), "paragraph": None})
-        write_annotation_docx(
-            annotation,
-            fresh,
-            empty_note="No gathered source is on this bibliography.",
-        )
-        return
-    document = _docx_primitives.open_docx_safe(annotation)
-    existing = [_norm_citation_line(paragraph_text(para)) for para in document.paragraphs]
-    added = False
-    for runs, norm_key in styled_entries:
-        if any(norm_key == line or norm_key in line for line in existing):
-            continue
-        citation = hanging_paragraph(document)
-        for text, italic in runs:
-            piece = prose_for_surface(text, "annotation")
-            if piece:
-                run = citation.add_run(piece)
-                font(run, 12, italic=italic)
-        existing.append(norm_key)
-        added = True
-    if added:
-        save_docx(annotation, document)
 
 
 def download_annotation(

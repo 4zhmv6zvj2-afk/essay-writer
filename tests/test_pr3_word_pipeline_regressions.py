@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 from docx import Document
 from docx.oxml.ns import qn
-from docx.shared import Inches
 from helpers import (
     ESSAY,
     open_sequence,
@@ -136,76 +135,6 @@ def test_ooxml_reader_hardening_reference_headings_and_bounded_read(tmp_path: Pa
 # ---------------------------------------------------------------------------
 # 5. essay_draft.py Stage 4a/4b & reconciliation fixes
 # ---------------------------------------------------------------------------
-
-
-def test_append_citation_preserves_harvard_italics_hanging_indent_dedup_and_batches(
-    workspace: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """_append_citations preserves hanging indent + italics + dedup and batches in one pass."""
-    seq = open_sequence()
-    annotation = work_dir(seq) / "output" / essay_draft.ANNOTATION_NAME
-    paper1 = {
-        "id": "p1",
-        "author": "Smith, J.",
-        "year": "2020",
-        "title": "Chokepoints and crude",
-        "container": "Maritime Policy Journal",
-        "volume": "12",
-        "issue": "2",
-        "pages": "10-20",
-    }
-    paper2 = {
-        "id": "p2",
-        "author": "Jones, A.",
-        "year": "2021",
-        "title": "Port delays",
-        "container": "Transport Economics Review",
-        "volume": "8",
-        "issue": "1",
-        "pages": "5-15",
-    }
-    from essay_writer.citations.camp_cite_adapter import format_reference_for_style
-
-    essay_draft.write_annotation_docx(
-        annotation,
-        [{"parts": list(format_reference_for_style(paper1)[1]), "paragraph": None}],
-        empty_note="None.",
-    )
-
-    open_calls = 0
-    save_calls = 0
-    real_open = docx_primitives.open_docx_safe
-    real_save = essay_draft.save_docx
-
-    def spy_open(src: Any) -> Any:
-        nonlocal open_calls
-        open_calls += 1
-        return real_open(src)
-
-    def spy_save(path: Path, document: Any) -> None:
-        nonlocal save_calls
-        save_calls += 1
-        real_save(path, document)
-
-    monkeypatch.setattr(docx_primitives, "open_docx_safe", spy_open)
-    monkeypatch.setattr(essay_draft, "save_docx", spy_save)
-
-    # Batch append duplicate paper1 + new paper2 + duplicate paper2 -> single open & single save.
-    essay_draft._append_citations(seq, annotation, [paper1, paper2, paper2])
-    assert open_calls == 1
-    assert save_calls == 1
-
-    doc = Document(str(annotation))
-    body_paras = [p for p in doc.paragraphs if p.text.strip() and p.style.name == "Normal"]
-    assert len(body_paras) == 2
-    appended = body_paras[1]
-    assert appended.paragraph_format.left_indent == Inches(0.5)
-    assert appended.paragraph_format.first_line_indent == Inches(-0.5)
-    assert any(r.italic is True and "Transport Economics Review" in r.text for r in appended.runs)
-
-    # Calling _append_citations again for paper2 must be a no-op (no duplicate, no extra save).
-    essay_draft._append_citations(seq, annotation, [paper2])
-    assert save_calls == 1
 
 
 def test_ship_4b_does_not_record_missing_reuse_note_path_when_prose_is_none(

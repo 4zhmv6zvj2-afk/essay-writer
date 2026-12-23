@@ -368,23 +368,6 @@ def test_health_reads_land_sha_from_dot_land_sha_file(workspace, monkeypatch, tm
         redaction._LAND_SHA = prior
 
 
-def test_mid_office_note_logs_build_start_and_done(workspace, monkeypatch):
-    """note_mid_office records start/done with shell=Build and ignores bogus shells."""
-    from essay_writer.diagnostics.debug_log import note_mid_office
-
-    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
-    sequence = open_sequence()
-    note_mid_office("start", sequence, "neither")
-    note_mid_office("start", sequence, "Build")
-    note_mid_office("done", sequence, "Build")
-    text = debug_log_path(sequence).read_text(encoding="utf-8")
-    assert "shell=Build" in text
-    assert "shell=Cursor" not in text
-    assert "shell_event=start" in text
-    assert "shell_event=done" in text
-    assert "neither" not in text
-
-
 def test_logs_and_remote_errors_redact_stored_secrets_tokens_and_paths(
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -635,7 +618,7 @@ def test_scrub_handles_symlink_and_unreadable_secret_file_without_stale_cache(
     assert retry_secret in debug_log.scrub(f"v={retry_secret}")
 
 
-def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey_and_short_cli_line() -> None:
+def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey() -> None:
 
     escaped = r"{\"api_key\":\"secret-escaped-1\",\"x-api-key\":\"secret-xapi-2\"}"
     red_escaped = redaction.redact_text(escaped)
@@ -659,9 +642,9 @@ def test_m01_m02_debug_log_redacts_escaped_json_quoted_kv_apikey_and_short_cli_l
     assert "multi-secret-tail" not in red_hdr
 
     long_tail = ("x " * 100) + "token=topsecret999"
-    short = debug_log._short_cli_line(long_tail)
-    assert "topsecret999" not in short
-    assert redaction.REDACTED in short
+    cleaned_tail = debug_log.scrub(long_tail)
+    assert "topsecret999" not in cleaned_tail
+    assert redaction.REDACTED in cleaned_tail
 
 
 def test_escaped_json_and_kv_quoted_resist_backslash_redos_and_still_redact() -> None:
@@ -725,7 +708,7 @@ def test_redact_bytes_strips_stored_bare_secrets_in_debug_export_and_support_bun
         assert secret not in inc_body
 
 
-def test_short_cli_line_and_note_mid_office_scrub_before_slicing(
+def test_note_call_and_scrub_redact_secrets_straddling_long_lines(
     workspace: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -736,18 +719,23 @@ def test_short_cli_line_and_note_mid_office_scrub_before_slicing(
     # Position the secret so it straddles the 160-character tail boundary.
     line = ("a" * 50) + stored_key + ("b" * 145)
     assert len(line) > 160
-    short = debug_log._short_cli_line(line)
-    assert "BOUNDARYKEY" not in short
-    assert "9876543210" not in short
-    assert stored_key not in short
+    cleaned = redaction.scrub(line)
+    assert "BOUNDARYKEY" not in cleaned
+    assert "9876543210" not in cleaned
+    assert stored_key not in cleaned
 
     sequence = open_sequence()
-    debug_log.note_mid_office(
-        "exit",
-        sequence,
-        "Build",
-        exit_code=1,
-        stderr_line=line,
+    debug_log.note_call(
+        "mid-office",
+        {"essay_id": sequence, "step": "exit"},
+        result={
+            "ok": True,
+            "wrote": False,
+            "mid_office": "exit",
+            "mid_shell": "Build",
+            "mid_exit_code": 1,
+            "mid_stderr": line,
+        },
     )
     seq_log = debug_log.debug_log_path(sequence).read_text(encoding="utf-8")
     seq_events = debug_log.ml_events_path(sequence).read_text(encoding="utf-8")

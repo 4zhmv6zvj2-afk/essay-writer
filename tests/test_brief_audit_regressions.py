@@ -14,7 +14,7 @@ from essay_writer.brief.assignment_gate import (
     mark_scheme_text,
     read_assignment,
 )
-from essay_writer.brief.brief_io import brief_path, marking_table_span
+from essay_writer.brief.brief_io import marking_table_span, module_brief_text
 from essay_writer.citations.textutil import (
     citations_excluded_from_text,
     word_band_from_brief_text,
@@ -420,10 +420,6 @@ class TestPdfBriefAndMarkSchemeDiscovery:
         seq = open_sequence(module)
         write_last_saved(module, 1)
 
-        found_brief = brief_path(seq)
-        assert found_brief is not None
-        assert found_brief.name == "brief.pdf"
-
         record = read_assignment(seq)
         assert record["brief"] is True
         assert record["format"] == "essay"
@@ -542,14 +538,14 @@ class TestPhase1BriefIntakeHardening:
         from docx import Document
 
         from essay_writer.citations.cite_open import read_gathered_text
-        from essay_writer.word.docx_primitives import iter_table_tc_elements
+        from essay_writer.word.docx_ooxml import iter_table_row_paragraphs
 
         doc = Document()
         tbl = doc.add_table(rows=10, cols=4)
         for r in range(10):
             for c in range(4):
                 tbl.cell(r, c).text = f"R{r}C{c}"
-        assert len(list(iter_table_tc_elements(tbl))) == 40
+        assert sum(len(row) for row in iter_table_row_paragraphs(tbl._tbl)) == 40
 
         brief_doc = Document()
         meta_tbl = brief_doc.add_table(rows=3, cols=2)
@@ -764,7 +760,6 @@ class TestPhase1BriefIntakeHardening:
     def test_upload_confinement_versioned_brief_and_robustness(
         self, workspace: Path, tmp_path: Path
     ) -> None:
-        from essay_writer.brief.brief_io import brief_path
         from essay_writer.brief.vision import photo_problem, prepare_photo, saved_photo_words
         from essay_writer.citations.textutil import decode_stored_text
         from essay_writer.mcp.tool_intake import handle_intake
@@ -832,7 +827,7 @@ class TestPhase1BriefIntakeHardening:
                     }
                 )
 
-        # Valid upload into versioned work_dir is visible to read_assignment / brief_path.
+        # Valid upload into versioned work_dir is visible to read_assignment.
         ok_res = handle_intake(
             {
                 "action": "upload_file",
@@ -842,17 +837,18 @@ class TestPhase1BriefIntakeHardening:
             }
         )
         assert not ok_res.is_error
-        assert brief_path(seq) == work_dir(seq) / "brief.md"
+        assert (work_dir(seq) / "brief.md").is_file()
         rec = read_assignment(seq)
         assert rec["active"] is True and rec["format"] == "essay"
 
-        # Symlinked brief.txt is ignored by brief_path.
+        # Symlinked brief.txt is ignored by module_brief_text / read_assignment.
         sym_folder = essay_dir("SYM1001")
         sym_folder.mkdir(parents=True, exist_ok=True)
         outside = tmp_path / "outside-brief.txt"
         outside.write_text("Genre: essay\n", encoding="utf-8")
         (sym_folder / "brief.txt").symlink_to(outside)
-        assert brief_path("SYM1001") is None
+        assert module_brief_text("SYM1001") == ""
+        assert read_assignment("SYM1001")["active"] is False
 
         # Windows-1252 brief.txt still loads instead of silently going inactive.
         win_folder = essay_dir("WIN1001")

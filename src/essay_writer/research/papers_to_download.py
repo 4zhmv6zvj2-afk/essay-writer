@@ -28,7 +28,7 @@ from essay_writer.brief.assignment_gate import (
 from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
 from essay_writer.brief.brief_contract import has_mapping
 from essay_writer.citations.citation_grounding import source_by_short_id
-from essay_writer.citations.textutil import COMMON_STOPWORDS, fold_name
+from essay_writer.citations.textutil import COMMON_STOPWORDS
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.research.min_sources import assignment_floor, cap_for_words
 from essay_writer.research.sources import stable_source_id, token_overlap
@@ -99,21 +99,6 @@ def _stems(text: str) -> set[str]:
             continue
         found.add(_stem(word))
     return found
-
-
-def _inner(source: dict[str, Any]) -> str:
-    stored = source.get("in_text")
-    if not isinstance(stored, str):
-        return ""
-    text = stored.strip()
-    if text.startswith("(") and text.endswith(")"):
-        return text[1:-1].strip()
-    return text
-
-
-def _short_match(token: str, source: dict[str, Any]) -> bool:
-    inner = _inner(source)
-    return bool(inner and fold_name(inner).casefold() == fold_name(token).casefold())
 
 
 def cited_source_ids(text: str, sources: list[dict[str, Any]]) -> list[str]:

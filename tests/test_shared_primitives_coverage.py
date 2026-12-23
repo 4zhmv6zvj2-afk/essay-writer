@@ -262,84 +262,15 @@ def test_workspace_files_png_encoding_and_pdf_target_confinement(workspace: Path
         assert target is not None and stem
 
 
-def test_brief_checks_genre_and_word_rules(workspace: Path) -> None:
-    """brief_checks resolves genre, validates report/plan headings, and merges word_rules."""
-    del workspace
-    from essay_writer.brief import brief_checks
-
-    mod_dir = essay_dir(ESSAY)
-    mod_dir.mkdir(parents=True, exist_ok=True)
-    (mod_dir / "brief.md").write_text(
-        "Genre: report\nQuestion: Evaluate corridor delays.\nWord count: 2,000 words.\n",
-        encoding="utf-8",
-    )
-    seq = open_sequence()
-    info = brief_checks.genre_for(seq, {"section_plan": ["Introduction", "Analysis", "Conclusion"]})
-    assert info["genre"] == "report"
-    assert info["section_plan"] == ["Introduction", "Analysis", "Conclusion"]
-
-    assert (
-        brief_checks.check_genre(
-            seq,
-            {"section_plan": ["Introduction", "Analysis", "Conclusion"]},
-            ["Introduction", "Conclusion"],
-        )
-        is not None
-    )
-    assert (
-        brief_checks.check_genre(
-            seq,
-            {"section_plan": ["Introduction", "Analysis", "Conclusion"]},
-            ["Introduction", "Analysis", "Conclusion"],
-        )
-        is None
-    )
-    assert brief_checks.check_genre(seq, {}, ["Introduction", "Conclusion"]) is not None
-    assert brief_checks.check_genre(seq, {}, ["Introduction", "Findings", "Conclusion"]) is None
-
-    rules = brief_checks.word_rules_for(seq, {"word_rules": {"exclude_in_text_citations": True}})
-    assert rules.get("exclude_in_text_citations") is True
-
-    # Silent module falls back to pack word_rules
-    silent_mod = "SIL9001AA"
-    silent_dir = essay_dir(silent_mod)
-    silent_dir.mkdir(parents=True, exist_ok=True)
-    (silent_dir / "brief.md").write_text(f"Module code: {silent_mod}\n", encoding="utf-8")
-    silent_seq = open_sequence(silent_mod)
-    fallback = brief_checks.word_rules_for(
-        silent_seq, {"word_rules": {"limit": 1500, "exclude_in_text_citations": False}}
-    )
-    assert fallback["limit"] == 1500
-    assert fallback["exclude_in_text_citations"] is False
-
-
-def test_debug_log_helpers_word_trace_and_traced_wrapper(
-    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_debug_log_helpers_traced_wrapper_and_export(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """debug_log helpers extract ids, trace word steps, wrap exceptions, and write support bundles."""
+    """debug_log helpers wrap exceptions, write support bundles, and export sequence logs."""
     del workspace
     from essay_writer.diagnostics import debug_log
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     seq = open_sequence()
-
-    sample_out = tmp_path / "out.docx"
-    sample_out.write_bytes(b"docx-bytes")
-    debug_log.log_word_step(
-        "render",
-        seq,
-        stage="compile",
-        saved_pack="ok",
-        title="Corridor Report",
-        cover=["Corridor Report", ESSAY],
-        sources_count=3,
-        refs_count=3,
-        output_path=sample_out,
-        refused="none",
-        reason="ok",
-    )
-    debug_log.log_word_step("", seq)
-    debug_log.log_word_step("render", "")
 
     _ok = debug_log.traced("essay_system", lambda x: {"ok": True, "x": x})
     assert _ok(7)["x"] == 7

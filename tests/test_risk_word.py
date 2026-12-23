@@ -16,22 +16,9 @@ from lxml import etree
 
 from camp_cite import read_docx as camp_read_docx
 from essay_writer import student_voice
-from essay_writer.brief.assignment_gate import top_column_quote
 from essay_writer.citations import not_in_sources
 from essay_writer.word import docx_primitives, render
 from essay_writer.word.docx_primitives import MAX_DOCX_MEMBER_BYTES, open_docx_safe
-
-
-def test_diary_column_keeps_the_printed_name(workspace):
-    """The quote uses the column header printed on the diary table."""
-    del workspace
-    table = (
-        "| Clarity of the decisions | 70 + |\n| --- | --- |\n| Reflection | exact and evidenced |\n"
-    )
-    quoted = top_column_quote(table, "70+")
-    assert quoted.startswith("70 +")
-    assert "exact and evidenced" in quoted
-    assert "mark scheme" not in quoted.casefold()
 
 
 def test_docx_gridspan_and_vmerge_do_not_oom_or_recurse(tmp_path: Path) -> None:

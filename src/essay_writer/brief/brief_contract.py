@@ -164,21 +164,6 @@ def has_mapping(writing_type: str | None) -> bool:
     return isinstance(writing_type, str) and writing_type in _MAPPERS
 
 
-def register_mapping(writing_type: str, mapper: Mapper) -> None:
-    """Add a writing type. Essay, report, and diary stay registered here."""
-    key = writing_type.strip().casefold()
-    if not key or key in {"essay", "report", "diary"}:
-        raise ValueError("essay, report, and diary already have mappings")
-    _MAPPERS[key] = mapper
-
-
-def unregister_mapping(writing_type: str) -> None:
-    key = writing_type.strip().casefold()
-    if key in {"essay", "report", "diary"}:
-        return
-    _MAPPERS.pop(key, None)
-
-
 def _parts(text: str, *, use_list: bool) -> dict[str, Any]:
     names = named_entries(text) if use_list else []
     count = entry_count(text) if use_list else None
