@@ -102,9 +102,9 @@ def _should_try_next_openrouter_model(
 ) -> bool:
     if outcome.is_credential_auth_failure or outcome.kind == "timeout":
         return False
-    if status == 404 or outcome.kind in {"rate_limited", "overloaded"}:
+    if status in {404, 422} or outcome.kind in {"rate_limited", "overloaded"}:
         return True
-    if status in {400, 410, 422} and error_body:
+    if status in {400, 410} and error_body:
         lowered = error_body[:4096].decode("utf-8", errors="ignore").casefold()
         return "model" in lowered and any(m in lowered for m in _OPENROUTER_MODEL_RETIRED_MARKERS)
     return False
