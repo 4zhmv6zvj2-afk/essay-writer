@@ -30,7 +30,7 @@ A few elements in `styles.css` use hardcoded `rgba(...)` values outside the toke
   1. Top row (`.toolbar-top`): split module `<select>` (`.select-wrap-module` / `#project-select`) and auto-hiding version `<select>` (`.select-wrap-version` / `#version-select`, hidden when only one version exists) on the left, secondary `Refresh` button on the right.
   2. Tab row (`.tab-row`): underline tabs (`.tab-btn`, `2px` bottom border on `aria-selected="true"`).
   3. Optional filter row (`.filter-row`): wrapping pill toggles (`.filter-pill`, `aria-pressed="true"` for active).
-- **Centered content column (`.content`):** `max-width: 760px` by default (`1080px` wide variant for diagrams/flow canvases such as `.toolbar-inner-wide`, `.content-wide`, `.notice-bar-wide`).
+- **Centered content column (`.content`):** `max-width: 1040px` across all tabs (`.toolbar-inner` and `.content` at `1040px`, `.notice-bar` at `min(calc(100% - 36px), 1004px)`) so switching tabs keeps the chrome stationary while the `940px` workflow diagram fits without horizontal scrolling.
 - **Spacing:** `12px 18px 10px` toolbar padding, `16px 18px 28px` content padding, `16px–18px` gaps between major cards/sections, `6px–8px` between badges and controls, `10px–14px` inside cards/items.
 - **Notices:** place `.notice-bar` between the toolbar and `<main>` using `role="status"` and `aria-live="polite"` (warning tone by default, `data-kind="error"` for danger tone).
 

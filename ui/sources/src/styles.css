@@ -92,7 +92,7 @@ body {
 }
 
 .toolbar-inner {
-  max-width: 760px;
+  max-width: 1040px;
   margin: 0 auto;
   width: 100%;
   padding: 12px 18px 10px;
@@ -329,7 +329,7 @@ body {
 }
 
 .notice-bar {
-  width: min(calc(100% - 36px), 724px);
+  width: min(calc(100% - 36px), 1004px);
   margin: 12px auto 0;
   padding: 9px 12px;
   border-radius: 8px;
@@ -352,7 +352,7 @@ body {
 }
 
 .content {
-  max-width: 760px;
+  max-width: 1040px;
   margin: 0 auto;
   width: 100%;
   padding: 16px 18px 28px;
@@ -897,20 +897,8 @@ body {
   overflow-wrap: anywhere;
 }
 
-.toolbar-inner-wide {
-  max-width: 1080px;
-}
-
 .filter-row[hidden] {
   display: none;
-}
-
-.content-wide {
-  max-width: 1080px;
-}
-
-.notice-bar-wide {
-  width: min(calc(100% - 36px), 1044px);
 }
 
 .tab-row {
