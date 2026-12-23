@@ -26,10 +26,10 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
+import essay_writer.store.sequence_codecs as _codecs
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -41,9 +41,17 @@ from essay_writer.domain.ir import (
     ReviewVerdict,
     StylometricProfile,
     canonical_json,
-    content_sha256,
 )
 from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_evidence_record
+from essay_writer.store.sequence_codecs import (
+    ArchivedSequenceError as ArchivedSequenceError,
+)
+from essay_writer.store.sequence_codecs import (
+    ManuscriptHashMismatchError as ManuscriptHashMismatchError,
+)
+from essay_writer.store.sequence_codecs import (
+    sequence_db_path as sequence_db_path,
+)
 from essay_writer.store.sequence_db_recovery import (
     SEQUENCE_DB_NAME,
     has_sqlite_sidecars,
@@ -70,7 +78,6 @@ from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
     sequence_number,
-    work_dir,
     workspace_root,
 )
 
@@ -78,287 +85,29 @@ SOURCES_NAME: Final[str] = "sources.json"
 DRAFT_JSON_NAME: Final[str] = "draft.json"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
-_PLAN_APPROVED_META_KEY: Final[str] = "plan_approved_sha256"
 _WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
-_PRE_DRAFT_AUTOSAVE_SHA_KEY: Final[str] = "pre_draft_autosave_ir_sha256"
-_DRAFT_APPROVED_META_KEY: Final[str] = "draft_approved_ir_sha256"
-_COMPILED_IR_META_KEY: Final[str] = "compiled_ir_sha256"
-_COMPILED_DELIVERABLES_META_KEY: Final[str] = "compiled_deliverables_json"
-_WORD_COUNT_ACK_META_KEY: Final[str] = "word_count_acknowledged_ir_sha256"
-_VERSION_ARCHIVED_META_KEY: Final[str] = "version_archived"
-_VERSION_ARCHIVED_AT_META_KEY: Final[str] = "version_archived_at"
-_VERSION_ARCHIVED_IR_META_KEY: Final[str] = "version_archived_ir_sha256"
 _CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
 _DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
 _TUTOR_COMMENTS_META_KEY: Final[str] = "tutor_comments"
-_MAX_TUTOR_COMMENTS: Final[int] = 200
-_MAX_TUTOR_COMMENT_CHARS: Final[int] = 2_000
-_MAX_TUTOR_EXCERPT_CHARS: Final[int] = 400
-_MAX_TUTOR_AUTHOR_CHARS: Final[int] = 120
-_MAX_TUTOR_DATE_CHARS: Final[int] = 64
-_MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 _SEQUENCE_LOCK_NAME: Final[str] = ".sequence.db.lock"
 _PARTIAL_STAGING_DIR_RE: Final[re.Pattern[str]] = re.compile(r"^\.[1-9][0-9]*\.partial\Z")
-
-
-class ManuscriptHashMismatchError(ValueError):
-    """Raised when a conditional manuscript write observes a stale revision hash."""
-
-
-class ArchivedSequenceError(ValueError):
-    """Raised when a write targets an archived, read-only essay version or module."""
-
-    def __init__(self, message: str, *, code: str = "version-archived-readonly") -> None:
-        super().__init__(message)
-        self.code = code
-
-
-_SCHEMA_SQL: Final[tuple[str, ...]] = (
-    """
-    CREATE TABLE IF NOT EXISTS meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS contracts (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        contract_sha256 TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS stylometric_profiles (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        payload_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS evidence_catalogs (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        catalog_sha256 TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS claim_graphs (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        payload_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS manuscript_revisions (
-        revision INTEGER PRIMARY KEY,
-        ir_sha256 TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS review_verdicts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        ir_sha256 TEXT NOT NULL,
-        passed INTEGER NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE INDEX IF NOT EXISTS idx_review_verdicts_ir_passed
-    ON review_verdicts (ir_sha256, passed, id)
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS pending_tx (
-        tx_id TEXT PRIMARY KEY,
-        action TEXT NOT NULL,
-        base_ir_sha256 TEXT NOT NULL,
-        payload_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    )
-    """,
-    """
-    CREATE TABLE IF NOT EXISTS provenance_events (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        event_type TEXT NOT NULL,
-        actor TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        details_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-    )
-    """,
-)
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
-
-
-def _empty_gate_blocker_summary() -> dict[str, Any]:
-    """Return a fresh zeroed code-only gate blocker summary."""
-    return {
-        "blocked_commits": 0,
-        "total_blockers": 0,
-        "by_code": {},
-        "latest_revision_codes": [],
-    }
-
-
-def _safe_json_loads(raw: Any) -> Any:
-    """Parse JSON text safely, returning ``{}`` if malformed or non-string."""
-    if not isinstance(raw, str):
-        return {}
-    try:
-        return json.loads(raw)
-    except (json.JSONDecodeError, ValueError):
-        return {}
-
-
-def _summarize_gate_blocker_rows(
-    raw_details_rows: Sequence[Any],
-    *,
-    latest_revision: int | None,
-) -> dict[str, Any]:
-    """Aggregate code-only counts from ``gate_blockers`` provenance ``details_json`` rows.
-
-    ``by_code`` keys are sorted alphabetically for deterministic output across
-    direct calls, health reports, and ``sort_keys=True`` support bundles.
-    """
-    blocked_commits = 0
-    total_blockers = 0
-    by_code: dict[str, int] = {}
-    latest_revision_codes: list[str] = []
-
-    for raw_details in raw_details_rows:
-        blocked_commits += 1
-        details: Any
-        if isinstance(raw_details, Mapping):
-            details = raw_details
-        elif isinstance(raw_details, str):
-            try:
-                details = json.loads(raw_details)
-            except (json.JSONDecodeError, ValueError):
-                continue
-        else:
-            continue
-        if not isinstance(details, Mapping):
-            continue
-
-        valid_counts: dict[str, int] = {}
-        raw_code_counts = details.get("blocker_code_counts")
-        if isinstance(raw_code_counts, Mapping):
-            for raw_code, raw_cnt in raw_code_counts.items():
-                if (
-                    isinstance(raw_code, str)
-                    and raw_code.strip()
-                    and isinstance(raw_cnt, int)
-                    and not isinstance(raw_cnt, bool)
-                    and raw_cnt > 0
-                ):
-                    code = raw_code.strip()
-                    valid_counts[code] = valid_counts.get(code, 0) + raw_cnt
-
-        if valid_counts:
-            for code, cnt in valid_counts.items():
-                by_code[code] = by_code.get(code, 0) + cnt
-            total_blockers += sum(valid_counts.values())
-        else:
-            raw_count = details.get("blocker_count")
-            if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count > 0:
-                total_blockers += raw_count
-
-        row_rev = details.get("revision")
-        if (
-            latest_revision is not None
-            and isinstance(row_rev, int)
-            and not isinstance(row_rev, bool)
-            and row_rev == latest_revision
-        ):
-            codes: list[str] = []
-            raw_codes = details.get("blocker_codes")
-            if isinstance(raw_codes, list):
-                codes = list(
-                    dict.fromkeys(
-                        item.strip() for item in raw_codes if isinstance(item, str) and item.strip()
-                    )
-                )
-            if not codes and valid_counts:
-                codes = list(valid_counts.keys())
-            latest_revision_codes = codes
-
-    return {
-        "blocked_commits": blocked_commits,
-        "total_blockers": total_blockers,
-        "by_code": dict(sorted(by_code.items())),
-        "latest_revision_codes": latest_revision_codes,
-    }
-
-
-def _normalize_tutor_comments(
-    comments: Sequence[Mapping[str, Any]],
-) -> list[dict[str, Any]]:
-    """Validate, cap, and normalize tutor comment checklist entries for ``meta`` storage."""
-    raw_comments: object = comments
-    if isinstance(raw_comments, (str, bytes)) or not isinstance(raw_comments, Sequence):
-        raise TypeError("comments must be a sequence of mappings")
-    normalized: list[dict[str, Any]] = []
-    for raw in comments:
-        if len(normalized) >= _MAX_TUTOR_COMMENTS:
-            break
-        if not isinstance(raw, Mapping):
-            raise TypeError(f"Each tutor comment must be a mapping, got {type(raw).__name__}")
-        comment_text = (
-            str(raw.get("comment_text") or "").strip()[:_MAX_TUTOR_COMMENT_CHARS].rstrip()
-        )
-        if not comment_text:
-            continue
-        idx = len(normalized) + 1
-        comment_id = str(raw.get("comment_id") or f"tutor-comment-{idx}").strip()[:64]
-        if not comment_id:
-            comment_id = f"tutor-comment-{idx}"
-        author = str(raw.get("author") or "Tutor").strip()[:_MAX_TUTOR_AUTHOR_CHARS] or "Tutor"
-        raw_date = raw.get("date")
-        date_val = (
-            str(raw_date).strip()[:_MAX_TUTOR_DATE_CHARS]
-            if isinstance(raw_date, str) and raw_date.strip()
-            else None
-        )
-        quoted_excerpt = (
-            str(raw.get("quoted_excerpt") or "").strip()[:_MAX_TUTOR_EXCERPT_CHARS].rstrip()
-        )
-        section_heading = (
-            str(raw.get("section_heading") or "").strip()[:_MAX_TUTOR_HEADING_CHARS].rstrip()
-        )
-        resolved = bool(raw.get("resolved", False))
-        normalized.append(
-            {
-                "comment_id": comment_id,
-                "author": author,
-                "date": date_val,
-                "comment_text": comment_text,
-                "quoted_excerpt": quoted_excerpt,
-                "section_heading": section_heading,
-                "resolved": resolved,
-            }
-        )
-    return normalized
-
-
-def _compute_plan_sha256(contract: AssignmentContract, claim_graph: ClaimGraph) -> str:
-    return content_sha256(
-        {
-            "contract_sha256": contract.content_sha256(),
-            "claim_graph_sha256": claim_graph.content_sha256(),
-        }
-    )
-
-
-def sequence_db_path(essay_id: str) -> Path:
-    """Return ``work_dir(essay_id) / 'sequence.db'``."""
-    return work_dir(essay_id) / SEQUENCE_DB_NAME
+_PLAN_APPROVED_META_KEY = _codecs.PLAN_APPROVED_META_KEY
+_PRE_DRAFT_AUTOSAVE_SHA_KEY = _codecs.PRE_DRAFT_AUTOSAVE_SHA_KEY
+_DRAFT_APPROVED_META_KEY = _codecs.DRAFT_APPROVED_META_KEY
+_COMPILED_IR_META_KEY = _codecs.COMPILED_IR_META_KEY
+_COMPILED_DELIVERABLES_META_KEY = _codecs.COMPILED_DELIVERABLES_META_KEY
+_WORD_COUNT_ACK_META_KEY = _codecs.WORD_COUNT_ACK_META_KEY
+_VERSION_ARCHIVED_META_KEY = _codecs.VERSION_ARCHIVED_META_KEY
+_VERSION_ARCHIVED_AT_META_KEY = _codecs.VERSION_ARCHIVED_AT_META_KEY
+_VERSION_ARCHIVED_IR_META_KEY = _codecs.VERSION_ARCHIVED_IR_META_KEY
+_SCHEMA_SQL = _codecs.SCHEMA_SQL
+_FORGED_IMPORT_META_KEYS = _codecs.FORGED_IMPORT_META_KEYS
+_utc_now_iso = _codecs.utc_now_iso
+_empty_gate_blocker_summary = _codecs.empty_gate_blocker_summary
+_safe_json_loads = _codecs.safe_json_loads
+_summarize_gate_blocker_rows = _codecs.summarize_gate_blocker_rows
+_normalize_tutor_comments = _codecs.normalize_tutor_comments
+_compute_plan_sha256 = _codecs.compute_plan_sha256
 
 
 def _disable_sqlite_triggers(conn: sqlite3.Connection) -> None:
@@ -421,20 +170,6 @@ def is_version_archived_readonly(essay_id: str, *, db_path: Path | None = None) 
         return SequenceStore.open_readonly(essay_id, db_path=db_path).is_version_archived()
     except (OSError, sqlite3.Error, ValueError):
         return False
-
-
-_FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
-    _DRAFT_APPROVED_META_KEY,
-    _PLAN_APPROVED_META_KEY,
-    _WORD_COUNT_ACK_META_KEY,
-    "word_count_acknowledged",
-    _COMPILED_IR_META_KEY,
-    _COMPILED_DELIVERABLES_META_KEY,
-    _VERSION_ARCHIVED_META_KEY,
-    _VERSION_ARCHIVED_AT_META_KEY,
-    _VERSION_ARCHIVED_IR_META_KEY,
-    _PRE_DRAFT_AUTOSAVE_SHA_KEY,
-)
 
 
 def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path: Path) -> bool:
