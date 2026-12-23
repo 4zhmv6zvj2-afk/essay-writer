@@ -18,12 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Required, TypedDict
 
-from essay_writer.diagnostics import redaction
-from essay_writer.diagnostics.log_io import (
-    read_bytes_nofollow,
-    read_json_lines_nofollow,
-    strip_terminal_controls,
-)
+from essay_writer.diagnostics import log_io, redaction
 from essay_writer.diagnostics.redaction import (
     DEBUG_WIPE_TOOL,
     LOG_FILENAME,
@@ -210,7 +205,7 @@ def _essay_id(value: object) -> str | None:
 def _text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(strip_terminal_controls(value).split())
+    cleaned = " ".join(log_io.strip_terminal_controls(value).split())
     return cleaned or None
 
 
@@ -318,7 +313,7 @@ def _read(path: Path) -> bytes | None:
     if not is_link(path) and not path.exists():
         return b""
     try:
-        return read_bytes_nofollow(path)
+        return log_io.read_bytes_nofollow(path)
     except OSError:
         return None
 
@@ -450,7 +445,7 @@ def debug_tail(sequence: str | None = None, limit: int = TAIL_LIMIT) -> int:
     if is_link(live) or not live.is_file():
         return 1
     try:
-        rows = read_json_lines_nofollow(live)
+        rows = log_io.read_json_lines_nofollow(live)
     except (OSError, UnicodeError):
         return 1
     if len(rows) < limit:
@@ -459,7 +454,7 @@ def debug_tail(sequence: str | None = None, limit: int = TAIL_LIMIT) -> int:
             return 1
         if rotated.is_file():
             try:
-                older = read_json_lines_nofollow(rotated)
+                older = log_io.read_json_lines_nofollow(rotated)
             except (OSError, UnicodeError):
                 return 1
             need = limit - len(rows)
@@ -468,7 +463,7 @@ def debug_tail(sequence: str | None = None, limit: int = TAIL_LIMIT) -> int:
     else:
         window = rows[-limit:]
     for row in window:
-        line = strip_terminal_controls(redact_text(render(row)))
+        line = log_io.strip_terminal_controls(redact_text(render(row)))
         if line:
             sys.stdout.write(line + "\n")
     return 0
