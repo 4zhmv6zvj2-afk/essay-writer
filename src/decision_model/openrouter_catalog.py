@@ -1,4 +1,4 @@
-"""Lazy OpenRouter Decisions API model discovery and credit gating (stdlib-only)."""
+"""Upfront OpenRouter Decisions API model discovery and credit gating (stdlib-only)."""
 
 from __future__ import annotations
 
@@ -62,8 +62,10 @@ def _parse_json_dict(raw_body: bytes, *, max_bytes: int) -> dict[str, Any] | Non
 def _parse_nonneg_decimal(value: object) -> Decimal | None:
     if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
-    if isinstance(value, str) and (not value or any(ch.isspace() for ch in value) or "_" in value):
-        return None
+    if isinstance(value, str):
+        v = value
+        if not v or len(v) > 64 or not v.isascii() or "_" in v or any(c.isspace() for c in v):
+            return None
     try:
         dec = Decimal(str(value)) if isinstance(value, float) else Decimal(value)
     except (InvalidOperation, ValueError, ArithmeticError):
@@ -85,28 +87,26 @@ def _paid_model_cost(pricing: object) -> Decimal | None:
         return None
     if any(v is not None and _parse_nonneg_decimal(v) is None for v in pricing.values()):
         return None
-    return prompt + completion
+    try:
+        total = prompt + completion
+    except ArithmeticError:
+        return None
+    return total if total > 0 else None
 
 
-def is_free_openrouter_model(
-    model_id: str,
-    pricing: Mapping[str, Any] | None = None,
-) -> bool:
-    """True when ``pricing`` proves exact zero cost, or (without pricing) ``:free`` suffix.
-
-    Explicit non-empty ``pricing`` always takes precedence over the ``:free`` suffix so a model
-    carrying nonzero, negative (``-1`` dynamic router), subnormal (``1e-400``), or malformed
-    pricing is never treated as free.
-    """
-    raw_pricing: object = pricing
-    if raw_pricing is not None:
-        if not isinstance(raw_pricing, Mapping):
+def is_free_openrouter_model(model_id: str, pricing: Mapping[str, Any] | None = None) -> bool:
+    """True when ``pricing`` proves exact zero cost, or (without pricing) ``:free`` suffix."""
+    raw: object = pricing
+    if raw is not None:
+        if not isinstance(raw, Mapping):
             return False
-        if raw_pricing:
+        if raw:
+            zero = _is_exact_zero_price
+            extra = (v for k, v in raw.items() if k not in {"prompt", "completion"})
             return (
-                "prompt" in raw_pricing
-                and "completion" in raw_pricing
-                and all(v is None or _is_exact_zero_price(v) for v in raw_pricing.values())
+                zero(raw.get("prompt"))
+                and zero(raw.get("completion"))
+                and all(v is None or zero(v) for v in extra)
             )
     return isinstance(model_id, str) and model_id.endswith(":free")
 
@@ -148,9 +148,7 @@ def parse_openrouter_decision_models(
             paid.append((_paid_model_cost(pricing), idx, mid))
 
     zero = Decimal(0)
-    paid.sort(
-        key=lambda entry: (entry[0] is None, entry[0] if entry[0] is not None else zero, entry[1])
-    )
+    paid.sort(key=lambda e: (e[0] is None, zero if e[0] is None else e[0], e[1]))
     free_capped = tuple(free[:max_models])
     paid_budget = max(0, max_models - len(free_capped))
     paid_capped = tuple(mid for _, _, mid in paid[:paid_budget])

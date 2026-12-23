@@ -1663,7 +1663,7 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
     )
     assert is_free_openrouter_model("vendor/zero", {"prompt": "0", "completion": "0.0"}) is True
     assert is_free_openrouter_model("vendor/zero-num", {"prompt": 0, "completion": 0.0}) is True
-    # Explicit pricing overrides :free suffix so billed/dynamic/underflow models are never treated as free.
+    # Explicit pricing overrides :free suffix so billed/dynamic/underflow/null models are never free.
     assert (
         is_free_openrouter_model("vendor/model:free", {"prompt": "0.005", "completion": "0.01"})
         is False
@@ -1678,12 +1678,23 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
     assert (
         is_free_openrouter_model("vendor/model:free", {"prompt": " 0", "completion": "0"}) is False
     )
+    assert (
+        is_free_openrouter_model(
+            "vendor/model:free", {"prompt": "0", "completion": "0", "request": None}
+        )
+        is True
+    )
     assert is_free_openrouter_model("vendor/model:free", "bad") is False  # type: ignore[arg-type]
-    # Dynamic router (-1), negative, NaN/Inf, bool, missing, or nonzero pricing rejected.
+    # Dynamic router (-1), negative, NaN/Inf, bool, missing, null, non-ASCII, or oversized rejected.
     for bad_pricing in (
         None,
         {},
         {"prompt": "0"},
+        {"prompt": None, "completion": None},
+        {"prompt": "0", "completion": None},
+        {"prompt": None, "completion": "0"},
+        {"prompt": "\u0660", "completion": "0"},
+        {"prompt": "0" * 65, "completion": "0"},
         {"prompt": "-1", "completion": "-1"},
         {"prompt": -1, "completion": 0},
         {"prompt": 0, "completion": "0.0001"},
@@ -1695,6 +1706,12 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
         {"prompt": "bad", "completion": "0"},
     ):
         assert is_free_openrouter_model("vendor/model", bad_pricing) is False
+    for null_pricing in (
+        {"prompt": None, "completion": None},
+        {"prompt": "0", "completion": None},
+        {"prompt": None, "completion": "0"},
+    ):
+        assert is_free_openrouter_model("vendor/model:free", null_pricing) is False
 
     # Catalog parsing: validates IDs, rejects URLs/traversal/no-slash, dedups, splits free/paid.
     raw_catalog = json.dumps(
@@ -1737,6 +1754,28 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
         }
     ).encode("utf-8")
     assert parse_openrouter_decision_models(sneaky_paid) == ((), ("vendor/sneaky:free",))
+
+    # Huge-exponent prices and zero-token/nonzero-fee models rank after positive-cost paid models.
+    edge_paid = json.dumps(
+        {
+            "data": [
+                {"id": "vendor/huge-exp", "pricing": {"prompt": "1e1000000", "completion": "0"}},
+                {
+                    "id": "vendor/sum-overflow",
+                    "pricing": {"prompt": "9e999999", "completion": "9e999999"},
+                },
+                {
+                    "id": "vendor/fee-only",
+                    "pricing": {"prompt": "0", "completion": "0", "request": "100"},
+                },
+                {"id": "vendor/positive", "pricing": {"prompt": "0.002", "completion": "0.003"}},
+            ]
+        }
+    ).encode("utf-8")
+    assert parse_openrouter_decision_models(edge_paid) == (
+        (),
+        ("vendor/positive", "vendor/huge-exp", "vendor/sum-overflow", "vendor/fee-only"),
+    )
 
     # Malformed, deeply nested, or oversized catalogs fail closed.
     assert parse_openrouter_decision_models(b"not-json") == ((), ())
@@ -2256,3 +2295,51 @@ def test_openrouter_warm_catalog_blocks_sneaky_free_override_on_zero_account() -
     posted_models.clear()
     assert rt.evaluate_decisions_with_meta("passage", q, model="vendor/sneaky:free") is None
     assert posted_models == []
+
+
+def test_openrouter_null_price_model_zero_balance_makes_no_post() -> None:
+    from decision_model.types import OPENROUTER_KEY_URL, OPENROUTER_MODELS_URL, OPENROUTER_URL
+
+    calls: list[tuple[str, str]] = []
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        calls.append((req.method, req.url))
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=json.dumps(
+                    {
+                        "data": [
+                            {
+                                "id": "vendor/null-price",
+                                "pricing": {"prompt": None, "completion": None},
+                            }
+                        ]
+                    }
+                ).encode("utf-8"),
+            )
+        if req.url == OPENROUTER_KEY_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"is_free_tier":true}}',
+            )
+        raise AssertionError(f"Unexpected POST on $0 account with null-priced model: {req.url}")
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("nullprice-zero")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    assert (
+        rt.evaluate_decisions_with_meta("passage", [DecisionQuestion("q1", "noul", "Ok?")]) is None
+    )
+    assert ("GET", OPENROUTER_MODELS_URL) in calls
+    assert ("GET", OPENROUTER_KEY_URL) in calls
+    assert all(url != OPENROUTER_URL for _, url in calls)
