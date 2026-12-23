@@ -148,14 +148,36 @@ def check_file_sizes(
     """Return human-readable violations for ``src/`` Python file-size policy."""
     ceilings = LEGACY_FILE_CEILINGS if legacy_ceilings is None else legacy_ceilings
     src_dir = root / "src"
+    if src_dir.is_symlink():
+        return [
+            "SYMLINK VIOLATION: src (symlinks under src/ are forbidden; replace with a real directory)"
+        ]
     if not src_dir.is_dir():
-        return [f"MISSING SRC DIRECTORY: {src_dir}"]
+        return [
+            f"MISSING SRC DIRECTORY: {src_dir} "
+            "(pass --root pointing to a repository root that contains src/)"
+        ]
 
     violations: list[str] = []
     seen: set[str] = set()
 
-    for dirpath, dirnames, filenames in os.walk(src_dir, topdown=True, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+    def _on_walk_error(exc: OSError) -> None:
+        if exc.filename is None:
+            exc_rel = str(src_dir)
+        else:
+            filename_str = os.fsdecode(exc.filename)
+            try:
+                exc_rel = Path(filename_str).relative_to(root).as_posix()
+            except ValueError:
+                exc_rel = filename_str
+        violations.append(
+            f"UNREADABLE DIRECTORY: {exc_rel}: {exc} (ensure the directory is readable)"
+        )
+
+    for dirpath, dirnames, filenames in os.walk(
+        src_dir, topdown=True, followlinks=False, onerror=_on_walk_error
+    ):
+        dirnames.sort()
         filenames.sort()
         base = Path(dirpath)
 
@@ -165,21 +187,26 @@ def check_file_sizes(
                 rel = dir_path.relative_to(root).as_posix()
                 violations.append(f"SYMLINK VIOLATION: {rel} (symlinks under src/ are forbidden)")
                 dirnames.remove(d)
+            elif d == "__pycache__":
+                dirnames.remove(d)
 
         for filename in filenames:
-            if not filename.endswith(".py"):
-                continue
             full_path = base / filename
             rel = full_path.relative_to(root).as_posix()
             if full_path.is_symlink():
                 violations.append(f"SYMLINK VIOLATION: {rel} (symlinks under src/ are forbidden)")
+                continue
+            if not filename.endswith(".py"):
                 continue
             if any(rel.startswith(prefix) for prefix in EXCLUDED_PREFIXES):
                 continue
             try:
                 text = full_path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
-                violations.append(f"UNREADABLE FILE: {rel}: {exc}")
+                violations.append(
+                    f"UNREADABLE FILE: {rel}: {exc} "
+                    "(ensure the file is readable UTF-8 Python source)"
+                )
                 continue
             line_count = len(text.splitlines())
             seen.add(rel)

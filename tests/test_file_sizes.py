@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -56,7 +57,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
     legacy_path = repo / "src" / "pkg" / "legacy.py"
     _write_lines(legacy_path, 520)
 
-    # Exact ceiling passes.
     assert (
         mod.check_file_sizes(
             repo,
@@ -66,7 +66,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
         == []
     )
 
-    # Growth by 1 line fails.
     _write_lines(legacy_path, 521)
     grew = mod.check_file_sizes(
         repo,
@@ -78,7 +77,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
         "OVERSIZED LEGACY FILE: src/pkg/legacy.py has 521 lines (ceiling 520; grew by 1)."
     )
 
-    # Shrink by 1 line above 500 fails and suggests exact lower ceiling.
     _write_lines(legacy_path, 519)
     shrunk = mod.check_file_sizes(
         repo,
@@ -89,7 +87,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
     assert shrunk[0].startswith("STALE LEGACY CEILING: src/pkg/legacy.py now has 519 lines")
     assert "to 519" in shrunk[0]
 
-    # Non-strict mode suppresses stale shrink notice.
     assert (
         mod.check_file_sizes(
             repo,
@@ -99,7 +96,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
         == []
     )
 
-    # Shrink to <= 500 fails and suggests removal.
     _write_lines(legacy_path, 500)
     under_limit = mod.check_file_sizes(
         repo,
@@ -112,7 +108,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
     )
     assert "Remove its entry" in under_limit[0]
 
-    # Missing file in legacy ceilings fails.
     missing = mod.check_file_sizes(
         repo,
         legacy_ceilings={
@@ -128,7 +123,6 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
         for line in missing
     )
 
-    # Ceiling <= 500 is invalid even when file matches it.
     _write_lines(legacy_path, 490)
     invalid = mod.check_file_sizes(
         repo,
@@ -142,14 +136,13 @@ def test_legacy_file_exact_growth_shrink_and_removal_ratchet(tmp_path: Path) -> 
 def test_vendor_excluded_symlinks_rejected_and_unreadable_handled(tmp_path: Path) -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
 
-    # Missing src/ directory.
     empty_root = tmp_path / "empty"
     empty_root.mkdir()
     missing_src = mod.check_file_sizes(empty_root, legacy_ceilings={})
     assert len(missing_src) == 1
     assert missing_src[0].startswith("MISSING SRC DIRECTORY:")
+    assert "pass --root pointing to a repository root that contains src/" in missing_src[0]
 
-    repo = tmp_path / "repo"
     outside = tmp_path / "outside"
     outside.mkdir()
     outside_py = outside / "big_outside.py"
@@ -157,13 +150,22 @@ def test_vendor_excluded_symlinks_rejected_and_unreadable_handled(tmp_path: Path
     outside_dir = outside / "linked_pkg"
     _write_lines(outside_dir / "nested.py", 700)
 
-    # Vendored file over 500 lines is excluded.
+    symlink_src_root = tmp_path / "symlink_src_root"
+    symlink_src_root.mkdir()
+    (symlink_src_root / "src").symlink_to(outside_dir, target_is_directory=True)
+    assert mod.check_file_sizes(symlink_src_root, legacy_ceilings={}) == [
+        "SYMLINK VIOLATION: src (symlinks under src/ are forbidden; replace with a real directory)"
+    ]
+
+    repo = tmp_path / "repo"
     _write_lines(repo / "src" / "essay_writer" / "_vendor" / "big.py", 600)
 
-    # Symlinked normal .py file, symlinked _vendor .py file, and symlinked dir.
     normal_link = repo / "src" / "pkg" / "link.py"
     normal_link.parent.mkdir(parents=True, exist_ok=True)
     normal_link.symlink_to(outside_py)
+
+    non_py_link = repo / "src" / "pkg" / "data.txt"
+    non_py_link.symlink_to(outside_py)
 
     vendor_link = repo / "src" / "essay_writer" / "_vendor" / "vendor_link.py"
     vendor_link.symlink_to(outside_py)
@@ -171,7 +173,9 @@ def test_vendor_excluded_symlinks_rejected_and_unreadable_handled(tmp_path: Path
     dir_link = repo / "src" / "pkg" / "linked_dir"
     dir_link.symlink_to(outside_dir, target_is_directory=True)
 
-    # Unreadable (invalid UTF-8) file.
+    pycache_link = repo / "src" / "pkg" / "__pycache__"
+    pycache_link.symlink_to(outside_dir, target_is_directory=True)
+
     bad_utf8 = repo / "src" / "pkg" / "bad_utf8.py"
     bad_utf8.write_bytes(b"\xff\xfe\x00invalid\n")
 
@@ -180,12 +184,37 @@ def test_vendor_excluded_symlinks_rejected_and_unreadable_handled(tmp_path: Path
         "SYMLINK VIOLATION: src/essay_writer/_vendor/vendor_link.py "
         "(symlinks under src/ are forbidden)"
     ) in violations
+    assert (
+        "SYMLINK VIOLATION: src/pkg/__pycache__ (symlinks under src/ are forbidden)" in violations
+    )
+    assert "SYMLINK VIOLATION: src/pkg/data.txt (symlinks under src/ are forbidden)" in violations
     assert "SYMLINK VIOLATION: src/pkg/link.py (symlinks under src/ are forbidden)" in violations
     assert "SYMLINK VIOLATION: src/pkg/linked_dir (symlinks under src/ are forbidden)" in violations
     assert not any("nested.py" in line for line in violations)
     assert not any("_vendor/big.py" in line for line in violations)
-    assert any(line.startswith("UNREADABLE FILE: src/pkg/bad_utf8.py:") for line in violations)
-    assert len(violations) == 4
+    unreadable_hits = [
+        line for line in violations if line.startswith("UNREADABLE FILE: src/pkg/bad_utf8.py:")
+    ]
+    assert len(unreadable_hits) == 1
+    assert "ensure the file is readable UTF-8 Python source" in unreadable_hits[0]
+    assert len(violations) == 6
+
+
+def test_unreadable_directory_is_reported(tmp_path: Path) -> None:
+    if os.name == "nt" or os.geteuid() == 0:
+        pytest.skip("POSIX non-root permissions required to test unreadable directory")
+    mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
+    repo = tmp_path / "unreadable_repo"
+    locked = repo / "src" / "pkg" / "locked"
+    _write_lines(locked / "hidden.py", 10)
+    os.chmod(locked, 0o000)
+    try:
+        violations = mod.check_file_sizes(repo, legacy_ceilings={}, strict_no_stale=True)
+    finally:
+        os.chmod(locked, 0o700)
+    assert len(violations) == 1
+    assert violations[0].startswith("UNREADABLE DIRECTORY: src/pkg/locked:")
+    assert "ensure the directory is readable" in violations[0]
 
 
 def test_cli_pass_and_fail_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
