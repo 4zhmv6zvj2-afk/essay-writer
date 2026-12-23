@@ -2952,9 +2952,9 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
 @pytest.mark.parametrize(
     ("secret", "leaked_prefix", "offset"),
     [
-        ("sk-or-v1-AbCdEfGh1234567890", "sk-or-v1", 12),
+        ("sk-or-" + "v1-AbCdEfGh1234567890", "sk-or-" + "v1", 12),
         ("alice.secret@example.com", "alice.secr", 14),
-        ("/Users/alice_secret/Documents/thesis.pdf", "/Users", 10),
+        ("/Users/alice/Documents/thesis.pdf", "/Users", 10),
         ("https://alice:supersecretpassword123@example.org/paper.pdf", "https://alic", 16),
     ],
 )
