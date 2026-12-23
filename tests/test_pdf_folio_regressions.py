@@ -16,13 +16,13 @@ from pathlib import Path
 
 from helpers import docx_citation_fields, harvard_cite, make_standard_pdf
 
+from essay_writer.citations.citation_grounding import page_span_printed
 from essay_writer.citations.cite_open import (
-    _extract_page_of,
-    _printed_numbers,
     extract_printed_page_map,
     open_for_citation,
-    page_span_printed,
 )
+from essay_writer.citations.pdf_folio_extract import extract_page_of as _extract_page_of
+from essay_writer.citations.pdf_folio_verify import printed_numbers as _printed_numbers
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import (

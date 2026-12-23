@@ -20,12 +20,10 @@ from pathlib import Path
 
 from helpers import make_standard_pdf
 
-from essay_writer.citations.cite_open import (
-    _extract_page_of,
-    _printed_numbers,
-    open_for_citation,
-    publication_year,
-)
+from essay_writer.citations.cite_open import open_for_citation
+from essay_writer.citations.pdf_folio_extract import extract_page_of as _extract_page_of
+from essay_writer.citations.pdf_folio_verify import printed_numbers as _printed_numbers
+from essay_writer.citations.pdf_metadata import publication_year
 from essay_writer.domain.ir import (
     EvidenceCatalog,
     EvidenceRecord,

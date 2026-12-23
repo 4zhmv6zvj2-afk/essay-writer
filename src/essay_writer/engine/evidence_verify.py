@@ -17,15 +17,15 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
 
+from essay_writer.citations.citation_grounding import page_span_printed
 from essay_writer.citations.cite_open import (
     extract_printed_page_index_map,
     extract_printed_page_map,
-    extract_printed_page_visual_metrics,
     open_for_citation,
-    page_span_printed,
-    pdf_magic,
     read_gathered_text,
 )
+from essay_writer.citations.pdf_gaps import pdf_magic
+from essay_writer.citations.pdf_visual import extract_printed_page_visual_metrics
 from essay_writer.domain.ir import (
     AssignmentContract,
     EvidenceCatalog,

@@ -30,12 +30,12 @@ from docx.shared import Inches, Pt
 
 from essay_writer.citations.annotation_prose import annotation_note_issue, prose_issues
 from essay_writer.citations.camp_cite_adapter import format_reference_for_style
-from essay_writer.citations.cite_open import (
+from essay_writer.citations.citation_grounding import (
     apply_citation_year,
     apply_opened_citation,
-    pdf_magic,
-    read_gathered_text,
 )
+from essay_writer.citations.cite_open import read_gathered_text
+from essay_writer.citations.pdf_gaps import pdf_magic
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import saved_sources as _saved_sources

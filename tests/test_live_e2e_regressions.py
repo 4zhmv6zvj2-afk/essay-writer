@@ -9,13 +9,17 @@ import pytest
 from docx import Document
 from helpers import setup_workspace, write_standard_pdf
 
-from essay_writer.citations.cite_open import (
-    _edge_folio_tokens,
-    _extract_acm_edge_folio,
-    _extract_page_of,
-    _printed_numbers,
-    open_for_citation,
+from essay_writer.citations.cite_open import open_for_citation
+from essay_writer.citations.pdf_folio_extract import (
+    edge_folio_tokens as _edge_folio_tokens,
 )
+from essay_writer.citations.pdf_folio_extract import (
+    extract_acm_edge_folio as _extract_acm_edge_folio,
+)
+from essay_writer.citations.pdf_folio_extract import (
+    extract_page_of as _extract_page_of,
+)
+from essay_writer.citations.pdf_folio_verify import printed_numbers as _printed_numbers
 from essay_writer.domain.claim_audit import find_unanchored_citations
 from essay_writer.domain.ir import (
     AssignmentContract,

@@ -15,7 +15,14 @@ from typing import Any, ClassVar
 import pytest
 from helpers import open_sequence, store_confirmed_question, write_upload
 
-from essay_writer.citations import annotation_prose, cite_open, not_in_sources
+from essay_writer.citations import (
+    annotation_prose,
+    citation_grounding,
+    cite_open,
+    not_in_sources,
+    pdf_cache,
+    pdf_extract,
+)
 from essay_writer.research import (
     download_state,
     downloads,
@@ -622,7 +629,7 @@ def test_hot_path_pdf_cache_reuse_and_single_open_bounds(workspace, monkeypatch)
     )
 
     extract_calls = 0
-    real_extract = cite_open.extract_pdf_pages
+    real_extract = pdf_extract.extract_pdf_pages
 
     def spy_extract(data: bytes) -> list[str]:
         nonlocal extract_calls
@@ -637,7 +644,7 @@ def test_hot_path_pdf_cache_reuse_and_single_open_bounds(workspace, monkeypatch)
         open_calls += 1
         return real_open(path, essay_id)
 
-    monkeypatch.setattr(cite_open, "extract_pdf_pages", spy_extract)
+    monkeypatch.setattr(pdf_extract, "extract_pdf_pages", spy_extract)
     monkeypatch.setattr(not_in_sources, "open_for_citation", spy_open)
 
     raw_src = {
@@ -691,19 +698,19 @@ def test_hot_path_pdf_cache_reuse_and_single_open_bounds(workspace, monkeypatch)
 
     # in_text_page_issues memoizes printed_pages_for per source across repeated page citations.
     printed_calls = 0
-    real_printed = cite_open.printed_pages_for
+    real_printed = citation_grounding.printed_pages_for
 
     def spy_printed(source: dict[str, Any], essay_id: str | None = None) -> tuple[str, ...] | None:
         nonlocal printed_calls
         printed_calls += 1
         return real_printed(source, essay_id)
 
-    monkeypatch.setattr(cite_open, "printed_pages_for", spy_printed)
+    monkeypatch.setattr(citation_grounding, "printed_pages_for", spy_printed)
     sections = [
         {"body": "First point (Smith, 2022, p. 14) and second (Smith, 2022, p. 15)."},
         {"body": "Smith (2022, p. 14) reiterates the flow rate."},
     ]
-    assert cite_open.in_text_page_issues(sections, [kept], essay_id=seq) == []
+    assert citation_grounding.in_text_page_issues(sections, [kept], essay_id=seq) == []
     assert printed_calls == 1
     assert extract_calls == 1
 
@@ -769,18 +776,18 @@ def test_same_stem_pdfs_in_different_subdirectories_do_not_collide_in_cache(work
         target.write_bytes(_make_pdf([text]))
 
     extract_calls = 0
-    real_extract = cite_open.extract_pdf_pages
+    real_extract = pdf_extract.extract_pdf_pages
 
     def spy_extract(data: bytes) -> list[str]:
         nonlocal extract_calls
         extract_calls += 1
         return real_extract(data)
 
-    monkeypatch.setattr(cite_open, "extract_pdf_pages", spy_extract)
+    monkeypatch.setattr(pdf_extract, "extract_pdf_pages", spy_extract)
 
-    p_top = cite_open.cached_pdf_text_path(seq, top_pdf)
-    p_a = cite_open.cached_pdf_text_path(seq, sub_a)
-    p_b = cite_open.cached_pdf_text_path(seq, sub_b)
+    p_top = pdf_cache.cached_pdf_text_path(seq, top_pdf)
+    p_a = pdf_cache.cached_pdf_text_path(seq, sub_a)
+    p_b = pdf_cache.cached_pdf_text_path(seq, sub_b)
     assert p_top is not None and p_a is not None and p_b is not None
     assert len({p_top, p_a, p_b}) == 3
     assert p_top.name == "paper.txt"

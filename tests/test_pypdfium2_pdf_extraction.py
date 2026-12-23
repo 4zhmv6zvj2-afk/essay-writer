@@ -8,7 +8,7 @@ from pathlib import Path
 
 from helpers import make_standard_pdf, open_sequence, unquoted_exact
 
-from essay_writer.citations import cite_open
+from essay_writer.citations import cite_open, pdf_extract, pdf_folio_extract, pdf_gaps
 from essay_writer.citations.cite_open import read_gathered_text
 
 # Pre-built AES-128 (ISO 32000-1 V=4/R=4) owner-locked PDF with an empty user password
@@ -277,7 +277,7 @@ def test_aes128_nonempty_user_password_does_not_leak_ciphertext(tmp_path: Path) 
     opened = cite_open.open_for_citation(pdf_path)
     assert opened.text == ""
     assert opened.unquoted is True
-    gaps_path = tmp_path / cite_open.GAPS_NAME
+    gaps_path = tmp_path / pdf_gaps.GAPS_NAME
     assert gaps_path.is_file()
     gaps = json.loads(gaps_path.read_text(encoding="utf-8"))["gaps"]
     assert any(
@@ -293,7 +293,7 @@ def test_normalize_page_text_handles_ligatures_line_endings_and_diacritics() -> 
         "o\ufb00shore tra\ufb03c ba\ufb04es\r"
         "Soft\u00adhyphen and M\u00a8uller and Mu\u0308ller \u2014 \u201cexact\u201d; it's 2\u00b2."
     )
-    cleaned = cite_open._normalize_page_text(raw)
+    cleaned = pdf_extract.normalize_page_text(raw)
     assert cleaned == (
         "Efficient flows\n"
         "offshore traffic baffles\n"
@@ -401,7 +401,7 @@ def test_blank_pages_recorded_in_pdf_read_gaps_and_unquoted(tmp_path: Path) -> N
     assert "Mixed layout" in opened.text
     assert "Closing discussion on throughput." in opened.text
     assert opened.unquoted is True
-    gaps_path = tmp_path / cite_open.GAPS_NAME
+    gaps_path = tmp_path / pdf_gaps.GAPS_NAME
     assert gaps_path.is_file()
     gaps = json.loads(gaps_path.read_text(encoding="utf-8"))["gaps"]
     assert any(
@@ -419,14 +419,14 @@ def test_page_and_char_caps_and_corrupted_bytes_are_bounded(tmp_path: Path, monk
         _standard_pages_pdf([[f"Page {i} body content for testing caps."] for i in range(1, 6)])
     )
 
-    monkeypatch.setattr(cite_open, "MAX_PDF_PAGES", 3)
-    pages = cite_open.extract_pdf_pages(pdf_path.read_bytes())
+    monkeypatch.setattr(pdf_extract, "MAX_PDF_PAGES", 3)
+    pages = pdf_extract.extract_pdf_pages(pdf_path.read_bytes())
     assert len(pages) == 3
     assert "Page 3" in pages[2]
 
-    monkeypatch.setattr(cite_open, "MAX_PDF_PAGES", 512)
-    monkeypatch.setattr(cite_open, "MAX_DOC_TEXT_CHARS", 25)
-    capped_pages = cite_open.extract_pdf_pages(pdf_path.read_bytes())
+    monkeypatch.setattr(pdf_extract, "MAX_PDF_PAGES", 512)
+    monkeypatch.setattr(pdf_extract, "MAX_DOC_TEXT_CHARS", 25)
+    capped_pages = pdf_extract.extract_pdf_pages(pdf_path.read_bytes())
     assert sum(len(page) for page in capped_pages) <= 25
 
     corrupt_path = tmp_path / "corrupt.pdf"
@@ -484,19 +484,19 @@ def _build_positioned_test_pdf(pages: list[list[tuple[int, int, str]]]) -> bytes
 
 def test_non_pdf_corrupt_encrypt_and_symlink_ancestor_security(tmp_path: Path) -> None:
     html_fake_pdf = b"<html><body>(fabricated academic quote here) BT Tj</body></html>"
-    assert cite_open.extract_pdf_pages(html_fake_pdf) == [""]
+    assert pdf_extract.extract_pdf_pages(html_fake_pdf) == [""]
 
     corrupt_encrypted = b"%PDF-1.6\n1 0 obj << /Encrypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
-    assert cite_open.extract_pdf_pages(corrupt_encrypted) == [""]
+    assert pdf_extract.extract_pdf_pages(corrupt_encrypted) == [""]
 
     hex_encrypted = b"%PDF-1.6\n1 0 obj << /Enc#72ypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
-    assert cite_open.extract_pdf_pages(hex_encrypted) == [""]
+    assert pdf_extract.extract_pdf_pages(hex_encrypted) == [""]
 
     hex_encrypted_first = b"%PDF-1.6\n1 0 obj << /#45ncrypt 2 0 R >> (CIPHER_TOKEN) BT Tj endobj"
-    assert cite_open.extract_pdf_pages(hex_encrypted_first) == [""]
+    assert pdf_extract.extract_pdf_pages(hex_encrypted_first) == [""]
 
     polyglot_html = b"%PDF-1.4\n<html><body>(fabricated academic quote)</body></html>"
-    assert cite_open.extract_pdf_pages(polyglot_html) == [""]
+    assert pdf_extract.extract_pdf_pages(polyglot_html) == [""]
 
     real_dir = tmp_path / "real_docs"
     real_dir.mkdir()
@@ -517,7 +517,7 @@ def test_non_pdf_corrupt_encrypt_and_symlink_ancestor_security(tmp_path: Path) -
 
 def test_pdf_typography_normalization_and_two_column_order_with_negatives(tmp_path: Path) -> None:
     assert (
-        cite_open._normalize_page_text("\u017fample\u202ftext\u2009\ufb05ow") == "sample text stow"
+        pdf_extract.normalize_page_text("\u017fample\u202ftext\u2009\ufb05ow") == "sample text stow"
     )
 
     two_col_pdf = tmp_path / "two_col.pdf"
@@ -579,7 +579,9 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         "Journal of Transport 18(2)\nKerr (2023) Freight\nBody one.\ndoi:10.1000/jrt.1\n14",
         "Journal of Transport 18(2)\nKerr (2023) Freight\nBody two.\ndoi:10.1000/jrt.1\n15",
     ]
-    stripped_two = cite_open.strip_repeated_edge_headers(two_pages, printed_pages=("14", "15"))
+    stripped_two = pdf_folio_extract.strip_repeated_edge_headers(
+        two_pages, printed_pages=("14", "15")
+    )
     assert "Journal of Transport 18(2)" not in stripped_two
     assert "doi:10.1000/jrt.1" not in stripped_two
     assert "Body one." in stripped_two and "Body two." in stripped_two
@@ -590,7 +592,7 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         "Maritime Logistics   103\nPage three prose.\nCopyright 2023 Press",
         "104   M. Kerr\nPage four prose.\nCopyright 2023 Press",
     ]
-    stripped_alt = cite_open.strip_repeated_edge_headers(
+    stripped_alt = pdf_folio_extract.strip_repeated_edge_headers(
         alt_pages, printed_pages=("101", "102", "103", "104")
     )
     assert "102   M. Kerr" not in stripped_alt
@@ -602,7 +604,7 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         "Journal A\nAuthors A\nDOI: 10.1000/xyz.1\nUnique body two.\n22",
         "Journal A\nAuthors A\nDOI: 10.1000/xyz.1\nUnique body three.\n23",
     ]
-    stripped_doi = cite_open.strip_repeated_edge_headers(
+    stripped_doi = pdf_folio_extract.strip_repeated_edge_headers(
         doi_pages, printed_pages=("21", "22", "23")
     )
     assert "DOI: 10.1000/xyz.1" not in stripped_doi
@@ -613,7 +615,7 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         "Journal B\nAuthors B\nThe cohort responded consistently.\nBody two.\n32",
         "Journal B\nAuthors B\nThe cohort responded consistently.\nBody three.\n33",
     ]
-    stripped_prose = cite_open.strip_repeated_edge_headers(
+    stripped_prose = pdf_folio_extract.strip_repeated_edge_headers(
         prose_pages, printed_pages=("31", "32", "33")
     )
     assert stripped_prose.count("The cohort responded consistently.") == 3
@@ -623,7 +625,7 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         "Findings remained stable.\nSecond line.\nMiddle one.\nFourth line.\nFifth line.",
         "Findings remained stable.\nSecond line.\nMiddle two.\nFourth line.\nFifth line.",
     ]
-    stripped_two_prose = cite_open.strip_repeated_edge_headers(two_page_prose)
+    stripped_two_prose = pdf_folio_extract.strip_repeated_edge_headers(two_page_prose)
     assert stripped_two_prose.count("Findings remained stable.") == 2
 
     # Negative control: alternating sentence-ending prose lines are NOT stripped as headers.
@@ -633,7 +635,7 @@ def test_running_headers_two_page_alternating_doi_and_prose_negative() -> None:
         "The cohort improved overall.\nBody three.\n3",
         "Controls stayed flat.\nBody four.\n4",
     ]
-    stripped_alt_prose = cite_open.strip_repeated_edge_headers(
+    stripped_alt_prose = pdf_folio_extract.strip_repeated_edge_headers(
         alt_prose, printed_pages=("1", "2", "3", "4")
     )
     assert stripped_alt_prose.count("The cohort improved overall.") == 2

@@ -9,12 +9,10 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from essay_writer.citations.cite_open import (
-    MAX_PAGE_IMAGE_PDF_BYTES,
-    PDFIUM_LOCK,
-    cached_pdf_text_path,
-    read_gathered_text,
-)
+from essay_writer.citations.cite_open import read_gathered_text
+from essay_writer.citations.pdf_cache import cached_pdf_text_path
+from essay_writer.citations.pdf_extract import PDFIUM_LOCK
+from essay_writer.citations.pdf_gaps import MAX_PAGE_IMAGE_PDF_BYTES
 from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.research.databases import database_view
 from essay_writer.research.saved_sources import writer_sources_lines

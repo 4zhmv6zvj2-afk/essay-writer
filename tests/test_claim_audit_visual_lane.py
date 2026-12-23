@@ -272,7 +272,7 @@ def test_cite_open_page_index_map_and_in_memory_png_render_zero_disk_writes(
 ) -> None:
     from helpers import make_standard_pdf
 
-    from essay_writer.citations import cite_open
+    from essay_writer.citations import cite_open, pdf_visual
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
     from essay_writer.workspace.fingerprint import file_sha256
@@ -323,7 +323,7 @@ def test_cite_open_page_index_map_and_in_memory_png_render_zero_disk_writes(
     assert cite_open.extract_printed_page_index_map(txt_path, essay_id=seq_id) == {}
     assert cite_open.extract_printed_page_index_map(outside_pdf, essay_id=seq_id) == {}
 
-    png_bytes = cite_open.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id)
+    png_bytes = pdf_visual.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id)
     assert png_bytes is not None
     assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
     assert b"IHDR" in png_bytes and b"IDAT" in png_bytes and b"IEND" in png_bytes
@@ -331,14 +331,14 @@ def test_cite_open_page_index_map_and_in_memory_png_render_zero_disk_writes(
     assert len(png_bytes) <= 1_200_000
 
     assert (
-        cite_open.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id, max_png_bytes=32) is None
+        pdf_visual.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id, max_png_bytes=32) is None
     )
-    assert cite_open.render_pdf_page_png_bytes(pdf_path, -1, essay_id=seq_id) is None
-    assert cite_open.render_pdf_page_png_bytes(pdf_path, 99, essay_id=seq_id) is None
-    assert cite_open.render_pdf_page_png_bytes(pdf_path, True, essay_id=seq_id) is None  # type: ignore[arg-type]
-    assert cite_open.render_pdf_page_png_bytes(symlink_pdf, 0, essay_id=seq_id) is None
-    assert cite_open.render_pdf_page_png_bytes(txt_path, 0, essay_id=seq_id) is None
-    assert cite_open.render_pdf_page_png_bytes(outside_pdf, 0, essay_id=seq_id) is None
+    assert pdf_visual.render_pdf_page_png_bytes(pdf_path, -1, essay_id=seq_id) is None
+    assert pdf_visual.render_pdf_page_png_bytes(pdf_path, 99, essay_id=seq_id) is None
+    assert pdf_visual.render_pdf_page_png_bytes(pdf_path, True, essay_id=seq_id) is None  # type: ignore[arg-type]
+    assert pdf_visual.render_pdf_page_png_bytes(symlink_pdf, 0, essay_id=seq_id) is None
+    assert pdf_visual.render_pdf_page_png_bytes(txt_path, 0, essay_id=seq_id) is None
+    assert pdf_visual.render_pdf_page_png_bytes(outside_pdf, 0, essay_id=seq_id) is None
 
     good_sha = file_sha256(pdf_path)
     catalog = EvidenceCatalog(
@@ -417,7 +417,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
 ) -> None:
     from helpers import make_standard_pdf
 
-    from essay_writer.citations import cite_open
+    from essay_writer.citations import pdf_visual
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
@@ -489,7 +489,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
     low_ms = _build_manuscript(seq_id, (low_sec,), title="SECRET MANUSCRIPT TITLE")
 
     render_calls: list[tuple[str, int]] = []
-    real_extract = cite_open.extract_pdf_page_visual_attachment
+    real_extract = pdf_visual.extract_pdf_page_visual_attachment
 
     def spy_extract(
         path: Path, page_index: int, *, essay_id: str | None = None, max_bytes: int = 1_200_000
@@ -1060,7 +1060,7 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
 
     import pypdfium2 as pdfium
 
-    from essay_writer.citations import cite_open
+    from essay_writer.citations import pdf_slice, pdf_visual
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_visual_metrics
     from essay_writer.workspace.fingerprint import file_sha256
@@ -1078,7 +1078,7 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
     symlink_pdf = sources_dir / "escape-rich.pdf"
     symlink_pdf.symlink_to(outside_pdf)
 
-    metrics = cite_open.extract_printed_page_visual_metrics(pdf_path, essay_id=seq_id)
+    metrics = pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id=seq_id)
     assert set(metrics.keys()) == {"10", "11", "12"}
     p10_idx, p10_chars, p10_ratio, p10_vis = metrics["10"]
     p11_idx, p11_chars, p11_ratio, p11_vis = metrics["11"]
@@ -1086,8 +1086,8 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
     assert p10_idx == 0 and p10_chars >= 150 and p10_ratio == 0.0 and p10_vis is False
     assert p11_idx == 1 and p11_chars >= 150 and p11_ratio > 0.25 and p11_vis is True
     assert p12_idx == 2 and p12_chars >= 150 and p12_ratio == 0.0 and p12_vis is True
-    assert cite_open.extract_printed_page_visual_metrics(symlink_pdf, essay_id=seq_id) == {}
-    assert cite_open.extract_printed_page_visual_metrics(outside_pdf, essay_id=seq_id) == {}
+    assert pdf_visual.extract_printed_page_visual_metrics(symlink_pdf, essay_id=seq_id) == {}
+    assert pdf_visual.extract_printed_page_visual_metrics(outside_pdf, essay_id=seq_id) == {}
 
     cat = EvidenceCatalog(
         records=(
@@ -1115,7 +1115,7 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
     assert set(paths_v.keys()) == {"S1"}
     assert set(metrics_v["S1"].keys()) == {"10", "11", "12"}
 
-    sliced = cite_open.slice_pdf_page_bytes(pdf_path, 1, essay_id=seq_id)
+    sliced = pdf_slice.slice_pdf_page_bytes(pdf_path, 1, essay_id=seq_id)
     assert sliced is not None
     assert sliced.startswith(b"%PDF-")
     assert len(sliced) <= 1_200_000
@@ -1133,15 +1133,15 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
     finally:
         chk.close()
 
-    assert cite_open.slice_pdf_page_bytes(pdf_path, 1, essay_id=seq_id, max_pdf_bytes=32) is None
-    assert cite_open.slice_pdf_page_bytes(symlink_pdf, 1, essay_id=seq_id) is None
-    assert cite_open.slice_pdf_page_bytes(outside_pdf, 1, essay_id=seq_id) is None
-    assert cite_open.slice_pdf_page_bytes(pdf_path, -1, essay_id=seq_id) is None
+    assert pdf_slice.slice_pdf_page_bytes(pdf_path, 1, essay_id=seq_id, max_pdf_bytes=32) is None
+    assert pdf_slice.slice_pdf_page_bytes(symlink_pdf, 1, essay_id=seq_id) is None
+    assert pdf_slice.slice_pdf_page_bytes(outside_pdf, 1, essay_id=seq_id) is None
+    assert pdf_slice.slice_pdf_page_bytes(pdf_path, -1, essay_id=seq_id) is None
 
-    assert cite_open.slice_pdf_page_bytes(pdf_path, 2, essay_id=seq_id) is None
-    att_clean = cite_open.extract_pdf_page_visual_attachment(pdf_path, 1, essay_id=seq_id)
+    assert pdf_slice.slice_pdf_page_bytes(pdf_path, 2, essay_id=seq_id) is None
+    att_clean = pdf_visual.extract_pdf_page_visual_attachment(pdf_path, 1, essay_id=seq_id)
     assert att_clean is not None and att_clean[0] == "application/pdf"
-    att_annot = cite_open.extract_pdf_page_visual_attachment(pdf_path, 2, essay_id=seq_id)
+    att_annot = pdf_visual.extract_pdf_page_visual_attachment(pdf_path, 2, essay_id=seq_id)
     assert att_annot is not None and att_annot[0] == "image/png"
     png_bytes = att_annot[1]
     assert png_bytes.startswith(b"\x89PNG\r\n\x1a\n")
@@ -1167,12 +1167,12 @@ def test_visual_page_metrics_pdf_slicing_annotation_rejection_and_sub_filtered_p
     assert len(raw_scanlines) == height * stride
     assert all(raw_scanlines[row * stride] == 1 for row in range(height))
 
-    assert cite_open._MULTIMODAL_RENDER_DPIS == (140, 110)
-    assert min(cite_open._MULTIMODAL_RENDER_DPIS) >= 110
-    png_110 = cite_open.render_pdf_page_png_bytes(pdf_path, 2, essay_id=seq_id)
+    assert pdf_visual.MULTIMODAL_RENDER_DPIS == (140, 110)
+    assert min(pdf_visual.MULTIMODAL_RENDER_DPIS) >= 110
+    png_110 = pdf_visual.render_pdf_page_png_bytes(pdf_path, 2, essay_id=seq_id)
     assert png_110 is not None
     assert (
-        cite_open.render_pdf_page_png_bytes(
+        pdf_visual.render_pdf_page_png_bytes(
             pdf_path, 2, essay_id=seq_id, max_png_bytes=max(1, len(png_110) // 4)
         )
         is None
@@ -1508,7 +1508,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
 def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded_save(
     workspace: Path,
 ) -> None:
-    from essay_writer.citations import cite_open
+    from essay_writer.citations import pdf_slice, pdf_visual
     from essay_writer.workspace.paths import work_dir
 
     seq_id = "URB9630-1"
@@ -1521,9 +1521,9 @@ def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded
     freetext_pdf = sources_dir / "freetext.pdf"
     freetext_pdf.write_bytes(_make_single_page_pdf_variant(with_freetext_ap=True))
 
-    clean_png = cite_open.render_pdf_page_png_bytes(clean_pdf, 0, essay_id=seq_id)
+    clean_png = pdf_visual.render_pdf_page_png_bytes(clean_pdf, 0, essay_id=seq_id)
     assert clean_png is not None
-    att_freetext = cite_open.extract_pdf_page_visual_attachment(freetext_pdf, 0, essay_id=seq_id)
+    att_freetext = pdf_visual.extract_pdf_page_visual_attachment(freetext_pdf, 0, essay_id=seq_id)
     assert att_freetext is not None
     assert att_freetext[0] == "image/png"
     assert att_freetext[1] == clean_png
@@ -1536,12 +1536,12 @@ def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded
     ):
         variant_pdf = sources_dir / f"{label}.pdf"
         variant_pdf.write_bytes(_make_single_page_pdf_variant(**kwargs))
-        assert cite_open.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
-        att = cite_open.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
+        assert pdf_slice.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
+        att = pdf_visual.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
         assert att is not None and att[0] == "image/png", label
 
-    assert cite_open._MAX_VISUAL_FORM_DEPTH <= 4
-    assert cite_open._MAX_VISUAL_TRAVERSAL_OBJECTS <= 16_384
+    assert pdf_visual.MAX_VISUAL_FORM_DEPTH <= 4
+    assert pdf_visual.MAX_VISUAL_TRAVERSAL_OBJECTS <= 16_384
     dag_objs: list[bytes] = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -1585,21 +1585,21 @@ def test_cite_open_security_hardening_annots_hidden_tokens_dag_bound_and_bounded
     )
     dag_pdf = sources_dir / "form-dag.pdf"
     dag_pdf.write_bytes(bytes(dag_out))
-    dag_metrics = cite_open.extract_printed_page_visual_metrics(dag_pdf, essay_id=seq_id)
+    dag_metrics = pdf_visual.extract_printed_page_visual_metrics(dag_pdf, essay_id=seq_id)
     assert "10" in dag_metrics and dag_metrics["10"][0] == 0
 
-    writer = cite_open._BoundedBytesWriter(max_bytes=64)
+    writer = pdf_slice.BoundedBytesWriter(max_bytes=64)
     assert writer.write(b"a" * 32) == 32
     assert writer.getvalue() == b"a" * 32
-    with pytest.raises(cite_open._ByteLimitExceeded):
+    with pytest.raises(pdf_slice.ByteLimitExceeded):
         writer.write(b"b" * 33)
     assert writer.exceeded is True
     assert writer.getvalue() == b""
 
     big_pdf = sources_dir / "big-incompressible.pdf"
     big_pdf.write_bytes(_make_single_page_pdf_variant(incompressible_image_bytes=180_000))
-    assert cite_open.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000) is None
-    att_big = cite_open.extract_pdf_page_visual_attachment(
+    assert pdf_slice.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000) is None
+    att_big = pdf_visual.extract_pdf_page_visual_attachment(
         big_pdf, 0, essay_id=seq_id, max_bytes=1_200_000
     )
     assert att_big is not None and att_big[0] == "application/pdf"
@@ -1611,7 +1611,7 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
 ) -> None:
     import ctypes
 
-    from essay_writer.citations import cite_open
+    from essay_writer.citations import pdf_slice, pdf_visual
     from essay_writer.workspace.paths import work_dir
 
     seq_id = "URB9631-1"
@@ -1622,10 +1622,10 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     token_pixels = b"/AA /JS /EF /Metadata /PieceInfo "
     clean_img_pdf = sources_dir / "clean-image-tokens.pdf"
     clean_img_pdf.write_bytes(_make_single_page_pdf_variant(raw_image_stream_payload=token_pixels))
-    sliced = cite_open.slice_pdf_page_bytes(clean_img_pdf, 0, essay_id=seq_id)
+    sliced = pdf_slice.slice_pdf_page_bytes(clean_img_pdf, 0, essay_id=seq_id)
     assert sliced is not None
     assert token_pixels in sliced
-    att_clean = cite_open.extract_pdf_page_visual_attachment(clean_img_pdf, 0, essay_id=seq_id)
+    att_clean = pdf_visual.extract_pdf_page_visual_attachment(clean_img_pdf, 0, essay_id=seq_id)
     assert att_clean is not None and att_clean[0] == "application/pdf"
 
     for label, kwargs in (
@@ -1636,8 +1636,8 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     ):
         variant_pdf = sources_dir / f"struct-{label}.pdf"
         variant_pdf.write_bytes(_make_single_page_pdf_variant(**kwargs))
-        assert cite_open.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
-        att = cite_open.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
+        assert pdf_slice.slice_pdf_page_bytes(variant_pdf, 0, essay_id=seq_id) is None, label
+        att = pdf_visual.extract_pdf_page_visual_attachment(variant_pdf, 0, essay_id=seq_id)
         assert att is not None and att[0] == "image/png", label
 
     tail_after_fake_stream = (
@@ -1727,14 +1727,14 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         ),
     )
     for label, raw_pdf in bypass_samples:
-        stripped = cite_open._strip_verified_pdf_stream_bodies(raw_pdf)
-        assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped) is not None, label
+        stripped = pdf_slice.strip_verified_pdf_stream_bodies(raw_pdf)
+        assert pdf_slice.FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped) is not None, label
 
     font_stream_pdf = (
         b"%PDF-1.7\n1 0 obj\n<< /Length1 9000 /Length 7 >>\nstream\n/AA /JS\rendstream\nendobj\n"
     )
-    stripped_font = cite_open._strip_verified_pdf_stream_bodies(font_stream_pdf)
-    assert cite_open._FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped_font) is None
+    stripped_font = pdf_slice.strip_verified_pdf_stream_bodies(font_stream_pdf)
+    assert pdf_slice.FORBIDDEN_SLICE_PDF_TOKENS_RE.search(stripped_font) is None
 
     bypass_by_label = dict(bypass_samples)
     base_clean = sources_dir / "clean-fallback-target.pdf"
@@ -1749,12 +1749,12 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
         poisoned_slice = bypass_by_label[label]
         with monkeypatch.context() as mp:
             mp.setattr(
-                cite_open,
-                "_save_pdf_bounded",
+                pdf_slice,
+                "save_pdf_bounded",
                 lambda _doc, *, max_bytes, _payload=poisoned_slice: _payload,
             )
-            assert cite_open.slice_pdf_page_bytes(base_clean, 0, essay_id=seq_id) is None, label
-            att = cite_open.extract_pdf_page_visual_attachment(base_clean, 0, essay_id=seq_id)
+            assert pdf_slice.slice_pdf_page_bytes(base_clean, 0, essay_id=seq_id) is None, label
+            att = pdf_visual.extract_pdf_page_visual_attachment(base_clean, 0, essay_id=seq_id)
             assert att is not None and att[0] == "image/png", label
 
     big_pdf = sources_dir / "big-precheck.pdf"
@@ -1769,7 +1769,7 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     with monkeypatch.context() as mp:
         mp.setattr(ctypes, "string_at", tracking_string_at)
         assert (
-            cite_open.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000)
+            pdf_slice.slice_pdf_page_bytes(big_pdf, 0, essay_id=seq_id, max_pdf_bytes=40_000)
             is None
         )
     assert sum(copied_sizes) <= 40_000
@@ -1789,8 +1789,8 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
 
     with monkeypatch.context() as mp:
         mp.setattr(ctypes, "string_at", forbid_string_at)
-        mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_null_ptr)
-        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None
+        mp.setattr(pdf_slice.pdfium.raw, "FPDF_SaveAsCopy", fake_save_null_ptr)
+        assert pdf_slice.save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None
     assert null_string_at_calls == 0
 
     class _FakeFileWrite:
@@ -1807,9 +1807,9 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     with monkeypatch.context() as mp:
         mp.setattr(ctypes, "string_at", forbid_string_at)
         mp.setattr(ctypes, "byref", lambda obj: obj)
-        mp.setattr(cite_open.pdfium.raw, "FPDF_FILEWRITE", _FakeFileWrite)
-        mp.setattr(cite_open.pdfium.raw, "FPDF_SaveAsCopy", fake_save_neg_len)
-        assert cite_open._save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None
+        mp.setattr(pdf_slice.pdfium.raw, "FPDF_FILEWRITE", _FakeFileWrite)
+        mp.setattr(pdf_slice.pdfium.raw, "FPDF_SaveAsCopy", fake_save_neg_len)
+        assert pdf_slice.save_pdf_bounded(SimpleNamespace(raw=None), max_bytes=128) is None
     assert neg_rc == [0]
     assert null_string_at_calls == 0
 
@@ -1921,7 +1921,7 @@ def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     ms_mm_shrink = _build_manuscript(seq_id, (sec_mm_shrink,))
     mm_shrink_dir = tmp_path / "mm_shrink"
     mm_shrink_dir.mkdir()
-    from essay_writer.citations.cite_open import extract_pdf_page_visual_attachment
+    from essay_writer.citations.pdf_visual import extract_pdf_page_visual_attachment
     from essay_writer.decisions import adapter as _dc_mm
 
     _att_mm = extract_pdf_page_visual_attachment(pdf_path, 0, essay_id=seq_id, max_bytes=1_200_000)

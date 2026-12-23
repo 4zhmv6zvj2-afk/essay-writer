@@ -8,11 +8,9 @@ from pathlib import Path
 
 from helpers import make_standard_pdf
 
-from essay_writer.citations.cite_open import (
-    _normalize_page_text,
-    open_for_citation,
-    strip_repeated_edge_headers,
-)
+from essay_writer.citations.cite_open import open_for_citation
+from essay_writer.citations.pdf_extract import normalize_page_text as _normalize_page_text
+from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers
 from essay_writer.domain.ir import (
     CitationAnchor,
     EvidenceCatalog,

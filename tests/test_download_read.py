@@ -11,13 +11,15 @@ import pytest
 from docx import Document
 from helpers import ESSAY, confirm_download_words, open_sequence
 
-from essay_writer.citations import cite_open
-from essay_writer.citations.cite_open import (
-    PART_LIMIT,
+from essay_writer.citations import cite_open, pdf_extract, pdf_gaps
+from essay_writer.citations.citation_grounding import (
     apply_citation_year,
-    chop_pdf,
     citation_year,
     pdf_from_source,
+)
+from essay_writer.citations.pdf_gaps import (
+    PART_LIMIT,
+    chop_pdf,
     readable_pdf,
     record_read_gaps,
 )
@@ -316,9 +318,9 @@ def test_chop_pdf_caps_split_parts_and_records_overflow(tmp_path: Path) -> None:
     pdf_path = tmp_path / "many.pdf"
     segment = b"%PDF-1.4\n(hello)\n%%EOF\n"
     pdf_path.write_bytes(segment * 200)
-    result = cite_open.chop_pdf(pdf_path)
+    result = pdf_gaps.chop_pdf(pdf_path)
     assert result["ok"] is True
-    assert len(result["parts"]) == cite_open.MAX_CHOP_PARTS
+    assert len(result["parts"]) == pdf_gaps.MAX_CHOP_PARTS
     assert any("too many PDF parts" in str(g.get("reason", "")) for g in result["gaps"])
 
 
@@ -340,7 +342,7 @@ def test_pdf_flate_bomb_and_repeated_contents_are_bounded(tmp_path: Path) -> Non
     pdf_path = tmp_path / "bomb.pdf"
     pdf_path.write_bytes(pdf_bytes)
     opened = cite_open.open_for_citation(pdf_path)
-    assert len(opened.text) <= cite_open.MAX_DOC_TEXT_CHARS
+    assert len(opened.text) <= pdf_extract.MAX_DOC_TEXT_CHARS
 
 
 def test_blank_page_gaps_and_total_gaps_are_capped(tmp_path: Path) -> None:
@@ -360,30 +362,30 @@ def test_blank_page_gaps_and_total_gaps_are_capped(tmp_path: Path) -> None:
     )
     opened = cite_open.open_for_citation(pdf_path)
     assert opened.unquoted is True
-    blank_gaps = cite_open.load_gaps(tmp_path)
-    assert len(blank_gaps) == cite_open.MAX_BLANK_PAGE_GAPS + 1
+    blank_gaps = pdf_gaps.load_gaps(tmp_path)
+    assert len(blank_gaps) == pdf_gaps.MAX_BLANK_PAGE_GAPS + 1
     assert blank_gaps[-1]["part"] == "overflow"
 
     many_gaps = [
         {"source": f"p-{i}.pdf", "part": i, "reason": "no extractable text"} for i in range(400)
     ]
-    gaps_path = cite_open.record_read_gaps(tmp_path, many_gaps)
+    gaps_path = pdf_gaps.record_read_gaps(tmp_path, many_gaps)
     assert gaps_path is not None
     stored = json.loads(gaps_path.read_text(encoding="utf-8"))
-    assert len(stored["gaps"]) == cite_open.MAX_TOTAL_GAPS
+    assert len(stored["gaps"]) == pdf_gaps.MAX_TOTAL_GAPS
 
 
 def test_cite_open_linear_scanners_handle_unclosed_tokens_quickly() -> None:
     n = 10_000
-    assert cite_open._objects(b"1 0 obj " * n) == {}
-    assert cite_open._streams(b"stream\n" * n) == []
-    assert cite_open._paren_text(b"(abc\\" * n) == ""
+    assert pdf_extract.objects(b"1 0 obj " * n) == {}
+    assert pdf_extract.streams(b"stream\n" * n) == []
+    assert pdf_extract.paren_text(b"(abc\\" * n) == ""
     sample = b"1 0 obj\n<< /Length 20 >>\nstream\nBT (Hello \\(World\\)) Tj ET\nendstream\nendobj\n"
-    objs = cite_open._objects(sample)
+    objs = pdf_extract.objects(sample)
     assert 1 in objs
-    streams = cite_open._streams(objs[1])
+    streams = pdf_extract.streams(objs[1])
     assert streams == [b"BT (Hello \\(World\\)) Tj ET"]
-    assert cite_open._paren_text(streams[0]) == "Hello (World)"
+    assert pdf_extract.paren_text(streams[0]) == "Hello (World)"
 
 
 def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
@@ -435,8 +437,8 @@ def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
     )
     sub = tmp_path / "sub"
     sub.mkdir()
-    (sub / cite_open.GAPS_NAME).symlink_to(real_gaps)
-    assert cite_open.load_gaps(sub) == []
+    (sub / pdf_gaps.GAPS_NAME).symlink_to(real_gaps)
+    assert pdf_gaps.load_gaps(sub) == []
 
     # chop_pdf enforces MAX_PAGE_IMAGE_PDF_BYTES before read_bytes().
     huge = tmp_path / "overcap.pdf"
@@ -451,7 +453,7 @@ def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
                 "FakeStat",
                 (),
                 {
-                    "st_size": cite_open.MAX_PAGE_IMAGE_PDF_BYTES + 1,
+                    "st_size": pdf_gaps.MAX_PAGE_IMAGE_PDF_BYTES + 1,
                     "st_mtime_ns": st.st_mtime_ns,
                     "st_mode": st.st_mode,
                     "__getattr__": lambda _self, name, _st=st: getattr(_st, name),

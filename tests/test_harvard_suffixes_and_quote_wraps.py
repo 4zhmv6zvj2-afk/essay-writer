@@ -17,7 +17,8 @@ from camp_cite.styles.harvard_ctr import (
     parse_authors,
     sort_name,
 )
-from essay_writer.citations.cite_open import open_for_citation, strip_repeated_edge_headers
+from essay_writer.citations.cite_open import open_for_citation
+from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import (
     parse_section_markdown,

@@ -491,22 +491,62 @@ def test_research_download_and_word_boundaries() -> None:
     assert "download-run.json" not in known_strings
 
 
+_CITE_OPEN_SPLIT_MODULES: tuple[str, ...] = (
+    "citations.cite_open",
+    "citations.pdf_gaps",
+    "citations.pdf_extract",
+    "citations.pdf_folio_extract",
+    "citations.pdf_folio_verify",
+    "citations.pdf_metadata",
+    "citations.pdf_cache",
+    "citations.pdf_slice",
+    "citations.pdf_visual",
+    "citations.citation_grounding",
+)
+
+_CITE_OPEN_NON_PDFIUM_LEAVES: tuple[str, ...] = (
+    "citations.pdf_gaps",
+    "citations.pdf_folio_extract",
+    "citations.pdf_folio_verify",
+    "citations.pdf_metadata",
+)
+
+
+def test_cite_open_split_modules_and_non_pdfium_leaves() -> None:
+    """All 10 split citation modules exist and pure non-PDFium leaves never import pypdfium2."""
+    graph = import_graph()
+    missing = [mod for mod in _CITE_OPEN_SPLIT_MODULES if mod not in graph.modules]
+    assert missing == [], f"missing split citation modules: {missing}"
+    pypdfium_leaks: list[str] = []
+    for mod in _CITE_OPEN_NON_PDFIUM_LEAVES:
+        tree = _parse_module(_modules()[mod])
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                if any(alias.name.split(".")[0] == "pypdfium2" for alias in node.names):
+                    pypdfium_leaks.append(mod)
+            elif isinstance(node, ast.ImportFrom):
+                if (node.module or "").split(".")[0] == "pypdfium2":
+                    pypdfium_leaks.append(mod)
+    assert pypdfium_leaks == [], f"non-PDFium leaves imported pypdfium2: {pypdfium_leaks}"
+
+
 def test_opened_source_reader_and_research_index_boundaries() -> None:
-    """cite_open owns gathered/PDF reading with zero private piercing; research_index lives in workspace.state."""
+    """Split cite_open modules expose zero private piercing; research_index lives in workspace.state."""
+    split_module_set = frozenset(_CITE_OPEN_SPLIT_MODULES)
+    split_full_names = frozenset(f"essay_writer.{mod}" for mod in _CITE_OPEN_SPLIT_MODULES)
+    split_short_names = frozenset(mod.rsplit(".", 1)[-1] for mod in _CITE_OPEN_SPLIT_MODULES)
     cite_open_private_leaks: list[tuple[str, str]] = []
     moved_reader_leaks: list[tuple[str, str]] = []
     for path in sorted(PACKAGE.rglob("*.py")):
         module_id = _module_id(path)
-        if module_id == "citations.cite_open":
-            continue
         tree = _parse_module(path)
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 mod = node.module or ""
-                if mod == "essay_writer.citations.cite_open":
+                if mod in split_full_names and mod != f"essay_writer.{module_id}":
                     for alias in node.names:
                         if alias.name.startswith("_"):
-                            cite_open_private_leaks.append((module_id, alias.name))
+                            cite_open_private_leaks.append((module_id, f"{mod}.{alias.name}"))
                 elif mod == "essay_writer.citations.not_in_sources":
                     for alias in node.names:
                         if alias.name in {"cached_pdf_text_path", "read_gathered_text"}:
@@ -514,10 +554,12 @@ def test_opened_source_reader_and_research_index_boundaries() -> None:
             elif (
                 isinstance(node, ast.Attribute)
                 and isinstance(node.value, ast.Name)
-                and node.value.id == "cite_open"
+                and node.value.id in split_short_names
+                and f"citations.{node.value.id}" in split_module_set
+                and node.value.id != module_id.rsplit(".", 1)[-1]
                 and node.attr.startswith("_")
             ):
-                cite_open_private_leaks.append((module_id, node.attr))
+                cite_open_private_leaks.append((module_id, f"{node.value.id}.{node.attr}"))
     assert cite_open_private_leaks == []
     assert moved_reader_leaks == []
 
@@ -751,10 +793,16 @@ def test_persisted_store_single_owners() -> None:
 
 
 def test_resolvers_does_not_import_cite_open() -> None:
-    """research.resolvers uses camp_cite.page_value_kind without pulling cite_open or pypdfium2."""
+    """research.resolvers uses camp_cite.page_value_kind without pulling cite_open, split pdf/grounding modules, or pypdfium2."""
     graph = import_graph()
     all_edges = graph.load_edges | graph.deferred_edges
-    assert ("research.resolvers", "citations.cite_open") not in all_edges
+    forbidden_targets = sorted(
+        target
+        for source, target in all_edges
+        if source == "research.resolvers"
+        and (target in _CITE_OPEN_SPLIT_MODULES or target.startswith("citations.pdf_"))
+    )
+    assert forbidden_targets == []
     resolvers_tree = _parse_module(PACKAGE / "research" / "resolvers.py")
     for node in ast.walk(resolvers_tree):
         if isinstance(node, ast.Import):
@@ -1790,7 +1838,7 @@ def test_essay_ui_is_isolated_stdlib_dag() -> None:
 _ALLOWED_CTYPES_OWNERS: dict[str, frozenset[str]] = {
     "essay_writer": frozenset(
         {
-            "citations.cite_open",
+            "citations.pdf_slice",
             "install.quarantine",
             "workspace.durable",
         }

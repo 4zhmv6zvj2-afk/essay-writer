@@ -26,7 +26,7 @@ from essay_writer.brief.cover_spec import (
     title_page_spec,
 )
 from essay_writer.brief.diary import entry_count, named_entries
-from essay_writer.citations.cite_open import _printed_numbers
+from essay_writer.citations.pdf_folio_verify import printed_numbers as _printed_numbers
 from essay_writer.domain.ir import (
     AssignmentContract,
     CoverSpec,

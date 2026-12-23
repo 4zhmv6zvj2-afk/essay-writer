@@ -274,7 +274,7 @@ def test_an_unwritten_gap_keeps_the_pages(workspace, monkeypatch) -> None:
     def fail(*_args, **_kwargs):
         raise OSError("gap file")
 
-    monkeypatch.setattr("essay_writer.citations.cite_open.record_read_gaps", fail)
+    monkeypatch.setattr("essay_writer.citations.pdf_gaps.record_read_gaps", fail)
     paper = workspace / "paper.pdf"
     paper.write_bytes(
         b"%PDF-1.4\n"

@@ -1720,32 +1720,48 @@ def test_harvard_catalog_round_trip_and_import_hygiene() -> None:
 
 @pytest.mark.contract
 def test_cite_open_shares_canonical_author_particles() -> None:
-    """cite_open reuses research.sources.AUTHOR_PARTICLES without duplicating a particle table."""
-    from essay_writer.citations import cite_open
+    """Split citation modules reuse research.sources.AUTHOR_PARTICLES without duplicating a particle table."""
+    from essay_writer.citations import pdf_metadata
     from essay_writer.research import sources as sources_mod
 
     for particle in ("vom", "des", "op", "zum", "van", "de"):
         assert particle in sources_mod.AUTHOR_PARTICLES
 
-    cite_open_path = ROOT / "src" / "essay_writer" / "citations" / "cite_open.py"
-    tree = ast.parse(cite_open_path.read_text(encoding="utf-8"))
-    assigned_names = {
-        target.id
-        for node in tree.body
-        if isinstance(node, ast.Assign)
-        for target in node.targets
-        if isinstance(target, ast.Name)
-    }
-    assert "_AUTHOR_PARTICLES" not in assigned_names
+    citations_dir = ROOT / "src" / "essay_writer" / "citations"
+    for mod_name in (
+        "cite_open.py",
+        "pdf_gaps.py",
+        "pdf_extract.py",
+        "pdf_folio_extract.py",
+        "pdf_folio_verify.py",
+        "pdf_metadata.py",
+        "pdf_cache.py",
+        "pdf_slice.py",
+        "pdf_visual.py",
+        "citation_grounding.py",
+    ):
+        mod_path = citations_dir / mod_name
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        assigned_names = {
+            target.id
+            for node in tree.body
+            if isinstance(node, ast.Assign)
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        }
+        assert "_AUTHOR_PARTICLES" not in assigned_names, mod_name
+        assert "AUTHOR_PARTICLES" not in assigned_names, mod_name
+
+    pdf_metadata_tree = ast.parse((citations_dir / "pdf_metadata.py").read_text(encoding="utf-8"))
     imported_particles = any(
         isinstance(node, ast.ImportFrom)
         and node.module == "essay_writer.research.sources"
         and any(alias.name == "AUTHOR_PARTICLES" for alias in node.names)
-        for node in tree.body
+        for node in pdf_metadata_tree.body
     )
     assert imported_particles
 
     for particle in ("vom", "des", "op", "zum"):
-        assert cite_open._has_prose_prefix(f"Jan {particle} Berg and") is False
-    assert cite_open._has_prose_prefix("Smith et al") is False
-    assert cite_open._has_prose_prefix("as argued by Smith") is True
+        assert pdf_metadata.has_prose_prefix(f"Jan {particle} Berg and") is False
+    assert pdf_metadata.has_prose_prefix("Smith et al") is False
+    assert pdf_metadata.has_prose_prefix("as argued by Smith") is True

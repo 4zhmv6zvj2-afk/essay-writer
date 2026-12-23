@@ -15,7 +15,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final, Literal
 
-from essay_writer.citations.cite_open import extract_pdf_page_visual_attachment
+from essay_writer.citations.pdf_visual import extract_pdf_page_visual_attachment
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import audit_cache, provenance_store
 from essay_writer.decisions.audit_cache import (
