@@ -69,11 +69,6 @@ CLAIM_LABELS: Final[tuple[str, ...]] = (
     "contradicted",
     "not_addressed",
 )
-MULTIMODAL_CLAIM_LABELS: Final[tuple[str, ...]] = (
-    "supported",
-    "extrapolatory",
-    "contradicted",
-)
 EVAL_ONLY_BUCKETS: Final[frozenset[str]] = frozenset(
     {"neutral", "unrelated", "partial", "missing_evidence"}
 )
@@ -646,7 +641,6 @@ def _score_live_record(record: Mapping[str, Any], audit_kind: str) -> dict[str, 
             "reversal_probability": rev_ans.probability if rev_ans is not None else None,
         }
 
-    # rerank
     questions = [
         decision_client.DecisionQuestion(
             question_id="p01_fit",
@@ -905,7 +899,6 @@ def _evaluate_one_record(raw_record: Mapping[str, Any], *, live: bool) -> _Evalu
             raw_record=saved,
         )
 
-    # rerank
     fit = _finite_unit_float(record.get("discipline_fit"))
     sup = _finite_unit_float(record.get("supports_argument"))
     raw_study = record.get("study_type")
@@ -1475,7 +1468,6 @@ def _evaluate_bucket(
         else None
     )
 
-    # Compute sample weights (target-prior reweighted when applicable) for expected-cost sweep.
     sample_weights = [1.0] * len(canonical_samples)
     if prior_adjusted is not None and prior_adjusted.get("applied") is True:
         src_p = prior_adjusted["source_priors"]

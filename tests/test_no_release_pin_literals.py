@@ -15,7 +15,6 @@ SKIP_PATHS = frozenset(
     }
 )
 VERSIONS = {
-    "tests/test_state_fixtures.py": frozenset({"0.9.14", "0.9.18", "0.9.19"}),
     "tools/release_acceptance.py": frozenset({"0.9.19"}),
     "tools/tag_release.py": frozenset({"0.9.19"}),
 }
