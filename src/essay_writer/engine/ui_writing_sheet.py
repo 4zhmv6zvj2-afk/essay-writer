@@ -42,6 +42,10 @@ from essay_writer.engine.fsm import (
     seed_note_matches_section,
     skip_micro_writing_sheet,
 )
+from essay_writer.engine.ui_action_common import (
+    UiActionError,
+    validate_writable_essay_core,
+)
 from essay_writer.engine.ui_sources import (
     DiscoveredProject,
     discover_projects_readonly,
@@ -51,16 +55,10 @@ from essay_writer.engine.ui_sources import (
     validate_explicit_essay_id,
 )
 from essay_writer.store.sequence_db import (
-    SEQUENCE_DB_NAME,
     SequenceStore,
     run_readonly_safe,
 )
-from essay_writer.workspace.paths import (
-    SEQUENCE_ID,
-    is_archived,
-    refuse_absolute_symlink_chain,
-    work_dir,
-)
+from essay_writer.workspace.paths import refuse_absolute_symlink_chain
 from essay_writer.workspace.ui_language import load_ui_language
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
@@ -91,26 +89,8 @@ _INTRO_CONCLUSION_SLUGS: Final[frozenset[str]] = frozenset(
 )
 
 
-class WritingSheetActionError(Exception):
+class WritingSheetActionError(UiActionError):
     """Typed plain-language refusal raised by Writing Sheet engine actions."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        next_step: str,
-        *,
-        essay_id: str | None = None,
-        phase: str | None = None,
-        data: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.next_step = next_step
-        self.essay_id = essay_id
-        self.phase = phase
-        self.data = dict(data) if data is not None else None
 
 
 @dataclass(frozen=True)
@@ -543,99 +523,13 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
 def _validate_writable_essay(
     essay_id: object,
 ) -> tuple[str, Path, SequenceStore, _WritingSheetSnapshot]:
-    if not isinstance(essay_id, str) or _has_forbidden_single_line_chars(essay_id):
-        raise WritingSheetActionError(
-            "invalid-input",
-            "Use a valid essay ID such as URB7010-1.",
-            "Choose a valid essay project ID such as URB7010-1 and try again.",
-        )
-    if any(ch in essay_id for ch in ("/", "\\")) or ".." in essay_id:
-        raise WritingSheetActionError(
-            "invalid-input",
-            "Use a valid essay ID such as URB7010-1.",
-            "Choose a valid essay project ID such as URB7010-1 and try again.",
-        )
-    cleaned = essay_id.strip()
-    if not cleaned or not SEQUENCE_ID.fullmatch(cleaned):
-        raise WritingSheetActionError(
-            "invalid-input",
-            "Use a valid versioned essay ID such as URB7010-1.",
-            "Choose a versioned essay project ID such as URB7010-1 and try again.",
-        )
-
-    seq_folder = work_dir(cleaned)
-    try:
-        refuse_absolute_symlink_chain(seq_folder)
-    except OSError as exc:
-        raise WritingSheetActionError(
-            "invalid-input",
-            "This essay folder could not be verified safely.",
-            "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        ) from exc
-
-    if seq_folder.is_symlink() or not seq_folder.is_dir():
-        raise WritingSheetActionError(
-            "not-found",
-            f"Essay project {cleaned} was not found.",
-            "Refresh the essay list and select an existing project.",
-            essay_id=cleaned,
-        )
-
-    db_file = seq_folder / SEQUENCE_DB_NAME
-    try:
-        refuse_absolute_symlink_chain(db_file)
-    except OSError as exc:
-        raise WritingSheetActionError(
-            "invalid-input",
-            "This essay database path could not be verified safely.",
-            "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        ) from exc
-
-    if db_file.is_symlink():
-        raise WritingSheetActionError(
-            "invalid-input",
-            "This essay database path cannot be a symlink.",
-            "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        )
-
-    if not db_file.is_file():
-        raise WritingSheetActionError(
-            "not-found",
-            f"No saved database was found for {cleaned}.",
-            "Refresh the essay list and select an existing project.",
-            essay_id=cleaned,
-        )
-
-    module_id = cleaned.rsplit("-", 1)[0]
-    if is_archived(module_id):
-        raise WritingSheetActionError(
-            "module-archived",
-            "This module is archived and read-only.",
-            "Unarchive the module or start a new essay project to make changes.",
-            essay_id=cleaned,
-        )
-
-    try:
-        snapshot = _read_snapshot(cleaned, db_file)
-    except (OSError, ValueError) as exc:
-        raise WritingSheetActionError(
-            "not-found",
-            f"Could not read saved data for {cleaned}.",
-            "Refresh the essay list and try again.",
-            essay_id=cleaned,
-        ) from exc
-
-    if snapshot.version_archived:
-        raise WritingSheetActionError(
-            "version-archived-readonly",
-            "This completed essay version is archived and read-only.",
-            "Start a new version if you want to edit your Writing Sheet.",
-            essay_id=cleaned,
-            phase=snapshot.phase,
-        )
+    cleaned, db_file, store, snapshot = validate_writable_essay_core(
+        essay_id,
+        error_cls=WritingSheetActionError,
+        read_snapshot=_read_snapshot,
+        has_forbidden_chars=_has_forbidden_single_line_chars,
+        version_archived_next_step="Start a new version if you want to edit your Writing Sheet.",
+    )
 
     if (
         not snapshot.plan_approved
@@ -651,7 +545,6 @@ def _validate_writable_essay(
             phase=snapshot.phase,
         )
 
-    store = SequenceStore(cleaned, db_path=db_file)
     return cleaned, db_file, store, snapshot
 
 
