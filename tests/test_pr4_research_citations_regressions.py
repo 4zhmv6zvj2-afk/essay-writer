@@ -394,10 +394,9 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
     oa_rec = resolvers._record_from_openalex_work({"doi": raw_doi})
     assert oa_rec["doi"] == canonical
 
-    # sources.identifier_keys emits canonical bare + doi: forms for URL DOIs too.
-    keys = sources.identifier_keys({"source_id": f"doi:{canonical}", "doi": raw_doi})
-    assert canonical in keys
-    assert f"doi:{canonical}" in keys
+    # sources.canonical_doi and stable_source_id normalize URL DOIs consistently.
+    assert sources.canonical_doi(raw_doi) == canonical
+    assert sources.stable_source_id({"doi": raw_doi}) == f"doi:{canonical}"
 
     # saved_sources._norm_official treats all DOI forms as equal (no false FIELD_CONFLICT).
     assert saved_sources._norm_official(raw_doi, "doi") == canonical
