@@ -802,10 +802,6 @@ def is_allowed_os_link(path: Path) -> bool:
     return False
 
 
-def _is_os_root_symlink(path: Path) -> bool:
-    return is_allowed_os_link(path)
-
-
 def _refuse_symlink_lock(target: Path) -> None:
     if is_link(target):
         raise OSError(f"{target.name} cannot be a symlink.")

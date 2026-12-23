@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 162_170
+MAX_TOTAL_SRC_LINES: int = 162_155
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -113,7 +113,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/mcp/tool_system.py": 749,
     "src/essay_writer/mcp/transactions.py": 807,
     "src/essay_writer/research/download_state.py": 614,
-    "src/essay_writer/research/downloads.py": 1592,
+    "src/essay_writer/research/downloads.py": 1581,
     "src/essay_writer/research/min_sources.py": 723,
     "src/essay_writer/research/research.py": 1327,
     "src/essay_writer/research/resolvers.py": 2407,
@@ -129,7 +129,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/word/track_changes.py": 524,
     "src/essay_writer/word/writing_sheet.py": 814,
     "src/essay_writer/word/writing_sheet_extract.py": 684,
-    "src/essay_writer/workspace/durable.py": 1069,
+    "src/essay_writer/workspace/durable.py": 1065,
     "src/essay_writer/workspace/files.py": 955,
     "src/essay_writer/workspace/paths.py": 1527,
     "src/essay_writer/workspace/sequence_handoff.py": 1488,
