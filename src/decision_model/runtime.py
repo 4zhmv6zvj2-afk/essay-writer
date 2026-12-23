@@ -956,22 +956,31 @@ class DecisionRuntime:
             initial_candidates = models_for_provider(provider, model_override)
             if not initial_candidates:
                 return None
-            warm_catalog = self._openrouter_discovery.peek_decision_models()
-            warm_free = frozenset(warm_catalog[0]) if warm_catalog is not None else frozenset()
+            catalog: tuple[tuple[str, ...], tuple[str, ...]] | None = (
+                self._openrouter_discovery.peek_decision_models()
+            )
+            if model_override is None and self._openrouter_dynamic_models and catalog is None:
+                rem_cat = self.remaining_budget(deadline_at)
+                if rem_cat > 0.0:
+                    catalog = self._openrouter_discovery.get_decision_models(
+                        eff_transport,
+                        deadline_seconds=min(3.0, rem_cat * 0.35),
+                    )
             if model_override is not None:
+                warm_free = frozenset(catalog[0]) if catalog is not None else frozenset()
+                warm_paid = frozenset(catalog[1]) if catalog is not None else frozenset()
                 queue: list[tuple[str, bool]] = [
-                    (m, is_free_openrouter_model(m) or m in warm_free) for m in initial_candidates
+                    (m, m in warm_free or (m not in warm_paid and is_free_openrouter_model(m)))
+                    for m in initial_candidates
                 ]
+            elif catalog is not None:
+                queue = [(m, True) for m in catalog[0]] + [(m, False) for m in catalog[1]]
             else:
-                primary_model = (
-                    warm_catalog[0][0]
-                    if warm_catalog is not None and warm_catalog[0]
-                    else initial_candidates[0]
-                )
-                queue = [(primary_model, True)]
+                queue = [(m, is_free_openrouter_model(m)) for m in initial_candidates]
+            if not queue:
+                return None
 
             tried_models: set[str] = set()
-            fallback_expanded = model_override is not None
             last_status: int | None = None
             last_outcome: HttpErrorOutcome | None = None
             last_model = queue[0][0]
@@ -1062,30 +1071,6 @@ class DecisionRuntime:
                     break
                 if self.remaining_budget(deadline_at) <= 0.0:
                     break
-                if not fallback_expanded:
-                    fallback_expanded = True
-                    catalog: tuple[tuple[str, ...], tuple[str, ...]] | None = None
-                    if self._openrouter_dynamic_models:
-                        rem_cat = self.remaining_budget(deadline_at)
-                        if rem_cat > 0.0:
-                            catalog = self._openrouter_discovery.get_decision_models(
-                                eff_transport,
-                                deadline_seconds=min(3.0, rem_cat * 0.35),
-                            )
-                    else:
-                        catalog = self._openrouter_discovery.peek_decision_models()
-                    if catalog is not None:
-                        disc_free, disc_paid = catalog
-                        for m in disc_free:
-                            if m not in tried_models:
-                                queue.append((m, True))
-                        for m in disc_paid:
-                            if m not in tried_models:
-                                queue.append((m, False))
-                    else:
-                        for m in initial_candidates:
-                            if m not in tried_models:
-                                queue.append((m, is_free_openrouter_model(m)))
             if last_outcome is None:
                 return None
             if retry_after_out is not None and last_outcome.retry_after_seconds is not None:

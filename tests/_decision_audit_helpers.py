@@ -3,10 +3,43 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from decision_model.types import OPENROUTER_MODELS_URL
 from essay_writer.research import safe_url
+
+_DEFAULT_OR_CATALOG_MODELS: tuple[tuple[str, str, str], ...] = (
+    ("perplexity/pplx-decider-v1.3:free", "0", "0"),
+)
+
+
+def _openrouter_catalog_resp(
+    models: Sequence[tuple[str, str, str]] = _DEFAULT_OR_CATALOG_MODELS,
+) -> safe_url.Response:
+    return _resp(
+        {
+            "data": [
+                {"id": mid, "pricing": {"prompt": p_in, "completion": p_out}}
+                for mid, p_in, p_out in models
+            ]
+        }
+    )
+
+
+def _stub_openrouter_decision_url(
+    monkeypatch: Any,
+    handler: Callable[..., safe_url.Response],
+    *,
+    catalog_models: Sequence[tuple[str, str, str]] = _DEFAULT_OR_CATALOG_MODELS,
+) -> None:
+    def _wrapped(url: str, **kwargs: Any) -> safe_url.Response:
+        if url == OPENROUTER_MODELS_URL:
+            return _openrouter_catalog_resp(catalog_models)
+        return handler(url, **kwargs)
+
+    monkeypatch.setattr(safe_url, "open_url", _wrapped)
 
 
 def _fake_or_key(tag: str) -> str:

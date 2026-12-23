@@ -24,6 +24,7 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.research import resolvers, safe_url, search
 from essay_writer.research.search_state import load_search_card
+from tests._decision_audit_helpers import _stub_openrouter_decision_url
 
 
 def _no_floats_anywhere(obj: Any, path: str = "root") -> None:
@@ -465,7 +466,7 @@ def test_evaluate_decisions_supports_sequence_criteria_and_prompt_injection_stri
         }
         return _resp({"answers": answers})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_open)
+    _stub_openrouter_decision_url(monkeypatch, fake_open)
     ans = decision_client.evaluate_decisions(
         input_text="Sample input",
         questions=[
@@ -1845,7 +1846,7 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
         }
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(safe_url, "open_url", gem_429_or_ok)
+    _stub_openrouter_decision_url(monkeypatch, gem_429_or_ok)
     prev = search.essay_dig(seq, "congestion pricing bus", step="preview", relevance_context=ctx)
     assert prev["ok"] is True
     fb = prev.get("decision_fallback")
@@ -1859,9 +1860,8 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
     for forbidden in (gem_secret, or_secret, "429", str(workspace)):
         assert forbidden not in fb_json
 
-    monkeypatch.setattr(
-        safe_url,
-        "open_url",
+    _stub_openrouter_decision_url(
+        monkeypatch,
         lambda _url, **kw: _resp(
             {
                 "answers": {
