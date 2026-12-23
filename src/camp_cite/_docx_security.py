@@ -56,6 +56,19 @@ def is_rels_part_name(name: str) -> bool:
     return name.rstrip(" \t\r\n/.").casefold().endswith(".rels")
 
 
+def checked_zip_member_name(info: zipfile.ZipInfo, refusal_cls: type[Exception]) -> str:
+    """Return the ZIP entry name, refusing mismatches between ``orig_filename`` and ``filename``."""
+    orig = getattr(info, "orig_filename", None)
+    raw_name = orig if isinstance(orig, str) else info.filename
+    if raw_name != info.filename:
+        raise refusal_cls(
+            "corrupt-docx",
+            "This Word archive contains an unsafe internal file path.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    return raw_name
+
+
 def is_zip_symlink(external_attr: int) -> bool:
     """True when a ZIP central-directory external_attr encodes a POSIX symbolic link."""
     return stat.S_ISLNK(external_attr >> 16)
@@ -193,7 +206,8 @@ def read_and_check_zip_member(
     refusal_cls: type[Exception],
 ) -> tuple[bytes | None, int, int, int]:
     """Stream one ZIP member enforcing size, compression ratio, and cumulative ``.rels`` bounds."""
-    if len(info.filename.encode("utf-8", errors="surrogatepass")) > max_name_bytes:
+    raw_name = checked_zip_member_name(info, refusal_cls)
+    if len(raw_name.encode("utf-8", errors="surrogatepass")) > max_name_bytes:
         raise refusal_cls(
             "zip-bounds-exceeded",
             "This Word archive contains an oversized internal entry name.",
@@ -205,7 +219,7 @@ def read_and_check_zip_member(
             "This Word archive contains an oversized internal file.",
             "Re-save a clean copy of the document in Word and try again.",
         )
-    is_rels = not info.is_dir() and is_rels_part_name(info.filename)
+    is_rels = not info.is_dir() and is_rels_part_name(raw_name)
     if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
         raise refusal_cls(
             "zip-bounds-exceeded",
@@ -221,9 +235,7 @@ def read_and_check_zip_member(
         refusal_cls=refusal_cls,
     )
     total_compressed += info.compress_size
-    keep_xml = not info.is_dir() and (
-        info.filename in CORE_XML_MEMBERS or is_xml_part_name(info.filename)
-    )
+    keep_xml = not info.is_dir() and (raw_name in CORE_XML_MEMBERS or is_xml_part_name(raw_name))
     member_chunks: list[bytes] = []
     member_total = 0
     try:
