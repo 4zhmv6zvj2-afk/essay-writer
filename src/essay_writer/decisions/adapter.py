@@ -69,6 +69,7 @@ from essay_writer.workspace import setup_store
 
 RERANK_ENV: Final[str] = "ESSAY_WRITER_DECISION_RERANK"
 AUDIT_ENV: Final[str] = "ESSAY_WRITER_DECISION_AUDIT"
+FREE_ONLY_ENV: Final[str] = "ESSAY_WRITER_DECISION_FREE_ONLY"
 PROVIDER_ENV: Final[str] = "ESSAY_WRITER_DECISION_PROVIDER"
 MODEL_ENV: Final[str] = "ESSAY_WRITER_DECISION_MODEL"
 PROJECT_ENV: Final[str] = "GOOGLE_CLOUD_PROJECT"
@@ -85,7 +86,6 @@ SENTINEL_THRESHOLD: Final[float] = DEFAULT_SENTINEL_THRESHOLD
 _BURST_FAILURE_OUTCOMES: Final[frozenset[str]] = BURST_FAILURE_OUTCOMES
 
 _ON: Final[frozenset[str]] = frozenset({"1", "true", "on", "yes"})
-_OFF: Final[frozenset[str]] = frozenset({"0", "false", "off", "no"})
 _DIAG_TOOL: Final[str] = "decision_rerank"
 
 
@@ -287,6 +287,18 @@ class EssayWriterDiagnosticSink:
         operator_event.emit(record)
 
 
+def _bool_flag(name: str) -> bool:
+    raw = os.environ.get(name)
+    if not (isinstance(raw, str) and raw.strip()):
+        raw = setup_store.read_setup_secret(name)
+    return isinstance(raw, str) and raw.strip().casefold() in _ON
+
+
+def openrouter_free_only() -> bool:
+    """True when ESSAY_WRITER_DECISION_FREE_ONLY forces free-only OpenRouter decision models."""
+    return _bool_flag(FREE_ONLY_ENV)
+
+
 DEFAULT_BROKER: Final[EssayWriterCredentialBroker] = EssayWriterCredentialBroker()
 DEFAULT_RUNTIME: Final[DecisionRuntime] = DecisionRuntime(
     credentials=DEFAULT_BROKER,
@@ -296,6 +308,7 @@ DEFAULT_RUNTIME: Final[DecisionRuntime] = DecisionRuntime(
     strict_403_auth=True,
     openrouter_dynamic_models=True,
     openrouter_check_credits=True,
+    openrouter_free_only=openrouter_free_only,
 )
 
 
@@ -326,33 +339,14 @@ def decision_provider_preference() -> str:
 def rerank_opted_in() -> bool:
     if decision_provider_preference() in {"local", "invalid"}:
         return False
-    raw_env = os.environ.get(RERANK_ENV)
-    if isinstance(raw_env, str) and raw_env.strip():
-        folded = raw_env.strip().casefold()
-        if folded in _OFF:
-            return False
-        return folded in _ON
-    stored = setup_store.read_setup_secret(RERANK_ENV)
-    return isinstance(stored, str) and stored.strip().casefold() in _ON
+    return _bool_flag(RERANK_ENV)
 
 
 def decision_audit_opted_in() -> bool:
     """True only when ESSAY_WRITER_DECISION_AUDIT is explicitly enabled and provider is valid."""
     if decision_provider_preference() in {"local", "invalid"}:
         return False
-    raw_env = os.environ.get(AUDIT_ENV)
-    if isinstance(raw_env, str) and raw_env.strip():
-        folded = raw_env.strip().casefold()
-        if folded in _OFF:
-            return False
-        return folded in _ON
-    stored = setup_store.read_setup_secret(AUDIT_ENV)
-    if isinstance(stored, str) and stored.strip():
-        folded = stored.strip().casefold()
-        if folded in _OFF:
-            return False
-        return folded in _ON
-    return False
+    return _bool_flag(AUDIT_ENV)
 
 
 def decision_model_override() -> str | None:
@@ -777,6 +771,7 @@ __all__ = [
     "DEFAULT_PROVIDER_MODELS",
     "DEFAULT_RUNTIME",
     "DEFAULT_TYPESAFE_MODEL",
+    "FREE_ONLY_ENV",
     "GEMINI_KEY_ENV",
     "MAX_ADC_FILE_BYTES",
     "MAX_GOOGLE_BATCH_PAPERS",
@@ -834,6 +829,7 @@ __all__ = [
     "last_decision_outcomes",
     "make_sentinel_question",
     "normalize_provider_preference",
+    "openrouter_free_only",
     "parse_decision_response",
     "parse_single_answer",
     "partition_session_excluded_providers",

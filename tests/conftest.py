@@ -63,6 +63,7 @@ def _isolated_home(tmp_path_factory):
             "ESSAY_WRITER_DECISION_MODEL",
             "ESSAY_WRITER_DECISION_RERANK",
             "ESSAY_WRITER_DECISION_AUDIT",
+            "ESSAY_WRITER_DECISION_FREE_ONLY",
             "ESSAY_WRITER_DECISION_PROVIDER",
             "GOOGLE_APPLICATION_CREDENTIALS",
         ):
@@ -117,6 +118,7 @@ def workspace(tmp_path):
                 "ESSAY_WRITER_DECISION_MODEL",
                 "ESSAY_WRITER_DECISION_RERANK",
                 "ESSAY_WRITER_DECISION_AUDIT",
+                "ESSAY_WRITER_DECISION_FREE_ONLY",
                 "ESSAY_WRITER_DECISION_PROVIDER",
                 "GOOGLE_APPLICATION_CREDENTIALS",
             ):
