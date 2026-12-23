@@ -7,10 +7,10 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 
-from decision_model import scrub_local_paths
 from decision_model.providers import parse_probabilities
 from essay_writer.decisions import adapter, provenance_store
-from essay_writer.diagnostics import operator_event, redaction
+from essay_writer.decisions.audit_cache import scrub_audit_text
+from essay_writer.diagnostics import operator_event
 from essay_writer.domain.source_relevance import (
     VALID_STUDY_TYPES,
     DecisionVerdict,
@@ -55,29 +55,6 @@ def _elapsed_ms(started: float) -> int:
     return max(0, int((time.monotonic() - started) * 1000.0))
 
 
-def _scrub_rerank_query_text(text: object, *, max_chars: int) -> str:
-    """Scrub PII, secrets, local paths, HTML/JATS, and BiDi/control chars from rerank query text."""
-    if not isinstance(text, str) or not text or max_chars <= 0:
-        return ""
-    pre_limit = max(max_chars * 2, 4096)
-    cleaned = text
-    for _ in range(3):
-        next_cleaned = sanitize_decision_text(cleaned, max_chars=pre_limit)
-        if not next_cleaned:
-            return ""
-        if next_cleaned == cleaned:
-            break
-        cleaned = next_cleaned
-    cleaned = redaction.scrub(cleaned)
-    cleaned = scrub_local_paths(cleaned)
-    cleaned = " ".join(cleaned.split()).strip()
-    if len(cleaned) <= max_chars:
-        return cleaned
-    if max_chars <= 3:
-        return cleaned[:max_chars]
-    return cleaned[: max_chars - 3].rstrip() + "..."
-
-
 def _effective_candidate_abstract(cand: Mapping[str, Any]) -> str:
     raw_abs = cand.get("abstract")
     if isinstance(raw_abs, str) and raw_abs.strip():
@@ -95,11 +72,11 @@ def _build_rerank_payload(
     *,
     enforce_openrouter_token_cap: bool = False,
 ) -> tuple[str, list[adapter.DecisionQuestion], dict[str, int]]:
-    clean_question = _scrub_rerank_query_text(context.question, max_chars=500)
+    clean_question = scrub_audit_text(context.question, max_chars=500)
     clean_subs = [
         cleaned
         for raw_sub in context.sub_questions[: adapter.MAX_SUB_QUESTIONS]
-        if (cleaned := _scrub_rerank_query_text(raw_sub, max_chars=300))
+        if (cleaned := scrub_audit_text(raw_sub, max_chars=300))
     ]
 
     paper_records: list[tuple[str, str, int | str | None, str, str]] = []
@@ -323,8 +300,8 @@ def rerank_search_candidates[CandidateT: Mapping[str, Any]](
         return None
     if not context.question and not context.sub_questions:
         return None
-    if not _scrub_rerank_query_text(context.question, max_chars=500) and not any(
-        _scrub_rerank_query_text(sub, max_chars=300)
+    if not scrub_audit_text(context.question, max_chars=500) and not any(
+        scrub_audit_text(sub, max_chars=300)
         for sub in context.sub_questions[: adapter.MAX_SUB_QUESTIONS]
     ):
         return None

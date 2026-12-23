@@ -2323,3 +2323,80 @@ def test_rerank_does_not_emit_items_checked_on_fallback(
     )
     assert out is None
     assert "items_checked" not in prov_out
+
+
+def test_rerank_query_scrub_strips_markup_bidi_control_and_truncates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.decisions.audit_cache import scrub_audit_text
+
+    assert scrub_audit_text(None, max_chars=50) == ""
+    assert scrub_audit_text(123, max_chars=50) == ""
+    assert scrub_audit_text("", max_chars=50) == ""
+    assert scrub_audit_text("hello", max_chars=0) == ""
+    assert scrub_audit_text("hello", max_chars=-5) == ""
+    assert scrub_audit_text("abcdef", max_chars=1) == "a"
+    assert scrub_audit_text("abcdef", max_chars=3) == "abc"
+    assert scrub_audit_text("abcd efgh", max_chars=7) == "abcd..."
+    assert scrub_audit_text("abcd efgh", max_chars=8) == "abcd..."
+
+    inline_token = "sk-" + "live_trunc_secret_1234567890"
+    question = (
+        f"<jats:p>&lt;script&gt;alert(1)&lt;/script&gt; [P1] \u202e\x00 "
+        f"alice@example.com {inline_token} /Users/alice/Desktop/notes.pdf "
+        + ("bus reliability " * 40)
+        + "</jats:p>"
+    )
+    long_sub = (
+        f"<jats:p>bob@example.org \u202e\x07 {inline_token} /tmp/sub.txt "
+        + ("transit equity " * 30)
+        + "</jats:p>"
+    )
+    non_str_sub: Any = 42
+    ctx = RelevanceContext(
+        question=question,
+        sub_questions=("", "   ", "<jats:p></jats:p>\u202e\x00", non_str_sub, long_sub),
+    )
+    papers = [{"title": "Urban Bus Pricing", "abstract": "Bus headway reliability study."}]
+    input_text, _questions, _prefix_map = decision_rerank._build_rerank_payload(papers, [0], ctx)
+    envelope = json.loads(input_text)
+    clean_q = envelope["research_question"]
+    clean_subs = envelope["sub_questions"]
+
+    assert len(clean_q) == 500
+    assert clean_q.endswith("...")
+    assert "[P1]" in clean_q
+    for forbidden in (
+        "<jats:p>",
+        "</jats:p>",
+        "<script>",
+        "</script>",
+        "\u202e",
+        "\x00",
+        "alice@example.com",
+        "bob@example.org",
+        inline_token,
+        "/Users/alice/Desktop/notes.pdf",
+        "/tmp/sub.txt",
+        "\x07",
+    ):
+        assert forbidden not in clean_q
+        assert all(forbidden not in sub for sub in clean_subs)
+
+    assert len(clean_subs) == 1
+    assert len(clean_subs[0]) == 300
+    assert clean_subs[0].endswith("...")
+
+    _enable_live_rerank(monkeypatch)
+    monkeypatch.setenv("GEMINI_API_KEY", "gem-empty-query-key")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("empty query must not call API")),
+    )
+    empty_ctx = RelevanceContext(
+        question="<jats:p></jats:p>\u202e\x00",
+        sub_questions=("", "   ", non_str_sub),
+    )
+    assert decision_rerank.rerank_search_candidates(papers, empty_ctx) is None
