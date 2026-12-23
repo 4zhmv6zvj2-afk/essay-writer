@@ -409,8 +409,14 @@ jobs:
               seen_wheel_dirs: set[str] = set()
               wheel_files: dict[str, zipfile.ZipInfo] = {}
               for info in infos:
+                  orig_name = info.orig_filename
                   raw_name = info.filename
-                  norm = _normalize_archive_path(raw_name, "wheel")
+                  norm = _normalize_archive_path(orig_name, "wheel")
+                  if raw_name != orig_name:
+                      sys.exit(
+                          "::error::Wheel member path was sanitized by zipfile: "
+                          f"{orig_name!r} -> {raw_name!r}"
+                      )
                   mode = stat.S_IFMT(info.external_attr >> 16)
                   is_dir = info.is_dir()
                   if is_dir:

@@ -743,11 +743,13 @@ def _write_wheel(
                 if len(entry) == 3:
                     name, content, mode = entry
                     zinfo = zipfile.ZipInfo(name)
+                    zinfo.filename = name
                     zinfo.external_attr = mode << 16
-                    zf.writestr(zinfo, content)
                 else:
                     name, content = entry
-                    zf.writestr(name, content)
+                    zinfo = zipfile.ZipInfo(name)
+                    zinfo.filename = name
+                zf.writestr(zinfo, content)
 
 
 def _run_verify(
