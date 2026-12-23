@@ -13,13 +13,6 @@ from docx import Document
 from helpers import CLARIFY_OPEN, card_digest_for, open_sequence, write_upload
 
 from essay_writer.brief.assignment_gate import read_assignment
-from essay_writer.brief.brief_contract import (
-    FINDINGS_NONE,
-    register_mapping,
-    unregister_mapping,
-)
-from essay_writer.brief.cover_spec import title_page_spec
-from essay_writer.brief.diary import entry_count, named_entries
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import work_dir
@@ -54,15 +47,6 @@ Entries
 ESSAY = """
 Genre: essay
 Question: How do chokepoints constrain the corridor?
-
-Entries
-1. Quay watch
-2. Tide log
-"""
-FIELDNOTE = """
-Genre: fieldnote
-
-Question: What did the quay show on that watch?
 
 Entries
 1. Quay watch
@@ -122,20 +106,6 @@ def _row(module: str, name: str, source_id: str, **extra: object) -> dict:
 
 def _docx(path: Path) -> str:
     return "\n".join(paragraph.text for paragraph in Document(str(path)).paragraphs)
-
-
-def _map_fieldnote(text: str, *, has_scheme: bool) -> dict:
-    names = named_entries(text)
-    count = entry_count(text)
-    return {
-        "named_entries": names,
-        "named_by_brief": bool(names),
-        "part_count": count,
-        "unnamed_note": None,
-        "lock": "notes",
-        "title_page": title_page_spec(text),
-        "findings_opening": FINDINGS_NONE,
-    }
 
 
 def test_same_text_pdfs_with_different_hashes_keep_one(workspace):
@@ -370,55 +340,8 @@ def test_ac3_source_untied_to_any_entry_is_refused(workspace):
     assert load_state(seq)["research"]["summary"] is None
 
 
-def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
-    """Entry names tie the source. No names tie it to the ask.
-
-    A third writing type uses the same gate. An essay record with no
-    entry names does not start requiring those names.
-    """
-    register_mapping("fieldnote", _map_fieldnote)
-    try:
-        module = "FLD9001HK"
-        _brief(workspace, module, FIELDNOTE)
-        write_upload(
-            workspace,
-            essay_id=module,
-            name="quay.md",
-            text=("Adey, P. (2021) Quay watch notes.\nThe Quay watch recorded the crane stop.\n"),
-        )
-        seq = open_sequence(module)
-        record = read_assignment(seq)
-        assert record["writing_type"] == "fieldnote"
-        assert record["named_entries"] == ["Quay watch", "Tide log"]
-        row = {
-            "id": "src-1",
-            "origin": "upload",
-            "locator": f"uploads/{module}/quay.md",
-            "author": "Adey, P.",
-            "year": "2021",
-            "title": "Quay watch notes",
-            "quote": "The Quay watch recorded the crane stop.",
-            "annotation": (
-                "The note records the Quay watch and the crane stop. "
-                "The finding is that stop. "
-                "It helps the Quay watch entry by naming the stop."
-            ),
-        }
-        draft = essay_research_summary(seq, "quay", "preview", [row])
-        assert draft["ok"] is True, draft
-        assert draft["sources"][0]["tied_to"] == "Quay watch"
-        saved = essay_research_summary(
-            seq,
-            "quay",
-            "save",
-            [row],
-            previewFingerprint=card_digest_for(seq, "essay_research_summary"),
-        )
-        assert saved["stored"] is True, saved
-        assert saved["sources"][0]["tied_to"] == "Quay watch"
-    finally:
-        unregister_mapping("fieldnote")
-
+def test_ac_nt6_essay_ties_source_to_ask_without_entry_names(workspace):
+    """An essay record with no entry names ties kept sources to the assignment ask."""
     essay_module = "ASK9001HK"
     _brief(workspace, essay_module, ESSAY)
     write_upload(workspace, essay_id=essay_module, name="smith.md")
@@ -432,7 +355,6 @@ def test_ac_nt6_entry_tie_or_ask_for_a_third_writing_type(workspace):
     kept = essay_research_summary(essay, "chokepoints", "preview", [source(essay_module)])
     assert kept["ok"] is True, kept
     assert kept["sources"][0]["tied_to"] == essay_record["question"]
-    assert "Quay watch" not in kept["sources"][0]["tied_to"]
 
     write_upload(workspace, essay_id=essay_module, name="ade.md", text=UNTIED)
     missed = {

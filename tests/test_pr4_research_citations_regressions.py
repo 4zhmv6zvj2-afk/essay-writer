@@ -17,7 +17,6 @@ from helpers import open_sequence, store_confirmed_question, write_upload
 
 from essay_writer.citations import (
     annotation_prose,
-    citation_grounding,
     cite_open,
     not_in_sources,
     pdf_cache,
@@ -394,10 +393,9 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
     oa_rec = resolvers._record_from_openalex_work({"doi": raw_doi})
     assert oa_rec["doi"] == canonical
 
-    # sources.identifier_keys emits canonical bare + doi: forms for URL DOIs too.
-    keys = sources.identifier_keys({"source_id": f"doi:{canonical}", "doi": raw_doi})
-    assert canonical in keys
-    assert f"doi:{canonical}" in keys
+    # sources.canonical_doi and stable_source_id normalize URL DOIs consistently.
+    assert sources.canonical_doi(raw_doi) == canonical
+    assert sources.stable_source_id({"doi": raw_doi}) == f"doi:{canonical}"
 
     # saved_sources._norm_official treats all DOI forms as equal (no false FIELD_CONFLICT).
     assert saved_sources._norm_official(raw_doi, "doi") == canonical
@@ -694,24 +692,6 @@ def test_hot_path_pdf_cache_reuse_and_single_open_bounds(workspace, monkeypatch)
         essay_id=seq,
     )
     assert p_issues == []
-    assert extract_calls == 1
-
-    # in_text_page_issues memoizes printed_pages_for per source across repeated page citations.
-    printed_calls = 0
-    real_printed = citation_grounding.printed_pages_for
-
-    def spy_printed(source: dict[str, Any], essay_id: str | None = None) -> tuple[str, ...] | None:
-        nonlocal printed_calls
-        printed_calls += 1
-        return real_printed(source, essay_id)
-
-    monkeypatch.setattr(citation_grounding, "printed_pages_for", spy_printed)
-    sections = [
-        {"body": "First point (Smith, 2022, p. 14) and second (Smith, 2022, p. 15)."},
-        {"body": "Smith (2022, p. 14) reiterates the flow rate."},
-    ]
-    assert citation_grounding.in_text_page_issues(sections, [kept], essay_id=seq) == []
-    assert printed_calls == 1
     assert extract_calls == 1
 
 

@@ -14,13 +14,12 @@ from essay_writer.brief.assignment_gate import (
     _brief_without_scheme,
     _format_cue,
     _question_of,
-    _scheme_percentages,
-    _scheme_source,
     mark_scheme_text,
     marking_table_span,
-    percentage_weights_only,
     read_assignment,
 )
+from essay_writer.brief.brief_io import PERCENT_RE
+from essay_writer.brief.weight_tables import tabular_weights_block
 from essay_writer.workspace.paths import essay_dir
 
 
@@ -237,9 +236,9 @@ def test_standalone_tabular_weight_block_and_negative_guards(workspace):
         "Total   100%\n"
     )
     seq = _plant("TAB4001AA", weighted_brief)
-    assert "Fleet baseline" in _scheme_source(seq)
-    assert _scheme_percentages(seq) == [30, 40, 20, 10]
-    assert percentage_weights_only(seq) is True
+    block = tabular_weights_block(_brief_without_scheme(weighted_brief))
+    assert "Fleet baseline" in block
+    assert [float(v) for v in PERCENT_RE.findall(block)] == [30, 40, 20, 10]
     record = read_assignment(seq)
     assert record["mark_scheme"] is False
     assert record["highest_band"] is None
@@ -249,41 +248,39 @@ def test_standalone_tabular_weight_block_and_negative_guards(workspace):
         "Distinction (70-100): thorough critique.\nPass (50-59): sound.\n",
         encoding="utf-8",
     )
-    assert "Distinction" in _scheme_source(seq)
     assert read_assignment(seq)["highest_band"] == "Distinction"
 
     # Negative guard: Word count +/- 10% alone is never read as a section weight.
-    word_only = _plant(
-        "TAB4002AA",
+    word_only_brief = (
         "Assessment Type   Individual report\n"
         "Word count: 4000 words (+/- 10%)\n"
-        "Question: How do coastal hubs manage peak demand?\n",
+        "Question: How do coastal hubs manage peak demand?\n"
     )
-    assert _scheme_percentages(word_only) == []
-    assert percentage_weights_only(word_only) is False
+    word_only = _plant("TAB4002AA", word_only_brief)
+    assert tabular_weights_block(_brief_without_scheme(word_only_brief)) == ""
     assert read_assignment(word_only)["highest_band"] is None
 
     # Negative guard: ordinary prose percentages are not read as a standalone weight table.
-    prose_pct = _plant(
-        "TAB4003AA",
+    prose_pct_brief = (
         "Assessment Type   Individual report\n"
         "Question: How do coastal hubs manage peak demand?\n"
-        "This module is 30% coursework and 70% examination.\n",
+        "This module is 30% coursework and 70% examination.\n"
     )
-    assert _scheme_percentages(prose_pct) == []
-    assert percentage_weights_only(prose_pct) is False
+    prose_pct = _plant("TAB4003AA", prose_pct_brief)
+    assert tabular_weights_block(_brief_without_scheme(prose_pct_brief)) == ""
+    assert read_assignment(prose_pct)["mark_scheme"] is False
 
     # Negative guard: rows that do not sum to 100% are not captured as a standalone weight block.
-    partial_weights = _plant(
-        "TAB4004AA",
+    partial_brief = (
         "Assessment Type   Individual report\n"
         "Question: How do coastal hubs manage peak demand?\n"
         "Criterion   Weight   Learning Outcome (LO)\n"
         "Analysis    30%      LO1\n"
-        "Evidence    30%      LO2\n",
+        "Evidence    30%      LO2\n"
     )
-    assert _scheme_percentages(partial_weights) == []
-    assert percentage_weights_only(partial_weights) is False
+    partial_weights = _plant("TAB4004AA", partial_brief)
+    assert tabular_weights_block(_brief_without_scheme(partial_brief)) == ""
+    assert read_assignment(partial_weights)["mark_scheme"] is False
 
 
 def test_combined_pdf_extracted_report_brief_end_to_end(workspace):

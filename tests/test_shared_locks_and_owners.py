@@ -497,18 +497,3 @@ def test_pre_guard_mkdir_refuses_repo_checkout_in_paths_and_brief(
     with pytest.raises(durable.RepoSaveRefused):
         paths.write_last_saved(ESSAY, 1)
     assert not (repo / "src" / "essay_writer" / "_never_last_saved").exists()
-
-    # brief.extract_marking_table refuses checkout before mkdir.
-    monkeypatch.setattr(
-        assignment_gate,
-        "essay_dir",
-        lambda _m: repo / "src" / "essay_writer" / "_never_marking_dir",
-    )
-    monkeypatch.setattr(
-        assignment_gate,
-        "marking_table_span",
-        lambda _text: "| Criterion | 70%+ |\n|---|---|\n| Analysis | Excellent |\n",
-    )
-    with pytest.raises(durable.RepoSaveRefused):
-        assignment_gate.extract_marking_table(f"{ESSAY}-1")
-    assert not (repo / "src" / "essay_writer" / "_never_marking_dir").exists()

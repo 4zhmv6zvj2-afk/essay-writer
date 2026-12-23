@@ -23,7 +23,6 @@ from essay_writer.research import (
     research,
     resolvers,
     saved_sources,
-    sources,
 )
 from essay_writer.workspace.paths import relative, work_dir
 
@@ -75,50 +74,8 @@ def test_vnext_project_delete_staged_discard_and_confirmed_flow(workspace: Path)
     assert not work_dir(seq).exists()
 
 
-def test_sources_author_groups_and_stored_for_part_matching() -> None:
-    """sources.author_groups and stored_for_part resolve exact short forms, DOIs, and unique wordings."""
-    groups = sources.author_groups("Smith, J. A., Jones, B. and Clark, C. et al.")
-    assert len(groups) == 3
-    assert groups[0][0] == "Smith"
-
-    rows = [
-        {
-            "source_id": "src-smith-2020",
-            "doi": "10.1000/smith.2020",
-            "in_text": "(Smith, 2020)",
-            "author": "Smith, J.",
-            "year": "2020",
-        },
-        {
-            "source_id": "src-jones-2021",
-            "doi": "10.1000/jones.2021",
-            "in_text": "(Jones, 2021)",
-            "author": "Jones, A.",
-            "year": "2021",
-        },
-    ]
-    assert sources.stored_for_part("Smith, 2020", rows, lambda _p, _e: False) == "Smith, 2020"
-    assert (
-        sources.stored_for_part("doi:10.1000/smith.2020", rows, lambda _p, _e: False)
-        == "Smith, 2020"
-    )
-    assert (
-        sources.stored_for_part("src-jones-2021, 2021", rows, lambda _p, _e: False) == "Jones, 2021"
-    )
-    assert (
-        sources.stored_for_part(
-            "custom-label",
-            rows,
-            lambda _p, entry: entry["source_id"] == "src-smith-2020",
-        )
-        == "Smith, 2020"
-    )
-    # Ambiguous wording returns None
-    assert sources.stored_for_part("ambiguous", rows, lambda _p, _e: True) is None
-
-
 def test_saved_sources_usable_and_reference_lookup(workspace: Path) -> None:
-    """saved_sources exposes usable entries and identifier lookup after receive_sources."""
+    """saved_sources exposes usable entries and source_id lookup after receive_sources."""
     seq = open_sequence()
 
     write_upload(workspace, ESSAY, "keep.md", "Smith, J.\n2020\nKept study\n10.1000/keep\n")
@@ -156,10 +113,11 @@ def test_saved_sources_usable_and_reference_lookup(workspace: Path) -> None:
         {s_keep["id"]: relative(keep_note), s_drop["id"]: relative(drop_note)},
     )
 
-    usable = saved_sources.usable_sources(seq)
-    assert usable is not None and len(usable) == 2
+    presented = saved_sources.load_citation_list(seq)
+    usable = [entry for entry in presented["entries"] if entry.get("usable") is True]
+    assert len(usable) == 2
     assert usable[0]["container"] == "Maritime Policy"
-    assert saved_sources.reference_entries_for_token(seq, "doi:10.1000/keep")
+    assert [entry for entry in usable if entry.get("source_id") == "doi:10.1000/keep"]
 
 
 def test_research_surface_refuse_and_min_sources_reply_parsing() -> None:
@@ -423,41 +381,8 @@ def test_resolvers_oa_url_unpaywall_and_merge_retraction(monkeypatch: pytest.Mon
     assert merged["retraction_doi"] == "10.1000/retract"
 
 
-def test_cover_spec_house_lines_and_registration_line() -> None:
-    """cover_spec fills house cover defaults when brief is silent and skips unmapped active briefs."""
-    base_kwargs: dict[str, Any] = {
-        "brief": "",
-        "spec": {},
-        "fields": (),
-        "stated_values": (),
-        "module_title": "Maritime Logistics",
-        "module_code": "MAR1001AA",
-        "sequence_label": "MAR1001AA-1",
-        "assignment_title": "Port Resilience",
-        "registration_number": "",
-        "student_name": "",
-        "counted_words": 1950,
-        "stated_words": None,
-        "custom_fields": (),
-    }
-    unmapped = cover_spec.ResolvedCoverSpec(
-        record={"active": True, "mapped": False, "lock": "purpose_and_scope"}, **base_kwargs
-    )
-    assert cover_spec.ensure_house_cover_lines_from_resolved(unmapped, ["Custom"]) == ["Custom"]
-
-    report_resolved = cover_spec.ResolvedCoverSpec(
-        record={"active": True, "mapped": True, "lock": "purpose_and_scope"}, **base_kwargs
-    )
-    out = cover_spec.ensure_house_cover_lines_from_resolved(report_resolved, [])
-    assert "MAR1001AA-1" in out
-    assert "Port Resilience" in out
-    assert "Word count: 1950" in out
-
-    no_count = cover_spec.ResolvedCoverSpec(
-        record={"active": False, "lock": None}, **{**base_kwargs, "counted_words": None}
-    )
-    assert "Word count:" in cover_spec.ensure_house_cover_lines_from_resolved(no_count, [])
-
+def test_cover_spec_registration_line() -> None:
+    """cover_spec emits a registration line only when requested and supplied."""
     assert (
         cover_spec.registration_cover_line({"registration": False}, {"student_number": "123"})
         is None

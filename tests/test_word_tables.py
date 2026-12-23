@@ -7,12 +7,12 @@ from typing import Any
 
 from helpers import extract_docx_citation_field_ids
 
-from essay_writer.citations.writer_markers import check_writer_pack
+from essay_writer.citations.writer_markers import check_writer
 from essay_writer.word.docx_primitives import open_docx_safe
 from essay_writer.word.render import read_citation_fields, render_word
 
 
-def test_check_writer_pack_covers_title_figures_and_tables() -> None:
+def test_check_writer_covers_title_figures_and_tables() -> None:
     sources = [
         {"short_id": "S1", "author": "Smith, J.", "year": "2020"},
         {"short_id": "S2", "author": "Jones, K.", "year": "2021"},
@@ -31,7 +31,7 @@ def test_check_writer_pack_covers_title_figures_and_tables() -> None:
             }
         ],
     }
-    assert check_writer_pack(base, sources) is None
+    assert check_writer(base, sources) is None
 
     bad_cases = (
         ({**base, "title": "Analysis following (Smith, 2020)"}, "author-year"),
@@ -86,7 +86,7 @@ def test_check_writer_pack_covers_title_figures_and_tables() -> None:
         ),
     )
     for mutated, expected_code in bad_cases:
-        issue = check_writer_pack(mutated, sources)
+        issue = check_writer(mutated, sources)
         assert issue is not None and issue.code == expected_code, (mutated, issue)
 
 

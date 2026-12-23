@@ -310,7 +310,7 @@ def test_module_codes_positive_variants_and_non_module_traps() -> None:
 
 
 def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None:
-    from essay_writer.brief.assignment_gate import percentage_weights_only, read_assignment
+    from essay_writer.brief.assignment_gate import read_assignment
     from essay_writer.brief.brief_io import PERCENT_RE, marking_table_bounds
 
     # AU abbreviated bands (HD | D | C | P | F).
@@ -395,7 +395,9 @@ def test_multipage_rubrics_au_bands_decimal_and_point_weights(workspace) -> None
         "| Criterion | Weight |\n| --- | --- |\n"
         "| Argument | 12.5% |\n| Evidence | 50% |\n| Clarity | 37.5% |\n"
     )
-    assert percentage_weights_only(_plant("ECON3002", dec_brief)) is True
+    dec_rec = read_assignment(_plant("ECON3002", dec_brief))
+    assert dec_rec["mark_scheme"] is False
+    assert dec_rec["highest_band"] is None
 
     pts_brief = (
         "Module code: CIVL3002\nGenre: report\nQuestion: Assess flood barriers.\n\n"

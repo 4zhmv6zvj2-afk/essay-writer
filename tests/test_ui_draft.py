@@ -1156,13 +1156,13 @@ def test_disambiguated_narrative_citation_round_trip(
 def test_canonical_rendered_body_word_count_matches_draft_gate_and_cover(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exclude_cites: bool
 ) -> None:
-    """Draft tab, unified gates, count_rendered_words, and cover word count all agree."""
+    """Draft tab, unified gates, count_rendered_word_breakdown, and cover word count all agree."""
     from essay_writer.engine.gates import (
         evidence_to_word_sources,
         pack_to_render_draft,
         run_unified_gates,
     )
-    from essay_writer.word.render import count_rendered_words, render_word_document
+    from essay_writer.word.render import count_rendered_word_breakdown, render_word_document
 
     setup_workspace(tmp_path, monkeypatch)
     contract = AssignmentContract(
@@ -1257,7 +1257,7 @@ def test_canonical_rendered_body_word_count_matches_draft_gate_and_cover(
         "referencing_style": contract.referencing_style,
         "exclude_in_text_citations": exclude_cites,
     }
-    rendered_helper_count = count_rendered_words(render_draft, word_sources, reqs)
+    rendered_helper_count = count_rendered_word_breakdown(render_draft, word_sources, reqs)[0]
     _docx_bytes, cover_count = render_word_document(render_draft, word_sources, reqs)
 
     assert "body words" in draft_state.summary

@@ -19,13 +19,33 @@ from essay_writer.word.writing_sheet import (
     GUIDE_END_MARKER,
     GUIDE_START_MARKER,
     WRITING_SHEET_NAME,
-    build_writing_sheet,
+    create_writing_sheet_docx,
     extract_writing_sheet,
     write_writing_sheet,
 )
 from essay_writer.word.writing_sheet_extract import writing_sheet_to_outline_markdown
 from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 from essay_writer.workspace.paths import work_dir
+
+
+def _build_sheet_bytes(
+    tmp_path: Path,
+    *,
+    title: str,
+    sections: list[dict[str, Any]],
+    word_target: str | None = None,
+    voice_hint: str | None = None,
+) -> bytes:
+    created = create_writing_sheet_docx(
+        "TEST-SHEET",
+        title=title,
+        sections=sections,
+        word_target=word_target,
+        voice_hint=voice_hint,
+        dest_dir=tmp_path,
+        copy_to_documents=False,
+    )
+    return Path(created["file_path"]).read_bytes()
 
 
 def _essay_sections() -> list[dict[str, Any]]:
@@ -169,7 +189,8 @@ def _simulate_student_draft(
 def test_build_writing_sheet_structure_styling_and_ooxml_validity(tmp_path: Path) -> None:
     """Generated writing sheet has Dictate note, shaded italic guides, draft slots, and valid OOXML."""
     assert WRITING_SHEET_NAME == "writing-sheet.docx"
-    data = build_writing_sheet(
+    data = _build_sheet_bytes(
+        tmp_path,
         title="Urban Heat Mitigation Strategies",
         sections=_essay_sections(),
         word_target="1,350 words",
@@ -217,10 +238,11 @@ def test_build_writing_sheet_structure_styling_and_ooxml_validity(tmp_path: Path
         assert any(run.italic for run in para.runs)
 
 
-def test_essay_round_trip_strips_guides_and_preserves_student_prose() -> None:
+def test_essay_round_trip_strips_guides_and_preserves_student_prose(tmp_path: Path) -> None:
     """Essay round-trip strips all guides/placeholders and preserves exact paragraphs and word counts."""
     sections = _essay_sections()
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Urban Heat Mitigation Strategies",
         sections=sections,
         word_target="1,350 words",
@@ -275,10 +297,13 @@ def test_essay_round_trip_strips_guides_and_preserves_student_prose() -> None:
         assert forbidden not in md
 
 
-def test_report_round_trip_and_outline_primary_compatibility(workspace: Path) -> None:
+def test_report_round_trip_and_outline_primary_compatibility(
+    workspace: Path, tmp_path: Path
+) -> None:
     """Headed report extracts cleanly and parses through essay_writer.brief.outline_primary."""
     essay_id = "RPT2001AA"
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Regional Logistics Audit Report",
         sections=_report_sections(),
         word_target="970 words",
@@ -327,9 +352,12 @@ def test_report_round_trip_and_outline_primary_compatibility(workspace: Path) ->
             assert para in md
 
 
-def test_resilience_when_draft_label_deleted_or_typed_inline_or_guide_end_removed() -> None:
+def test_resilience_when_draft_label_deleted_or_typed_inline_or_guide_end_removed(
+    tmp_path: Path,
+) -> None:
     """Prose is captured even when the student deletes Your draft:, types on it, or drops End guide."""
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Resilience Test Essay",
         sections=_essay_sections()[:3],
     )
@@ -361,9 +389,10 @@ def test_resilience_when_draft_label_deleted_or_typed_inline_or_guide_end_remove
     assert by_heading["Street tree canopy expansion"] == drafts["Street tree canopy expansion"]
 
 
-def test_negative_context_guards_preserve_student_prose_with_marker_words() -> None:
+def test_negative_context_guards_preserve_student_prose_with_marker_words(tmp_path: Path) -> None:
     """Student prose mentioning guide, draft, dictate, mid-sentence Your draft:, or @S1 stays intact."""
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Negative Context Guard Essay",
         sections=_essay_sections()[:2],
     )
@@ -386,9 +415,10 @@ def test_negative_context_guards_preserve_student_prose_with_marker_words() -> N
     assert by_heading["Reflective roof mandates"] == drafts["Reflective roof mandates"]
 
 
-def test_empty_section_detection_for_untouched_placeholder_and_blank_slot() -> None:
+def test_empty_section_detection_for_untouched_placeholder_and_blank_slot(tmp_path: Path) -> None:
     """Sections left with untouched placeholders or cleared blank slots appear in empty_sections."""
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Partial Draft Essay",
         sections=_essay_sections()[:4],
     )
@@ -470,7 +500,8 @@ def test_write_writing_sheet_refuses_destination_symlink(workspace: Path, tmp_pa
 
 def test_security_refuses_symlinks_oversized_and_corrupt_archives(tmp_path: Path) -> None:
     """extract_writing_sheet refuses symlinks, oversized bytes, zip bombs, and corrupt files."""
-    valid_bytes = build_writing_sheet(
+    valid_bytes = _build_sheet_bytes(
+        tmp_path,
         title="Security Check",
         sections=_essay_sections()[:1],
     )
@@ -501,7 +532,7 @@ def test_security_refuses_symlinks_oversized_and_corrupt_archives(tmp_path: Path
         extract_writing_sheet(bomb_buf.getvalue())
 
 
-def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity() -> None:
+def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity(tmp_path: Path) -> None:
     """Generated .docx carries no student identity, internal tool names, or banned detector names."""
     dirty_sections = [
         {
@@ -515,7 +546,8 @@ def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity() -> N
             "sources": ["@S1"],
         },
     ]
-    data = build_writing_sheet(
+    data = _build_sheet_bytes(
+        tmp_path,
         title="Clean Title Turnitin essay_review",
         sections=dirty_sections,
         voice_hint="Do not mention GPTZero or essay_stage.",
@@ -553,14 +585,15 @@ def test_hygiene_strips_internal_tool_names_banned_detectors_and_identity() -> N
     assert "@s1" in lowered
 
 
-def test_build_writing_sheet_validates_sections_input() -> None:
+def test_build_writing_sheet_validates_sections_input(tmp_path: Path) -> None:
     """Empty sections list or blank heading raises ValueError; markdown hashes normalize to Heading 1."""
     with pytest.raises(ValueError, match="section"):
-        build_writing_sheet(title="Empty", sections=[])
+        _build_sheet_bytes(tmp_path, title="Empty", sections=[])
     with pytest.raises(ValueError, match="heading"):
-        build_writing_sheet(title="Blank heading", sections=[{"heading": "   "}])
+        _build_sheet_bytes(tmp_path, title="Blank heading", sections=[{"heading": "   "}])
 
-    data = build_writing_sheet(
+    data = _build_sheet_bytes(
+        tmp_path,
         title="Markdown Heading Normalization",
         sections=[{"heading": "## Introduction", "bullets": ["Set up the question."]}],
     )
@@ -599,10 +632,11 @@ def _flatten_headings(
     return out.getvalue()
 
 
-def test_extract_resilience_when_all_headings_flattened_to_normal() -> None:
+def test_extract_resilience_when_all_headings_flattened_to_normal(tmp_path: Path) -> None:
     """Flattening every Heading 1 to Normal still recovers title, headings, and prose via [Section guide]."""
     sections = _essay_sections()[:3]
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Urban Heat Mitigation Strategies",
         sections=sections,
         word_target="900 words",
@@ -649,10 +683,11 @@ def test_extract_resilience_when_all_headings_flattened_to_normal() -> None:
     assert {s["heading"]: s["paragraphs"] for s in trimmed_extracted["sections"]} == drafts
 
 
-def test_extract_resilience_when_single_middle_heading_flattened_to_normal() -> None:
+def test_extract_resilience_when_single_middle_heading_flattened_to_normal(tmp_path: Path) -> None:
     """Flattening one middle Heading 1 to Normal preserves section boundaries without leaking prose."""
     sections = _essay_sections()[:3]
-    raw = build_writing_sheet(
+    raw = _build_sheet_bytes(
+        tmp_path,
         title="Urban Heat Mitigation Strategies",
         sections=sections,
     )
@@ -862,13 +897,15 @@ def test_validate_docx_archive_rejects_doctype_in_non_xml_opc_part() -> None:
         validate_docx_archive(out_buf.getvalue())
 
 
-def test_writing_sheet_handles_messy_word_docs_pages_edits_and_roundtrip_escaping() -> None:
+def test_writing_sheet_handles_messy_word_docs_pages_edits_and_roundtrip_escaping(
+    tmp_path: Path,
+) -> None:
     """Extraction handles tables, SDT, Heading 2, ColorSync/stripped shading, markers, bullets, and '# ' escaping."""
     from docx.oxml import OxmlElement
 
     from essay_writer.word.writing_sheet import extract_student_seed_notes
 
-    raw = build_writing_sheet(title="Urban Transit", sections=_essay_sections()[:2])
+    raw = _build_sheet_bytes(tmp_path, title="Urban Transit", sections=_essay_sections()[:2])
     edited = _simulate_student_draft(
         raw,
         {
