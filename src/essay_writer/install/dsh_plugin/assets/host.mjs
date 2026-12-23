@@ -13,6 +13,7 @@ export const ALLOWED_APP_TOOLS = Object.freeze(
     "essay_ui_writing_sheet",
     "essay_ui_draft_state",
     "essay_ui_draft_edit_sentence",
+    "essay_ui_draft_save_section",
     "essay_ui_delete_archived",
   ]),
 );

@@ -76,6 +76,7 @@ from essay_writer.mcp.tool_system import handle_system
 from essay_writer.mcp.tool_ui_delete_archived import handle_ui_delete_archived
 from essay_writer.mcp.tool_ui_draft import (
     handle_ui_draft_edit_sentence,
+    handle_ui_draft_save_section,
     handle_ui_draft_state,
 )
 from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
@@ -214,6 +215,8 @@ def dispatch_writer_tool(
             return handle_ui_draft_state(args)
         if name == "essay_ui_draft_edit_sentence":
             return handle_ui_draft_edit_sentence(args)
+        if name == "essay_ui_draft_save_section":
+            return handle_ui_draft_save_section(args)
         if name == "essay_ui_delete_archived":
             return handle_ui_delete_archived(args)
         return make_result(

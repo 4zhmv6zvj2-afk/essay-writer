@@ -136,6 +136,43 @@
       ]
     },
     {
+      "name": "essay_ui_draft_save_section",
+      "output_properties": [
+        "action",
+        "data",
+        "error_code",
+        "essay_id",
+        "next_step",
+        "ok",
+        "phase",
+        "summary",
+        "tool"
+      ],
+      "properties": {
+        "essay_id": {
+          "type": "string"
+        },
+        "expected_ir_sha256": {
+          "type": "string"
+        },
+        "markdown": {
+          "type": "string"
+        },
+        "section_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "essay_id",
+        "expected_ir_sha256",
+        "markdown",
+        "section_id"
+      ],
+      "visibility": [
+        "app"
+      ]
+    },
+    {
       "name": "essay_ui_draft_state",
       "output_properties": [
         "action",

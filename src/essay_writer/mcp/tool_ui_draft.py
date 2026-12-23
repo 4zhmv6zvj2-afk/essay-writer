@@ -12,6 +12,7 @@ from essay_writer.engine.ui_draft import (
     edit_draft_sentence,
     load_draft_state,
 )
+from essay_writer.engine.ui_draft_free_edit import save_draft_section_free_edit
 from essay_writer.mcp.common import make_result
 
 _INVALID_ESSAY_ID_MSG = "Use a valid essay ID such as URB7010-1."
@@ -222,6 +223,88 @@ def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResu
     return make_result(
         tool="essay_ui_draft_edit_sentence",
         action="edit_sentence",
+        ok=True,
+        summary=state.summary,
+        essay_id=state.active_essay_id,
+        phase=state.phase or None,
+        data=data,
+    )
+
+
+def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResult:
+    """Handle app-only ``essay_ui_draft_save_section`` requests."""
+    essay_id = args.get("essay_id")
+    section_id = args.get("section_id")
+    expected_ir_sha256 = args.get("expected_ir_sha256")
+    markdown = args.get("markdown")
+
+    if not isinstance(essay_id, str) or not essay_id.strip():
+        return make_result(
+            tool="essay_ui_draft_save_section",
+            action="save_section",
+            ok=False,
+            error_code="invalid-input",
+            summary=_INVALID_ESSAY_ID_MSG,
+            next_step=_INVALID_ESSAY_ID_NEXT,
+            essay_id=None,
+        )
+    if not isinstance(section_id, str) or not section_id.strip():
+        return make_result(
+            tool="essay_ui_draft_save_section",
+            action="save_section",
+            ok=False,
+            error_code="invalid-input",
+            summary="Choose a valid section to edit.",
+            next_step="Refresh the Draft tab and select a section again.",
+            essay_id=None,
+        )
+    if not isinstance(expected_ir_sha256, str) or not expected_ir_sha256.strip():
+        return make_result(
+            tool="essay_ui_draft_save_section",
+            action="save_section",
+            ok=False,
+            error_code="invalid-input",
+            summary="The draft version token was missing or invalid.",
+            next_step="Refresh the Draft tab and try saving again.",
+            essay_id=None,
+        )
+    if not isinstance(markdown, str):
+        return make_result(
+            tool="essay_ui_draft_save_section",
+            action="save_section",
+            ok=False,
+            error_code="invalid-input",
+            summary="Section prose must be plain text.",
+            next_step="Enter the updated section prose and try saving again.",
+            essay_id=None,
+        )
+
+    try:
+        state = save_draft_section_free_edit(
+            essay_id=essay_id,
+            section_id=section_id,
+            expected_ir_sha256=expected_ir_sha256.strip().lower(),
+            markdown=markdown,
+        )
+    except DraftActionError as exc:
+        return make_result(
+            tool="essay_ui_draft_save_section",
+            action="save_section",
+            ok=False,
+            error_code=exc.code,
+            summary=exc.message,
+            next_step=exc.next_step,
+            essay_id=exc.essay_id,
+            phase=exc.phase,
+            data=exc.data,
+        )
+
+    data = dict(state.payload_dict)
+    data["draft_version"] = state.payload.ir_sha256
+    data["gate_warnings"] = list(state.gate_warnings)
+    return make_result(
+        tool="essay_ui_draft_save_section",
+        action="save_section",
         ok=True,
         summary=state.summary,
         essay_id=state.active_essay_id,

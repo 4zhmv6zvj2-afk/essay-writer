@@ -1287,6 +1287,31 @@ def _run_gate1_citations(
     return findings, tuple(cited_order)
 
 
+def run_gate1_citations(
+    manuscript: ManuscriptIR,
+    *,
+    contract: AssignmentContract | None = None,
+    evidence: EvidenceCatalog | None = None,
+    claim_graph: ClaimGraph | None = None,
+    gathered_texts: Sequence[str] | None = None,
+    source_texts_by_id: Mapping[str, str] | None = None,
+    edge_stripped_source_texts_by_id: Mapping[str, str] | None = None,
+    disk_blockers: Sequence[GateFinding] = (),
+) -> tuple[list[GateFinding], tuple[str, ...]]:
+    """Run deterministic Gate 1 citation & source integrity checks on ``manuscript``."""
+    return _run_gate1_citations(
+        manuscript,
+        contract=contract,
+        evidence=evidence,
+        claim_graph=claim_graph,
+        gathered_texts=gathered_texts,
+        source_texts_by_id=source_texts_by_id,
+        edge_stripped_source_texts_by_id=edge_stripped_source_texts_by_id,
+        disk_blockers=disk_blockers,
+        para_entries=_collect_para_entries(manuscript),
+    )
+
+
 def _normalize_heading_key(heading: str) -> str:
     collapsed = " ".join(heading.strip().split())
     stripped = _LEADING_HEADING_NUM_RE.sub("", collapsed).strip()

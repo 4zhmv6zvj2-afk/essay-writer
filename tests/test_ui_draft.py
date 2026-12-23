@@ -567,7 +567,7 @@ def test_mcp_draft_tools_visibility_and_dispatch(
 ) -> None:
     assert len(WRITER_TOOL_SPECS) == 7
     assert len(REVIEWER_TOOL_SPECS) == 1
-    assert len(WRITER_APP_TOOL_SPECS) == 5
+    assert len(WRITER_APP_TOOL_SPECS) == 6
 
     by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
     for name in ("essay_ui_draft_state", "essay_ui_draft_edit_sentence"):
