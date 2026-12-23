@@ -64,6 +64,7 @@ __all__ = [
     "evidence_record_to_source_card",
     "format_harvard_author",
     "format_reference_for_style",
+    "format_short_citation_for_style",
     "get_essay_style",
     "iter_paren_spans",
     "marker_span_to_cluster",
@@ -132,6 +133,39 @@ def format_reference_for_style(
     entry = entries[0]
     runs = tuple((r.text, bool(r.italic)) for r in entry.runs if r.text)
     return entry.text, runs
+
+
+def format_short_citation_for_style(
+    record: EvidenceRecord,
+    *,
+    catalog_records: Sequence[EvidenceRecord] | None = None,
+    referencing_style: str | None = None,
+) -> str:
+    """Format one parenthetical short citation for ``record`` under ``referencing_style``."""
+    canon = normalize_essay_style(referencing_style)
+    plugin = get_essay_style(canon)
+    records = list(catalog_records) if catalog_records else [record]
+    if all(rec.source_id != record.source_id for rec in records):
+        records.append(record)
+    cards = [evidence_record_to_source_card(rec) for rec in records]
+    plan = plugin.plan_document(cards)
+    cluster = CitationCluster(
+        occurrence_id="first",
+        form="parenthetical",
+        items=(CitationItem(source_id=record.source_id),),
+        position_index=0,
+    )
+    try:
+        rendered = plugin.render_cluster(cluster, plan).inline_text.strip()
+    except ValueError:
+        rendered = ""
+    if rendered:
+        return rendered
+    fallback = short_form(record.to_dict())
+    if fallback:
+        return fallback
+    year_label = record.year.strip() or "n.d."
+    return f"({record.title}, {year_label})"
 
 
 def style_saved_reference_line(

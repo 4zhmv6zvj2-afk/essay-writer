@@ -103,7 +103,7 @@ def _file_path_subject(source_id: str | None) -> str:
     return "The requested file path"
 
 
-def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
+def validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
     subject = _subject_label(source_id)
     if not isinstance(locator, str) or not locator.strip():
         raise ValueError(
@@ -130,6 +130,9 @@ def _validate_locator_parts(locator: str, source_id: str | None) -> list[str]:
             f"{_file_path_subject(source_id)} cannot reference hidden files or folders ({locator!r})."
         )
     return parts
+
+
+_validate_locator_parts = validate_locator_parts
 
 
 def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str | None) -> Path:
@@ -172,7 +175,7 @@ def _workspace_locator_target_no_symlink(
     return None
 
 
-def _resolve_evidence_path(
+def resolve_evidence_path(
     essay_id: str,
     locator: str,
     *,
@@ -180,7 +183,7 @@ def _resolve_evidence_path(
     base_dir: Path | None = None,
 ) -> Path:
     subject = _subject_label(source_id)
-    parts = _validate_locator_parts(locator, source_id)
+    parts = validate_locator_parts(locator, source_id)
     default_work = work_dir(essay_id)
     root = Path(base_dir) if base_dir is not None else default_work
 
@@ -219,6 +222,9 @@ def _resolve_evidence_path(
             f"{subject} could not be verified because the downloaded file is empty ({locator})."
         )
     return target
+
+
+_resolve_evidence_path = resolve_evidence_path
 
 
 def _confine_verified_pdf_candidate(

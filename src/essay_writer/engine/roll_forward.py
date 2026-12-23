@@ -431,6 +431,7 @@ _EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
     "-findings.docx",
     "-comments.docx",
     "-provenance.json",
+    "-evidence-map.html",
 )
 
 
