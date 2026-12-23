@@ -13,7 +13,7 @@ from pathlib import Path
 
 from helpers import open_sequence
 
-from essay_writer.diagnostics.debug_log import essay_debug_export, note_call, note_mid_office
+from essay_writer.diagnostics.debug_log import essay_debug_export, note_call
 from essay_writer.diagnostics.operator_event import events_enabled
 from essay_writer.diagnostics.redaction import (
     LOG_FILENAME,
@@ -158,13 +158,21 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
     assert debug_enabled() is False
     assert events_enabled() is debug_enabled()
     sequence = open_sequence()
-    note_mid_office("start", sequence, "Build")
+    note_call(
+        "mid-office",
+        {"essay_id": sequence, "step": "start"},
+        result={"ok": True, "wrote": False, "mid_office": "start", "mid_shell": "Build"},
+    )
     _assert_operator_logs_absent(workspace)
 
     monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
     assert debug_enabled() is True
     assert events_enabled() is True
-    note_mid_office("start", sequence, "Build")
+    note_call(
+        "mid-office",
+        {"essay_id": sequence, "step": "start"},
+        result={"ok": True, "wrote": False, "mid_office": "start", "mid_shell": "Build"},
+    )
     text = debug_log_path(sequence).read_text(encoding="utf-8")
     assert "shell=Build" in text and "shell_event=start" in text
     shells = []
@@ -185,7 +193,11 @@ def test_ac3_build_covered_cursor_and_grok_build_share_debug_default(workspace, 
         assert debug_enabled() is False
         assert events_enabled() is debug_enabled()
         note_call("essay_system", {"action": "health"}, result={"ok": True})
-        note_mid_office("done", sequence, "Build")
+        note_call(
+            "mid-office",
+            {"essay_id": sequence, "step": "done"},
+            result={"ok": True, "wrote": False, "mid_office": "done", "mid_shell": "Build"},
+        )
         _assert_operator_logs_absent(workspace)
         assert not debug_log_path(sequence).exists()
         assert not ml_events_path(sequence).exists()
