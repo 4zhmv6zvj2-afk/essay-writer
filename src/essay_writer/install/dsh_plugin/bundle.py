@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, Literal
@@ -47,11 +47,9 @@ from .validation import (
 def dsh_launch_entry(
     name: str,
     *,
-    which: Callable[[str], str | None] | None = None,
     interpreter: str | Path | None = None,
 ) -> dict[str, Any]:
     """Build a local stdio MCP launch entry using an absolute Python interpreter."""
-    _ = which
     if name in {DSH_REVIEWER_SERVER_NAME, "essay-reviewer"}:
         args = ["-m", "essay_writer", "--reviewer"]
     elif name in {DSH_WRITER_SERVER_NAME, "essay-writer"}:
@@ -284,7 +282,6 @@ def render_dsh_cordis_patch(
     *,
     package_name: str | None = None,
     reviewer: bool = True,
-    which: Callable[[str], str | None] | None = None,
     interpreter: str | Path | None = None,
     mode: Literal["local", "npm"] = "local",
 ) -> str:
@@ -317,9 +314,7 @@ def render_dsh_cordis_patch(
                 )
             )
     else:
-        writer_entry = dsh_launch_entry(
-            DSH_WRITER_SERVER_NAME, which=which, interpreter=interpreter
-        )
+        writer_entry = dsh_launch_entry(DSH_WRITER_SERVER_NAME, interpreter=interpreter)
         lines = [
             "- insert:",
             *_render_mcp_row(
@@ -330,9 +325,7 @@ def render_dsh_cordis_patch(
             ),
         ]
         if reviewer:
-            reviewer_entry = dsh_launch_entry(
-                DSH_REVIEWER_SERVER_NAME, which=which, interpreter=interpreter
-            )
+            reviewer_entry = dsh_launch_entry(DSH_REVIEWER_SERVER_NAME, interpreter=interpreter)
             lines.extend(
                 _render_mcp_row(
                     row_id="essay-writer-reviewer-mcp",
@@ -484,7 +477,6 @@ def render_dsh_bundle(
     package_name: str | None = None,
     reviewer: bool = True,
     profile: str = "desktop",
-    which: Callable[[str], str | None] | None = None,
     interpreter: str | Path | None = None,
     mode: Literal["local", "npm"] = "local",
     version: str | None = None,
@@ -525,7 +517,6 @@ def render_dsh_bundle(
     cordis_patch = render_dsh_cordis_patch(
         package_name=validated_name,
         reviewer=reviewer,
-        which=which,
         interpreter=interpreter,
         mode=validated_mode,
     )
@@ -624,6 +615,41 @@ def write_dsh_bundle(target: Path, bundle: Mapping[str, str]) -> list[Path]:
     return written
 
 
+def _strip_yaml_comment(line: str) -> str:
+    quote: str | None = None
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if quote == "'":
+            if ch == "'":
+                if i + 1 < n and line[i + 1] == "'":
+                    i += 2
+                    continue
+                quote = None
+        elif quote == '"':
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                quote = None
+        elif ch in {"'", '"'}:
+            quote = ch
+        elif ch == "#":
+            return line[:i]
+        i += 1
+    return line
+
+
+def _strip_yaml_comments(content: str) -> str:
+    active_lines: list[str] = []
+    for line in content.splitlines():
+        stripped = _strip_yaml_comment(line).strip()
+        if stripped:
+            active_lines.append(stripped)
+    return "\n".join(active_lines)
+
+
 def dsh_reviewer_enabled(bundle_dir: Path) -> bool:
     """Return whether ``bundle_dir/cordis.patch.yml`` mounts ``essay_reviewer``.
 
@@ -638,4 +664,5 @@ def dsh_reviewer_enabled(bundle_dir: Path) -> bool:
         content = patch_path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return True
-    return DSH_REVIEWER_SERVER_NAME in content or "essay-writer-reviewer-mcp" in content
+    active = _strip_yaml_comments(content)
+    return DSH_REVIEWER_SERVER_NAME in active or "essay-writer-reviewer-mcp" in active

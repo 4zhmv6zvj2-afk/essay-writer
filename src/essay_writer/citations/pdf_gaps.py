@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +16,12 @@ from essay_writer.workspace.durable import (
     replace_bytes,
     replace_text,
 )
-from essay_writer.workspace.paths import uploads_dir, work_dir
+from essay_writer.workspace.paths import (
+    is_link,
+    refuse_absolute_symlink_chain,
+    uploads_dir,
+    work_dir,
+)
 
 PART_LIMIT = 20_000_000
 GAPS_NAME = "pdf-read-gaps.json"
@@ -274,13 +281,50 @@ def record_blank_pages(
     return fresh
 
 
+def read_regular_pdf_bytes(
+    target: Path,
+    *,
+    max_bytes: int = MAX_PAGE_IMAGE_PDF_BYTES,
+    require_nonempty: bool = False,
+) -> bytes:
+    """Read a regular non-symlink PDF via O_NOFOLLOW and fstat within ``max_bytes``."""
+    if is_link(target):
+        raise OSError(f"{target.name} cannot be a symlink.")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(target, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{target.name} must be a regular file.")
+        if require_nonempty and st.st_size <= 0:
+            raise OSError(f"{target.name} is empty.")
+        if st.st_size > max_bytes:
+            raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        os.close(fd)
+
+
+def _format_part_limit(limit: int) -> str:
+    if limit % 1_000_000 == 0:
+        return f"{limit // 1_000_000}MB"
+    return f"{limit} bytes"
+
+
 def _read_chop_source_bytes(target: Path) -> tuple[bytes | None, dict[str, Any] | None]:
     try:
-        if target.is_symlink():
-            raise OSError(f"{target.name} cannot be a symlink.")
-        if target.stat().st_size > MAX_PAGE_IMAGE_PDF_BYTES:
-            raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
-        return target.read_bytes(), None
+        refuse_absolute_symlink_chain(target.parent)
+        return read_regular_pdf_bytes(target, max_bytes=MAX_PAGE_IMAGE_PDF_BYTES), None
     except OSError as exc:
         gap = {
             "source": target.name,
@@ -335,7 +379,7 @@ def _write_chop_parts_and_gaps(
                 {
                     "source": target.name,
                     "part": index,
-                    "reason": "read past 20MB is not a separate readable PDF",
+                    "reason": f"read past {_format_part_limit(limit)} is not a separate readable PDF",
                     "bytes_on_machine": True,
                     "offset": offset + limit,
                     "length": len(piece) - limit,

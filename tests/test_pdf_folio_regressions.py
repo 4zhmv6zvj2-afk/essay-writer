@@ -6,7 +6,7 @@ Covers four real-world publisher PDF folio issues without copyrighted/third-part
 3. Unnumbered opening-page backfill, single-page interior-gap backfill, and dominant-spine
    outlier filtering.
 4. End-to-end lowercase Roman page markers across ``writer_markers``, ``manuscript_codec``,
-   ``engine.gates``, ``cite_open.page_span_printed``, ``HarvardCtrPlugin``, and ``word.render``.
+   ``engine.gates``, ``citation_grounding.page_span_printed``, ``HarvardCtrPlugin``, and ``word.render``.
 """
 
 from __future__ import annotations
@@ -529,3 +529,41 @@ def test_bare_lowercase_roman_front_matter_sequence_and_stray_negative(tmp_path:
     sparse_map = extract_printed_page_map(sparse_pdf)
     assert sparse_opened.printed_pages == ("i", "ii", "iii", "1", "2")
     assert set(sparse_opened.printed_pages) == set(sparse_map.keys())
+
+
+def test_extract_acm_edge_folio_allows_download_in_title_and_rejects_banners() -> None:
+    from essay_writer.citations.pdf_folio_extract import extract_acm_edge_folio
+
+    assert (
+        extract_acm_edge_folio(
+            "Streaming and Download Behaviour in Mobile Networks    14:5",
+            total_pages=20,
+        )
+        == "5"
+    )
+    assert (
+        extract_acm_edge_folio(
+            "Downloading Large Datasets Efficiently   14:5",
+            total_pages=20,
+        )
+        == "5"
+    )
+    assert (
+        extract_acm_edge_folio(
+            "User Downloads and Cache Design   14:5",
+            total_pages=20,
+        )
+        == "5"
+    )
+
+    for banner in (
+        "Downloaded from https://dl.acm.org on 2025-01-10   14:5",
+        "Last accessed 12 May 2025   14:5",
+        "Downloaded by Guest on 2025-01-10   14:5",
+        "Retrieved from https://example.org/paper   14:5",
+        "Article accessed on 12 May 2025   14:5",
+        "Terms of Access   14:5",
+        "DOI: 10.1145/1234567   14:5",
+        "This content was downloaded from JSTOR   14:5",
+    ):
+        assert extract_acm_edge_folio(banner, total_pages=20) is None, banner

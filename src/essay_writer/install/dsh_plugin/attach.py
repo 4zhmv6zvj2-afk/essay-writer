@@ -27,7 +27,9 @@ from .validation import (
 
 _DSH_CLI_TIMEOUT_SECONDS: Final[int] = 120
 _PROFILE_LOCK_MARKERS: Final[tuple[str, ...]] = (
-    "lock",
+    "profile lock",
+    "lockfile",
+    "lock file",
     "locked",
     "ebusy",
     "resource busy",
@@ -40,7 +42,6 @@ _PROFILE_LOCK_MARKERS: Final[tuple[str, ...]] = (
     "another instance",
     "currently running",
     "is running",
-    "running",
 )
 
 
@@ -290,7 +291,6 @@ def attach_dsh_plugin(
             package_name=validated_package,
             reviewer=reviewer,
             profile=resolved_profile,
-            which=which,
             interpreter=interpreter,
         )
         written_paths = write_dsh_bundle(target, bundle)

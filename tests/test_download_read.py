@@ -405,7 +405,7 @@ def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
     assert len(res["gaps"]) == 1
     assert res["gaps"][0]["offset"] == 100
     assert res["gaps"][0]["length"] == len(part_a + part_b) - 100
-    assert "past 20MB" in res["gaps"][0]["reason"]
+    assert "past 100 bytes" in res["gaps"][0]["reason"]
 
     # Concatenated PDF where the second %PDF- chunk is truncated records its true non-zero offset.
     valid_first = _pdf_with("First document")
@@ -440,15 +440,16 @@ def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
     (sub / pdf_gaps.GAPS_NAME).symlink_to(real_gaps)
     assert pdf_gaps.load_gaps(sub) == []
 
-    # chop_pdf enforces MAX_PAGE_IMAGE_PDF_BYTES before read_bytes().
+    # chop_pdf enforces MAX_PAGE_IMAGE_PDF_BYTES via os.fstat before os.read.
     huge = tmp_path / "overcap.pdf"
     huge.write_bytes(valid_first)
-    real_stat = Path.stat
-    real_read_bytes = Path.read_bytes
+    huge_inode = os.stat(huge).st_ino
+    real_fstat = os.fstat
+    real_os_read = os.read
 
-    def fake_stat(self: Path, *args, **kwargs):
-        st = real_stat(self, *args, **kwargs)
-        if self == huge:
+    def fake_fstat(fd: int):
+        st = real_fstat(fd)
+        if st.st_ino == huge_inode:
             return type(
                 "FakeStat",
                 (),
@@ -461,12 +462,102 @@ def test_chop_pdf_linearized_over_limit_true_offsets_and_symlinks(
             )()
         return st
 
-    def guard_read_bytes(self: Path):
-        if self == huge:
-            raise AssertionError("chop_pdf must not call read_bytes when over size cap")
-        return real_read_bytes(self)
+    def guard_os_read(fd: int, n: int) -> bytes:
+        if real_fstat(fd).st_ino == huge_inode:
+            raise AssertionError("chop_pdf must not call os.read when over size cap")
+        return real_os_read(fd, n)
 
-    monkeypatch.setattr(Path, "stat", fake_stat)
-    monkeypatch.setattr(Path, "read_bytes", guard_read_bytes)
+    monkeypatch.setattr(os, "fstat", fake_fstat)
+    monkeypatch.setattr(os, "read", guard_os_read)
     res4 = chop_pdf(huge)
     assert res4["ok"] is False
+
+
+def test_chop_pdf_gap_reason_reflects_custom_and_default_limits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    part_a = b"%PDF-1.7\n1 0 obj\n<< /Linearized 1 >>\nendobj\n%%EOF\n"
+    part_b = (
+        b"2 0 obj\n<< /Length 200 >>\nstream\n" + (b"x" * 200) + b"\nendstream\nendobj\n%%EOF\n"
+    )
+    linearized = tmp_path / "custom_limit.pdf"
+    linearized.write_bytes(part_a + part_b)
+
+    custom_bytes = chop_pdf(linearized, limit=100)
+    assert custom_bytes["gaps"][0]["reason"] == "read past 100 bytes is not a separate readable PDF"
+
+    custom_mb = chop_pdf(linearized, limit=2_000_000)
+    assert custom_mb["ok"] is True
+    assert custom_mb["gaps"] == []
+
+    monkeypatch.setattr(pdf_gaps, "readable_pdf", lambda _data: True)
+    big_mb_piece = b"a" * 2_000_005
+    big_res = pdf_gaps._write_chop_parts_and_gaps(
+        linearized,
+        tmp_path / "big-parts",
+        big_mb_piece,
+        [(0, big_mb_piece)],
+        overflowed=False,
+        limit=2_000_000,
+    )
+    assert big_res["gaps"][0]["reason"] == "read past 2MB is not a separate readable PDF"
+
+    big_piece = b"a" * (PART_LIMIT + 5)
+    default_res = pdf_gaps._write_chop_parts_and_gaps(
+        linearized,
+        tmp_path / "default-parts",
+        big_piece,
+        [(0, big_piece)],
+        overflowed=False,
+        limit=PART_LIMIT,
+    )
+    assert default_res["gaps"][0]["reason"] == "read past 20MB is not a separate readable PDF"
+
+
+def test_chop_pdf_refuses_symlink_parent_and_leaf(tmp_path: Path) -> None:
+    real_dir = tmp_path / "real_docs"
+    real_dir.mkdir()
+    real_pdf = real_dir / "paper.pdf"
+    real_pdf.write_bytes(_pdf_with("One") + _pdf_with("Two"))
+
+    linked_parent = tmp_path / "linked_docs"
+    linked_parent.symlink_to(real_dir, target_is_directory=True)
+    parent_res = chop_pdf(linked_parent / "paper.pdf", limit=80)
+    assert parent_res["ok"] is False
+    assert parent_res["parts"] == []
+    assert list(real_dir.glob("*-read-parts")) == []
+
+    linked_leaf = real_dir / "link.pdf"
+    linked_leaf.symlink_to(real_pdf)
+    leaf_res = chop_pdf(linked_leaf, limit=80)
+    assert leaf_res["ok"] is False
+    assert leaf_res["parts"] == []
+    assert list(real_dir.glob("link-read-parts")) == []
+
+
+def test_pdf_extract_streams_accounts_uncompressed_payloads_against_budget() -> None:
+    chunk_a = b"A" * 64
+    chunk_b = b"B" * 64
+    chunk_c = b"C" * 64
+    body = (
+        b"1 0 obj << /Length 64 >>\nstream\n" + chunk_a + b"\nendstream\nendobj\n"
+        b"2 0 obj << /Length 64 >>\nstream\n" + chunk_b + b"\nendstream\nendobj\n"
+        b"3 0 obj << /Length 64 >>\nstream\n" + chunk_c + b"\nendstream\nendobj\n"
+    )
+    budget = [100]
+    found = pdf_extract.streams(body, budget=budget)
+    assert sum(len(s) for s in found) == 100
+    assert budget[0] == 0
+
+    normal_budget = [1024]
+    normal = pdf_extract.streams(body, budget=normal_budget)
+    assert normal == [chunk_a, chunk_b, chunk_c]
+    assert normal_budget[0] == 1024 - 192
+
+    huge_raw = (
+        b"1 0 obj << >>\nstream\n"
+        + (b"Z" * (pdf_extract.MAX_DOC_STREAM_BYTES + 1000))
+        + b"\nendstream\n"
+    )
+    capped_no_budget = pdf_extract.streams(huge_raw + huge_raw)
+    assert sum(len(s) for s in capped_no_budget) == pdf_extract.MAX_DOC_STREAM_BYTES

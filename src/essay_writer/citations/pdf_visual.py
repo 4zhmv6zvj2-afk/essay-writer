@@ -14,6 +14,7 @@ from essay_writer.citations.pdf_cache import load_pdf_pages
 from essay_writer.citations.pdf_extract import MAX_PDF_PAGES, PDFIUM_LOCK
 from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers_per_page
 from essay_writer.citations.pdf_folio_verify import printed_numbers_by_page
+from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
 from essay_writer.citations.pdf_metadata import article_number_in
 from essay_writer.citations.pdf_slice import read_confined_pdf_bytes, slice_pdf_page_bytes
 from essay_writer.workspace.known_paths import research_file
@@ -256,7 +257,7 @@ def render_pdf_page_png_bytes(
     if isinstance(max_png_bytes, bool) or not isinstance(max_png_bytes, int) or max_png_bytes <= 0:
         return None
     data = read_confined_pdf_bytes(path, essay_id=essay_id)
-    if data is None:
+    if data is None or has_pdf_encrypt_name(data):
         return None
 
     doc = None

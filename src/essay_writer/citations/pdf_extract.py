@@ -73,8 +73,9 @@ def streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
     chunks: list[bytes] = []
     pos = 0
     size = len(body)
+    active_budget = budget if budget is not None else [MAX_DOC_STREAM_BYTES]
     while pos < size and len(chunks) < MAX_PDF_STREAMS:
-        remaining = budget[0] if budget is not None else MAX_DOC_STREAM_BYTES
+        remaining = active_budget[0]
         if remaining <= 0:
             break
         start_kw = body.find(b"stream", pos)
@@ -100,8 +101,9 @@ def streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
                 raw = decompressor.decompress(raw, cap)
             except zlib.error:
                 raw = raw[:cap]
-            if budget is not None:
-                budget[0] = max(0, budget[0] - len(raw))
+        else:
+            raw = raw[:remaining]
+        active_budget[0] = max(0, active_budget[0] - len(raw))
         chunks.append(raw)
         pos = end_pos + len(b"endstream")
     return chunks
