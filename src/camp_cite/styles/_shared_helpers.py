@@ -84,7 +84,7 @@ def surname_block(contributor: Contributor) -> str:
 
 def clean_genre_key(value: str) -> str:
     """Sanitize a genre/descriptor string before branch comparisons."""
-    return sanitize_text_field(value, max_len=120).strip("[]").strip().casefold()
+    return sanitize_text_field(_clean_str(value), max_len=120).strip("[]").strip().casefold()
 
 
 def is_ai_chat_software(card: SourceCard) -> bool:

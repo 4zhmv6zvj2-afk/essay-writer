@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
 from camp_cite.model import Contributor, PartialDate, SourceCard
@@ -300,10 +302,15 @@ def test_surname_block(contributor: Contributor, expected: str) -> None:
         ("  [Generative AI]  ", "generative ai"),
         ("<b>Large Language Model</b>\u202e", "large language model"),
         ("&amp;lt;script&amp;gt;", "&lt;script&gt;"),
+        ("&amp;#65;", "a"),
     ],
 )
 def test_clean_genre_key(raw: str, expected: str) -> None:
     assert _shared_helpers.clean_genre_key(raw) == expected
+
+
+def test_clean_genre_key_non_string_returns_empty() -> None:
+    assert _shared_helpers.clean_genre_key(cast(str, None)) == ""
 
 
 def test_clean_genre_key_bounds_length() -> None:
