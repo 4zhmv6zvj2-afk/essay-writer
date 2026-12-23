@@ -8,10 +8,7 @@ from docx import Document
 from helpers import ESSAY, harvard_cite, harvard_reference_entries, open_sequence, write_upload
 
 from camp_cite.styles.harvard_ctr import accepted_author_variants, format_reference
-from essay_writer.citations.citation_grounding import (
-    apply_opened_citation,
-    in_text_page_issues,
-)
+from essay_writer.citations.citation_grounding import apply_opened_citation
 from essay_writer.citations.not_in_sources import gather_source
 from essay_writer.citations.pdf_metadata import compound_author
 from essay_writer.word.docx_primitives import (
@@ -355,18 +352,6 @@ def test_citation_verification_matches_normalized_surnames_and_stays_strict(
 
     opened_norm = apply_opened_citation(pdf_source, seq)
     assert opened_norm["author"] == "Yilmaz, D."
-
-    assert (
-        in_text_page_issues(
-            [{"body": "Port throughput rose (Yilmaz, 2024, p. 4)."}],
-            [pdf_source],
-        )
-        == []
-    )
-    assert in_text_page_issues(
-        [{"body": "Port throughput rose (Yilmaz, 2024, p. 99)."}],
-        [pdf_source],
-    )
 
     # Also verify text upload with Unicode ALL-CAPS author.
     write_upload(

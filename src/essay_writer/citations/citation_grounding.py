@@ -25,17 +25,8 @@ NARRATIVE_PAGE_RE = re.compile(
     r"([0-9]+(?:\s*+[–-]\s*+[0-9]+)?|[ivxlc]{1,9}(?:\s*+[–-]\s*+[ivxlc]{1,9})?)\)"
 )
 BRACKET_WITH_YEAR_RE = re.compile(r"\(((?:[^()\n\d]++|\d(?!\d{3}))*+\d{4}[^()\n]*+)\)")
-_PAGE_ITEM = re.compile(
-    r"\A\s*+([^\s,;()\n][^,;()\n]*),\s*+(\d{4}[a-z]?),\s*+pp?\.\s*+"
-    r"(\d+(?:\s*+[–-]\s*+\d+)?|[ivxlc]{1,9}(?:\s*+[–-]\s*+[ivxlc]{1,9})?)\s*+\Z"
-)
-_ET_AL_LABEL = re.compile(r"\s+et\s+al\.?", re.IGNORECASE)
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
 _MAX_PRINTED_SPAN_PAGES = 500
-_LEAD_IN = re.compile(
-    r"^(?:see\s+(?:also\s+)?|cf\.?\s+|e\.g\.,?\s+|i\.e\.,?\s+|compare\s+|also\s+)",
-    re.IGNORECASE,
-)
 
 
 def citation_year(path: Path, essay_id: str | None = None) -> str | None:
@@ -359,80 +350,3 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
     elif not lookup_year:
         updated.pop("year", None)
     return normalize_source_authors(promote_lookup_article_page(updated))
-
-
-def _label_names(label: str) -> list[str]:
-    """Family names a cite label names, with `et al.` taken off."""
-    text = _ET_AL_LABEL.sub("", label)
-    return [part.strip() for part in re.split(r"\s+and\s+|\s*&\s*", text) if part.strip()]
-
-
-def _matches_author(label: str, source: dict[str, Any]) -> bool:
-    author = source.get("author")
-    if not isinstance(author, str) or not author.strip():
-        return False
-    surname = fold_author_case(author.split(",", 1)[0].strip())
-    return any(fold_author_case(name) == surname for name in _label_names(label))
-
-
-def _matches_page_label(label: str, source: dict[str, Any]) -> bool:
-    """True when the page label names this author, with a lead-in read off."""
-    return _matches_author(_LEAD_IN.sub("", label).strip(), source)
-
-
-def in_text_page_issues(
-    sections: list[dict[str, Any]],
-    sources: list[dict[str, Any]],
-    essay_id: str | None = None,
-) -> list[dict[str, str]]:
-    """In-text pages only when that author's opened file prints them.
-
-    A matching look-up supports the page when the opened file prints no page
-    lines of its own; a printed page still wins.
-    """
-    issues: list[dict[str, str]] = []
-    pdf_sources = [source for source in sources if pdf_from_source(source, essay_id) is not None]
-    if not pdf_sources:
-        return issues
-    printed_cache: dict[int, tuple[str, ...]] = {}
-
-    def _printed(owner: dict[str, Any]) -> tuple[str, ...]:
-        key = id(owner)
-        if key not in printed_cache:
-            printed_cache[key] = printed_pages_for(owner, essay_id) or ()
-        return printed_cache[key]
-
-    for section in sections:
-        body = section.get("body")
-        if not isinstance(body, str):
-            continue
-        found: list[tuple[str, str]] = []
-        for bracket in BRACKET_WITH_YEAR_RE.finditer(body):
-            for part in bracket.group(1).split(";"):
-                item = _PAGE_ITEM.fullmatch(part)
-                if item is not None:
-                    found.append((item.group(1), item.group(3)))
-        found.extend((match.group(1), match.group(2)) for match in NARRATIVE_PAGE_RE.finditer(body))
-        for label, page in found:
-            owners = [source for source in pdf_sources if _matches_page_label(label, source)]
-            if not owners:
-                continue
-            printed_lists = [_printed(owner) for owner in owners]
-            token = re.sub(r"\s+", "", page)
-            if any(page_span_printed(token, printed) for printed in printed_lists):
-                continue
-            if any(
-                not printed and lookup_page_covers(owner, token)
-                for owner, printed in zip(owners, printed_lists, strict=False)
-            ):
-                continue
-            issues.append(
-                {
-                    "code": "not-in-sources",
-                    "reason": (
-                        f"In-text page {token} is not printed in the opened file. "
-                        "Omit the page. Do not cite the PDF viewer index."
-                    ),
-                }
-            )
-    return issues

@@ -40,7 +40,7 @@ from essay_writer.domain.ir import (
     content_sha256,
 )
 from essay_writer.engine.word_import import import_edited_word_manuscript
-from essay_writer.word.render import count_rendered_words, render_word_document
+from essay_writer.word.render import count_rendered_word_breakdown, render_word_document
 
 
 def _sample_contract(style: str = "harvard_au") -> AssignmentContract:
@@ -556,7 +556,7 @@ class TestHarvardAuWordRenderAndV2Relink:
         }
 
         docx_bytes, wc = render_word_document(draft, sources, reqs)
-        assert wc == count_rendered_words(draft, sources, reqs)
+        assert wc == count_rendered_word_breakdown(draft, sources, reqs)[0]
         paras = _docx_paragraphs(docx_bytes)
         body_text = "\n".join(paras)
 

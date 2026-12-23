@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import json
 import threading
 from datetime import UTC, datetime
@@ -620,3 +621,25 @@ def test_worker_threads_propagate_bound_workspace_root_and_incident_frame(
         if line.strip()
     ]
     assert any(row["code"] == "read-retry" and row["sequence"] == seq for row in rows)
+
+
+def test_call_in_context_restores_bound_workspace_root_on_exception(tmp_path: Path) -> None:
+    """downloads.call_in_context binds the requested root and restores the prior root on error."""
+    prior_root = tmp_path / "prior"
+    target_root = tmp_path / "target"
+    prior_root.mkdir()
+    target_root.mkdir()
+    observed: list[Path | None] = []
+
+    def _boom() -> None:
+        observed.append(bound_workspace_root())
+        raise RuntimeError("worker failed")
+
+    bind_workspace_root(prior_root)
+    try:
+        with pytest.raises(RuntimeError, match="worker failed"):
+            downloads.call_in_context(target_root, contextvars.copy_context(), _boom)
+        assert observed == [target_root.resolve()]
+        assert bound_workspace_root() == prior_root.resolve()
+    finally:
+        bind_workspace_root(None)

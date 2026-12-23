@@ -17,9 +17,8 @@ import logging
 import threading
 import urllib.error
 import urllib.parse
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
-from pathlib import Path
 from typing import Any
 
 from essay_writer.brief.assignment_gate import confirmed_question
@@ -47,7 +46,7 @@ from essay_writer.model_contract import (
 )
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import safe_url, search_cards, search_helpers
-from essay_writer.research.downloads import run_downloads
+from essay_writer.research.downloads import call_in_context, run_downloads
 from essay_writer.research.min_sources import (
     ASK_QUESTION,
     CROSSREF_NOTE,
@@ -111,7 +110,6 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.paths import (
-    bind_workspace_root,
     bound_workspace_root,
     sequence_write_error,
     work_dir,
@@ -162,26 +160,6 @@ _NETWORK_ERRORS = (
 _CONSENSUS_LOCK = threading.Lock()
 _OPENALEX_GATE = threading.BoundedSemaphore(MAX_SEARCH_WORKERS)
 _UNPAYWALL_GATE = threading.BoundedSemaphore(MAX_UNPAYWALL_WORKERS)
-
-
-def _call_in_context[T](
-    bound_root: Path | None,
-    ctx: contextvars.Context,
-    fn: Callable[..., T],
-    *args: Any,
-    **kwargs: Any,
-) -> T:
-    """Run one worker task with the caller's bound workspace root and contextvars."""
-
-    def _invoke() -> T:
-        previous = bound_workspace_root()
-        bind_workspace_root(bound_root)
-        try:
-            return fn(*args, **kwargs)
-        finally:
-            bind_workspace_root(previous)
-
-    return ctx.run(_invoke)
 
 
 def _lookup_refused_record(exc: BaseException) -> dict[str, Any]:
@@ -962,7 +940,7 @@ def _remember_unpaywall_slots(slots: list[dict[str, Any]], seen: set[str]) -> No
             (
                 slot_index,
                 pool.submit(
-                    _call_in_context,
+                    call_in_context,
                     bound_root,
                     contextvars.copy_context(),
                     unpaywall_lookup,
@@ -1040,14 +1018,14 @@ def _run_initial_searches(
         consensus_future: Future[list[dict[str, Any]]] | None = None
         if run_consensus_async:
             consensus_future = pool.submit(
-                _call_in_context,
+                call_in_context,
                 bound_root,
                 contextvars.copy_context(),
                 _run_consensus_serial,
             )
         oa_futures: list[Future[dict[str, Any]]] = [
             pool.submit(
-                _call_in_context,
+                call_in_context,
                 bound_root,
                 contextvars.copy_context(),
                 openalex_search,

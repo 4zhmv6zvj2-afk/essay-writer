@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 161_517
+MAX_TOTAL_SRC_LINES: int = 160_451
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -51,9 +51,9 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_ui/draft_model.py": 588,
     "src/essay_ui/evidence_map.py": 681,
     "src/essay_ui/sources_model.py": 1575,
-    "src/essay_writer/brief/assignment_gate.py": 1780,
-    "src/essay_writer/brief/brief_checks.py": 781,
-    "src/essay_writer/brief/cover_spec.py": 1465,
+    "src/essay_writer/brief/assignment_gate.py": 1601,
+    "src/essay_writer/brief/brief_checks.py": 661,
+    "src/essay_writer/brief/cover_spec.py": 1401,
     "src/essay_writer/brief/referencing_detect.py": 1010,
     "src/essay_writer/citations/camp_cite_adapter.py": 765,
     "src/essay_writer/citations/not_in_sources.py": 903,
@@ -61,13 +61,13 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/citations/pdf_metadata.py": 826,
     "src/essay_writer/citations/pdf_slice.py": 513,
     "src/essay_writer/citations/textutil.py": 788,
-    "src/essay_writer/citations/writer_markers.py": 1306,
+    "src/essay_writer/citations/writer_markers.py": 1290,
     "src/essay_writer/decisions/adapter.py": 846,
     "src/essay_writer/decisions/audit_cache.py": 1306,
     "src/essay_writer/decisions/claim_audit.py": 2180,
     "src/essay_writer/decisions/plan_audit.py": 773,
     "src/essay_writer/decisions/provenance_store.py": 876,
-    "src/essay_writer/diagnostics/debug_log.py": 648,
+    "src/essay_writer/diagnostics/debug_log.py": 554,
     "src/essay_writer/diagnostics/incident.py": 584,
     "src/essay_writer/diagnostics/operator_event.py": 797,
     "src/essay_writer/diagnostics/redaction.py": 690,
@@ -118,16 +118,16 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/research/research.py": 1327,
     "src/essay_writer/research/resolvers.py": 1901,
     "src/essay_writer/research/safe_url.py": 1485,
-    "src/essay_writer/research/saved_sources.py": 1281,
-    "src/essay_writer/research/search.py": 1905,
-    "src/essay_writer/research/sources.py": 1333,
+    "src/essay_writer/research/saved_sources.py": 1209,
+    "src/essay_writer/research/search.py": 1883,
+    "src/essay_writer/research/sources.py": 1211,
     "src/essay_writer/store/sequence_db.py": 2814,
     "src/essay_writer/word/docx_ooxml.py": 517,
-    "src/essay_writer/word/docx_primitives.py": 1415,
-    "src/essay_writer/word/essay_draft.py": 1225,
-    "src/essay_writer/word/render.py": 1626,
+    "src/essay_writer/word/docx_primitives.py": 1378,
+    "src/essay_writer/word/essay_draft.py": 1058,
+    "src/essay_writer/word/render.py": 1617,
     "src/essay_writer/word/track_changes.py": 524,
-    "src/essay_writer/word/writing_sheet.py": 814,
+    "src/essay_writer/word/writing_sheet.py": 792,
     "src/essay_writer/word/writing_sheet_extract.py": 684,
     "src/essay_writer/workspace/durable.py": 1065,
     "src/essay_writer/workspace/files.py": 955,

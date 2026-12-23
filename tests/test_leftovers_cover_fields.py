@@ -14,17 +14,12 @@ from helpers import open_sequence, pack
 
 from essay_writer.brief.assignment_gate import (
     assignment_requirements,
-    assignment_silence_gaps,
     cover_field_rows,
     cover_lines_from_field_rows,
+    question_gap_line,
     study_defaults_allowed,
 )
-from essay_writer.brief.brief_checks import (
-    BRIEF_GENRE,
-    BRIEF_WORD_RULES,
-    genre_for,
-    word_rules_for,
-)
+from essay_writer.brief.brief_checks import BRIEF_GENRE
 from essay_writer.brief.cover_spec import title_page_spec
 from essay_writer.brief.diary import section_word_plan
 from essay_writer.word.render import render_word
@@ -36,9 +31,7 @@ ESSAY_BRIEF = (
     "Title page: student number and student address.\n"
 )
 MAR_MODULES = ("MOD1011AA", "MOD1008AA", "MOD1004AA")
-FORMAT_GAP = "Format: the brief does not name one."
 QUESTION_GAP = "Question: the brief does not name one."
-WORD_BAND_GAP = "Word band: the brief does not name one."
 NUMBER = "556677"
 ADDRESS = "9 Harbour Road"
 
@@ -51,10 +44,6 @@ def _brief(module: str, text: str) -> None:
 
 def _silent_brief(module: str) -> str:
     return f"Module code: {module}\n"
-
-
-def _stage_look(seq: str) -> str:
-    return "\n".join(assignment_silence_gaps(seq)) + "\nInitial notes on the task."
 
 
 def test_essay_cover_prints_custom_field_in_word_bytes(workspace):
@@ -112,23 +101,12 @@ def test_ac4_silent_mar_names_gaps_without_study_table_fill(workspace):
         assert record["format"] is None
         assert record["question"] is None
         assert study_defaults_allowed(seq) is False
-        assert genre_for(seq, {}) == {}
-        assert word_rules_for(seq, {}) == {}
         assert section_word_plan(_silent_brief(module), names=[], part_count=0)["sections"] == []
         assert module in BRIEF_GENRE
         assert BRIEF_GENRE[module].get("genre")
-        if module in BRIEF_WORD_RULES:
-            assert BRIEF_WORD_RULES[module].get("limit")
         studied_sections = BRIEF_GENRE[module].get("default_section_headings") or []
-        assert genre_for(seq, {}).get("section_plan") is None
-        assert genre_for(seq, {}).get("genre") is None
         assert studied_sections or module == "MOD1011AA"
-
-        gaps = assignment_silence_gaps(seq)
-        assert gaps == [FORMAT_GAP, QUESTION_GAP, WORD_BAND_GAP]
-        look = _stage_look(seq)
-        assert FORMAT_GAP in look
-        assert QUESTION_GAP in look
+        assert question_gap_line(seq, record["question"]) == QUESTION_GAP
 
 
 def test_ac5_build_covered_shared_requirement_record(workspace):

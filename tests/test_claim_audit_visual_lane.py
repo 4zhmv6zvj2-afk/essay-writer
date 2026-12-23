@@ -313,16 +313,27 @@ def test_cite_open_page_index_map_and_in_memory_png_render_zero_disk_writes(
 
     before_entries = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
 
-    idx_map = cite_open.extract_printed_page_index_map(pdf_path, essay_id=seq_id)
+    idx_map, _total_pages = cite_open.extract_printed_page_index_map_and_total(
+        pdf_path, essay_id=seq_id
+    )
     assert "10" in idx_map and "11" in idx_map
     p10_idx, p10_chars = idx_map["10"]
     p11_idx, p11_chars = idx_map["11"]
     assert p10_idx == 0 and p10_chars >= 100
     assert p11_idx == 1 and p11_chars < 100
 
-    assert cite_open.extract_printed_page_index_map(symlink_pdf, essay_id=seq_id) == {}
-    assert cite_open.extract_printed_page_index_map(txt_path, essay_id=seq_id) == {}
-    assert cite_open.extract_printed_page_index_map(outside_pdf, essay_id=seq_id) == {}
+    assert cite_open.extract_printed_page_index_map_and_total(symlink_pdf, essay_id=seq_id) == (
+        {},
+        0,
+    )
+    assert cite_open.extract_printed_page_index_map_and_total(txt_path, essay_id=seq_id) == (
+        {},
+        0,
+    )
+    assert cite_open.extract_printed_page_index_map_and_total(outside_pdf, essay_id=seq_id) == (
+        {},
+        0,
+    )
 
     png_bytes = pdf_visual.render_pdf_page_png_bytes(pdf_path, 1, essay_id=seq_id)
     assert png_bytes is not None

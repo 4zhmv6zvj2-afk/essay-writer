@@ -27,7 +27,6 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.citations.citation_grounding import printed_pages_for
-from essay_writer.citations.textutil import fold_name
 from essay_writer.research import saved_sources_format as _fmt
 from essay_writer.research.saved_sources_format import (
     full_reference,
@@ -42,7 +41,6 @@ from essay_writer.research.sources import (
     author_text,
     canonical_doi,
     field_is_known,
-    identifier_keys,
     is_retracted_source,
     issued_count,
     legacy_source_record_stem,
@@ -51,7 +49,6 @@ from essay_writer.research.sources import (
     safe_source_record_stem,
     same_source,
     stored_authors,
-    token_matches,
 )
 from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.fingerprint import file_sha256
@@ -1126,75 +1123,6 @@ def receive_sources(
     presented = load_citation_list(essay_id)
     presented["already"] = already
     return presented
-
-
-def _usable(essay_id: str) -> list[dict[str, Any]] | None:
-    """Usable entries, or None when the list has not been written.
-
-    An empty list is returned as an empty list, so a missing source is not filled
-    from a second name match.
-    """
-    if not list_written(essay_id):
-        return None
-    return [
-        entry for entry in load_citation_list(essay_id)["entries"] if entry.get("usable") is True
-    ]
-
-
-def usable_sources(essay_id: str) -> list[dict[str, Any]] | None:
-    """Writer gate. Usable entries only. None when critical review has not written the list."""
-    rows = _usable(essay_id)
-    if rows is None:
-        return None
-    sources: list[dict[str, Any]] = []
-    for entry in rows:
-        row = {
-            "id": entry.get("source_id"),
-            "short_id": entry.get("short_id", ""),
-            "authors": entry.get("authors", []),
-            "author": entry.get("author"),
-            "year": entry.get("year"),
-            "title": entry.get("title"),
-            "doi": entry.get("doi"),
-            "locator": entry.get("locator"),
-            "in_text": entry.get("in_text"),
-            "reference": entry.get("reference"),
-        }
-        for key in _PRINT_FIELDS:
-            value = _text(entry.get(key))
-            if value:
-                row[key] = value
-        sources.append(row)
-    return sources
-
-
-def _wording_matches(token: str, entry: dict[str, Any]) -> bool:
-    """Alternate wording matching is removed; only source id or stored short form matches."""
-    del token, entry
-    return False
-
-
-def reference_entries_for_token(essay_id: str, token: str) -> list[dict[str, Any]]:
-    """List entries this token names, keyed by source id.
-
-    A source id returns that one entry. The stored short form is next, and it
-    beats a co-author wording. When several works store that form, every one
-    of those entries is returned and none of them is chosen as the match.
-    Another wording is used only when it names exactly one stored form.
-    """
-    rows = _usable(essay_id)
-    if not rows:
-        return []
-    folded = fold_name(token).casefold().strip().rstrip(".")
-    by_id = [entry for entry in rows if folded in identifier_keys(entry)]
-    if len(by_id) == 1:
-        return by_id
-    if len(by_id) > 1:
-        return []
-    short = [entry for entry in rows if token_matches(folded, entry)]
-    if short:
-        return short
-    return [entry for entry in rows if _wording_matches(folded, entry)]
 
 
 def student_list_text(essay_id: str, *, referencing_style: str | None = None) -> str:
