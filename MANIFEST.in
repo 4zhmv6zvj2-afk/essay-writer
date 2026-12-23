@@ -64,6 +64,7 @@ graft tests
 graft docs
 graft tools
 graft ui
+graft contracts
 
 # Local build and cache byproducts must never reach the distribution.
 # setuptools appends <egg_info>/SOURCES.txt after MANIFEST.in is processed, so

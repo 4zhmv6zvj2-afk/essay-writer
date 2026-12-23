@@ -33,3 +33,7 @@ Avoid growing files already over ~1,500 lines or functions over ~150 lines. When
 ## 8. Compartment border ratchets
 
 `tools/check_compartments.py` enforces the default-deny compartment import matrix, 3-way host plugin quarantine, narrow external `install(core)` seam, dynamic-import ban, JS/TS location lock, and shared UI host-neutrality. Allowed edges and seams may shrink as code decouples, and must never widen silently without explicit approval and justification in review.
+
+## 9. Shared cross-platform contracts
+
+Keep shared policy, endpoints, defaults, and golden test vectors consumed by multiple clients in canonical files under `contracts/` rather than duplicating rules across Core, Desktop, and companion apps; change the contract and its `pytest -m contract` checks together.

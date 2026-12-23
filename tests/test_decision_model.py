@@ -2343,3 +2343,165 @@ def test_openrouter_null_price_model_zero_balance_makes_no_post() -> None:
     assert ("GET", OPENROUTER_MODELS_URL) in calls
     assert ("GET", OPENROUTER_KEY_URL) in calls
     assert all(url != OPENROUTER_URL for _, url in calls)
+
+
+@pytest.mark.parametrize("free_only_mode", ["bool_true", "callable_true"])
+def test_openrouter_free_only_skips_paid_models_on_funded_account(free_only_mode: str) -> None:
+    from decision_model.types import (
+        OPENROUTER_CREDITS_URL,
+        OPENROUTER_KEY_URL,
+        OPENROUTER_MODELS_URL,
+        OPENROUTER_URL,
+    )
+
+    calls: list[tuple[str, str, str | None]] = []
+    catalog_state = {"paid_only": False, "free_status": 200}
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            calls.append((req.method, req.url, None))
+            data = (
+                [
+                    {
+                        "id": "vendor/paid-only",
+                        "pricing": {"prompt": "0.001", "completion": "0.001"},
+                    }
+                ]
+                if catalog_state["paid_only"]
+                else [
+                    {
+                        "id": "vendor/paid-first",
+                        "pricing": {"prompt": "0.001", "completion": "0.001"},
+                    },
+                    {
+                        "id": "vendor/verified-free",
+                        "pricing": {"prompt": "0", "completion": "0"},
+                    },
+                ]
+            )
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=json.dumps({"data": data}).encode("utf-8"),
+            )
+        if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
+            raise AssertionError(f"Credit probe must not run when free-only is on: {req.url}")
+        assert req.url == OPENROUTER_URL
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        calls.append((req.method, req.url, model))
+        if model != "vendor/verified-free":
+            raise AssertionError(f"Paid model must not be called when free-only is on: {model}")
+        if catalog_state["free_status"] != 200:
+            return TransportResponse(
+                status=catalog_state["free_status"],
+                headers={},
+                body=b'{"error":"busy"}',
+            )
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.9}}')
+
+    flag: bool | Any = True if free_only_mode == "bool_true" else (lambda: True)
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("freeonly")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(handler),
+        clock=_FakeClock(),
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+        openrouter_free_only=flag,
+    )
+    q = [DecisionQuestion("q1", "noul", "Ok?")]
+
+    # Verified-free model succeeds with zero /key or /credits probes.
+    res = rt.evaluate_decisions_with_meta("passage", q)
+    assert res is not None and res[2] == "vendor/verified-free"
+    assert all(url not in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL} for _, url, _ in calls)
+
+    # Free model failing with 429 skips paid model with zero /key, /credits, or paid POSTs.
+    calls.clear()
+    catalog_state["free_status"] = 429
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert [m for _, url, m in calls if url == OPENROUTER_URL] == ["vendor/verified-free"]
+    assert all(url not in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL} for _, url, _ in calls)
+
+    # Explicit paid override is blocked before any POST or credit probe.
+    calls.clear()
+    assert rt.evaluate_decisions_with_meta("passage", q, model="vendor/paid-first") is None
+    assert calls == []
+
+    # Paid-only catalog makes zero POSTs and zero credit probes.
+    calls.clear()
+    catalog_state["paid_only"] = True
+    rt.clear_state()
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert all(url != OPENROUTER_URL for _, url, _ in calls)
+    assert all(url not in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL} for _, url, _ in calls)
+
+
+def test_adapter_openrouter_free_only_flag_env_and_secret(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.decisions import adapter
+    from essay_writer.workspace import setup_store
+
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_FREE_ONLY", raising=False)
+    assert adapter.FREE_ONLY_ENV == "ESSAY_WRITER_DECISION_FREE_ONLY"
+    assert adapter.openrouter_free_only() is False
+
+    for on_val in ("1", "true", "ON", "yes"):
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_FREE_ONLY", on_val)
+        assert adapter.openrouter_free_only() is True, on_val
+
+    for off_val in ("0", "false", "off", "no"):
+        monkeypatch.setenv("ESSAY_WRITER_DECISION_FREE_ONLY", off_val)
+        assert adapter.openrouter_free_only() is False, off_val
+
+    # Env override beats setup.secrets.json.
+    record_path = setup_store.canonical_record_path()
+    secret_path = setup_store.secrets_path(record_path)
+    setup_store.update_setup_secrets(
+        lambda cur: {**cur, "ESSAY_WRITER_DECISION_FREE_ONLY": "1"},
+        record_path=record_path,
+        secret_path=secret_path,
+    )
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_FREE_ONLY", "0")
+    assert adapter.openrouter_free_only() is False
+    monkeypatch.delenv("ESSAY_WRITER_DECISION_FREE_ONLY", raising=False)
+    assert adapter.openrouter_free_only() is True
+
+    # Wired into DEFAULT_RUNTIME dynamically.
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_FREE_ONLY", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("adapter-freeonly"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "openrouter")
+    seen_urls: list[str] = []
+
+    def handler(req: TransportRequest) -> TransportResponse:
+        seen_urls.append(req.url)
+        if req.url.startswith("https://openrouter.ai/api/v1/models"):
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=json.dumps(
+                    {
+                        "data": [
+                            {
+                                "id": "vendor/paid-only",
+                                "pricing": {"prompt": "0.001", "completion": "0.001"},
+                            }
+                        ]
+                    }
+                ).encode("utf-8"),
+            )
+        raise AssertionError(f"Unexpected request under free-only: {req.method} {req.url}")
+
+    adapter.clear_decision_token_cache()
+    assert (
+        adapter.DEFAULT_RUNTIME.evaluate_decisions_with_meta(
+            "passage",
+            [DecisionQuestion("q1", "noul", "Ok?")],
+            transport=_StubTransport(handler),
+        )
+        is None
+    )
+    assert seen_urls == ["https://openrouter.ai/api/v1/models?endpoints=/api/v1/decisions"]
