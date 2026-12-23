@@ -27,6 +27,10 @@ from camp_cite.coerce import (
     sanitize_text_field,
 )
 from camp_cite.model import Contributor, SourceCard, SourceType, StyledText, TextRun
+from camp_cite.styles._shared_helpers import (
+    append_case_law_court_year_paren,
+    jurisdiction_is_obvious,
+)
 from camp_cite.styles.apa7._authors import (
     audiovisual_primary_contributors,
     clean_str,
@@ -217,11 +221,9 @@ _COURT_ENCODED_TOKENS: Final[tuple[str, ...]] = (
     "case c-",
     "case t-",
 )
-_US_REPORTS_RE: Final[re.Pattern[str]] = re.compile(r"\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b")
 _US_CODE_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(?:U\.S\.C\.|Stat\.|C\.F\.R\.|Pub\.\s*+L\.)", re.IGNORECASE
 )
-_CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]")
 
 
 def _append_italic_preserving_emojis(builder: RunBuilder, text: str) -> None:
@@ -405,61 +407,6 @@ def is_av_episode(card: SourceCard) -> bool:
     ):
         return False
     return True
-
-
-def _jurisdiction_is_obvious(jurisdiction: str, combined_legal_text: str) -> bool:
-    if not jurisdiction:
-        return True
-    low = combined_legal_text.casefold()
-    code = jurisdiction.upper()
-    if jurisdiction.casefold() in low:
-        return True
-    if code == "UK":
-        return any(tok in low for tok in ("c. ", "ukpga", "uksi", "united kingdom", "(uk)"))
-    if code == "HK":
-        return any(tok in low for tok in ("cap.", "ordinance", "hong kong", "(hk)"))
-    if code == "CN":
-        return bool(
-            _CJK_RE.search(combined_legal_text)
-            or any(
-                tok in low for tok in ("people's republic of china", "china", "prc", "order no.")
-            )
-        )
-    if code == "AU":
-        return any(tok in low for tok in ("(cth)", "australia", "(nsw)", "(vic)", "(qld)"))
-    if code == "US":
-        return any(tok in low for tok in ("u.s.c.", "stat.", "pub. l.", "united states", "u.s."))
-    if code == "EU":
-        return any(tok in low for tok in ("(eu)", "(ec)", "(eec)", "european union", "oj "))
-    return False
-
-
-def _court_is_encoded_in_citation(court: str, legal_citation: str) -> bool:
-    if not court:
-        return True
-    if not legal_citation:
-        return False
-    cit_low = legal_citation.casefold()
-    if court.casefold() in cit_low:
-        return True
-    if _US_REPORTS_RE.search(legal_citation) is not None:
-        return True
-    return any(tok in cit_low for tok in _COURT_ENCODED_TOKENS)
-
-
-def _legal_citation_contains_year(legal_cit: str, year_str: str) -> bool:
-    """True when ``legal_cit`` encodes the decision year (not a bare reporter page number)."""
-    yr = extract_embedded_year(year_str)
-    if not yr or not legal_cit:
-        return False
-    esc = re.escape(yr)
-    return (
-        re.search(
-            rf"(?:[\[\(（\u3010]\s*+{esc}\s*+[\]\)）\u3011]|:{esc}:|^{esc}\s++[A-Za-z])",
-            legal_cit,
-        )
-        is not None
-    )
 
 
 def _truncate_social_post_apa(text: str, *, max_words: int = 20) -> str:
@@ -773,7 +720,7 @@ def _format_legislation_apa(card: SourceCard, *, year_suffix: str) -> StyledText
         year_str = ""
 
     jurisdiction = normalize_jurisdiction(card.jurisdiction)
-    show_juris = bool(jurisdiction) and not _jurisdiction_is_obvious(jurisdiction, combined_legal)
+    show_juris = bool(jurisdiction) and not jurisdiction_is_obvious(jurisdiction, combined_legal)
 
     paren_parts: list[str] = []
     if show_juris:
@@ -804,30 +751,16 @@ def _format_case_law_apa(card: SourceCard, *, year_suffix: str) -> StyledText:
         else:
             builder.append(legal_cit)
 
-    year_str = ""
-    if card.published_date is not None and card.published_date.status != "no_date":
-        year_str = attach_year_suffix(base_year_label(card.published_date, ""), year_suffix)
-    else:
-        embedded = extract_embedded_year(legal_cit) or extract_embedded_year(case_name)
-        if embedded:
-            if year_suffix:
-                year_str = attach_year_suffix(embedded, year_suffix)
-        elif not legal_cit or year_suffix:
-            year_str = attach_year_suffix("n.d.", year_suffix)
-
-    if year_str and not year_suffix and _legal_citation_contains_year(legal_cit, year_str):
-        year_str = ""
-
-    court = sanitize_text_field(clean_str(card.court), max_len=240)
-    show_court = bool(court) and not _court_is_encoded_in_citation(court, legal_cit)
-
-    paren_parts: list[str] = []
-    if show_court:
-        paren_parts.append(court)
-    if year_str:
-        paren_parts.append(year_str)
-    if paren_parts:
-        builder.append(f" ({' '.join(paren_parts)})")
+    append_case_law_court_year_paren(
+        builder,
+        card,
+        case_name=case_name,
+        legal_cit=legal_cit,
+        year_suffix=year_suffix,
+        court_encoded_tokens=_COURT_ENCODED_TOKENS,
+        base_year_label_fn=base_year_label,
+        attach_year_suffix_fn=attach_year_suffix,
+    )
 
     builder.ensure_period()
     _append_doi_or_url(builder, card)
