@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.domain.ir import AssignmentContract, ClaimGraph, content_sha256
+from essay_writer.domain.source_identity import BIDI_AND_CONTROL_TRANS
 from essay_writer.store.sequence_db_recovery import SEQUENCE_DB_NAME
 from essay_writer.workspace.paths import work_dir
 
@@ -183,6 +184,16 @@ def summarize_gate_blocker_rows(
     }
 
 
+def _clean_tutor_text(value: object, max_chars: int, *, multiline: bool = False) -> str:
+    cleaned = str(value or "").translate(BIDI_AND_CONTROL_TRANS)
+    if multiline:
+        cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
+        cleaned = "\n".join(line for raw in cleaned.split("\n") if (line := " ".join(raw.split())))
+    else:
+        cleaned = " ".join(cleaned.split())
+    return cleaned[:max_chars].rstrip()
+
+
 def normalize_tutor_comments(
     comments: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -196,26 +207,22 @@ def normalize_tutor_comments(
             break
         if not isinstance(raw, Mapping):
             raise TypeError(f"Each tutor comment must be a mapping, got {type(raw).__name__}")
-        comment_text = str(raw.get("comment_text") or "").strip()[:MAX_TUTOR_COMMENT_CHARS].rstrip()
+        comment_text = _clean_tutor_text(
+            raw.get("comment_text"), MAX_TUTOR_COMMENT_CHARS, multiline=True
+        )
         if not comment_text:
             continue
         idx = len(normalized) + 1
-        comment_id = str(raw.get("comment_id") or f"tutor-comment-{idx}").strip()[:64]
-        if not comment_id:
-            comment_id = f"tutor-comment-{idx}"
-        author = str(raw.get("author") or "Tutor").strip()[:MAX_TUTOR_AUTHOR_CHARS] or "Tutor"
+        comment_id = _clean_tutor_text(raw.get("comment_id"), 64) or f"tutor-comment-{idx}"
+        author = _clean_tutor_text(raw.get("author"), MAX_TUTOR_AUTHOR_CHARS) or "Tutor"
         raw_date = raw.get("date")
         date_val = (
-            str(raw_date).strip()[:MAX_TUTOR_DATE_CHARS]
-            if isinstance(raw_date, str) and raw_date.strip()
+            _clean_tutor_text(raw_date, MAX_TUTOR_DATE_CHARS) or None
+            if isinstance(raw_date, str)
             else None
         )
-        quoted_excerpt = (
-            str(raw.get("quoted_excerpt") or "").strip()[:MAX_TUTOR_EXCERPT_CHARS].rstrip()
-        )
-        section_heading = (
-            str(raw.get("section_heading") or "").strip()[:MAX_TUTOR_HEADING_CHARS].rstrip()
-        )
+        quoted_excerpt = _clean_tutor_text(raw.get("quoted_excerpt"), MAX_TUTOR_EXCERPT_CHARS)
+        section_heading = _clean_tutor_text(raw.get("section_heading"), MAX_TUTOR_HEADING_CHARS)
         resolved = bool(raw.get("resolved", False))
         normalized.append(
             {

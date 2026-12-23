@@ -84,7 +84,10 @@ def openalex_work_id(raw: object) -> str | None:
 def clamp_registry_timeout(timeout_seconds: float) -> float:
     if isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float)):
         return TWO_REGISTRY_DEFAULT_TIMEOUT
-    val = float(timeout_seconds)
+    try:
+        val = float(timeout_seconds)
+    except OverflowError:
+        return TWO_REGISTRY_DEFAULT_TIMEOUT
     if not math.isfinite(val) or val <= 0.0:
         return TWO_REGISTRY_DEFAULT_TIMEOUT
     return max(0.1, min(val, TWO_REGISTRY_MAX_TIMEOUT))
@@ -136,7 +139,7 @@ def registry_fetch_json(
     try:
         with safe_url.open_url(
             url,
-            timeout=timeout_seconds,
+            timeout=clamp_registry_timeout(timeout_seconds),
             max_bytes=MAX_LOOKUP_BYTES,
             headers={"User-Agent": USER_AGENT},
             max_attempts=1,
@@ -156,6 +159,7 @@ def registry_fetch_json(
         OSError,
         UnicodeDecodeError,
         json.JSONDecodeError,
+        RecursionError,
     ) as exc:
         detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
         return None, f"{registry_name}: {detail[:220] or 'lookup failed.'}"

@@ -249,7 +249,7 @@ def _refusal_detail(status: int, body: bytes) -> str:
     """One short reason from the error body. Never a request key."""
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         payload = None
     candidates = _extract_error_strings(payload) if isinstance(payload, dict) else []
     if status == 429 and safe_url.is_quota_cap_body(body):
@@ -299,7 +299,7 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
             payload = json.loads(body.decode("utf-8"))
     except LookupRefused:
         raise
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         note(
             "read-bad-json",
             severity="warn",

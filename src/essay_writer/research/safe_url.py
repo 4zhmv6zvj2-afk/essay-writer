@@ -120,7 +120,7 @@ def is_quota_cap_body(body: bytes) -> bool:
         return False
     try:
         payload = json.loads(sample)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         payload = None
     if isinstance(payload, dict):
         for key in ("error", "code", "type", "detail", "message"):
