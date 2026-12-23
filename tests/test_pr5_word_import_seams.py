@@ -1032,3 +1032,83 @@ def test_word_import_tables_notes_smarttags_unicode_locators_and_cover_guards(
     assert "Endnote cite [@S1]." in full_text
     assert "SEP_IGNORE" not in full_text
     assert "CONT_IGNORE" not in full_text
+
+
+def test_word_import_lookup_subsystem_identity_variants_and_ambiguity() -> None:
+    from essay_writer.engine import word_import, word_import_lookup
+
+    assert word_import_lookup.build_citation_lookup is word_import._build_citation_lookup
+
+    assert word_import_lookup.is_corporate_author("World Health Organisation") is True
+    assert word_import_lookup.is_corporate_author("WHO") is True
+    assert word_import_lookup.is_corporate_author("O\u2019Connor, Liam") is False
+    assert {
+        v.casefold() for v in word_import_lookup.org_spelling_variants("World Health Organisation")
+    } == {"world health organisation", "world health organization"}
+    assert word_import_lookup.split_person_entry("Smith, Jean-Luc Jr.") == ("Smith", "Jean-Luc")
+    dotted, bare = word_import_lookup.given_initial_forms("Jean-Luc")
+    assert "J.-L." in dotted and "JL" in bare
+
+    primary, forms = word_import_lookup.single_author_forms("Smith, Jean-Luc")
+    assert primary == "Smith"
+    assert "J.-L. Smith" in forms and "Smith, JL" in forms
+
+    corp_record = EvidenceRecord(
+        source_id="S1",
+        title="Global Health Report",
+        authors=["World Health Organisation"],
+        year="2023",
+        organisation_abbreviation="WHO",
+    )
+    corp_variants = word_import_lookup.author_variants_for_record(corp_record, "WHO")
+    assert "world health organization" in {v.casefold() for v in corp_variants}
+    assert "WHO" in corp_variants
+
+    ambig_a = EvidenceRecord(
+        source_id="S2",
+        title="Urban Transit A",
+        authors=["Patel, Asha"],
+        year="2022",
+    )
+    ambig_b = EvidenceRecord(
+        source_id="S3",
+        title="Urban Transit B",
+        authors=["Patel, Dev"],
+        year="2022",
+    )
+    unique_rec = EvidenceRecord(
+        source_id="S4",
+        title="Local Government Act 2020",
+        authors=[],
+        year="2020",
+        source_type="legislation",
+        short_title="Local Gov Act",
+        handle="civic_desk",
+        other_contributors=[("Lee, Sam", "executive_producer"), ("Chan, Mei", "host")],
+    )
+    ev = EvidenceCatalog(records=[corp_record, ambig_a, ambig_b, unique_rec])
+    lookup = word_import_lookup.build_citation_lookup(ev, referencing_style="harvard_ctr")
+
+    assert lookup.resolve("World Health Organization", "2023") == "S1"
+    assert lookup.resolve("WHO", "2023") == "S1"
+    assert lookup.resolve("Patel", "2022") is None
+    assert lookup.resolve("A. Patel", "2022") == "S2"
+    assert lookup.resolve("D. Patel", "2022") == "S3"
+    assert lookup.resolve("@civic_desk", "2020") == "S4"
+    assert lookup.resolve("Chan", "2020") == "S4"
+    assert lookup.resolve("Lee", "2020") is None
+    assert lookup.resolve("Jr.", "2022") is None
+    assert lookup.resolve_title_only("Local Government Act 2020") == "S4"
+    assert lookup.resolve_title_only("Missing Act") is None
+
+    rows = word_import_lookup.evidence_to_harvard_sources([corp_record])
+    assert rows == [
+        {
+            "short_id": "S1",
+            "id": "S1",
+            "source_id": "S1",
+            "title": "Global Health Report",
+            "author": "World Health Organisation",
+            "year": "2023",
+        }
+    ]
