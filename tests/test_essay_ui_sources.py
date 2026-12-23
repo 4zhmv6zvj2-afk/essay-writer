@@ -1792,6 +1792,54 @@ def test_sources_html_bundle_static_invariants() -> None:
     # Zero external script/link/img URLs
     assert not re.search(r"""<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["']https?:""", html, re.I)
 
+    # Every static DOM id in compiled HTML markup must be referenced by JS, CSS, or ARIA/for attrs.
+    from html.parser import HTMLParser
+
+    class _StaticDomIdCollector(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.static_ids: list[str] = []
+            self.referenced_ids: set[str] = set()
+
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+            del tag
+            for name, value in attrs:
+                if not value:
+                    continue
+                if name == "id":
+                    self.static_ids.append(value)
+                elif name in {
+                    "for",
+                    "aria-controls",
+                    "aria-labelledby",
+                    "aria-describedby",
+                    "aria-owns",
+                }:
+                    self.referenced_ids.update(value.split())
+
+    collector = _StaticDomIdCollector()
+    collector.feed(html)
+    collector.close()
+    assert collector.static_ids, "Expected static DOM id attributes in compiled sources.html markup"
+    unused_ids = [
+        el_id
+        for el_id in collector.static_ids
+        if not (
+            el_id in collector.referenced_ids
+            or re.search(rf'getElementById\(\s*["\']{re.escape(el_id)}["\']\s*\)', script_body)
+            or re.search(
+                rf'querySelector(?:All)?\(\s*["\'][^"\']*#{re.escape(el_id)}(?![A-Za-z0-9_-])',
+                script_body,
+            )
+            or re.search(rf"#{re.escape(el_id)}(?![A-Za-z0-9_-])", css)
+        )
+    ]
+    assert not unused_ids, (
+        f"Unused static DOM id(s) in compiled sources.html: {unused_ids}. "
+        "Remove unused id attributes from ui/sources/src/index.html (or reference them in "
+        "JS/CSS/ARIA/for) and rebuild with (cd ui/sources && npm run typecheck && npm run build)."
+    )
+
     # Zero machine-local paths
     allowed_segments = {
         "student",
