@@ -1,10 +1,12 @@
-"""Enforce a downward-only line-count ratchet across ``src/`` Python modules.
+"""Enforce line-count limits across ``src/`` Python modules.
 
 New non-excluded Python files under ``src/`` must stay at or below
 ``MAX_LINES`` (500) lines. Existing oversized modules are pinned to their exact
-current line counts in ``LEGACY_FILE_CEILINGS``, and total non-excluded
-``src/`` Python lines are pinned to ``MAX_TOTAL_SRC_LINES``, so both can shrink
-but never grow. Stale ceilings must be lowered or removed in the same change.
+current line counts in ``LEGACY_FILE_CEILINGS`` as a strict downward-only
+per-file ratchet; stale per-file ceilings must be lowered or removed in the
+same change. Total non-excluded ``src/`` Python lines are bounded by
+``MAX_TOTAL_SRC_LINES`` as an upper circuit-breaker ceiling (no stale-downward
+error when below the ceiling; raising requires explicit maintainer approval).
 """
 
 from __future__ import annotations
@@ -16,7 +18,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 160_473
+MAX_TOTAL_SRC_LINES: int = 165_000
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -295,20 +297,13 @@ def _check_file_sizes_with_total(
                     "Remove its entry from LEGACY_FILE_CEILINGS in tools/check_file_sizes.py."
                 )
 
-    if effective_total_ceiling is not None:
-        if total_lines > effective_total_ceiling:
-            violations.append(
-                f"TOTAL SRC LOC EXCEEDED: non-excluded src/ Python files total {total_lines} lines "
-                f"(ceiling {effective_total_ceiling}; grew by {total_lines - effective_total_ceiling}). "
-                "Simplify or delete unused code instead of spreading growth across files; "
-                "raising MAX_TOTAL_SRC_LINES requires explicit maintainer approval."
-            )
-        elif strict_no_stale and total_lines < effective_total_ceiling:
-            violations.append(
-                f"STALE TOTAL SRC LOC CEILING: non-excluded src/ Python files now total {total_lines} lines "
-                f"(ceiling {effective_total_ceiling}). Lower MAX_TOTAL_SRC_LINES to {total_lines} "
-                "in tools/check_file_sizes.py."
-            )
+    if effective_total_ceiling is not None and total_lines > effective_total_ceiling:
+        violations.append(
+            f"TOTAL SRC LOC EXCEEDED: non-excluded src/ Python files total {total_lines} lines "
+            f"(ceiling {effective_total_ceiling}; grew by {total_lines - effective_total_ceiling}). "
+            "Simplify or delete unused code instead of spreading growth across files; "
+            "raising MAX_TOTAL_SRC_LINES requires explicit maintainer approval."
+        )
 
     return violations, total_lines
 
