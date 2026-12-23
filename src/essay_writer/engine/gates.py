@@ -19,25 +19,18 @@ from itertools import islice
 from typing import Any, Final
 
 from essay_writer.brief.brief_checks import decorative_citations
-from essay_writer.brief.cover_spec import blocked_identity_keys_from_record
 from essay_writer.citations.textutil import is_reference_heading, sentences
 from essay_writer.citations.writer_markers import check_writer_text, parse_markers
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.consistency import audit_mechanical_consistency
 from essay_writer.domain.ir import (
-    MAX_CHART_ROWS,
-    MAX_CHART_SERIES,
     AssignmentContract,
     CitationAnchor,
     ClaimGraph,
-    CoverSpec,
     EvidenceCatalog,
     GateFinding,
     ManuscriptIR,
-    SectionIR,
     StylometricProfile,
-    VisualBlock,
-    parse_chart_numeric_cell,
 )
 from essay_writer.domain.manuscript_codec import (
     LINEBREAK_HYPHEN_RE,
@@ -47,10 +40,8 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     find_quote_spans,
     is_non_page_locator,
-    manuscript_to_pack,
     missing_printed_pages,
     normalize_quote_text,
-    strip_citation_markers,
 )
 from essay_writer.domain.source_relevance import (
     SourceGroundingIndex,
@@ -64,7 +55,31 @@ from essay_writer.domain.stylometry import (
     top_polish_highlights,
 )
 from essay_writer.domain.stylometry_cleaning import contains_folded_email
-from essay_writer.word.render import count_rendered_word_breakdown
+from essay_writer.engine.gate_render_bridge import (
+    EMAIL_RE as _EMAIL_RE,
+)
+from essay_writer.engine.gate_render_bridge import (
+    WORD_RE as _WORD_RE,
+)
+from essay_writer.engine.gate_render_bridge import (
+    blocked_cover_field_keys,
+    count_manuscript_words,
+)
+from essay_writer.engine.gate_render_bridge import (
+    count_manuscript_word_breakdown as count_manuscript_word_breakdown,
+)
+from essay_writer.engine.gate_render_bridge import (
+    evidence_to_word_sources as evidence_to_word_sources,
+)
+from essay_writer.engine.gate_render_bridge import (
+    normalize_cover_key as _normalize_cover_key,
+)
+from essay_writer.engine.gate_render_bridge import (
+    pack_to_render_draft as pack_to_render_draft,
+)
+from essay_writer.engine.gate_render_bridge import (
+    validate_visual_grid as _validate_visual_grid,
+)
 
 _LEADING_HEADING_NUM_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}\.?[)\s]+)"
@@ -78,11 +93,6 @@ _FRAGMENT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)^(?:[a-z]\.|e\.g\.|i\.e\.|etc\.|et\s+al\.|cf\.|vs\.)$"
 )
 _NON_LETTER_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z]+")
-_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z]+(?:[-'][A-Za-z]+)*")
-_COVER_KEY_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[\s_\-]+")
-_EMAIL_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
-)
 _ANON_HEADER_LINE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?im)^\s*(?:student\s+name|author\s+name|full\s+name|your\s+name)\s*:\s*\S"
 )
@@ -91,35 +101,6 @@ _DIARY_HEADING_RE: Final[re.Pattern[str]] = re.compile(
     r"(?i)\b(?:entry|week|day|session|log|journal|diary|reflection|reflective|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b"
 )
 _FIRST_PERSON_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:I|[Mm]y|[Mm]e|[Mm]yself)\b")
-_IDENTITY_NAME_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "student name",
-        "name",
-        "full name",
-        "author",
-        "author name",
-        "student",
-        "writer",
-        "writer name",
-        "candidate name",
-    }
-)
-_IDENTITY_NUMBER_KEYS: Final[frozenset[str]] = frozenset(
-    {
-        "student number",
-        "student no",
-        "student id",
-        "registration number",
-        "registration no",
-        "candidate number",
-        "matriculation number",
-        "enrolment number",
-        "enrollment number",
-    }
-)
-_IDENTITY_EMAIL_KEYS: Final[frozenset[str]] = frozenset(
-    {"email", "e mail", "student email", "email address"}
-)
 _SECONDARY_OVERUSE_MIN_COUNT: Final[int] = 3
 _SECONDARY_OVERUSE_MAX_RATIO: Final[float] = 0.25
 _SECONDARY_ET_AL_TAIL_RE: Final[re.Pattern[str]] = re.compile(
@@ -178,192 +159,6 @@ def _collect_para_entries(
             if para_text:
                 para_entries.append((section.section_id, para_units, para_text))
     return para_entries
-
-
-def pack_to_render_draft(
-    manuscript: ManuscriptIR,
-    *,
-    referencing_style: str | None = None,
-) -> dict[str, Any]:
-    pack = manuscript_to_pack(manuscript, referencing_style=referencing_style)
-    sections_out: list[dict[str, Any]] = []
-    for sec in pack["sections"]:
-        body = str(sec.get("body") or "")
-        paras = [block.strip() for block in body.split("\n\n") if block.strip()]
-        sec_entry: dict[str, Any] = {
-            "heading": str(sec.get("heading") or ""),
-            "paragraphs": paras,
-        }
-        sec_id = str(sec.get("section_id") or "").strip()
-        if sec_id:
-            sec_entry["section_id"] = sec_id
-        sections_out.append(sec_entry)
-
-    draft: dict[str, Any] = {
-        "title": str(pack.get("title") or manuscript.sequence_id),
-        "sections": sections_out,
-    }
-    if pack.get("referencing_style"):
-        draft["referencing_style"] = pack["referencing_style"]
-    if pack.get("tables"):
-        draft["tables"] = pack["tables"]
-    if pack.get("figures"):
-        draft["figures"] = pack["figures"]
-    return draft
-
-
-def evidence_to_word_sources(evidence: EvidenceCatalog | None) -> list[dict[str, Any]]:
-    if evidence is None:
-        return []
-    rows: list[dict[str, Any]] = []
-    for rec in evidence.records:
-        author_text = "; ".join(rec.authors) if rec.authors else ""
-        entry: dict[str, Any] = {
-            "short_id": rec.source_id,
-            "id": rec.source_id,
-            "source_id": rec.source_id,
-            "title": rec.title,
-            "author": author_text,
-            "authors": list(rec.authors),
-            "year": rec.year,
-        }
-        if rec.editors:
-            entry["editors"] = list(rec.editors)
-        if rec.translators:
-            entry["translators"] = list(rec.translators)
-        if rec.published_date:
-            entry["published_date"] = rec.published_date
-        if rec.journal:
-            entry["journal"] = rec.journal
-            entry["container"] = rec.journal
-        if rec.container_title_short:
-            entry["container_title_short"] = rec.container_title_short
-        if rec.subtitle:
-            entry["subtitle"] = rec.subtitle
-        if rec.volume:
-            entry["volume"] = rec.volume
-        if rec.issue:
-            entry["issue"] = rec.issue
-        if rec.pages:
-            entry["pages"] = rec.pages
-        if rec.article_number:
-            entry["article_number"] = rec.article_number
-        if rec.publisher:
-            entry["publisher"] = rec.publisher
-        if rec.place:
-            entry["place"] = rec.place
-        if rec.institution:
-            entry["institution"] = rec.institution
-        if rec.edition:
-            entry["edition"] = rec.edition
-        if rec.genre:
-            entry["genre"] = rec.genre
-        if rec.report_number:
-            entry["report_number"] = rec.report_number
-            entry["number"] = rec.report_number
-        if rec.organisation_abbreviation:
-            entry["organisation_abbreviation"] = rec.organisation_abbreviation
-        if rec.is_dynamic_web:
-            entry["is_dynamic_web"] = True
-        if rec.url:
-            entry["url"] = rec.url
-        if rec.accessed:
-            entry["accessed"] = rec.accessed
-        if rec.source_type:
-            entry["source_type"] = rec.source_type
-            entry["type"] = rec.source_type
-        if rec.doi:
-            entry["doi"] = rec.doi
-        if rec.isbn:
-            entry["isbn"] = rec.isbn
-        if rec.issn:
-            entry["issn"] = rec.issn
-        if rec.pmid:
-            entry["pmid"] = rec.pmid
-        if rec.arxiv_id:
-            entry["arxiv_id"] = rec.arxiv_id
-        if rec.version:
-            entry["version"] = rec.version
-        if rec.archive:
-            entry["archive"] = rec.archive
-        if rec.original_date:
-            entry["original_date"] = rec.original_date
-        if rec.original_title:
-            entry["original_title"] = rec.original_title
-        if rec.short_title:
-            entry["short_title"] = rec.short_title
-        if rec.handle:
-            entry["handle"] = rec.handle
-        if rec.descriptors:
-            entry["descriptors"] = list(rec.descriptors)
-        if rec.translated_title:
-            entry["translated_title"] = rec.translated_title
-        if rec.part_label:
-            entry["part_label"] = rec.part_label
-        if rec.jurisdiction:
-            entry["jurisdiction"] = rec.jurisdiction
-        if rec.legal_citation:
-            entry["legal_citation"] = rec.legal_citation
-        if rec.court:
-            entry["court"] = rec.court
-        if rec.archive_id:
-            entry["archive_id"] = rec.archive_id
-        if rec.conference_name:
-            entry["conference_name"] = rec.conference_name
-        if rec.conference_location:
-            entry["conference_location"] = rec.conference_location
-        if rec.conference_date:
-            entry["conference_date"] = rec.conference_date
-        if rec.other_contributors:
-            entry["other_contributors"] = [
-                {"name": name, "role": role} for name, role in rec.other_contributors
-            ]
-        if rec.locator:
-            entry["locator"] = rec.locator
-        if rec.printed_pages:
-            entry["printed_pages"] = list(rec.printed_pages)
-        if rec.retracted:
-            entry["retracted"] = True
-        rows.append(entry)
-    return rows
-
-
-def count_manuscript_word_breakdown(
-    manuscript: ManuscriptIR,
-    *,
-    evidence: EvidenceCatalog | None = None,
-    referencing_style: str = "harvard_ctr",
-    exclude_in_text_citations: bool = False,
-) -> tuple[int, dict[str, int]]:
-    """Canonical rendered body word count and per-section breakdown for ManuscriptIR."""
-    if not manuscript.sections:
-        return 0, {}
-    draft_record = pack_to_render_draft(manuscript, referencing_style=referencing_style)
-    word_sources = evidence_to_word_sources(evidence)
-    return count_rendered_word_breakdown(
-        draft_record,
-        word_sources,
-        {
-            "referencing_style": referencing_style,
-            "exclude_in_text_citations": exclude_in_text_citations,
-        },
-    )
-
-
-def count_manuscript_words(
-    manuscript: ManuscriptIR,
-    *,
-    evidence: EvidenceCatalog | None = None,
-    referencing_style: str = "harvard_ctr",
-    exclude_in_text_citations: bool = False,
-) -> int:
-    """Canonical rendered body word counter for ManuscriptIR (excludes title and headings)."""
-    return count_manuscript_word_breakdown(
-        manuscript,
-        evidence=evidence,
-        referencing_style=referencing_style,
-        exclude_in_text_citations=exclude_in_text_citations,
-    )[0]
 
 
 def _evidence_to_marker_sources(evidence: EvidenceCatalog | None) -> list[dict[str, Any]]:
@@ -1316,249 +1111,6 @@ def _normalize_heading_key(heading: str) -> str:
     collapsed = " ".join(heading.strip().split())
     stripped = _LEADING_HEADING_NUM_RE.sub("", collapsed).strip()
     return (stripped or collapsed).casefold()
-
-
-_VISUAL_REF_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(table|figure|fig\.?)\s+(\d+[A-Za-z]?)\b",
-    re.IGNORECASE,
-)
-_VISUAL_LABEL_STRIP_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\s*(?:table|figure|fig\.?)\s+\d+[A-Za-z]?\s*+[.:–—-]?\s*+",
-    re.IGNORECASE,
-)
-_VISUAL_STOPWORDS: Final[frozenset[str]] = frozenset(
-    {
-        "about",
-        "across",
-        "after",
-        "before",
-        "between",
-        "chart",
-        "comparison",
-        "data",
-        "during",
-        "figure",
-        "from",
-        "graph",
-        "into",
-        "over",
-        "overview",
-        "results",
-        "summary",
-        "table",
-        "that",
-        "their",
-        "these",
-        "this",
-        "those",
-        "under",
-        "with",
-    }
-)
-
-
-def _validate_visual_grid(
-    section: SectionIR,
-    visual: VisualBlock,
-    *,
-    sec_prose: str | None = None,
-    prose_stems_cache: list[frozenset[str] | None] | None = None,
-) -> list[GateFinding]:
-    findings: list[GateFinding] = []
-    if visual.kind == "table":
-        if not visual.headers and not visual.rows:
-            findings.append(
-                GateFinding(
-                    code="contract-invalid-visual-grid",
-                    severity="blocker",
-                    gate_group="contract",
-                    section_id=section.section_id,
-                    message=f"Table {visual.visual_id!r} has neither headers nor rows.",
-                    excerpt=visual.label[:180],
-                    remediation="Populate table headers and matching data rows, or remove the empty table.",
-                )
-            )
-            return findings
-        expected = len(visual.headers) if visual.headers else len(visual.rows[0])
-        for idx, row in enumerate(visual.rows):
-            if len(row) != expected:
-                findings.append(
-                    GateFinding(
-                        code="contract-invalid-visual-grid",
-                        severity="blocker",
-                        gate_group="contract",
-                        section_id=section.section_id,
-                        message=(
-                            f"Table {visual.visual_id!r} row {idx + 1} has {len(row)} columns, "
-                            f"expected {expected}."
-                        ),
-                        excerpt=visual.label[:180],
-                        remediation="Ensure every table row matches the header column count.",
-                    )
-                )
-    elif visual.kind == "figure" and visual.chart_type:
-        issues: list[str] = []
-        if len(visual.headers) < 2:
-            issues.append("at least 2 column headers (category + one or more numeric series)")
-        elif len(visual.headers) - 1 > MAX_CHART_SERIES:
-            issues.append(
-                f"at most {MAX_CHART_SERIES} numeric series (got {len(visual.headers) - 1})"
-            )
-        if len(visual.rows) < 2:
-            issues.append("at least 2 data rows")
-        elif len(visual.rows) > MAX_CHART_ROWS:
-            issues.append(f"at most {MAX_CHART_ROWS} data rows (got {len(visual.rows)})")
-        bad_cells: list[str] = []
-        for r_idx, row in enumerate(visual.rows, start=1):
-            if len(row) < 2:
-                bad_cells.append(f"row {r_idx} missing data value")
-                continue
-            for c_idx, cell in enumerate(row[1:], start=2):
-                if parse_chart_numeric_cell(cell) is None:
-                    bad_cells.append(f"row {r_idx} col {c_idx} ({cell!r})")
-        if bad_cells:
-            shown = ", ".join(bad_cells[:3])
-            issues.append(f"finite numeric values in every series cell (invalid: {shown})")
-        if not collect_visual_anchors(visual, include_axes=False):
-            issues.append(
-                "at least one @S# citation anchor in label, caption, source_note, or cells"
-            )
-        if issues:
-            findings.append(
-                GateFinding(
-                    code="visual-chart-invalid-data",
-                    severity="blocker",
-                    gate_group="contract",
-                    section_id=section.section_id,
-                    message=(
-                        f"Chart {visual.visual_id!r} ({visual.chart_type}) requires "
-                        + "; ".join(issues)
-                        + "."
-                    ),
-                    excerpt=visual.label[:180],
-                    remediation=(
-                        "Provide 2 to 13 headers (1 category + up to 12 numeric series), "
-                        "2 to 100 rows with finite numeric values, and at least one verified "
-                        "@S# citation in the label, caption, source_note, or cells."
-                    ),
-                )
-            )
-
-    if visual.label.strip() and visual.caption.strip():
-        cap_low = visual.caption.strip().casefold()
-        norm_label = " ".join(visual.label.split()).strip(" .:").casefold()
-        norm_cap = " ".join(visual.caption.split()).strip(" .:").casefold()
-        mismatch_reason = ""
-        if visual.kind == "figure" and cap_low.startswith("table "):
-            mismatch_reason = "caption starts with 'Table ' on a figure"
-        elif visual.kind == "table" and (
-            cap_low.startswith("figure ") or cap_low.startswith("fig. ")
-        ):
-            mismatch_reason = "caption starts with 'Figure ' on a table"
-        elif norm_cap == norm_label:
-            mismatch_reason = "caption duplicates the visual label verbatim"
-        if mismatch_reason:
-            findings.append(
-                GateFinding(
-                    code="visual-figure-title-mismatch",
-                    severity="advisory",
-                    gate_group="contract",
-                    section_id=section.section_id,
-                    message=f"Visual {visual.visual_id!r} has a title/caption conflict ({mismatch_reason}).",
-                    excerpt=f"{visual.label} | {visual.caption}"[:180],
-                    remediation="Give the caption a concise explanatory note that matches the visual kind without repeating the label.",
-                )
-            )
-
-    if sec_prose is None:
-        sec_prose = " ".join(
-            unit.text.strip() for para in section.paragraphs for unit in para if unit.text.strip()
-        )
-    prefix_match = _VISUAL_REF_PREFIX_RE.match(visual.label)
-    referenced = False
-    if prefix_match is not None and sec_prose:
-        kind_word = prefix_match.group(1).casefold()
-        num_token = re.escape(prefix_match.group(2))
-        if kind_word.startswith("tab"):
-            ref_re = re.compile(rf"\btable\s+{num_token}\b", re.IGNORECASE)
-        else:
-            ref_re = re.compile(rf"\b(?:figure|fig\.?)\s+{num_token}\b", re.IGNORECASE)
-        if ref_re.search(sec_prose) is not None:
-            referenced = True
-    if not referenced:
-        stripped_label = strip_citation_markers(_VISUAL_LABEL_STRIP_RE.sub("", visual.label))
-        label_stems = {
-            w.lower()[:5]
-            for w in _WORD_RE.findall(stripped_label)
-            if len(w) >= 4 and w.lower() not in _VISUAL_STOPWORDS
-        }
-        if label_stems and sec_prose:
-            if prose_stems_cache is not None and prose_stems_cache[0] is not None:
-                prose_stems = prose_stems_cache[0]
-            else:
-                prose_stems = frozenset(
-                    w.lower()[:5]
-                    for w in _WORD_RE.findall(strip_citation_markers(sec_prose))
-                    if len(w) >= 4
-                )
-                if prose_stems_cache is not None:
-                    prose_stems_cache[0] = prose_stems
-            overlap = len(label_stems & prose_stems)
-            needed = 1 if len(label_stems) <= 2 else 2
-            if overlap >= needed:
-                referenced = True
-        elif not label_stems and prefix_match is None:
-            referenced = True
-    if not referenced:
-        findings.append(
-            GateFinding(
-                code="visual-not-referenced-in-prose",
-                severity="advisory",
-                gate_group="contract",
-                section_id=section.section_id,
-                message=(
-                    f"Visual {visual.label!r} in section {section.section_id} is not referenced "
-                    "in that section's prose."
-                ),
-                excerpt=visual.label[:180],
-                remediation="Reference the table or figure explicitly in the surrounding section prose and explain what it shows.",
-            )
-        )
-    return findings
-
-
-def _normalize_cover_key(key: str) -> str:
-    cleaned = key.strip().rstrip(":").strip()
-    return _COVER_KEY_SEP_RE.sub(" ", cleaned).casefold()
-
-
-def blocked_cover_field_keys(cover: CoverSpec) -> list[str]:
-    """Return raw cover field keys that violate anonymous marking rules."""
-    if not cover.anonymous_marking or not cover.field_values:
-        return []
-    record: dict[str, Any] = {
-        "mapped": True,
-        "title_page": {
-            "name": "banned",
-            "registration": cover.registration_required,
-        },
-    }
-    blocked: list[str] = []
-    for raw_key, raw_val in cover.field_values:
-        if not raw_val.strip():
-            continue
-        norm = _normalize_cover_key(raw_key)
-        if norm in _IDENTITY_EMAIL_KEYS or contains_folded_email(raw_val, _EMAIL_RE):
-            blocked.append(raw_key)
-            continue
-        mapped_pack: dict[str, Any] = {}
-        if norm in _IDENTITY_NAME_KEYS:
-            mapped_pack["student_name"] = raw_val
-        elif norm in _IDENTITY_NUMBER_KEYS:
-            mapped_pack["registration_number"] = raw_val
-        if mapped_pack and blocked_identity_keys_from_record(record, mapped_pack):
-            blocked.append(raw_key)
-    return blocked
 
 
 def _run_gate2_contract(
