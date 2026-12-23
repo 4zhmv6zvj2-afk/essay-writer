@@ -25,6 +25,8 @@ MAX_DOC_TEXT_CHARS = 4_000_000
 MAX_PDF_PAGES = 512
 MAX_PDF_OBJECTS = 50_000
 MAX_PDF_STREAMS = 5_000
+_BYTE_BACKSLASH = ord("\\")
+_BYTE_RPAREN = ord(")")
 
 # PDFium is not thread-safe; serialize all pypdfium2 calls process-wide.
 PDFIUM_LOCK = threading.Lock()
@@ -117,10 +119,10 @@ def paren_text(blob: bytes) -> str:
         closed = False
         while cursor < size:
             byte = blob[cursor]
-            if byte == 0x5C:  # backslash escape
+            if byte == _BYTE_BACKSLASH:
                 cursor += 2
                 continue
-            if byte == 0x29:  # ')'
+            if byte == _BYTE_RPAREN:
                 piece = _unescape(blob[open_pos : cursor + 1])
                 if piece.strip():
                     pieces.append(piece)
