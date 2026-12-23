@@ -59,6 +59,7 @@ from essay_writer.mcp.confirm_mw import (
 from essay_writer.mcp.popup_copy import approve_plan_popup_body
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import ArchivedSequenceError
+from essay_writer.workspace.paths import module_code
 from essay_writer.workspace.ui_language import load_ui_language
 
 
@@ -567,24 +568,31 @@ def _action_add_pdf(ctx: _ResearchContext) -> types.CallToolResult:
         )
     except ArchivedSequenceError as exc:
         code = exc.code or "version-archived-readonly"
+        if code == "module-archived":
+            try:
+                mod = module_code(ctx.seq_id)
+                next_step = f"Unarchive {mod} first, or reopen it to start a new version."
+            except ValueError:
+                next_step = default_next_step_for_code(code)
+        else:
+            next_step = default_next_step_for_code(code)
         return make_result(
             tool="essay_research",
             action=ctx.action,
             ok=False,
             error_code=code,
             summary=str(exc),
-            next_step=default_next_step_for_code(code),
+            next_step=next_step,
             essay_id=ctx.seq_id,
         )
 
-    label = added.short_citation or added.locator
     if added.duplicate:
         summary = (
-            f"Source @{added.source_id} ({label}) is already saved for {ctx.seq_id}; "
+            f"Source @{added.source_id} ({added.locator}) is already saved for {ctx.seq_id}; "
             "no duplicate was added."
         )
     else:
-        summary = f"Added and verified @{added.source_id} ({label}) for {ctx.seq_id}."
+        summary = f"Added and verified @{added.source_id} ({added.locator}) for {ctx.seq_id}."
     if added.retracted:
         summary += " Warning: this source is flagged as retracted in public registries and cannot be cited."
     if added.needs_metadata:
@@ -597,6 +605,9 @@ def _action_add_pdf(ctx: _ResearchContext) -> types.CallToolResult:
             " Your previous review sign-off was cleared so the updated source list "
             "can be checked before export."
         )
+    payload_data = added.to_dict()
+    payload_data["untrusted"] = True
+    payload_data["untrusted_notice"] = UNTRUSTED_FENCE
     return make_result(
         tool="essay_research",
         action=ctx.action,
@@ -604,7 +615,7 @@ def _action_add_pdf(ctx: _ResearchContext) -> types.CallToolResult:
         summary=summary,
         essay_id=ctx.seq_id,
         phase=added.phase,
-        data=added.to_dict(),
+        data=payload_data,
     )
 
 

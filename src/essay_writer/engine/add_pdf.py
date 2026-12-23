@@ -12,6 +12,7 @@ import hashlib
 import os
 import re
 import stat
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -51,18 +52,21 @@ from essay_writer.research.sources import (
     valid_doi,
 )
 from essay_writer.store.sequence_db import ArchivedSequenceError, SequenceStore
-from essay_writer.workspace.durable import is_link, refuse_repo_write, replace_bytes
+from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
+    essay_dir,
     has_symlink_ancestor,
     is_archived,
+    kb1_module_dir,
     module_code,
     refuse_absolute_symlink_chain,
     refuse_system_source_path,
     resolve_upload_source_path,
-    validate_upload_source_path,
+    uploads_dir,
     validate_windows_safe_segment,
+    work_dir,
 )
 
 _UNSAFE_STEM_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
@@ -98,6 +102,31 @@ _GENERIC_FILENAME_STEMS: Final[frozenset[str]] = frozenset(
 )
 _MAX_STEM_CHARS: Final[int] = 96
 _READ_CHUNK_BYTES: Final[int] = 65536
+_ADD_PDF_LOCK_NAME: Final[str] = ".add-pdf.lock"
+_MAX_TITLE_CHARS: Final[int] = 300
+_MAX_AUTHOR_CHARS: Final[int] = 150
+_MAX_META_CHARS: Final[int] = 200
+_MAX_SHORT_META_CHARS: Final[int] = 64
+_MAX_YEAR_CHARS: Final[int] = 32
+
+
+def _sanitize_metadata_text(value: str, *, max_chars: int = _MAX_META_CHARS) -> str:
+    """Strip C0/C1/DEL control chars and Unicode Cf format/BiDi chars, normalize spaces, and cap length."""
+    cleaned_chars: list[str] = []
+    for ch in value:
+        code = ord(ch)
+        if code <= 0x1F or 0x7F <= code <= 0x9F:
+            if ch in ("\t", "\n", "\r"):
+                cleaned_chars.append(" ")
+            continue
+        cat = unicodedata.category(ch)
+        if cat in ("Cc", "Cf"):
+            continue
+        cleaned_chars.append(ch)
+    collapsed = " ".join("".join(cleaned_chars).split()).strip()
+    if len(collapsed) > max_chars:
+        collapsed = collapsed[:max_chars].rstrip()
+    return collapsed
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +253,63 @@ def _sanitize_pdf_stem(raw_stem: str) -> str:
     return cleaned
 
 
+def _check_locator_symlink_chain(
+    essay_id: str,
+    parts: Sequence[str],
+    seq_dir: Path,
+) -> None:
+    """Verify ``seq_dir``, relative sub-parts, and any workspace fallback roots are symlink/junction-free."""
+    seq_abs = seq_dir if seq_dir.is_absolute() else Path(os.path.abspath(seq_dir))
+    refuse_absolute_symlink_chain(seq_abs)
+    if is_link(seq_dir):
+        raise OSError("The essay folder cannot be a symlink.")
+    cur = seq_dir
+    for part in parts:
+        cur = cur / part
+        if is_link(cur):
+            raise OSError(f"{part} cannot be a symlink.")
+
+    if parts[0] not in {"uploads", "Essay-writer", "kb1"}:
+        return
+    direct_candidate = seq_dir.joinpath(*parts)
+    if direct_candidate.exists() or is_link(direct_candidate):
+        return
+    default_work = work_dir(essay_id)
+    try:
+        use_workspace_lookup = seq_abs.resolve() == default_work.resolve()
+    except OSError:
+        use_workspace_lookup = False
+    if not use_workspace_lookup:
+        return
+
+    fb_root: Path | None = None
+    fb_rel_parts: Sequence[str] = ()
+    if parts[0] == "uploads" and len(parts) >= 3:
+        fb_root = uploads_dir(essay_id)
+        fb_rel_parts = parts[2:]
+    elif parts[0] == "kb1" and len(parts) >= 3:
+        fb_root = kb1_module_dir(essay_id)
+        fb_rel_parts = parts[2:]
+    elif parts[0] == "Essay-writer" and len(parts) >= 4 and parts[2] == "kb1":
+        fb_root = essay_dir(essay_id) / "kb1"
+        fb_rel_parts = parts[3:]
+    elif parts[0] == "Essay-writer" and len(parts) == 3:
+        fb_root = essay_dir(essay_id)
+        fb_rel_parts = parts[2:]
+
+    if fb_root is None:
+        return
+    fb_abs = fb_root if fb_root.is_absolute() else Path(os.path.abspath(fb_root))
+    refuse_absolute_symlink_chain(fb_abs)
+    if is_link(fb_root):
+        raise OSError(f"{fb_root.name} cannot be a symlink.")
+    fb_cur = fb_root
+    for part in fb_rel_parts:
+        fb_cur = fb_cur / part
+        if is_link(fb_cur):
+            raise OSError(f"{part} cannot be a symlink.")
+
+
 def _existing_pdf_with_sha(
     store: SequenceStore,
     seq_dir: Path,
@@ -237,6 +323,8 @@ def _existing_pdf_with_sha(
         for rec in existing_catalog.records:
             if rec.file_sha256 == target_sha and rec.locator.strip():
                 try:
+                    rec_parts = validate_locator_parts(rec.locator, source_id=rec.source_id)
+                    _check_locator_symlink_chain(store.essay_id, rec_parts, seq_dir)
                     existing_target = resolve_evidence_path(
                         store.essay_id,
                         rec.locator,
@@ -269,6 +357,16 @@ def _existing_pdf_with_sha(
     return None
 
 
+def _refuse_lexical_unc_or_system_path(source_raw: str) -> None:
+    """Reject UNC, Windows device-UNC, and OS system prefixes lexically before any FS syscall."""
+    if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
+        raise ValueError("That file path is not valid.")
+    stripped = source_raw.strip()
+    if stripped.startswith(("\\\\", "//")):
+        raise ValueError("Cannot upload files from network UNC paths.")
+    refuse_system_source_path(Path(stripped))
+
+
 def _stage_external_pdf(
     source_raw: str,
     *,
@@ -276,6 +374,7 @@ def _stage_external_pdf(
     seq_dir: Path,
     max_bytes: int,
 ) -> tuple[Path, str, str, bool]:
+    _refuse_lexical_unc_or_system_path(source_raw)
     src = resolve_upload_source_path(
         source_path=source_raw,
         active_essay_id=store.essay_id,
@@ -286,54 +385,61 @@ def _stage_external_pdf(
     )
     refuse_system_source_path(src)
     refuse_absolute_symlink_chain(src)
-    validate_upload_source_path(
-        src,
-        active_essay_id=store.essay_id,
-        max_bytes=max_bytes,
-    )
     pdf_bytes, pdf_sha = _read_pdf_bytes_nofollow(src, max_bytes=max_bytes)
 
+    seq_abs = seq_dir if seq_dir.is_absolute() else Path(os.path.abspath(seq_dir))
+    refuse_absolute_symlink_chain(seq_abs)
+    if is_link(seq_dir):
+        raise OSError("The essay folder cannot be a symlink.")
     sources_dir = seq_dir / "sources"
     if has_symlink_ancestor(sources_dir) or is_link(sources_dir):
         raise OSError("The essay sources folder cannot use a symlink.")
 
-    reused = _existing_pdf_with_sha(
-        store,
-        seq_dir,
-        sources_dir,
-        pdf_sha,
-        max_bytes=max_bytes,
-    )
-    if reused is not None:
-        return reused[0], reused[1], pdf_sha, False
+    lock_path = seq_dir / _ADD_PDF_LOCK_NAME
+    refuse_repo_write(lock_path)
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    with file_lock(lock_path):
+        if has_symlink_ancestor(sources_dir) or is_link(sources_dir):
+            raise OSError("The essay sources folder cannot use a symlink.")
+        reused = _existing_pdf_with_sha(
+            store,
+            seq_dir,
+            sources_dir,
+            pdf_sha,
+            max_bytes=max_bytes,
+        )
+        if reused is not None:
+            return reused[0], reused[1], pdf_sha, False
 
-    stem = _sanitize_pdf_stem(src.stem)
-    dest: Path | None = None
-    for idx in range(1, 1000):
-        candidate_name = f"{stem}.pdf" if idx == 1 else f"{stem}-{idx}.pdf"
-        validate_windows_safe_segment(candidate_name)
-        candidate = sources_dir / candidate_name
-        if is_link(candidate):
-            continue
-        if not candidate.exists():
-            dest = candidate
-            break
-        try:
-            _existing_bytes, existing_sha = _read_pdf_bytes_nofollow(candidate, max_bytes=max_bytes)
-        except (OSError, ValueError):
-            continue
-        if existing_sha == pdf_sha:
-            return candidate, f"sources/{candidate.name}", pdf_sha, False
+        stem = _sanitize_pdf_stem(src.stem)
+        dest: Path | None = None
+        for idx in range(1, 1000):
+            candidate_name = f"{stem}.pdf" if idx == 1 else f"{stem}-{idx}.pdf"
+            validate_windows_safe_segment(candidate_name)
+            candidate = sources_dir / candidate_name
+            if is_link(candidate):
+                continue
+            if not candidate.exists():
+                dest = candidate
+                break
+            try:
+                _existing_bytes, existing_sha = _read_pdf_bytes_nofollow(
+                    candidate, max_bytes=max_bytes
+                )
+            except (OSError, ValueError):
+                continue
+            if existing_sha == pdf_sha:
+                return candidate, f"sources/{candidate.name}", pdf_sha, False
 
-    if dest is None:
-        raise ValueError("Could not allocate a unique filename in sources/ for this PDF.")
+        if dest is None:
+            raise ValueError("Could not allocate a unique filename in sources/ for this PDF.")
 
-    refuse_repo_write(dest)
-    if has_symlink_ancestor(dest):
-        raise OSError("Destination path cannot traverse a symlink.")
-    sources_dir.mkdir(parents=True, exist_ok=True)
-    replace_bytes(dest, pdf_bytes)
-    return dest, f"sources/{dest.name}", pdf_sha, True
+        refuse_repo_write(dest)
+        if has_symlink_ancestor(dest):
+            raise OSError("Destination path cannot traverse a symlink.")
+        sources_dir.mkdir(parents=True, exist_ok=True)
+        replace_bytes(dest, pdf_bytes)
+        return dest, f"sources/{dest.name}", pdf_sha, True
 
 
 def _resolve_existing_locator_pdf(
@@ -343,16 +449,8 @@ def _resolve_existing_locator_pdf(
     seq_dir: Path,
     max_bytes: int,
 ) -> tuple[Path, str, str]:
-    refuse_absolute_symlink_chain(seq_dir)
-    if is_link(seq_dir):
-        raise OSError("The essay folder cannot be a symlink.")
     parts = validate_locator_parts(locator_raw, source_id=None)
-    # Explicitly catch symlink components before resolve_evidence_path so symlink-refused maps cleanly.
-    cur = seq_dir
-    for part in parts:
-        cur = cur / part
-        if is_link(cur):
-            raise OSError(f"{part} cannot be a symlink.")
+    _check_locator_symlink_chain(store.essay_id, parts, seq_dir)
 
     target = resolve_evidence_path(
         store.essay_id,
@@ -374,19 +472,24 @@ def _normalize_authors_arg(author: str | Sequence[str] | None) -> tuple[str, ...
     if raw_val is None:
         return ()
     if isinstance(raw_val, str):
-        raw = raw_val.strip()
+        raw = _sanitize_metadata_text(raw_val, max_chars=_MAX_AUTHOR_CHARS * 4)
         if not raw:
             return ()
         if ";" in raw:
-            parts = tuple(piece.strip() for piece in raw.split(";") if piece.strip())
+            parts = tuple(
+                cleaned
+                for piece in raw.split(";")
+                if (cleaned := _sanitize_metadata_text(piece, max_chars=_MAX_AUTHOR_CHARS))
+            )
             return parts
-        return (raw,)
+        single = _sanitize_metadata_text(raw, max_chars=_MAX_AUTHOR_CHARS)
+        return (single,) if single else ()
     if isinstance(raw_val, Sequence) and not isinstance(raw_val, (bytes, bytearray)):
         out: list[str] = []
         for item in raw_val:
             if not isinstance(item, str):
                 raise ValueError("author entries must be strings.")
-            cleaned = item.strip()
+            cleaned = _sanitize_metadata_text(item, max_chars=_MAX_AUTHOR_CHARS)
             if cleaned:
                 out.append(cleaned)
         return tuple(out)
@@ -403,7 +506,7 @@ def _normalize_year_arg(year: str | int | None) -> str:
             raise ValueError(f"year must be a 4-digit year (1000-2100), got {year}.")
         return str(year)
     if isinstance(year, str):
-        cleaned = year.strip()
+        cleaned = _sanitize_metadata_text(year, max_chars=_MAX_YEAR_CHARS)
         if not cleaned:
             return ""
         parsed = parse_calendar_year(cleaned)
@@ -411,12 +514,17 @@ def _normalize_year_arg(year: str | int | None) -> str:
     raise ValueError("year must be a 4-digit year string or integer.")
 
 
-def _normalize_optional_text(value: str | None, field_name: str) -> str | None:
+def _normalize_optional_text(
+    value: str | None,
+    field_name: str,
+    *,
+    max_chars: int = _MAX_META_CHARS,
+) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str):
         raise ValueError(f"{field_name} must be a string.")
-    cleaned = value.strip()
+    cleaned = _sanitize_metadata_text(value, max_chars=max_chars)
     return cleaned or None
 
 
@@ -540,12 +648,16 @@ def add_verified_pdf_source(
 
     supplied_authors = _normalize_authors_arg(author)
     supplied_year = _normalize_year_arg(year)
-    supplied_title = _normalize_optional_text(title, "title")
-    supplied_doi_raw = _normalize_optional_text(doi, "doi")
+    supplied_title = _normalize_optional_text(title, "title", max_chars=_MAX_TITLE_CHARS)
+    supplied_doi_raw = _normalize_optional_text(doi, "doi", max_chars=_MAX_META_CHARS)
     supplied_doi = canonical_doi(supplied_doi_raw) or supplied_doi_raw
-    supplied_source_type = _normalize_optional_text(source_type, "source_type")
-    supplied_publisher = _normalize_optional_text(publisher, "publisher")
-    supplied_container = _normalize_optional_text(container_title, "container_title")
+    supplied_source_type = _normalize_optional_text(
+        source_type, "source_type", max_chars=_MAX_SHORT_META_CHARS
+    )
+    supplied_publisher = _normalize_optional_text(publisher, "publisher", max_chars=_MAX_META_CHARS)
+    supplied_container = _normalize_optional_text(
+        container_title, "container_title", max_chars=_MAX_META_CHARS
+    )
 
     max_bytes = MAX_PAGE_IMAGE_PDF_BYTES
     copied_new_file = False
@@ -607,32 +719,60 @@ def add_verified_pdf_source(
                 pdf_page_index_map[label] = phys
 
         stem = target.stem
+        extracted_author = (
+            _sanitize_metadata_text(opened.author, max_chars=_MAX_AUTHOR_CHARS)
+            if opened.author
+            else ""
+        )
         if supplied_authors:
             resolved_authors = supplied_authors
             author_reliable = True
-        elif opened.author and opened.author.strip():
-            resolved_authors = (opened.author.strip(),)
+        elif extracted_author:
+            resolved_authors = (extracted_author,)
             author_reliable = True
         else:
-            resolved_authors = _extract_author_from_filename(stem)
+            resolved_authors = tuple(
+                cleaned
+                for item in _extract_author_from_filename(stem)
+                if (cleaned := _sanitize_metadata_text(item, max_chars=_MAX_AUTHOR_CHARS))
+            )
             author_reliable = False
 
+        extracted_year = (
+            _sanitize_metadata_text(opened.year, max_chars=_MAX_YEAR_CHARS) if opened.year else ""
+        )
         if supplied_year:
             resolved_year = supplied_year
             year_reliable = True
-        elif opened.year and opened.year.strip():
-            resolved_year = opened.year.strip()
+        elif extracted_year:
+            resolved_year = extracted_year
             year_reliable = True
         else:
-            resolved_year = _extract_year_from_filename(stem)
+            resolved_year = _sanitize_metadata_text(
+                _extract_year_from_filename(stem), max_chars=_MAX_YEAR_CHARS
+            )
             year_reliable = False
 
-        resolved_title = (
+        raw_title = (
             supplied_title
             or _extract_title_from_text(opened.text)
             or _humanize_filename_title(stem)
         )
-        resolved_doi = supplied_doi or _extract_doi_from_text(opened.text)
+        resolved_title = (
+            _sanitize_metadata_text(raw_title, max_chars=_MAX_TITLE_CHARS) or "Untitled PDF Source"
+        )
+        raw_doi = supplied_doi or _extract_doi_from_text(opened.text)
+        resolved_doi = (
+            _sanitize_metadata_text(raw_doi, max_chars=_MAX_META_CHARS) or None if raw_doi else None
+        )
+        clean_printed_pages = tuple(
+            cleaned
+            for tok in opened.printed_pages
+            if (cleaned := _sanitize_metadata_text(tok, max_chars=_MAX_YEAR_CHARS))
+        )
+        clean_article_number = _sanitize_metadata_text(
+            opened.article_number or "", max_chars=_MAX_SHORT_META_CHARS
+        )
 
         candidate_record = EvidenceRecord(
             source_id="S1",  # Placeholder replaced atomically by _mint_next_short_id
@@ -641,12 +781,12 @@ def add_verified_pdf_source(
             year=resolved_year,
             doi=resolved_doi,
             locator=canonical_locator,
-            printed_pages=opened.printed_pages,
+            printed_pages=clean_printed_pages,
             file_sha256=pdf_sha,
             journal=supplied_container,
             publisher=supplied_publisher,
             source_type=supplied_source_type,
-            article_number=opened.article_number or "",
+            article_number=clean_article_number,
         )
 
         active_providers = providers or default_research_providers()
@@ -689,7 +829,7 @@ def add_verified_pdf_source(
         raise
 
     final_record = appended.record
-    if appended.duplicate and copied_new_file and final_record.locator != canonical_locator:
+    if copied_new_file and final_record.locator != canonical_locator:
         _cleanup_new_file()
 
     if appended.duplicate:

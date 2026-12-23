@@ -1097,44 +1097,51 @@ _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
 )
 
 
-def refuse_system_source_path(src: Path) -> None:
-    """Reject uploads sourced from POSIX or Windows OS directories, drive roots, or UNC paths."""
-    candidates = [src]
-    try:
-        candidates.append(src.resolve())
-    except OSError:
-        pass
-    for candidate in candidates:
-        raw_text = str(candidate)
-        stripped, is_device_unc = _strip_win_device_prefix(raw_text)
-        if is_device_unc or stripped.startswith(("\\\\", "//")):
-            raise ValueError("Cannot upload files from network UNC paths.")
+def _check_system_or_unc_candidate(candidate: Path) -> None:
+    raw_text = str(candidate)
+    stripped, is_device_unc = _strip_win_device_prefix(raw_text)
+    if is_device_unc or stripped.startswith(("\\\\", "//")):
+        raise ValueError("Cannot upload files from network UNC paths.")
+    if (
+        len(stripped) >= 3
+        and stripped[0].isascii()
+        and stripped[0].isalpha()
+        and stripped[1:3] in {":\\", ":/"}
+    ):
+        win_path = PureWindowsPath(stripped.replace("/", "\\"))
+        if win_path == win_path.parent:
+            raise ValueError("Cannot upload files from a drive root.")
         if (
-            len(stripped) >= 3
-            and stripped[0].isascii()
-            and stripped[0].isalpha()
-            and stripped[1:3] in {":\\", ":/"}
+            len(win_path.parts) >= 2
+            and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
         ):
-            win_path = PureWindowsPath(stripped.replace("/", "\\"))
-            if win_path == win_path.parent:
-                raise ValueError("Cannot upload files from a drive root.")
-            if (
-                len(win_path.parts) >= 2
-                and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
-            ):
-                raise ValueError("Cannot upload files from operating-system directories.")
-        posix_raw = stripped.replace("\\", "/")
-        if posix_raw.startswith("/") and not posix_raw.startswith("//"):
-            posix_folded = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
-            for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
-                if posix_folded[: len(root_parts)] == root_parts:
-                    raise ValueError("Cannot upload files from operating-system directories.")
-        if not candidate.is_absolute():
-            continue
-        folded_parts = tuple(part.casefold() for part in PurePosixPath(candidate.as_posix()).parts)
+            raise ValueError("Cannot upload files from operating-system directories.")
+    posix_raw = stripped.replace("\\", "/")
+    if posix_raw.startswith("/") and not posix_raw.startswith("//"):
+        posix_folded = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
         for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
-            if folded_parts[: len(root_parts)] == root_parts:
+            if posix_folded[: len(root_parts)] == root_parts:
                 raise ValueError("Cannot upload files from operating-system directories.")
+    if not candidate.is_absolute():
+        return
+    folded_parts = tuple(part.casefold() for part in PurePosixPath(candidate.as_posix()).parts)
+    for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
+        if folded_parts[: len(root_parts)] == root_parts:
+            raise ValueError("Cannot upload files from operating-system directories.")
+
+
+def refuse_system_source_path(src: Path) -> None:
+    """Reject uploads sourced from POSIX or Windows OS directories, drive roots, or UNC paths.
+
+    Checks the raw lexical path first so UNC and OS-system paths are refused before
+    any ``resolve()`` or ``lstat()`` call touches the filesystem or network.
+    """
+    _check_system_or_unc_candidate(src)
+    try:
+        resolved = src.resolve()
+    except OSError:
+        return
+    _check_system_or_unc_candidate(resolved)
 
 
 def _is_windows_roam_root(raw_text: str) -> bool:

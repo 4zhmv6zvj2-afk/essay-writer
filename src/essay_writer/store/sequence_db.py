@@ -26,14 +26,12 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
-    SOURCE_ID_RE,
     AssignmentContract,
     ClaimGraph,
     EvidenceCatalog,
@@ -45,6 +43,7 @@ from essay_writer.domain.ir import (
     canonical_json,
     content_sha256,
 )
+from essay_writer.store.evidence_merge import AppendEvidenceResult, merge_evidence_record
 from essay_writer.store.sequence_db_recovery import (
     SEQUENCE_DB_NAME,
     has_sqlite_sidecars,
@@ -112,18 +111,6 @@ class ArchivedSequenceError(ValueError):
     def __init__(self, message: str, *, code: str = "version-archived-readonly") -> None:
         super().__init__(message)
         self.code = code
-
-
-@dataclass(frozen=True, slots=True)
-class AppendEvidenceResult:
-    """Outcome of atomically appending or deduplicating an ``EvidenceRecord``."""
-
-    record: EvidenceRecord
-    catalog: EvidenceCatalog
-    catalog_sha256: str
-    duplicate: bool
-    seal_invalidated: bool
-    ir_sha256: str | None
 
 
 _SCHEMA_SQL: Final[tuple[str, ...]] = (
@@ -1065,6 +1052,55 @@ class SequenceStore:
                 return None
             return EvidenceCatalog.from_dict(json.loads(row[0]))
 
+    def _refuse_archived_in_tx(self, conn: sqlite3.Connection) -> None:
+        archived_row = conn.execute(
+            "SELECT value FROM meta WHERE key = ?",
+            (_VERSION_ARCHIVED_META_KEY,),
+        ).fetchone()
+        if archived_row is not None and str(archived_row[0]) == "1":
+            raise ArchivedSequenceError(
+                "This completed essay version is archived and read-only.",
+                code="version-archived-readonly",
+            )
+        archive_dirs = [self._db_path.parent]
+        if self._db_path.parent.parent.name == "versions":
+            archive_dirs.append(self._db_path.parent.parent.parent)
+        for candidate_dir in archive_dirs:
+            marker = candidate_dir / ARCHIVED_NAME
+            if marker.is_symlink() or marker.exists():
+                raise ArchivedSequenceError(
+                    "This module is archived and read-only.",
+                    code="module-archived",
+                )
+
+    def _has_active_review_or_compile_seal(
+        self, conn: sqlite3.Connection, prev_ir_sha256: str | None
+    ) -> tuple[bool, bool]:
+        had_meta_or_pending_seal = (
+            conn.execute(
+                "SELECT 1 FROM meta WHERE key IN (?, ?) LIMIT 1",
+                (_DRAFT_APPROVED_META_KEY, _COMPILED_IR_META_KEY),
+            ).fetchone()
+            is not None
+            or conn.execute(
+                "SELECT 1 FROM pending_tx WHERE action = 'approve_draft' LIMIT 1"
+            ).fetchone()
+            is not None
+        )
+        had_passing_verdict = False
+        if prev_ir_sha256:
+            verdict_row = conn.execute(
+                """
+                SELECT passed FROM review_verdicts
+                WHERE ir_sha256 = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (prev_ir_sha256,),
+            ).fetchone()
+            had_passing_verdict = verdict_row is not None and int(verdict_row[0]) == 1
+        return had_meta_or_pending_seal, had_passing_verdict
+
     def append_evidence_record(
         self,
         record: EvidenceRecord,
@@ -1077,40 +1113,10 @@ class SequenceStore:
         """Atomically append or deduplicate one ``EvidenceRecord`` without touching ``ClaimGraph`` or Stop 1 approval."""
         if not isinstance(record, EvidenceRecord):
             raise TypeError(f"record must be EvidenceRecord, got {type(record).__name__}")
-
-        def _norm_locator(raw: str) -> str:
-            return raw.strip().replace("\\", "/").casefold()
-
-        def _default_mint_id(existing: Sequence[EvidenceRecord]) -> str:
-            highest = 0
-            for item in existing:
-                if item.source_id.startswith("S") and item.source_id[1:].isdigit():
-                    highest = max(highest, int(item.source_id[1:]))
-            return f"S{highest + 1}"
-
         now = _utc_now_iso()
         try:
             with self._write_tx() as conn:
-                archived_row = conn.execute(
-                    "SELECT value FROM meta WHERE key = ?",
-                    (_VERSION_ARCHIVED_META_KEY,),
-                ).fetchone()
-                if archived_row is not None and str(archived_row[0]) == "1":
-                    raise ArchivedSequenceError(
-                        "This completed essay version is archived and read-only.",
-                        code="version-archived-readonly",
-                    )
-                archive_dirs = [self._db_path.parent]
-                if self._db_path.parent.parent.name == "versions":
-                    archive_dirs.append(self._db_path.parent.parent.parent)
-                for candidate_dir in archive_dirs:
-                    marker = candidate_dir / ARCHIVED_NAME
-                    if marker.is_symlink() or marker.exists():
-                        raise ArchivedSequenceError(
-                            "This module is archived and read-only.",
-                            code="module-archived",
-                        )
-
+                self._refuse_archived_in_tx(conn)
                 ev_row = conn.execute(
                     "SELECT payload_json FROM evidence_catalogs WHERE id = 1"
                 ).fetchone()
@@ -1119,148 +1125,38 @@ class SequenceStore:
                     if ev_row is not None
                     else EvidenceCatalog(records=())
                 )
-                existing_records = existing_catalog.records
-
                 ms_row = conn.execute(
                     "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
                 ).fetchone()
                 prev_ir_sha256: str | None = str(ms_row[0]) if ms_row is not None else None
 
-                match_idx: int | None = None
-                if record.file_sha256:
-                    for idx, existing in enumerate(existing_records):
-                        if existing.file_sha256 and existing.file_sha256 == record.file_sha256:
-                            match_idx = idx
-                            break
-                if match_idx is None and record.locator.strip():
-                    target_loc = _norm_locator(record.locator)
-                    for idx, existing in enumerate(existing_records):
-                        if (
-                            existing.locator.strip()
-                            and _norm_locator(existing.locator) == target_loc
-                        ):
-                            match_idx = idx
-                            break
-                if match_idx is None and same_source_fn is not None:
-                    for idx, existing in enumerate(existing_records):
-                        if same_source_fn(existing, record):
-                            match_idx = idx
-                            break
-
-                if match_idx is not None:
-                    existing = existing_records[match_idx]
-                    same_locator = bool(
-                        existing.locator.strip()
-                        and record.locator.strip()
-                        and _norm_locator(existing.locator) == _norm_locator(record.locator)
-                    )
-                    same_sha = bool(
-                        existing.file_sha256
-                        and record.file_sha256
-                        and existing.file_sha256 == record.file_sha256
-                    )
-                    can_update_file_binding = (
-                        not existing.file_sha256
-                        or not existing.locator.strip()
-                        or same_locator
-                        or same_sha
-                    )
-                    sha_covered = (
-                        not record.file_sha256
-                        or existing.file_sha256 == record.file_sha256
-                        or not can_update_file_binding
-                    )
-                    pages_covered = (
-                        not record.printed_pages
-                        or bool(existing.printed_pages)
-                        or not can_update_file_binding
-                    )
-                    retracted_covered = (not record.retracted) or existing.retracted
-                    if sha_covered and pages_covered and retracted_covered:
-                        conn.execute("ROLLBACK")
-                        return AppendEvidenceResult(
-                            record=existing,
-                            catalog=existing_catalog,
-                            catalog_sha256=existing_catalog.catalog_sha256,
-                            duplicate=True,
-                            seal_invalidated=False,
-                            ir_sha256=prev_ir_sha256,
-                        )
-                    if can_update_file_binding:
-                        final_record = replace(
-                            existing,
-                            file_sha256=record.file_sha256 or existing.file_sha256,
-                            locator=existing.locator or record.locator,
-                            printed_pages=existing.printed_pages or record.printed_pages,
-                            retracted=existing.retracted or record.retracted,
-                        )
-                    else:
-                        final_record = replace(
-                            existing,
-                            retracted=existing.retracted or record.retracted,
-                        )
-                    merged_records = tuple(
-                        final_record if idx == match_idx else item
-                        for idx, item in enumerate(existing_records)
-                    )
-                else:
-                    next_id = (
-                        mint_id_fn(existing_records, record)
-                        if mint_id_fn is not None
-                        else _default_mint_id(existing_records)
-                    )
-                    if not isinstance(next_id, str) or not SOURCE_ID_RE.match(next_id):
-                        raise ValueError(
-                            f"mint_id_fn must return a valid S# source ID, got {next_id!r}"
-                        )
-                    existing_ids = {item.source_id for item in existing_records}
-                    if next_id in existing_ids:
-                        raise ValueError(f"mint_id_fn returned already-used source ID {next_id!r}")
-                    final_record = replace(record, source_id=next_id)
-                    merged_records = (*existing_records, final_record)
-
-                merged_catalog = EvidenceCatalog(records=merged_records)
-                digest = merged_catalog.catalog_sha256
-
-                had_draft_approval = (
-                    conn.execute(
-                        "SELECT 1 FROM meta WHERE key = ?",
-                        (_DRAFT_APPROVED_META_KEY,),
-                    ).fetchone()
-                    is not None
+                plan = merge_evidence_record(
+                    existing_catalog,
+                    record,
+                    same_source_fn=same_source_fn,
+                    mint_id_fn=mint_id_fn,
                 )
-                had_pending_approve = (
-                    conn.execute(
-                        "SELECT 1 FROM pending_tx WHERE action = 'approve_draft' LIMIT 1"
-                    ).fetchone()
-                    is not None
-                )
-                had_compiled = (
-                    conn.execute(
-                        "SELECT 1 FROM meta WHERE key = ?",
-                        (_COMPILED_IR_META_KEY,),
-                    ).fetchone()
-                    is not None
-                )
-                had_passing_verdict = False
-                if prev_ir_sha256:
-                    verdict_row = conn.execute(
-                        """
-                        SELECT passed FROM review_verdicts
-                        WHERE ir_sha256 = ?
-                        ORDER BY id DESC
-                        LIMIT 1
-                        """,
-                        (prev_ir_sha256,),
-                    ).fetchone()
-                    had_passing_verdict = verdict_row is not None and int(verdict_row[0]) == 1
+                if not plan.mutated:
+                    conn.execute("ROLLBACK")
+                    return AppendEvidenceResult(
+                        record=plan.record,
+                        catalog=plan.catalog,
+                        catalog_sha256=plan.catalog.catalog_sha256,
+                        duplicate=True,
+                        seal_invalidated=False,
+                        ir_sha256=prev_ir_sha256,
+                    )
 
+                had_meta_or_pending_seal, had_passing_verdict = (
+                    self._has_active_review_or_compile_seal(conn, prev_ir_sha256)
+                )
+                digest = plan.catalog.catalog_sha256
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO evidence_catalogs (id, catalog_sha256, payload_json, updated_at)
                     VALUES (1, ?, ?, ?)
                     """,
-                    (digest, merged_catalog.canonical_json(), now),
+                    (digest, plan.catalog.canonical_json(), now),
                 )
                 conn.execute("DELETE FROM meta WHERE key = ?", (_DRAFT_APPROVED_META_KEY,))
                 conn.execute("DELETE FROM pending_tx WHERE action = 'approve_draft'")
@@ -1273,21 +1169,18 @@ class SequenceStore:
                     updated_ms.ir_sha256 if updated_ms is not None else prev_ir_sha256
                 )
                 seal_invalidated = bool(
-                    had_draft_approval
-                    or had_pending_approve
-                    or had_compiled
-                    or (updated_ms is not None and had_passing_verdict)
+                    had_meta_or_pending_seal or (updated_ms is not None and had_passing_verdict)
                 )
                 self._insert_provenance(
                     conn,
                     event_type="evidence_saved",
                     actor=actor,
                     summary=summary
-                    or f"Added verified source {final_record.source_id} ({len(merged_catalog.records)} sources)",
+                    or f"Added verified source {plan.record.source_id} ({len(plan.catalog.records)} sources)",
                     details={
-                        "added_source_id": final_record.source_id,
+                        "added_source_id": plan.record.source_id,
                         "catalog_sha256": digest,
-                        "source_count": len(merged_catalog.records),
+                        "source_count": len(plan.catalog.records),
                     },
                     created_at=now,
                 )
@@ -1296,8 +1189,8 @@ class SequenceStore:
                 raise ArchivedSequenceError(str(exc), code="version-archived-readonly") from exc
             raise
         return AppendEvidenceResult(
-            record=final_record,
-            catalog=merged_catalog,
+            record=plan.record,
+            catalog=plan.catalog,
             catalog_sha256=digest,
             duplicate=False,
             seal_invalidated=seal_invalidated,
