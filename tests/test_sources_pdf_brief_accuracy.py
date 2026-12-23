@@ -6,7 +6,7 @@ import pytest
 
 from essay_writer.brief.assignment_gate import referencing_style_notice
 from essay_writer.brief.cover_spec import module_id_from_brief, module_title_from_brief
-from essay_writer.citations.cite_open import article_number_in, publication_year
+from essay_writer.citations.pdf_metadata import article_number_in, publication_year
 from essay_writer.research.sources import is_organisation_name, same_source
 
 

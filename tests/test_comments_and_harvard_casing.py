@@ -8,12 +8,12 @@ from docx import Document
 from helpers import ESSAY, harvard_cite, harvard_reference_entries, open_sequence, write_upload
 
 from camp_cite.styles.harvard_ctr import accepted_author_variants, format_reference
-from essay_writer.citations.cite_open import (
+from essay_writer.citations.citation_grounding import (
     apply_opened_citation,
-    compound_author,
     in_text_page_issues,
 )
 from essay_writer.citations.not_in_sources import gather_source
+from essay_writer.citations.pdf_metadata import compound_author
 from essay_writer.word.docx_primitives import (
     hanging_paragraph,
     style_document,

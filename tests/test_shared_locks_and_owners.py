@@ -16,7 +16,7 @@ import pytest
 from helpers import ESSAY, open_sequence
 
 from essay_writer.brief import assignment_gate
-from essay_writer.citations import cite_open
+from essay_writer.citations import pdf_gaps
 from essay_writer.diagnostics import (
     debug_log,
     incident,
@@ -152,7 +152,7 @@ def test_sources_lock_and_record_empty_gather_preserve_entries(workspace: Path) 
 def test_pdf_read_gaps_lock_preserves_sibling_gaps_under_concurrency(tmp_path: Path) -> None:
     folder = tmp_path / "uploads"
     folder.mkdir()
-    cite_open.record_read_gaps(
+    pdf_gaps.record_read_gaps(
         folder,
         [
             {
@@ -168,18 +168,18 @@ def test_pdf_read_gaps_lock_preserves_sibling_gaps_under_concurrency(tmp_path: P
     )
 
     def _add_sibling(idx: int) -> None:
-        cite_open.record_read_gaps(
+        pdf_gaps.record_read_gaps(
             folder,
             [{"source": f"b-{idx}.pdf", "part": 1, "reason": "blank", "page": idx}],
         )
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(_add_sibling, i) for i in range(1, 5)]
-        futures.append(pool.submit(cite_open.clear_read_gaps, folder, "a.pdf"))
+        futures.append(pool.submit(pdf_gaps.clear_read_gaps, folder, "a.pdf"))
         for fut in futures:
             fut.result()
 
-    gaps = cite_open.load_gaps(folder)
+    gaps = pdf_gaps.load_gaps(folder)
     sources_seen = {(g.get("source"), g.get("reason")) for g in gaps}
     # Byte-mask entry on a.pdf and all sibling b-*.pdf entries must survive!
     assert ("a.pdf", "size-cap") in sources_seen

@@ -22,7 +22,7 @@ from helpers import (
     write_proof,
 )
 
-from essay_writer.citations.cite_open import apply_opened_citation
+from essay_writer.citations.citation_grounding import apply_opened_citation
 from essay_writer.citations.not_in_sources import gather_source, read_gathered_text
 from essay_writer.research.search import essay_dig, openalex_search
 from essay_writer.workspace.paths import module_code, work_dir

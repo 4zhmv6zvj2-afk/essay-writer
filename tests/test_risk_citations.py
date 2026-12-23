@@ -15,8 +15,9 @@ from typing import ClassVar
 from docx import Document
 from helpers import ESSAY, open_sequence, unquoted_exact, write_upload
 
-from essay_writer.citations.cite_open import citation_year, page_span_printed, publication_year
+from essay_writer.citations.citation_grounding import citation_year, page_span_printed
 from essay_writer.citations.not_in_sources import check_claims, read_gathered_text
+from essay_writer.citations.pdf_metadata import publication_year
 from essay_writer.research import safe_url
 from essay_writer.research.downloads import classify_download, links_card
 from essay_writer.research.resolvers import doi_org_lookup
@@ -276,12 +277,12 @@ def test_doi_org_miss_does_not_invent_a_url(monkeypatch):
 
 def test_span_in_gathered_text_and_not_in_sources_real_world_matching(workspace):
     from essay_writer.citations.annotation_prose import prose_issues
-    from essay_writer.citations.cite_open import _printed_numbers
     from essay_writer.citations.not_in_sources import (
         _norm_personal_piece,
         check_claims,
         gather_source,
     )
+    from essay_writer.citations.pdf_folio_verify import printed_numbers as _printed_numbers
     from essay_writer.citations.textutil import span_in_gathered_text
 
     gathered = (

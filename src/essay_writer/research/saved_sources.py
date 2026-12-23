@@ -33,7 +33,7 @@ from essay_writer.citations.camp_cite_adapter import (
     normalize_essay_style,
     source_mapping_to_card,
 )
-from essay_writer.citations.cite_open import printed_pages_for
+from essay_writer.citations.citation_grounding import printed_pages_for
 from essay_writer.citations.textutil import fold_name
 from essay_writer.citations.writer_markers import is_reference_line
 from essay_writer.research.search_state import load_gather_record, load_search_card

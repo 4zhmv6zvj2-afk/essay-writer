@@ -15,12 +15,10 @@ from helpers import (
     write_upload,
 )
 
-from essay_writer.citations import cite_open
-from essay_writer.citations.cite_open import (
-    cached_pdf_text_path,
-    read_gathered_text,
-)
+from essay_writer.citations import cite_open, pdf_cache, pdf_extract, pdf_gaps
+from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.not_in_sources import gather_source
+from essay_writer.citations.pdf_cache import cached_pdf_text_path
 from essay_writer.research.research import essay_research_full
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.paths import essay_dir, work_dir
@@ -97,14 +95,14 @@ def test_pdf_text_cache_writes_outside_uploads_refreshes_and_matches_read(worksp
     write_upload(workspace, essay_id=module, name="notes.md", text="Plain markdown note.\n")
 
     calls = 0
-    real_extract_pages = cite_open.extract_pdf_pages
+    real_extract_pages = pdf_extract.extract_pdf_pages
 
     def counting_extract_pages(data: bytes) -> list[str]:
         nonlocal calls
         calls += 1
         return real_extract_pages(data)
 
-    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_extract_pages)
+    monkeypatch.setattr(pdf_extract, "extract_pdf_pages", counting_extract_pages)
 
     cached = cached_pdf_text_path(seq, pdf_path)
     assert cached is not None
@@ -220,14 +218,14 @@ def test_open_for_citation_reuses_cache_and_invalidates_on_gaps_or_pdf_change(
     )
 
     calls = 0
-    real_extract_pages = cite_open.extract_pdf_pages
+    real_extract_pages = pdf_extract.extract_pdf_pages
 
     def counting_extract_pages(data: bytes) -> list[str]:
         nonlocal calls
         calls += 1
         return real_extract_pages(data)
 
-    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_extract_pages)
+    monkeypatch.setattr(pdf_extract, "extract_pdf_pages", counting_extract_pages)
 
     # First open populates extracted-text/ cache; second open and read_gathered_text hit cache.
     first = cite_open.open_for_citation(pdf_path, seq)
@@ -247,7 +245,7 @@ def test_open_for_citation_reuses_cache_and_invalidates_on_gaps_or_pdf_change(
     raw_bytes = pdf_path.read_bytes()
     offset = raw_bytes.find(marker.encode("ascii"))
     assert offset > 0
-    gaps_path = cite_open.record_read_gaps(
+    gaps_path = pdf_gaps.record_read_gaps(
         pdf_path.parent,
         [
             {
@@ -787,14 +785,14 @@ def test_pdf_cache_handles_embedded_huge_page_marker_without_oom(workspace, monk
     )
 
     calls = 0
-    real_extract = cite_open.extract_pdf_pages
+    real_extract = pdf_extract.extract_pdf_pages
 
     def counting_extract(data: bytes) -> list[str]:
         nonlocal calls
         calls += 1
         return real_extract(data)
 
-    monkeypatch.setattr(cite_open, "extract_pdf_pages", counting_extract)
+    monkeypatch.setattr(pdf_extract, "extract_pdf_pages", counting_extract)
 
     first = cite_open.open_for_citation(pdf_path, seq)
     assert calls == 1
@@ -813,15 +811,15 @@ def test_pdf_cache_handles_embedded_huge_page_marker_without_oom(workspace, monk
     assert second == first
 
     # Legacy parser rejects out-of-range markers and caps total at MAX_PDF_PAGES.
-    legacy = cite_open._parse_cached_pdf_pages(
+    legacy = pdf_cache.parse_cached_pdf_pages(
         "--- Page 1 ---\nHello\n--- Page 1000000000 ---\nWorld\n--- Page 0 ---\nTail",
         page_count=999_999,
     )
-    assert len(legacy) == cite_open.MAX_PDF_PAGES
+    assert len(legacy) == pdf_extract.MAX_PDF_PAGES
     assert "--- Page 1000000000 ---" in legacy[0]
 
     # Meta with out-of-bounds page_count forces cache miss (re-extraction), not OOM.
-    meta["page_count"] = cite_open.MAX_PDF_PAGES + 5
+    meta["page_count"] = pdf_extract.MAX_PDF_PAGES + 5
     meta_path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
     third = cite_open.open_for_citation(pdf_path, seq)
     assert calls == 2
@@ -839,7 +837,7 @@ def test_pdf_cache_handles_embedded_huge_page_marker_without_oom(workspace, monk
                 "FakeStat",
                 (),
                 {
-                    "st_size": cite_open.MAX_DOC_TEXT_CHARS * 4 + 65_537,
+                    "st_size": pdf_extract.MAX_DOC_TEXT_CHARS * 4 + 65_537,
                     "st_mtime_ns": st.st_mtime_ns,
                     "st_mode": st.st_mode,
                 },

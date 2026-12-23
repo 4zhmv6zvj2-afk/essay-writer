@@ -11,7 +11,7 @@ import pytest
 from helpers import ESSAY, open_sequence, write_upload
 
 from essay_writer.brief import brief_checks, cover_spec
-from essay_writer.citations import annotation_prose, cite_open
+from essay_writer.citations import annotation_prose, pdf_metadata
 from essay_writer.citations.camp_cite_adapter import uncovered_citation_markers
 from essay_writer.diagnostics import operator_event
 from essay_writer.install import update
@@ -221,7 +221,7 @@ def test_uncovered_citation_markers_annotation_prose_and_cite_open_author_normal
     issues = annotation_prose._annotation_shape("Entry 1", src, "Smith, J. (2020)")
     assert issues and issues[0]["code"] == "annotation-prose"
 
-    normalized = cite_open._normalize_source_authors(
+    normalized = pdf_metadata.normalize_source_authors(
         {
             "author": "SMITH, JANE",
             "authors": [

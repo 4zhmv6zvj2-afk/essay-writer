@@ -28,7 +28,12 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 
 from essay_writer.brief import assignment_gate, brief_contract, diary, vision
-from essay_writer.citations import cite_open, writer_markers
+from essay_writer.citations import (
+    citation_grounding,
+    pdf_folio_extract,
+    pdf_metadata,
+    writer_markers,
+)
 from essay_writer.diagnostics import redaction
 from essay_writer.domain import claim_audit, ir, manuscript_codec, stylometry
 from essay_writer.engine import evidence_verify, gates, word_import
@@ -209,12 +214,12 @@ def test_handoff_embedded_path_confinement_and_pdf_scoping(tmp_path: Path, monke
     assert legit_pdf.resolve() in recorded
 
     # pdf_from_source must never resolve root-level or listed outside-essay PDFs.
-    assert cite_open.pdf_from_source({"locator": "secret.pdf"}, seq_id) is None
-    assert cite_open.pdf_from_source({"locator": "output/secret.pdf"}, seq_id) is None
-    assert cite_open.pdf_from_source({"path": str(external_pdf)}, seq_id) is None
-    assert cite_open.pdf_from_source({"locator": "uploads/MOD1004AA/paper.pdf"}, seq_id) == (
-        legit_pdf.resolve()
-    )
+    assert citation_grounding.pdf_from_source({"locator": "secret.pdf"}, seq_id) is None
+    assert citation_grounding.pdf_from_source({"locator": "output/secret.pdf"}, seq_id) is None
+    assert citation_grounding.pdf_from_source({"path": str(external_pdf)}, seq_id) is None
+    assert citation_grounding.pdf_from_source(
+        {"locator": "uploads/MOD1004AA/paper.pdf"}, seq_id
+    ) == (legit_pdf.resolve())
 
 
 # ---------------------------------------------------------------------------
@@ -643,10 +648,10 @@ def test_redos_patterns_stay_linear_under_20k_adversarial_inputs() -> None:
     checks: list[tuple[str, Any]] = [
         (
             "cite_open._extract_page_of",
-            lambda: cite_open._extract_page_of("a" + " " * n + "a", is_edge=True),
+            lambda: pdf_folio_extract.extract_page_of("a" + " " * n + "a", is_edge=True),
         ),
-        ("cite_open._edge_folio_tokens", lambda: cite_open._edge_folio_tokens("A" * n)),
-        ("cite_open._byline_keys", lambda: cite_open._byline_keys("1" * n + "a")),
+        ("cite_open._edge_folio_tokens", lambda: pdf_folio_extract.edge_folio_tokens("A" * n)),
+        ("cite_open._byline_keys", lambda: pdf_metadata.byline_keys("1" * n + "a")),
         ("redaction.redact_text", lambda: redaction.redact_text("a." * n)),
         (
             "claim_audit.grade",
@@ -802,8 +807,8 @@ def test_webp_fail_closed_updater_pinning_setup_tmp_brief_meta_and_page_span(
 
     # 5. cite_open.page_span_printed caps total parsed pages to 500.
     printed_500 = tuple(str(i) for i in range(1, 600))
-    assert cite_open.page_span_printed("1-10, 12", printed_500) is True
-    assert cite_open.page_span_printed("1-500, " * 20, printed_500) is False
+    assert citation_grounding.page_span_printed("1-10, 12", printed_500) is True
+    assert citation_grounding.page_span_printed("1-500, " * 20, printed_500) is False
 
 
 # ---------------------------------------------------------------------------
@@ -999,7 +1004,7 @@ def test_review_edge_cases_quotes_cursor_pages_paths_voice_and_retraction(
     oversized numeric page spans, 50k-char path scrubbing, global voice-profile fences,
     and spoofed retracted=False bypasses.
     """
-    from essay_writer.citations import cite_open
+    from essay_writer.citations import citation_grounding
     from essay_writer.domain import ir, manuscript_codec
     from essay_writer.engine import gates
     from essay_writer.mcp.server_vnext import dispatch_writer_tool
@@ -1095,9 +1100,9 @@ def test_review_edge_cases_quotes_cursor_pages_paths_voice_and_retraction(
 
     # 3. Oversized numeric page strings return cleanly without int-conversion ValueError.
     huge_range = ("9" * 5000) + "-9"
-    assert cite_open.page_span_printed(huge_range, ("9", "10")) is False
+    assert citation_grounding.page_span_printed(huge_range, ("9", "10")) is False
     assert (
-        cite_open._pages_marked_lookup(
+        citation_grounding.pages_marked_lookup(
             {"field_sources": {"pages": "lookup"}, "pages": huge_range},
             "9",
         )

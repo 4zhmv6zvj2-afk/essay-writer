@@ -7,12 +7,12 @@ from docx import Document
 from helpers import ESSAY, TOPIC, card_digest_for, open_sequence
 
 from camp_cite.styles.harvard_ctr import format_reference
-from essay_writer.citations.cite_open import (
+from essay_writer.citations.citation_grounding import (
     apply_opened_citation,
-    compound_author,
     in_text_page_issues,
 )
 from essay_writer.citations.not_in_sources import read_gathered_text
+from essay_writer.citations.pdf_metadata import compound_author
 from essay_writer.research.research import essay_research_summary
 from essay_writer.word.render import render_word
 

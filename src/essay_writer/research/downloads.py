@@ -36,7 +36,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__
-from essay_writer.citations.cite_open import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
+from essay_writer.citations.pdf_gaps import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
     rank_and_filter_candidates,

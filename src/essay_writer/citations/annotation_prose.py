@@ -11,7 +11,7 @@ from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     normalize_essay_style,
 )
-from essay_writer.citations.cite_open import (
+from essay_writer.citations.citation_grounding import (
     lookup_page_covers,
     page_span_printed,
     printed_pages_for,

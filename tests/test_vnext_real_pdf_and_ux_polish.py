@@ -9,7 +9,8 @@ import pytest
 from docx import Document
 from helpers import setup_workspace, write_standard_pdf
 
-from essay_writer.citations.cite_open import _printed_numbers, open_for_citation
+from essay_writer.citations.cite_open import open_for_citation
+from essay_writer.citations.pdf_folio_verify import printed_numbers as _printed_numbers
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
 from essay_writer.domain.ir import (
     AssignmentContract,

@@ -27,7 +27,7 @@ from essay_writer.brief.assignment_gate import (
 )
 from essay_writer.brief.brief_checks import BRIEF_GENRE, brief_file_genre
 from essay_writer.brief.brief_contract import has_mapping
-from essay_writer.citations.cite_open import source_by_short_id
+from essay_writer.citations.citation_grounding import source_by_short_id
 from essay_writer.citations.textutil import COMMON_STOPWORDS, fold_name
 from essay_writer.citations.writer_markers import marker_ids
 from essay_writer.research.min_sources import assignment_floor, cap_for_words

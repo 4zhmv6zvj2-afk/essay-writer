@@ -12,7 +12,13 @@ from pathlib import Path
 import pypdfium2 as pdfium
 from helpers import open_sequence, unquoted_exact
 
-from essay_writer.citations import cite_open
+from essay_writer.citations import (
+    citation_grounding,
+    cite_open,
+    pdf_extract,
+    pdf_gaps,
+    pdf_metadata,
+)
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.paths import uploads_dir, work_dir
 
@@ -80,7 +86,7 @@ def test_pdfium_lock_is_held_around_text_extraction_and_page_image(
     workspace: Path, monkeypatch
 ) -> None:
     """A single shared PDFIUM_LOCK serializes both text extraction and page_image rendering."""
-    lock = cite_open.PDFIUM_LOCK
+    lock = pdf_extract.PDFIUM_LOCK
     assert hasattr(lock, "acquire") and hasattr(lock, "release") and hasattr(lock, "locked")
 
     module = "LCK1001AA"
@@ -200,7 +206,7 @@ def test_concurrent_pdf_text_extraction_and_page_image_stress(workspace: Path) -
 def test_normalize_page_text_removes_pdfium_soft_hyphen_bytes(tmp_path: Path) -> None:
     """PDFium's \\x02 soft-hyphen bytes normalize cleanly without altering punctuation or quote checks."""
     raw = "The improve\x02ments are Fur\x02thermore \u201cexact\u201d \u2014 it's 2\u00b2."
-    cleaned = cite_open._normalize_page_text(raw)
+    cleaned = pdf_extract.normalize_page_text(raw)
     assert cleaned == "The improvements are Furthermore \u201cexact\u201d \u2014 it's 2\u00b2."
     assert "\x02" not in cleaned
 
@@ -240,7 +246,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "\u00a9 The Author(s) 2022",
         ]
     )
-    assert cite_open.publication_year(springer_page) == "2022"
+    assert pdf_metadata.publication_year(springer_page) == "2022"
 
     authors_first = "\n".join(
         [
@@ -251,7 +257,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "\u00a9 2022 The Authors. Published by Elsevier B.V.",
         ]
     )
-    assert cite_open.publication_year(authors_first) == "2022"
+    assert pdf_metadata.publication_year(authors_first) == "2022"
 
     springer_corp = "\n".join(
         [
@@ -262,7 +268,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "\u00a9 Springer Nature Switzerland AG 2022",
         ]
     )
-    assert cite_open.publication_year(springer_corp) == "2022"
+    assert pdf_metadata.publication_year(springer_corp) == "2022"
 
     # Without a copyright line, lone body-text citations must NOT become the paper's year.
     no_copyright_page_ref = "\n".join(
@@ -274,7 +280,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "As noted by Clark (2016, p. 2f), perception operates through active inference.",
         ]
     )
-    assert cite_open.publication_year(no_copyright_page_ref) is None
+    assert pdf_metadata.publication_year(no_copyright_page_ref) is None
 
     no_copyright_bare_cite = "\n".join(
         [
@@ -284,7 +290,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "Perception operates through active inference, as argued by Clark (2016).",
         ]
     )
-    assert cite_open.publication_year(no_copyright_bare_cite) is None
+    assert pdf_metadata.publication_year(no_copyright_bare_cite) is None
 
     no_copyright_mismatched_byline = "\n".join(
         [
@@ -293,7 +299,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "Clark (2016)",
         ]
     )
-    assert cite_open.publication_year(no_copyright_mismatched_byline) is None
+    assert pdf_metadata.publication_year(no_copyright_mismatched_byline) is None
 
     wrapped_body_cite = "\n".join(
         [
@@ -303,8 +309,8 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "Clark (2016). The framework predicts sensory input.",
         ]
     )
-    assert cite_open.publication_year(wrapped_body_cite) is None
-    assert cite_open.publication_year("Clark (2016, p. 2f)") is None
+    assert pdf_metadata.publication_year(wrapped_body_cite) is None
+    assert pdf_metadata.publication_year("Clark (2016, p. 2f)") is None
 
     # Own byline citation and header volume year still work alongside body citations.
     own_byline_cite = "\n".join(
@@ -315,7 +321,7 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "Clark (2016, p. 2f) outlines the baseline model.",
         ]
     )
-    assert cite_open.publication_year(own_byline_cite) == "2022"
+    assert pdf_metadata.publication_year(own_byline_cite) == "2022"
 
     header_vol_with_body_cite = "\n".join(
         [
@@ -325,16 +331,18 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
             "As noted by Clark (2016, p. 2f), perception operates through active inference.",
         ]
     )
-    assert cite_open.publication_year(header_vol_with_body_cite) == "2019"
+    assert pdf_metadata.publication_year(header_vol_with_body_cite) == "2019"
 
     # Non-copyright prose mentioning the word copyright must not fabricate a year.
     assert (
-        cite_open.publication_year("Under the Copyright Act of 1976, original works are protected.")
+        pdf_metadata.publication_year(
+            "Under the Copyright Act of 1976, original works are protected."
+        )
         is None
     )
 
     # Download notice with copyright symbol must still be ignored.
-    assert cite_open.publication_year("Downloaded from JSTOR \u00a9 2024") is None
+    assert pdf_metadata.publication_year("Downloaded from JSTOR \u00a9 2024") is None
 
     # End-to-end apply_citation_year and apply_opened_citation on a real PDF.
     module = "PUB1001AA"
@@ -355,8 +363,8 @@ def test_publication_year_ignores_body_citations_and_reads_copyright_lines(
         "year": "2016",
         "title": "Predictive Processing and Action",
     }
-    assert cite_open.apply_citation_year(source, pdf_path)["year"] == "2022"
-    assert cite_open.apply_opened_citation(source, seq)["year"] == "2022"
+    assert citation_grounding.apply_citation_year(source, pdf_path)["year"] == "2022"
+    assert citation_grounding.apply_opened_citation(source, seq)["year"] == "2022"
 
 
 def test_stale_pdf_read_gaps_cleared_when_pdf_reads_cleanly(tmp_path: Path) -> None:
@@ -378,7 +386,7 @@ def test_stale_pdf_read_gaps_cleared_when_pdf_reads_cleanly(tmp_path: Path) -> N
             ]
         )
     )
-    gaps_path = tmp_path / cite_open.GAPS_NAME
+    gaps_path = tmp_path / pdf_gaps.GAPS_NAME
     gaps_path.write_text(
         json.dumps(
             {
@@ -435,7 +443,7 @@ def test_stale_pdf_read_gaps_cleared_when_pdf_reads_cleanly(tmp_path: Path) -> N
     fresh_pdf = fresh_dir / "clean.pdf"
     fresh_pdf.write_bytes(_standard_pages_pdf([["Lee, C. (2022) Clean"]]))
     assert cite_open.open_for_citation(fresh_pdf).unquoted is False
-    assert not (fresh_dir / cite_open.GAPS_NAME).exists()
+    assert not (fresh_dir / pdf_gaps.GAPS_NAME).exists()
 
     # A PDF that still has a blank page must keep its gap entry.
     still_blank = tmp_path / "still-blank.pdf"
@@ -473,7 +481,7 @@ def test_stale_gap_cleared_while_preserving_active_byte_mask_gap_on_same_pdf(
 
     paper = tmp_path / "paper.pdf"
     paper.write_bytes(pdf_bytes)
-    gaps_path = tmp_path / cite_open.GAPS_NAME
+    gaps_path = tmp_path / pdf_gaps.GAPS_NAME
     mask_gap = {
         "source": "paper.pdf",
         "part": 2,
@@ -551,7 +559,7 @@ def test_pdfium_count_chars_budget_and_stacked_objects_islice() -> None:
             return "A" * count
 
     tp = _HugeTextPage()
-    out = cite_open._extract_page_text_pypdfium2(None, tp, max_chars=100)
+    out = pdf_extract.extract_page_text_pypdfium2(None, tp, max_chars=100)
     assert out == "A" * 100
     assert tp.bounded_called is False
     assert tp.range_args == (0, 100)
@@ -566,7 +574,7 @@ def test_pdfium_count_chars_budget_and_stacked_objects_islice() -> None:
                 yielded += 1
                 yield object()
 
-    assert cite_open._stacked_text_object_lines(_ManyObjectsPage(), None) is None
+    assert pdf_extract.stacked_text_object_lines(_ManyObjectsPage(), None) is None
     assert yielded == 257
 
 
@@ -593,7 +601,7 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
                 "FakeStat",
                 (),
                 {
-                    "st_size": cite_open.MAX_PAGE_IMAGE_PDF_BYTES + 1,
+                    "st_size": pdf_gaps.MAX_PAGE_IMAGE_PDF_BYTES + 1,
                     "st_mtime_ns": st.st_mtime_ns,
                     "st_mode": st.st_mode,
                     "__getattr__": lambda _self, name, _st=st: getattr(_st, name),
@@ -632,13 +640,13 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
     cap_words = "Aa " * 80_000
     bracket_payload = "(" + "2020 " * 80_000
     started = time.perf_counter()
-    assert list(cite_open._CITE.finditer(cap_words)) == []
-    assert list(cite_open._NARRATIVE_PAGE.finditer(cap_words)) == []
-    assert list(cite_open._BRACKET_WITH_YEAR.finditer(bracket_payload)) == []
+    assert list(pdf_metadata.CITE_RE.finditer(cap_words)) == []
+    assert list(citation_grounding.NARRATIVE_PAGE_RE.finditer(cap_words)) == []
+    assert list(citation_grounding.BRACKET_WITH_YEAR_RE.finditer(bracket_payload)) == []
     assert time.perf_counter() - started < 0.5
 
     # Expanded spacing diacritics compose acute, cedilla, caron, and grave.
-    assert cite_open._normalize_page_text("R\u00b4obert") == "R\u00f3bert"
-    assert cite_open._normalize_page_text("Fran\u00b8cois") == "Fran\u00e7ois"
-    assert cite_open._normalize_page_text("Dvo\u02c7r\u00b4ak") == "Dvo\u0159\u00e1k"
-    assert cite_open._normalize_page_text("d\u0060ej\u0060a") == "d\u00e8j\u00e0"
+    assert pdf_extract.normalize_page_text("R\u00b4obert") == "R\u00f3bert"
+    assert pdf_extract.normalize_page_text("Fran\u00b8cois") == "Fran\u00e7ois"
+    assert pdf_extract.normalize_page_text("Dvo\u02c7r\u00b4ak") == "Dvo\u0159\u00e1k"
+    assert pdf_extract.normalize_page_text("d\u0060ej\u0060a") == "d\u00e8j\u00e0"

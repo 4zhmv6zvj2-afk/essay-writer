@@ -9,17 +9,16 @@ import unicodedata
 from typing import Any
 
 from essay_writer.brief.programme import PAID_RESOLVERS
-from essay_writer.citations.cite_open import (
+from essay_writer.citations.camp_cite_adapter import page_value_kind
+from essay_writer.citations.citation_grounding import (
     author_kept,
     lookup_page_covers,
-    open_for_citation,
     page_span_printed,
-    page_value_kind,
     pdf_from_source,
     printed_pages_for,
     quote_refusal,
-    read_gathered_text,
 )
+from essay_writer.citations.cite_open import open_for_citation, read_gathered_text
 from essay_writer.citations.textutil import fold_name, span_in_gathered_text
 from essay_writer.research.resolvers import RESOLVER_FILLABLE
 from essay_writer.research.saved_sources import (
