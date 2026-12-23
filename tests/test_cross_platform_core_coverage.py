@@ -138,6 +138,38 @@ def test_research_surface_refuse_and_min_sources_reply_parsing() -> None:
     assert multi["words"] == ["alpha", "beta", "gamma"]
     assert len(multi["misses"]) == 2
 
+    empty_surface = research._surface_refuse([])
+    assert empty_surface["ok"] is False
+    assert empty_surface["refused"] == "not-in-sources"
+    assert empty_surface["reason"] == ""
+    assert empty_surface["issues"] == []
+    assert empty_surface["invent_forbid"] == "refuse"
+
+    empty_batch = research._batch_refuse([])
+    assert empty_batch["ok"] is False
+    assert empty_batch["refused"] == "not-in-sources"
+    assert empty_batch["reason"] == ""
+    assert empty_batch["issues"] == []
+    assert empty_batch["invent_forbid"] == "refuse"
+
+    retracted_batch = research._batch_refuse([{"code": "retracted-source", "reason": "Retracted."}])
+    assert retracted_batch["refused"] == "retracted-source"
+    assert retracted_batch["invent_forbid"] == "pass"
+
+    cross_batch = research._batch_refuse(
+        [
+            {"code": "retracted-source", "reason": "First reason."},
+            {"code": "cross-essay", "reason": "Wrong essay."},
+        ]
+    )
+    assert cross_batch["refused"] == "cross-essay"
+    assert cross_batch["reason"] == "First reason."
+    assert cross_batch["invent_forbid"] == "refuse"
+
+    none_code_batch = research._batch_refuse([{"code": None, "reason": "Missing code."}])
+    assert none_code_batch["refused"] == "not-in-sources"
+    assert none_code_batch["invent_forbid"] == "refuse"
+
     assert min_sources._reply_strings(None) == []
     assert min_sources._reply_strings("") == []
     assert min_sources._reply_strings(["a", 1, "b"]) == ["a", "b"]
