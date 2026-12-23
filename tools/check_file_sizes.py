@@ -16,14 +16,14 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 162_285
+MAX_TOTAL_SRC_LINES: int = 162_280
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/casing.py": 669,
     "src/camp_cite/coerce.py": 1477,
     "src/camp_cite/docx_io.py": 2000,
-    "src/camp_cite/engine.py": 3057,
+    "src/camp_cite/engine.py": 2689,
     "src/camp_cite/names.py": 980,
     "src/camp_cite/styles/_parse_common.py": 2022,
     "src/camp_cite/styles/apa7/__init__.py": 900,

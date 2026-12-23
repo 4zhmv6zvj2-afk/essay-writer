@@ -20,6 +20,13 @@ from camp_cite._engine_convert_detect import (
     format_style_id_choices,
     is_quoted_roman_case_line,
 )
+from camp_cite._engine_convert_match import (
+    apply_text_replacements,
+    attach_narrative_possessive,
+    enrich_missing_target_fields,
+    match_item_to_references,
+    strip_placeholder_entry,
+)
 from camp_cite.coerce import (
     mapping_to_source_card,
     normalize_source_type,
@@ -112,9 +119,6 @@ _JURIS_TAIL_PAREN_RE: Final[re.Pattern[str]] = re.compile(
     r"^\(\s*+(?:Cth|NSW|Vic|Qld|WA|SA|Tas|ACT|NT|UK|HK|US|EU|CN)\s*+\)",
     re.IGNORECASE,
 )
-_ET_AL_RE: Final[re.Pattern[str]] = re.compile(r"\bet\s++al\.?", re.IGNORECASE)
-_INIT_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[\s.\-\u2010\u2011\u2012\u2013]+")
-_STACKED_CAPS_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Z]{2,5}$")
 _NARRATIVE_YEAR_START_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?P<abbr>[A-Z][A-Z0-9&.\-]{1,15}),\s*+)?"
     r"(?P<year>(?:(?:(?i:ca\.)\s++)?(?:1[5-9]\d{2}|20\d{2})/)?(?:1[5-9]\d{2}|20\d{2})[a-z]?|(?i:n\.d\.(?:-[a-z]|\s*+[a-z])?|no\s++date(?:\s++[a-z])?|in\s++press(?:-[a-z]|\s++[a-z])?|forthcoming(?:\s++[a-z])?))"
@@ -171,13 +175,6 @@ _LEGAL_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(
 )
 _TRAILING_COURT_YEAR_RE: Final[re.Pattern[str]] = re.compile(
     r"\([^()]{2,80}\b(1[5-9]\d{2}|20\d{2})[a-z]?\s*+\)\.?$"
-)
-_LEADING_INIT_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:(?:[A-Z]\.(?:[-\u2010\u2011][A-Z]\.)?\s++)+(?=[A-Za-z\u00C0-\u024F])"
-    r"|(?:[A-Z](?:[-\u2010\u2011][A-Z])?\s++)+(?=[A-Z\u00C0-\u024F][a-z\u00C0-\u024F]))"
-)
-_INVERTED_INITS_ONLY_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:[A-Z]\.?(?:[-\u2010\u2011][A-Z]\.?)?\s*+){1,5}$"
 )
 
 
@@ -522,14 +519,7 @@ def generate(
     cleaned_entries: list[ReferenceEntry] = []
 
     for entry in raw_entries:
-        if _PLACEHOLDER_RE.search(entry.text):
-            cleaned_runs = tuple(
-                replace(r, text=_PLACEHOLDER_RE.sub("", r.text))
-                for r in entry.runs
-                if _PLACEHOLDER_RE.sub("", r.text)
-            )
-            cleaned_text = "".join(r.text for r in cleaned_runs).strip()
-            entry = replace(entry, text=cleaned_text, runs=cleaned_runs)
+        entry = strip_placeholder_entry(entry, placeholder_re=_PLACEHOLDER_RE)
         entries_by_id[entry.source_id] = entry
         cleaned_entries.append(entry)
 
@@ -1007,29 +997,8 @@ def _reference_matches_citation(ref: ParsedReferenceInfo, cit: ExtractedCitation
 
 
 def _split_plain_text_draft(text: str) -> tuple[list[DocxParagraph], list[DocxParagraph], str, int]:
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    body: list[DocxParagraph] = []
-    refs: list[DocxParagraph] = []
-    ref_heading = ""
-    appendix_skipped = 0
-    state = "body"
-    for idx, line in enumerate(lines):
-        para = DocxParagraph(index=idx, text=line, runs=(TextRun(line),))
-        if state == "body":
-            if is_reference_heading_line(line):
-                ref_heading = line
-                state = "references"
-            else:
-                body.append(para)
-        elif state == "references":
-            if is_appendix_stop_line(line):
-                state = "post_references"
-                appendix_skipped += 1
-            else:
-                refs.append(para)
-        else:
-            appendix_skipped += 1
-    return body, refs, ref_heading, appendix_skipped
+    body, refs, ref_heading, post_ref = _split_plain_text_preserving_appendix(text)
+    return body, refs, ref_heading, len(post_ref)
 
 
 @dataclass(frozen=True)
@@ -1544,9 +1513,6 @@ def check(
     )
 
 
-_PLAIN_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9\u00C0-\u024F']+")
-
-
 def _refuse_convert(
     *,
     source_style_id: str,
@@ -1602,342 +1568,6 @@ def _split_plain_text_preserving_appendix(
         else:
             post_ref.append(line)
     return body, refs, ref_heading, post_ref
-
-
-def _card_all_surnames_folded(card: SourceCard) -> tuple[str, ...]:
-    creators = card.authors if card.authors else card.editors
-    out: list[str] = []
-    for c in creators:
-        name = c.literal.strip() if c.is_organisation else c.family.strip()
-        key = lead_author_key(name)
-        if key:
-            out.append(key)
-    return tuple(out)
-
-
-def _citation_named_surnames_folded(author_text: str) -> tuple[str, ...]:
-    cleaned = _ET_AL_RE.sub("", author_text).strip(" ,.;:")
-    if not cleaned:
-        return ()
-    if is_organisation_name(cleaned):
-        return (lead_author_key(cleaned),)
-    parts = [p.strip() for p in re.split(r",?\s++(?:&|and)\s++|,\s++", cleaned) if p.strip()]
-    out: list[str] = []
-    for p in parts:
-        if re.fullmatch(r"(?:[A-Z]\.?\s*+){1,3}", p):
-            continue
-        k = lead_author_key(p)
-        if k:
-            out.append(k)
-    return tuple(out)
-
-
-def _extract_citation_lead_initials_folded(author_text: str) -> str:
-    """Extract folded lead-author initials from UNSW inverted (``Smith, A K``) or leading (``A. K. Smith`` / ``A K Smith``)."""
-    cleaned = _ET_AL_RE.sub("", author_text).strip(" ,.;:")
-    if not cleaned or is_organisation_name(cleaned):
-        return ""
-    first = re.split(r",?\s++(?:&|and)\s++", cleaned, maxsplit=1)[0].strip(" ,.;:")
-    if "," in first:
-        after_comma = first.split(",", 1)[1].strip()
-        if _INVERTED_INITS_ONLY_RE.fullmatch(after_comma) is not None:
-            return "".join(ch.lower() for ch in after_comma if ch.isalpha())
-    lead_m = _LEADING_INIT_PREFIX_RE.match(first)
-    if lead_m is not None:
-        return "".join(ch.lower() for ch in lead_m.group(0) if ch.isalpha())
-    return ""
-
-
-def _folded_given_initials(given: str) -> str:
-    """Extract folded lower-case initial letters from a personal given-name/initials string."""
-    letters: list[str] = []
-    for tok in _INIT_SPLIT_RE.split(given.strip()):
-        cleaned = tok.strip(",")
-        if not cleaned:
-            continue
-        if _STACKED_CAPS_RE.fullmatch(cleaned):
-            letters.extend(ch.lower() for ch in cleaned)
-        else:
-            for ch in cleaned:
-                if ch.isalpha():
-                    letters.append(ch.lower())
-                    break
-    return "".join(letters)
-
-
-def _card_lead_initials_folded(card: SourceCard) -> str:
-    creators = card.authors if card.authors else card.editors
-    if not creators:
-        return ""
-    lead = creators[0]
-    if lead.is_organisation or lead.is_mononym or lead.static_ordering:
-        return ""
-    return _folded_given_initials(lead.given)
-
-
-def _match_item_to_references(
-    meta: Mapping[str, Any],
-    ref_records: Sequence[tuple[SourceCard, str, str]],
-    *,
-    source_et_al_from: int,
-    target_et_al_from: int,
-) -> tuple[str, str]:
-    """Match one parsed citation item to parsed references.
-
-    Returns ``(status, detail)`` where ``status`` is one of:
-    - ``"linked"`` (``detail`` = matched ``source_id``)
-    - ``"ambiguous"`` (2+ distinct references match without disambiguation)
-    - ``"ambiguous-et-al"`` (source ``et al.`` -> target with higher threshold and unknown author count)
-    - ``"orphan"`` (no matching reference found)
-    """
-    lead_key = str(meta.get("lead_key", ""))
-    year_norm = str(meta.get("year_norm", ""))
-    year_suffix = str(meta.get("year_suffix", ""))
-    author_text = str(meta.get("author_text", ""))
-    has_et_al = bool(meta.get("has_et_al", False))
-    named_surnames = _citation_named_surnames_folded(author_text)
-    et_al_expands = 0 < source_et_al_from < target_et_al_from
-
-    if not lead_key:
-        return ("orphan", "")
-
-    candidates: list[SourceCard] = []
-    for card, ref_year_norm, _ref_suf in ref_records:
-        creators = card.authors if card.authors else card.editors
-        if not creators:
-            # Check anonymous title match (and statutes whose embedded year was split out)
-            title_key = lead_author_key(card.title)
-            author_ok = bool(title_key and title_key == lead_key)
-            if not author_ok and title_key and len(year_norm) >= 4 and year_norm[:4].isdigit():
-                embedded_prefix = f"{lead_key} {year_norm[:4]}"
-                author_ok = title_key == embedded_prefix or title_key.startswith(
-                    f"{embedded_prefix}/"
-                )
-        else:
-            first = creators[0]
-            first_raw = (first.literal or first.family) if first.is_organisation else first.family
-            ref_lead = lead_author_key(first_raw)
-            ref_abbr = (
-                (first.organisation_abbreviation or "").casefold() if first.is_organisation else ""
-            )
-            ref_acr = org_acronym(first_raw) if first.is_organisation else ""
-            author_ok = (
-                ref_lead == lead_key
-                or (bool(ref_abbr) and ref_abbr == lead_key)
-                or (bool(ref_acr) and ref_acr == lead_key)
-            )
-        if not author_ok:
-            continue
-
-        if year_norm and ref_year_norm:
-            if year_suffix:
-                if ref_year_norm != year_norm:
-                    continue
-            else:
-                # Citation has no a/b suffix: match exact base year (so 2020 matches 2020, 2020a, 2020b -> ambiguity!)
-                if ref_year_norm[:4].isdigit():
-                    ref_base = re.sub(r"[a-z]$", "", ref_year_norm)
-                elif ref_year_norm.startswith("nd") and len(ref_year_norm) == 3:
-                    ref_base = "nd"
-                elif ref_year_norm.startswith("inpress") and len(ref_year_norm) == 8:
-                    ref_base = "inpress"
-                else:
-                    ref_base = ref_year_norm
-                if ref_year_norm != year_norm and ref_base != year_norm:
-                    continue
-        candidates.append(card)
-
-    if not candidates:
-        if et_al_expands and has_et_al:
-            return ("ambiguous-et-al", "")
-        return ("orphan", "")
-
-    # Narrow same-surname collisions using lead-author initials (e.g. "Smith, A K" or "A. K. Smith")
-    if len(candidates) > 1:
-        cit_inits = _extract_citation_lead_initials_folded(author_text)
-        if cit_inits:
-            exact_inits = [c for c in candidates if _card_lead_initials_folded(c) == cit_inits]
-            if exact_inits and len(exact_inits) < len(candidates):
-                candidates = exact_inits
-            elif not exact_inits:
-                prefix_inits = [
-                    c for c in candidates if _card_lead_initials_folded(c).startswith(cit_inits)
-                ]
-                if prefix_inits and len(prefix_inits) < len(candidates):
-                    candidates = prefix_inits
-
-    # Narrow multi-author vs single-author collisions when citation names specific authors
-    if len(candidates) > 1 and not has_et_al and named_surnames:
-        exact_author_matches = [
-            c for c in candidates if _card_all_surnames_folded(c) == named_surnames
-        ]
-        if len(exact_author_matches) == 1:
-            candidates = exact_author_matches
-    elif len(candidates) > 1 and has_et_al:
-        multi_author_matches = [
-            c for c in candidates if len(c.authors or c.editors) >= 3 or c.has_et_al
-        ]
-        if len(multi_author_matches) == 1:
-            candidates = multi_author_matches
-
-    if len(candidates) > 1:
-        return ("ambiguous", "")
-
-    matched = candidates[0]
-    if et_al_expands and has_et_al:
-        total_listed = len(matched.authors or matched.editors)
-        if matched.has_et_al and total_listed < target_et_al_from:
-            return ("ambiguous-et-al", matched.source_id)
-
-    return ("linked", matched.source_id)
-
-
-def _resolver_matches_card(original: SourceCard, resolved: SourceCard) -> bool:
-    """Verify a resolver candidate genuinely matches ``original`` before merging missing fields."""
-    if original.doi.strip() and resolved.doi.strip():
-        return canonical_doi(original.doi) == canonical_doi(resolved.doi)
-    orig_title = fold_sort_text(original.title)
-    res_title = fold_sort_text(resolved.title)
-    if not orig_title or not res_title:
-        return False
-    orig_words = set(orig_title.split())
-    res_words = set(res_title.split())
-    if not orig_words:
-        return False
-    overlap = len(orig_words & res_words) / len(orig_words)
-    if overlap < 0.7:
-        return False
-    if (
-        original.published_date
-        and original.published_date.year is not None
-        and resolved.published_date
-        and resolved.published_date.year is not None
-        and original.published_date.year != resolved.published_date.year
-    ):
-        return False
-    return True
-
-
-def _enrich_missing_target_fields(
-    card: SourceCard,
-    *,
-    target_plugin: StylePlugin,
-    resolver: MetadataResolver,
-) -> tuple[SourceCard, int]:
-    """Enrich missing target-style fields via ``resolver`` using metadata-only queries."""
-    missing, _chk = target_plugin.check_missing_fields(
-        card,
-        was_bare_offline=False,
-        ignore_explicit_no_date=True,
-    )
-    if not missing:
-        return (card, 0)
-
-    resolved: SourceCard | None = None
-    stype_card = normalize_source_type(card.source_type)
-    if card.doi.strip():
-        resolved = resolver.resolve_doi(card.doi.strip())
-    elif card.title.strip() and stype_card not in _NON_REGISTRY_TITLE_TYPES:
-        lead = card.authors[0].family if card.authors else ""
-        yr = card.published_date.year if card.published_date else None
-        matches = resolver.resolve_query(title=card.title.strip(), author=lead, year=yr)
-        if matches:
-            resolved = matches[0]
-
-    if resolved is None or not _resolver_matches_card(card, resolved):
-        return (card, 0)
-
-    merged = _merge_resolved_card(card, resolved)
-    filled = 0
-    for fld in (
-        "authors",
-        "editors",
-        "published_date",
-        "title",
-        "container_title",
-        "volume",
-        "issue",
-        "pages",
-        "publisher",
-        "publisher_place",
-        "institution",
-        "doi",
-        "url",
-    ):
-        if not getattr(card, fld) and getattr(merged, fld):
-            filled += 1
-    return (merged, filled)
-
-
-def _apply_text_replacements(
-    text: str,
-    replacements: Sequence[DocxSpanReplacement],
-) -> tuple[str, int]:
-    """Apply non-overlapping span replacements to ``text`` and return ``(new_text, prose_words_changed)``."""
-    if not replacements:
-        return (text, 0)
-    ordered = sorted(replacements, key=lambda r: r.start)
-    before_prose_chunks: list[str] = []
-    after_chunks: list[str] = []
-    after_prose_chunks: list[str] = []
-    cursor = 0
-    for rep in ordered:
-        if rep.start < cursor or rep.end > len(text):
-            continue
-        if text[rep.start : rep.end] != rep.expected_text:
-            continue
-        prose_slice = text[cursor : rep.start]
-        before_prose_chunks.append(prose_slice)
-        after_prose_chunks.append(prose_slice)
-        after_chunks.append(prose_slice)
-        after_chunks.append("".join(r.text for r in rep.replacement_runs))
-        cursor = rep.end
-    tail = text[cursor:]
-    before_prose_chunks.append(tail)
-    after_prose_chunks.append(tail)
-    after_chunks.append(tail)
-
-    before_words = _PLAIN_WORD_RE.findall(" ".join(before_prose_chunks))
-    after_words = _PLAIN_WORD_RE.findall(" ".join(after_prose_chunks))
-    diff_count = 0 if before_words == after_words else abs(len(before_words) - len(after_words)) + 1
-    return ("".join(after_chunks), diff_count)
-
-
-def _attach_narrative_possessive(
-    runs: tuple[TextRun, ...],
-    possessive_suffix: str,
-) -> tuple[TextRun, ...]:
-    """Re-attach a narrative possessive suffix (e.g. ``'s`` / ``’s`` / ``'``) before `` (Year)``."""
-    if not possessive_suffix or not runs:
-        return runs
-    out: list[TextRun] = []
-    inserted = False
-    for run in runs:
-        if not inserted and " (" in run.text:
-            pos = run.text.index(" (")
-            if not run.italic:
-                out.append(replace(run, text=run.text[:pos] + possessive_suffix + run.text[pos:]))
-            else:
-                if pos > 0:
-                    out.append(replace(run, text=run.text[:pos]))
-                out.append(TextRun(possessive_suffix))
-                out.append(replace(run, text=run.text[pos:]))
-            inserted = True
-        else:
-            out.append(run)
-    return tuple(out)
-
-
-def _strip_placeholder_entry(entry: ReferenceEntry) -> ReferenceEntry:
-    if not _PLACEHOLDER_RE.search(entry.text):
-        return entry
-    cleaned_runs = tuple(
-        replace(r, text=_PLACEHOLDER_RE.sub("", r.text))
-        for r in entry.runs
-        if _PLACEHOLDER_RE.sub("", r.text)
-    )
-    cleaned_text = "".join(r.text for r in cleaned_runs).strip()
-    return replace(entry, text=cleaned_text, runs=cleaned_runs)
 
 
 _EXTENDED_PARSED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
@@ -2365,10 +1995,12 @@ def _parse_convert_references(
             )
             if missing_before:
                 used_online_lookup = True
-                card, filled_now = _enrich_missing_target_fields(
+                card, filled_now = enrich_missing_target_fields(
                     card,
                     target_plugin=target_plugin,
                     resolver=resolver,
+                    merge_resolved_card=_merge_resolved_card,
+                    non_registry_title_types=_NON_REGISTRY_TITLE_TYPES,
                 )
                 fields_enriched_online += filled_now
         parsed_cards.append(card)
@@ -2516,7 +2148,7 @@ def _link_convert_citations(
                 linked_count = 0
 
                 for item, meta in zip(cand.cluster.items, parsed_metas, strict=True):
-                    status, detail = _match_item_to_references(
+                    status, detail = match_item_to_references(
                         meta,
                         parsed_ref_records,
                         source_et_al_from=source_et_al_from,
@@ -2640,7 +2272,7 @@ def _render_convert_outputs(
         inline_runs = rendered.inline_runs
         poss_suffix = str(cand.extra.get("possessive_suffix", ""))
         if cluster.form == "narrative" and poss_suffix:
-            inline_runs = _attach_narrative_possessive(inline_runs, poss_suffix)
+            inline_runs = attach_narrative_possessive(inline_runs, poss_suffix)
         rendered_text = "".join(r.text for r in inline_runs)
         rep = DocxSpanReplacement(
             start=cand.start,
@@ -2664,7 +2296,7 @@ def _render_convert_outputs(
     }
 
     for entry in raw_bib_entries:
-        cleaned_entry = _strip_placeholder_entry(entry)
+        cleaned_entry = strip_placeholder_entry(entry, placeholder_re=_PLACEHOLDER_RE)
         converted_ref_outputs.append(
             DocxConvertedReference(text=cleaned_entry.text, runs=cleaned_entry.runs)
         )
@@ -2757,12 +2389,12 @@ def _apply_convert_output(
         for p in loaded.body_paras:
             reps = rendered.body_replacements.get(p.index)
             if reps:
-                _new_txt, diff = _apply_text_replacements(p.text, reps)
+                _new_txt, diff = apply_text_replacements(p.text, reps)
                 prose_words_changed += diff
         for p in loaded.table_paras:
             reps = rendered.table_replacements.get(p.index)
             if reps:
-                _new_txt, diff = _apply_text_replacements(p.text, reps)
+                _new_txt, diff = apply_text_replacements(p.text, reps)
                 prose_words_changed += diff
 
         written_docx = ""
@@ -2820,7 +2452,7 @@ def _apply_convert_output(
     for p in loaded.body_paras:
         reps = rendered.body_replacements.get(p.index)
         if reps:
-            new_line, diff = _apply_text_replacements(p.text, reps)
+            new_line, diff = apply_text_replacements(p.text, reps)
             prose_words_changed += diff
             out_body_lines.append(new_line)
         else:
