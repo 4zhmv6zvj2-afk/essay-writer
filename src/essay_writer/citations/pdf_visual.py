@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import itertools
+import math
 import struct
 import zlib
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -322,3 +323,32 @@ def extract_pdf_page_visual_attachment(
     if png_bytes is not None:
         return ("image/png", png_bytes)
     return None
+
+
+def lookup_page_visual_entry(
+    page_metrics_map: Mapping[str, tuple[int, int, float, bool] | tuple[int, int]] | None,
+    token: str,
+) -> tuple[int, int, float, bool] | None:
+    if not page_metrics_map or not token:
+        return None
+    raw = page_metrics_map.get(token)
+    if raw is None:
+        folded = token.casefold()
+        raw = next((v for k, v in page_metrics_map.items() if k.casefold() == folded), None)
+    if (
+        not isinstance(raw, tuple)
+        or len(raw) not in {2, 4}
+        or not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in raw[:2])
+    ):
+        return None
+    if len(raw) == 2:
+        return raw[0], raw[1], 0.0, False
+    ratio, has_vis = raw[2], raw[3]
+    if (
+        isinstance(ratio, bool)
+        or not isinstance(ratio, (int, float))
+        or not math.isfinite(ratio)
+        or not isinstance(has_vis, bool)
+    ):
+        return None
+    return raw[0], raw[1], min(1.0, max(0.0, float(ratio))), has_vis
