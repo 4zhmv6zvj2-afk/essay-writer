@@ -8,6 +8,7 @@ import stat
 import struct
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -254,17 +255,8 @@ def test_validate_zip_compression_bomb_and_spoofed_header() -> None:
         "word/ extra.xml",
         "word/extra.xml.",
         "word\\document.xml",
-        pytest.param(
-            "word\\extra.xml",
-            marks=pytest.mark.skipif(
-                sys.platform == "win32",
-                reason=(
-                    "Python zipfile._RealGetContents normalizes '\\\\' to '/' in "
-                    "info.filename on Windows; checking info.orig_filename is a "
-                    "separate parity fix."
-                ),
-            ),
-        ),
+        "word\\extra.xml",
+        "word/extra.xml\x00.txt",
         "/word/extra.xml",
         "C:evil.xml",
         "WORD/Document.xml",
@@ -274,6 +266,55 @@ def test_validate_zip_path_traversal_and_casefold_duplicates(bad_name: str) -> N
     zinfo = zipfile.ZipInfo("placeholder")
     zinfo.filename = bad_name
     raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (zinfo, b"<x/>")])
+    with pytest.raises(guard.DocxRefusalError) as exc:
+        guard._validate_and_read_zip_members(raw)
+    assert exc.value.code == "corrupt-docx"
+
+
+def test_validate_zip_refuses_raw_backslash_when_zipfile_normalizes_sep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    zinfo = zipfile.ZipInfo("placeholder")
+    zinfo.filename = "word\\extra.xml"
+    raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (zinfo, b"<x/>")])
+    monkeypatch.setattr(os, "sep", "\\")
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        entry = zf.infolist()[1]
+        assert entry.orig_filename == "word\\extra.xml"
+        assert entry.filename == "word/extra.xml"
+    with pytest.raises(guard.DocxRefusalError) as exc:
+        guard._validate_and_read_zip_members(raw)
+    assert exc.value.code == "corrupt-docx"
+
+
+def _unicode_path_extra(orig_name: bytes, unicode_name: str) -> bytes:
+    u_bytes = unicode_name.encode("utf-8")
+    crc = zlib.crc32(orig_name) & 0xFFFFFFFF
+    return struct.pack("<HHBL", 0x7075, 5 + len(u_bytes), 1, crc) + u_bytes
+
+
+@pytest.mark.parametrize(
+    "spoofed_unicode_name",
+    [
+        "word/document.xml",
+        "../evil.xml",
+        "word/_rels/document.xml.rels",
+        "EncryptionInfo",
+        "word/" + ("a" * 600) + ".xml",
+        "word\\extra.xml",
+        "word/extra.xml\x00.txt",
+    ],
+)
+def test_validate_zip_refuses_info_zip_0x7075_spoofed_filename(
+    spoofed_unicode_name: str,
+) -> None:
+    zinfo = zipfile.ZipInfo("word/benign.xml")
+    zinfo.extra = _unicode_path_extra(b"word/benign.xml", spoofed_unicode_name)
+    raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (zinfo, b"<x/>")])
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        entry = zf.infolist()[1]
+        assert entry.orig_filename == "word/benign.xml"
+        assert entry.filename != entry.orig_filename
     with pytest.raises(guard.DocxRefusalError) as exc:
         guard._validate_and_read_zip_members(raw)
     assert exc.value.code == "corrupt-docx"

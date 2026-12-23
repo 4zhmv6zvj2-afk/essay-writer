@@ -39,7 +39,7 @@ _W_SDT_CONTENT: Final[str] = f"{{{_W_NS}}}sdtContent"
 _W_FOOTNOTE: Final[str] = f"{{{_W_NS}}}footnote"
 _W_ENDNOTE: Final[str] = f"{{{_W_NS}}}endnote"
 _W_TYPE: Final[str] = f"{{{_W_NS}}}type"
-_MAX_SDT_DEPTH: Final[int] = 16
+MAX_SDT_DEPTH: Final[int] = 16
 _NOTE_SEPARATOR_TYPES: Final[frozenset[str]] = frozenset({"separator", "continuationSeparator"})
 NOTE_PART_SPECS: Final[tuple[tuple[str, str], ...]] = (
     ("word/footnotes.xml", _W_FOOTNOTE),
@@ -79,6 +79,13 @@ def _is_xml_content_type(content_type: str) -> bool:
     return folded.endswith("+xml") or folded in {"application/xml", "text/xml"}
 
 
+def _safe_zip_member_name(info: zipfile.ZipInfo) -> str | None:
+    """Return the ZIP entry name only if ``orig_filename`` matches ``filename`` and is safe."""
+    orig = getattr(info, "orig_filename", None)
+    raw = orig if isinstance(orig, str) else info.filename
+    return None if raw != info.filename or is_unsafe_zip_member_name(raw) else raw
+
+
 def _xml_parts_from_content_types(
     archive: zipfile.ZipFile,
     infos: list[zipfile.ZipInfo],
@@ -86,7 +93,12 @@ def _xml_parts_from_content_types(
 ) -> tuple[set[str], tuple[str, ...]]:
     """Collect normalized XML part paths and extensions declared in ``[Content_Types].xml``."""
     ct_info = next(
-        (info for info in infos if info.filename.lstrip("/").casefold() == "[content_types].xml"),
+        (
+            info
+            for info in infos
+            if (safe := _safe_zip_member_name(info)) is not None
+            and safe.casefold() == "[content_types].xml"
+        ),
         None,
     )
     if ct_info is None or stat.S_ISLNK(ct_info.external_attr >> 16):
@@ -94,7 +106,7 @@ def _xml_parts_from_content_types(
     if ct_info.file_size > MAX_DOCX_RELS_BYTES:
         raise ValueError("Word document content types exceed size limit.")
     _check_compression_ratio(ct_info.file_size, ct_info.compress_size, archive_len)
-    raw = read_zip_member_bounded(archive, ct_info.filename, MAX_DOCX_RELS_BYTES)
+    raw = read_zip_member_bounded(archive, ct_info, MAX_DOCX_RELS_BYTES)
     if has_unsafe_xml_decl(raw):
         raise ValueError("Word document contains disallowed XML declarations.")
     root = parse_xml_safe(raw)
@@ -143,7 +155,7 @@ def strip_control_and_bidi(text: str) -> str:
 
 def read_zip_member_bounded(
     archive: zipfile.ZipFile,
-    name: str,
+    name: str | zipfile.ZipInfo,
     max_bytes: int,
 ) -> bytes:
     """Read one ZIP member in bounded chunks, raising ValueError if it exceeds max_bytes."""
@@ -215,17 +227,14 @@ def find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
     names = archive.namelist()
     if target_path in names:
         info = archive.getinfo(target_path)
-        if not stat.S_ISLNK(info.external_attr >> 16) and not is_unsafe_zip_member_name(
-            info.filename
-        ):
+        if not stat.S_ISLNK(info.external_attr >> 16) and _safe_zip_member_name(info) is not None:
             return target_path
         return None
     target_folded = target_path.lstrip("/").casefold()
     for info in archive.infolist():
-        if stat.S_ISLNK(info.external_attr >> 16) or is_unsafe_zip_member_name(info.filename):
-            continue
-        if info.filename.lstrip("/").casefold() == target_folded:
-            return info.filename
+        safe = None if stat.S_ISLNK(info.external_attr >> 16) else _safe_zip_member_name(info)
+        if safe is not None and safe.casefold() == target_folded:
+            return safe
     return None
 
 
@@ -342,21 +351,19 @@ def validate_docx_archive(
         for info in infos:
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise ValueError("Word document must not contain symlink ZIP members.")
-            if is_unsafe_zip_member_name(info.filename):
+            raw_name = _safe_zip_member_name(info)
+            if raw_name is None:
                 raise ValueError("Word document contains an unsafe ZIP member path.")
-            norm_name = posixpath.normpath(info.filename.rstrip("/")).casefold()
+            norm_name = posixpath.normpath(raw_name.rstrip("/")).casefold()
             if norm_name in seen_names:
                 raise ValueError("Word document contains duplicate ZIP member names.")
             seen_names.add(norm_name)
-            if (
-                len(info.filename.encode("utf-8", errors="surrogatepass"))
-                > MAX_DOCX_MEMBER_NAME_BYTES
-            ):
+            if len(raw_name.encode("utf-8", errors="surrogatepass")) > MAX_DOCX_MEMBER_NAME_BYTES:
                 raise ValueError("Word document contains an oversized ZIP member name.")
             if info.file_size > MAX_DOCX_MEMBER_BYTES:
                 raise ValueError("Word document contains an oversized ZIP member.")
             _check_compression_ratio(info.file_size, info.compress_size, archive_len)
-            folded_trimmed = info.filename.rstrip().rstrip("/").casefold()
+            folded_trimmed = raw_name.rstrip().rstrip("/").casefold()
             is_rels = folded_trimmed.endswith(".rels")
             is_xml = (
                 is_rels
@@ -412,7 +419,7 @@ def validate_docx_archive(
 
 
 def _walk_block_container(container: Any, depth: int = 0) -> Iterator[tuple[str, Any]]:
-    if depth > _MAX_SDT_DEPTH:
+    if depth > MAX_SDT_DEPTH:
         return
     for child in container:
         tag = getattr(child, "tag", None)
@@ -458,7 +465,7 @@ def iter_table_row_paragraphs(
 
     def _walk_tbl(node: Any, depth: int = 0) -> Iterator[tuple[tuple[Any, ...], ...]]:
         nonlocal emitted
-        if depth > _MAX_SDT_DEPTH:
+        if depth > MAX_SDT_DEPTH:
             return
         for tr in node.findall(_W_TR):
             row_cells: list[tuple[Any, ...]] = []

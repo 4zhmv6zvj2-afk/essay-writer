@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from docx import Document
@@ -279,6 +281,32 @@ def test_run_visible_text_iter_para_children_and_paragraph_segments() -> None:
         ("text", "Section 1"),
         ("text", "trailing"),
     ]
+
+
+@pytest.mark.parametrize(
+    "wrapper_tag",
+    ["w:hyperlink", "w:ins", "w:moveTo", "w:sdt", "w:sdtContent", "w:smartTag"],
+)
+def test_iter_para_children_caps_wrapper_recursion_at_max_sdt_depth(wrapper_tag: str) -> None:
+    from essay_writer.word.docx_ooxml import MAX_SDT_DEPTH
+
+    def _build_nested(depth: int) -> Any:
+        p = OxmlElement("w:p")
+        cur = p
+        for _ in range(depth):
+            node = OxmlElement(wrapper_tag)
+            cur.append(node)
+            cur = node
+        _append_run_text(cur, "leaf")
+        return p
+
+    assert len(cf.iter_para_children(_build_nested(MAX_SDT_DEPTH))) == 1
+    assert cf.iter_para_children(_build_nested(MAX_SDT_DEPTH + 1)) == []
+
+    # Deeply nested crafted tree fails safely without RecursionError.
+    deep_p = _build_nested(1500)
+    assert cf.iter_para_children(deep_p) == []
+    assert cf.paragraph_segments(SimpleNamespace(_p=deep_p)) == []
 
 
 def test_find_plain_citations_and_read_citation_fields_end_to_end() -> None:
