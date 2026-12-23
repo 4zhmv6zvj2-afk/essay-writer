@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any, Final
 
 from camp_cite._audit_helpers import build_in_text_check_context
@@ -46,8 +45,34 @@ from camp_cite._engine_convert_match import (
     match_item_to_references,
     strip_placeholder_entry,
 )
+from camp_cite._engine_generate import (
+    _NON_REGISTRY_TITLE_TYPES as _NON_REGISTRY_TITLE_TYPES,
+)
+from camp_cite._engine_generate import (
+    _PLACEHOLDER_RE as _PLACEHOLDER_RE,
+)
+from camp_cite._engine_generate import (
+    GeneratedSourceOutput as GeneratedSourceOutput,
+)
+from camp_cite._engine_generate import (
+    GenerateResult as GenerateResult,
+)
+from camp_cite._engine_generate import (
+    TextDraftInput as TextDraftInput,
+)
+from camp_cite._engine_generate import (
+    _card_from_input as _card_from_input,
+)
+from camp_cite._engine_generate import (
+    _looks_like_doi_string as _looks_like_doi_string,
+)
+from camp_cite._engine_generate import (
+    _merge_resolved_card as _merge_resolved_card,
+)
+from camp_cite._engine_generate import (
+    generate as generate,
+)
 from camp_cite.coerce import (
-    mapping_to_source_card,
     normalize_source_type,
     strip_control_and_bidi,
 )
@@ -63,11 +88,8 @@ from camp_cite.docx_io import (
     is_reference_heading_line,
     read_docx,
     reject_symlink_chain,
-    write_references_docx,
 )
-from camp_cite.identifiers import canonical_doi, canonical_url, is_doi_url
 from camp_cite.model import (
-    BibliographyLayout,
     CheckCoverage,
     CheckIssue,
     CheckReport,
@@ -75,11 +97,9 @@ from camp_cite.model import (
     CitationItem,
     ConvertReport,
     DocumentCitationPlan,
-    FieldProvenance,
     Locator,
     MetadataResolver,
     ParseCandidate,
-    ReferenceEntry,
     SourceCard,
     SourceType,
     SourceVerifier,
@@ -99,19 +119,6 @@ from camp_cite.styles.base import (
     InTextCheckContext,
     ParsedReferenceInfo,
     StylePlugin,
-)
-
-_PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(r"\[missing[^\]]{0,60}\]", re.IGNORECASE)
-
-_NON_REGISTRY_TITLE_TYPES: Final[frozenset[SourceType]] = frozenset(
-    {
-        SourceType.LEGISLATION,
-        SourceType.CASE_LAW,
-        SourceType.SOCIAL_MEDIA,
-        SourceType.SOFTWARE,
-        SourceType.AUDIOVISUAL,
-        SourceType.STANDARD,
-    }
 )
 
 _QUOTED_SOCIAL_AFTER_YEAR_RE: Final[re.Pattern[str]] = re.compile(
@@ -169,397 +176,6 @@ def _is_unparsed_extended_reference(text: str) -> bool:
         or _FREE_TEXT_EXTENDED_BRACKET_RE.search(text)
         or _FREE_TEXT_EXTENDED_AV_ROLE_RE.search(text)
         or _has_quoted_platform_social_ref(text)
-    )
-
-
-@dataclass(frozen=True)
-class GeneratedSourceOutput:
-    """Rendered parenthetical, narrative, and bibliography output for one source."""
-
-    source_id: str
-    parenthetical: str
-    narrative: str
-    parenthetical_runs: tuple[TextRun, ...]
-    narrative_runs: tuple[TextRun, ...]
-    reference: ReferenceEntry
-    field_provenance: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
-    missing_fields: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.field_provenance, MappingProxyType):
-            object.__setattr__(
-                self, "field_provenance", MappingProxyType(dict(self.field_provenance))
-            )
-
-
-@dataclass(frozen=True)
-class GenerateResult:
-    """Structured output of ``camp_cite.generate()``."""
-
-    style_id: str
-    style_display_name: str
-    heading: str
-    layout: BibliographyLayout
-    entries: tuple[ReferenceEntry, ...] = ()
-    citations: tuple[GeneratedSourceOutput, ...] = ()
-    before_you_submit: tuple[str, ...] = ()
-    warnings: tuple[str, ...] = ()
-    output_docx: str = ""
-    used_online_lookup: bool = False
-    summary: str = ""
-
-
-@dataclass(frozen=True)
-class TextDraftInput:
-    """Plain-text draft input for ``camp_cite.check()`` when no ``.docx`` file is used."""
-
-    body: str = ""
-    references: str = ""
-    title: str = ""
-
-
-def _clean_str(value: object) -> str:
-    if isinstance(value, bool) or value is None:
-        return ""
-    if isinstance(value, (int, str)):
-        return str(value).strip()
-    return ""
-
-
-def _looks_like_doi_string(raw: str) -> bool:
-    text = raw.strip()
-    low = text.casefold()
-    return low.startswith(("10.", "doi:")) or is_doi_url(text)
-
-
-def _tag_user_provenance(card: SourceCard) -> SourceCard:
-    prov: dict[str, FieldProvenance | str] = dict(card.field_provenance)
-    checks: tuple[tuple[str, bool], ...] = (
-        ("authors", bool(card.authors)),
-        ("editors", bool(card.editors)),
-        ("translators", bool(card.translators)),
-        ("other_contributors", bool(card.other_contributors)),
-        ("published_date", card.published_date is not None),
-        ("accessed_date", card.accessed_date is not None),
-        ("original_date", card.original_date is not None),
-        ("conference_date", card.conference_date is not None),
-        ("title", bool(card.title.strip())),
-        ("subtitle", bool(card.subtitle.strip())),
-        ("original_title", bool(card.original_title.strip())),
-        ("short_title", bool(card.short_title.strip())),
-        ("translated_title", bool(card.translated_title.strip())),
-        ("container_title", bool(card.container_title.strip())),
-        ("container_title_short", bool(card.container_title_short.strip())),
-        ("collection_title", bool(card.collection_title.strip())),
-        ("volume_title", bool(card.volume_title.strip())),
-        ("volume", bool(card.volume.strip())),
-        ("issue", bool(card.issue.strip())),
-        ("supplement", bool(card.supplement.strip())),
-        ("pages", bool(card.pages.strip())),
-        ("article_number", bool(card.article_number.strip())),
-        ("edition", bool(card.edition.strip())),
-        ("publisher", bool(card.publisher.strip())),
-        ("publisher_place", bool(card.publisher_place.strip())),
-        ("institution", bool(card.institution.strip())),
-        ("genre", bool(card.genre.strip())),
-        ("report_number", bool(card.report_number.strip())),
-        ("version", bool(card.version.strip())),
-        ("archive", bool(card.archive.strip())),
-        ("archive_id", bool(card.archive_id.strip())),
-        ("conference_name", bool(card.conference_name.strip())),
-        ("conference_location", bool(card.conference_location.strip())),
-        ("handle", bool(card.handle.strip())),
-        ("descriptors", bool(card.descriptors)),
-        ("part_label", bool(card.part_label.strip())),
-        ("jurisdiction", bool(card.jurisdiction.strip())),
-        ("legal_citation", bool(card.legal_citation.strip())),
-        ("court", bool(card.court.strip())),
-        ("doi", bool(card.doi.strip())),
-        ("url", bool(card.url.strip())),
-        ("isbn", bool(card.isbn.strip())),
-        ("issn", bool(card.issn.strip())),
-        ("pmid", bool(card.pmid.strip())),
-        ("pmcid", bool(card.pmcid.strip())),
-        ("arxiv_id", bool(card.arxiv_id.strip())),
-    )
-    for key, present in checks:
-        if present and key not in prov:
-            prov[key] = FieldProvenance.USER_SUPPLIED
-    return replace(card, field_provenance=prov)
-
-
-def _card_from_input(
-    raw: SourceCard | Mapping[str, Any] | str, index: int
-) -> tuple[SourceCard, bool]:
-    """Convert one input into ``(SourceCard, was_bare_lookup_string)``."""
-    default_id = f"S{index + 1}"
-    if isinstance(raw, SourceCard):
-        sid = raw.source_id.strip() or default_id
-        card = replace(raw, source_id=sid) if sid != raw.source_id else raw
-        return _tag_user_provenance(card), False
-
-    if isinstance(raw, str):
-        text = raw.strip()
-        if not text:
-            raise ValueError(f"Source entry #{index + 1} cannot be empty.")
-        if _looks_like_doi_string(text):
-            doi = canonical_doi(text)
-            if doi:
-                return (
-                    SourceCard(
-                        source_id=default_id,
-                        source_type=SourceType.JOURNAL_ARTICLE,
-                        doi=doi,
-                        field_provenance={"doi": FieldProvenance.USER_SUPPLIED},
-                    ),
-                    True,
-                )
-        if text.casefold().startswith(("http://", "https://")):
-            url = canonical_url(text) or text
-            return (
-                SourceCard(
-                    source_id=default_id,
-                    source_type=SourceType.WEBPAGE,
-                    url=url,
-                    field_provenance={"url": FieldProvenance.USER_SUPPLIED},
-                ),
-                True,
-            )
-        return (
-            SourceCard(
-                source_id=default_id,
-                source_type=SourceType.OTHER,
-                title=text,
-                field_provenance={"title": FieldProvenance.USER_SUPPLIED},
-            ),
-            True,
-        )
-
-    if not isinstance(raw, Mapping):
-        raise TypeError(f"Unsupported source entry type at index {index}: {type(raw).__name__}")
-
-    sid = _clean_str(raw.get("source_id")) or default_id
-    card = mapping_to_source_card(raw, source_id=sid)
-    return _tag_user_provenance(card), False
-
-
-def _merge_resolved_card(
-    user_card: SourceCard,
-    resolved: SourceCard,
-    *,
-    allow_source_type_override: bool = False,
-) -> SourceCard:
-    """Fill only missing fields on ``user_card`` from ``resolved``, tagging provenance."""
-    prov: dict[str, FieldProvenance | str] = dict(user_card.field_provenance)
-    updates: dict[str, Any] = {}
-
-    def _fill(field_name: str, user_val: Any, res_val: Any) -> None:
-        if not user_val and res_val:
-            updates[field_name] = res_val
-            prov[field_name] = resolved.field_provenance.get(field_name, FieldProvenance.INFERRED)
-
-    if (
-        user_card.source_type == SourceType.OTHER or allow_source_type_override
-    ) and resolved.source_type != SourceType.OTHER:
-        updates["source_type"] = resolved.source_type
-        prov["source_type"] = resolved.field_provenance.get("source_type", FieldProvenance.INFERRED)
-    _fill("authors", user_card.authors, resolved.authors)
-    _fill("editors", user_card.editors, resolved.editors)
-    _fill("translators", user_card.translators, resolved.translators)
-    _fill("published_date", user_card.published_date, resolved.published_date)
-    _fill("title", user_card.title.strip(), resolved.title.strip())
-    _fill("subtitle", user_card.subtitle.strip(), resolved.subtitle.strip())
-    _fill("container_title", user_card.container_title.strip(), resolved.container_title.strip())
-    _fill(
-        "container_title_short",
-        user_card.container_title_short.strip(),
-        resolved.container_title_short.strip(),
-    )
-    _fill("volume", user_card.volume.strip(), resolved.volume.strip())
-    _fill("issue", user_card.issue.strip(), resolved.issue.strip())
-    _fill("pages", user_card.pages.strip(), resolved.pages.strip())
-    _fill("article_number", user_card.article_number.strip(), resolved.article_number.strip())
-    _fill("edition", user_card.edition.strip(), resolved.edition.strip())
-    _fill("publisher", user_card.publisher.strip(), resolved.publisher.strip())
-    _fill("publisher_place", user_card.publisher_place.strip(), resolved.publisher_place.strip())
-    _fill("institution", user_card.institution.strip(), resolved.institution.strip())
-    _fill("genre", user_card.genre.strip(), resolved.genre.strip())
-    _fill("report_number", user_card.report_number.strip(), resolved.report_number.strip())
-    _fill("version", user_card.version.strip(), resolved.version.strip())
-    _fill("archive", user_card.archive.strip(), resolved.archive.strip())
-    _fill("arxiv_id", user_card.arxiv_id.strip(), resolved.arxiv_id.strip())
-    _fill("accessed_date", user_card.accessed_date, resolved.accessed_date)
-    _fill("original_date", user_card.original_date, resolved.original_date)
-    _fill("doi", user_card.doi.strip(), resolved.doi.strip())
-    _fill("url", user_card.url.strip(), resolved.url.strip())
-    if resolved.retracted and not user_card.retracted:
-        updates["retracted"] = True
-        if resolved.retraction_doi:
-            updates["retraction_doi"] = resolved.retraction_doi
-    updates["field_provenance"] = prov
-    return replace(user_card, **updates)
-
-
-def _needs_resolution(card: SourceCard) -> bool:
-    stype = normalize_source_type(card.source_type)
-    # Never send non-registry source titles (legal/social/software/AV/standards) to Crossref/OpenAlex.
-    if stype in _NON_REGISTRY_TITLE_TYPES:
-        return bool(card.doi.strip()) and not (
-            card.authors and card.published_date is not None and card.title.strip()
-        )
-    return not (card.authors and card.published_date is not None and card.title.strip()) or (
-        stype == SourceType.JOURNAL_ARTICLE and not card.container_title.strip()
-    )
-
-
-def generate(
-    sources: Sequence[SourceCard | Mapping[str, Any] | str],
-    *,
-    style_id: str = "harvard_ctr",
-    resolver: MetadataResolver | None = None,
-    output_docx: Path | str | None = None,
-    overwrite: bool = False,
-) -> GenerateResult:
-    """Generate in-text citations and an ordered, styled References list for ``sources``.
-
-    Offline by default: never makes network requests when ``resolver is None``.
-    Zero inline ``[missing ...]`` placeholders are emitted; missing target-style
-    fields are reported in ``before_you_submit``.
-    """
-    plugin = get_style(style_id)
-    meta = plugin.metadata
-    if not sources:
-        raise ValueError("Please provide at least one source to generate references.")
-
-    cards: list[SourceCard] = []
-    bare_offline_ids: set[str] = set()
-    used_online = False
-    warnings: list[str] = []
-
-    seen_ids: set[str] = set()
-    for idx, raw in enumerate(sources):
-        card, was_bare = _card_from_input(raw, idx)
-        if card.source_id in seen_ids:
-            suffix = 2
-            while f"{card.source_id}_{suffix}" in seen_ids:
-                suffix += 1
-            card = replace(card, source_id=f"{card.source_id}_{suffix}")
-        seen_ids.add(card.source_id)
-
-        if resolver is not None and _needs_resolution(card):
-            used_online = True
-            resolved_card: SourceCard | None = None
-            stype_card = normalize_source_type(card.source_type)
-            if card.doi.strip():
-                resolved_card = resolver.resolve_doi(card.doi.strip())
-            elif card.title.strip() and stype_card not in _NON_REGISTRY_TITLE_TYPES:
-                lead_author = card.authors[0].family if card.authors else ""
-                yr = card.published_date.year if card.published_date else None
-                matches = resolver.resolve_query(
-                    title=card.title.strip(),
-                    author=lead_author,
-                    year=yr,
-                )
-                if matches:
-                    resolved_card = matches[0]
-            if resolved_card is not None:
-                card = _merge_resolved_card(
-                    card,
-                    resolved_card,
-                    allow_source_type_override=was_bare,
-                )
-            elif was_bare:
-                warnings.append(
-                    f"{card.source_id}: Online lookup found no matching bibliographic record."
-                )
-        elif was_bare and resolver is None:
-            bare_offline_ids.add(card.source_id)
-
-        cards.append(card)
-
-    plan = plugin.plan_document(cards)
-    raw_entries = plugin.render_bibliography(plan)
-    entries_by_id: dict[str, ReferenceEntry] = {}
-    cleaned_entries: list[ReferenceEntry] = []
-
-    for entry in raw_entries:
-        entry = strip_placeholder_entry(entry, placeholder_re=_PLACEHOLDER_RE)
-        entries_by_id[entry.source_id] = entry
-        cleaned_entries.append(entry)
-
-    citations_out: list[GeneratedSourceOutput] = []
-    before_you_submit: list[str] = []
-
-    for pos, sid in enumerate(plan.bibliography_order):
-        card = plan.cards[sid]
-        paren_cluster = CitationCluster(
-            occurrence_id=f"gen-p-{pos}",
-            form="parenthetical",
-            items=(CitationItem(source_id=sid),),
-            position_index=pos * 2,
-        )
-        narr_cluster = CitationCluster(
-            occurrence_id=f"gen-n-{pos}",
-            form="narrative",
-            items=(CitationItem(source_id=sid),),
-            position_index=pos * 2 + 1,
-        )
-        rendered_p = plugin.render_cluster(paren_cluster, plan)
-        rendered_n = plugin.render_cluster(narr_cluster, plan)
-        missing, checklist_items = plugin.check_missing_fields(
-            card,
-            was_bare_offline=sid in bare_offline_ids,
-        )
-        before_you_submit.extend(checklist_items)
-        if card.retracted:
-            warnings.append(f"{sid}: Retracted work flagged.")
-
-        prov_strs = {str(k): str(v) for k, v in card.field_provenance.items()}
-        citations_out.append(
-            GeneratedSourceOutput(
-                source_id=sid,
-                parenthetical=rendered_p.inline_text,
-                narrative=rendered_n.inline_text,
-                parenthetical_runs=rendered_p.inline_runs,
-                narrative_runs=rendered_n.inline_runs,
-                reference=entries_by_id[sid],
-                field_provenance=prov_strs,
-                missing_fields=missing,
-            )
-        )
-
-    written_path = ""
-    if output_docx is not None:
-        saved = write_references_docx(
-            cleaned_entries,
-            output_docx,
-            layout=meta.bibliography_layout,
-            style_display_name=meta.display_name,
-            heading=meta.default_heading,
-            overwrite=overwrite,
-        )
-        written_path = str(saved)
-
-    checklist_note = (
-        f" {len(before_you_submit)} item(s) to check before submitting."
-        if before_you_submit
-        else " All recommended fields are present."
-    )
-    summary = (
-        f"Generated {len(cleaned_entries)} reference(s) in {meta.display_name}.{checklist_note}"
-    )
-    return GenerateResult(
-        style_id=meta.style_id,
-        style_display_name=meta.display_name,
-        heading=meta.default_heading,
-        layout=meta.bibliography_layout,
-        entries=tuple(cleaned_entries),
-        citations=tuple(citations_out),
-        before_you_submit=tuple(before_you_submit),
-        warnings=tuple(warnings),
-        output_docx=written_path,
-        used_online_lookup=used_online,
-        summary=summary,
     )
 
 
