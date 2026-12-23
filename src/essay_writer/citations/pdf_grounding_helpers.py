@@ -7,7 +7,9 @@ small, typed, and independently testable without growing ``cite_open.py``.
 from __future__ import annotations
 
 import itertools
+import math
 import re
+import statistics
 from collections.abc import Callable, Sequence
 from typing import Any, Final
 
@@ -48,6 +50,45 @@ _PDF_ENCRYPT_NAME_RE: Final[re.Pattern[bytes]] = re.compile(
 _VISUAL_LINE_BASELINE_TOLERANCE_PT: Final[float] = 3.5
 _CLOSING_PUNCT: Final[str] = ".,;:!?)]}"
 _OPENING_PUNCT: Final[str] = "([{"
+_SOFT_HYPHEN_CHARS: Final[str] = "\x02\u00ad\ufffe"
+_PAGE_LABEL_RE: Final[re.Pattern[str]] = re.compile(
+    r"^p(?:age)?\.?\s*\d{1,5}(?:\s*[-\u2013\u2014]\s*\d{1,5})?$",
+    re.IGNORECASE,
+)
+
+
+def _is_edge_band_signal(text: str) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if HEADER_METADATA_LINE_RE.search(stripped) is not None:
+        return True
+    if parse_page_of_line(stripped) is not None:
+        return True
+    if _PAGE_LABEL_RE.fullmatch(stripped) is not None:
+        return True
+    token = stripped.strip(" -\u2013\u2014[]()|")
+    if not token or len(token) > 12:
+        return False
+    return (token.isascii() and token.isdigit()) or parse_roman_page(token) is not None
+
+
+def _is_edge_band_row(
+    members: Sequence[tuple[int, float, float, float, float, str]],
+) -> bool:
+    if not members:
+        return False
+    texts = [it[5].strip() for it in members if it[5].strip()]
+    if not texts or len(" ".join(texts)) > 200:
+        return False
+    for text in texts:
+        if (
+            _ends_like_sentence_for_header(text)
+            and HEADER_METADATA_LINE_RE.search(text) is None
+            and parse_page_of_line(text) is None
+        ):
+            return False
+    return any(_is_edge_band_signal(text) for text in texts)
 
 
 def has_pdf_encrypt_name(data: bytes) -> bool:
@@ -197,31 +238,40 @@ def repeated_edge_skeletons_for_pages(
     return repeated, len(folio_pages) >= 3
 
 
-def _join_visual_lines(col_items: Sequence[tuple[float, float, float, float, str]]) -> list[str]:
-    if not col_items:
+def _cluster_visual_rows[T](
+    items: Sequence[T],
+    bounds: Callable[[T], tuple[float, float, float, float]],
+) -> list[tuple[float, float, float, list[T]]]:
+    if not items:
         return []
-    lines: list[tuple[float, float, float, list[tuple[float, float, float, float, str]]]] = []
-    for item in sorted(col_items, key=lambda it: (-it[3], it[0])):
-        _, bottom, _, top, _ = item
+    rows: list[tuple[float, float, float, list[T]]] = []
+    for item in sorted(items, key=lambda it: (-bounds(it)[3], bounds(it)[0])):
+        _, bottom, _, top = bounds(item)
         matched_idx: int | None = None
-        for idx, (line_bottom, band_bottom, band_top, _members) in enumerate(lines):
+        for idx, (line_bottom, band_bottom, band_top, _members) in enumerate(rows):
             overlaps = bottom < band_top and top > band_bottom
             if overlaps or abs(bottom - line_bottom) <= _VISUAL_LINE_BASELINE_TOLERANCE_PT:
                 matched_idx = idx
                 break
         if matched_idx is None:
-            lines.append((bottom, bottom, top, [item]))
+            rows.append((bottom, bottom, top, [item]))
         else:
-            line_bottom, band_bottom, band_top, members = lines[matched_idx]
+            line_bottom, band_bottom, band_top, members = rows[matched_idx]
             members.append(item)
-            lines[matched_idx] = (
+            rows[matched_idx] = (
                 line_bottom,
                 min(band_bottom, bottom),
                 max(band_top, top),
                 members,
             )
+    rows.sort(key=lambda entry: -entry[2])
+    return rows
 
-    lines.sort(key=lambda entry: -entry[2])
+
+def _join_visual_lines(col_items: Sequence[tuple[float, float, float, float, str]]) -> list[str]:
+    if not col_items:
+        return []
+    lines = _cluster_visual_rows(col_items, lambda it: (it[0], it[1], it[2], it[3]))
     rendered: list[str] = []
     for _, _, _, members in lines:
         members.sort(key=lambda it: it[0])
@@ -230,7 +280,12 @@ def _join_visual_lines(col_items: Sequence[tuple[float, float, float, float, str
             text = it[4]
             if not text:
                 continue
-            if parts and text[0] not in _CLOSING_PUNCT and parts[-1][-1] not in _OPENING_PUNCT:
+            if (
+                parts
+                and text[0] not in _CLOSING_PUNCT
+                and not (len(text) == 1 and text in _SOFT_HYPHEN_CHARS)
+                and parts[-1][-1] not in _OPENING_PUNCT
+            ):
                 parts.append(" ")
             parts.append(text)
         if parts:
@@ -252,37 +307,88 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
     )
     if len(objs) < 4 or len(objs) > 256:
         return None
-    items: list[tuple[float, float, float, float, str]] = []
-    for obj in objs:
+    indexed_items: list[tuple[int, float, float, float, float, str]] = []
+    for stream_idx, obj in enumerate(objs):
         try:
             text = obj.extract().strip()
             left, bottom, right, top = obj.get_bounds()
         except (pdfium_mod.PdfiumError, ValueError):
             continue
-        if text:
-            items.append((float(left), float(bottom), float(right), float(top), text))
-    if len(items) < 4:
+        if not text:
+            continue
+        f_left, f_bottom, f_right, f_top = float(left), float(bottom), float(right), float(top)
+        if not (
+            math.isfinite(f_left)
+            and math.isfinite(f_bottom)
+            and math.isfinite(f_right)
+            and math.isfinite(f_top)
+        ):
+            continue
+        if f_right < f_left or f_top < f_bottom:
+            continue
+        indexed_items.append((stream_idx, f_left, f_bottom, f_right, f_top, text))
+    if len(indexed_items) < 4:
+        return None
+
+    rows = _cluster_visual_rows(indexed_items, lambda it: (it[1], it[2], it[3], it[4]))
+    median_row_height = statistics.median(
+        max(0.0, band_top - band_bottom) for _, band_bottom, band_top, _ in rows
+    )
+    edge_gap_threshold = max(18.0, 2.0 * median_row_height)
+
+    top_split = 0
+    for k in range(min(2, len(rows) - 2)):
+        if not _is_edge_band_row(rows[k][3]):
+            break
+        if rows[k][1] - rows[k + 1][2] >= edge_gap_threshold:
+            top_split = k + 1
+    peeled_header_rows = rows[:top_split]
+    remaining_rows = rows[top_split:]
+
+    bot_peel = 0
+    for offset in range(1, min(2, len(remaining_rows) - 2) + 1):
+        upper_idx = len(remaining_rows) - offset - 1
+        lower_idx = len(remaining_rows) - offset
+        if not _is_edge_band_row(remaining_rows[lower_idx][3]):
+            break
+        if remaining_rows[upper_idx][1] - remaining_rows[lower_idx][2] >= edge_gap_threshold:
+            bot_peel = offset
+    if bot_peel:
+        peeled_footer_rows = remaining_rows[-bot_peel:]
+        body_rows = remaining_rows[:-bot_peel]
+    else:
+        peeled_footer_rows = []
+        body_rows = remaining_rows
+
+    peeled_headers = [it[1:] for _, _, _, members in peeled_header_rows for it in members]
+    peeled_footers = [it[1:] for _, _, _, members in peeled_footer_rows for it in members]
+    body_indexed = sorted(
+        (it for _, _, _, members in body_rows for it in members),
+        key=lambda it: it[0],
+    )
+    body_items = [it[1:] for it in body_indexed]
+    if len(body_items) < 4:
         return None
 
     mid_candidates = sorted(
-        (items[i][2] + items[j][0]) / 2.0
-        for i in range(len(items))
-        for j in range(len(items))
-        if items[j][0] - items[i][2] >= 12.0
+        (body_items[i][2] + body_items[j][0]) / 2.0
+        for i in range(len(body_items))
+        for j in range(len(body_items))
+        if body_items[j][0] - body_items[i][2] >= 12.0
     )
     if not mid_candidates:
         return None
     gutter_x = mid_candidates[len(mid_candidates) // 2]
 
-    left_col = [it for it in items if it[2] <= gutter_x]
-    right_col = [it for it in items if it[0] >= gutter_x]
-    spanning = [it for it in items if it[0] < gutter_x < it[2]]
+    left_col = [it for it in body_items if it[2] <= gutter_x]
+    right_col = [it for it in body_items if it[0] >= gutter_x]
+    body_spanning = [it for it in body_items if it[0] < gutter_x < it[2]]
     if len(left_col) < 2 or len(right_col) < 2:
         return None
 
     column_switches = 0
     prev_col: str | None = None
-    for it in items:
+    for it in body_items:
         if it[2] <= gutter_x:
             col = "L"
         elif it[0] >= gutter_x:
@@ -299,7 +405,7 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
     col_y_max = min(max(it[3] for it in left_col), max(it[3] for it in right_col))
     if col_y_min >= col_y_max:
         return None
-    if any(not (it[3] <= col_y_min + 2.0 or it[1] >= col_y_max - 2.0) for it in spanning):
+    if any(not (it[3] <= col_y_min + 2.0 or it[1] >= col_y_max - 2.0) for it in body_spanning):
         return None
     if min(it[0] for it in right_col) - max(it[2] for it in left_col) < 12.0:
         return None
@@ -312,8 +418,8 @@ def extract_two_column_page_text(page: Any, textpage: Any, pdfium_mod: Any) -> s
     ):
         return None
 
-    headers = [it for it in spanning if it[1] >= col_y_max - 2.0]
-    footers = [it for it in spanning if it[3] <= col_y_min + 2.0]
+    headers = [*peeled_headers, *(it for it in body_spanning if it[1] >= col_y_max - 2.0)]
+    footers = [*(it for it in body_spanning if it[3] <= col_y_min + 2.0), *peeled_footers]
     ordered_lines = [
         *_join_visual_lines(headers),
         *_join_visual_lines(left_col),

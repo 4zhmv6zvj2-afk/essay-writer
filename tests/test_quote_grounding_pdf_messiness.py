@@ -589,3 +589,133 @@ def test_security_review_regressions_negation_folio_stitching_dos_and_bare_of() 
         "https://doi.org/10.1000/example",
     ]
     assert is_page_of_footer_layout(header_with_meta, [1, 3]) is False
+
+
+def test_pdfium_soft_hyphen_sentinels_join_and_preserve_negation() -> None:
+    """PDFium \\x02 and \\ufffe soft-hyphen sentinels join wraps without spaces or negation fusion."""
+    from essay_writer.citations.pdf_grounding_helpers import _join_visual_lines
+
+    for marker in ("\x02", "\ufffe"):
+        joined_lines = _join_visual_lines(
+            [
+                (60.0, 720.0, 120.0, 732.0, "More gen"),
+                (120.0, 720.0, 124.0, 732.0, marker),
+                (60.0, 704.0, 160.0, 716.0, "erally, massed"),
+            ]
+        )
+        assert joined_lines == [f"More gen{marker}", "erally, massed"]
+        assert _normalize_page_text("\n".join(joined_lines)) == "More generally, massed"
+
+        # Inline sentinel (with or without following space).
+        assert _normalize_page_text(f"gen{marker}erally") == "generally"
+        assert _normalize_page_text(f"gen{marker} erally") == "generally"
+
+        # Anti-fabrication: negation word before soft-hyphen wrap must NEVER fuse.
+        neg_wrap = f"The trial did not{marker}\nreduce errors."
+        normalized_neg = _normalize_page_text(neg_wrap)
+        assert normalized_neg == "The trial did not reduce errors."
+        assert "notreduce" not in normalized_neg
+        assert not quote_appears_in_text("reduce errors.", normalized_neg)
+
+        neg_inline_ws = f"The trial did not{marker} reduce errors."
+        assert _normalize_page_text(neg_inline_ws) == "The trial did not reduce errors."
+
+        # Visual-line fragment split before marker after a negation word stays separated.
+        neg_visual = _join_visual_lines(
+            [
+                (60.0, 720.0, 140.0, 732.0, "The trial did not"),
+                (140.0, 720.0, 144.0, 732.0, marker),
+                (60.0, 704.0, 140.0, 716.0, "reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(neg_visual)) == "The trial did not reduce errors."
+
+        # Stray sentinel not followed by a letter strips cleanly without corrupting punctuation.
+        assert _normalize_page_text(f"word{marker} ") == "word "
+        assert _normalize_page_text(f"word{marker}.") == "word."
+        stray_visual = _join_visual_lines(
+            [
+                (60.0, 720.0, 90.0, 732.0, "word"),
+                (90.0, 720.0, 94.0, 732.0, marker),
+            ]
+        )
+        assert _normalize_page_text("\n".join(stray_visual)) == "word"
+
+        # Negation AFTER sentinel (linebreak, inline ws, visual line).
+        assert _normalize_page_text(f"The trial did{marker}\nnot reduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        assert _normalize_page_text(f"The trial did{marker} not reduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        neg_after_visual = _join_visual_lines(
+            [
+                (60.0, 720.0, 120.0, 732.0, "The trial did"),
+                (120.0, 720.0, 124.0, 732.0, marker),
+                (124.0, 720.0, 220.0, 732.0, "not reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(neg_after_visual)) == (
+            "The trial did not reduce errors."
+        )
+
+        # Multi-word negation cues split by soft-hyphen sentinel MUST preserve the space.
+        for first, second in (("failed", "to"), ("unable", "to"), ("lack", "of")):
+            assert _normalize_page_text(f"The study {first}{marker}\n{second} converge.") == (
+                f"The study {first} {second} converge."
+            )
+            assert _normalize_page_text(f"The study {first}{marker} {second} converge.") == (
+                f"The study {first} {second} converge."
+            )
+
+        # Leading sentinel attached to the next token MUST NOT suppress the separating space.
+        leading_always = _join_visual_lines(
+            [
+                (60.0, 720.0, 140.0, 732.0, "The trial did not"),
+                (140.0, 720.0, 240.0, 732.0, f"{marker}always reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(leading_always)) == (
+            "The trial did not always reduce errors."
+        )
+        leading_reduce = _join_visual_lines(
+            [
+                (60.0, 720.0, 140.0, 732.0, "The trial did not"),
+                (140.0, 720.0, 220.0, 732.0, f"{marker}reduce errors."),
+            ]
+        )
+        assert _normalize_page_text("\n".join(leading_reduce)) == (
+            "The trial did not reduce errors."
+        )
+
+        # Repeated sentinels, CRLF, Unicode whitespace, and uppercase word after sentinel.
+        assert _normalize_page_text(f"gen{marker}{marker}\nerally") == "generally"
+        assert _normalize_page_text(f"The trial did not{marker}{marker}\nreduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        assert _normalize_page_text(f"The trial did{marker}{marker}\nnot reduce errors.") == (
+            "The trial did not reduce errors."
+        )
+        assert _normalize_page_text(f"method{marker}\r\nology") == "methodology"
+        for ws in ("\u00a0", "\u2009", "\u202f"):
+            assert _normalize_page_text(f"gen{marker}{ws}erally") == "generally"
+            assert _normalize_page_text(f"not{marker}{ws}reduce") == "not reduce"
+            assert _normalize_page_text(f"did{marker}{ws}not") == "did not"
+        assert _normalize_page_text(f"not{marker}\nReduce") == "not Reduce"
+
+        # Straight and curly apostrophe n't contractions before soft-hyphen wraps stay separated.
+        assert _normalize_page_text(f"didn't{marker}\nreduce errors.") == "didn't reduce errors."
+        assert (
+            _normalize_page_text(f"didn\u2019t{marker}\nreduce errors.")
+            == "didn\u2019t reduce errors."
+        )
+
+    # Cross-page seams preserve right-word negation and split multi-word negation cues.
+    from essay_writer.domain.manuscript_codec import quote_crosses_page_seam
+
+    assert not quote_crosses_page_seam("didnot reduce", "The trial did\u00ad", "not reduce errors.")
+    assert quote_crosses_page_seam("did not reduce", "The trial did\u00ad", "not reduce errors.")
+    assert not quote_crosses_page_seam(
+        "failedto converge", "The study failed\u00ad", "to converge."
+    )
+    assert quote_crosses_page_seam("failed to converge", "The study failed\u00ad", "to converge.")
