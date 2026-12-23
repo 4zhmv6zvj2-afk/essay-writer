@@ -729,3 +729,267 @@ def test_two_column_skips_already_ordered_stream_and_clusters_same_baseline_runs
     assert reordered.index("monsoon shipping surges continue across ports.") < reordered.index(
         "Rail freight corridors absorb excess"
     )
+
+
+def test_two_column_peels_split_running_headers_and_footers(tmp_path: Path) -> None:
+    """Split edge headers/footers do not trigger false reordering or slip between body columns."""
+    import pypdfium2 as pdfium
+
+    from essay_writer.citations.pdf_grounding_helpers import extract_two_column_page_text
+
+    # Case 1: Already-ordered two-column body with split left/right running header
+    # emitted right-then-left in the PDF stream.
+    ordered_with_header = tmp_path / "ordered_with_split_header.pdf"
+    ordered_with_header.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (460, 762, "Page 3 of 18"),
+                    (60, 762, "Author et al. Journal (2024)"),
+                    (60, 720, "Coastal port terminals face acute"),
+                    (60, 704, "seasonal capacity bottlenecks during"),
+                    (60, 688, "monsoon shipping surges that require"),
+                    (320, 720, "coordinated rail freight transfers"),
+                    (320, 704, "across inland distribution yards"),
+                    (320, 688, "operating extended night shifts."),
+                ]
+            ]
+        )
+    )
+    doc = pdfium.PdfDocument(ordered_with_header.read_bytes())
+    try:
+        page = doc[0]
+        textpage = page.get_textpage()
+        assert extract_two_column_page_text(page, textpage, pdfium) is None
+    finally:
+        doc.close()
+
+    opened_ordered = cite_open.open_for_citation(ordered_with_header, write_cache=False)
+    assert "Page 3 of 18" in opened_ordered.text
+    assert "monsoon shipping surges that require" in opened_ordered.text
+    assert "coordinated rail freight transfers" in opened_ordered.text
+    assert opened_ordered.text.index("Page 3 of 18") < opened_ordered.text.index(
+        "Coastal port terminals face acute"
+    )
+    assert opened_ordered.text.index("monsoon shipping surges that require") < (
+        opened_ordered.text.index("coordinated rail freight transfers")
+    )
+
+    # Case 2: Genuinely interleaved two-column body WITH split header and split footer.
+    interleaved_with_edges = tmp_path / "interleaved_with_split_edges.pdf"
+    interleaved_with_edges.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (460, 762, "Page 3 of 18"),
+                    (60, 762, "Author et al. Journal (2024)"),
+                    (60, 720, "Coastal port terminals face acute"),
+                    (320, 720, "Rail freight corridors absorb excess"),
+                    (60, 704, "seasonal capacity bottlenecks during"),
+                    (320, 704, "container volume when inland yards"),
+                    (60, 688, "monsoon shipping surges annually."),
+                    (320, 688, "operate extended night shifts."),
+                    (490, 48, "Page 3"),
+                    (60, 48, "doi:10.1000/jrt.2024.3"),
+                ]
+            ]
+        )
+    )
+    doc2 = pdfium.PdfDocument(interleaved_with_edges.read_bytes())
+    try:
+        page2 = doc2[0]
+        textpage2 = page2.get_textpage()
+        reordered = extract_two_column_page_text(page2, textpage2, pdfium)
+    finally:
+        doc2.close()
+
+    assert reordered is not None
+    lines = reordered.splitlines()
+    assert lines[0] == "Author et al. Journal (2024) Page 3 of 18"
+    assert lines[-1] == "doi:10.1000/jrt.2024.3 Page 3"
+    assert reordered.index("Author et al. Journal (2024) Page 3 of 18") < reordered.index(
+        "Coastal port terminals face acute"
+    )
+    assert reordered.index("monsoon shipping surges annually.") < reordered.index(
+        "Rail freight corridors absorb excess"
+    )
+    assert reordered.index("operate extended night shifts.") < reordered.index(
+        "doi:10.1000/jrt.2024.3 Page 3"
+    )
+
+
+def test_two_column_edge_peeling_is_conservative_and_skips_bad_bounds(tmp_path: Path) -> None:
+    """Edge peeling never fuses body prose or headings, and skips non-finite/inverted bounds."""
+    from types import SimpleNamespace
+
+    import pypdfium2 as pdfium
+
+    from essay_writer.citations.pdf_grounding_helpers import extract_two_column_page_text
+
+    # (a) 1-row split running header + gap + 1-row body heading + gap + body:
+    # peels ONLY row 0, NOT the body heading row.
+    header_plus_heading = tmp_path / "header_plus_heading.pdf"
+    header_plus_heading.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (460, 762, "Page 3 of 18"),
+                    (60, 762, "Author et al. Journal (2024)"),
+                    (60, 728, "Methods and Participants"),
+                    (60, 690, "Coastal port terminals face acute"),
+                    (320, 690, "Rail freight corridors absorb excess"),
+                    (60, 674, "seasonal capacity bottlenecks during"),
+                    (320, 674, "container volume when inland yards"),
+                    (60, 658, "monsoon shipping surges annually."),
+                    (320, 658, "operate extended night shifts."),
+                ]
+            ]
+        )
+    )
+    doc_a = pdfium.PdfDocument(header_plus_heading.read_bytes())
+    try:
+        page_a = doc_a[0]
+        reordered_a = extract_two_column_page_text(page_a, page_a.get_textpage(), pdfium)
+    finally:
+        doc_a.close()
+    # Row 0 is peeled into headers; row 1 ("Methods and Participants") fails the edge-row check
+    # and stays in body_items (top of left_col), never peeled past row 0.
+    assert reordered_a is not None
+    lines_a = reordered_a.splitlines()
+    assert lines_a[0] == "Author et al. Journal (2024) Page 3 of 18"
+    assert lines_a[1] == "Methods and Participants"
+    assert reordered_a.index("monsoon shipping surges annually.") < reordered_a.index(
+        "Rail freight corridors absorb excess"
+    )
+
+    # (b) Non-header two-column body row with >= 24pt gap below it MUST NOT fuse across gutter.
+    non_header_gap = tmp_path / "non_header_top_gap.pdf"
+    non_header_gap.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (60, 740, "Coastal port terminals face acute"),
+                    (320, 740, "Rail freight corridors absorb excess"),
+                    (60, 700, "seasonal capacity bottlenecks during"),
+                    (320, 700, "container volume when inland yards"),
+                    (60, 684, "monsoon shipping surges annually."),
+                    (320, 684, "operate extended night shifts."),
+                ]
+            ]
+        )
+    )
+    doc_b = pdfium.PdfDocument(non_header_gap.read_bytes())
+    try:
+        page_b = doc_b[0]
+        reordered_b = extract_two_column_page_text(page_b, page_b.get_textpage(), pdfium)
+    finally:
+        doc_b.close()
+    assert reordered_b is not None
+    assert (
+        "Coastal port terminals face acute Rail freight corridors absorb excess" not in reordered_b
+    )
+    assert reordered_b.index("Coastal port terminals face acute") < reordered_b.index(
+        "seasonal capacity bottlenecks during"
+    )
+    assert reordered_b.index("monsoon shipping surges annually.") < reordered_b.index(
+        "Rail freight corridors absorb excess"
+    )
+
+    # (c) Asymmetric column offset (right column starts >= 24pt above left column with body prose):
+    # MUST NOT displace right-column body prose into headers.
+    asym_col = tmp_path / "asymmetric_columns.pdf"
+    asym_col.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (320, 740, "Rail freight corridors begin early."),
+                    (60, 700, "Coastal port terminals face acute"),
+                    (320, 700, "container volume when inland yards"),
+                    (60, 684, "seasonal capacity bottlenecks during"),
+                    (320, 684, "operate extended night shifts."),
+                    (60, 668, "monsoon shipping surges annually."),
+                    (320, 668, "cargo arrives throughout peak months."),
+                ]
+            ]
+        )
+    )
+    doc_c = pdfium.PdfDocument(asym_col.read_bytes())
+    try:
+        page_c = doc_c[0]
+        reordered_c = extract_two_column_page_text(page_c, page_c.get_textpage(), pdfium)
+    finally:
+        doc_c.close()
+    assert reordered_c is not None
+    assert reordered_c.index("monsoon shipping surges annually.") < reordered_c.index(
+        "Rail freight corridors begin early."
+    )
+
+    # (d) Already-ordered page with split running footer returns None and keeps footer at bottom.
+    ordered_with_footer = tmp_path / "ordered_with_split_footer.pdf"
+    ordered_with_footer.write_bytes(
+        _build_positioned_test_pdf(
+            [
+                [
+                    (60, 720, "Coastal port terminals face acute"),
+                    (60, 704, "seasonal capacity bottlenecks during"),
+                    (60, 688, "monsoon shipping surges that require"),
+                    (320, 720, "coordinated rail freight transfers"),
+                    (320, 704, "across inland distribution yards"),
+                    (320, 688, "operating extended night shifts."),
+                    (490, 48, "Page 3"),
+                    (60, 48, "doi:10.1000/jrt.2024.3"),
+                ]
+            ]
+        )
+    )
+    doc_d = pdfium.PdfDocument(ordered_with_footer.read_bytes())
+    try:
+        page_d = doc_d[0]
+        assert extract_two_column_page_text(page_d, page_d.get_textpage(), pdfium) is None
+    finally:
+        doc_d.close()
+    opened_d = cite_open.open_for_citation(ordered_with_footer, write_cache=False)
+    assert opened_d.text.index("operating extended night shifts.") < opened_d.text.index(
+        "doi:10.1000/jrt.2024.3"
+    )
+
+    # (e) Non-finite and inverted bounds (NaN, Inf, -Inf, right < left, top < bottom) are skipped.
+    class _FakeObj:
+        def __init__(self, text: str, bounds: tuple[float, float, float, float]) -> None:
+            self._text = text
+            self._bounds = bounds
+
+        def extract(self) -> str:
+            return self._text
+
+        def get_bounds(self) -> tuple[float, float, float, float]:
+            return self._bounds
+
+    fake_objs = [
+        _FakeObj("bad nan token here", (float("nan"), 700.0, 200.0, 712.0)),
+        _FakeObj("bad inf token here", (60.0, float("inf"), 200.0, 712.0)),
+        _FakeObj("bad neginf token here", (60.0, 700.0, float("-inf"), 712.0)),
+        _FakeObj("bad inverted x here", (220.0, 700.0, 60.0, 712.0)),
+        _FakeObj("bad inverted y here", (60.0, 720.0, 200.0, 700.0)),
+        _FakeObj("Left column first valid line.", (60.0, 720.0, 240.0, 732.0)),
+        _FakeObj("Right column first valid line.", (320.0, 720.0, 500.0, 732.0)),
+        _FakeObj("Left column second valid line.", (60.0, 704.0, 240.0, 716.0)),
+        _FakeObj("Right column second valid line.", (320.0, 704.0, 500.0, 716.0)),
+    ]
+    fake_page = SimpleNamespace(get_objects=lambda **_kw: iter(fake_objs))
+    fake_pdfium = SimpleNamespace(
+        raw=SimpleNamespace(FPDF_PAGEOBJ_TEXT=1),
+        PdfiumError=RuntimeError,
+    )
+    reordered_e = extract_two_column_page_text(fake_page, object(), fake_pdfium)
+    assert reordered_e is not None
+    assert "bad nan" not in reordered_e
+    assert "bad inf" not in reordered_e
+    assert "bad neginf" not in reordered_e
+    assert "bad inverted" not in reordered_e
+    assert reordered_e.splitlines() == [
+        "Left column first valid line.",
+        "Left column second valid line.",
+        "Right column first valid line.",
+        "Right column second valid line.",
+    ]
