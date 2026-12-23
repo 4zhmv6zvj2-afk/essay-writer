@@ -129,12 +129,7 @@ def extract_printed_page_visual_metrics(
     essay_id: str | None = None,
 ) -> dict[str, tuple[int, int, float, bool]]:
     """Return ``printed_page_token -> (pdf_page_index, body_char_count, max_image_area_ratio, has_visual_object)``."""
-    loaded = load_confined_printed_pages(
-        path,
-        essay_id=essay_id,
-        require_file=True,
-        check_symlink_chain=True,
-    )
+    loaded = load_confined_printed_pages(path, essay_id=essay_id, require_file=True)
     if loaded is None:
         return {}
     target, _page_texts, by_page, cleaned_pages = loaded

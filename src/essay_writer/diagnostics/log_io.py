@@ -8,6 +8,8 @@ import re
 import stat
 from pathlib import Path
 
+from essay_writer.workspace.paths import is_link
+
 _ANSI_RE = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
 
 
@@ -18,10 +20,13 @@ def strip_terminal_controls(text: str) -> str:
 
 
 def read_bytes_nofollow(path: Path) -> bytes:
-    """Read a regular file without following symlinks."""
+    """Read a regular file without following symlinks or blocking on special files."""
+    if is_link(path):
+        raise OSError(f"refusing symlink log file: {path.name}")
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
         | getattr(os, "O_BINARY", 0)
         | getattr(os, "O_CLOEXEC", 0)
     )

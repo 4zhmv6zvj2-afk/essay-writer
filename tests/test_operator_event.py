@@ -399,3 +399,42 @@ def test_operator_event_strips_ansi_and_control_chars_and_debug_tail_refuses_sym
     rotated.symlink_to(secret)
     assert debug_tail() == 1
     assert capsys.readouterr().out == ""
+
+
+def test_read_bytes_nofollow_refuses_fifo_nonblocking_and_windows_symlink(
+    workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+    import sys
+
+    from essay_writer.diagnostics import operator_event
+    from essay_writer.diagnostics.log_io import read_bytes_nofollow
+
+    secret = workspace / "target.jsonl"
+    secret.write_text('{"tool":"essay_health"}\n', encoding="utf-8")
+    link = workspace / "link.jsonl"
+    link.symlink_to(secret)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "O_NOFOLLOW", 0, raising=False)
+        with pytest.raises(OSError, match="symlink"):
+            read_bytes_nofollow(link)
+
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo = workspace / "pipe.jsonl"
+        os.mkfifo(fifo)
+
+        def _timeout(_signum: int, _frame: object) -> None:
+            raise TimeoutError("read_bytes_nofollow blocked on FIFO")
+
+        old_handler = signal.signal(signal.SIGALRM, _timeout)
+        signal.alarm(2)
+        try:
+            with pytest.raises(OSError):
+                read_bytes_nofollow(fifo)
+            assert operator_event._read(fifo) is None
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
