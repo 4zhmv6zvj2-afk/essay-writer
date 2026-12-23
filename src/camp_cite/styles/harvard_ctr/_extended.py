@@ -28,6 +28,7 @@ from camp_cite.coerce import (
 )
 from camp_cite.model import SourceType, TextRun
 from camp_cite.pages import page_label, page_prefix
+from camp_cite.styles._shared_helpers import jurisdiction_is_obvious
 from camp_cite.styles.harvard_ctr._authors import (
     clean_genre_key,
     clean_str,
@@ -72,7 +73,6 @@ EXTENDED_SOURCE_TYPES: Final[frozenset[SourceType]] = frozenset(
     }
 )
 
-_CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]")
 _UK_ACT_CHAPTER_RE: Final[re.Pattern[str]] = re.compile(r"^c\.\s*+\d+", re.IGNORECASE)
 _HK_CAP_RE: Final[re.Pattern[str]] = re.compile(r"^\(?Cap\.\s*+\d+", re.IGNORECASE)
 _MISSING_YEAR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
@@ -124,33 +124,6 @@ def _stacked_brackets_ctr(
         formatted = lbl[0].upper() + lbl[1:] if lbl[0].islower() else lbl
         out.append(f"[{formatted}]")
     return " ".join(out)
-
-
-def _jurisdiction_is_obvious(jurisdiction: str, combined_legal_text: str) -> bool:
-    if not jurisdiction:
-        return True
-    low = combined_legal_text.casefold()
-    code = jurisdiction.upper()
-    if jurisdiction.casefold() in low:
-        return True
-    if code == "UK":
-        return any(tok in low for tok in ("c. ", "ukpga", "uksi", "united kingdom", "(uk)"))
-    if code == "HK":
-        return any(tok in low for tok in ("cap.", "ordinance", "hong kong", "(hk)"))
-    if code == "CN":
-        return bool(
-            _CJK_RE.search(combined_legal_text)
-            or any(
-                tok in low for tok in ("people's republic of china", "china", "prc", "order no.")
-            )
-        )
-    if code == "AU":
-        return any(tok in low for tok in ("(cth)", "australia", "(nsw)", "(vic)", "(qld)"))
-    if code == "US":
-        return any(tok in low for tok in ("u.s.c.", "stat.", "pub. l.", "united states", "u.s."))
-    if code == "EU":
-        return any(tok in low for tok in ("(eu)", "(ec)", "(eec)", "european union", "oj "))
-    return False
 
 
 def _append_locator(
@@ -547,7 +520,7 @@ def _format_legislation_ctr(source: Mapping[str, Any], *, year: str) -> StyledLi
     if eff_year and not _has_year_suffix(eff_year) and text_contains_year(combined, eff_year):
         eff_year = ""
 
-    show_juris = bool(jurisdiction) and not _jurisdiction_is_obvious(jurisdiction, combined)
+    show_juris = bool(jurisdiction) and not jurisdiction_is_obvious(jurisdiction, combined)
 
     parts: list[tuple[str, bool]] = []
     # UK Act pattern: *Equality Act 2010, c. 15*.

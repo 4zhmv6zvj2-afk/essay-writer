@@ -8,7 +8,7 @@ from typing import Any, Final
 from camp_cite._audit_helpers import is_colon_branded_publisher_imprint
 from camp_cite.coerce import normalize_source_type, strip_control_and_bidi
 from camp_cite.model import CheckIssue, SourceCard, SourceType
-from camp_cite.names import fold_sort_text, is_organisation_name, is_surname_particle
+from camp_cite.names import fold_sort_text, is_organisation_name
 from camp_cite.styles._parse_common import (
     count_listed_authors,
     looks_like_legal_reference_line,
@@ -23,7 +23,11 @@ from camp_cite.styles.base import (
     StyleDetectionScore,
     StyleDetectionSignals,
 )
-from camp_cite.styles.harvard_ctr._authors import given_initials, is_ctr_film_or_tv_title_led
+from camp_cite.styles.harvard_ctr._authors import (
+    _demote_surname_particles,
+    given_initials,
+    is_ctr_film_or_tv_title_led,
+)
 
 _AUTHOR_AND_RE: Final[re.Pattern[str]] = re.compile(r"\band\b")
 _AUTHOR_AMP_RE: Final[re.Pattern[str]] = re.compile(r"&")
@@ -118,22 +122,6 @@ def _is_ctr_roman_case_line(text: str) -> bool:
     return looks_like_legal_reference_line(text) or bool(_CASE_V_HEAD_RE.search(text[:220]))
 
 
-def _demote_particles(family: str) -> tuple[str, str]:
-    """Demote lowercase surname particles (e.g. ``van der Berg`` -> ``berg``, ``De Vries`` stays ``de vries``)."""
-    words = family.split()
-    if len(words) <= 1:
-        return (fold_sort_text(family), "")
-    idx = 0
-    while idx < len(words) - 1 and is_surname_particle(words[idx]):
-        idx += 1
-    if idx == 0:
-        return (fold_sort_text(family), "")
-    return (
-        fold_sort_text(" ".join(words[idx:])),
-        fold_sort_text(" ".join(words[:idx])),
-    )
-
-
 def is_ctr_title_led_without_author(card: SourceCard) -> bool:
     """True when Cite Them Right treats an audiovisual card as title-led without authors."""
     stype = normalize_source_type(card.source_type)
@@ -204,7 +192,7 @@ def ctr_reference_sort_author_key(author_slot: str) -> tuple[Any, ...]:
             if c.is_organisation:
                 tuples.append((fold_sort_text(strip_sort_prefix(c.literal or c.family)), "", ""))
             else:
-                main, particle = _demote_particles(strip_sort_prefix(c.family))
+                main, particle = _demote_surname_particles(strip_sort_prefix(c.family))
                 tuples.append((main, particle, fold_sort_text(given_initials(c.given))))
         count = 4 if (has_et_al and len(tuples) < 4) else len(tuples)
         return (tuples[0], count, tuple(tuples[1:]))

@@ -53,18 +53,6 @@ LEGACY_DUPLICATE_GROUPS: frozenset[tuple[tuple[str, str], ...]] = frozenset(
             ("src/camp_cite/styles/harvard_au/_common.py", "is_general_ai_tool"),
         ),
         (
-            ("src/camp_cite/styles/apa7/_extended.py", "_format_case_law_apa"),
-            ("src/camp_cite/styles/harvard_au/_extended.py", "_format_case_law_unsw"),
-        ),
-        (
-            ("src/camp_cite/styles/apa7/_extended.py", "_jurisdiction_is_obvious"),
-            ("src/camp_cite/styles/harvard_ctr/_extended.py", "_jurisdiction_is_obvious"),
-        ),
-        (
-            ("src/camp_cite/styles/harvard_ctr/_audit.py", "_demote_particles"),
-            ("src/camp_cite/styles/harvard_ctr/_authors.py", "_demote_surname_particles"),
-        ),
-        (
             ("src/decision_model/cache.py", "_is_allowed_os_link"),
             ("src/essay_ui/resources.py", "_is_allowed_os_link"),
         ),
