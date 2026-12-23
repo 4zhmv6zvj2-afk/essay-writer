@@ -1183,17 +1183,6 @@ def run_downloads(
     return _finish_run(essay_id, state, fetched=fetched, skipped=skipped)
 
 
-def _fetch_bucket(url: str, getter: Fetch) -> tuple[str, bytes]:
-    if not _http_url(url):
-        return "empty", b""
-    try:
-        with _host_lock(_url_host(url)):
-            status, content_type, body = getter(url)
-    except _FETCH_ERRORS:
-        return "empty", b""
-    return classify_download(status, content_type, body), body or b""
-
-
 def _invoke_fetch(
     url: str,
     getter: Fetch,
