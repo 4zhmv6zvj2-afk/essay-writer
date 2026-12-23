@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 160_501
+MAX_TOTAL_SRC_LINES: int = 160_438
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -26,20 +26,20 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/engine.py": 1838,
     "src/camp_cite/names.py": 980,
     "src/camp_cite/styles/_parse_common.py": 1626,
-    "src/camp_cite/styles/apa7/__init__.py": 900,
-    "src/camp_cite/styles/apa7/_common.py": 887,
+    "src/camp_cite/styles/apa7/__init__.py": 862,
+    "src/camp_cite/styles/apa7/_common.py": 781,
     "src/camp_cite/styles/apa7/_extended.py": 1008,
     "src/camp_cite/styles/apa7/_format.py": 727,
     "src/camp_cite/styles/apa7/_parse.py": 574,
     "src/camp_cite/styles/base.py": 638,
-    "src/camp_cite/styles/harvard_au/__init__.py": 916,
-    "src/camp_cite/styles/harvard_au/_common.py": 674,
+    "src/camp_cite/styles/harvard_au/__init__.py": 878,
+    "src/camp_cite/styles/harvard_au/_common.py": 562,
     "src/camp_cite/styles/harvard_au/_extended.py": 919,
     "src/camp_cite/styles/harvard_au/_parse.py": 1143,
-    "src/camp_cite/styles/harvard_ctr/__init__.py": 787,
+    "src/camp_cite/styles/harvard_ctr/__init__.py": 777,
     "src/camp_cite/styles/harvard_ctr/_audit.py": 563,
     "src/camp_cite/styles/harvard_ctr/_authors.py": 1607,
-    "src/camp_cite/styles/harvard_ctr/_common.py": 602,
+    "src/camp_cite/styles/harvard_ctr/_common.py": 561,
     "src/camp_cite/styles/harvard_ctr/_extended.py": 961,
     "src/camp_cite/styles/harvard_ctr/_parse.py": 684,
     "src/camp_cite/styles/harvard_ctr/_runs.py": 543,
