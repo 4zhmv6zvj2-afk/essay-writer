@@ -565,5 +565,9 @@ def test_extract_acm_edge_folio_allows_download_in_title_and_rejects_banners() -
         "Terms of Access   14:5",
         "DOI: 10.1145/1234567   14:5",
         "This content was downloaded from JSTOR   14:5",
+        "Article downloaded: 14:5",
+        "PDF downloaded 2024-05-01 14:5",
+        "Retrieved 2024-05-01 14:5",
+        "Archive retrieved: 2024-05-01 14:5",
     ):
         assert extract_acm_edge_folio(banner, total_pages=20) is None, banner

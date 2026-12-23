@@ -322,17 +322,32 @@ def resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
     return node_exe, js_entry
 
 
+def _is_valid_cmd_exe(raw: str) -> bool:
+    if not raw or any(ord(ch) < 32 for ch in raw):
+        return False
+    candidate = Path(raw)
+    try:
+        return (
+            candidate.is_absolute()
+            and candidate.name.casefold() == "cmd.exe"
+            and not is_link(candidate)
+            and not has_symlink_ancestor(candidate)
+            and candidate.is_file()
+        )
+    except OSError:
+        return False
+
+
 def _safe_comspec() -> str:
     comspec_raw = (os.environ.get("ComSpec") or "").strip()
-    if not comspec_raw or has_control_chars(comspec_raw):
-        return "cmd.exe"
-    comspec_path = Path(comspec_raw)
-    try:
-        if is_link(comspec_path) or has_symlink_ancestor(comspec_path):
-            return "cmd.exe"
-    except OSError:
-        return "cmd.exe"
-    return comspec_raw
+    if _is_valid_cmd_exe(comspec_raw):
+        return comspec_raw
+    sys_root = (os.environ.get("SystemRoot") or "").strip()
+    if sys_root and not any(ord(ch) < 32 for ch in sys_root):
+        fallback = str(Path(sys_root) / "System32" / "cmd.exe")
+        if _is_valid_cmd_exe(fallback):
+            return fallback
+    return "cmd.exe"
 
 
 def prepare_dsh_cli_argv(cli: Path, args: list[str]) -> list[str]:

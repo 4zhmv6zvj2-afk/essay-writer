@@ -290,7 +290,13 @@ def read_regular_pdf_bytes(
     """Read a regular non-symlink PDF via O_NOFOLLOW and fstat within ``max_bytes``."""
     if is_link(target):
         raise OSError(f"{target.name} cannot be a symlink.")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
     fd = os.open(target, flags)
     try:
         st = os.fstat(fd)
@@ -310,6 +316,8 @@ def read_regular_pdf_bytes(
             if total > max_bytes:
                 raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
             chunks.append(chunk)
+        if require_nonempty and total == 0:
+            raise OSError(f"{target.name} is empty.")
         return b"".join(chunks)
     finally:
         os.close(fd)
@@ -323,7 +331,9 @@ def _format_part_limit(limit: int) -> str:
 
 def _read_chop_source_bytes(target: Path) -> tuple[bytes | None, dict[str, Any] | None]:
     try:
-        refuse_absolute_symlink_chain(target.parent)
+        refuse_absolute_symlink_chain(target)
+        if not target.is_absolute():
+            refuse_absolute_symlink_chain(Path.cwd())
         return read_regular_pdf_bytes(target, max_bytes=MAX_PAGE_IMAGE_PDF_BYTES), None
     except OSError as exc:
         gap = {

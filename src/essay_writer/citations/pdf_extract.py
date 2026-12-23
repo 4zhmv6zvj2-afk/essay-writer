@@ -92,9 +92,9 @@ def streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
         end_pos = body.find(b"endstream", raw_start)
         if end_pos == -1:
             break
-        raw = body[raw_start:end_pos].rstrip(b"\r\n")
         header = body[max(0, start_kw - 200) : start_kw]
         if b"FlateDecode" in header:
+            raw = body[raw_start:end_pos].rstrip(b"\r\n")
             cap = min(MAX_STREAM_BYTES, remaining)
             try:
                 decompressor = zlib.decompressobj()
@@ -102,7 +102,10 @@ def streams(body: bytes, *, budget: list[int] | None = None) -> list[bytes]:
             except zlib.error:
                 raw = raw[:cap]
         else:
-            raw = raw[:remaining]
+            trimmed_end = end_pos
+            while trimmed_end > raw_start and body[trimmed_end - 1] in (10, 13):
+                trimmed_end -= 1
+            raw = body[raw_start : min(trimmed_end, raw_start + remaining)]
         active_budget[0] = max(0, active_budget[0] - len(raw))
         chunks.append(raw)
         pos = end_pos + len(b"endstream")

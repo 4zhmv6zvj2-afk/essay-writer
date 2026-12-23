@@ -634,9 +634,11 @@ def _strip_yaml_comment(line: str) -> str:
             if ch == '"':
                 quote = None
         elif ch in {"'", '"'}:
-            quote = ch
+            if i == 0 or line[i - 1] in (" ", "\t", ":", "[", ",", "{"):
+                quote = ch
         elif ch == "#":
-            return line[:i]
+            if i == 0 or line[i - 1] in (" ", "\t"):
+                return line[:i]
         i += 1
     return line
 

@@ -16,7 +16,11 @@ from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers
 from essay_writer.citations.pdf_folio_verify import printed_numbers_by_page
 from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
 from essay_writer.citations.pdf_metadata import article_number_in
-from essay_writer.citations.pdf_slice import read_confined_pdf_bytes, slice_pdf_page_bytes
+from essay_writer.citations.pdf_slice import (
+    read_confined_pdf_bytes,
+    slice_pdf_page_bytes,
+    strip_verified_pdf_stream_bodies,
+)
 from essay_writer.workspace.known_paths import research_file
 
 MAX_PAGE_IMAGE_SIDE = 5000
@@ -161,7 +165,10 @@ def extract_printed_page_visual_metrics(
     ]
     pdf_data = read_confined_pdf_bytes(target, essay_id=essay_id)
     visual_by_idx = (
-        _inspect_pdf_pages_visual_objects(pdf_data, mapped_indices) if pdf_data is not None else {}
+        _inspect_pdf_pages_visual_objects(pdf_data, mapped_indices)
+        if pdf_data is not None
+        and not has_pdf_encrypt_name(strip_verified_pdf_stream_bodies(pdf_data))
+        else {}
     )
 
     metrics_map: dict[str, tuple[int, int, float, bool]] = {}
@@ -257,7 +264,7 @@ def render_pdf_page_png_bytes(
     if isinstance(max_png_bytes, bool) or not isinstance(max_png_bytes, int) or max_png_bytes <= 0:
         return None
     data = read_confined_pdf_bytes(path, essay_id=essay_id)
-    if data is None or has_pdf_encrypt_name(data):
+    if data is None or has_pdf_encrypt_name(strip_verified_pdf_stream_bodies(data)):
         return None
 
     doc = None

@@ -463,7 +463,7 @@ def slice_pdf_page_bytes(
     if isinstance(max_pdf_bytes, bool) or not isinstance(max_pdf_bytes, int) or max_pdf_bytes <= 0:
         return None
     data = read_confined_pdf_bytes(path, essay_id=essay_id)
-    if data is None or has_pdf_encrypt_name(data):
+    if data is None or has_pdf_encrypt_name(strip_verified_pdf_stream_bodies(data)):
         return None
 
     src_doc = None

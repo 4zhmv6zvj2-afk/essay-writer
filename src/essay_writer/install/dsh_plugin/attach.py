@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -26,28 +27,37 @@ from .validation import (
 )
 
 _DSH_CLI_TIMEOUT_SECONDS: Final[int] = 120
-_PROFILE_LOCK_MARKERS: Final[tuple[str, ...]] = (
-    "profile lock",
-    "lockfile",
-    "lock file",
-    "locked",
-    "ebusy",
-    "resource busy",
-    "already in use",
-    "in use",
-    "electron",
-    "desktop app",
-    "quit deepseek",
-    "close deepseek",
-    "another instance",
-    "currently running",
-    "is running",
+_PROFILE_LOCK_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:"
+    r"profile lock"
+    r"|lockfile"
+    r"|lock file"
+    r"|locked"
+    r"|lock violation"
+    r"|error_lock_violation"
+    r"|sharing violation"
+    r"|error_sharing_violation"
+    r"|being used by another process"
+    r"|ebusy"
+    r"|ewouldblock"
+    r"|sqlite_busy"
+    r"|resource busy"
+    r"|already in use"
+    r"|in use"
+    r"|electron"
+    r"|desktop app"
+    r"|quit deepseek"
+    r"|close deepseek"
+    r"|another instance"
+    r"|currently running"
+    r"|is running"
+    r")\b",
+    re.IGNORECASE,
 )
 
 
 def _looks_like_profile_lock(text: str) -> bool:
-    lowered = text.casefold()
-    return any(marker in lowered for marker in _PROFILE_LOCK_MARKERS)
+    return _PROFILE_LOCK_RE.search(text) is not None
 
 
 def _profile_symlink_error(home: Path, profile: str) -> str | None:

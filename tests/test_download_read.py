@@ -561,3 +561,49 @@ def test_pdf_extract_streams_accounts_uncompressed_payloads_against_budget() -> 
     )
     capped_no_budget = pdf_extract.streams(huge_raw + huge_raw)
     assert sum(len(s) for s in capped_no_budget) == pdf_extract.MAX_DOC_STREAM_BYTES
+
+
+def test_chop_pdf_refuses_relative_path_under_symlinked_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_dir = tmp_path / "real_cwd"
+    real_dir.mkdir()
+    pdf_path = real_dir / "pair.pdf"
+    pdf_path.write_bytes(_pdf_with("First") + _pdf_with("Second"))
+
+    linked_cwd = tmp_path / "linked_cwd"
+    linked_cwd.symlink_to(real_dir, target_is_directory=True)
+
+    monkeypatch.chdir(real_dir)
+    real_cwd = Path.cwd
+    monkeypatch.setattr(Path, "cwd", lambda: linked_cwd)
+    res_linked = chop_pdf(Path("pair.pdf"), limit=80)
+    assert res_linked["ok"] is False
+    assert res_linked["parts"] == []
+    assert list(real_dir.glob("*-read-parts")) == []
+
+    monkeypatch.setattr(Path, "cwd", real_cwd)
+    res_real = chop_pdf(Path("pair.pdf"), limit=80)
+    assert res_real["ok"] is True
+
+
+def test_read_regular_pdf_bytes_rejects_fifo_and_concurrent_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sys
+
+    from essay_writer.citations import pdf_slice
+
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo_pdf = tmp_path / "pipe.pdf"
+        os.mkfifo(fifo_pdf)
+        with pytest.raises(OSError, match="regular file"):
+            pdf_gaps.read_regular_pdf_bytes(fifo_pdf)
+        assert pdf_slice.read_confined_pdf_bytes(fifo_pdf, essay_id=None) is None
+
+    small_pdf = tmp_path / "trunc.pdf"
+    small_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    monkeypatch.setattr(os, "read", lambda _fd, _n: b"")
+    with pytest.raises(OSError, match="empty"):
+        pdf_gaps.read_regular_pdf_bytes(small_pdf, require_nonempty=True)
+    assert pdf_slice.read_confined_pdf_bytes(small_pdf, essay_id=None) is None

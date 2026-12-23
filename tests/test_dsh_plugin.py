@@ -1167,7 +1167,10 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
 
     # 5. Fallback .cmd execution without sibling node.exe: rejects batch metacharacters & uses ComSpec /d /s /c.
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
-    monkeypatch.setenv("ComSpec", "C:\\Windows\\System32\\cmd.exe")
+    fake_comspec = tmp_path / "System32" / "cmd.exe"
+    fake_comspec.parent.mkdir(parents=True)
+    fake_comspec.write_text("exe\n", encoding="utf-8")
+    monkeypatch.setenv("ComSpec", str(fake_comspec))
     solo_dir = tmp_path / "solo cmd dir"
     solo_dir.mkdir()
     solo_cmd = solo_dir / "dsh.cmd"
@@ -1176,7 +1179,7 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     argv_safe = dsh_plugin_cli.prepare_dsh_cli_argv(
         solo_cmd, ["plugin", "--profile", "desktop", "add", str(tmp_path / "my bundle")]
     )
-    assert argv_safe[:4] == ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c"]
+    assert argv_safe[:4] == [str(fake_comspec), "/d", "/s", "/c"]
     assert argv_safe[4].startswith('""') and argv_safe[4].endswith('""')
     assert f'"{solo_cmd}"' in argv_safe[4]
 
@@ -1754,6 +1757,10 @@ def test_attach_dsh_profile_lock_markers_avoid_false_positives() -> None:
         "lockfile exists at profile dir",
         "resource busy or locked",
         "Quit DeepSeek Harness before adding plugins",
+        "SQLITE_BUSY: database is locked",
+        "ERROR_SHARING_VIOLATION: being used by another process",
+        "ERROR_LOCK_VIOLATION",
+        "EWOULDBLOCK",
     ):
         assert _looks_like_profile_lock(locked_msg) is True, locked_msg
 
@@ -1762,6 +1769,10 @@ def test_attach_dsh_profile_lock_markers_avoid_false_positives() -> None:
         "package-lock.json parse failed",
         "deadlock detected in npm registry",
         "running postinstall hook failed with exit code 1",
+        "plugin user rejected install",
+        "request blocked by proxy",
+        "workspace unlocked successfully",
+        "electronic mail notification failed",
     ):
         assert _looks_like_profile_lock(unrelated_msg) is False, unrelated_msg
 
@@ -1805,6 +1816,24 @@ def test_dsh_reviewer_enabled_ignores_yaml_comments(tmp_path: Path) -> None:
 
     assert dsh_reviewer_enabled(tmp_path / "missing") is True
 
+    unquoted_hash_dir = tmp_path / "unquoted-hash"
+    unquoted_hash_dir.mkdir()
+    (unquoted_hash_dir / "cordis.patch.yml").write_text(
+        "- insert:\n    - command: /opt/tool#v1/essay_reviewer\n",
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(unquoted_hash_dir) is True
+
+    apostrophe_dir = tmp_path / "apostrophe"
+    apostrophe_dir.mkdir()
+    (apostrophe_dir / "cordis.patch.yml").write_text(
+        "- insert:\n"
+        "    - note: it's active # essay_reviewer\n"
+        '      size: 24" display # essay-writer-reviewer-mcp\n',
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(apostrophe_dir) is False
+
 
 def test_prepare_dsh_cli_argv_rejects_symlinked_comspec(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1839,6 +1868,38 @@ def test_prepare_dsh_cli_argv_rejects_symlinked_comspec(
     monkeypatch.setenv("ComSpec", str(sym_dir / "cmd.exe"))
     argv_sym_dir = dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])
     assert argv_sym_dir[0] == "cmd.exe"
+
+    monkeypatch.setenv("ComSpec", "cmd.exe")
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    monkeypatch.setenv("ComSpec", "relative/cmd.exe")
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    non_cmd = real_dir / "evil.exe"
+    non_cmd.write_text("exe\n", encoding="utf-8")
+    monkeypatch.setenv("ComSpec", str(non_cmd))
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    monkeypatch.setenv("ComSpec", f"{real_cmd}\x07")
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    sys_root = tmp_path / "winroot"
+    fallback_cmd = sys_root / "System32" / "cmd.exe"
+    fallback_cmd.parent.mkdir(parents=True)
+    fallback_cmd.write_text("exe\n", encoding="utf-8")
+    monkeypatch.setenv("SystemRoot", str(sys_root))
+    monkeypatch.setenv("ComSpec", str(non_cmd))
+    assert dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == str(
+        fallback_cmd
+    )
 
 
 def test_dsh_bundle_helpers_do_not_accept_unused_which_param() -> None:
