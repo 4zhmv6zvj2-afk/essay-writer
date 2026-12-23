@@ -125,7 +125,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/word/docx_ooxml.py": 517,
     "src/essay_writer/word/docx_primitives.py": 1415,
     "src/essay_writer/word/essay_draft.py": 1225,
-    "src/essay_writer/word/render.py": 1991,
+    "src/essay_writer/word/render.py": 1626,
     "src/essay_writer/word/track_changes.py": 524,
     "src/essay_writer/word/writing_sheet.py": 814,
     "src/essay_writer/word/writing_sheet_extract.py": 684,
