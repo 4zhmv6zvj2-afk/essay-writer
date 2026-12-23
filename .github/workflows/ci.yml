@@ -135,6 +135,9 @@ jobs:
       - name: Compartment boundary linter
         if: matrix.python-version == '3.12'
         run: python tools/check_compartments.py
+      - name: File size ratchet
+        if: matrix.python-version == '3.12'
+        run: python tools/check_file_sizes.py
       - name: DSH Node bridge and launcher tests
         if: matrix.python-version == '3.12'
         run: |
