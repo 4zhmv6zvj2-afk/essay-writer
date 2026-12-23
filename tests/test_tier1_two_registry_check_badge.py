@@ -1257,6 +1257,8 @@ def test_is_pinned_registry_url_guards(
         (float("nan"), 5.0),
         (float("inf"), 5.0),
         (float("-inf"), 5.0),
+        (10**400, 5.0),
+        (-(10**400), 5.0),
         (True, 5.0),
     ],
 )
@@ -1264,6 +1266,63 @@ def test_clamp_registry_timeout_bounds(raw: Any, expected: float) -> None:
     from essay_writer.research import registry_check
 
     assert registry_check.clamp_registry_timeout(raw) == expected
+
+
+def test_registry_fetch_json_handles_extreme_timeout_and_recursion_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    from essay_writer.research import registry_check, search
+
+    seen_timeouts: list[float] = []
+
+    def _capture_open(url: str, **kwargs: Any) -> safe_url.Response:
+        seen_timeouts.append(kwargs["timeout"])
+        return _fake_response({"message": {"title": ["Ok"]}})
+
+    monkeypatch.setattr(safe_url, "open_url", _capture_open)
+    payload, err = registry_check.registry_fetch_json(
+        "https://api.crossref.org/works/10.1000/ok",
+        allowed_hosts=registry_check.CROSSREF_ALLOWED_HOSTS,
+        path_prefix="/works/",
+        timeout_seconds=10**400,
+        registry_name="Crossref",
+    )
+    assert err is None and payload == {"message": {"title": ["Ok"]}}
+    assert seen_timeouts == [5.0]
+
+    deep = ("[" * 2000 + "]" * 2000).encode("utf-8")
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: safe_url.Response(200, {}, deep),
+    )
+    deep_payload, _deep_err = registry_check.registry_fetch_json(
+        "https://api.crossref.org/works/10.1000/deep",
+        allowed_hosts=registry_check.CROSSREF_ALLOWED_HOSTS,
+        path_prefix="/works/",
+        timeout_seconds=5.0,
+        registry_name="Crossref",
+    )
+    assert deep_payload is None
+
+    def _boom(_s: Any, **_kw: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(json, "loads", _boom)
+    rec_payload, rec_err = registry_check.registry_fetch_json(
+        "https://api.crossref.org/works/10.1000/rec",
+        allowed_hosts=registry_check.CROSSREF_ALLOWED_HOSTS,
+        path_prefix="/works/",
+        timeout_seconds=5.0,
+        registry_name="Crossref",
+    )
+    assert rec_payload is None and rec_err is not None and "Crossref:" in rec_err
+    assert search._refusal_detail(400, b"{}") == "HTTP 400"
+    assert safe_url.is_quota_cap_body(b'{"error": "quota"}') is False
+    with pytest.raises(search.LookupRefused, match="did not return JSON"):
+        search._get_json("https://api.openalex.org/works")
 
 
 def test_two_registry_doi_mismatch_and_title_search_parity(

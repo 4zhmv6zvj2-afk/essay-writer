@@ -586,7 +586,7 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
         code = codes[0] if codes else "not-in-sources"
         return refuse(
             code,
-            str(issues[0].get("reason") or ""),
+            str(issues[0].get("reason") or "") if issues else "",
             next="Fix the source issue noted above, then try this research step again.",
             issues=issues,
             invent_forbid="refuse" if code == "not-in-sources" else "pass",
@@ -620,19 +620,18 @@ def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _batch_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
     """Report all collected validation issues together, keeping existing codes and first reason."""
-    if any(item.get("code") == "cross-essay" for item in issues):
-        code = "cross-essay"
-    else:
-        code = str(issues[0].get("code") or "not-in-sources")
-    has_source_refusal = any(
-        item.get("code") in {"not-in-sources", "cross-essay"} for item in issues
+    first = issues[0] if issues else {}
+    has_cross = any(item.get("code") == "cross-essay" for item in issues)
+    code = "cross-essay" if has_cross else str(first.get("code") or "not-in-sources")
+    has_not_in = code == "not-in-sources" or any(
+        item.get("code") == "not-in-sources" for item in issues
     )
     return refuse(
         code,
-        str(issues[0].get("reason") or ""),
+        str(first.get("reason") or ""),
         next="Fix the source issue noted above, then try this research step again.",
         issues=issues,
-        invent_forbid="refuse" if has_source_refusal else "pass",
+        invent_forbid="refuse" if has_cross or has_not_in else "pass",
     )
 
 
