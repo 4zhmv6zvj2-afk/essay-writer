@@ -17,7 +17,7 @@ from essay_writer.citations.pdf_gaps import (
 )
 from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
 from essay_writer.workspace.known_paths import research_file
-from essay_writer.workspace.paths import refuse_absolute_symlink_chain
+from essay_writer.workspace.paths import is_link, refuse_absolute_symlink_chain, workspace_root
 
 FORBIDDEN_SLICE_PDF_TOKENS_RE = re.compile(
     rb"/(?:Metadata|PieceInfo|AA|JavaScript|JS|OpenAction|Launch|RichMedia|"
@@ -47,22 +47,21 @@ _PDF_COMMENT_END_RE = re.compile(rb"[\r\n]")
 def read_confined_pdf_bytes(path: Path, *, essay_id: str | None = None) -> bytes | None:
     """Safely read a regular non-symlink PDF under MAX_PAGE_IMAGE_PDF_BYTES with optional essay confinement."""
     target = Path(path)
-    if target.is_symlink() or target.suffix.lower() != ".pdf":
-        return None
-    if essay_id:
+    for check_relative in (True, False):
+        if is_link(target) or target.suffix.lower() != ".pdf":
+            return None
+        try:
+            refuse_absolute_symlink_chain(target)
+            if check_relative and not target.is_absolute():
+                refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
+        except OSError:
+            return None
+        if not (check_relative and essay_id):
+            break
         allowed = research_file(essay_id, str(target))
         if allowed is None:
             return None
         target = allowed
-        if target.is_symlink() or target.suffix.lower() != ".pdf":
-            return None
-    else:
-        try:
-            refuse_absolute_symlink_chain(target)
-            if not target.is_absolute():
-                refuse_absolute_symlink_chain(Path.cwd())
-        except OSError:
-            return None
 
     try:
         data = read_regular_pdf_bytes(

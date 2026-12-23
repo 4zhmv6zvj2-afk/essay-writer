@@ -336,3 +336,105 @@ def test_bare_refuse_records_incident_with_empty_tool_and_stage(workspace) -> No
     assert len(framed) == 1
     assert framed[0]["tool"] == ""
     assert framed[0]["stage"] == ""
+
+
+def test_operator_event_strips_ansi_and_control_chars_and_debug_tail_refuses_symlinks(
+    workspace,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    emit(
+        {
+            "tool": "essay_health",
+            "reason": "ok\x1b[31mRED\x1b[0m\x07\x1b]0;spoof\x07done",
+            "stderr": "sk-or-v1-\x1b[32mAbCdEfGh12345678\x1b[0m",
+        }
+    )
+    row = _rows(ml_events_path())[0]
+    assert "\x1b" not in row["reason"]
+    assert "\x07" not in row["reason"]
+    assert "spoof" not in row["reason"]
+    assert "RED" in row["reason"]
+    assert "sk-or-v1" not in row["stderr"]
+    assert "[redacted]" in row["stderr"]
+
+    # Pre-existing raw ANSI/control chars in ml-events.jsonl are stripped on tail stdout.
+    live = ml_events_path()
+    live.write_text(
+        json.dumps(
+            {
+                "t": "2026-01-01T00:00:00+00:00",
+                "tool": "essay_health",
+                "reason": "hi\x1b[31mX\x1b[0m\x07\x1b]0;title\x07!",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert debug_tail() == 0
+    out = capsys.readouterr().out
+    assert "\x1b" not in out
+    assert "\x07" not in out
+    assert "title" not in out
+
+    # Symlink live file is refused (exit 1, nothing printed).
+    secret = workspace / "outside.jsonl"
+    secret.write_text(live.read_text(encoding="utf-8"), encoding="utf-8")
+    live.unlink()
+    live.symlink_to(secret)
+    assert debug_tail() == 1
+    assert capsys.readouterr().out == ""
+
+    # Broken symlink live file is refused (exit 1).
+    live.unlink()
+    live.symlink_to(workspace / "does-not-exist.jsonl")
+    assert debug_tail() == 1
+    assert capsys.readouterr().out == ""
+
+    # Symlink rotated file is refused (exit 1).
+    live.unlink()
+    live.write_text(secret.read_text(encoding="utf-8"), encoding="utf-8")
+    rotated = live.with_name("ml-events.jsonl.1")
+    rotated.symlink_to(secret)
+    assert debug_tail() == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_read_bytes_nofollow_refuses_fifo_nonblocking_and_windows_symlink(
+    workspace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+    import sys
+
+    from essay_writer.diagnostics import operator_event
+    from essay_writer.diagnostics.log_io import read_bytes_nofollow
+
+    secret = workspace / "target.jsonl"
+    secret.write_text('{"tool":"essay_health"}\n', encoding="utf-8")
+    link = workspace / "link.jsonl"
+    link.symlink_to(secret)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "O_NOFOLLOW", 0, raising=False)
+        with pytest.raises(OSError, match="symlink"):
+            read_bytes_nofollow(link)
+
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo = workspace / "pipe.jsonl"
+        os.mkfifo(fifo)
+
+        def _timeout(_signum: int, _frame: object) -> None:
+            raise TimeoutError("read_bytes_nofollow blocked on FIFO")
+
+        old_handler = signal.signal(signal.SIGALRM, _timeout)
+        signal.alarm(2)
+        try:
+            with pytest.raises(OSError):
+                read_bytes_nofollow(fifo)
+            assert operator_event._read(fifo) is None
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)

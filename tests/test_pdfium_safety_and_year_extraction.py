@@ -6,6 +6,7 @@ import json
 import os
 import struct
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -138,6 +139,18 @@ def test_pdfium_lock_is_held_around_text_extraction_and_page_image(
     assert lock.locked() is False
 
 
+def _read_bytes_retry(path: Path, timeout: float = 0.5) -> bytes:
+    """Retry brief Windows PermissionError while a concurrent replace_bytes updates the file."""
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return path.read_bytes()
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
 def test_concurrent_pdf_text_extraction_and_page_image_stress(workspace: Path) -> None:
     """Concurrent multi-thread text extraction and page_image rendering succeed without PDFium errors."""
     module = "THR1001AA"
@@ -188,7 +201,7 @@ def test_concurrent_pdf_text_extraction_and_page_image_stress(workspace: Path) -
                     assert res["page"] == page_num
                     assert res["page_count"] == 3
                     png = work_dir(seq) / "page-images" / f"paper-{pdf_idx}-p{page_num}.png"
-                    raw = png.read_bytes()
+                    raw = _read_bytes_retry(png)
                     assert raw[:8] == b"\x89PNG\r\n\x1a\n"
                     w, h = struct.unpack(">II", raw[16:24])
                     assert w > 0 and h > 0
@@ -201,6 +214,53 @@ def test_concurrent_pdf_text_extraction_and_page_image_stress(workspace: Path) -
             fut.result()
 
     assert errors == []
+
+
+def test_concurrent_page_image_different_dpis_never_tear_png_and_meta(workspace: Path) -> None:
+    """Concurrent page_image calls at different DPIs serialize cache IO without tearing png/meta."""
+    module = "THR1002AA"
+    seq = open_sequence(module)
+    folder = uploads_dir(seq)
+    folder.mkdir(parents=True, exist_ok=True)
+    pdf = folder / "shared.pdf"
+    pdf.write_bytes(_standard_pages_pdf([["Shared page 1 content."]]))
+
+    dpis = (90, 120, 150, 180, 210, 240)
+    barrier = threading.Barrier(len(dpis))
+    errors: list[BaseException] = []
+
+    def _worker(dpi: int) -> None:
+        try:
+            barrier.wait(timeout=10)
+            for _ in range(4):
+                res = essay_originals(
+                    seq,
+                    action="page_image",
+                    locator=f"uploads/{module}/{pdf.name}",
+                    page=1,
+                    dpi=dpi,
+                )
+                assert res["ok"] is True, res
+                assert res["dpi"] == dpi
+        except BaseException as exc:
+            errors.append(exc)
+
+    with ThreadPoolExecutor(max_workers=len(dpis)) as pool:
+        futures = [pool.submit(_worker, dpi) for dpi in dpis]
+        for fut in futures:
+            fut.result()
+
+    assert errors == []
+    out_dir = work_dir(seq) / "page-images"
+    png_path = out_dir / "shared-p1.png"
+    meta_path = out_dir / ".shared-p1.meta.json"
+    raw = _read_bytes_retry(png_path)
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n"
+    png_w, png_h = struct.unpack(">II", raw[16:24])
+    meta = json.loads(_read_bytes_retry(meta_path).decode("utf-8"))
+    assert meta["width"] == png_w
+    assert meta["height"] == png_h
+    assert meta["dpi"] in dpis
 
 
 def test_normalize_page_text_removes_pdfium_soft_hyphen_bytes(tmp_path: Path) -> None:

@@ -826,3 +826,31 @@ def test_student_chat_path_cloud_workspace_does_not_leak_windows_drive_paths(
     assert "alice" not in docs_win.casefold()
     assert "C:" not in docs_win
     assert docs_win == "Documents/draft.docx"
+
+
+def test_workspace_files_refuses_windows_junction_component(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """workspace/files.py refuses Windows NTFS junctions identically to known_paths/paths."""
+    from essay_writer.workspace import files
+
+    essay_id = "MOD1011AA-1"
+    paths.work_dir(essay_id).mkdir(parents=True, exist_ok=True)
+    upload_base = paths.uploads_dir(essay_id)
+    junc_dir = upload_base / "junc"
+    junc_dir.mkdir(parents=True, exist_ok=True)
+    note = junc_dir / "paper.txt"
+    note.write_text("content", encoding="utf-8")
+    pdf_file = junc_dir / "paper.pdf"
+    pdf_file.write_bytes(b"%PDF-1.4\n")
+
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+    monkeypatch.setattr(Path, "is_junction", lambda self: self == junc_dir, raising=False)
+
+    res = files.essay_originals(essay_id, action="read", name="junc/paper.txt", kind="upload")
+    assert res.get("ok") is False
+    assert res.get("refused") == "files"
+    target, _stem, err = files._resolve_page_image_locator(essay_id, "junc/paper.pdf")
+    assert target is None
+    assert err is not None and err.get("refused") == "files"
+    assert paths.path_has_symlink_from(note, upload_base) is True

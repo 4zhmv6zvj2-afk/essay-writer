@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 160_473
+MAX_TOTAL_SRC_LINES: int = 160_491
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -59,17 +59,17 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/citations/not_in_sources.py": 903,
     "src/essay_writer/citations/pdf_folio_extract.py": 1057,
     "src/essay_writer/citations/pdf_metadata.py": 826,
-    "src/essay_writer/citations/pdf_slice.py": 513,
+    "src/essay_writer/citations/pdf_slice.py": 512,
     "src/essay_writer/citations/textutil.py": 788,
     "src/essay_writer/citations/writer_markers.py": 1290,
     "src/essay_writer/decisions/adapter.py": 846,
-    "src/essay_writer/decisions/audit_cache.py": 1306,
+    "src/essay_writer/decisions/audit_cache.py": 1305,
     "src/essay_writer/decisions/claim_audit.py": 2180,
     "src/essay_writer/decisions/plan_audit.py": 773,
     "src/essay_writer/decisions/provenance_store.py": 876,
-    "src/essay_writer/diagnostics/debug_log.py": 554,
+    "src/essay_writer/diagnostics/debug_log.py": 538,
     "src/essay_writer/diagnostics/incident.py": 584,
-    "src/essay_writer/diagnostics/operator_event.py": 797,
+    "src/essay_writer/diagnostics/operator_event.py": 784,
     "src/essay_writer/diagnostics/redaction.py": 690,
     "src/essay_writer/domain/claim_audit.py": 1382,
     "src/essay_writer/domain/consistency.py": 1433,
@@ -130,7 +130,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/word/writing_sheet.py": 792,
     "src/essay_writer/word/writing_sheet_extract.py": 684,
     "src/essay_writer/workspace/durable.py": 1065,
-    "src/essay_writer/workspace/files.py": 955,
+    "src/essay_writer/workspace/files.py": 945,
     "src/essay_writer/workspace/paths.py": 1527,
     "src/essay_writer/workspace/sequence_handoff.py": 1488,
     "src/essay_writer/workspace/setup_store.py": 541,
