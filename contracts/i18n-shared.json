@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "supportedLangs": ["en", "zh-HK", "zh-CN"],
+  "defaultLang": "en",
+  "normalizationRules": {
+    "stripControlAndBidiCodePoints": [
+      "U+0000..U+001F",
+      "U+007F..U+009F",
+      "U+061C",
+      "U+200E",
+      "U+200F",
+      "U+202A..U+202E",
+      "U+2066..U+2069"
+    ],
+    "steps": [
+      "stripControlAndBidi",
+      "trim",
+      "lowercase",
+      "replaceUnderscoreWithHyphen"
+    ],
+    "zh-HK": {
+      "exact": [
+        "zh-hk",
+        "yue",
+        "zh-hant",
+        "zh-hant-hk",
+        "zh-hant-tw",
+        "zh-hant-mo",
+        "zh-tw",
+        "zh-mo"
+      ],
+      "prefixes": ["yue-"]
+    },
+    "zh-CN": {
+      "exact": [
+        "zh-cn",
+        "zh-hans",
+        "zh-hans-cn",
+        "zh-sg",
+        "zh-hans-sg"
+      ],
+      "prefixes": []
+    }
+  },
+  "normalizationVectors": [
+    { "name": "null_input", "input": null, "expected": "en" },
+    { "name": "empty_string", "input": "", "expected": "en" },
+    { "name": "english_exact", "input": "en", "expected": "en" },
+    { "name": "english_gb", "input": "en-GB", "expected": "en" },
+    { "name": "zh_hk_exact", "input": "zh-HK", "expected": "zh-HK" },
+    { "name": "zh_hk_underscore", "input": "zh_HK", "expected": "zh-HK" },
+    { "name": "zh_hant_exact", "input": "zh-Hant", "expected": "zh-HK" },
+    { "name": "zh_hant_hk", "input": "zh-Hant-HK", "expected": "zh-HK" },
+    { "name": "zh_hant_tw", "input": "zh-Hant-TW", "expected": "zh-HK" },
+    { "name": "zh_tw", "input": "zh-TW", "expected": "zh-HK" },
+    { "name": "zh_mo", "input": "zh-MO", "expected": "zh-HK" },
+    { "name": "yue_exact", "input": "yue", "expected": "zh-HK" },
+    { "name": "yue_hk_prefix", "input": "yue-HK", "expected": "zh-HK" },
+    { "name": "zh_cn_exact", "input": "zh-CN", "expected": "zh-CN" },
+    { "name": "zh_cn_underscore", "input": "zh_cn", "expected": "zh-CN" },
+    { "name": "zh_hans_exact", "input": "zh-Hans", "expected": "zh-CN" },
+    { "name": "zh_hans_cn", "input": "zh-Hans-CN", "expected": "zh-CN" },
+    { "name": "zh_hans_sg", "input": "zh-Hans-SG", "expected": "zh-CN" },
+    { "name": "zh_sg", "input": "zh-SG", "expected": "zh-CN" },
+    { "name": "bidi_and_control_wrapped_zh_hk", "input": " \u202ezh-HK\u0000 ", "expected": "zh-HK" },
+    { "name": "unknown_locale_fallback", "input": "fr-FR", "expected": "en" }
+  ],
+  "sharedGlossary": {
+    "appTitle": { "en": "Essay Writer", "zh-HK": "Essay Writer", "zh-CN": "Essay Writer" },
+    "cancel": { "en": "Cancel", "zh-HK": "取消", "zh-CN": "取消" },
+    "cited": { "en": "Cited", "zh-HK": "已引用", "zh-CN": "已引用" },
+    "copied": { "en": "Copied", "zh-HK": "已複製", "zh-CN": "已复制" },
+    "copy": { "en": "Copy", "zh-HK": "複製", "zh-CN": "复制" },
+    "edit": { "en": "Edit", "zh-HK": "編輯", "zh-CN": "编辑" },
+    "openPdf": { "en": "Open PDF", "zh-HK": "開啟 PDF", "zh-CN": "打开 PDF" },
+    "refresh": { "en": "Refresh", "zh-HK": "重新整理", "zh-CN": "刷新" },
+    "reviewer": { "en": "Reviewer", "zh-HK": "審閱", "zh-CN": "审阅" },
+    "save": { "en": "Save", "zh-HK": "儲存", "zh-CN": "保存" },
+    "saved": { "en": "Saved", "zh-HK": "已儲存", "zh-CN": "已保存" },
+    "section": { "en": "Section", "zh-HK": "章節", "zh-CN": "章节" },
+    "skip": { "en": "Skip", "zh-HK": "略過", "zh-CN": "跳过" }
+  }
+}
