@@ -53,8 +53,6 @@ from essay_writer.mcp.server_vnext import (
 from essay_writer.store.sequence_db import ManuscriptHashMismatchError, SequenceStore
 from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir, sequence_dir
 
-REPO = Path(__file__).resolve().parents[1]
-
 
 def _make_contract() -> AssignmentContract:
     return AssignmentContract(
@@ -754,7 +752,7 @@ def test_free_edit_refuses_invalid_section_id_and_invalid_hash(
         assert exc_hash.value.code == "invalid-input"
 
 
-def test_free_edit_mcp_visibility_schema_dispatch_reviewer_and_dsh_sync(
+def test_free_edit_mcp_visibility_schema_dispatch_and_reviewer_isolation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Model-visible tool counts stay strictly 7 writer + 1 reviewer.
@@ -794,16 +792,6 @@ def test_free_edit_mcp_visibility_schema_dispatch_reviewer_and_dsh_sync(
             },
             spec.input_schema,
         )
-
-    # DSH host.mjs and client.cjs stay in sync with WRITER_APP_TOOL_NAMES.
-    host_src = (
-        REPO / "src" / "essay_writer" / "install" / "dsh_plugin" / "assets" / "host.mjs"
-    ).read_text(encoding="utf-8")
-    client_src = (
-        REPO / "src" / "essay_writer" / "install" / "dsh_plugin" / "assets" / "client.cjs"
-    ).read_text(encoding="utf-8")
-    assert '"essay_ui_draft_save_section"' in host_src
-    assert '"essay_ui_draft_save_section"' in client_src
 
     ws = setup_workspace(tmp_path, monkeypatch)
     _store, saved, _seq_folder = _seed_project(ws)

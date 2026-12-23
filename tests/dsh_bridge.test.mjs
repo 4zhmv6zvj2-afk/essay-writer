@@ -438,12 +438,26 @@ test("callAppTool handles registrations/get fallback, execute/call binding, McpT
     true,
   );
 
-  // 6. essay_ui_delete_archived is allowlisted with INTERACTIVE_TOOL_CALL_TIMEOUT_MS (165s).
+  // 6. essay_ui_delete_archived and essay_ui_draft_save_section are allowlisted.
   assert.equal(hostPlugin.ALLOWED_APP_TOOLS.has("essay_ui_delete_archived"), true);
+  assert.equal(hostPlugin.ALLOWED_APP_TOOLS.has("essay_ui_draft_save_section"), true);
+  assert.equal(
+    hostPlugin.validateToolCallPayload({
+      name: "essay_ui_draft_save_section",
+      arguments: {
+        essay_id: "URB7010-1",
+        section_id: "sec-1",
+        expected_ir_sha256: "a".repeat(64),
+        markdown: "Valid prose.",
+      },
+    }).ok,
+    true,
+  );
   assert.equal(hostPlugin.TOOL_CALL_TIMEOUT_MS, 30_000);
   assert.equal(hostPlugin.INTERACTIVE_TOOL_CALL_TIMEOUT_MS, 165_000);
   const clientSrc = await (await import("node:fs/promises")).readFile(CLIENT_ASSET_PATH, "utf8");
   assert.equal(clientSrc.includes('"essay_ui_delete_archived"'), true);
+  assert.equal(clientSrc.includes('"essay_ui_draft_save_section"'), true);
 });
 
 // ---------------------------------------------------------------------------
