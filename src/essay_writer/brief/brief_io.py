@@ -128,22 +128,6 @@ def _decode_brief_fallback(path: Path) -> str:
     return ""
 
 
-def brief_path(essay_id: str) -> Path | None:
-    """First non-empty brief file (``brief.md``, ``brief.txt``, ``brief.docx``, ``brief.pdf``) on disk."""
-    for folder in candidate_brief_folders(essay_id):
-        if folder.is_symlink() or not folder.is_dir():
-            continue
-        for name in _BRIEF_READ_ORDER:
-            if name not in BRIEF_NAMES:
-                continue
-            path = folder / name
-            if not safe_folder_and_file(folder, path):
-                continue
-            if path.is_file() and path.stat().st_size > 0:
-                return path
-    return None
-
-
 def module_brief_text(essay_id: str) -> str:
     """Text of the module brief file. Empty when the slot is empty."""
     return _read_module_brief(essay_id)

@@ -1035,20 +1035,6 @@ def custom_cover_value(label: str, pack: dict[str, Any]) -> str | None:
     return None
 
 
-def _cover_line_present(lines: list[str], text: str) -> bool:
-    """True when an exact cover line or the same assignment title is already printed."""
-    wanted = text.strip()
-    if not wanted:
-        return False
-    folded = wanted.casefold()
-    for line in lines:
-        if line.strip() == wanted:
-            return True
-        if line.strip().casefold() == folded:
-            return True
-    return False
-
-
 def _present_text(value: object) -> str:
     """Stored cover text. Whitespace is empty and is not a registration number."""
     if value in (None, "", False):
@@ -1343,32 +1329,6 @@ def cover_lines_from_record(
     return with_registration_line(lines, spec, pack)
 
 
-def ensure_house_cover_lines_from_resolved(
-    resolved: ResolvedCoverSpec,
-    lines: list[str],
-) -> list[str]:
-    """Module or sequence id, assignment title, and report word count when the brief stayed silent."""
-    record = resolved.record
-    if record.get("active") is True and record.get("mapped") is False:
-        return lines
-    lock = record.get("lock")
-    if lock not in {None, "thesis", "purpose_and_scope"}:
-        return lines
-    out = list(lines)
-    if resolved.sequence_label and not _cover_line_present(out, resolved.sequence_label):
-        out.append(resolved.sequence_label)
-    if resolved.assignment_title and not _cover_line_present(out, resolved.assignment_title):
-        out.append(resolved.assignment_title)
-    if lock in {None, "purpose_and_scope"} and not any(
-        item.startswith(("Word count:", "Counted words:")) for item in out
-    ):
-        if resolved.counted_words is not None:
-            out.append(f"Word count: {resolved.counted_words}")
-        else:
-            out.append("Word count:")
-    return out
-
-
 def registration_cover_line(spec: dict[str, Any], pack: dict[str, Any]) -> str | None:
     """The registration line when the brief asks and a number is already stored."""
     if not spec.get("registration"):
@@ -1412,30 +1372,6 @@ def layout_spec(text: str) -> dict[str, Any]:
     if _JUSTIFY.search(text):
         spec["justify"] = True
     return spec
-
-
-def missing_cover_fields_from_resolved(resolved: ResolvedCoverSpec) -> list[str]:
-    """Required cover fields with no stored value. Custom labels use title_page_fields."""
-    if resolved.record.get("mapped") is False or not isinstance(
-        resolved.record.get("title_page"), dict
-    ):
-        return []
-    spec = resolved.spec
-    missing: list[str] = []
-    if spec.get("registration") and not resolved.registration_number:
-        missing.append("registration number")
-    if "module_title" in resolved.fields and not resolved.module_title:
-        missing.append("module title")
-    if "module_code" in resolved.fields and not resolved.module_code:
-        missing.append("module code")
-    if "assignment_title" in resolved.fields and not resolved.assignment_title:
-        missing.append("assignment title")
-    if "word_count" in resolved.fields and resolved.counted_words is None:
-        missing.append("word count")
-    for label, value in resolved.custom_fields:
-        if not value:
-            missing.append(label.lower())
-    return missing
 
 
 def blocked_identity_keys_from_record(

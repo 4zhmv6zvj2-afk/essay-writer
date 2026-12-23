@@ -381,41 +381,8 @@ def test_resolvers_oa_url_unpaywall_and_merge_retraction(monkeypatch: pytest.Mon
     assert merged["retraction_doi"] == "10.1000/retract"
 
 
-def test_cover_spec_house_lines_and_registration_line() -> None:
-    """cover_spec fills house cover defaults when brief is silent and skips unmapped active briefs."""
-    base_kwargs: dict[str, Any] = {
-        "brief": "",
-        "spec": {},
-        "fields": (),
-        "stated_values": (),
-        "module_title": "Maritime Logistics",
-        "module_code": "MAR1001AA",
-        "sequence_label": "MAR1001AA-1",
-        "assignment_title": "Port Resilience",
-        "registration_number": "",
-        "student_name": "",
-        "counted_words": 1950,
-        "stated_words": None,
-        "custom_fields": (),
-    }
-    unmapped = cover_spec.ResolvedCoverSpec(
-        record={"active": True, "mapped": False, "lock": "purpose_and_scope"}, **base_kwargs
-    )
-    assert cover_spec.ensure_house_cover_lines_from_resolved(unmapped, ["Custom"]) == ["Custom"]
-
-    report_resolved = cover_spec.ResolvedCoverSpec(
-        record={"active": True, "mapped": True, "lock": "purpose_and_scope"}, **base_kwargs
-    )
-    out = cover_spec.ensure_house_cover_lines_from_resolved(report_resolved, [])
-    assert "MAR1001AA-1" in out
-    assert "Port Resilience" in out
-    assert "Word count: 1950" in out
-
-    no_count = cover_spec.ResolvedCoverSpec(
-        record={"active": False, "lock": None}, **{**base_kwargs, "counted_words": None}
-    )
-    assert "Word count:" in cover_spec.ensure_house_cover_lines_from_resolved(no_count, [])
-
+def test_cover_spec_registration_line() -> None:
+    """cover_spec emits a registration line only when requested and supplied."""
     assert (
         cover_spec.registration_cover_line({"registration": False}, {"student_number": "123"})
         is None
