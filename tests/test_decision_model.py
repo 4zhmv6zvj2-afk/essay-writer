@@ -1651,8 +1651,27 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
 
     # Free detection: :free suffix or finite non-bool zero prompt & completion pricing.
     assert is_free_openrouter_model("vendor/new-decider:free") is True
+    assert (
+        is_free_openrouter_model("vendor/model:free", {"prompt": "0", "completion": "0.0"}) is True
+    )
     assert is_free_openrouter_model("vendor/zero", {"prompt": "0", "completion": "0.0"}) is True
     assert is_free_openrouter_model("vendor/zero-num", {"prompt": 0, "completion": 0.0}) is True
+    # Explicit pricing overrides :free suffix so billed/dynamic/underflow models are never treated as free.
+    assert (
+        is_free_openrouter_model("vendor/model:free", {"prompt": "0.005", "completion": "0.01"})
+        is False
+    )
+    assert (
+        is_free_openrouter_model("vendor/model:free", {"prompt": "-1", "completion": "-1"}) is False
+    )
+    assert (
+        is_free_openrouter_model("vendor/model:free", {"prompt": "1e-400", "completion": "0"})
+        is False
+    )
+    assert (
+        is_free_openrouter_model("vendor/model:free", {"prompt": " 0", "completion": "0"}) is False
+    )
+    assert is_free_openrouter_model("vendor/model:free", "bad") is False  # type: ignore[arg-type]
     # Dynamic router (-1), negative, NaN/Inf, bool, missing, or nonzero pricing rejected.
     for bad_pricing in (
         None,
@@ -1696,10 +1715,24 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
     assert free == ("vendor/free-a:free", "vendor/free-zero")
     assert paid == ("vendor/paid-a", "vendor/router")
 
-    # Malformed or oversized catalogs fail closed.
+    # A :free-suffixed model with explicit nonzero pricing is classified as paid, not free.
+    sneaky_paid = json.dumps(
+        {
+            "data": [
+                {
+                    "id": "vendor/sneaky:free",
+                    "pricing": {"prompt": "0.001", "completion": "0"},
+                }
+            ]
+        }
+    ).encode("utf-8")
+    assert parse_openrouter_decision_models(sneaky_paid) == ((), ("vendor/sneaky:free",))
+
+    # Malformed, deeply nested, or oversized catalogs fail closed.
     assert parse_openrouter_decision_models(b"not-json") == ((), ())
     assert parse_openrouter_decision_models(b'{"data": "bad"}') == ((), ())
     assert parse_openrouter_decision_models(b"[" * 10) == ((), ())
+    assert parse_openrouter_decision_models(b"[" * 2000 + b"]" * 2000) == ((), ())
     assert parse_openrouter_decision_models(b" " * (MAX_OPENROUTER_CATALOG_BYTES + 1)) == ((), ())
 
     # /api/v1/key parser
@@ -1734,6 +1767,7 @@ def test_openrouter_catalog_parsers_and_security_vectors() -> None:
         b'{"data":{"is_free_tier":"false","limit_remaining":5}}',
         b"{}",
         (f'{{"data":{{"is_free_tier":false,"limit_remaining":{10**400}}}}}').encode("ascii"),
+        (f'{{"data":{{"is_free_tier":false,"limit_remaining":{"9" * 5000}}}}}').encode("ascii"),
     ):
         assert parse_openrouter_key_has_credits(bad_key) is None
 

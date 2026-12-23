@@ -6,6 +6,7 @@ import json
 import math
 import threading
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from decision_model.types import (
@@ -53,29 +54,52 @@ def _parse_json_dict(raw_body: bytes, *, max_bytes: int) -> dict[str, Any] | Non
         return None
     try:
         payload = json.loads(raw_body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         return None
     return payload if isinstance(payload, dict) else None
+
+
+def _is_exact_zero_price(value: object) -> bool:
+    """True only when ``value`` represents an exact finite zero price (no float underflow)."""
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value == 0
+    if isinstance(value, float):
+        return math.isfinite(value) and value == 0.0
+    if isinstance(value, str):
+        if not value or any(ch.isspace() for ch in value) or "_" in value:
+            return False
+        try:
+            dec = Decimal(value)
+        except (InvalidOperation, ValueError, ArithmeticError):
+            return False
+        return dec.is_finite() and dec == 0
+    return False
 
 
 def is_free_openrouter_model(
     model_id: str,
     pricing: Mapping[str, Any] | None = None,
 ) -> bool:
-    """True when ``model_id`` ends with ``:free`` or has finite zero prompt & completion pricing.
+    """True when ``pricing`` proves exact zero cost, or (without pricing) ``:free`` suffix.
 
-    Negative dynamic router pricing (e.g. ``-1``), booleans, NaN/Inf, and malformed values
-    are strictly rejected.
+    Explicit ``pricing`` always takes precedence over the ``:free`` suffix so a model
+    carrying nonzero, negative (``-1`` dynamic router), subnormal (``1e-400``), or malformed
+    pricing is never treated as free.
     """
-    if isinstance(model_id, str) and model_id.endswith(":free"):
-        return True
-    if not isinstance(pricing, Mapping):
-        return False
-    prompt = _finite_number(pricing.get("prompt"), allow_str=True)
-    completion = _finite_number(pricing.get("completion"), allow_str=True)
-    if prompt is None or completion is None:
-        return False
-    return prompt == 0.0 and completion == 0.0
+    raw_pricing: object = pricing
+    if raw_pricing is not None:
+        if not isinstance(raw_pricing, Mapping):
+            return False
+        if "prompt" in raw_pricing or "completion" in raw_pricing:
+            return (
+                "prompt" in raw_pricing
+                and "completion" in raw_pricing
+                and _is_exact_zero_price(raw_pricing["prompt"])
+                and _is_exact_zero_price(raw_pricing["completion"])
+            )
+    return isinstance(model_id, str) and model_id.endswith(":free")
 
 
 def parse_openrouter_decision_models(
@@ -108,8 +132,7 @@ def parse_openrouter_decision_models(
         ):
             continue
         seen.add(mid)
-        raw_pricing = item.get("pricing")
-        pricing = raw_pricing if isinstance(raw_pricing, Mapping) else None
+        pricing = item.get("pricing") if "pricing" in item else None
         if is_free_openrouter_model(mid, pricing):
             free.append(mid)
         else:
