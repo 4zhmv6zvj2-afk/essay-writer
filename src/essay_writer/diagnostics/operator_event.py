@@ -19,6 +19,11 @@ from pathlib import Path
 from typing import Required, TypedDict
 
 from essay_writer.diagnostics import redaction
+from essay_writer.diagnostics.log_io import (
+    read_bytes_nofollow,
+    read_json_lines_nofollow,
+    strip_terminal_controls,
+)
 from essay_writer.diagnostics.redaction import (
     DEBUG_WIPE_TOOL,
     LOG_FILENAME,
@@ -31,7 +36,7 @@ from essay_writer.diagnostics.redaction import (
     secret_values,
 )
 from essay_writer.workspace.durable import atomic_replace, file_lock, harden_private_fd
-from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, work_dir
+from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, is_link, work_dir
 
 MAX_LINES = 200
 MAX_BYTES = 256 * 1024
@@ -205,7 +210,7 @@ def _essay_id(value: object) -> str | None:
 def _text(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(value.split())
+    cleaned = " ".join(strip_terminal_controls(value).split())
     return cleaned or None
 
 
@@ -310,10 +315,10 @@ def _over(payload: bytes) -> bool:
 
 
 def _read(path: Path) -> bytes | None:
-    if not path.is_file():
+    if not is_link(path) and not path.exists():
         return b""
     try:
-        return path.read_bytes()
+        return read_bytes_nofollow(path)
     except OSError:
         return None
 
@@ -330,7 +335,7 @@ def _can_append(debug_path: Path, events_path: Path) -> bool:
             continue
         rotated = LOG_ROTATED if live.name == LOG_FILENAME else EVENTS_ROTATED
         rotated_path = live.with_name(rotated)
-        if rotated_path.is_symlink():
+        if is_link(rotated_path):
             return False
         try:
             atomic_replace(live, rotated_path)
@@ -344,7 +349,7 @@ def _can_append(debug_path: Path, events_path: Path) -> bool:
 
 
 def _append_private_line(path: Path, line: str) -> None:
-    if path.is_symlink():
+    if is_link(path):
         raise OSError(f"Refusing to append to symlink log file: {path.name}")
     flags = (
         os.O_WRONLY
@@ -432,21 +437,6 @@ def emit(event: Mapping[str, object]) -> None:
         return
 
 
-def _json_lines(path: Path) -> list[dict[str, object]]:
-    text = path.read_text(encoding="utf-8")
-    rows: list[dict[str, object]] = []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(item, dict):
-            rows.append(item)
-    return rows
-
-
 def debug_tail(sequence: str | None = None, limit: int = TAIL_LIMIT) -> int:
     """Print recent rendered lines. Does not enable debug or create a file.
 
@@ -455,19 +445,21 @@ def debug_tail(sequence: str | None = None, limit: int = TAIL_LIMIT) -> int:
     """
     found = _essay_id(sequence) if isinstance(sequence, str) else None
     live = redaction.debug_log_path(found).parent / ML_EVENTS_FILENAME
-    if not live.exists():
+    if not is_link(live) and not live.exists():
         return 0
-    if not live.is_file():
+    if is_link(live) or not live.is_file():
         return 1
     try:
-        rows = _json_lines(live)
+        rows = read_json_lines_nofollow(live)
     except (OSError, UnicodeError):
         return 1
     if len(rows) < limit:
         rotated = live.with_name(EVENTS_ROTATED)
+        if is_link(rotated):
+            return 1
         if rotated.is_file():
             try:
-                older = _json_lines(rotated)
+                older = read_json_lines_nofollow(rotated)
             except (OSError, UnicodeError):
                 return 1
             need = limit - len(rows)
@@ -476,7 +468,7 @@ def debug_tail(sequence: str | None = None, limit: int = TAIL_LIMIT) -> int:
     else:
         window = rows[-limit:]
     for row in window:
-        line = redact_text(render(row))
+        line = strip_terminal_controls(redact_text(render(row)))
         if line:
             sys.stdout.write(line + "\n")
     return 0

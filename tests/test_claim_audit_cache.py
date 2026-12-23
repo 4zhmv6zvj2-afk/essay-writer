@@ -2947,3 +2947,29 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     assert provenance_store.summarize_decision_check_details(bad_d, ir_sha256=sha_a) is None
     assert not (bad_d / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
     assert not (bad_d / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
+
+
+@pytest.mark.parametrize(
+    ("secret", "leaked_prefix", "offset"),
+    [
+        ("sk-or-v1-AbCdEfGh1234567890", "sk-or-v1", 12),
+        ("alice.secret@example.com", "alice.secr", 14),
+        ("/Users/alice_secret/Documents/thesis.pdf", "/Users", 10),
+        ("https://alice:supersecretpassword123@example.org/paper.pdf", "https://alic", 16),
+    ],
+)
+def test_scrub_audit_text_redacts_secrets_straddling_pre_limit_boundary(
+    secret: str,
+    leaked_prefix: str,
+    offset: int,
+) -> None:
+    """Secrets, emails, paths, and credential URLs straddling pre_limit=4096 are redacted before clamping."""
+    max_chars = 500
+    pre_limit = max(max_chars * 2, 4096)
+    big_bearer = "Bearer " + ("A" * 3900)
+    pad = " " + ("x" * (pre_limit - len(big_bearer) - 1 - offset)) + " "
+    payload = big_bearer + pad + secret + " end"
+    cleaned = audit_cache.scrub_audit_text(payload, max_chars=max_chars)
+    assert leaked_prefix not in cleaned
+    assert secret not in cleaned
+    assert "Bearer [redacted]" in cleaned

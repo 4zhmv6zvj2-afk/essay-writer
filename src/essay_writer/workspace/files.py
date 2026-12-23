@@ -24,8 +24,10 @@ from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     confine,
     essay_dir,
+    is_link,
     kb1_module_dir,
     module_code,
+    path_has_symlink_from,
     relative,
     sequence_number,
     target_error,
@@ -79,22 +81,6 @@ def material_locators(essay_id: str) -> list[str]:
             if path.is_file():
                 locators.append(relative(path))
     return locators
-
-
-def _has_symlink_component(raw_target: Path, root: Path) -> bool:
-    """True if root or any path segment between root and raw_target is a symlink."""
-    try:
-        rel_parts = raw_target.relative_to(root).parts
-    except ValueError:
-        return True
-    cur = root
-    if cur.is_symlink():
-        return True
-    for part in rel_parts:
-        cur = cur / part
-        if cur.is_symlink():
-            return True
-    return False
 
 
 def _resolve_page_image_locator(
@@ -263,7 +249,7 @@ def _resolve_page_image_locator(
         rel_inside = "/".join(parts)
 
     raw_candidate = base.joinpath(*rel_inside.split("/"))
-    if _has_symlink_component(raw_candidate, base):
+    if path_has_symlink_from(raw_candidate, base):
         return (
             None,
             "",
@@ -418,7 +404,7 @@ def _render_pdf_page_image(
         resolved_dpi = dpi
 
     out_dir = work_dir(essay_id) / "page-images"
-    if out_dir.is_symlink() or _has_symlink_component(out_dir, work_dir(essay_id)):
+    if path_has_symlink_from(out_dir, work_dir(essay_id)):
         return refuse(
             "files",
             "That page-image folder cannot be a symlink.",
@@ -634,7 +620,7 @@ def _sequence_files(essay_id: str) -> list[dict[str, Any]]:
         rel = path.relative_to(base)
         if not _is_allowed_sequence_rel(rel.parts, essay_id):
             continue
-        if _has_symlink_component(path, base):
+        if path_has_symlink_from(path, base):
             continue
         found.append(
             {
@@ -743,7 +729,7 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
             str(exc),
             next="Choose a file inside this essay's folder, then try again.",
         )
-    if _has_symlink_component(raw_candidate, base) or path.is_symlink():
+    if path_has_symlink_from(raw_candidate, base) or is_link(path):
         return refuse(
             "files", "that file is not in this essay", next="Name a file that is in this essay."
         )
@@ -902,8 +888,8 @@ def essay_originals(
             next="Choose a file inside this essay's folder, then try again.",
         )
     if (
-        _has_symlink_component(raw_candidate, base)
-        or path.is_symlink()
+        path_has_symlink_from(raw_candidate, base)
+        or is_link(path)
         or path.name.casefold() in _EXCLUDED_FILES
     ):
         return refuse(

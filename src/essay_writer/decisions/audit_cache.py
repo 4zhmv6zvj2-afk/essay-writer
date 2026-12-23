@@ -25,7 +25,7 @@ from essay_writer.domain.claim_audit import (
     normalize_claim_verdict_label,
 )
 from essay_writer.domain.ir import AssignmentContract, EvidenceRecord
-from essay_writer.domain.source_relevance import sanitize_decision_text
+from essay_writer.domain.source_identity import sanitize_remote_text
 from essay_writer.workspace import durable
 from essay_writer.workspace.paths import ARCHIVED_NAME, is_link
 from essay_writer.workspace.paths import is_archived as _is_archived_essay
@@ -108,10 +108,9 @@ def scrub_audit_text(text: object, *, max_chars: int) -> str:
     """Scrub PII, secrets, paths, HTML/JATS, and BiDi/control chars while preserving academic tags."""
     if not isinstance(text, str) or not text or max_chars <= 0:
         return ""
-    pre_limit = max(max_chars * 2, 4096)
     cleaned = text
     for _ in range(3):
-        next_cleaned = sanitize_decision_text(cleaned, max_chars=pre_limit)
+        next_cleaned = sanitize_remote_text(cleaned)
         if not next_cleaned:
             return ""
         if next_cleaned == cleaned:
