@@ -24,7 +24,6 @@ import os
 import re
 import stat
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 from essay_writer.brief import brief_io as _brief_io
@@ -82,14 +81,9 @@ from essay_writer.citations.textutil import (
     word_band_from_brief_text,
 )
 from essay_writer.prompt_loader import text as prompt_text
-from essay_writer.workspace.durable import (
-    refuse_repo_write,
-    replace_text,
-)
 from essay_writer.workspace.paths import (
     SCHEME_NAMES,
     essay_dir,
-    module_code,
     work_dir,
     workspace_root,
 )
@@ -253,9 +247,7 @@ BAND_RANK = {
 
 # Spoken gap lines. The same sentences reach the chat from every seat, so they
 # live here as the one definition. Nothing is written back to the brief.
-FORMAT_UNREAD = "Format: I could not read a format from this brief."
 QUESTION_UNREAD = "Question: I could not read the assignment question from this brief."
-FORMAT_NAMED_ONE = "Format: the brief does not name one."
 QUESTION_NAMED_ONE = "Question: the brief does not name one."
 
 # A format word a reader can see in prose, and a task verb that sets the job.
@@ -361,19 +353,6 @@ def prose_has_format_signal(essay_id: str) -> bool:
     return bool(_FORMAT_WORD.search(text) or _TASK_VERB.search(text) or "?" in text)
 
 
-def format_gap_line(essay_id: str, format_value: object) -> str:
-    """The spoken format line. A named format speaks for itself.
-
-    An unset format with a visible signal in the prose says the read failed.
-    A brief that carries no signal at all keeps the older silent sentence.
-    """
-    if isinstance(format_value, str) and format_value.strip():
-        return f"Format: {format_value.strip()}."
-    if prose_has_format_signal(essay_id):
-        return FORMAT_UNREAD
-    return FORMAT_NAMED_ONE
-
-
 def question_gap_line(essay_id: str, question: object) -> str:
     """The spoken question line. A stored question is said in the student's words."""
     if isinstance(question, str) and question.strip():
@@ -381,61 +360,6 @@ def question_gap_line(essay_id: str, question: object) -> str:
     if prose_has_format_signal(essay_id):
         return QUESTION_UNREAD
     return QUESTION_NAMED_ONE
-
-
-def _scheme_percentages(essay_id: str) -> list[float]:
-    """Percentages printed on the module's mark scheme, in reading order."""
-    return [float(value) for value in PERCENT_RE.findall(_scheme_source(essay_id))]
-
-
-def _scheme_source(essay_id: str) -> str:
-    """Scheme text the spoken line reads: the filed scheme, then the brief.
-
-    A filed scheme is already a mark scheme. A brief may print its weights
-    under a mark scheme heading or under `Section weights:`, so both blocks
-    are read here. A block of percentages has no named band, which the shared
-    scheme reader treats as absent; this reader still sees it, which is how the
-    percentage sentence replaces the no-scheme sentence.
-    """
-    filed = _scheme_file(essay_id)
-    if filed:
-        return filed
-    brief = _brief_text(essay_id)
-    return (
-        _scheme_block(brief)
-        or _weights_block(brief)
-        or _tabular_weights_block(_brief_without_scheme(brief))
-    )
-
-
-def _band_search_text(scheme: str) -> str:
-    """The scheme with table pipes gone and each line stripped.
-
-    A band name often sits in a table row, where a leading pipe and padding
-    would stop a band pattern that starts at the line. Reading the same lines
-    with the pipes replaced and the edges trimmed finds that name. Nothing is
-    added, reordered, or invented.
-    """
-    lines = [line.replace("|", " ").strip() for line in scheme.splitlines()]
-    return "\n".join(lines)
-
-
-def percentage_weights_only(essay_id: str) -> bool:
-    """True when the scheme lists percentages but names no band and no range.
-
-    A scheme with a named band or a numeric range keeps today's reading, so
-    this returns False there. Nothing is invented from the percentages.
-    """
-    scheme = _scheme_source(essay_id)
-    if not scheme.strip():
-        return False
-    weights = _scheme_percentages(essay_id)
-    if not weights:
-        return False
-    if any(value <= 0 or value > 100 for value in weights):
-        return False
-    searchable = _band_search_text(scheme)
-    return _highest_band(searchable) is None and BAND_RANGE.search(searchable) is None
 
 
 def _read(path, essay_id: str | None = None) -> str:
@@ -603,93 +527,6 @@ def _line_is_ambiguous_format(line: str) -> bool:
         if len(kinds) > 1:
             return True
     return False
-
-
-def _read_regular_utf8_nofollow(path: Path) -> str:
-    """Read a regular non-symlink UTF-8 file using O_NOFOLLOW; return '' on symlink or error."""
-    if path.is_symlink() or path.parent.is_symlink():
-        return ""
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    try:
-        fd = os.open(path, flags)
-    except OSError:
-        return ""
-    chunks: list[bytes] = []
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return ""
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            chunks.append(chunk)
-    except OSError:
-        return ""
-    finally:
-        os.close(fd)
-    try:
-        return b"".join(chunks).decode("utf-8")
-    except UnicodeDecodeError:
-        return ""
-
-
-def extract_marking_table(essay_id: str) -> str:
-    """Copy a brief-only mark table to marking-table.md. Return that copy.
-
-    Refuses symlinks so a symlinked ``marking-table.md`` (or parent folder) is
-    never read or overwritten.
-    """
-
-    span = marking_table_span(_brief_io.module_brief_text(essay_id))
-    if not span:
-        return ""
-    folder = essay_dir(module_code(essay_id))
-    path = folder / "marking-table.md"
-    if folder.is_symlink() or path.is_symlink():
-        return ""
-    refuse_repo_write(path)
-    if not path.is_file():
-        replace_text(path, span, mkdir=True)
-    return _read_regular_utf8_nofollow(path)
-
-
-def top_column_quote(scheme: str, label: str) -> str:
-    """The printed top-column label, plus the cells under it when a table has them."""
-    if not label:
-        return ""
-    rows = [line for line in scheme.splitlines() if line.strip().startswith("|")]
-    if len(rows) < 2:
-        return label
-    header = [cell.strip() for cell in rows[0].strip().strip("|").split("|")]
-    index = None
-    for place, cell in enumerate(header):
-        if (
-            label.casefold() in re.sub(r"\s+", "", cell).casefold()
-            or label.casefold() in cell.casefold()
-        ):
-            index = place
-            break
-    if index is None:
-        return label
-    cells: list[str] = []
-    for row in rows[1:]:
-        cols = [cell.strip() for cell in row.strip().strip("|").split("|")]
-        if index >= len(cols):
-            continue
-        cell = cols[index]
-        if not cell or set(cell) <= set("-: "):
-            continue
-        cells.append(cell)
-    printed = header[index]
-    if not cells:
-        return printed
-    return f"{printed}. " + "; ".join(cells)
 
 
 def _clean_label_text(text: str) -> str:
@@ -1158,22 +995,6 @@ def assignment_requirements(essay_id: str) -> dict[str, Any]:
 def study_defaults_allowed(essay_id: str) -> bool:
     """Studied module tables apply in daily use only, not when a brief or scheme is active."""
     return read_assignment(essay_id).get("active") is not True
-
-
-def assignment_silence_gaps(essay_id: str) -> list[str]:
-    """Gap sentences when a brief or scheme is on the module but silent on a requirement."""
-    record = read_assignment(essay_id)
-    if record.get("active") is not True:
-        return []
-    gaps: list[str] = []
-    if not record.get("format"):
-        gaps.append(format_gap_line(essay_id, record.get("format")))
-    if not record.get("question"):
-        gaps.append(question_gap_line(essay_id, record.get("question")))
-    band = record.get("word_band")
-    if not (isinstance(band, dict) and band):
-        gaps.append("Word band: the brief does not name one.")
-    return gaps
 
 
 _BRIEF_META = "brief-meta.json"
