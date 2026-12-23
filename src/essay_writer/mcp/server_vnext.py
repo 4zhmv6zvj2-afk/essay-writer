@@ -26,6 +26,7 @@ from mcp.shared.exceptions import MCPError
 from essay_ui import UI_SOURCES_MIME, UI_SOURCES_URI, load_sources_html
 from essay_writer import __version__
 from essay_writer.domain.ir import PendingAction
+from essay_writer.domain.progress import ProgressReporter
 from essay_writer.engine.compiler import compile_deliverables
 from essay_writer.engine.fsm import resume_status
 from essay_writer.engine.research_ops import ResearchProviders
@@ -51,6 +52,10 @@ from essay_writer.mcp.confirm_mw import (
     load_roll_forward_action,
     parse_elicitation_response,
     supports_elicitation,
+)
+from essay_writer.mcp.progress import (
+    build_request_progress_reporter,
+    run_sync_with_progress,
 )
 from essay_writer.mcp.schemas import (
     ALL_WRITER_TOOL_NAMES,
@@ -611,9 +616,15 @@ async def _maybe_resolve_with_elicitation(
     client_capabilities: Mapping[str, Any] | None,
     session: Any | None,
     related_request_id: Any | None,
+    progress_reporter: ProgressReporter | None = None,
 ) -> types.CallToolResult:
     """Invoke live MCP Form Elicitation for staged previews when supported, with durable fallback."""
-    pending, tx_kind, err_result = _load_staged_pending(result, arguments=arguments)
+    pending, tx_kind, err_result = await run_sync_with_progress(
+        progress_reporter,
+        _load_staged_pending,
+        result,
+        arguments=arguments,
+    )
     if err_result is not None:
         return err_result
     if pending is None or not isinstance(result.structured_content, Mapping):
@@ -655,7 +666,9 @@ async def _maybe_resolve_with_elicitation(
             data=updated_data,
         )
 
-    return resolve_staged_tx(
+    return await run_sync_with_progress(
+        progress_reporter,
+        resolve_staged_tx,
         tool=tool_name,
         action=action_name,
         essay_id=essay_id,
@@ -679,9 +692,12 @@ async def dispatch_writer_tool_async(
     protocol_version: str | None = None,
     session: Any | None = None,
     related_request_id: Any | None = None,
+    progress_reporter: ProgressReporter | None = None,
 ) -> types.CallToolResult:
     """Async writer dispatcher supporting live MCP Form Elicitation with durable fallback."""
-    result = dispatch_writer_tool(
+    result = await run_sync_with_progress(
+        progress_reporter,
+        dispatch_writer_tool,
         name,
         arguments,
         client_capabilities=client_capabilities,
@@ -693,6 +709,7 @@ async def dispatch_writer_tool_async(
         client_capabilities=client_capabilities,
         session=session,
         related_request_id=related_request_id,
+        progress_reporter=progress_reporter,
     )
 
 
@@ -897,23 +914,31 @@ def build_vnext_writer_server() -> Server[Any]:
         protocol_version = _extract_protocol_version(ctx)
         session = getattr(ctx, "session", None)
         request_id = getattr(ctx, "request_id", None)
+        progress_reporter = build_request_progress_reporter(ctx)
         if _uses_mrtr_elicitation(protocol_version):
             if params.input_responses is not None:
-                return _resolve_mrtr_resumption(
+                return await run_sync_with_progress(
+                    progress_reporter,
+                    _resolve_mrtr_resumption,
                     tool_name=params.name,
                     arguments=params.arguments,
                     request_state=params.request_state,
                     input_responses=params.input_responses,
                 )
-            result = dispatch_writer_tool(
+            result = await run_sync_with_progress(
+                progress_reporter,
+                dispatch_writer_tool,
                 params.name,
                 params.arguments,
                 client_capabilities=caps,
                 protocol_version=protocol_version,
             )
             if supports_elicitation(caps):
-                pending, _tx_kind, err_result = _load_staged_pending(
-                    result, arguments=params.arguments
+                pending, _tx_kind, err_result = await run_sync_with_progress(
+                    progress_reporter,
+                    _load_staged_pending,
+                    result,
+                    arguments=params.arguments,
                 )
                 if err_result is not None:
                     return err_result
@@ -927,6 +952,7 @@ def build_vnext_writer_server() -> Server[Any]:
             protocol_version=protocol_version,
             session=session,
             related_request_id=request_id,
+            progress_reporter=progress_reporter,
         )
 
     server = Server(
@@ -951,7 +977,7 @@ def build_vnext_reviewer_server() -> Server[Any]:
     ) -> types.ListToolsResult:
         return types.ListToolsResult(tools=list(REVIEWER_TOOL_SPECS))
 
-    async def _on_call_tool(_ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
+    async def _on_call_tool(ctx: Any, params: types.CallToolRequestParams) -> types.CallToolResult:
         if params.name in ALL_WRITER_TOOL_NAMES:
             raise MCPError(
                 types.INVALID_PARAMS,
@@ -973,7 +999,13 @@ def build_vnext_reviewer_server() -> Server[Any]:
         refused = _reject_wire_db_path(params.name, params.arguments)
         if refused is not None:
             return refused
-        return dispatch_reviewer_tool(params.name, params.arguments)
+        progress_reporter = build_request_progress_reporter(ctx)
+        return await run_sync_with_progress(
+            progress_reporter,
+            dispatch_reviewer_tool,
+            params.name,
+            params.arguments,
+        )
 
     server = Server(
         name="essay-reviewer",

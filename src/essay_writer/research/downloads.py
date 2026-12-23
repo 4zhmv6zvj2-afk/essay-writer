@@ -37,6 +37,7 @@ from typing import Any
 
 from essay_writer import __version__
 from essay_writer.citations.pdf_gaps import PART_LIMIT, chop_pdf, pdf_magic, readable_pdf
+from essay_writer.domain.progress import report_progress
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
     rank_and_filter_candidates,
@@ -827,6 +828,19 @@ def _run_work_loop(
     )
     run_bytes = 0
     saved_new_pdf = False
+    total_work = len(work)
+    paper_word = "paper" if total_work == 1 else "papers"
+
+    def _emit_checked(checked_count: int) -> None:
+        if total_work <= 0:
+            return
+        saved_count = len(paper_urls)
+        pdf_word = "PDF" if saved_count == 1 else "PDFs"
+        report_progress(
+            checked_count,
+            total_work,
+            f"Checked {checked_count} of {total_work} {paper_word} ({saved_count} {pdf_word} saved)",
+        )
 
     def _mark_retries_if_all_exhausted(saw_exhausted: bool) -> None:
         if state.get("stopped") or saved_new_pdf or not saw_exhausted:
@@ -863,11 +877,13 @@ def _run_work_loop(
             if url in paper_urls:
                 seen.add(url)
                 next_idx += 1
+                _emit_checked(next_idx)
                 continue
             if attempts.get(url, 0) >= MAX_ATTEMPTS:
                 seen.add(url)
                 saw_exhausted = True
                 next_idx += 1
+                _emit_checked(next_idx)
                 continue
             bucket, body, reason, http_status, bytes_read = _fetch_candidate_with_fallbacks(
                 candidate,
@@ -901,6 +917,7 @@ def _run_work_loop(
                 break
             seen.add(url)
             next_idx += 1
+            _emit_checked(next_idx)
             if should_break:
                 break
         _mark_retries_if_all_exhausted(saw_exhausted)
@@ -941,11 +958,13 @@ def _run_work_loop(
             if url in paper_urls:
                 seen.add(url)
                 next_idx += 1
+                _emit_checked(next_idx)
                 continue
             if attempts.get(url, 0) >= MAX_ATTEMPTS:
                 seen.add(url)
                 saw_exhausted = True
                 next_idx += 1
+                _emit_checked(next_idx)
                 continue
             reason: str | None
             if not _http_url(url):
@@ -982,6 +1001,7 @@ def _run_work_loop(
                 return
             seen.add(url)
             next_idx += 1
+            _emit_checked(next_idx)
             if should_break:
                 stopped_loop = True
                 return

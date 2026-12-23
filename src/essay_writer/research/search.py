@@ -28,6 +28,7 @@ from essay_writer.decisions.provenance_store import record_decision_provenance_r
 from essay_writer.decisions.rerank import rerank_search_candidates
 from essay_writer.diagnostics import redaction as debug_log
 from essay_writer.diagnostics.incident import note
+from essay_writer.domain.progress import report_progress
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
     find_uncovered_terms,
@@ -1431,6 +1432,7 @@ def _build_floor_card(
     resume = _resume_cursor(essay_id, question)
     if resume:
         seen_cursors.add(resume)
+    report_progress(1, 3, "Searching academic databases for sources")
     oa_results, cs_results = _run_initial_searches(slots, question, resume, status)
     consensus_quota_refused: dict[str, Any] | None = None
     for slot, oa_body, cs_body in zip(slots, oa_results, cs_results, strict=True):
@@ -1438,6 +1440,7 @@ def _build_floor_card(
         _take_consensus(slot, cs_body, status, extend=False)
         if consensus_quota_refused is None and _is_quota_cap_refusal(cs_body):
             consensus_quota_refused = dict(cs_body["refused"])
+    report_progress(2, 3, "Checking open-access copies for search results")
     _remember_unpaywall_slots(slots, seen)
     relevance_cache: dict[int, bool] = {}
 
@@ -2201,6 +2204,7 @@ def essay_dig(
             if isinstance(oa_hits, list) and oa_hits:
                 backfill_missing_abstracts(oa_hits, max_lookups=5)
         _apply_decision_rerank_to_card(card, relevance_context, essay_id=essay_id)
+        report_progress(3, 3, "Search preview ready")
         body = _dig_reply(essay_id, query, step, card)
         _attach_relevance_summary(body, card, relevance_context)
         body["digest"] = save_draft(essay_id, TOOL, payload, fingerprint, shown=card)
@@ -2249,6 +2253,7 @@ def essay_dig(
     if relevance_context is not None and candidates:
         candidates = _filter_candidates_for_relevance(card, candidates, relevance_context)
     if candidates:
+        report_progress(0, len(candidates), "Starting open-access paper downloads")
         downloads = run_downloads(essay_id, candidates)
         reply_downloads = dict(downloads)
         if isinstance(downloads.get("links"), dict):
@@ -2268,6 +2273,8 @@ def essay_dig(
             }
         if isinstance(downloads.get("next"), str):
             body["next"] = downloads["next"]
+    else:
+        report_progress(1, 2, "Saving search results")
     downloads_body = body.get("downloads")
     pdf_dois = _pdf_dois(downloads_body)
     prior_abstract_files = _load_prior_abstract_files(essay_id)
@@ -2289,6 +2296,8 @@ def essay_dig(
     to_write["digest"] = ready["digest"]
     replace_text(folder / "search-results.md", _card_markdown(query, essay_id, card))
     save_search_card(essay_id, to_write)
+    if not candidates:
+        report_progress(2, 2, "Saved search results")
     body["wrote"] = True
     body["stored"] = True
     body["json"] = f"{essay_id}/search-results.json"

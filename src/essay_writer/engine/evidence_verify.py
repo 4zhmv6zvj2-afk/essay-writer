@@ -36,6 +36,7 @@ from essay_writer.domain.ir import (
     GateFinding,
 )
 from essay_writer.domain.manuscript_codec import quote_appears_in_text
+from essay_writer.domain.progress import report_progress
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.known_paths import research_file
@@ -1007,14 +1008,12 @@ _NON_SOURCE_UPLOAD_PDF_RE: Final[re.Pattern[str]] = re.compile(
 )
 
 
-def _scan_pdf_dir_no_symlink(
+def _collect_pdf_candidates_no_symlink(
     folder: Path,
     *,
     prefix: str,
     recursive: bool,
-    out: list[str],
-    seen_real: set[Path],
-    skip_hashes: frozenset[str] = frozenset(),
+    out: list[tuple[Path, str, bool]],
     skip_brief_names: bool = False,
 ) -> None:
     if folder.is_symlink() or not folder.is_dir():
@@ -1033,32 +1032,18 @@ def _scan_pdf_dir_no_symlink(
             if name.casefold() in _SKIP_SCAN_DIRS or name.endswith("-read-parts"):
                 continue
             sub_prefix = f"{prefix}/{name}" if prefix else name
-            _scan_pdf_dir_no_symlink(
+            _collect_pdf_candidates_no_symlink(
                 entry,
                 prefix=sub_prefix,
                 recursive=True,
                 out=out,
-                seen_real=seen_real,
-                skip_hashes=skip_hashes,
                 skip_brief_names=skip_brief_names,
             )
             continue
-        if not _is_valid_pdf_file(entry):
+        if not entry.is_file() or entry.suffix.lower() != ".pdf":
             continue
-        if skip_brief_names and _NON_SOURCE_UPLOAD_PDF_RE.search(name):
-            continue
-        if skip_hashes:
-            try:
-                if file_sha256(entry) in skip_hashes:
-                    continue
-            except OSError:
-                continue
-        real = entry.resolve()
-        if real in seen_real:
-            continue
-        seen_real.add(real)
         rel_name = f"{prefix}/{name}" if prefix else name
-        out.append(rel_name)
+        out.append((entry, rel_name, skip_brief_names))
 
 
 def _slug(value: str) -> str:
@@ -1113,23 +1098,19 @@ def check_downloaded_pdfs(
     default_work = work_dir(essay_id)
     root = Path(base_dir) if base_dir is not None else default_work
 
-    downloaded_files: list[str] = []
-    seen_real: set[Path] = set()
-
-    _scan_pdf_dir_no_symlink(
+    candidate_entries: list[tuple[Path, str, bool]] = []
+    _collect_pdf_candidates_no_symlink(
         root,
         prefix="",
         recursive=False,
-        out=downloaded_files,
-        seen_real=seen_real,
+        out=candidate_entries,
     )
     for sub in ("sources", "papers"):
-        _scan_pdf_dir_no_symlink(
+        _collect_pdf_candidates_no_symlink(
             root / sub,
             prefix=sub,
             recursive=True,
-            out=downloaded_files,
-            seen_real=seen_real,
+            out=candidate_entries,
         )
 
     include_uploads = base_dir is None
@@ -1148,15 +1129,43 @@ def check_downloaded_pdfs(
     )
     if include_uploads:
         up_dir = uploads_dir(essay_id)
-        _scan_pdf_dir_no_symlink(
+        _collect_pdf_candidates_no_symlink(
             up_dir,
             prefix=f"uploads/{up_dir.name}",
             recursive=True,
-            out=downloaded_files,
-            seen_real=seen_real,
-            skip_hashes=skip_hashes,
+            out=candidate_entries,
             skip_brief_names=True,
         )
+
+    downloaded_files: list[str] = []
+    seen_real: set[Path] = set()
+    total_candidates = len(candidate_entries)
+    pdf_label = "PDF" if total_candidates == 1 else "PDFs"
+    for checked_idx, (entry, rel_name, is_upload_candidate) in enumerate(
+        candidate_entries, start=1
+    ):
+        try:
+            if not _is_valid_pdf_file(entry):
+                continue
+            if is_upload_candidate and _NON_SOURCE_UPLOAD_PDF_RE.search(entry.name):
+                continue
+            if is_upload_candidate and skip_hashes:
+                try:
+                    if file_sha256(entry) in skip_hashes:
+                        continue
+                except OSError:
+                    continue
+            real = entry.resolve()
+            if real in seen_real:
+                continue
+            seen_real.add(real)
+            downloaded_files.append(rel_name)
+        finally:
+            report_progress(
+                checked_idx,
+                total_candidates,
+                f"Checked {checked_idx} of {total_candidates} {pdf_label}",
+            )
 
     missing_papers: list[dict[str, Any]] = []
     for paper in candidate_papers:
