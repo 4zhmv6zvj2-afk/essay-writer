@@ -1288,19 +1288,3 @@ def check_writer_text(
         forbid_author_year=forbid_author_year,
         precomputed_scan=precomputed_scan,
     )
-
-
-def check_writer_pack(
-    pack: Mapping[str, Any],
-    sources: Sequence[Mapping[str, Any]] = (),
-    *,
-    require_known_ids: bool = True,
-    forbid_author_year: bool = True,
-) -> MarkerIssue | None:
-    """Thin alias for `check_writer` on pack mappings."""
-    return check_writer(
-        pack,
-        sources,
-        require_known_ids=require_known_ids,
-        forbid_author_year=forbid_author_year,
-    )

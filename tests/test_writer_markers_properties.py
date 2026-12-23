@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 from essay_writer.citations.writer_markers import (
     MarkerIssue,
     MarkerScan,
-    check_writer_pack,
+    check_writer,
     check_writer_text,
     has_markers,
     marker_ids,
@@ -221,7 +221,7 @@ def test_clean_prose_pack_never_blocks(
             {"heading": heading, "body": body, "paragraphs": paragraphs},
         ]
     }
-    issue = check_writer_pack(pack, _KNOWN_SOURCES)
+    issue = check_writer(pack, _KNOWN_SOURCES)
     assert issue is None, (pack, issue)
 
 
