@@ -197,6 +197,11 @@ def inspect_for_review(
 ) -> ReviewContext:
     """Inspect a sequence via strict read-only SQLite access and run unified gates."""
     ro_store = SequenceStore.open_readonly(essay_id, db_path=db_path)
+    semantic_live = (
+        include_semantic_audit
+        and decision_client.decision_audit_opted_in()
+        and safe_url.resolver_mode() == "live"
+    )
     evaluation = evaluate_sequence(
         ro_store,
         word_count_acknowledged=word_count_acknowledged,
@@ -208,6 +213,9 @@ def inspect_for_review(
         or evaluation.loaded_evidence is None
     ):
         raise ValueError(f"No saved manuscript found for review in sequence {essay_id!r}.")
+    with ro_store.read_snapshot():
+        prior_verdict = ro_store.load_latest_review_verdict()
+        seq_archived_db = ro_store.is_version_archived() if semantic_live else False
 
     manuscript = evaluation.manuscript
     contract = evaluation.contract
@@ -215,12 +223,9 @@ def inspect_for_review(
     claim_graph = evaluation.claim_graph
     profile = evaluation.profile
     gate_report = evaluation.gate_report
-    prior_verdict = ro_store.load_latest_review_verdict()
 
     raw_claim_items = extract_claim_audit_items(
-        manuscript,
-        evidence,
-        evaluation.loaded_evidence.texts_by_source_id,
+        manuscript, evidence, evaluation.loaded_evidence.texts_by_source_id
     )
     eligible_sids = [
         unit.sentence_id
@@ -238,15 +243,9 @@ def inspect_for_review(
     semantic_coverage: dict[str, Any] = build_semantic_audit_coverage(
         semantic_statuses, eligible_sentence_ids=eligible_sids
     )
-    semantic_live = (
-        include_semantic_audit
-        and decision_client.decision_audit_opted_in()
-        and safe_url.resolver_mode() == "live"
-    )
     if semantic_live and evidence is not None and evidence.records:
         seq_archived = (
-            is_archived(ro_store.essay_id, folder=ro_store.db_path.parent)
-            or ro_store.is_version_archived()
+            is_archived(ro_store.essay_id, folder=ro_store.db_path.parent) or seq_archived_db
         )
         cited_sids = {
             str(c.get("source_id"))

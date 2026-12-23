@@ -1554,3 +1554,19 @@ def test_relevance_lexicon_exports_and_normalization_invariants() -> None:
     topic_cand = {"title": "Urban transit decarbonisation", "abstract": "Transit emissions study."}
     assert score_candidate_relevance(topic_cand, boilerplate_ctx).band == "strong"
     assert score_candidate_relevance(generic_cand, boilerplate_ctx).band == "off_topic"
+
+
+def test_normalize_term_non_str_guard_and_bounded_cache() -> None:
+    import essay_writer.domain.source_relevance as sr
+
+    info = sr._normalize_term_str.cache_info()
+    assert info.maxsize == 4096
+    for bad in (None, 123, ["policy"], {"term": "policy"}):
+        assert normalize_term(bad) == ""  # type: ignore[arg-type]
+    sr._normalize_term_str.cache_clear()
+    first = [normalize_term(w) for w in ("Policies", "behaviour", "ANALYSIS", "modelling")]
+    second = [normalize_term(w) for w in ("Policies", "behaviour", "ANALYSIS", "modelling")]
+    assert first == second == ["policy", "behavior", "analysis", "modeling"]
+    after = sr._normalize_term_str.cache_info()
+    assert after.hits >= 4
+    assert after.currsize <= 4096

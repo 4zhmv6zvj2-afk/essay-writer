@@ -56,34 +56,34 @@ def evaluate_sequence(
     skips PDF opening and gate execution and returns ``loaded_evidence=None`` and
     ``gate_report=None``.
     """
-    contract = store.load_contract()
-    evidence = store.load_evidence()
-    claim_graph = store.load_claim_graph()
-    profile = store.load_profile() or load_saved_stylometric_profile()
-    manuscript = store.load_latest_manuscript()
-    if manuscript is None:
-        return SequenceEvaluation(
-            essay_id=store.essay_id,
-            db_path=store.db_path,
-            contract=contract,
-            evidence=evidence,
-            claim_graph=claim_graph,
-            profile=profile,
-            manuscript=None,
-            loaded_evidence=None,
-            gate_report=None,
-            word_count_acknowledged=(
-                word_count_acknowledged if isinstance(word_count_acknowledged, bool) else False
-            ),
-            use_default_stylometry_profile=use_default_stylometry_profile,
-            evidence_files_fingerprint=(),
+    with store.read_snapshot():
+        contract = store.load_contract()
+        evidence = store.load_evidence()
+        claim_graph = store.load_claim_graph()
+        profile = store.load_profile() or load_saved_stylometric_profile()
+        manuscript = store.load_latest_manuscript()
+        if manuscript is None:
+            return SequenceEvaluation(
+                essay_id=store.essay_id,
+                db_path=store.db_path,
+                contract=contract,
+                evidence=evidence,
+                claim_graph=claim_graph,
+                profile=profile,
+                manuscript=None,
+                loaded_evidence=None,
+                gate_report=None,
+                word_count_acknowledged=(
+                    word_count_acknowledged if isinstance(word_count_acknowledged, bool) else False
+                ),
+                use_default_stylometry_profile=use_default_stylometry_profile,
+                evidence_files_fingerprint=(),
+            )
+        effective_wc_ack = (
+            word_count_acknowledged
+            if isinstance(word_count_acknowledged, bool)
+            else store.is_word_count_acknowledged(manuscript.ir_sha256)
         )
-
-    effective_wc_ack = (
-        word_count_acknowledged
-        if isinstance(word_count_acknowledged, bool)
-        else store.is_word_count_acknowledged(manuscript.ir_sha256)
-    )
     files_fp = evidence_files_fingerprint(
         store.essay_id,
         evidence,

@@ -380,6 +380,8 @@ def test_redaction_url_credentials_midline_headers_and_json_safe_paths() -> None
 def test_pip_runners_scrub_proxy_credentials_from_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from essay_writer.install import subprocess_helpers
+
     at = "@"
     secret_url = f"https://alice:ProxySecret77{at}10.0.0.1:8080/simple"
 
@@ -388,18 +390,41 @@ def test_pip_runners_scrub_proxy_credentials_from_output(
         stdout = f"Looking in indexes: {secret_url}\n"
         stderr = f"ERROR connecting via {secret_url} Cookie: a=1; sessionid=PipCookie88\n"
 
-    monkeypatch.setattr(first_run_install.subprocess, "run", lambda *_a, **_kw: _Completed())
-    monkeypatch.setattr(update.subprocess, "run", lambda *_a, **_kw: _Completed())
+    seen_timeouts: list[int | None] = []
+
+    def fake_run(*_a: object, **kw: object) -> _Completed:
+        seen_timeouts.append(kw.get("timeout") if isinstance(kw.get("timeout"), int) else None)
+        return _Completed()
+
+    monkeypatch.setattr(subprocess_helpers.subprocess, "run", fake_run)
 
     for report in (
-        first_run_install._run_pip(["pip", "install"], tmp_path),
-        update._pip(["pip", "install"], tmp_path),
+        subprocess_helpers.run_pip(["pip", "install"], tmp_path),
+        subprocess_helpers.run_pip(["pip", "install"], tmp_path, timeout=update.PIP_TIMEOUT),
     ):
         assert "ProxySecret77" not in report["stdout"]
         assert "ProxySecret77" not in report["stderr"]
         assert "PipCookie88" not in report["stderr"]
         assert "[redacted]" in report["stdout"]
         assert "[redacted]" in report["stderr"]
+    assert seen_timeouts == [180, update.PIP_TIMEOUT]
+
+
+def test_installed_health_report_scrubs_secrets_from_oserror(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.install import subprocess_helpers
+
+    fake_key = "sk-or-" + "v1-" + ("9" * 20)
+
+    def raise_secret(*_args: object, **_kwargs: object) -> None:
+        raise OSError(f"health probe failed with {fake_key} for student@example.org")
+
+    monkeypatch.setattr(subprocess_helpers.subprocess, "run", raise_secret)
+    report = subprocess_helpers.installed_health_report()
+    assert report["ok"] is False
+    assert "sk-or-v1-" not in report["reason"]
+    assert "student@example.org" not in report["reason"]
 
 
 # ---------------------------------------------------------------------------

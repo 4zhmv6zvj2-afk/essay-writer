@@ -340,3 +340,55 @@ def test_known_paths_isolates_kb1_versions_and_rejects_dot_segments(workspace: P
         target.write_text("hidden\n", encoding="utf-8")
         assert known_paths.allow_research_path(seq1, str(target), save=False)["allowed"] is False
         assert known_paths.allow_research_path(seq1, str(target), save=True)["allowed"] is False
+
+
+def test_known_paths_reads_live_roots_once_per_call(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence()
+    ws1 = workspace
+    ws2 = tmp_path / "ws2"
+    kb1_2 = tmp_path / "kb1_2"
+    f1 = ws1 / "Essay-writer" / ESSAY / "brief.md"
+    f1.parent.mkdir(parents=True, exist_ok=True)
+    f1.write_text("brief 1\n", encoding="utf-8")
+    f2 = ws2 / "Essay-writer" / ESSAY / "brief.md"
+    f2.parent.mkdir(parents=True, exist_ok=True)
+    f2.write_text("brief 2\n", encoding="utf-8")
+
+    active_ws = ws1
+    active_kb1 = ws1 / "KB1"
+    calls = {"ws": 0, "kb1": 0}
+
+    def fake_ws() -> Path:
+        calls["ws"] += 1
+        return active_ws
+
+    def fake_kb1() -> Path:
+        calls["kb1"] += 1
+        return active_kb1
+
+    monkeypatch.setattr(known_paths, "workspace_root", fake_ws)
+    monkeypatch.setattr(known_paths, "kb1_root", fake_kb1)
+
+    res1 = known_paths.allow_research_path(seq, str(f1))
+    assert res1["allowed"] is True and res1["kind"] == "workflow"
+    assert calls == {"ws": 1, "kb1": 1}
+
+    # Changing live roots takes effect immediately (zero cross-call caching)
+    active_ws = ws2
+    active_kb1 = kb1_2
+    calls["ws"] = 0
+    calls["kb1"] = 0
+    res_old = known_paths.allow_research_path(seq, str(f1))
+    assert res_old["allowed"] is False
+    assert calls == {"ws": 1, "kb1": 1}
+
+    calls["ws"] = 0
+    calls["kb1"] = 0
+    res2 = known_paths.allow_research_path(seq, f"Essay-writer/{ESSAY}/brief.md")
+    assert res2["allowed"] is True and res2["kind"] == "workflow"
+    assert calls == {"ws": 1, "kb1": 1}
+
+    # Direct helper call without optional kwargs remains supported
+    assert known_paths._product_kind(seq, f2) == "workflow"

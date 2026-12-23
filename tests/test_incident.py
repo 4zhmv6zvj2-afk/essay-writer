@@ -496,6 +496,10 @@ def test_incident_rejects_symlinks_and_enforces_repo_write_guard(
     rot_link.symlink_to(outside)
     assert incident._read_pair() == []
 
+    # read_bytes_nofollow refuses symlinks directly as well.
+    with pytest.raises(OSError):
+        incident.read_bytes_nofollow(link_path)
+
     # _commit refuses symlinked incident file and refuses writing into the code checkout.
     with pytest.raises(OSError):
         incident._commit('{"code":"bad"}\n', "bad", "word", "", dedupe_file=False)

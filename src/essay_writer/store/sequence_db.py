@@ -330,6 +330,8 @@ class SequenceStore:
             raise sqlite3.OperationalError(
                 "attempt to write a readonly database (SequenceStore opened read_only=True)"
             )
+        if self._snapshot_active:
+            raise RuntimeError("cannot open a write connection inside read_snapshot()")
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
         for ddl in _SCHEMA_SQL:
@@ -399,6 +401,18 @@ class SequenceStore:
             if self._is_archived_readonly_safe(ignore_corrupt=ignore_corrupt):
                 raise PermissionError("This completed essay version is archived and read-only.")
 
+    @staticmethod
+    def _refuse_if_archived_conn(conn: sqlite3.Connection) -> None:
+        has_meta = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
+        ).fetchone()
+        if has_meta is not None:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = ?", (_VERSION_ARCHIVED_META_KEY,)
+            ).fetchone()
+            if row is not None and str(row[0]) == "1":
+                raise PermissionError("This completed essay version is archived and read-only.")
+
     @contextmanager
     def _write_tx(self, *, _allow_archived_reset: bool = False) -> Iterator[sqlite3.Connection]:
         self._require_writable()
@@ -413,18 +427,7 @@ class SequenceStore:
                 conn.execute("BEGIN IMMEDIATE")
                 try:
                     if not _allow_archived_reset:
-                        has_meta = conn.execute(
-                            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
-                        ).fetchone()
-                        if has_meta is not None:
-                            row = conn.execute(
-                                "SELECT value FROM meta WHERE key = ?",
-                                (_VERSION_ARCHIVED_META_KEY,),
-                            ).fetchone()
-                            if row is not None and str(row[0]) == "1":
-                                raise PermissionError(
-                                    "This completed essay version is archived and read-only."
-                                )
+                        self._refuse_if_archived_conn(conn)
                     self._ensure_schema(conn)
                     yield conn
                     if conn.in_transaction:
@@ -437,10 +440,8 @@ class SequenceStore:
                 conn.close()
 
     @contextmanager
-    def _readonly_snapshot(self) -> Iterator[None]:
+    def read_snapshot(self) -> Iterator[None]:
         """Reuse one verified read-only SQLite connection across multiple read calls."""
-        if not self._read_only:
-            raise ValueError("_readonly_snapshot requires a read-only SequenceStore")
         if self._snapshot_active:
             yield
             return
@@ -452,6 +453,14 @@ class SequenceStore:
             finally:
                 self._snapshot_active = False
                 self._pinned_read_conn = None
+
+    @contextmanager
+    def _readonly_snapshot(self) -> Iterator[None]:
+        """Backward-compatible wrapper around ``read_snapshot()`` requiring ``read_only=True``."""
+        if not self._read_only:
+            raise ValueError("_readonly_snapshot requires a read-only SequenceStore")
+        with self.read_snapshot():
+            yield
 
     @contextmanager
     def _read_conn(self) -> Iterator[sqlite3.Connection | None]:
@@ -509,6 +518,8 @@ class SequenceStore:
                 yield conn
             return
 
+        if self._snapshot_active:
+            raise RuntimeError("cannot open a write connection inside read_snapshot()")
         _validate_db_path(self._db_path, write=True)
         self._refuse_readonly_target()
         with file_lock(self._lock_path):
@@ -517,18 +528,7 @@ class SequenceStore:
             try:
                 _configure_write_pragmas(conn)
                 _validate_sqlite_schema(conn)
-                has_meta = conn.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
-                ).fetchone()
-                if has_meta is not None:
-                    row = conn.execute(
-                        "SELECT value FROM meta WHERE key = ?",
-                        (_VERSION_ARCHIVED_META_KEY,),
-                    ).fetchone()
-                    if row is not None and str(row[0]) == "1":
-                        raise PermissionError(
-                            "This completed essay version is archived and read-only."
-                        )
+                self._refuse_if_archived_conn(conn)
                 yield conn
             finally:
                 conn.close()

@@ -317,41 +317,34 @@ def compute_phase(
     evaluation: SequenceEvaluation | None = None,
 ) -> Phase:
     """Deterministically derive the current 5-phase FSM state from ``sequence.db`` facts only."""
-    if store.is_version_archived():
-        return Phase.COMPLETE
-
-    contract = store.load_contract()
-    if contract is None or store.is_contract_reopen_required():
-        return Phase.INGEST_CONTRACT
-
-    evidence = store.load_evidence()
-    claim_graph = store.load_claim_graph()
-    if evidence is None or claim_graph is None:
-        return Phase.EVIDENCE_GRAPH
-    if not store.is_plan_approved():
-        return Phase.EVIDENCE_GRAPH
-
-    if store.is_drafting_reopen_required():
-        return Phase.MICRO_SHEET_AND_DRAFTING
-
-    manuscript = store.load_latest_manuscript()
-    if manuscript is None:
-        return Phase.MICRO_SHEET_AND_DRAFTING
-
-    planned_ids = planned_section_ids(claim_graph)
-    drafted_set = set(_drafted_section_ids(manuscript))
-    if planned_ids:
-        if any(sid not in drafted_set for sid in planned_ids):
+    with store.read_snapshot():
+        if store.is_version_archived():
+            return Phase.COMPLETE
+        contract = store.load_contract()
+        if contract is None or store.is_contract_reopen_required():
+            return Phase.INGEST_CONTRACT
+        evidence = store.load_evidence()
+        claim_graph = store.load_claim_graph()
+        if evidence is None or claim_graph is None or not store.is_plan_approved():
+            return Phase.EVIDENCE_GRAPH
+        if store.is_drafting_reopen_required():
             return Phase.MICRO_SHEET_AND_DRAFTING
-    elif not drafted_set:
-        return Phase.MICRO_SHEET_AND_DRAFTING
-
-    expected_wc_ack = (
-        store.is_word_count_acknowledged(manuscript.ir_sha256)
-        if word_count_acknowledged is None
-        else word_count_acknowledged
-    )
-    live_profile = _resolve_profile(store)
+        manuscript = store.load_latest_manuscript()
+        if manuscript is None:
+            return Phase.MICRO_SHEET_AND_DRAFTING
+        planned_ids = planned_section_ids(claim_graph)
+        drafted_set = set(_drafted_section_ids(manuscript))
+        if any(sid not in drafted_set for sid in planned_ids) if planned_ids else not drafted_set:
+            return Phase.MICRO_SHEET_AND_DRAFTING
+        expected_wc_ack = (
+            store.is_word_count_acknowledged(manuscript.ir_sha256)
+            if word_count_acknowledged is None
+            else word_count_acknowledged
+        )
+        live_profile = _resolve_profile(store)
+        passing_verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
+        draft_approved = store.is_draft_approved_for_compile(manuscript.ir_sha256)
+        compiled = store.is_compiled_for(manuscript.ir_sha256)
     gate_report: GateReport | None = None
     if (
         evaluation is not None
@@ -373,29 +366,17 @@ def compute_phase(
     ):
         gate_report = evaluation.gate_report
     else:
-        fresh_eval = evaluate_sequence(
-            store,
-            word_count_acknowledged=expected_wc_ack,
-        )
-        gate_report = fresh_eval.gate_report
+        gate_report = evaluate_sequence(store, word_count_acknowledged=expected_wc_ack).gate_report
     if gate_report is None or not gate_report.passed:
         return Phase.VERIFY_AND_REVISE
-
-    passing_verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
     if (
         passing_verdict is None
         or not passing_verdict.passed
         or passing_verdict.reviewer_seat != "reviewer"
+        or not draft_approved
     ):
         return Phase.VERIFY_AND_REVISE
-
-    if not store.is_draft_approved_for_compile(manuscript.ir_sha256):
-        return Phase.VERIFY_AND_REVISE
-
-    if store.is_compiled_for(manuscript.ir_sha256):
-        return Phase.COMPLETE
-
-    return Phase.COMPILE
+    return Phase.COMPLETE if compiled else Phase.COMPILE
 
 
 def _build_next_action_summary(
@@ -517,39 +498,38 @@ def resume_status(
     word_count_acknowledged: bool | None = None,
 ) -> ResumeSnapshot:
     """Reconstruct complete workflow progress and surviving pending actions from ``sequence.db``."""
-    contract = store.load_contract()
-    evidence = store.load_evidence()
-    claim_graph = store.load_claim_graph()
-    manuscript = store.load_latest_manuscript()
-    pending_actions = tuple(store.list_pending_tx())
-    open_tickets = _open_revision_tickets(store)
-
-    planned_ids = planned_section_ids(claim_graph)
-    drafted_ids = _drafted_section_ids(manuscript)
-    drafted_set = set(drafted_ids)
-    remaining_ids = tuple(sid for sid in planned_ids if sid not in drafted_set)
-
-    plan_approved = store.is_plan_approved()
-    writing_sheet_status = store.get_writing_sheet_status()
-
-    latest_ir = manuscript.ir_sha256 if manuscript is not None else None
-    passing_verdict = store.load_passing_verdict_for(latest_ir) if latest_ir is not None else None
-    review_passed = (
-        passing_verdict is not None
-        and passing_verdict.passed
-        and passing_verdict.reviewer_seat == "reviewer"
-    )
-    draft_approved = (
-        store.is_draft_approved_for_compile(latest_ir) if latest_ir is not None else False
-    )
-    version_archived = store.is_version_archived()
-    compiled = store.is_compiled_for(latest_ir) if latest_ir is not None else False
-    compiled_deliverables = (
-        MappingProxyType(store.load_compiled_deliverables(latest_ir))
-        if (compiled or version_archived) and latest_ir is not None
-        else MappingProxyType({})
-    )
-
+    with store.read_snapshot():
+        contract = store.load_contract()
+        evidence = store.load_evidence()
+        claim_graph = store.load_claim_graph()
+        manuscript = store.load_latest_manuscript()
+        pending_actions = tuple(store.list_pending_tx())
+        open_tickets = _open_revision_tickets(store)
+        planned_ids = planned_section_ids(claim_graph)
+        drafted_ids = _drafted_section_ids(manuscript)
+        drafted_set = set(drafted_ids)
+        remaining_ids = tuple(sid for sid in planned_ids if sid not in drafted_set)
+        plan_approved = store.is_plan_approved()
+        writing_sheet_status = store.get_writing_sheet_status()
+        latest_ir = manuscript.ir_sha256 if manuscript is not None else None
+        passing_verdict = (
+            store.load_passing_verdict_for(latest_ir) if latest_ir is not None else None
+        )
+        review_passed = (
+            passing_verdict is not None
+            and passing_verdict.passed
+            and passing_verdict.reviewer_seat == "reviewer"
+        )
+        draft_approved = (
+            store.is_draft_approved_for_compile(latest_ir) if latest_ir is not None else False
+        )
+        version_archived = store.is_version_archived()
+        compiled = store.is_compiled_for(latest_ir) if latest_ir is not None else False
+        compiled_deliverables = (
+            MappingProxyType(store.load_compiled_deliverables(latest_ir))
+            if (compiled or version_archived) and latest_ir is not None
+            else MappingProxyType({})
+        )
     evaluation: SequenceEvaluation | None = None
     gate_blockers_count = 0
     if (
@@ -558,17 +538,11 @@ def resume_status(
         and evidence is not None
         and not remaining_ids
     ):
-        evaluation = evaluate_sequence(
-            store,
-            word_count_acknowledged=word_count_acknowledged,
-        )
+        evaluation = evaluate_sequence(store, word_count_acknowledged=word_count_acknowledged)
         if evaluation.gate_report is not None:
             gate_blockers_count = len(evaluation.gate_report.blockers)
-
     current_phase = compute_phase(
-        store,
-        word_count_acknowledged=word_count_acknowledged,
-        evaluation=evaluation,
+        store, word_count_acknowledged=word_count_acknowledged, evaluation=evaluation
     )
     phase_idx = PHASE_ORDER.index(current_phase)
     completed_phases = PHASE_ORDER[:phase_idx]

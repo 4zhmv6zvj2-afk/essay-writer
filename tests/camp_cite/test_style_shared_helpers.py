@@ -4,8 +4,8 @@ from typing import cast
 
 import pytest
 
-from camp_cite.model import Contributor, PartialDate, SourceCard
-from camp_cite.styles import _shared_helpers
+from camp_cite.model import Contributor, DocumentCitationPlan, PartialDate, SourceCard, TextRun
+from camp_cite.styles import _shared_helpers, _style_common, apa7, harvard_au, harvard_ctr
 from camp_cite.styles.apa7 import _authors as apa_authors
 from camp_cite.styles.apa7 import _common as apa_common
 from camp_cite.styles.apa7 import _extended as apa_ext
@@ -18,6 +18,7 @@ from camp_cite.styles.harvard_au import _extended as au_ext
 from camp_cite.styles.harvard_au._common import RunBuilder as AuRunBuilder
 from camp_cite.styles.harvard_au._common import attach_year_suffix as au_attach_suffix
 from camp_cite.styles.harvard_au._common import base_year_label as au_base_year
+from camp_cite.styles.harvard_ctr import _common as ctr_common
 from camp_cite.styles.harvard_ctr._audit import ctr_reference_sort_author_key
 from camp_cite.styles.harvard_ctr._authors import _demote_surname_particles
 
@@ -393,3 +394,108 @@ def test_style_modules_reexport_shared_helpers() -> None:
     assert apa_common.extract_embedded_year is _shared_helpers.extract_embedded_year
     assert au_common.extract_embedded_year is _shared_helpers.extract_embedded_year
     assert apa_common.EMBEDDED_YEAR_RE is _shared_helpers.EMBEDDED_YEAR_RE
+
+
+def test_style_common_reexports_and_run_builder() -> None:
+    assert apa_common.merge_runs is _style_common.merge_runs
+    assert au_common.merge_runs is _style_common.merge_runs
+    assert ctr_common.merge_runs is _style_common.merge_runs
+    assert issubclass(ApaRunBuilder, _style_common.BaseRunBuilder)
+    assert issubclass(AuRunBuilder, _style_common.BaseRunBuilder)
+    assert apa_common.ordinal_suffix is _style_common.ordinal_suffix
+    assert au_common.ordinal_suffix is _style_common.ordinal_suffix
+    assert apa_common.expand_numeric_page_range is _style_common.expand_numeric_page_range
+    assert ctr_common.expand_numeric_page_range is _style_common.expand_numeric_page_range
+    assert apa_common.strip_stray_trailing_period is _style_common.strip_stray_trailing_period
+    assert au_common.strip_stray_trailing_period is _style_common.strip_stray_trailing_period
+    assert apa_common.title_provenance is _style_common.title_provenance
+    assert au_common.title_provenance is _style_common.title_provenance
+    assert apa_common.container_provenance is _style_common.container_provenance
+    assert au_common.container_provenance is _style_common.container_provenance
+    assert au_common.combined_title is _style_common.combined_title
+    assert au_common.is_unpublished_conference is _style_common.is_unpublished_conference
+    assert au_common.display_doi is _style_common.display_doi
+    assert apa7.validate_citation_form is _style_common.validate_citation_form
+    assert harvard_au.validate_citation_form is _style_common.validate_citation_form
+    assert harvard_ctr.validate_citation_form is _style_common.validate_citation_form
+
+
+def test_merge_runs_coalesces_and_strips_controls() -> None:
+    runs = (
+        TextRun("Hel\u202e"),
+        TextRun("lo "),
+        TextRun(""),
+        TextRun("world", italic=True),
+        TextRun("!", italic=True),
+    )
+    assert _style_common.merge_runs(runs) == (
+        TextRun("Hello "),
+        TextRun("world!", italic=True),
+    )
+    many = [TextRun("a") for _ in range(5000)]
+    assert _style_common.merge_runs(many) == (TextRun("a" * 5000),)
+
+
+def test_run_builder_style_specific_ensure_period() -> None:
+    apa_b = ApaRunBuilder()
+    apa_b.append('"Title"')
+    apa_b.ensure_period()
+    assert apa_b.build().text == '"Title."'
+
+    au_b = AuRunBuilder()
+    au_b.append("Title, ")
+    au_b.ensure_period()
+    assert au_b.build().text == "Title."
+
+
+def test_clean_str_policy_preserved_in_apa_vs_au() -> None:
+    tagged_doi = "10.1000/<b>xyz</b>"
+    assert apa_common.display_doi(tagged_doi) == tagged_doi
+    assert au_common.display_doi(tagged_doi) == "10.1000/xyz"
+    tag_only_conf = SourceCard(
+        source_id="C1",
+        source_type="conference_paper",
+        title="Paper",
+        container_title="<b></b>",
+    )
+    assert not apa_common.is_unpublished_conference(tag_only_conf)
+    assert au_common.is_unpublished_conference(tag_only_conf)
+
+
+def test_validate_citation_form_and_year_suffix_letter() -> None:
+    assert _style_common.validate_citation_form(None) == "parenthetical"
+    assert _style_common.validate_citation_form("narrative") == "narrative"
+    with pytest.raises(
+        ValueError, match=r"^The citation form is not parenthetical or narrative\.$"
+    ):
+        _style_common.validate_citation_form("footnote")
+    assert _style_common.year_suffix_letter(0) == "a"
+    assert _style_common.year_suffix_letter(25) == "z"
+    with pytest.raises(ValueError, match="Too many works share this author and year"):
+        _style_common.year_suffix_letter(26)
+
+
+def test_render_bibliography_entries_preserves_order_and_skips_missing() -> None:
+    card_a = SourceCard(source_id="A", source_type="book", title="Alpha")
+    plan = DocumentCitationPlan(
+        style_id="apa7",
+        cards={"A": card_a},
+        bibliography_order=("MISSING", "A"),
+        year_suffixes={"A": "b"},
+    )
+    entries = _style_common.render_bibliography_entries(
+        plan,
+        style={"missing_year": "n.d."},
+        format_reference_styled_fn=lambda c, *, year_suffix, style: (
+            ApaRunBuilder().build()
+            if not c.title
+            else _style_common.StyledText((TextRun(f"{c.title} ({year_suffix})"),))
+        ),
+        format_in_text_date_fn=lambda _c, *, year_suffix, missing_year: (
+            f"{missing_year}-{year_suffix}"
+        ),
+    )
+    assert len(entries) == 1
+    assert entries[0].source_id == "A"
+    assert entries[0].text == "Alpha (b)"
+    assert entries[0].year_display == "n.d.-b"
