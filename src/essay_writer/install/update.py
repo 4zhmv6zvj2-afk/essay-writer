@@ -32,7 +32,7 @@ from typing import IO, Any, BinaryIO, cast
 from essay_writer import __version__
 from essay_writer.diagnostics import redaction
 from essay_writer.diagnostics.vnext_health import health_read
-from essay_writer.install import host_env
+from essay_writer.install import host_env, subprocess_helpers
 from essay_writer.install.antigravity_plugin import default_antigravity_plugin_dir
 from essay_writer.install.dsh_plugin import default_dsh_plugin_dir, dsh_reviewer_enabled
 from essay_writer.research import safe_url
@@ -635,45 +635,6 @@ def _update_lock() -> Iterator[None]:
         handle.close()
 
 
-def _pip(command: list[str], cwd: Path) -> dict[str, Any]:
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=PIP_TIMEOUT,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"returncode": 1, "stdout": "", "stderr": redaction.scrub(str(exc))}
-    return {
-        "returncode": completed.returncode,
-        "stdout": redaction.scrub(completed.stdout or "")[-2000:],
-        "stderr": redaction.scrub(completed.stderr or "")[-2000:],
-    }
-
-
-def _health_report() -> dict[str, Any]:
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-m", "essay_writer", "--health"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "reason": redaction.scrub(str(exc))}
-    try:
-        payload = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        return {"ok": False, "reason": "essay_health did not return JSON"}
-    if not isinstance(payload, dict):
-        return {"ok": False, "reason": "essay_health did not return an object"}
-    return payload
-
-
 def _antigravity_reviewer_enabled(plugin_dir: Path) -> bool:
     """Preserve whether the installed Antigravity plugin includes essay-reviewer."""
     mcp_path = plugin_dir / "mcp_config.json"
@@ -881,8 +842,10 @@ def apply_update(
         }
     download = downloader or _download
     verify_sig = signature_verifier or _verify_cosign_bundle
-    run_pip = pip_runner or _pip
-    run_health = health_runner or _health_report
+    run_pip: Callable[[list[str], Path], dict[str, Any]] = pip_runner or (
+        lambda command, cwd: subprocess_helpers.run_pip(command, cwd, timeout=PIP_TIMEOUT)
+    )
+    run_health = health_runner or subprocess_helpers.installed_health_report
     refresh_antigravity = antigravity_refresher or _refresh_antigravity_plugin
     refresh_dsh = dsh_refresher or _refresh_dsh_plugin
     with tempfile.TemporaryDirectory(prefix="essay-writer-update-") as temporary:
