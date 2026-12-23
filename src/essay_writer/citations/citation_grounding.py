@@ -1,4 +1,8 @@
-"""Citation grounding checks tying sources and in-text citations to opened PDFs."""
+"""Citation grounding checks tying sources and in-text citations to opened PDFs.
+
+``NARRATIVE_PAGE_RE`` captures joint labels (such as ``"Smith and Jones"``) and
+``"et al."`` labels so page checks inspect every named author, not only the last.
+"""
 
 from __future__ import annotations
 
@@ -15,8 +19,6 @@ from essay_writer.workspace.known_paths import allow_research_path
 from essay_writer.workspace.paths import ESSAY_ID, SEQUENCE_ID, module_code
 
 NARRATIVE_PAGE_RE = re.compile(
-    # A joint label ("Smith and Jones") or an et al. label names every
-    # author the page check has to look at, not only the last one.
     r"\b([A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,5}"
     r"(?:[ \t]++(?:and|&)[ \t]++[A-Z][A-Za-z'’\-]{1,60}(?:[ \t]++[A-Z][A-Za-z'’\-]{1,60}){0,3})?"
     r"(?:[ \t]++et[ \t]++al\.?)?)\s++\(\s*+\d{4}[a-z]?,\s*+pp?\.\s*+"
@@ -30,7 +32,6 @@ _PAGE_ITEM = re.compile(
 _ET_AL_LABEL = re.compile(r"\s+et\s+al\.?", re.IGNORECASE)
 _UNQUOTED = " A page with no extractable text is recorded in pdf-read-gaps.json and is not quoted."
 _MAX_PRINTED_SPAN_PAGES = 500
-# A short lead-in before the name in a bracket. It is not part of the label.
 _LEAD_IN = re.compile(
     r"^(?:see\s+(?:also\s+)?|cf\.?\s+|e\.g\.,?\s+|i\.e\.,?\s+|compare\s+|also\s+)",
     re.IGNORECASE,
@@ -302,9 +303,11 @@ def promote_lookup_article_page(source: dict[str, Any]) -> dict[str, object]:
 def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -> dict[str, object]:
     """Apply the opened PDF to one citation. A missing locator stays blank.
 
-    A look-up page stays when the PDF has no lone printed page lines, and a
-    look-up article id is stored as an article number. A page with neither
-    of those, and no printed line, stays blank.
+    A missing author stays blank, and a look-up author is not replaced from the
+    PDF. A matching look-up keeps its page (including a lone page), and a page
+    range stays even when the file prints no page lines. A look-up article id
+    is stored as an article number. A page with neither of those, and no
+    printed line, stays blank.
     """
     path = pdf_from_source(source, essay_id)
     if path is None:
@@ -315,7 +318,6 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
     lookup_author = isinstance(provenance, dict) and provenance.get("author") == "lookup"
     corrected = opened.author
     claimed = updated.get("author")
-    # A missing author stays blank. A look-up author is not replaced from the PDF.
     if (
         not lookup_author
         and isinstance(corrected, str)
@@ -344,8 +346,6 @@ def apply_opened_citation(source: dict[str, Any], essay_id: str | None = None) -
             if not updated.get("article_number"):
                 updated["article_number"] = page_text
         elif looked_up and kind in {"range", "page"}:
-            # A matching look-up keeps its page, including a lone page. A
-            # page range stays even when the file prints no page lines.
             updated["pages"] = page_text
         elif not (kind == "article" and looked_up) and not page_span_printed(
             page_text, opened.printed_pages
@@ -385,7 +385,11 @@ def in_text_page_issues(
     sources: list[dict[str, Any]],
     essay_id: str | None = None,
 ) -> list[dict[str, str]]:
-    """In-text pages only when that author's opened file prints them."""
+    """In-text pages only when that author's opened file prints them.
+
+    A matching look-up supports the page when the opened file prints no page
+    lines of its own; a printed page still wins.
+    """
     issues: list[dict[str, str]] = []
     pdf_sources = [source for source in sources if pdf_from_source(source, essay_id) is not None]
     if not pdf_sources:
@@ -417,8 +421,6 @@ def in_text_page_issues(
             token = re.sub(r"\s+", "", page)
             if any(page_span_printed(token, printed) for printed in printed_lists):
                 continue
-            # A matching look-up supports the page when the opened file
-            # prints no page lines of its own. A printed page still wins.
             if any(
                 not printed and lookup_page_covers(owner, token)
                 for owner, printed in zip(owners, printed_lists, strict=False)

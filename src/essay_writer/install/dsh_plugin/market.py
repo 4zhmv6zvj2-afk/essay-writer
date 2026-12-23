@@ -30,7 +30,7 @@ from .validation import (
 )
 
 
-def _validate_publish_timestamp(ts: int) -> int:
+def _validate_publish_timestamp(ts: object) -> int:
     if (
         isinstance(ts, bool)
         or not isinstance(ts, int)
@@ -63,7 +63,7 @@ def _parse_existing_plugin_versions(
         if not isinstance(raw_ver, Mapping):
             raise ValueError("Existing market index version entry must be a JSON object.")
         ver_str = validate_dsh_semver(str(raw_ver.get("version") or ""))
-        ver_ts = _validate_publish_timestamp(raw_ver.get("publishTimestamp"))  # type: ignore[arg-type]
+        ver_ts = _validate_publish_timestamp(raw_ver.get("publishTimestamp"))
         source_obj = raw_ver.get("source")
         if not isinstance(source_obj, Mapping) or source_obj.get("type") != "npm":
             raise ValueError(

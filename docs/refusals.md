@@ -62,6 +62,7 @@ The where column is a file name. The test owns the codes.
 | smaller-questions | A missing or refused smaller-question list leaves the confirmed question. | fallback | The gather continues with the confirmed question. | search.py |
 | word-title-spare | A refused Word title becomes the spare title Essay. | fallback | The Word file still uses the spare title. | docx_primitives.py |
 | pdf-gap-unwritten | A gap note that cannot be saved stays in memory for this read. | fallback | The paper is still opened. The gap file is unchanged. | cite_open.py |
+| pdf-gap-unwritten | A gap note that cannot be saved stays in memory for this read. | fallback | The paper is still opened. The gap file is unchanged. | pdf_gaps.py |
 | state-damaged | The state file is damaged. | refuse | Ask me to show this step again. The file is not replaced. | state.py |
 | state-field-filled | A missing state field is filled in memory. | fallback | The file is unchanged until the next save. | state.py |
 | state-unknown-field | An unknown state field is kept. | fallback | The file is unchanged until the next save. | state.py |

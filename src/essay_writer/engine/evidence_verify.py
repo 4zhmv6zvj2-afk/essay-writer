@@ -2,7 +2,7 @@
 
 Enforces the hard rule: if a source file is not downloaded and opened on disk
 inside the essay folder, it cannot be saved as verified evidence or cited in a
-compiled essay. Reuses ``citations/cite_open.py`` for all PDF/text extraction
+compiled essay. Reuses ``citations/`` PDF and grounding modules for all PDF/text extraction
 (zero duplicate PDF parsing) and stays strictly free of MCP/server imports.
 """
 

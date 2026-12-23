@@ -32,7 +32,6 @@ _MAX_CMD_SHIM_BYTES: Final[int] = 16 * 1024
 _STOP_WALK_ROOTS: Final[frozenset[Path]] = frozenset(
     {
         Path("/"),
-        # Deny-list roots where upward CLI discovery must stop; never written to.
         Path("/tmp"),  # noqa: S108
         Path("/private/tmp"),
         Path("/var/tmp"),  # noqa: S108
@@ -64,7 +63,11 @@ def _win32_stop_walk_candidates() -> list[Path]:
 
 
 def is_stop_walk_root(path: Path) -> bool:
-    """Return True when upward CLI discovery must stop at ``path``."""
+    """Return True when upward CLI discovery must stop at ``path``.
+
+    ``_STOP_WALK_ROOTS`` is a read-only deny-list of shared/system roots where
+    upward traversal stops; these paths are never written to.
+    """
     if path.parent == path or path in _STOP_WALK_ROOTS:
         return True
     try:

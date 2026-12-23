@@ -22,6 +22,15 @@ FORBIDDEN_SLICE_PDF_TOKENS_RE = re.compile(
 _PDF_WS = frozenset(b" \t\r\n\f\x00")
 _PDF_DELIM = frozenset(b"()<>[]{}/%")
 _PDF_WS_OR_DELIM = _PDF_WS | _PDF_DELIM
+_BYTE_PERCENT = ord("%")
+_BYTE_LPAREN = ord("(")
+_BYTE_RPAREN = ord(")")
+_BYTE_SLASH = ord("/")
+_BYTE_LT = ord("<")
+_BYTE_GT = ord(">")
+_BYTE_LBRACKET = ord("[")
+_BYTE_BACKSLASH = ord("\\")
+_BYTE_RBRACKET = ord("]")
 _PDF_TOP_SCAN_RE = re.compile(
     rb"(?<![^ \t\r\n\f\x00()<>[\]{}/%])\d+[ \t\r\n\f\x00]+\d+[ \t\r\n\f\x00]+obj"
     rb"(?=[ \t\r\n\f\x00()<>[\]{}/%])|[(\[<%]"
@@ -142,7 +151,7 @@ def _skip_pdf_ws_and_comments(data: bytes, pos: int) -> int:
         b = data[pos]
         if b in _PDF_WS:
             pos += 1
-        elif b == 37:  # '%'
+        elif b == _BYTE_PERCENT:
             m = _PDF_COMMENT_END_RE.search(data, pos + 1)
             pos = m.end() if m is not None else n
         else:
@@ -163,18 +172,18 @@ def _is_stream_keyword_at(data: bytes, pos: int) -> bool:
 def _skip_pdf_literal_string(data: bytes, pos: int) -> int:
     """Skip a balanced PDF literal string starting at '('; return end index or -1 if malformed."""
     n = len(data)
-    if pos >= n or data[pos] != 40:  # '('
+    if pos >= n or data[pos] != _BYTE_LPAREN:
         return -1
     depth = 1
     pos += 1
     while pos < n and depth > 0:
         b = data[pos]
-        if b == 92:  # '\\'
+        if b == _BYTE_BACKSLASH:
             pos += 2
             continue
-        if b == 40:  # '('
+        if b == _BYTE_LPAREN:
             depth += 1
-        elif b == 41:  # ')'
+        elif b == _BYTE_RPAREN:
             depth -= 1
         pos += 1
     return pos if depth == 0 else -1
@@ -183,22 +192,22 @@ def _skip_pdf_literal_string(data: bytes, pos: int) -> int:
 def _skip_pdf_array(data: bytes, pos: int) -> int:
     """Skip a balanced PDF array starting at '['; return end index or -1 if malformed."""
     n = len(data)
-    if pos >= n or data[pos] != 91:  # '['
+    if pos >= n or data[pos] != _BYTE_LBRACKET:
         return -1
     depth = 1
     pos += 1
     while pos < n and depth > 0:
         b = data[pos]
-        if b == 37:  # '%'
+        if b == _BYTE_PERCENT:
             pos = _skip_pdf_ws_and_comments(data, pos)
             continue
-        if b == 40:  # '('
+        if b == _BYTE_LPAREN:
             end = _skip_pdf_literal_string(data, pos)
             if end < 0:
                 return -1
             pos = end
             continue
-        if b == 60:  # '<'
+        if b == _BYTE_LT:
             if data[pos : pos + 2] == b"<<":
                 pos += 2
                 continue
@@ -207,9 +216,9 @@ def _skip_pdf_array(data: bytes, pos: int) -> int:
                 return -1
             pos = gt + 1
             continue
-        if b == 91:  # '['
+        if b == _BYTE_LBRACKET:
             depth += 1
-        elif b == 93:  # ']'
+        elif b == _BYTE_RBRACKET:
             depth -= 1
         pos += 1
     return pos if depth == 0 else -1
@@ -224,16 +233,16 @@ def _skip_pdf_nested_dict(data: bytes, pos: int) -> int:
     pos += 2
     while pos < n and depth > 0:
         b = data[pos]
-        if b == 37:  # '%'
+        if b == _BYTE_PERCENT:
             pos = _skip_pdf_ws_and_comments(data, pos)
             continue
-        if b == 40:  # '('
+        if b == _BYTE_LPAREN:
             end = _skip_pdf_literal_string(data, pos)
             if end < 0:
                 return -1
             pos = end
             continue
-        if b == 60:  # '<'
+        if b == _BYTE_LT:
             if data[pos : pos + 2] == b"<<":
                 depth += 1
                 pos += 2
@@ -243,7 +252,7 @@ def _skip_pdf_nested_dict(data: bytes, pos: int) -> int:
                 return -1
             pos = gt + 1
             continue
-        if b == 62:  # '>'
+        if b == _BYTE_GT:
             if data[pos : pos + 2] == b">>":
                 depth -= 1
                 pos += 2
@@ -260,16 +269,16 @@ def _skip_pdf_value(data: bytes, pos: int) -> int:
     if pos >= n or data[pos : pos + 2] == b">>":
         return -1
     b = data[pos]
-    if b == 40:  # '('
+    if b == _BYTE_LPAREN:
         return _skip_pdf_literal_string(data, pos)
-    if b == 91:  # '['
+    if b == _BYTE_LBRACKET:
         return _skip_pdf_array(data, pos)
-    if b == 60:  # '<'
+    if b == _BYTE_LT:
         if data[pos : pos + 2] == b"<<":
             return _skip_pdf_nested_dict(data, pos)
         gt = data.find(b">", pos + 1)
         return gt + 1 if gt >= 0 else -1
-    if b == 47:  # '/' Name
+    if b == _BYTE_SLASH:
         end = pos + 1
         while end < n and data[end] not in _PDF_WS_OR_DELIM:
             end += 1
@@ -295,7 +304,10 @@ def _skip_pdf_value(data: bytes, pos: int) -> int:
 
 
 def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] | None:
-    """Parse a balanced top-level PDF dictionary as (key, value) pairs and extract /Length."""
+    """Parse a balanced top-level PDF dictionary as (key, value) pairs and extract /Length.
+
+    Any unexpected non-name token in key position fails closed by invalidating /Length.
+    """
     n = len(data)
     if data[pos : pos + 2] != b"<<":
         return None
@@ -308,7 +320,7 @@ def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] 
             return None
         if data[pos : pos + 2] == b">>":
             return pos + 2, (None if length_invalid else length_value)
-        if data[pos] != 47:  # unexpected token in key position -> fail closed on /Length
+        if data[pos] != _BYTE_SLASH:
             length_invalid = True
             end = _skip_pdf_value(data, pos)
             if end < 0:
@@ -338,7 +350,10 @@ def _parse_pdf_dict_and_length(data: bytes, pos: int) -> tuple[int, int | None] 
                 and d_start > pos
                 and 1 <= (val_pos - d_start) <= 18
                 and after_val_ws < n
-                and (data[after_val_ws] == 47 or data[after_val_ws : after_val_ws + 2] == b">>")
+                and (
+                    data[after_val_ws] == _BYTE_SLASH
+                    or data[after_val_ws : after_val_ws + 2] == b">>"
+                )
             ):
                 length_value = int(data[d_start:val_pos])
                 pos = after_val_ws

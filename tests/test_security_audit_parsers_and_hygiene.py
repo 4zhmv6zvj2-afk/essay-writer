@@ -160,7 +160,7 @@ def test_handoff_embedded_path_confinement_and_pdf_scoping(tmp_path: Path, monke
     ):
         assert sequence_handoff._embedded_path_error(good, "MOD1004AA") is None, good
 
-    # known_paths._collect_paths and cite_open.pdf_from_source confine relative & PDF paths.
+    # known_paths._collect_paths and citation_grounding.pdf_from_source confine relative & PDF paths.
     seq_id = "MOD1004AA-1"
     seq_dir = ws / "Essay-writer" / "MOD1004AA" / "versions" / "1"
     seq_dir.mkdir(parents=True)
@@ -647,11 +647,14 @@ def test_redos_patterns_stay_linear_under_20k_adversarial_inputs() -> None:
 
     checks: list[tuple[str, Any]] = [
         (
-            "cite_open._extract_page_of",
+            "pdf_folio_extract.extract_page_of",
             lambda: pdf_folio_extract.extract_page_of("a" + " " * n + "a", is_edge=True),
         ),
-        ("cite_open._edge_folio_tokens", lambda: pdf_folio_extract.edge_folio_tokens("A" * n)),
-        ("cite_open._byline_keys", lambda: pdf_metadata.byline_keys("1" * n + "a")),
+        (
+            "pdf_folio_extract.edge_folio_tokens",
+            lambda: pdf_folio_extract.edge_folio_tokens("A" * n),
+        ),
+        ("pdf_metadata.byline_keys", lambda: pdf_metadata.byline_keys("1" * n + "a")),
         ("redaction.redact_text", lambda: redaction.redact_text("a." * n)),
         (
             "claim_audit.grade",
@@ -805,7 +808,7 @@ def test_webp_fail_closed_updater_pinning_setup_tmp_brief_meta_and_page_span(
     oversized_meta.write_bytes(b"{" + b" " * (assignment_gate._MAX_BRIEF_META_BYTES + 100) + b"}")
     assert assignment_gate._read_brief_meta("MOD9001-1") is None
 
-    # 5. cite_open.page_span_printed caps total parsed pages to 500.
+    # 5. citation_grounding.page_span_printed caps total parsed pages to 500.
     printed_500 = tuple(str(i) for i in range(1, 600))
     assert citation_grounding.page_span_printed("1-10, 12", printed_500) is True
     assert citation_grounding.page_span_printed("1-500, " * 20, printed_500) is False

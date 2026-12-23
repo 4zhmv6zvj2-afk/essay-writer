@@ -18,7 +18,7 @@ from essay_writer.citations.pdf_gaps import (
     mask_gaps,
     record_blank_pages,
 )
-from essay_writer.workspace.durable import file_lock, replace_text
+from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_text
 from essay_writer.workspace.fingerprint import file_stat_stamp
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import relative, uploads_dir, work_dir
@@ -286,6 +286,8 @@ def _write_pdf_cache(
                 and not cache_path.is_symlink()
                 and not meta_path.is_symlink()
             ):
+                refuse_repo_write(cache_path)
+                refuse_repo_write(meta_path)
                 replace_text(cache_path, formatted, mkdir=True)
                 replace_text(
                     meta_path,
