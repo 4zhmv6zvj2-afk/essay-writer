@@ -45,14 +45,6 @@ MIN_WINDOW_LINES: int = 15
 LEGACY_DUPLICATE_GROUPS: frozenset[tuple[tuple[str, str], ...]] = frozenset(
     {
         (
-            ("src/camp_cite/styles/apa7/_authors.py", "surname_block"),
-            ("src/camp_cite/styles/harvard_au/_authors.py", "surname_block"),
-        ),
-        (
-            ("src/camp_cite/styles/apa7/_common.py", "is_general_ai_tool"),
-            ("src/camp_cite/styles/harvard_au/_common.py", "is_general_ai_tool"),
-        ),
-        (
             ("src/decision_model/cache.py", "_is_allowed_os_link"),
             ("src/essay_ui/resources.py", "_is_allowed_os_link"),
         ),

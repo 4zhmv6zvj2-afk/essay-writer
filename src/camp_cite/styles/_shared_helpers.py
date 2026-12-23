@@ -6,12 +6,27 @@ import re
 from collections.abc import Callable, Sequence
 from typing import Final, Protocol
 
-from camp_cite.coerce import sanitize_text_field
-from camp_cite.model import PartialDate, SourceCard
+from camp_cite.coerce import normalize_source_type, sanitize_text_field
+from camp_cite.model import Contributor, PartialDate, SourceCard, SourceType
+from camp_cite.names import fold_sort_text, normalize_surname_case
 
 CJK_RE: Final[re.Pattern[str]] = re.compile(r"[\u4e00-\u9fff]")
 US_REPORTS_RE: Final[re.Pattern[str]] = re.compile(r"\b\d{1,4}\s++U\.S\.\s++\d{1,5}\b")
-_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
+EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
+_CHAT_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\bchat\b", re.IGNORECASE)
+_AI_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:ai|llm|generative)\b", re.IGNORECASE)
+_AI_GENRE_HINTS: Final[tuple[str, ...]] = (
+    "generative ai",
+    "large language model",
+    "llm",
+    "ai chat",
+    "ai model",
+    "chatbot",
+)
+_AI_RAW_TYPE_ALIASES: Final[frozenset[str]] = frozenset({"llm", "generative_ai", "ai"})
+_NON_AI_SOFTWARE_GENRES: Final[frozenset[str]] = frozenset(
+    {"computer software", "computer program", "mobile app", "software", "app"}
+)
 _JURISDICTION_TOKENS: Final[dict[str, tuple[str, ...]]] = {
     "UK": ("c. ", "ukpga", "uksi", "united kingdom", "(uk)"),
     "HK": ("cap.", "ordinance", "hong kong", "(hk)"),
@@ -26,11 +41,87 @@ class _RunAppender(Protocol):
     def append(self, text: str, *, italic: bool = False) -> None: ...
 
 
-def _extract_embedded_year(text: str) -> str:
+def _clean_str(value: object) -> str:
+    if isinstance(value, str):
+        return sanitize_text_field(value, max_len=1000)
+    return ""
+
+
+def extract_embedded_year(text: str) -> str:
+    """Return the first 4-digit calendar year (1500-2099) embedded in ``text``, or empty string."""
     if not text:
         return ""
-    match = _EMBEDDED_YEAR_RE.search(text)
+    match = EMBEDDED_YEAR_RE.search(text)
     return match.group(1) if match is not None else ""
+
+
+def group_in_text_name(contributor: Contributor) -> str:
+    """In-text full name of a group/organisation contributor."""
+    return _clean_str(contributor.literal) or _clean_str(contributor.family)
+
+
+def surname_block(contributor: Contributor) -> str:
+    """Return the surname block preserving non-dropping particles."""
+    if contributor.is_organisation:
+        return group_in_text_name(contributor)
+    if contributor.is_mononym:
+        return _clean_str(contributor.literal) or _clean_str(contributor.family)
+    if contributor.static_ordering:
+        return (
+            _clean_str(contributor.literal)
+            or f"{_clean_str(contributor.family)} {_clean_str(contributor.given)}".strip()
+        )
+    family = normalize_surname_case(_clean_str(contributor.family))
+    ndp = _clean_str(contributor.non_dropping_particle)
+    if ndp:
+        if family and not fold_sort_text(family).startswith(fold_sort_text(ndp) + " "):
+            return f"{ndp} {family}"
+        return family or ndp
+    if family:
+        return family
+    return _clean_str(contributor.literal)
+
+
+def clean_genre_key(value: str) -> str:
+    """Sanitize a genre/descriptor string before branch comparisons."""
+    return sanitize_text_field(value, max_len=120).strip("[]").strip().casefold()
+
+
+def is_ai_chat_software(card: SourceCard) -> bool:
+    """True when a ``software`` card explicitly represents a specific generative AI chat."""
+    if normalize_source_type(card.source_type) != SourceType.SOFTWARE:
+        return False
+    candidates = [
+        clean_genre_key(card.genre),
+        *(clean_genre_key(d) for d in card.descriptors),
+        _clean_str(card.raw_source_type).casefold().replace("-", " ").replace("_", " "),
+    ]
+    for text in candidates:
+        if text and _CHAT_WORD_RE.search(text) and _AI_WORD_RE.search(text):
+            return True
+    return False
+
+
+def is_general_ai_tool(card: SourceCard) -> bool:
+    """True when a ``software`` card represents a general generative AI tool / LLM."""
+    if normalize_source_type(card.source_type) != SourceType.SOFTWARE:
+        return False
+    if is_ai_chat_software(card):
+        return False
+    genre_low = clean_genre_key(card.genre)
+    if genre_low:
+        if genre_low in _NON_AI_SOFTWARE_GENRES:
+            return False
+        return any(hint in genre_low for hint in _AI_GENRE_HINTS)
+    for desc in card.descriptors:
+        d_low = clean_genre_key(desc)
+        if any(hint in d_low for hint in _AI_GENRE_HINTS):
+            return True
+    if not card.descriptors:
+        raw_norm = _clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
+        if raw_norm in _AI_RAW_TYPE_ALIASES:
+            return True
+    return False
 
 
 def _default_base_year_label(date: PartialDate | None, missing_year: str = "n.d.") -> str:
@@ -84,7 +175,7 @@ def court_is_encoded_in_citation(
 
 def legal_citation_contains_year(legal_cit: str, year_str: str) -> bool:
     """True when ``legal_cit`` encodes the decision year (not a bare reporter page number)."""
-    yr = _extract_embedded_year(year_str)
+    yr = extract_embedded_year(year_str)
     if not yr or not legal_cit:
         return False
     esc = re.escape(yr)
@@ -116,7 +207,7 @@ def append_case_law_court_year_paren(
     if card.published_date is not None and card.published_date.status != "no_date":
         year_str = suffix_fn(base_fn(card.published_date, ""), year_suffix)
     else:
-        embedded = _extract_embedded_year(legal_cit) or _extract_embedded_year(case_name)
+        embedded = extract_embedded_year(legal_cit) or extract_embedded_year(case_name)
         if embedded:
             if year_suffix:
                 year_str = suffix_fn(embedded, year_suffix)
