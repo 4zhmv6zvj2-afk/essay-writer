@@ -1508,3 +1508,50 @@ def test_decision_batch_and_verdicts_preserve_distinct_dois_and_suppress_retract
     assert len(kept_unmerged) == 2
     assert all(cand.get("retracted") is True for cand, _out in kept_unmerged)
     assert all(out.verdict.band == "off_topic" for _cand, out in kept_unmerged)
+
+
+def test_relevance_lexicon_exports_and_normalization_invariants() -> None:
+    import essay_writer.domain.relevance_lexicon as lexicon
+    import essay_writer.domain.source_relevance as sr
+
+    assert sr._STOPWORDS is lexicon.STOPWORDS
+    assert sr._ACADEMIC_BOILERPLATE_TERMS is lexicon.ACADEMIC_BOILERPLATE_TERMS
+    assert sr._SHORT_ACADEMIC_TOKENS is lexicon.SHORT_ACADEMIC_TOKENS
+    assert sr._ESSAY_TASK_VERBS is lexicon.ESSAY_TASK_VERBS
+    assert sr._UK_US_EXACT_MAP is lexicon.UK_US_EXACT_MAP
+    assert sr._OUR_EXCEPTIONS is lexicon.OUR_EXCEPTIONS
+    assert sr._ISE_EXCEPTIONS is lexicon.ISE_EXCEPTIONS
+    assert sr._DOUBLE_L_EXCEPTIONS is lexicon.DOUBLE_L_EXCEPTIONS
+
+    assert lexicon.UK_US_EXACT_MAP["behaviour"] == "behavior"
+    assert lexicon.UK_US_EXACT_MAP["programme"] == "program"
+    assert normalize_term("contour") == "contour"
+    assert "contour" in lexicon.OUR_EXCEPTIONS
+    assert normalize_term("exercise") == "exercise"
+    assert "exercise" in lexicon.ISE_EXCEPTIONS
+    assert normalize_term("controlled") == "controlled"
+    assert "controlled" in lexicon.DOUBLE_L_EXCEPTIONS
+    assert "study" in lexicon.ACADEMIC_BOILERPLATE_TERMS
+    assert "the" in lexicon.STOPWORDS
+    assert "ai" in lexicon.SHORT_ACADEMIC_TOKENS
+    assert "critically" in lexicon.ESSAY_TASK_VERBS
+    tokens = tokenize_academic_terms("The study of AI critically analyses behaviour")
+    assert "the" not in tokens
+    assert "ai" in tokens
+    assert "behavior" in tokens
+    assert "study" in tokens
+    ctx = RelevanceContext(question="Critically evaluate AI behaviour")
+    assert "critically" not in find_uncovered_terms([], ctx)
+    assert "evaluate" not in find_uncovered_terms([], ctx)
+    assert "behavior" in find_uncovered_terms([], ctx)
+    boilerplate_ctx = RelevanceContext(
+        question="Urban transit decarbonisation",
+        sub_questions=("Empirical study analysis framework",),
+    )
+    generic_cand = {
+        "title": "Study analysis review paper",
+        "abstract": "Evidence model system data.",
+    }
+    topic_cand = {"title": "Urban transit decarbonisation", "abstract": "Transit emissions study."}
+    assert score_candidate_relevance(topic_cand, boilerplate_ctx).band == "strong"
+    assert score_candidate_relevance(generic_cand, boilerplate_ctx).band == "off_topic"
