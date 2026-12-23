@@ -32,7 +32,6 @@ from camp_cite.styles.harvard_au._authors import (
     clean_str,
     format_natural_contributors_list,
     format_reference_authors,
-    is_unsw_title_led_av,
     normalize_role,
     primary_creators,
 )
@@ -260,11 +259,6 @@ def _append_publisher_and_place(
     if pl:
         builder.comma_if_needed()
         builder.append(pl)
-
-
-# ---------------------------------------------------------------------------
-# Individual UNSW Harvard extended reference templates
-# ---------------------------------------------------------------------------
 
 
 def _format_software_unsw(
@@ -547,7 +541,6 @@ def _format_legislation_unsw(card: SourceCard, *, year_suffix: str) -> StyledTex
     juris_label, is_au = _resolve_au_jurisdiction_label(card.jurisdiction)
     builder = RunBuilder()
 
-    # Determine year string with smart deduplication
     combined_legal = f"{title} {legal_cit}".strip()
     is_us_code = bool(_US_CODE_RE.search(legal_cit))
     year_str = ""
@@ -850,11 +843,6 @@ def format_extended_reference_unsw(
     return None
 
 
-# ---------------------------------------------------------------------------
-# Legal & title-led AV in-text helpers
-# ---------------------------------------------------------------------------
-
-
 def format_legal_in_text_runs(card: SourceCard) -> tuple[tuple[TextRun, ...], str]:
     """Return ``(runs, collapse_key)`` for UNSW/AGLC legal in-text citations.
 
@@ -927,6 +915,5 @@ __all__ = [
     "format_legal_in_text_runs",
     "is_legal_source",
     "is_unsw_film",
-    "is_unsw_title_led_av",
     "is_unsw_tv_episode",
 ]
