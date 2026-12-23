@@ -97,7 +97,6 @@ LEGACY_UNUSED_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
         ("src/essay_writer/word/render.py", "count_rendered_words"),
         ("src/essay_writer/word/writing_sheet.py", "build_writing_sheet"),
         ("src/essay_writer/workspace/durable.py", "is_lock_held"),
-        ("src/essay_writer/workspace/known_paths.py", "_read_json"),
         ("src/essay_writer/workspace/roll_forward.py", "write_roll_record"),
     }
 )
