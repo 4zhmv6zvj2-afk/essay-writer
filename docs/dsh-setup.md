@@ -12,11 +12,11 @@ Install the published npm package `dsh-essay-writer` directly inside DeepSeek Ha
   1. Left sidebar → **Plugins**
   2. Top right → **＋ Add plugin** → **Install a third-party plugin**
   3. Enter `dsh-essay-writer`, leave **Registry: Official npm registry**, click **Install**
-  4. On the **Installed** sheet, click **Enable now** *(required — Install alone leaves it disabled)*
+  4. On the **Installed** success screen, click **Enable now** *(required — Install alone leaves it disabled)*
   5. Open the right sidebar → **Essay Writer** *(no reload or restart required)*
 
   *(From the `dsh` CLI, you can also run `dsh plugin add dsh-essay-writer`.)*
-- **From DeepSeek Harness Discover (optional):** Open **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…** and add the direct Format 1 index URL:
+- **From DeepSeek Harness Discover (optional):** Open **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**, enter the direct Format 1 index URL in **Source address**, click **＋ Add**, select the **Essay Writer** index, click **Install** on the Essay Writer card, and click **Enable now**:
 
   ```text
   https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json
@@ -71,7 +71,7 @@ Useful flags:
 - `lib/index.js` — Cordis host bridge (`essay-writer-ui`) registering authenticated `POST /api/essay-writer/ui-html`, `POST /api/essay-writer/tools/call`, and `POST /api/essay-writer/open-file` routes.
 - `lib/client.js` — right-sidebar client plugin registering the **Essay Writer** tab and running the SEP-1865 JSON-RPC 2.0 bridge inside a sandboxed `srcdoc` iframe (`sandbox="allow-scripts"`).
 - `assets/sources.html` — self-contained single-file 4-tab companion UI bundle copied directly from packaged `essay_ui` (`load_sources_html(env={})`, zero external fonts or CDNs).
-- `locale/en.json` — display title and tool summary (`mcp__essay_writer__*`, plus `mcp__essay_reviewer__essay_review` when enabled).
+- `locale/en.json` — display title and plain-language plugin description (`DSH_PLUGIN_DESCRIPTION`).
 - `icon.svg` — static local quill icon (no scripts or external URLs).
 - `README.md` — DeepSeek Harness workflow and maintenance notes.
 - `cordis.patch.yml` — inserts `@deepseek-ai/dsh-mcp-client` stdio rows for `essay_writer` (`toolCallTimeoutMs: 300000`) and, unless `--no-reviewer` is passed, `essay_reviewer` (`toolCallTimeoutMs: 120000`) with `failOnStartupError: true` and an absolute Python interpreter path, plus the `essay-writer-ui` sidebar bridge plugin row.

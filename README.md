@@ -16,7 +16,7 @@ Essay Writer helps university students research real journal articles, books, an
 | **Platforms** | Mac, Windows 10/11, and Linux (Windows verified via automated Windows CI; hands-on desktop click-through pending). |
 | **Cost & keys** | Free to use out of the box with no accounts or keys required, while optional extras unlock more search databases and Decision AI checks. |
 | **Referencing** | UK Harvard (Cite Them Right, 13th ed.), Australian Harvard (UNSW), and APA 7th Edition. |
-| **Languages** | English, Traditional Chinese, and Simplified Chinese (final Word essays stay in academic English). |
+| **Languages** | English, Traditional Chinese (including Cantonese / `yue`), and Simplified Chinese (final Word essays stay in academic English). |
 | **Output** | Microsoft Word files (plus optional Track Changes copies for revisions). |
 
 ## Quick Start
@@ -34,10 +34,10 @@ Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/es
 1. Left sidebar → **Plugins**
 2. Top right → **＋ Add plugin** → **Install a third-party plugin**
 3. Enter `dsh-essay-writer`, leave **Registry: Official npm registry**, click **Install**
-4. On the **Installed** sheet, click **Enable now** *(required — Install alone leaves it disabled)*
+4. On the **Installed** success screen, click **Enable now** *(required — Install alone leaves it disabled)*
 5. Open the right sidebar → **Essay Writer** *(no reload or restart required)*
 
-*Optional Discover index:* you can also add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` under **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…** (not needed for the npm-name path above). Intel Mac (`darwin/x64`), 32-bit Windows (`win32/ia32`), and musl Linux users should follow [docs/dsh-setup.md](docs/dsh-setup.md) Option 2.
+*Optional Discover index:* open **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**, enter `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` in **Source address**, click **＋ Add**, select the **Essay Writer** index, click **Install** on the Essay Writer card, and click **Enable now** *(not needed for the npm-name path above)*. Intel Mac (`darwin/x64`), 32-bit Windows (`win32/ia32`), and musl Linux users should follow [docs/dsh-setup.md](docs/dsh-setup.md) Option 2.
 
 **Grok Build (Desktop & CLI)**
 
@@ -135,10 +135,10 @@ Just ask in chat to check for or install updates. Your essays, settings, and Wor
 
 ## Under the hood (operators, security reviewers, and developers)
 
-- **8-tool single-database MCP surface (7-tool writer server + 1 isolated reviewer server) plus Companion MCP App.** Bare `essay-writer` launches the 7-tool stateless writer server (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`) backed by one cloud-sync-safe `sequence.db` file, plus on the writer server only the 4-tab SEP-1865 Companion MCP App resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) and 5 app-only tools (`essay_ui_sources_state`, `essay_ui_writing_sheet`, `essay_ui_draft_state`, `essay_ui_draft_edit_sentence`, `essay_ui_delete_archived`, `visibility: ["app"]`; `essay_ui_delete_archived` provides human-only Move to Trash confirmation for archived essays). `essay-writer --reviewer` launches the isolated `essay_review` server (read-only manuscript inspection with verdict-only writes; `--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
+- **8-tool single-database MCP surface (7-tool writer server + 1 isolated reviewer server) plus Companion MCP App.** Bare `essay-writer` launches the 7-tool stateless writer server (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`) backed by one cloud-sync-safe `sequence.db` file, plus on the writer server only the 4-tab SEP-1865 (MCP Apps UI) Companion MCP App resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) and 6 app-only tools (`essay_ui_sources_state`, `essay_ui_writing_sheet`, `essay_ui_draft_state`, `essay_ui_draft_edit_sentence`, `essay_ui_draft_save_section`, `essay_ui_delete_archived`, `visibility: ["app"]`; `essay_ui_draft_save_section` saves free-edited sections with Gate 1 citation checks, and `essay_ui_delete_archived` provides human-only Move to Trash confirmation for archived essays). `essay-writer --reviewer` launches the isolated `essay_review` server (read-only manuscript inspection with verdict-only writes; `--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
 - **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
 - **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
-- **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
+- **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR (Multi Round-Trip Requests) `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
 - **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`dsh-essay-writer` or `--attach-dsh`), Grok Build (`--attach-mcp`), and any local Grok Bot install share `~/.essay-writer/setup.json` (`%USERPROFILE%\.essay-writer\setup.json` on Windows) and `~/Documents/Essay Bot` (OneDrive-aware `Documents\Essay Bot` on Windows), and essays move between these hosts via `essay_project(action="export" | "import")`.
 - **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
 - **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS and Windows, or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
@@ -147,7 +147,7 @@ Just ask in chat to check for or install updates. Your essays, settings, and Wor
 
 ### Citation policy
 
-When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
+The default gather floor before drafting is 8 distinct works per 1,000 words (rounded up). When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
 
 Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` / `"as cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
 
@@ -179,7 +179,7 @@ For manual or offline release archive notes, see [docs/antigravity-setup.md](doc
 
 ### DeepSeek Harness (`dsh`)
 
-Install in one click via **Plugins → ＋ Add plugin → Install a third-party plugin** → enter `dsh-essay-writer` → **Install** → **Enable now**, or add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` via **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**. Alternatively, attach a local checkout with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). Both mount `essay_writer`, `essay_reviewer`, and the 4-tab companion sidebar over stdio, write zero secrets to disk, and share `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
+Install in one click via **Plugins → ＋ Add plugin → Install a third-party plugin** → enter `dsh-essay-writer` → **Install** → **Enable now**, or add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` via **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**. The 1-click launcher does not support `darwin/x64` or `win32/ia32` (and skips private Python `uv` fallback on musl Linux). Alternatively, attach a local checkout with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). Both mount `essay_writer`, `essay_reviewer`, and the 4-tab companion sidebar over stdio, write zero secrets to disk, and share `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
 
 ### Grok Bot
 
@@ -244,7 +244,7 @@ On Windows, launch through Python safe path (`-P`) to avoid locked `.exe` shims 
 - **Verifies upload checksums when present.** Pass `--upload-sha256` or place a sibling `essay-writer.zip.sha256` or `SHA256SUMS` file beside the zip. With no checksum, installation proceeds and reports `upload_verified: false`. If a `SHA256SUMS` file is present but lists no entry for the zip, setup treats the install as unverified rather than treating the file as absent and reports that the file omits the entry. Because the zip's build backend runs during installation, only pass archives you built or trust.
 - **Downloads a private Python 3.15 if needed.** This runs only after you agree and only when no suitable Python is already available; existing system Python installs are left untouched.
 - **Configures Word deliverable storage.** Saves Word files to `Documents/Essay Bot` or another folder you choose, or keeps essays in chat only.
-- **Grok Bot only — installs Grok Build (`grok --version` showing `grok 2.` and `[unified]`) in two gated steps when consented and missing.** If an older `cursor-agent` install is present, setup switches it with `cursor-agent update --channel grok`. Running with `--install-grok` authorizes downloading `https://x.ai/cli/unified/install.sh` to disk, printing its SHA-256, byte count, and path, and stopping (`grok-install-needs-hash`). Executing the script requires passing that expected hash via `--grok-sha256 <hash>` or `ESSAY_WRITER_GROK_INSTALL_SHA256`; any mismatch stops with `grok-install-hash-mismatch` and executes nothing. Setup downloads nothing without consent and does not pipe remote scripts into a shell. Never install grok on the Mac.
+- **Grok Bot only — installs Grok Build (`grok --version` showing `grok 2.` and `[unified]`) in two gated steps when consented and missing.** If an older `cursor-agent` install is present, setup switches it with `cursor-agent update --channel grok`. Running with `--install-grok` authorizes downloading `https://x.ai/cli/unified/install.sh` to disk, printing its SHA-256, byte count, and path, and stopping (`grok-install-needs-hash`). Executing the script requires passing that expected hash via `--grok-sha256 <hash>` or `ESSAY_WRITER_GROK_INSTALL_SHA256`; any mismatch stops with `grok-install-hash-mismatch` and executes nothing. Setup downloads nothing without consent and does not pipe remote scripts into a shell. Never install grok on the Mac. (This rule applies to Grok Bot setups only; Grok Build Desktop and CLI are separate local installs.)
 
 Because a SHA-256 hash binds bytes rather than vendor identity, operators who want to inspect the vendor script directly can skip automated installation and run:
 
@@ -304,7 +304,7 @@ Dependency files: `uv.lock` is the developer lockfile, `requirements-ci.txt` pin
 
 From 0.9.19 onward, each GitHub release ships the wheel, the source distribution (`.tar.gz`), `SHA256SUMS`, a `.sigstore.json` bundle for each of those three files, and `provenance.intoto.jsonl`. (Releases 0.9.15 through 0.9.18 shipped only the wheel, sdist, and `SHA256SUMS` without signatures or attestations.)
 
-Download all `0.19.4` release files into one directory (`essay_writer-0.19.4-py3-none-any.whl`, `essay_writer-0.19.4.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
+Download all `0.20.0` release files into one directory (`essay_writer-0.20.0-py3-none-any.whl`, `essay_writer-0.20.0.tar.gz`, `SHA256SUMS`, the three `.sigstore.json` bundles, and `provenance.intoto.jsonl`), then verify checksums, signatures, and build provenance:
 
 ```bash
 # 1. Verify SHA-256 checksums
@@ -312,16 +312,16 @@ shasum -a 256 -c SHA256SUMS # macOS; Linux: sha256sum -c SHA256SUMS
 
 # 2. Verify Sigstore signatures against the release workflow identity on main
 cosign verify-blob \
-  --bundle essay_writer-0.19.4-py3-none-any.whl.sigstore.json \
+  --bundle essay_writer-0.20.0-py3-none-any.whl.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.19.4-py3-none-any.whl
+  essay_writer-0.20.0-py3-none-any.whl
 
 cosign verify-blob \
-  --bundle essay_writer-0.19.4.tar.gz.sigstore.json \
+  --bundle essay_writer-0.20.0.tar.gz.sigstore.json \
   --certificate-identity "https://github.com/4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml@refs/heads/main" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-  essay_writer-0.19.4.tar.gz
+  essay_writer-0.20.0.tar.gz
 
 cosign verify-blob \
   --bundle SHA256SUMS.sigstore.json \
@@ -330,11 +330,11 @@ cosign verify-blob \
   SHA256SUMS
 
 # 3. Verify GitHub build provenance attestations
-gh attestation verify essay_writer-0.19.4-py3-none-any.whl \
+gh attestation verify essay_writer-0.20.0-py3-none-any.whl \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
-gh attestation verify essay_writer-0.19.4.tar.gz \
+gh attestation verify essay_writer-0.20.0.tar.gz \
   --repo 4zhmv6zvj2-afk/essay-writer \
   --signer-workflow 4zhmv6zvj2-afk/essay-writer/.github/workflows/release.yml \
   --source-ref refs/heads/main
@@ -343,7 +343,7 @@ gh attestation verify essay_writer-0.19.4.tar.gz \
 Releases from 0.3.0 onward use a reproducible build on a pinned `ubuntu-24.04` runner with a pinned `cosign` release. The release workflow builds the wheel and sdist twice with `SOURCE_DATE_EPOCH` set to the tagged commit timestamp and hash-pinned build tools, requires byte-identical SHA-256 hashes before uploading or signing, and verifies each signature and attestation after signing. (Releases 0.9.15 through 0.9.18 predated that workflow.) A separate reproduce workflow rebuilds published releases from their tags and fails on any hash mismatch. You can reproduce a build locally:
 
 ```bash
-git checkout v0.19.4
+git checkout v0.20.0
 python -m pip install --require-hashes -r requirements-build.txt
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" \
     python tools/reproducible_build.py --outdir dist-rebuild

@@ -1,6 +1,6 @@
 {
   "name": "dsh-essay-writer",
-  "version": "0.19.4",
+  "version": "0.20.0",
   "license": "Apache-2.0",
   "description": "Go from an assignment to a Harvard or APA Word (.docx) essay: research and download journal articles, then draft with optional decision model checks.",
   "repository": {
