@@ -344,18 +344,12 @@ def render_dsh_cordis_patch(
     return "\n".join(lines) + "\n"
 
 
-def render_dsh_locale_en(*, reviewer: bool = True) -> dict[str, Any]:
-    """Render ``locale/en.json`` describing the Essay Writer MCP tools and sidebar UI."""
-    tools_desc = "mcp__essay_writer__*"
-    if reviewer:
-        tools_desc += " and isolated read-only review via mcp__essay_reviewer__essay_review"
+def render_dsh_locale_en() -> dict[str, Any]:
+    """Render ``locale/en.json`` with the student-facing plugin title and description."""
     return {
         "meta": {
             "title": "Essay Writer",
-            "description": (
-                "Local confirm-gated academic essay workflow with a right-sidebar companion UI "
-                f"exposing {tools_desc}. Reads settings and optional API keys from ~/.essay-writer."
-            ),
+            "description": DSH_PLUGIN_DESCRIPTION,
         }
     }
 
@@ -365,77 +359,87 @@ def render_dsh_icon_svg() -> str:
     return read_packaged_asset("icon.svg")
 
 
-_README_WORKFLOW_BODY = (
-    "- Use `ask_user_question` for plain-language choices at workflow stops.\n"
-    "- DeepSeek Harness negotiates `mcp_form_elicitation: false`, so Stops 1, 3, and 4 "
-    "(and other confirm-gated actions) use the durable chat confirmation fallback via "
-    "`confirm_action` / `discard_action`.\n"
-)
-_README_SECRETS_BODY = (
-    "writes zero secret values to disk. It forwards only non-empty trimmed "
-    "environment variables for optional API keys (`OPENALEX_API_KEY`, `CONSENSUS_API_KEY`, "
-    "`GEMINI_API_KEY`, `TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`) and leaves unset variables "
-    "omitted so `~/.essay-writer/setup.secrets.json` is never shadowed. Shared settings stay "
-    "in `~/.essay-writer/setup.json`.\n\n"
-)
-
-
-def _render_npm_readme(*, validated_name: str, server_lines: list[str], reviewer: bool) -> str:
-    review_note = (
-        "Delegate independent review to a fresh `subagent` or `workflow` running "
-        "`mcp__essay_reviewer__essay_review` with zero writer conversation history."
-        if reviewer
-        else "The isolated `essay_reviewer` server is disabled in this bundle."
-    )
-    return (
-        "# Essay Writer for DeepSeek Harness\n\n"
-        f"Installable DeepSeek Harness MCP & sidebar UI plugin (`{validated_name}`).\n\n"
-        "## Mounted MCP servers and sidebar UI\n\n"
-        + "\n".join(server_lines)
-        + "\n- `essay-writer-ui`: right-sidebar tab hosting the 4-tab Progress, Sources, "
-        "Writing Sheet, and Draft companion interface.\n\n"
-        "## Verified Python runtime bootstrap\n\n"
-        "On first launch, `lib/launcher.mjs` creates an isolated Python 3.12+ virtual "
-        "environment under `~/.essay-writer/dsh-runtime/v<version>/`, installs hash-pinned "
-        "binary dependencies from `requirements-runtime.txt` (`--require-hashes "
-        "--only-binary=:all:`), downloads the pinned `essay_writer` release wheel over HTTPS, "
-        "verifies its SHA-256 against `runtime-manifest.json`, and hands stdio directly to "
-        "the Python MCP server.\n\n"
-        f"## DeepSeek Harness workflow notes\n\n{_README_WORKFLOW_BODY}- {review_note}\n\n"
-        f"## Settings and secrets\n\nThis plugin {_README_SECRETS_BODY}"
-        f"## Updating\n\nUpdate `{validated_name}` directly from DeepSeek Harness -> Plugins. "
-        "Do not mutate `~/.essay-writer/dsh-runtime/` in place with `essay-writer --update`.\n"
-    )
-
-
-def _render_local_readme(
-    *, validated_name: str, server_lines: list[str], reviewer: bool, profile: str
-) -> str:
-    review_note = (
-        "Delegate independent review to a fresh `subagent` or `workflow` running "
-        "`mcp__essay_reviewer__essay_review` with zero writer conversation history."
-        if reviewer
-        else (
-            "The isolated `essay_reviewer` server is currently disabled for this bundle. "
-            "Re-run `essay-writer --attach-dsh` without `--no-reviewer` to enable it."
+def _readme_components_section(*, reviewer: bool, mode: Literal["local", "npm"]) -> str:
+    if reviewer:
+        reviewer_bullet = (
+            "- **Independent Reviewer (`essay-writer-reviewer-mcp`)** — a separate, read-only "
+            "checker that inspects your draft against your saved sources so the final review "
+            "stays independent.\n"
         )
-    )
+        intro = (
+            "This plugin includes three parts, which is why you will see two `MCP client` "
+            "entries alongside the sidebar panel:\n\n"
+        )
+    else:
+        reenable = (
+            " Re-run `essay-writer --attach-dsh` without `--no-reviewer` to enable it."
+            if mode == "local"
+            else ""
+        )
+        reviewer_bullet = f"- **Independent Reviewer** — disabled in this bundle.{reenable}\n"
+        intro = "This plugin includes the following parts:\n\n"
     return (
-        "# Essay Writer for DeepSeek Harness\n\n"
-        f"Local DeepSeek Harness MCP & sidebar UI bundle (`{validated_name}`) targeting "
-        f"profile `{profile}`.\n\n"
-        "## Mounted MCP servers and sidebar UI\n\n"
-        + "\n".join(server_lines)
-        + "\n- `essay-writer-ui`: right-sidebar tab hosting the 4-tab Progress, Sources, "
-        "Writing Sheet, and Draft companion interface.\n\n"
-        f"## DeepSeek Harness workflow notes\n\n{_README_WORKFLOW_BODY}- {review_note}\n\n"
-        f"## Settings and secrets\n\nThis bundle {_README_SECRETS_BODY}"
-        "## Updating or re-attaching\n\n"
-        "Run `essay-writer --update` to refresh this bundle after upgrades (preserving whether "
-        "the reviewer server is enabled), or run `essay-writer --attach-dsh` directly. If "
-        "DeepSeek Harness Desktop is open and holds the profile lock, quit it and re-run "
-        "`essay-writer --attach-dsh`, or add this folder manually via "
-        "`Plugins -> Add plugin`.\n"
+        "## What's included\n\n"
+        f"{intro}"
+        "- **Writer (`essay-writer-mcp`)** — researches real sources, saves your brief and "
+        "notes, helps you draft, verifies quotes and citations, and exports formatted Word "
+        "`.docx` files and Camp Cite reference lists.\n"
+        f"{reviewer_bullet}"
+        "- **Companion Sidebar (`essay-writer-ui`)** — opens the **Essay Writer** panel in "
+        "the right sidebar with four tabs: **Progress & Review**, **Citations & Sources**, "
+        "**Writing Sheet**, and **Draft**.\n\n"
+    )
+
+
+def _readme_overview_and_start() -> str:
+    return (
+        "# Essay Writer\n\n"
+        "Essay Writer helps university students research real journal articles, books, and "
+        "reports, write in their own voice, verify quotes and citations against saved PDFs, "
+        "and export formatted Microsoft Word (`.docx`) essays. It also includes **Camp Cite** "
+        "for standalone reference lists.\n\n"
+        "## Getting started\n\n"
+        "1. Drop your assignment brief into a new chat.\n"
+        "2. Open **Essay Writer** in the right sidebar to follow progress, check sources, "
+        "jot planning notes, and read or edit your draft.\n"
+        "3. Choose your referencing style: **UK Harvard** (Cite Them Right, 13th ed.), "
+        "**Australian Harvard** (UNSW), or **APA 7th Edition**.\n"
+        "4. Chat in **English**, **Traditional Chinese / Cantonese**, or **Simplified Chinese** "
+        "(final Word essays stay in academic English).\n\n"
+    )
+
+
+def _render_npm_readme(*, validated_name: str, reviewer: bool) -> str:
+    return (
+        _readme_overview_and_start()
+        + _readme_components_section(reviewer=reviewer, mode="npm")
+        + "## First launch, privacy, and updates\n\n"
+        "- **First launch:** Prepares an isolated, verified Python runtime in about 15 seconds "
+        "so Essay Writer can run locally on your computer.\n"
+        "- **Privacy and cost:** Free out of the box with no accounts or API keys required. "
+        "Your essays, settings, and any optional API keys stay local on your computer in "
+        "`~/.essay-writer`.\n"
+        f"- **Updates:** Update `{validated_name}` inside DeepSeek Harness under "
+        "**Plugins → Installed → Essay Writer**. Your saved essays and settings stay untouched.\n"
+        f"- **More help:** https://github.com/{DSH_GITHUB_REPO}\n"
+    )
+
+
+def _render_local_readme(*, validated_name: str, reviewer: bool, profile: str) -> str:
+    return (
+        _readme_overview_and_start()
+        + _readme_components_section(reviewer=reviewer, mode="local")
+        + "## First launch, privacy, and updates\n\n"
+        f"- **Local setup:** This local bundle (`{validated_name}`) targets your `{profile}` "
+        "DeepSeek Harness profile.\n"
+        "- **Privacy and cost:** Free out of the box with no accounts or API keys required. "
+        "Your essays, settings, and any optional API keys stay local on your computer in "
+        "`~/.essay-writer`.\n"
+        "- **Updates:** Refresh this bundle with `essay-writer --update` (preserving whether "
+        "the independent reviewer is enabled), or re-run `essay-writer --attach-dsh`. If "
+        "DeepSeek Harness Desktop is open and holds the profile lock, quit it first and "
+        "re-run `essay-writer --attach-dsh`, or add this folder from **Plugins → Add plugin**.\n"
+        f"- **More help:** https://github.com/{DSH_GITHUB_REPO}\n"
     )
 
 
@@ -446,27 +450,13 @@ def render_dsh_readme(
     profile: str = "desktop",
     mode: Literal["local", "npm"] = "local",
 ) -> str:
-    """Render DSH-native README guidance for the local or npm plugin bundle."""
+    """Render student-facing README guidance for the local or npm plugin bundle."""
     validated_mode = validate_mode(mode)
     validated_name = resolve_package_name(package_name, validated_mode)
-    server_lines = [
-        "- `essay_writer` (`mcp__essay_writer__*`): 7 stateless writer tools for project "
-        "management, intake, research, drafting, compilation, system maintenance, and Camp Cite.",
-    ]
-    if reviewer:
-        server_lines.append(
-            "- `essay_reviewer` (`mcp__essay_reviewer__essay_review`): 1 isolated reviewer tool "
-            "for read-only manuscript inspection and verdict-only writes."
-        )
     if validated_mode == "npm":
-        return _render_npm_readme(
-            validated_name=validated_name,
-            server_lines=server_lines,
-            reviewer=reviewer,
-        )
+        return _render_npm_readme(validated_name=validated_name, reviewer=reviewer)
     return _render_local_readme(
         validated_name=validated_name,
-        server_lines=server_lines,
         reviewer=reviewer,
         profile=profile,
     )
@@ -506,7 +496,7 @@ def render_dsh_bundle(
         raise ValueError("Packaged DeepSeek Harness client asset is missing package placeholder.")
     client_js = client_template.replace(PACKAGE_NAME_PLACEHOLDER, validated_name)
     sources_html = essay_ui.load_sources_html(env={})
-    locale_json = json.dumps(render_dsh_locale_en(reviewer=reviewer), indent=2) + "\n"
+    locale_json = json.dumps(render_dsh_locale_en(), indent=2) + "\n"
     icon_svg = render_dsh_icon_svg()
     readme_md = render_dsh_readme(
         package_name=validated_name,

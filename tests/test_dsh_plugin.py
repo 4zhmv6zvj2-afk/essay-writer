@@ -405,6 +405,7 @@ def test_essay_writer_secret_loaders_ignore_empty_env_and_use_setup_secrets(
 
 def test_render_dsh_bundle_files_and_dsh_native_wording() -> None:
     from essay_writer.install.dsh_plugin import (
+        DSH_PLUGIN_DESCRIPTION,
         render_dsh_icon_svg,
         render_dsh_locale_en,
         render_dsh_package_json,
@@ -448,15 +449,12 @@ def test_render_dsh_bundle_files_and_dsh_native_wording() -> None:
         },
     }
 
-    locale = render_dsh_locale_en(reviewer=True)
+    locale = render_dsh_locale_en()
     assert locale["meta"]["title"] == "Essay Writer"
     desc = locale["meta"]["description"]
-    assert "mcp__essay_writer__*" in desc
-    assert "mcp__essay_reviewer__essay_review" in desc
-    assert "~/.essay-writer" in desc
-
-    locale_no_rev = render_dsh_locale_en(reviewer=False)
-    assert "mcp__essay_reviewer__essay_review" not in locale_no_rev["meta"]["description"]
+    assert desc == DSH_PLUGIN_DESCRIPTION
+    for jargon in ("mcp__essay_writer__*", "mcp__essay_reviewer__essay_review", "~/.essay-writer"):
+        assert jargon not in desc
 
     svg = render_dsh_icon_svg()
     assert svg.lstrip().startswith("<svg")
@@ -464,17 +462,52 @@ def test_render_dsh_bundle_files_and_dsh_native_wording() -> None:
     assert "<script" not in svg.casefold()
     assert 'href="http' not in svg.casefold()
 
-    readme = render_dsh_readme(reviewer=True, profile="desktop")
-    assert "ask_user_question" in readme
-    assert "subagent" in readme.casefold()
-    assert "workflow" in readme.casefold()
-    assert "mcp_form_elicitation" in readme
-    assert "confirm_action" in readme
-    assert "discard_action" in readme
-    assert "ask_question" not in readme
-    assert "invoke_subagent" not in readme
-    assert "mcp__essay_writer__*" in readme
-    assert "mcp__essay_reviewer__essay_review" in readme
+    forbidden_readme_jargon = (
+        "ask_user_question",
+        "mcp_form_elicitation",
+        "confirm_action",
+        "discard_action",
+        "invoke_subagent",
+        "ask_question",
+        "lib/launcher.mjs",
+        "--only-binary=:all:",
+        "runtime-manifest.json",
+        "mcp__essay_writer__*",
+        "mcp__essay_reviewer__essay_review",
+    )
+    for mode in ("npm", "local"):
+        for reviewer in (True, False):
+            readme = render_dsh_readme(
+                package_name="dsh-essay-writer" if mode == "npm" else None,
+                reviewer=reviewer,
+                profile="desktop",
+                mode=mode,
+            )
+            assert "## Getting started" in readme
+            for tab in (
+                "Progress & Review",
+                "Citations & Sources",
+                "Writing Sheet",
+                "Draft",
+            ):
+                assert tab in readme, (mode, reviewer, tab)
+            assert "essay-writer-mcp" in readme
+            assert "essay-writer-ui" in readme
+            if reviewer:
+                assert "essay-writer-reviewer-mcp" in readme
+                assert "read-only" in readme.casefold()
+            else:
+                assert "disabled" in readme.casefold()
+            assert "Harvard" in readme
+            assert "APA" in readme
+            assert "~/.essay-writer" in readme
+            if mode == "npm":
+                assert "Plugins → Installed → Essay Writer" in readme
+            else:
+                assert "essay-writer --update" in readme
+                assert "essay-writer --attach-dsh" in readme
+            for jargon in forbidden_readme_jargon:
+                assert jargon not in readme, (mode, reviewer, jargon)
 
 
 def test_attach_dsh_plugin_writes_registers_verifies_and_is_idempotent(
