@@ -55,6 +55,9 @@ from essay_writer.research.registry_check import openalex_work_id as _openalex_w
 from essay_writer.research.registry_check import registry_fetch_json as _registry_fetch_json
 from essay_writer.research.registry_check import unpaywall_email as unpaywall_email
 from essay_writer.research.registry_parse import (
+    crossref_retraction_info as crossref_retraction_info,
+)
+from essay_writer.research.registry_parse import (
     pinned_hosts_for_url,
     scrub_registry_text,
 )
@@ -749,11 +752,7 @@ def _scrub_snowball_text(text: str, *, extra_secrets: Sequence[str] = ()) -> str
 
 
 def _is_pinned_openalex_url(url: str) -> bool:
-    return _is_pinned_registry_url(
-        url,
-        allowed_hosts=_OPENALEX_ALLOWED_HOSTS,
-        path_prefix="/works",
-    )
+    return _is_pinned_registry_url(url, allowed_hosts=_OPENALEX_ALLOWED_HOSTS, path_prefix="/works")
 
 
 def _validated_openalex_cited_by_url(
