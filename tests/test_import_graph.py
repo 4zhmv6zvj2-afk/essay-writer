@@ -1302,6 +1302,8 @@ def test_vnext_runtime_has_zero_transitive_imports_of_legacy_10_stage_modules() 
     assert "mcp.server_vnext" in roots
     assert "install.antigravity_plugin" in roots
     assert "install.dsh_plugin" in roots
+    for submodule in ("validation", "cli", "bundle", "market", "attach"):
+        assert f"install.dsh_plugin.{submodule}" in roots
     assert "install.first_run_host" in roots
 
     all_edges = graph.load_edges | graph.deferred_edges

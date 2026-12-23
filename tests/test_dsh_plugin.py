@@ -168,10 +168,11 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from essay_writer.install import dsh_plugin
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
 
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
     missing_default = tmp_path / "missing-app" / "dsh"
-    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", missing_default)
+    monkeypatch.setattr(dsh_plugin_cli, "DSH_DEFAULT_APP_CLI", missing_default)
 
     # 1. which("dsh") wins when executable.
     cli_which = _make_fake_cli(tmp_path / "bin" / "dsh")
@@ -191,11 +192,11 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     app_cli = _make_fake_cli(
         tmp_path / "app" / "Contents" / "Resources" / "runtime" / "cli" / "bin" / "dsh"
     )
-    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", app_cli)
+    monkeypatch.setattr(dsh_plugin_cli, "DSH_DEFAULT_APP_CLI", app_cli)
     assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == app_cli
 
     # 3. DSH_NODE_EXECUTABLE derived sibling cli/bin/dsh.
-    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", missing_default)
+    monkeypatch.setattr(dsh_plugin_cli, "DSH_DEFAULT_APP_CLI", missing_default)
     runtime = tmp_path / "bundle" / "Contents" / "Resources" / "runtime"
     node_exe = _make_fake_cli(runtime / "node" / "bin" / "node")
     derived_cli = _make_fake_cli(runtime / "cli" / "bin" / "dsh")
@@ -211,7 +212,7 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
     try:
         decoy_cli = _make_fake_cli(ww_root / "cli" / "bin" / "dsh")
         ww_node = _make_fake_cli(ww_root / "runtime" / "node" / "bin" / "node")
-        candidates = dsh_plugin._node_executable_cli_candidates(str(ww_node))
+        candidates = dsh_plugin_cli.node_executable_cli_candidates(str(ww_node))
         assert decoy_cli not in candidates
         monkeypatch.setenv("DSH_NODE_EXECUTABLE", str(ww_node))
         assert dsh_plugin.find_dsh_cli(which=lambda _n: None) is None
@@ -222,8 +223,8 @@ def test_find_dsh_cli_checks_which_default_and_node_executable(
 def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from essay_writer.install.dsh_plugin import bundle as dsh_plugin_bundle
     from essay_writer.install.dsh_plugin import (
-        _render_dsh_env_js,
         dsh_launch_entry,
         render_dsh_cordis_patch,
     )
@@ -250,7 +251,7 @@ def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     # fields leave ``config`` undefined and fail activation on DSH 0.3.0-rc.4.
     assert "      config:\n        serverName: essay_writer" in patch
     assert "      config:\n        serverName: essay_reviewer" in patch
-    env_js = _render_dsh_env_js()
+    env_js = dsh_plugin_bundle.render_dsh_env_js()
     for server_name, args_list, timeout_ms in (
         ("essay_writer", "['-m', 'essay_writer']", 300000),
         ("essay_reviewer", "['-m', 'essay_writer', '--reviewer']", 120000),
@@ -293,7 +294,8 @@ def test_dsh_launch_entry_and_single_quote_yaml_escaping(
 
     # Control chars rejected.
     monkeypatch.setattr(
-        "essay_writer.install.dsh_plugin.serving_interpreter",
+        dsh_plugin_bundle,
+        "serving_interpreter",
         lambda: Path("/tmp/bad\npython"),
     )
     with pytest.raises(ValueError):
@@ -301,14 +303,14 @@ def test_dsh_launch_entry_and_single_quote_yaml_escaping(
 
     # Symlinked venv interpreter is preserved when ESSAY_WRITER_INTERPRETER is unset.
     monkeypatch.delenv("ESSAY_WRITER_INTERPRETER", raising=False)
-    monkeypatch.setattr("essay_writer.install.dsh_plugin.serving_interpreter", lambda: None)
+    monkeypatch.setattr(dsh_plugin_bundle, "serving_interpreter", lambda: None)
     base_python = tmp_path / "base" / "bin" / "python3.15"
     base_python.parent.mkdir(parents=True)
     base_python.write_text("#!/bin/sh\n", encoding="utf-8")
     venv_python = tmp_path / "venv" / "bin" / "python"
     venv_python.parent.mkdir(parents=True)
     venv_python.symlink_to(base_python)
-    monkeypatch.setattr("essay_writer.install.dsh_plugin.sys.executable", str(venv_python))
+    monkeypatch.setattr(dsh_plugin_bundle.sys, "executable", str(venv_python))
 
     venv_writer = dsh_launch_entry("essay_writer")
     venv_reviewer = dsh_launch_entry("essay_reviewer")
@@ -334,10 +336,10 @@ def test_dsh_launch_entry_and_single_quote_yaml_escaping(
     ],
 )
 def test_yaml_single_quote_rejects_control_and_line_separator_chars(bad_value: str) -> None:
-    from essay_writer.install.dsh_plugin import _yaml_single_quote
+    from essay_writer.install.dsh_plugin import validation as dsh_plugin_validation
 
     with pytest.raises(ValueError):
-        _yaml_single_quote(bad_value)
+        dsh_plugin_validation.yaml_single_quote(bad_value)
 
 
 def test_render_dsh_env_passthrough_never_emits_secrets_or_undefined(
@@ -592,8 +594,9 @@ def test_attach_dsh_plugin_graceful_fallbacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from essay_writer.install import dsh_plugin
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
 
-    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
+    monkeypatch.setattr(dsh_plugin_cli, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
     monkeypatch.delenv("DSH_PROFILE", raising=False)
     dsh_home_dir = tmp_path / "dsh-home"
@@ -691,8 +694,9 @@ def test_attach_dsh_plugin_rejects_symlinks_and_invalid_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from essay_writer.install import dsh_plugin
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
 
-    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
+    monkeypatch.setattr(dsh_plugin_cli, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
     monkeypatch.delenv("DSH_PROFILE", raising=False)
     outside = tmp_path / "outside"
     outside.mkdir()
@@ -883,9 +887,9 @@ def test_first_run_and_server_main_attach_dsh(
     monkeypatch.setattr("essay_writer.install.first_run_install.ensure_grok", _forbid_call)
     monkeypatch.setattr("essay_writer.install.first_run_host.attach_build_mcp", _forbid_call)
     monkeypatch.setattr(
-        "essay_writer.install.dsh_plugin.DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh"
+        "essay_writer.install.dsh_plugin.cli.DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh"
     )
-    monkeypatch.setattr("essay_writer.install.dsh_plugin.shutil.which", lambda _n: None)
+    monkeypatch.setattr("essay_writer.install.dsh_plugin.cli.shutil.which", lambda _n: None)
     monkeypatch.setattr(
         "essay_writer.install.first_run_install.install_self_check",
         lambda: {"ok": True, "alive": True},
@@ -1037,8 +1041,9 @@ def test_attach_dsh_plugin_upgrades_legacy_5_file_bundle_to_8_files(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from essay_writer.install import dsh_plugin
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
 
-    monkeypatch.setattr(dsh_plugin, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
+    monkeypatch.setattr(dsh_plugin_cli, "DSH_DEFAULT_APP_CLI", tmp_path / "missing" / "dsh")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
     monkeypatch.delenv("DSH_PROFILE", raising=False)
 
@@ -1085,8 +1090,9 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from essay_writer.install import dsh_plugin
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
 
-    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    monkeypatch.setattr(dsh_plugin_cli.sys, "platform", "win32")
     monkeypatch.delenv("DSH_PROFILE", raising=False)
 
     # 1. Stop-walk roots include LOCALAPPDATA, USERPROFILE, TEMP, TMP on win32.
@@ -1102,10 +1108,10 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     monkeypatch.setenv("TMP", str(win_tmp))
 
     for root in (local_app, user_prof, win_temp, win_tmp):
-        assert dsh_plugin._is_stop_walk_root(root) is True
-    assert dsh_plugin._is_stop_walk_root(local_app / "Programs") is False
+        assert dsh_plugin_cli.is_stop_walk_root(root) is True
+    assert dsh_plugin_cli.is_stop_walk_root(local_app / "Programs") is False
 
-    # 2. _is_usable_cli rejects .ps1 and extensionless files, respects PATHEXT intersection.
+    # 2. is_usable_cli rejects .ps1 and extensionless files, respects PATHEXT intersection.
     monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD;.PS1")
     dsh_ps1 = tmp_path / "dsh.ps1"
     dsh_ps1.write_text("Write-Host hi\n", encoding="utf-8")
@@ -1116,10 +1122,10 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     dsh_cmd = tmp_path / "dsh.cmd"
     dsh_cmd.write_text("@echo off\n", encoding="utf-8")
 
-    assert dsh_plugin._is_usable_cli(dsh_ps1) is False
-    assert dsh_plugin._is_usable_cli(dsh_bare) is False
-    assert dsh_plugin._is_usable_cli(dsh_exe) is True
-    assert dsh_plugin._is_usable_cli(dsh_cmd) is True
+    assert dsh_plugin_cli.is_usable_cli(dsh_ps1) is False
+    assert dsh_plugin_cli.is_usable_cli(dsh_bare) is False
+    assert dsh_plugin_cli.is_usable_cli(dsh_exe) is True
+    assert dsh_plugin_cli.is_usable_cli(dsh_cmd) is True
 
     # 3. find_dsh_cli prefers .exe over .cmd and checks %LOCALAPPDATA%\Programs\DeepSeek Harness\...
     assert (
@@ -1137,12 +1143,12 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     app_dsh_exe.write_text("exe\n", encoding="utf-8")
     assert dsh_plugin.find_dsh_cli(which=lambda _n: None) == app_dsh_exe
 
-    # _node_executable_cli_candidates prefers dsh.exe before dsh.cmd.
+    # node_executable_cli_candidates prefers dsh.exe before dsh.cmd.
     node_dir = tmp_path / "dsh-rt" / "node" / "bin"
     node_dir.mkdir(parents=True)
     fake_node = node_dir / "node.exe"
     fake_node.write_text("exe\n", encoding="utf-8")
-    node_cands = dsh_plugin._node_executable_cli_candidates(str(fake_node))
+    node_cands = dsh_plugin_cli.node_executable_cli_candidates(str(fake_node))
     names_in_order = [p.name for p in node_cands[:3]]
     assert names_in_order == ["dsh.exe", "dsh.cmd", "dsh.bat"]
 
@@ -1156,7 +1162,7 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     sibling_js.write_text("console.log('ok');\n", encoding="utf-8")
     shim_cmd = rt_dir / "cli" / "bin" / "dsh.cmd"
     shim_cmd.write_text('@echo off\nnode "%~dp0\\dsh.mjs" %*\n', encoding="utf-8")
-    argv_node = dsh_plugin._prepare_dsh_cli_argv(shim_cmd, ["plugin", "add", "C:\\bundle"])
+    argv_node = dsh_plugin_cli.prepare_dsh_cli_argv(shim_cmd, ["plugin", "add", "C:\\bundle"])
     assert argv_node == [str(sibling_node), str(sibling_js), "plugin", "add", "C:\\bundle"]
 
     # 5. Fallback .cmd execution without sibling node.exe: rejects batch metacharacters & uses ComSpec /d /s /c.
@@ -1167,7 +1173,7 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     solo_cmd = solo_dir / "dsh.cmd"
     solo_cmd.write_text("@echo off\n", encoding="utf-8")
 
-    argv_safe = dsh_plugin._prepare_dsh_cli_argv(
+    argv_safe = dsh_plugin_cli.prepare_dsh_cli_argv(
         solo_cmd, ["plugin", "--profile", "desktop", "add", str(tmp_path / "my bundle")]
     )
     assert argv_safe[:4] == ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c"]
@@ -1188,7 +1194,7 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
         "C:\\evil\x00nul",
     ):
         with pytest.raises(ValueError, match="metacharacters"):
-            dsh_plugin._prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", bad_arg])
+            dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", bad_arg])
 
     # 6. attach_dsh_plugin passes encoding="utf-8", errors="replace" and handles bad metachar paths safely.
     seen_kwargs: list[dict[str, Any]] = []
@@ -1227,9 +1233,9 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
 def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.install import dsh_plugin
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
 
-    monkeypatch.setattr(dsh_plugin.sys, "platform", "win32")
+    monkeypatch.setattr(dsh_plugin_cli.sys, "platform", "win32")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
 
     # 1. cli.parent is a stop-walk root -> returns None immediately.
@@ -1240,7 +1246,7 @@ def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     (stop_p1 / "dsh.mjs").write_text("ok\n", encoding="utf-8")
     p1_cmd = stop_p1 / "dsh.cmd"
     p1_cmd.write_text('@echo off\nnode "%~dp0\\dsh.mjs" %*\n', encoding="utf-8")
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p1_cmd) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(p1_cmd) is None
 
     # 2. cli.parent.parent is a stop-walk root -> clamps allowed_root to cli.parent,
     #    omits p2/node.exe, p2/dist/cli.js, and p3/node/node.exe.
@@ -1257,12 +1263,12 @@ def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     p2_cmd.write_text('@echo off\nnode "%~dp0\\..\\dist\\cli.js" %*\n', encoding="utf-8")
     # Even if p1 has node.exe, %~dp0\..\dist\cli.js escapes clamped allowed_root (p1) and p2 fallbacks are omitted.
     (p2_child / "node.exe").write_text("exe\n", encoding="utf-8")
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p2_cmd) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(p2_cmd) is None
 
     # Without p1/node.exe, p2/node.exe and p3/node/node.exe are NOT used.
     (p2_child / "node.exe").unlink()
     (p2_child / "dsh.mjs").write_text("ok\n", encoding="utf-8")
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p2_cmd) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(p2_cmd) is None
 
     # 3. cli.parent.parent.parent is a stop-walk root -> omits p3/node/node.exe.
     stop_p3 = tmp_path / "stop-p3"
@@ -1274,7 +1280,7 @@ def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     (p3_bin / "dsh.mjs").write_text("ok\n", encoding="utf-8")
     p3_cmd = p3_bin / "dsh.cmd"
     p3_cmd.write_text("@echo off\n", encoding="utf-8")
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(p3_cmd) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(p3_cmd) is None
 
     # 4. Pre-resolve symlink refusal on %~dp0 JS target (both direct file symlink and symlinked subdir).
     sym_rt = tmp_path / "sym-rt" / "cli" / "bin"
@@ -1285,7 +1291,7 @@ def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     (sym_rt / "linked.mjs").symlink_to(real_entry)
     cmd_sym_js = sym_rt / "dsh.cmd"
     cmd_sym_js.write_text('@echo off\nnode "%~dp0\\linked.mjs" %*\n', encoding="utf-8")
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_sym_js) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(cmd_sym_js) is None
 
     real_sub = sym_rt / "real-sub"
     real_sub.mkdir()
@@ -1293,14 +1299,14 @@ def test_dsh_win32_cmd_resolver_clamps_stop_walk_roots_and_refuses_symlinks(
     (sym_rt / "sym-sub").symlink_to(real_sub)
     cmd_sym_dir = sym_rt / "dsh2.cmd"
     cmd_sym_dir.write_text('@echo off\nnode "%~dp0\\sym-sub\\entry.mjs" %*\n', encoding="utf-8")
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_sym_dir) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(cmd_sym_dir) is None
 
     # Symlinked .cmd shim itself is NOT read for %~dp0 targets.
     cmd_real = sym_rt / "real-shim.cmd"
     cmd_real.write_text('@echo off\nnode "%~dp0\\real-entry.mjs" %*\n', encoding="utf-8")
     cmd_link = sym_rt / "link-shim.cmd"
     cmd_link.symlink_to(cmd_real)
-    assert dsh_plugin._resolve_win32_cmd_node_entrypoint(cmd_link) is None
+    assert dsh_plugin_cli.resolve_win32_cmd_node_entrypoint(cmd_link) is None
 
 
 def test_render_dsh_npm_bundle_cordis_patch_and_package_json(

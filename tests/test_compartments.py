@@ -130,6 +130,38 @@ def test_host_quarantine_and_external_install_seam_violations(tmp_path: Path) ->
     )
 
 
+@pytest.mark.parametrize("submodule", ["validation", "cli", "bundle", "market", "attach"])
+def test_host_quarantine_blocks_dsh_plugin_submodules(tmp_path: Path, submodule: str) -> None:
+    linter = _load_linter()
+    _seed_minimal_tree(tmp_path)
+    _write(
+        tmp_path / "src" / "essay_writer" / "install" / "dsh_plugin" / f"{submodule}.py",
+        "",
+    )
+    _write(
+        tmp_path / "src" / "essay_writer" / "engine" / "bad_sub.py",
+        f"from essay_writer.install.dsh_plugin import {submodule}\n",
+    )
+    _write(
+        tmp_path / "src" / "essay_writer" / "install" / "antigravity_plugin.py",
+        f"from essay_writer.install.dsh_plugin.{submodule} import *\n",
+    )
+    violations = linter.check_compartments(tmp_path, strict_no_stale=False)
+    for filename in ("bad_sub.py", "antigravity_plugin.py"):
+        assert any(
+            line.startswith("HOST QUARANTINE VIOLATION:")
+            and filename in line
+            and f"essay_writer.install.dsh_plugin.{submodule}" in line
+            for line in violations
+        ), filename
+        assert any(
+            line.startswith("CROSS-BORDER IMPORT:")
+            and filename in line
+            and "install/dsh_plugin" in line
+            for line in violations
+        ), filename
+
+
 def test_star_imports_and_bare_install_imports_caught(tmp_path: Path) -> None:
     linter = _load_linter()
     _seed_minimal_tree(tmp_path)
