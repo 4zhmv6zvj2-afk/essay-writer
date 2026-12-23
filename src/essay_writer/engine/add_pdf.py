@@ -32,6 +32,7 @@ from essay_writer.domain.ir import (
     EvidenceCatalog,
     EvidenceRecord,
 )
+from essay_writer.domain.progress import report_progress
 from essay_writer.engine.evidence_verify import (
     resolve_evidence_path,
     validate_locator_parts,
@@ -667,6 +668,8 @@ def add_verified_pdf_source(
         container_title, "container_title", max_chars=_MAX_META_CHARS
     )
 
+    report_progress(1, 4, "Checking PDF file")
+
     max_bytes = MAX_PAGE_IMAGE_PDF_BYTES
     copied_new_file = False
     if source_raw is not None:
@@ -697,6 +700,7 @@ def add_verified_pdf_source(
                 pass
 
     try:
+        report_progress(2, 4, "Reading PDF pages")
         cite_essay_id: str | None = None
         try:
             if research_file(store.essay_id, str(target)) is not None:
@@ -797,6 +801,7 @@ def add_verified_pdf_source(
             article_number=clean_article_number,
         )
 
+        report_progress(3, 4, "Checking public source registries")
         active_providers = providers or default_research_providers()
         card_retracted_dois = retracted_dois_in_search_card(store.essay_id)
         card_retracted_titles = retracted_titles_in_search_card(store.essay_id)
@@ -826,6 +831,7 @@ def add_verified_pdf_source(
         if retracted_in_registry or retracted_in_card:
             candidate_record = replace(candidate_record, retracted=True)
 
+        report_progress(4, 4, "Saving verified source")
         appended = store.append_evidence_record(
             candidate_record,
             same_source_fn=_same_evidence_source,

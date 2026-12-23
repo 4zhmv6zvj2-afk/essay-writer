@@ -55,6 +55,7 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     manuscript_to_pack,
 )
+from essay_writer.domain.progress import report_progress
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_page_index_maps,
     resolve_verified_pdf_uri,
@@ -933,6 +934,7 @@ def compile_deliverables(
                 "Compiled deliverables can only be written inside the active essay folder.",
             )
 
+    report_progress(1, 4, "Checking draft readiness")
     readiness = verify_ready_for_compile(
         active_store,
         require_student_approval=True,
@@ -964,6 +966,7 @@ def compile_deliverables(
     word_sources = evidence_to_word_sources(evidence)
     requirements = _build_word_requirements(essay_id, manuscript, contract)
 
+    report_progress(2, 4, "Building Word essay")
     try:
         final_docx_bytes = render_word(draft_record, word_sources, requirements)
     except Exception as exc:
@@ -972,6 +975,7 @@ def compile_deliverables(
             f"Failed to compile the Word document: {exc}",
         ) from exc
 
+    report_progress(3, 4, "Building review notes and evidence map")
     docx_sha256 = hashlib.sha256(final_docx_bytes).hexdigest()
     findings_bytes = _render_findings_docx(
         prefix=prefix,
@@ -1142,6 +1146,7 @@ def compile_deliverables(
         student_approved=True,
     )
 
+    report_progress(4, 4, "Finishing essay export")
     return CompileResult(
         docx_path=docx_path,
         docx_sha256=docx_sha256,
