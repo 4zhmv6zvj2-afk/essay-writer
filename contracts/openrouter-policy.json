@@ -1,0 +1,171 @@
+{
+  "schemaVersion": 1,
+  "forceZdr": false,
+  "zeroPaidCallsOnZeroBalance": true,
+  "defaultZeroBalanceModel": "openrouter/free",
+  "defaultFundedModel": "openrouter/auto",
+  "endpoints": {
+    "catalogUrl": "https://openrouter.ai/api/v1/models",
+    "chatCatalogQuery": "?supported_parameters=tools&endpoints=/api/v1/chat/completions",
+    "decisionsCatalogUrl": "https://openrouter.ai/api/v1/models?endpoints=/api/v1/decisions",
+    "decisionsUrl": "https://openrouter.ai/api/v1/decisions",
+    "keyCheckUrl": "https://openrouter.ai/api/v1/key",
+    "creditsCheckUrl": "https://openrouter.ai/api/v1/credits"
+  },
+  "pricingRules": {
+    "maxDecimalChars": 64,
+    "requireAscii": true,
+    "rejectNullPrimary": true,
+    "rejectNonZeroExtraFees": true,
+    "paidSortOrder": "cheapest-token-first-unknown-last"
+  },
+  "freePricingVectors": [
+    {
+      "name": "exact_zero_strings",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "0", "completion": "0.0" },
+      "expectedFree": true
+    },
+    {
+      "name": "exact_zero_numbers",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": 0, "completion": 0.0 },
+      "expectedFree": true
+    },
+    {
+      "name": "optional_secondary_null",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "0", "completion": "0", "request": null },
+      "expectedFree": true
+    },
+    {
+      "name": "null_both_primary",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": null, "completion": null },
+      "expectedFree": false
+    },
+    {
+      "name": "null_completion_primary",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "0", "completion": null },
+      "expectedFree": false
+    },
+    {
+      "name": "null_prompt_primary",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": null, "completion": "0" },
+      "expectedFree": false
+    },
+    {
+      "name": "null_both_primary_free_suffix",
+      "modelId": "vendor/model:free",
+      "pricing": { "prompt": null, "completion": null },
+      "expectedFree": false
+    },
+    {
+      "name": "null_completion_primary_free_suffix",
+      "modelId": "vendor/model:free",
+      "pricing": { "prompt": "0", "completion": null },
+      "expectedFree": false
+    },
+    {
+      "name": "null_prompt_primary_free_suffix",
+      "modelId": "vendor/model:free",
+      "pricing": { "prompt": null, "completion": "0" },
+      "expectedFree": false
+    },
+    {
+      "name": "extra_nonzero_fee",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "0", "completion": "0", "request": "0.01" },
+      "expectedFree": false
+    },
+    {
+      "name": "negative_dynamic_router",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "-1", "completion": "-1" },
+      "expectedFree": false
+    },
+    {
+      "name": "subnormal_string",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "1e-400", "completion": "0" },
+      "expectedFree": false
+    },
+    {
+      "name": "non_ascii_digit",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "\u0660", "completion": "0" },
+      "expectedFree": false
+    },
+    {
+      "name": "over_64_char_zero_string",
+      "modelId": "vendor/model",
+      "pricing": {
+        "prompt": "00000000000000000000000000000000000000000000000000000000000000000",
+        "completion": "0"
+      },
+      "expectedFree": false
+    },
+    {
+      "name": "leading_whitespace_zero",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": " 0", "completion": "0" },
+      "expectedFree": false
+    },
+    {
+      "name": "underscore_zero",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "0_0", "completion": "0" },
+      "expectedFree": false
+    },
+    {
+      "name": "huge_exponent",
+      "modelId": "vendor/model",
+      "pricing": { "prompt": "1e1000000", "completion": "0" },
+      "expectedFree": false
+    }
+  ],
+  "balanceVectors": [
+    {
+      "name": "free_tier_true",
+      "keyStatus": 200,
+      "keyBody": { "data": { "is_free_tier": true } },
+      "creditsStatus": 200,
+      "creditsBody": { "data": { "total_credits": 0, "total_usage": 0 } },
+      "expectedTier": "free"
+    },
+    {
+      "name": "limit_remaining_zero",
+      "keyStatus": 200,
+      "keyBody": { "data": { "is_free_tier": false, "limit_remaining": 0 } },
+      "creditsStatus": 200,
+      "creditsBody": { "data": { "total_credits": 5, "total_usage": 0 } },
+      "expectedTier": "free"
+    },
+    {
+      "name": "credits_exhausted",
+      "keyStatus": 200,
+      "keyBody": { "data": { "is_free_tier": false, "limit_remaining": null } },
+      "creditsStatus": 200,
+      "creditsBody": { "data": { "total_credits": 2.0, "total_usage": 2.0 } },
+      "expectedTier": "free"
+    },
+    {
+      "name": "funded_credits_403_ignored",
+      "keyStatus": 200,
+      "keyBody": { "data": { "is_free_tier": false, "limit_remaining": 12.5 } },
+      "creditsStatus": 403,
+      "creditsBody": { "error": "management only" },
+      "expectedTier": "funded"
+    },
+    {
+      "name": "funded_positive_credits",
+      "keyStatus": 200,
+      "keyBody": { "data": { "is_free_tier": false, "limit_remaining": 5.0 } },
+      "creditsStatus": 200,
+      "creditsBody": { "data": { "total_credits": 10, "total_usage": 2 } },
+      "expectedTier": "funded"
+    }
+  ]
+}

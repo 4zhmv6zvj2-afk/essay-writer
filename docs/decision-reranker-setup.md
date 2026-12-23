@@ -271,6 +271,7 @@ By default, saving a decision provider key or switching providers enables only *
   - Clearing a provider automatically removes a saved `ESSAY_WRITER_DECISION_PROVIDER` pin that pointed to the removed provider, so any other saved provider stays active under `auto` instead of dropping to `local_only`.
   - When clearing a decision provider leaves no decision keys saved, Essay Writer automatically removes both `ESSAY_WRITER_DECISION_RERANK` and `ESSAY_WRITER_DECISION_AUDIT` as well so you return cleanly to Free Local (default) mode, while preserving an explicit `local` pause if you set one.
 - **Instant temporary disable:** Setting `ESSAY_WRITER_DECISION_RERANK=0` or `ESSAY_WRITER_DECISION_AUDIT=0` (or `false`, `off`, `no`) in your environment **always** disables that feature immediately, even if enabled in `setup.secrets.json`.
+- **Free-only OpenRouter mode:** Setting `ESSAY_WRITER_DECISION_FREE_ONLY=1` (in your environment or `setup.secrets.json`) enforces free-only OpenRouter decision models even on funded accounts, skipping credit lookups and paid `/decisions` calls.
 
 ---
 
