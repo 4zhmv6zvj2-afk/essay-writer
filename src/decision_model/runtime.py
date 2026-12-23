@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import threading
 import urllib.parse
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any, Final
 
 from decision_model.cache import (
@@ -106,8 +106,7 @@ def _should_try_next_openrouter_model(
         return True
     if status in {400, 410, 422} and error_body:
         lowered = error_body[:4096].decode("utf-8", errors="ignore").casefold()
-        if "model" in lowered and any(m in lowered for m in _OPENROUTER_MODEL_RETIRED_MARKERS):
-            return True
+        return "model" in lowered and any(m in lowered for m in _OPENROUTER_MODEL_RETIRED_MARKERS)
     return False
 
 
@@ -221,6 +220,7 @@ class DecisionRuntime:
         strict_403_auth: bool = True,
         openrouter_dynamic_models: bool = False,
         openrouter_check_credits: bool = False,
+        openrouter_free_only: bool | Callable[[], bool] = False,
         default_diag_tool: str = "decision_rerank",
         allowed_diag_tools: frozenset[str] = frozenset(
             {
@@ -254,6 +254,7 @@ class DecisionRuntime:
         self._strict_403_auth = strict_403_auth
         self._openrouter_dynamic_models = bool(openrouter_dynamic_models)
         self._openrouter_check_credits = bool(openrouter_check_credits)
+        self._openrouter_free_only = openrouter_free_only
         self._default_diag_tool = default_diag_tool
         self._allowed_diag_tools = allowed_diag_tools
         self._token_cache = GoogleOAuthTokenCache(clock=self._clock)
@@ -956,9 +957,7 @@ class DecisionRuntime:
             initial_candidates = models_for_provider(provider, model_override)
             if not initial_candidates:
                 return None
-            catalog: tuple[tuple[str, ...], tuple[str, ...]] | None = (
-                self._openrouter_discovery.peek_decision_models()
-            )
+            catalog = self._openrouter_discovery.peek_decision_models()
             if model_override is None and self._openrouter_dynamic_models and catalog is None:
                 rem_cat = self.remaining_budget(deadline_at)
                 if rem_cat > 0.0:
@@ -986,10 +985,12 @@ class DecisionRuntime:
             last_model = queue[0][0]
             credits_checked = False
             credits_usable: bool | None = None
-            q_idx = 0
+            free_only = self._openrouter_free_only
 
             def _allow_paid_openrouter_call() -> bool:
                 nonlocal credits_checked, credits_usable
+                if free_only() if callable(free_only) else free_only:
+                    return False
                 if self._openrouter_discovery.is_payment_required(eff_tenant, cred_fp):
                     return False
                 if not self._openrouter_check_credits:
@@ -1009,9 +1010,7 @@ class DecisionRuntime:
                         )
                 return credits_usable is not False
 
-            while q_idx < len(queue):
-                model, is_free = queue[q_idx]
-                q_idx += 1
+            for model, is_free in queue:
                 if model in tried_models:
                     continue
                 if not is_free and not _allow_paid_openrouter_call():
