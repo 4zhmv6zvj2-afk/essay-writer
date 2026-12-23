@@ -20,6 +20,7 @@ from tests._decision_audit_helpers import (
     _fake_or_key,
     _no_floats_anywhere,
     _resp,
+    _stub_openrouter_decision_url,
 )
 
 
@@ -551,7 +552,7 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
                 }
         return _resp({"answers": answers})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    _stub_openrouter_decision_url(monkeypatch, fake_open_url)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("OPENROUTER_API_KEY", _fake_or_key("mm-openrouter"))
@@ -963,7 +964,7 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    _stub_openrouter_decision_url(monkeypatch, fake_open_url)
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
     monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("InspectMmKey"))
