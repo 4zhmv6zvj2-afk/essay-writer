@@ -2,8 +2,9 @@
 
 New non-excluded Python files under ``src/`` must stay at or below
 ``MAX_LINES`` (500) lines. Existing oversized modules are pinned to their exact
-current line counts in ``LEGACY_FILE_CEILINGS`` so they can shrink but never
-grow, and stale ceilings must be lowered or removed in the same change.
+current line counts in ``LEGACY_FILE_CEILINGS``, and total non-excluded
+``src/`` Python lines are pinned to ``MAX_TOTAL_SRC_LINES``, so both can shrink
+but never grow. Stale ceilings must be lowered or removed in the same change.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
+MAX_TOTAL_SRC_LINES: int = 162_320
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -138,28 +140,36 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
 }
 
 
-def check_file_sizes(
+def collect_src_python_files(
     root: Path,
     *,
-    max_lines: int = MAX_LINES,
-    legacy_ceilings: Mapping[str, int] | None = None,
-    strict_no_stale: bool = True,
-) -> list[str]:
-    """Return human-readable violations for ``src/`` Python file-size policy."""
-    ceilings = LEGACY_FILE_CEILINGS if legacy_ceilings is None else legacy_ceilings
+    excluded_prefixes: tuple[str, ...] = EXCLUDED_PREFIXES,
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Collect sorted ``(posix_rel, text)`` pairs for non-excluded ``src/`` Python files.
+
+    Returns ``(files, violations)`` where ``violations`` records missing/symlinked
+    ``src/`` directories, symlinked entries anywhere under ``src/``, unreadable
+    directories, and unreadable or non-UTF-8 Python files.
+    """
     src_dir = root / "src"
     if src_dir.is_symlink():
-        return [
-            "SYMLINK VIOLATION: src (symlinks under src/ are forbidden; replace with a real directory)"
-        ]
+        return (
+            [],
+            [
+                "SYMLINK VIOLATION: src (symlinks under src/ are forbidden; replace with a real directory)"
+            ],
+        )
     if not src_dir.is_dir():
-        return [
-            f"MISSING SRC DIRECTORY: {src_dir} "
-            "(pass --root pointing to a repository root that contains src/)"
-        ]
+        return (
+            [],
+            [
+                f"MISSING SRC DIRECTORY: {src_dir} "
+                "(pass --root pointing to a repository root that contains src/)"
+            ],
+        )
 
+    files: list[tuple[str, str]] = []
     violations: list[str] = []
-    seen: set[str] = set()
 
     def _on_walk_error(exc: OSError) -> None:
         if exc.filename is None:
@@ -198,7 +208,7 @@ def check_file_sizes(
                 continue
             if not filename.endswith(".py"):
                 continue
-            if any(rel.startswith(prefix) for prefix in EXCLUDED_PREFIXES):
+            if any(rel.startswith(prefix) for prefix in excluded_prefixes):
                 continue
             try:
                 text = full_path.read_text(encoding="utf-8")
@@ -208,40 +218,75 @@ def check_file_sizes(
                     "(ensure the file is readable UTF-8 Python source)"
                 )
                 continue
-            line_count = len(text.splitlines())
-            seen.add(rel)
+            files.append((rel, text))
 
-            if rel in ceilings:
-                ceiling = ceilings[rel]
-                if ceiling <= max_lines:
-                    violations.append(
-                        f"INVALID LEGACY CEILING: {rel} (ceiling {ceiling} <= {max_lines}; "
-                        "remove it from LEGACY_FILE_CEILINGS in tools/check_file_sizes.py)"
-                    )
-                elif line_count > ceiling:
-                    violations.append(
-                        f"OVERSIZED LEGACY FILE: {rel} has {line_count} lines "
-                        f"(ceiling {ceiling}; grew by {line_count - ceiling}). "
-                        "Extract new logic into a focused sibling module instead of growing a legacy file."
-                    )
-                elif strict_no_stale and line_count < ceiling:
-                    if line_count <= max_lines:
-                        violations.append(
-                            f"STALE LEGACY CEILING: {rel} now has {line_count} lines "
-                            f"(<= {max_lines}). Remove its entry from LEGACY_FILE_CEILINGS "
-                            "in tools/check_file_sizes.py."
-                        )
-                    else:
-                        violations.append(
-                            f"STALE LEGACY CEILING: {rel} now has {line_count} lines "
-                            f"(ceiling {ceiling}). Lower LEGACY_FILE_CEILINGS[{rel!r}] to "
-                            f"{line_count} in tools/check_file_sizes.py."
-                        )
-            elif line_count > max_lines:
+    files.sort(key=lambda item: item[0])
+    return files, violations
+
+
+def _check_file_sizes_with_total(
+    root: Path,
+    *,
+    max_lines: int = MAX_LINES,
+    legacy_ceilings: Mapping[str, int] | None = None,
+    max_total_lines: int | None = None,
+    strict_no_stale: bool = True,
+) -> tuple[list[str], int]:
+    ceilings = LEGACY_FILE_CEILINGS if legacy_ceilings is None else legacy_ceilings
+    effective_total_ceiling = (
+        MAX_TOTAL_SRC_LINES
+        if (max_total_lines is None and legacy_ceilings is None)
+        else max_total_lines
+    )
+    files, violations = collect_src_python_files(root)
+    if (
+        not files
+        and violations
+        and any(
+            v.startswith(("SYMLINK VIOLATION: src ", "MISSING SRC DIRECTORY:")) for v in violations
+        )
+    ):
+        return violations, 0
+
+    seen: set[str] = set()
+    total_lines = 0
+
+    for rel, text in files:
+        line_count = len(text.splitlines())
+        total_lines += line_count
+        seen.add(rel)
+
+        if rel in ceilings:
+            ceiling = ceilings[rel]
+            if ceiling <= max_lines:
                 violations.append(
-                    f"FILE TOO LARGE: {rel} has {line_count} lines (max {max_lines}). "
-                    f"Split into focused modules <= {max_lines} lines each."
+                    f"INVALID LEGACY CEILING: {rel} (ceiling {ceiling} <= {max_lines}; "
+                    "remove it from LEGACY_FILE_CEILINGS in tools/check_file_sizes.py)"
                 )
+            elif line_count > ceiling:
+                violations.append(
+                    f"OVERSIZED LEGACY FILE: {rel} has {line_count} lines "
+                    f"(ceiling {ceiling}; grew by {line_count - ceiling}). "
+                    "Extract new logic into a focused sibling module instead of growing a legacy file."
+                )
+            elif strict_no_stale and line_count < ceiling:
+                if line_count <= max_lines:
+                    violations.append(
+                        f"STALE LEGACY CEILING: {rel} now has {line_count} lines "
+                        f"(<= {max_lines}). Remove its entry from LEGACY_FILE_CEILINGS "
+                        "in tools/check_file_sizes.py."
+                    )
+                else:
+                    violations.append(
+                        f"STALE LEGACY CEILING: {rel} now has {line_count} lines "
+                        f"(ceiling {ceiling}). Lower LEGACY_FILE_CEILINGS[{rel!r}] to "
+                        f"{line_count} in tools/check_file_sizes.py."
+                    )
+        elif line_count > max_lines:
+            violations.append(
+                f"FILE TOO LARGE: {rel} has {line_count} lines (max {max_lines}). "
+                f"Split into focused modules <= {max_lines} lines each."
+            )
 
     if strict_no_stale:
         for rel in sorted(ceilings):
@@ -251,6 +296,40 @@ def check_file_sizes(
                     "Remove its entry from LEGACY_FILE_CEILINGS in tools/check_file_sizes.py."
                 )
 
+    if effective_total_ceiling is not None:
+        if total_lines > effective_total_ceiling:
+            violations.append(
+                f"TOTAL SRC LOC EXCEEDED: non-excluded src/ Python files total {total_lines} lines "
+                f"(ceiling {effective_total_ceiling}; grew by {total_lines - effective_total_ceiling}). "
+                "Simplify or delete unused code instead of spreading growth across files; "
+                "raising MAX_TOTAL_SRC_LINES requires explicit maintainer approval."
+            )
+        elif strict_no_stale and total_lines < effective_total_ceiling:
+            violations.append(
+                f"STALE TOTAL SRC LOC CEILING: non-excluded src/ Python files now total {total_lines} lines "
+                f"(ceiling {effective_total_ceiling}). Lower MAX_TOTAL_SRC_LINES to {total_lines} "
+                "in tools/check_file_sizes.py."
+            )
+
+    return violations, total_lines
+
+
+def check_file_sizes(
+    root: Path,
+    *,
+    max_lines: int = MAX_LINES,
+    legacy_ceilings: Mapping[str, int] | None = None,
+    max_total_lines: int | None = None,
+    strict_no_stale: bool = True,
+) -> list[str]:
+    """Return human-readable violations for ``src/`` Python file-size policy."""
+    violations, _ = _check_file_sizes_with_total(
+        root,
+        max_lines=max_lines,
+        legacy_ceilings=legacy_ceilings,
+        max_total_lines=max_total_lines,
+        strict_no_stale=strict_no_stale,
+    )
     return violations
 
 
@@ -263,13 +342,14 @@ def main(argv: list[str] | None = None) -> int:
         help="repository root containing src/",
     )
     parsed = parser.parse_args(argv)
-    violations = check_file_sizes(parsed.root, strict_no_stale=True)
+    violations, total_lines = _check_file_sizes_with_total(parsed.root, strict_no_stale=True)
     if violations:
         for line in violations:
             sys.stderr.write(f"{line}\n")
         return 1
     sys.stdout.write(
-        f"file sizes ok (max {MAX_LINES} lines, {len(LEGACY_FILE_CEILINGS)} legacy ceilings)\n"
+        f"file sizes ok ({total_lines}/{MAX_TOTAL_SRC_LINES} total lines, "
+        f"max {MAX_LINES} lines/file, {len(LEGACY_FILE_CEILINGS)} legacy ceilings)\n"
     )
     return 0
 
