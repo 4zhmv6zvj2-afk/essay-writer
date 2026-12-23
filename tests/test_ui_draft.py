@@ -1603,3 +1603,123 @@ def test_draft_state_resolves_pdf_page_index_and_total_pages_readonly(
     assert not (seq_folder / "extracted-text").exists()
     assert not (sources_dir / "pdf-read-gaps.json").exists()
     assert db_path.read_bytes() == db_before
+
+
+def test_draft_state_resolves_comma_list_and_roman_numeral_pages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    setup_workspace(tmp_path, monkeypatch)
+    essay_id = "URB7091-1"
+    seq_folder = sequence_dir("URB7091", 1)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 6-page PDF: cover sheet (1), Roman front matter xiv/xv (2/3), Arabic 214/215 (4/5), appendix (6).
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "Journal of Urban Transport",
+                "This content downloaded from 198.51.100.1 on Mon, 01 Jan 2024",
+                "All use subject to https://about.jstor.org/terms",
+            ],
+            ["xiv", "Preface introducing regional mobility governance themes."],
+            ["xv", "Preface continued with historical context and methodology."],
+            ["214", "Congestion pricing lowered peak delays across bus corridors."],
+            ["215", "Targeted commuter rebates protected lower-income travellers."],
+            ["Appendix", "Unnumbered supplementary note."],
+        ]
+    )
+    pdf_path = sources_dir / "roman-and-arabic.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    pdf_sha = file_sha256(pdf_path)
+
+    store = SequenceStore(essay_id)
+    store.initialize()
+    c_sha = store.save_contract(_make_contract())
+    e_sha = store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Mobility Governance Monograph",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/roman-and-arabic.pdf",
+                    file_sha256=pdf_sha,
+                    printed_pages=("xiv", "xv", "214", "215"),
+                ),
+            )
+        )
+    )
+    ms = ManuscriptIR(
+        sequence_id=essay_id,
+        revision=1,
+        contract_sha256=c_sha,
+        evidence_sha256=e_sha,
+        title="Mobility Governance Review",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s-comma",
+                            text="Comma-separated page list [@S1, pp. 214, 215].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="214, 215",
+                                    raw_marker="[@S1, pp. 214, 215]",
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-roman-single",
+                            text="Lowercase Roman page [@S1, p. xiv].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="xiv",
+                                    raw_marker="[@S1, p. xiv]",
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-roman-range",
+                            text="Uppercase prefixed Roman range [@S1, pp. XIV–XV].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="pp. XIV–XV",
+                                    raw_marker="[@S1, pp. XIV–XV]",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_manuscript(ms, actor="assistant")
+
+    state = load_draft_state(essay_id=essay_id)
+    sents_by_id = {s.sentence_id: s for p in state.payload.paragraphs for s in p.sentences}
+
+    assert sents_by_id["s-comma"].citations[0].pdf_page_index == 4
+    assert sents_by_id["s-comma"].citations[0].pdf_total_pages == 6
+
+    assert sents_by_id["s-roman-single"].citations[0].pdf_page_index == 2
+    assert sents_by_id["s-roman-single"].citations[0].pdf_total_pages == 6
+
+    assert sents_by_id["s-roman-range"].citations[0].pdf_page_index == 2
+    assert sents_by_id["s-roman-range"].citations[0].pdf_total_pages == 6
