@@ -542,14 +542,14 @@ class TestPhase1BriefIntakeHardening:
         from docx import Document
 
         from essay_writer.citations.cite_open import read_gathered_text
-        from essay_writer.word.docx_primitives import iter_table_tc_elements
+        from essay_writer.word.docx_ooxml import iter_table_row_paragraphs
 
         doc = Document()
         tbl = doc.add_table(rows=10, cols=4)
         for r in range(10):
             for c in range(4):
                 tbl.cell(r, c).text = f"R{r}C{c}"
-        assert len(list(iter_table_tc_elements(tbl))) == 40
+        assert sum(len(row) for row in iter_table_row_paragraphs(tbl._tbl)) == 40
 
         brief_doc = Document()
         meta_tbl = brief_doc.add_table(rows=3, cols=2)

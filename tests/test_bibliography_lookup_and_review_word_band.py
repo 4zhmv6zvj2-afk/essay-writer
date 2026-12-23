@@ -1,4 +1,4 @@
-"""Tests for PDF lookup backfill in bibliography_sources and cover stripping in _body_for_word_band."""
+"""Tests for PDF lookup backfill in abstract_lookup_fields and citation persistence in ship_4b."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ import json
 from helpers import open_sequence
 
 from essay_writer.install.setup import essay_setup
-from essay_writer.research.saved_sources import load_citation_list
-from essay_writer.word.essay_draft import bibliography_sources, ship_4b
+from essay_writer.research.saved_sources import abstract_lookup_fields, load_citation_list
+from essay_writer.word.essay_draft import ship_4b
 from essay_writer.workspace.paths import bind_workspace_root, essay_dir
 
 
@@ -89,11 +89,21 @@ def test_bibliography_sources_fills_author_and_year_from_pdf_files(monkeypatch, 
             encoding="utf-8",
         )
 
-        rows = bibliography_sources(seq)
-        assert len(rows) == 1
-        assert rows[0]["author"] == "Jane Doe and John Smith"
-        assert rows[0]["year"] == "2021"
+        backfilled = abstract_lookup_fields(seq, pdf_rel)
+        assert backfilled["author"] == "Jane Doe and John Smith"
+        assert backfilled["year"] == "2021"
 
+        rows = [
+            {
+                "id": "Long Water Governance Paper Title That Inflates Word Count",
+                "title": "Long Water Governance Paper Title That Inflates Word Count",
+                "doi": "10.1000/example",
+                "url": "https://example.org/paper.pdf",
+                "path": pdf_rel,
+                "locator": pdf_rel,
+                **backfilled,
+            }
+        ]
         ship_4b(seq, rows, None)
         listed = load_citation_list(seq)["entries"]
         assert len(listed) == 1

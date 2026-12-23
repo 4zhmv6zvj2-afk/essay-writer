@@ -8,7 +8,6 @@ back so their prose is extracted intact under the original section headings.
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 import stat
 from collections.abc import Mapping, Sequence
@@ -32,7 +31,6 @@ from essay_writer.student_voice import prose_for_surface
 from essay_writer.word.docx_primitives import (
     add_heading,
     document_title,
-    drop_stale_styles_with_effects,
     font,
     paragraph,
     read_docx_bytes_bounded,
@@ -450,26 +448,6 @@ def _build_writing_sheet_document(
         slot_run.font.color.rgb = _PLACEHOLDER_RGB
 
     return document
-
-
-def build_writing_sheet(
-    *,
-    title: str,
-    sections: Sequence[Mapping[str, Any]],
-    word_target: str | None = None,
-    voice_hint: str | None = None,
-) -> bytes:
-    """Build a single-document Microsoft Word writing sheet and return its ``.docx`` bytes."""
-    document = _build_writing_sheet_document(
-        title=title,
-        sections=sections,
-        word_target=word_target,
-        voice_hint=voice_hint,
-    )
-    drop_stale_styles_with_effects(document)
-    buffer = io.BytesIO()
-    document.save(buffer)
-    return buffer.getvalue()
 
 
 def _existing_sheet_with_prose(path: Path | None) -> tuple[bytes, int] | None:

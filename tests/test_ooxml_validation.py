@@ -16,7 +16,6 @@ from essay_writer.word.docx_primitives import (
     paragraph,
     save_docx,
     style_document,
-    write_body,
 )
 from essay_writer.word.render import render_word
 
@@ -176,7 +175,9 @@ def test_save_docx_strips_stale_styles_with_effects_and_passes_ooxml_audit(
     style_document(doc)
     add_heading(doc, "Introduction", level=1)
     paragraph(doc, "Climate policy matters (Smith, 2020).")
-    write_body(doc, "## Discussion\n\nEvidence shows clear trends.\n\n- Point one\n", justify=True)
+    add_heading(doc, "## Discussion", level=1)
+    paragraph(doc, "Evidence shows clear trends.", justify=True)
+    paragraph(doc, "- Point one", justify=True)
     ref = hanging_paragraph(doc)
     ref.add_run("Smith, J. (2020) Climate policy. London: Academic Press.")
     save_docx(output, doc)
