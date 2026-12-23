@@ -1377,38 +1377,19 @@ function parsePayload(raw: unknown): SourcesViewPayload | null {
   };
 }
 
-function createSelectChevron(): SVGSVGElement {
+function createChevron(className: string, size: number, strokeWidth: number): SVGSVGElement {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "select-chevron");
-  svg.setAttribute("width", "14");
-  svg.setAttribute("height", "14");
+  svg.setAttribute("class", className);
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("fill", "none");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS(ns, "path");
   path.setAttribute("d", "M4 6l4 4 4-4");
   path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "1.6");
-  path.setAttribute("stroke-linecap", "round");
-  path.setAttribute("stroke-linejoin", "round");
-  svg.appendChild(path);
-  return svg;
-}
-
-function createVerifyChevron(): SVGSVGElement {
-  const ns = "http://www.w3.org/2000/svg";
-  const svg = document.createElementNS(ns, "svg");
-  svg.setAttribute("class", "verify-chevron");
-  svg.setAttribute("width", "12");
-  svg.setAttribute("height", "12");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("fill", "none");
-  svg.setAttribute("aria-hidden", "true");
-  const path = document.createElementNS(ns, "path");
-  path.setAttribute("d", "M4 6l4 4 4-4");
-  path.setAttribute("stroke", "currentColor");
-  path.setAttribute("stroke-width", "1.7");
+  path.setAttribute("stroke-width", String(strokeWidth));
   path.setAttribute("stroke-linecap", "round");
   path.setAttribute("stroke-linejoin", "round");
   svg.appendChild(path);
@@ -1561,7 +1542,7 @@ function buildVerificationControl(
   btn.setAttribute("aria-controls", panelId);
   btn.setAttribute("aria-label", `${label} — ${buildVerificationTooltip(card, payload)}`);
   btn.appendChild(document.createTextNode(label));
-  btn.appendChild(createVerifyChevron());
+  btn.appendChild(createChevron("verify-chevron", 12, 1.7));
   wrap.addEventListener("mouseenter", () => {
     alignProofPanel(wrap, panel);
   });
@@ -3751,50 +3732,75 @@ async function fetchWritingSheetState(
   }
 }
 
-async function runWsSkip(): Promise<void> {
+interface WsSubmissionOptions {
+  action: "skip" | "save";
+  collectNotes?: () => Array<{ section_id: string; text: string }> | null;
+  savingChip?: SaveChipState;
+  stagedChip?: SaveChipState;
+  errorKey: string;
+  noticeKey: string;
+  handoffKind: "saved" | "skipped";
+  applyParsed: (parsed: WritingSheetViewPayload | null, essayId: string) => boolean;
+}
+
+async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
   if (!wsPayload || !wsPayload.active_essay_id || wsBusy || wsPayload.read_only) {
     return;
   }
   cancelWsAutoSave();
+  const notes = opts.collectNotes ? opts.collectNotes() : undefined;
+  if (notes === null) {
+    return;
+  }
   const targetEssayId = wsPayload.active_essay_id;
   const mySaveSeq = ++wsSaveSeq;
   wsBusy = true;
+  if (opts.savingChip) {
+    updateWsChip(opts.savingChip);
+  }
   render();
   try {
+    const args: Record<string, unknown> = { action: opts.action, essay_id: targetEssayId };
+    if (notes !== undefined) {
+      args.notes = notes;
+    }
     const result = await app.callServerTool({
       name: "essay_ui_writing_sheet",
-      arguments: { action: "skip", essay_id: targetEssayId },
+      arguments: args,
     });
     if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
       return;
     }
     if (result.isError) {
       updateWsChip("failed");
-      setNotice(t(currentLang, "ws.skipError"), "error");
+      setNotice(t(currentLang, opts.errorKey), "error");
       return;
     }
     const rawStructured = isRecord(result.structuredContent) ? result.structuredContent : null;
     const rawData =
       rawStructured && isRecord(rawStructured.data) ? rawStructured.data : rawStructured;
     if (rawData && rawData.staged === true) {
+      if (opts.stagedChip) {
+        updateWsChip(opts.stagedChip);
+      }
       setNotice(t(currentLang, "ws.stagedConfirmNotice"), "warn");
       void fetchWritingSheetState(targetEssayId, { keepNotice: true });
       return;
     }
     const parsed = parseWritingSheetPayload(result.structuredContent);
-    if (!parsed || parsed.writing_sheet_status !== "skipped") {
-      void fetchWritingSheetState(targetEssayId);
+    if (!opts.applyParsed(parsed, targetEssayId)) {
       return;
     }
-    wsPayload = parsed;
-    wsSaveState = "skipped";
-    setNotice(t(currentLang, "ws.skippedHandoffReady"), "warn");
+    wsSaveState = opts.handoffKind;
+    setNotice(t(currentLang, opts.noticeKey), "warn");
     void fetchSourcesState(targetEssayId);
     if (canSendMessage) {
       try {
         await app.sendMessage({
           role: "user",
-          content: [{ type: "text", text: fmtWsHandoffMessage(currentLang, "skipped", targetEssayId) }],
+          content: [
+            { type: "text", text: fmtWsHandoffMessage(currentLang, opts.handoffKind, targetEssayId) },
+          ],
         });
       } catch {
         // Leave the notice visible so the student can continue in chat.
@@ -3805,7 +3811,7 @@ async function runWsSkip(): Promise<void> {
       return;
     }
     updateWsChip("failed");
-    setNotice(t(currentLang, "ws.skipError"), "error");
+    setNotice(t(currentLang, opts.errorKey), "error");
   } finally {
     if (mySaveSeq === wsSaveSeq) {
       wsBusy = false;
@@ -3816,81 +3822,52 @@ async function runWsSkip(): Promise<void> {
   }
 }
 
+async function runWsSkip(): Promise<void> {
+  return runWsSubmission({
+    action: "skip",
+    errorKey: "ws.skipError",
+    noticeKey: "ws.skippedHandoffReady",
+    handoffKind: "skipped",
+    applyParsed: (parsed, targetEssayId) => {
+      if (!parsed || parsed.writing_sheet_status !== "skipped") {
+        void fetchWritingSheetState(targetEssayId);
+        return false;
+      }
+      wsPayload = parsed;
+      return true;
+    },
+  });
+}
+
 async function runWsSaveAndDraft(): Promise<void> {
-  if (!wsPayload || !wsPayload.active_essay_id || wsBusy || wsPayload.read_only) {
-    return;
-  }
-  cancelWsAutoSave();
-  const notes = collectWsNotesPayload();
-  const hasAnyText = notes.some((n) => n.text.trim().length > 0);
-  if (!hasAnyText) {
-    setNotice(t(currentLang, "ws.saveEmptyError"), "warn");
-    return;
-  }
-  const targetEssayId = wsPayload.active_essay_id;
-  const mySaveSeq = ++wsSaveSeq;
-  wsBusy = true;
-  updateWsChip("saving");
-  render();
-  try {
-    const result = await app.callServerTool({
-      name: "essay_ui_writing_sheet",
-      arguments: { action: "save", essay_id: targetEssayId, notes },
-    });
-    if (mySaveSeq !== wsSaveSeq || wsEssayId !== targetEssayId) {
-      return;
-    }
-    if (result.isError) {
-      updateWsChip("failed");
-      setNotice(t(currentLang, "ws.saveError"), "error");
-      return;
-    }
-    const rawStructured = isRecord(result.structuredContent) ? result.structuredContent : null;
-    const rawData =
-      rawStructured && isRecord(rawStructured.data) ? rawStructured.data : rawStructured;
-    if (rawData && rawData.staged === true) {
-      updateWsChip("unsaved");
-      setNotice(t(currentLang, "ws.stagedConfirmNotice"), "warn");
-      void fetchWritingSheetState(targetEssayId, { keepNotice: true });
-      return;
-    }
-    const parsed = parseWritingSheetPayload(result.structuredContent);
-    if (!parsed) {
-      updateWsChip("failed");
-      setNotice(t(currentLang, "ws.saveError"), "error");
-      return;
-    }
-    wsPayload = parsed;
-    for (const pt of parsed.points) {
-      wsDraftNotes.set(pt.section_id, pt.note_text);
-    }
-    wsSaveState = "saved";
-    setNotice(t(currentLang, "ws.savedHandoffReady"), "warn");
-    void fetchSourcesState(targetEssayId);
-    if (canSendMessage) {
-      try {
-        await app.sendMessage({
-          role: "user",
-          content: [{ type: "text", text: fmtWsHandoffMessage(currentLang, "saved", targetEssayId) }],
-        });
-      } catch {
-        // Leave the notice visible so the student can continue in chat.
+  return runWsSubmission({
+    action: "save",
+    collectNotes: () => {
+      const notes = collectWsNotesPayload();
+      if (!notes.some((n) => n.text.trim().length > 0)) {
+        setNotice(t(currentLang, "ws.saveEmptyError"), "warn");
+        return null;
       }
-    }
-  } catch {
-    if (mySaveSeq !== wsSaveSeq) {
-      return;
-    }
-    updateWsChip("failed");
-    setNotice(t(currentLang, "ws.saveError"), "error");
-  } finally {
-    if (mySaveSeq === wsSaveSeq) {
-      wsBusy = false;
-      if (activeTab === "writing_sheet") {
-        render();
+      return notes;
+    },
+    savingChip: "saving",
+    stagedChip: "unsaved",
+    errorKey: "ws.saveError",
+    noticeKey: "ws.savedHandoffReady",
+    handoffKind: "saved",
+    applyParsed: (parsed) => {
+      if (!parsed) {
+        updateWsChip("failed");
+        setNotice(t(currentLang, "ws.saveError"), "error");
+        return false;
       }
-    }
-  }
+      wsPayload = parsed;
+      for (const pt of parsed.points) {
+        wsDraftNotes.set(pt.section_id, pt.note_text);
+      }
+      return true;
+    },
+  });
 }
 
 function cancelDraftSearch(): void {
@@ -4339,7 +4316,7 @@ function render(): void {
       isSaving: draftSaving,
       isSending: draftSending,
       canSendMessage,
-      createSelectChevron,
+      createSelectChevron: () => createChevron("select-chevron", 14, 1.6),
       onSelectSection: (sectionId, focusKey) => {
         cancelDraftSearch();
         draftQuery = "";
