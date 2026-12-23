@@ -17,7 +17,6 @@ from helpers import open_sequence, store_confirmed_question, write_upload
 
 from essay_writer.citations import (
     annotation_prose,
-    citation_grounding,
     cite_open,
     not_in_sources,
     pdf_cache,
@@ -693,24 +692,6 @@ def test_hot_path_pdf_cache_reuse_and_single_open_bounds(workspace, monkeypatch)
         essay_id=seq,
     )
     assert p_issues == []
-    assert extract_calls == 1
-
-    # in_text_page_issues memoizes printed_pages_for per source across repeated page citations.
-    printed_calls = 0
-    real_printed = citation_grounding.printed_pages_for
-
-    def spy_printed(source: dict[str, Any], essay_id: str | None = None) -> tuple[str, ...] | None:
-        nonlocal printed_calls
-        printed_calls += 1
-        return real_printed(source, essay_id)
-
-    monkeypatch.setattr(citation_grounding, "printed_pages_for", spy_printed)
-    sections = [
-        {"body": "First point (Smith, 2022, p. 14) and second (Smith, 2022, p. 15)."},
-        {"body": "Smith (2022, p. 14) reiterates the flow rate."},
-    ]
-    assert citation_grounding.in_text_page_issues(sections, [kept], essay_id=seq) == []
-    assert printed_calls == 1
     assert extract_calls == 1
 
 

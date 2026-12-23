@@ -15,7 +15,7 @@ from helpers import extract_docx_citation_field_ids
 from lxml import etree
 from openxml_audit import OpenXmlValidator
 
-from essay_writer.citations.writer_markers import check_writer_pack
+from essay_writer.citations.writer_markers import check_writer
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
@@ -434,7 +434,7 @@ class TestVisualGatesWriterMarkersAndPrune:
                 }
             ],
         }
-        assert check_writer_pack(good, sources) is None
+        assert check_writer(good, sources) is None
 
         bad_cases = (
             {
@@ -455,7 +455,7 @@ class TestVisualGatesWriterMarkersAndPrune:
             },
         )
         for bad in bad_cases:
-            issue = check_writer_pack(bad, sources)
+            issue = check_writer(bad, sources)
             assert issue is not None and issue.code == "author-year", (bad, issue)
 
     def test_gate2_visual_chart_invalid_data_and_advisories(self) -> None:
