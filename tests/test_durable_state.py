@@ -479,3 +479,90 @@ def test_save_claim_graph_clears_compiled_markers_and_preserves_siblings(
     with pytest.raises(RuntimeError, match="tx abort"):
         child_store.reset_for_roll_forward("MOD1004AA-2", target_stage=2, parent_id=seq)
     assert child_store.essay_id == seq
+
+
+def test_read_snapshot_reentrant_guards_and_missing_db(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from essay_writer.engine.fsm import compute_phase, resume_status
+    from essay_writer.engine.sequence_eval import evaluate_sequence
+    from essay_writer.store.sequence_db import SequenceStore
+
+    db_path = tmp_path / "seq" / "sequence.db"
+    store = SequenceStore("MOD1005AA-1", db_path=db_path)
+
+    # Missing DB file yields None cleanly and observes newly created DB after exit.
+    with store.read_snapshot():
+        assert store.get_meta("marker") is None
+        with store.read_snapshot():
+            assert store.get_meta("marker") is None
+        assert store._snapshot_active is True
+        writer = SequenceStore("MOD1005AA-1", db_path=db_path)
+        writer.set_meta("marker", "created_during_snapshot")
+        assert store.get_meta("marker") is None
+    assert store._snapshot_active is False
+    assert store._pinned_read_conn is None
+    assert store.get_meta("marker") == "created_during_snapshot"
+
+    # Re-entrant snapshot reuses one connection and blocks writes on read-write store.
+    connect_calls = 0
+    real_connect = sqlite3.connect
+
+    def counting_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr("essay_writer.store.sequence_db.sqlite3.connect", counting_connect)
+
+    store.set_meta("k2", "v2")
+    connect_calls = 0
+    with store.read_snapshot():
+        assert store.get_meta("marker") == "created_during_snapshot"
+        with store.read_snapshot():
+            assert store.get_meta("k2") == "v2"
+            with pytest.raises(RuntimeError, match="read_snapshot"):
+                with store.open_connection():
+                    pass
+            with pytest.raises(RuntimeError, match="read_snapshot"):
+                with store._write_tx():
+                    pass
+        assert store._snapshot_active is True
+        assert store.get_meta("k2") == "v2"
+    assert connect_calls == 1
+    assert store._snapshot_active is False
+    assert store._pinned_read_conn is None
+
+    # Exception inside snapshot releases state cleanly.
+    with pytest.raises(ValueError, match="boom"):
+        with store.read_snapshot():
+            assert store._snapshot_active is True
+            raise ValueError("boom")
+    assert store._snapshot_active is False
+    assert store._pinned_read_conn is None
+    # Writes succeed again after snapshot exits.
+    store.set_meta("k3", "v3")
+    assert store.get_meta("k3") == "v3"
+
+    # _readonly_snapshot preserves ValueError on read-write store and works on read-only store.
+    with pytest.raises(ValueError, match="read-only"):
+        with store._readonly_snapshot():
+            pass
+
+    ro_store = SequenceStore.open_readonly("MOD1005AA-1", db_path=db_path)
+    connect_calls = 0
+    with ro_store._readonly_snapshot():
+        assert ro_store.get_meta("marker") == "created_during_snapshot"
+        assert ro_store.get_meta("k3") == "v3"
+        with ro_store.open_connection() as conn:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'k2'").fetchone()
+            assert row == ("v2",)
+    assert connect_calls == 2
+
+    # Composite pure-read entry points use a single SQLite read connection per call.
+    for fn in (evaluate_sequence, compute_phase, resume_status):
+        connect_calls = 0
+        fn(store)
+        assert connect_calls == 1, f"{fn.__name__} opened {connect_calls} connections"
