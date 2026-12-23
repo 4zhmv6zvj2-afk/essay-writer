@@ -315,6 +315,7 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
     declaration = getattr(result, "ai_use_declaration", None)
     track_changes_path = getattr(result, "track_changes_path", None)
     track_changes_sha256 = getattr(result, "track_changes_sha256", None)
+    evidence_map_path = getattr(result, "evidence_map_path", None)
     copied_docs: list[dict[str, Any]] = []
     if coerce_bool(ctx.args.get("copy_to_documents"), default=False):
         mac_dir_raw = optional_str(ctx.args, "documents_dir")
@@ -345,6 +346,9 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
                 phase=compute_phase(store).value,
                 data={
                     "deliverables": result.to_dict(),
+                    "evidence_map_path": (
+                        str(evidence_map_path) if evidence_map_path is not None else None
+                    ),
                     "track_changes_path": (
                         str(track_changes_path) if track_changes_path is not None else None
                     ),
@@ -365,6 +369,11 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
             f" Also generated a separate Word Track Changes comparison ({track_changes_path.name}) "
             f"while keeping {result.docx_path.name} clean for submission."
         )
+    if isinstance(evidence_map_path, Path):
+        summary += (
+            f" Saved a private reference-to-PDF evidence map ({evidence_map_path.name}) "
+            "for your own checking — do not submit it."
+        )
     if copied_docs:
         summary += " Also copied the Word deliverables to your Documents folder."
     if isinstance(declaration, Mapping):
@@ -383,6 +392,9 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
         phase=compute_phase(store).value,
         data={
             "deliverables": result.to_dict(),
+            "evidence_map_path": (
+                str(evidence_map_path) if evidence_map_path is not None else None
+            ),
             "track_changes_path": (
                 str(track_changes_path) if track_changes_path is not None else None
             ),

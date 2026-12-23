@@ -14,18 +14,34 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from essay_ui.evidence_map import (
+    EvidenceMapEntry,
+    EvidenceMapExcerpt,
+    EvidenceMapPageRef,
+    build_evidence_map_html,
+    validate_relative_pdf_href,
+)
+from essay_writer.citations.camp_cite_adapter import (
+    evidence_record_to_source_card,
+    format_reference_for_style,
+    get_essay_style,
+    style_display_name,
+)
 from essay_writer.decisions.provenance_store import summarize_decision_audit_provenance
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
+from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     SCHEMA_VERSION,
     AssignmentContract,
     EvidenceCatalog,
+    EvidenceRecord,
     GateFinding,
     ManuscriptIR,
     ReviewVerdict,
@@ -33,7 +49,16 @@ from essay_writer.domain.ir import (
     RevisionTicket,
     RubricRow,
 )
-from essay_writer.domain.manuscript_codec import manuscript_to_pack
+from essay_writer.domain.manuscript_codec import (
+    collect_manuscript_cited_source_ids,
+    collect_visual_anchors,
+    extract_citation_anchors,
+    manuscript_to_pack,
+)
+from essay_writer.engine.evidence_verify import (
+    load_verified_pdf_page_index_maps,
+    resolve_verified_pdf_uri,
+)
 from essay_writer.engine.gates import (
     GateReport,
     blocked_cover_field_keys,
@@ -56,12 +81,14 @@ from essay_writer.word.docx_primitives import (
 from essay_writer.word.render import render_word
 from essay_writer.word.track_changes import TrackChangesSection, write_track_changes_docx
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
+from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     essay_dir,
     essay_id_error,
     has_symlink_ancestor,
     module_code,
+    path_has_symlink_from,
     relative,
     sequence_number,
     work_dir,
@@ -103,6 +130,7 @@ class CompileResult:
     ai_use_declaration: dict[str, Any] | None = None
     track_changes_path: Path | None = None
     track_changes_sha256: str | None = None
+    evidence_map_path: Path | None = None
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -119,6 +147,8 @@ class CompileResult:
             payload["track_changes_path"] = str(self.track_changes_path)
         if self.track_changes_sha256 is not None:
             payload["track_changes_sha256"] = self.track_changes_sha256
+        if self.evidence_map_path is not None:
+            payload["evidence_map_path"] = str(self.evidence_map_path)
         return payload
 
 
@@ -328,6 +358,293 @@ def _render_comments_docx(
         paragraph(document, "No revision tickets recorded.")
 
     return _serialize_docx(document)
+
+
+_EVIDENCE_MAP_PAGE_RANGE_RE = re.compile(r"[-–—]")
+
+
+def resolve_verified_relative_pdf_path(
+    essay_id: str,
+    record: EvidenceRecord,
+    *,
+    seq_dir: Path,
+) -> str | None:
+    """Return a safe relative POSIX PDF path inside ``seq_dir``, or ``None`` if unsafe/unverified.
+
+    Refuses retracted records, symlinks, path traversal, paths outside ``seq_dir``,
+    non-PDF files, and SHA-256 tampered files.
+    """
+    if record.retracted:
+        return None
+    raw_locator = record.locator.strip()
+    if not raw_locator or "\\" in raw_locator or ":" in raw_locator:
+        return None
+    if raw_locator.startswith(("/", "~")) or any(ch in raw_locator for ch in ("\x00", "?", "#")):
+        return None
+    parts = [part for part in raw_locator.split("/") if part not in ("", ".")]
+    if not parts or any(part == ".." or part.startswith(".") for part in parts):
+        return None
+    if has_symlink_ancestor(seq_dir) or not seq_dir.is_dir():
+        return None
+    candidate = seq_dir.joinpath(*parts)
+    if has_symlink_ancestor(candidate) or path_has_symlink_from(candidate, seq_dir):
+        return None
+    try:
+        seq_resolved = seq_dir.resolve()
+        cand_resolved = candidate.resolve(strict=True)
+    except OSError:
+        return None
+    if not cand_resolved.is_relative_to(seq_resolved):
+        return None
+    if not cand_resolved.is_file() or cand_resolved.suffix.lower() != ".pdf":
+        return None
+    uri, missing = resolve_verified_pdf_uri(
+        essay_id,
+        raw_locator,
+        source_id=record.source_id,
+        base_dir=seq_dir,
+    )
+    if uri is None or missing:
+        return None
+    if record.file_sha256:
+        try:
+            actual_sha = file_sha256(cand_resolved)
+        except OSError:
+            return None
+        if actual_sha != record.file_sha256:
+            return None
+    try:
+        rel_posix = cand_resolved.relative_to(seq_resolved).as_posix()
+    except ValueError:
+        return None
+    return rel_posix if validate_relative_pdf_href(rel_posix) is not None else None
+
+
+def _resolve_physical_pdf_page(
+    printed_page: str | None,
+    page_index_map: Mapping[str, tuple[int, int]],
+) -> int | None:
+    if not printed_page or not page_index_map:
+        return None
+    cleaned = " ".join(printed_page.strip().split())
+    if not cleaned:
+        return None
+    hit = page_index_map.get(cleaned)
+    if hit is None:
+        parts = [
+            part.strip() for part in _EVIDENCE_MAP_PAGE_RANGE_RE.split(cleaned) if part.strip()
+        ]
+        if parts:
+            hit = page_index_map.get(parts[0])
+    if hit is None:
+        return None
+    page_idx = hit[0]
+    if isinstance(page_idx, int) and not isinstance(page_idx, bool) and page_idx >= 0:
+        return page_idx + 1
+    return None
+
+
+def _format_evidence_map_references(
+    records: Sequence[EvidenceRecord],
+    referencing_style: str,
+) -> dict[str, str]:
+    formatted: dict[str, str] = {}
+    if not records:
+        return formatted
+    try:
+        plugin = get_essay_style(referencing_style)
+        cards = [evidence_record_to_source_card(rec) for rec in records]
+        plan = plugin.plan_document(cards)
+        for bib_entry in plugin.render_bibliography(plan):
+            if bib_entry.text.strip():
+                formatted[bib_entry.source_id] = bib_entry.text.strip()
+    except (ValueError, TypeError, KeyError, AttributeError):
+        pass
+    for rec in records:
+        if rec.source_id in formatted:
+            continue
+        try:
+            text, _runs = format_reference_for_style(
+                rec.to_dict(), referencing_style=referencing_style
+            )
+            formatted[rec.source_id] = text.strip() or rec.title
+        except (ValueError, TypeError, KeyError, AttributeError):
+            formatted[rec.source_id] = rec.title
+    return formatted
+
+
+def _collect_manuscript_evidence_usage(
+    manuscript: ManuscriptIR,
+) -> tuple[dict[str, list[str]], dict[str, list[tuple[str, str, str | None, str]]]]:
+    pages_by_sid: dict[str, list[str]] = {}
+    seen_pages_by_sid: dict[str, set[str]] = {}
+    excerpts_by_sid: dict[str, list[tuple[str, str, str | None, str]]] = {}
+
+    def _add_page(sid: str, page: str | None) -> None:
+        cleaned = " ".join(page.strip().split()) if isinstance(page, str) else ""
+        if not cleaned:
+            return
+        seen = seen_pages_by_sid.setdefault(sid, set())
+        if cleaned not in seen:
+            seen.add(cleaned)
+            pages_by_sid.setdefault(sid, []).append(cleaned)
+
+    for section in manuscript.sections:
+        heading = section.heading.strip() or section.section_id
+        if section.heading:
+            for anchor in extract_citation_anchors(section.heading):
+                _add_page(anchor.source_id, anchor.page)
+        for para in section.paragraphs:
+            for unit in para:
+                unit_pages: dict[str, list[str | None]] = {}
+                for anchor in (*unit.locked_citations, *extract_citation_anchors(unit.text)):
+                    bucket = unit_pages.setdefault(anchor.source_id, [])
+                    cleaned_page = (
+                        " ".join(anchor.page.strip().split())
+                        if isinstance(anchor.page, str) and anchor.page.strip()
+                        else None
+                    )
+                    if cleaned_page is not None:
+                        if cleaned_page not in bucket:
+                            bucket.append(cleaned_page)
+                    elif not bucket:
+                        bucket.append(None)
+                sentence_text = unit.text.strip()
+                for sid, pages in unit_pages.items():
+                    concrete = [p for p in pages if p is not None]
+                    for page in concrete:
+                        _add_page(sid, page)
+                    if sentence_text:
+                        first_page = concrete[0] if concrete else None
+                        excerpts_by_sid.setdefault(sid, []).append(
+                            (heading, sentence_text, first_page, "sentence")
+                        )
+        for visual in section.visuals:
+            visual_anchors = collect_visual_anchors(visual, include_axes=True)
+            vis_pages: dict[str, list[str | None]] = {}
+            for anchor in visual_anchors:
+                bucket = vis_pages.setdefault(anchor.source_id, [])
+                cleaned_page = (
+                    " ".join(anchor.page.strip().split())
+                    if isinstance(anchor.page, str) and anchor.page.strip()
+                    else None
+                )
+                if cleaned_page is not None:
+                    if cleaned_page not in bucket:
+                        bucket.append(cleaned_page)
+                elif not bucket:
+                    bucket.append(None)
+            vis_text = next(
+                (
+                    part.strip()
+                    for part in (visual.caption, visual.label, visual.source_note)
+                    if part.strip()
+                ),
+                "",
+            )
+            for sid, pages in vis_pages.items():
+                concrete = [p for p in pages if p is not None]
+                for page in concrete:
+                    _add_page(sid, page)
+                if vis_text:
+                    excerpts_by_sid.setdefault(sid, []).append(
+                        (heading, vis_text, concrete[0] if concrete else None, "visual")
+                    )
+
+    return pages_by_sid, excerpts_by_sid
+
+
+def _render_private_evidence_map_html(
+    *,
+    essay_id: str,
+    seq_dir: Path,
+    dest_dir: Path,
+    manuscript: ManuscriptIR,
+    contract: AssignmentContract | None,
+    evidence: EvidenceCatalog | None,
+    gate_report: GateReport,
+    referencing_style: str,
+    compiled_at: str,
+) -> str:
+    cited_ids: list[str] = []
+    seen_sids: set[str] = set()
+    for sid in (*collect_manuscript_cited_source_ids(manuscript), *gate_report.cited_ids):
+        if sid not in seen_sids:
+            seen_sids.add(sid)
+            cited_ids.append(sid)
+
+    cited_records: list[EvidenceRecord] = []
+    if evidence is not None:
+        for sid in cited_ids:
+            rec = evidence.get(sid)
+            if rec is not None and not rec.retracted:
+                cited_records.append(rec)
+
+    formatted_refs = _format_evidence_map_references(cited_records, referencing_style)
+    pages_by_sid, excerpts_by_sid = _collect_manuscript_evidence_usage(manuscript)
+
+    page_index_maps: dict[str, dict[str, tuple[int, int]]] = {}
+    if evidence is not None and cited_records:
+        _pdf_paths, page_index_maps = load_verified_pdf_page_index_maps(
+            essay_id,
+            evidence,
+            base_dir=seq_dir,
+            only_source_ids=tuple(rec.source_id for rec in cited_records),
+        )
+
+    same_output_dir = False
+    try:
+        same_output_dir = dest_dir.resolve() == seq_dir.resolve()
+    except OSError:
+        same_output_dir = False
+
+    entries: list[EvidenceMapEntry] = []
+    for rec in cited_records:
+        rel_pdf = resolve_verified_relative_pdf_path(essay_id, rec, seq_dir=seq_dir)
+        if rel_pdf is not None and not same_output_dir:
+            rel_pdf = resolve_verified_relative_pdf_path(essay_id, rec, seq_dir=dest_dir)
+        idx_map = page_index_maps.get(rec.source_id, {}) if rel_pdf is not None else {}
+
+        page_refs = tuple(
+            EvidenceMapPageRef(
+                printed_page=page_tok,
+                pdf_page=_resolve_physical_pdf_page(page_tok, idx_map),
+            )
+            for page_tok in pages_by_sid.get(rec.source_id, ())
+        )
+        excerpts = tuple(
+            EvidenceMapExcerpt(
+                text=ex_text,
+                section_heading=sec_heading,
+                page=ex_page,
+                pdf_page=_resolve_physical_pdf_page(ex_page, idx_map),
+                kind=ex_kind,
+            )
+            for sec_heading, ex_text, ex_page, ex_kind in excerpts_by_sid.get(rec.source_id, ())
+        )
+        entries.append(
+            EvidenceMapEntry(
+                source_id=rec.source_id,
+                formatted_reference=formatted_refs.get(rec.source_id, rec.title),
+                title=rec.title,
+                short_citation=short_citation_for_record(rec, rec.source_id),
+                local_pdf_path=rel_pdf,
+                cited_pages=page_refs,
+                excerpts=excerpts,
+                quotes=tuple(q for q in rec.quotes if q.strip()),
+                cited=True,
+            )
+        )
+
+    return build_evidence_map_html(
+        essay_title=manuscript.title or module_code(essay_id),
+        essay_id=essay_id,
+        referencing_style_label=style_display_name(referencing_style),
+        compiled_at=compiled_at,
+        entries=tuple(entries),
+        essay_question=contract.question if contract is not None else "",
+        word_count=gate_report.word_count,
+    )
 
 
 def _build_provenance_payload(
@@ -632,9 +949,15 @@ def compile_deliverables(
     findings_path = dest_dir / f"{prefix}-findings.docx"
     comments_path = dest_dir / f"{prefix}-comments.docx"
     provenance_path = dest_dir / f"{prefix}-provenance.json"
+    evidence_map_path = dest_dir / f"{prefix}-evidence-map.html"
 
-    for path in (docx_path, findings_path, comments_path, provenance_path):
+    for path in (docx_path, findings_path, comments_path, provenance_path, evidence_map_path):
         refuse_repo_write(path)
+    if has_symlink_ancestor(evidence_map_path):
+        raise CompileError(
+            "symlink-refused",
+            "Private evidence map cannot be written through a symbolic link.",
+        )
 
     active_style = contract.referencing_style if contract is not None else "harvard_ctr"
     draft_record = pack_to_render_draft(manuscript, referencing_style=active_style)
@@ -784,6 +1107,27 @@ def compile_deliverables(
     provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
     replace_text(provenance_path, provenance_text)
 
+    # Private local reference-to-PDF evidence map (NEVER included in <module>-final.docx,
+    # recorded_deliverables, DELIVERABLE_SUFFIXES, or Mac Documents handoff).
+    evidence_map_html = _render_private_evidence_map_html(
+        essay_id=active_store.essay_id,
+        seq_dir=active_store.db_path.parent,
+        dest_dir=dest_dir,
+        manuscript=manuscript,
+        contract=contract,
+        evidence=evidence,
+        gate_report=gate_report,
+        referencing_style=active_style,
+        compiled_at=compiled_at,
+    )
+    refuse_repo_write(evidence_map_path)
+    if has_symlink_ancestor(evidence_map_path):
+        raise CompileError(
+            "symlink-refused",
+            "Private evidence map cannot be written through a symbolic link.",
+        )
+    replace_text(evidence_map_path, evidence_map_html)
+
     # Chat-only University AI-Use Declaration (NEVER written into <module>-final.docx).
     ai_use_declaration = build_ai_use_declaration(
         essay_id=active_store.essay_id,
@@ -808,6 +1152,7 @@ def compile_deliverables(
         ai_use_declaration=ai_use_declaration,
         track_changes_path=track_changes_path,
         track_changes_sha256=track_changes_sha256,
+        evidence_map_path=evidence_map_path,
     )
 
 

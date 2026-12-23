@@ -34,6 +34,15 @@ from essay_ui.draft_model import (
     DraftViewPayload,
     build_draft_view,
 )
+from essay_ui.evidence_map import (
+    EVIDENCE_MAP_CSP,
+    NON_SUBMISSION_NOTICE,
+    EvidenceMapEntry,
+    EvidenceMapExcerpt,
+    EvidenceMapPageRef,
+    build_evidence_map_html,
+    validate_relative_pdf_href,
+)
 from essay_ui.resources import (
     MAX_UI_HTML_BYTES,
     OS_ROOT_SYMLINK_NAMES,
@@ -73,7 +82,9 @@ from essay_ui.writing_sheet_model import (
 __all__ = [
     "ACTIVITY_VIEW_SCHEMA_VERSION",
     "DRAFT_VIEW_SCHEMA_VERSION",
+    "EVIDENCE_MAP_CSP",
     "MAX_UI_HTML_BYTES",
+    "NON_SUBMISSION_NOTICE",
     "OS_ROOT_SYMLINK_NAMES",
     "SOURCES_VIEW_SCHEMA_VERSION",
     "UI_SOURCES_ENV_VAR",
@@ -104,6 +115,9 @@ __all__ = [
     "DraftSentenceView",
     "DraftViewPayload",
     "EssayProjectOption",
+    "EvidenceMapEntry",
+    "EvidenceMapExcerpt",
+    "EvidenceMapPageRef",
     "FinalWordReadiness",
     "FlowNodeId",
     "RoleId",
@@ -124,8 +138,10 @@ __all__ = [
     "WritingSheetViewPayload",
     "build_activity_view",
     "build_draft_view",
+    "build_evidence_map_html",
     "build_sources_view",
     "build_writing_sheet_view",
     "load_sources_html",
     "resolve_sources_html_override",
+    "validate_relative_pdf_href",
 ]
