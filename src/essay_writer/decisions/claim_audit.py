@@ -73,7 +73,6 @@ _build_text_batch_envelope = _text_batch.build_text_batch_envelope
 _fit_or_split_text_batches = _text_batch.fit_or_split_text_batches
 _pack_text_microbatches = _text_batch.pack_text_microbatches
 _scrub_slotted_sentence = _text_batch.scrub_slotted_sentence
-_scrub_source_authors = _text_batch.scrub_source_authors
 
 MULTIMODAL_CLAIM_CRITERIA = _multimodal.MULTIMODAL_CLAIM_CRITERIA
 MULTIMODAL_CLAIM_UNTRUSTED_INSTRUCTION = _multimodal.MULTIMODAL_CLAIM_UNTRUSTED_INSTRUCTION
