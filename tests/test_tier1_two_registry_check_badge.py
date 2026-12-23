@@ -1136,3 +1136,233 @@ def test_two_registry_openalex_only_vs_corroborated_retraction_wording(
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "off")
     offline = resolvers.check_two_registry_existence(doi="10.1000/retraction-case")
     assert offline["retracted_registries"] == []
+
+
+def test_registry_check_reexport_identity() -> None:
+    from essay_writer.research import registry_check
+
+    assert registry_check.check_two_registry_existence is resolvers.check_two_registry_existence
+
+
+@pytest.mark.parametrize(
+    ("url", "allowed_hosts", "path_prefix", "expected"),
+    [
+        (
+            "https://api.crossref.org/works/10.1000%2Fsmith.2023",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            True,
+        ),
+        (
+            "https://api.openalex.org/works?search=congestion",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            True,
+        ),
+        (
+            "https://api.semanticscholar.org/graph/v1/paper/DOI:10.1000/abc",
+            frozenset({"api.semanticscholar.org"}),
+            "/graph/v1/paper/",
+            True,
+        ),
+        (
+            "https://api.crossref.org:443/works/10.1000%2Fok",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            True,
+        ),
+        (
+            "https://evil.example.invalid/works/10.1000%2Fabc",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.crossref.org/journals/1234",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "http://api.crossref.org/works/10.1000%2Fabc",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://user:pass@" + "api.crossref.org/works/10.1000%2Fabc",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.crossref.org:8443/works/10.1000%2Fabc",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.crossref.org/works/10.1000%2Fabc#frag",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.crossref.org/works/../admin",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.crossref.org/works/%2e%2e/admin",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.crossref.org/works/a\\b",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+    ],
+)
+def test_is_pinned_registry_url_guards(
+    url: str,
+    allowed_hosts: frozenset[str],
+    path_prefix: str,
+    expected: bool,
+) -> None:
+    from essay_writer.research import registry_check
+
+    assert (
+        registry_check.is_pinned_registry_url(
+            url,
+            allowed_hosts=allowed_hosts,
+            path_prefix=path_prefix,
+        )
+        is expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (None, 5.0),
+        (-1.0, 5.0),
+        (0.0, 5.0),
+        (0.01, 0.1),
+        (12.5, 12.5),
+        (999.0, 30.0),
+        (float("nan"), 5.0),
+        (float("inf"), 5.0),
+        (float("-inf"), 5.0),
+        (True, 5.0),
+    ],
+)
+def test_clamp_registry_timeout_bounds(raw: Any, expected: float) -> None:
+    from essay_writer.research import registry_check
+
+    assert registry_check.clamp_registry_timeout(raw) == expected
+
+
+def test_two_registry_doi_mismatch_and_title_search_parity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import registry_check
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _k: None)
+
+    def _mismatched_dois(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
+            return _fake_response(
+                {"message": {"DOI": "10.1000/other-cr", "title": ["Different Paper"]}}
+            )
+        if host == "api.openalex.org":
+            return _fake_response(
+                {
+                    "id": "https://openalex.org/W100",
+                    "doi": "https://doi.org/10.1000/other-oa",
+                    "title": "Different Paper",
+                    "is_retracted": False,
+                }
+            )
+        if host == "api.semanticscholar.org":
+            return _fake_response(
+                {
+                    "paperId": "s2-other",
+                    "title": "Different Paper",
+                    "externalIds": {"DOI": "10.1000/other-s2"},
+                }
+            )
+        raise AssertionError(f"Unexpected host: {host}")
+
+    monkeypatch.setattr(safe_url, "open_url", _mismatched_dois)
+    mismatch_res = registry_check.check_two_registry_existence(doi="10.1000/expected")
+    assert mismatch_res["checked_registries"] == ["Crossref", "OpenAlex", "Semantic Scholar"]
+    assert mismatch_res["confirmed_registries"] == []
+    assert mismatch_res["two_of_three_confirmed"] is False
+
+    def _title_search_with_markup_and_noise(url: str, **kwargs: Any) -> safe_url.Response:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
+            return _fake_response(
+                {
+                    "message": {
+                        "items": [
+                            {
+                                "DOI": "10.1000/noise",
+                                "title": ["Unrelated Study"],
+                                "issued": {"date-parts": [[2023]]},
+                            },
+                            {
+                                "DOI": "10.1000/target",
+                                "title": ["<i>Carbon</i> Pricing Equity"],
+                                "published-print": {"date-parts": [[2023]]},
+                                "updated-by": [{"type": "retraction"}],
+                            },
+                        ]
+                    }
+                }
+            )
+        if host == "api.openalex.org":
+            return _fake_response(
+                {
+                    "results": [
+                        {
+                            "id": "https://openalex.org/W1",
+                            "title": "Carbon Pricing Equity",
+                            "publication_year": 2021,
+                            "is_retracted": False,
+                        }
+                    ]
+                }
+            )
+        if host == "api.semanticscholar.org":
+            return _fake_response(
+                {
+                    "data": [
+                        {
+                            "paperId": "s2-match",
+                            "title": "Carbon Pricing Equity",
+                            "year": 2023,
+                            "isRetracted": False,
+                        }
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected host: {host}")
+
+    monkeypatch.setattr(safe_url, "open_url", _title_search_with_markup_and_noise)
+    title_res = registry_check.check_two_registry_existence(
+        title="Carbon Pricing Equity",
+        year=2023,
+    )
+    assert title_res["confirmed_registries"] == ["Crossref", "Semantic Scholar"]
+    assert title_res["two_of_three_confirmed"] is True
+    assert title_res["retracted_registries"] == ["Crossref"]
+    assert title_res["retracted_by_registry"] is True
