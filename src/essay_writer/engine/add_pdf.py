@@ -358,13 +358,21 @@ def _existing_pdf_with_sha(
 
 
 def _refuse_lexical_unc_or_system_path(source_raw: str) -> None:
-    """Reject UNC, Windows device-UNC, and OS system prefixes lexically before any FS syscall."""
+    """Reject UNC, mixed-slash UNC/device, and OS system prefixes lexically before any FS syscall."""
     if "\x00" in source_raw or "\n" in source_raw or "\r" in source_raw:
         raise ValueError("That file path is not valid.")
     stripped = source_raw.strip()
-    if stripped.startswith(("\\\\", "//")):
-        raise ValueError("Cannot upload files from network UNC paths.")
-    refuse_system_source_path(Path(stripped))
+    norm_slashes = stripped.replace("\\", "/")
+    if norm_slashes.startswith("//"):
+        raise ValueError("Cannot upload files from network or device paths.")
+    is_drive = (
+        len(stripped) >= 2
+        and stripped[0].isascii()
+        and stripped[0].isalpha()
+        and stripped[1] == ":"
+    )
+    if norm_slashes.startswith("/") or is_drive:
+        refuse_system_source_path(Path(stripped))
 
 
 def _stage_external_pdf(

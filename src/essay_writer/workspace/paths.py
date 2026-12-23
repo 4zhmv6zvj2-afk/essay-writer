@@ -1100,14 +1100,23 @@ _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES: Final[frozenset[str]] = frozenset(
 def _check_system_or_unc_candidate(candidate: Path) -> None:
     raw_text = str(candidate)
     stripped, is_device_unc = _strip_win_device_prefix(raw_text)
-    if is_device_unc or stripped.startswith(("\\\\", "//")):
+    has_device_prefix = stripped != raw_text
+    raw_norm = raw_text.replace("\\", "/")
+    stripped_norm = stripped.replace("\\", "/")
+    if is_device_unc or stripped_norm.startswith("//"):
         raise ValueError("Cannot upload files from network UNC paths.")
-    if (
+    is_drive_path = (
         len(stripped) >= 3
         and stripped[0].isascii()
         and stripped[0].isalpha()
         and stripped[1:3] in {":\\", ":/"}
-    ):
+    )
+    if has_device_prefix:
+        if not is_drive_path:
+            raise ValueError("Cannot upload files from Windows device paths.")
+    elif raw_norm.startswith("//"):
+        raise ValueError("Cannot upload files from network UNC paths.")
+    if is_drive_path:
         win_path = PureWindowsPath(stripped.replace("/", "\\"))
         if win_path == win_path.parent:
             raise ValueError("Cannot upload files from a drive root.")
@@ -1116,9 +1125,8 @@ def _check_system_or_unc_candidate(candidate: Path) -> None:
             and win_path.parts[1].casefold() in _BLOCKED_WINDOWS_SYSTEM_ROOT_NAMES
         ):
             raise ValueError("Cannot upload files from operating-system directories.")
-    posix_raw = stripped.replace("\\", "/")
-    if posix_raw.startswith("/") and not posix_raw.startswith("//"):
-        posix_folded = tuple(part.casefold() for part in PurePosixPath(posix_raw).parts)
+    if stripped_norm.startswith("/") and not stripped_norm.startswith("//"):
+        posix_folded = tuple(part.casefold() for part in PurePosixPath(stripped_norm).parts)
         for root_parts in _BLOCKED_POSIX_SYSTEM_ROOT_PARTS:
             if posix_folded[: len(root_parts)] == root_parts:
                 raise ValueError("Cannot upload files from operating-system directories.")

@@ -41,7 +41,13 @@ from essay_writer.engine.reviewer import (
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import ArchivedSequenceError, SequenceStore
-from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir, sequence_dir, uploads_dir
+from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
+    essay_dir,
+    refuse_system_source_path,
+    sequence_dir,
+    uploads_dir,
+)
 
 
 def _offline_registry_check(
@@ -1096,6 +1102,10 @@ def test_add_pdf_refuses_symlinked_uploads_fallback_ancestor(
         r"\\example\share\paper.pdf",
         "//example/share/paper.pdf",
         r"\\?\UNC\example\share\paper.pdf",
+        r"/\example.invalid\share\paper.pdf",
+        r"\/example.invalid\share\paper.pdf",
+        r"/\?\GLOBALROOT\Device\Mup\example.invalid\share\paper.pdf",
+        r"\/.\pipe\foo.pdf",
     ],
 )
 def test_add_pdf_refuses_unc_paths_lexically_before_resolve_or_lstat(
@@ -1105,14 +1115,23 @@ def test_add_pdf_refuses_unc_paths_lexically_before_resolve_or_lstat(
     orig_resolve = Path.resolve
     orig_lstat = Path.lstat
 
+    def _is_guarded_target(path: Path) -> bool:
+        raw = str(path)
+        return (
+            ("share" in raw and "paper.pdf" in raw)
+            or "example.invalid" in raw
+            or "GLOBALROOT" in raw
+            or "pipe" in raw
+        )
+
     def _guarded_resolve(self: Path, strict: bool = False) -> Path:
-        if "share" in str(self) and "paper.pdf" in str(self):
-            raise AssertionError(f"Path.resolve() was called on UNC path: {self!r}")
+        if _is_guarded_target(self):
+            raise AssertionError(f"Path.resolve() was called on UNC/device path: {self!r}")
         return orig_resolve(self, strict=strict)
 
     def _guarded_lstat(self: Path) -> Any:
-        if "share" in str(self) and "paper.pdf" in str(self):
-            raise AssertionError(f"Path.lstat() was called on UNC path: {self!r}")
+        if _is_guarded_target(self):
+            raise AssertionError(f"Path.lstat() was called on UNC/device path: {self!r}")
         return orig_lstat(self)
 
     monkeypatch.setattr(Path, "resolve", _guarded_resolve)
@@ -1125,6 +1144,23 @@ def test_add_pdf_refuses_unc_paths_lexically_before_resolve_or_lstat(
     assert res.is_error is True
     assert res.structured_content is not None
     assert res.structured_content["error_code"] == "invalid-input"
+
+
+def test_refuse_system_source_path_rejects_globalroot_device_path_before_resolve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    orig_resolve = Path.resolve
+
+    def _guarded_resolve(self: Path, strict: bool = False) -> Path:
+        if "GLOBALROOT" in str(self) or "example.invalid" in str(self):
+            raise AssertionError(f"Path.resolve() was called on device path: {self!r}")
+        return orig_resolve(self, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", _guarded_resolve)
+    with pytest.raises(ValueError, match="device"):
+        refuse_system_source_path(
+            Path(r"\\?\GLOBALROOT\Device\Mup\example.invalid\share\paper.pdf")
+        )
 
 
 def test_add_pdf_retraction_upgrade_match_cleans_up_redundant_copied_file(
