@@ -333,9 +333,7 @@ def _http_url(value: object) -> str:
     if not isinstance(value, str):
         return ""
     text = value.strip()
-    if text.startswith("https://") or text.startswith("http://"):
-        return text
-    return ""
+    return text if text.startswith(("https://", "http://")) else ""
 
 
 @functools.lru_cache(maxsize=4096)
@@ -364,14 +362,10 @@ def _normalize_term_str(word: str) -> str:
 
     if len(w) > 4 and w.endswith("our") and w not in _OUR_EXCEPTIONS:
         w = w[:-3] + "or"
-    elif len(w) > 6 and w.endswith("oured"):
-        base = w[:-2]
-        if base not in _OUR_EXCEPTIONS:
-            w = w[:-5] + "ored"
-    elif len(w) > 7 and w.endswith("ouring"):
-        base = w[:-3]
-        if base not in _OUR_EXCEPTIONS:
-            w = w[:-6] + "oring"
+    elif len(w) > 6 and w.endswith("oured") and w[:-2] not in _OUR_EXCEPTIONS:
+        w = w[:-5] + "ored"
+    elif len(w) > 7 and w.endswith("ouring") and w[:-3] not in _OUR_EXCEPTIONS:
+        w = w[:-6] + "oring"
     elif len(w) > 6 and w.endswith("oural"):
         w = w[:-5] + "oral"
     elif len(w) > 8 and w.endswith("ourable"):
