@@ -40,6 +40,7 @@ MAX_ADVISORY_CHARS: Final[int] = 300
 MAX_ADVISORIES: Final[int] = 8
 MAX_CITATIONS_PER_SENTENCE: Final[int] = 16
 MAX_NOTES_PER_SENTENCE: Final[int] = 16
+MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
 
 
 def _normalize_ui_language(raw: object) -> str:
@@ -73,6 +74,14 @@ def _clean_pos_int(raw: object, *, default: int = 1) -> int:
     if isinstance(raw, bool) or not isinstance(raw, int):
         return default
     return raw if raw >= 1 else default
+
+
+def _clean_optional_pos_int(raw: object, *, max_value: int = MAX_PDF_PAGE_NUMBER) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        return None
+    if raw < 1 or raw > max_value:
+        return None
+    return raw
 
 
 def _clean_enum(raw: object, valid: frozenset[str], default: str) -> str:
@@ -113,6 +122,8 @@ class DraftCitationRef:
     title: str
     summary: str
     excerpt: str
+    pdf_page_index: int | None = None
+    pdf_total_pages: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -122,6 +133,8 @@ class DraftCitationRef:
             "title": self.title,
             "summary": self.summary,
             "excerpt": self.excerpt,
+            "pdf_page_index": self.pdf_page_index,
+            "pdf_total_pages": self.pdf_total_pages,
         }
 
 
@@ -296,6 +309,8 @@ def _coerce_citation_ref(item: object) -> DraftCitationRef | None:
     raw_title: object
     raw_summary: object
     raw_excerpt: object
+    raw_pdf_page_index: object
+    raw_pdf_total_pages: object
     if isinstance(item, DraftCitationRef):
         raw_sid = item.source_id
         raw_fmt = item.formatted
@@ -303,6 +318,8 @@ def _coerce_citation_ref(item: object) -> DraftCitationRef | None:
         raw_title = item.title
         raw_summary = item.summary
         raw_excerpt = item.excerpt
+        raw_pdf_page_index = item.pdf_page_index
+        raw_pdf_total_pages = item.pdf_total_pages
     elif isinstance(item, Mapping):
         raw_sid = item.get("source_id")
         raw_fmt = item.get("formatted")
@@ -310,12 +327,23 @@ def _coerce_citation_ref(item: object) -> DraftCitationRef | None:
         raw_title = item.get("title")
         raw_summary = item.get("summary")
         raw_excerpt = item.get("excerpt")
+        raw_pdf_page_index = item.get("pdf_page_index")
+        raw_pdf_total_pages = item.get("pdf_total_pages")
     else:
         return None
     sid = _clean_text(raw_sid, max_chars=MAX_SOURCE_ID_CHARS)
     if not sid:
         return None
     formatted = _clean_text(raw_fmt, max_chars=MAX_CITATION_CHARS) or sid
+    pdf_page_index = _clean_optional_pos_int(raw_pdf_page_index)
+    pdf_total_pages = _clean_optional_pos_int(raw_pdf_total_pages)
+    if (
+        pdf_page_index is not None
+        and pdf_total_pages is not None
+        and pdf_page_index > pdf_total_pages
+    ):
+        pdf_page_index = None
+        pdf_total_pages = None
     return DraftCitationRef(
         source_id=sid,
         formatted=formatted,
@@ -323,6 +351,8 @@ def _coerce_citation_ref(item: object) -> DraftCitationRef | None:
         title=_clean_text(raw_title, max_chars=MAX_TITLE_CHARS),
         summary=_clean_text(raw_summary, max_chars=MAX_SUMMARY_CHARS),
         excerpt=_clean_text(raw_excerpt, max_chars=MAX_EXCERPT_CHARS),
+        pdf_page_index=pdf_page_index,
+        pdf_total_pages=pdf_total_pages,
     )
 
 

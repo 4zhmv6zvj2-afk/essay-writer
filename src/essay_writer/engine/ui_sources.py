@@ -32,6 +32,7 @@ from essay_writer.decisions.provenance_store import (
     summarize_decision_source_verdicts,
 )
 from essay_writer.diagnostics.redaction import scrub
+from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -40,7 +41,12 @@ from essay_writer.domain.ir import (
     ManuscriptIR,
     ReviewVerdict,
 )
-from essay_writer.engine.evidence_verify import resolve_verified_pdf_uri
+from essay_writer.domain.manuscript_codec import extract_citation_anchors
+from essay_writer.engine.evidence_verify import (
+    load_verified_pdf_ui_page_maps,
+    resolve_verified_pdf_uri,
+)
+from essay_writer.engine.gates import count_manuscript_words
 from essay_writer.engine.ui_delete_archived import (
     ArchivedTrashError,
     compute_archived_trash_plan,
@@ -384,6 +390,74 @@ def _format_sources_references(
         except (ValueError, TypeError, KeyError, AttributeError):
             formatted[rec.source_id] = ""
     return formatted
+
+
+def _count_cited_sources(manuscript: ManuscriptIR) -> int:
+    seen: set[str] = set()
+    for sec in manuscript.sections:
+        for para in sec.paragraphs:
+            for unit in para:
+                for anchor in unit.locked_citations:
+                    if anchor.source_id:
+                        seen.add(anchor.source_id)
+                for anchor in extract_citation_anchors(unit.text):
+                    if anchor.source_id:
+                        seen.add(anchor.source_id)
+        for vis in sec.visuals:
+            for anchor in vis.label_citations:
+                if anchor.source_id:
+                    seen.add(anchor.source_id)
+            for txt in (vis.label, vis.caption, vis.source_note):
+                if txt:
+                    for anchor in extract_citation_anchors(txt):
+                        if anchor.source_id:
+                            seen.add(anchor.source_id)
+    return len(seen)
+
+
+def _build_compiled_ai_declaration(
+    seq_id: str,
+    snapshot: _SelectedSnapshot,
+    *,
+    referencing_style: str,
+) -> dict[str, Any] | None:
+    if not snapshot.is_compiled or snapshot.manuscript is None:
+        return None
+    contract = snapshot.contract
+    manuscript = snapshot.manuscript
+    evidence = snapshot.evidence
+    verdict = snapshot.verdict
+    exclude_cites = contract.word_band.exclude_in_text_citations if contract is not None else False
+    body_words = count_manuscript_words(
+        manuscript,
+        evidence=evidence,
+        referencing_style=referencing_style,
+        exclude_in_text_citations=exclude_cites,
+    )
+    raw_question = (
+        contract.question
+        if contract is not None and contract.question.strip()
+        else manuscript.title
+    )
+    review_passed = bool(
+        verdict is not None and verdict.passed and verdict.ir_sha256 == manuscript.ir_sha256
+    )
+    decl = build_ai_use_declaration(
+        essay_id=seq_id,
+        question=scrub(raw_question),
+        genre=contract.genre if contract is not None else "essay",
+        body_words=body_words,
+        verified_source_count=len(evidence.active_records()) if evidence is not None else 0,
+        cited_source_count=_count_cited_sources(manuscript),
+        student_seed_count=len(manuscript.seed_notes),
+        provenance_events=snapshot.provenance_events,
+        review_passed=review_passed,
+        student_approved=bool(snapshot.draft_approved or snapshot.is_compiled),
+    )
+    decl["essay_id"] = scrub(str(decl.get("essay_id", "")))
+    decl["question"] = scrub(str(decl.get("question", "")))
+    decl["statement"] = scrub(str(decl.get("statement", "")))
+    return decl
 
 
 def _resolve_sources_pdfs(
@@ -1031,6 +1105,15 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     )
     formatted_refs = _format_sources_references(capped_evidence, raw_style)
     pdf_uris, missing_ids = _resolve_sources_pdfs(seq_id, capped_evidence)
+    pdf_page_index_maps, pdf_total_pages = load_verified_pdf_ui_page_maps(
+        seq_id,
+        capped_evidence,
+    )
+    ai_use_declaration = _build_compiled_ai_declaration(
+        seq_id,
+        snapshot,
+        referencing_style=raw_style,
+    )
     try:
         decision_ai_audit = summarize_decision_audit_provenance(selected.db_file.parent)
     except (OSError, ValueError, RecursionError):
@@ -1127,6 +1210,8 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         short_citations_by_id=short_citations_by_id,
         pdf_file_uris_by_id=pdf_uris,
         missing_pdf_ids=missing_ids,
+        pdf_page_index_maps_by_id=pdf_page_index_maps,
+        pdf_total_pages_by_id=pdf_total_pages,
         active_essay_id=seq_id,
         phase=phase,
         referencing_style=raw_style,
@@ -1135,6 +1220,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         decision_ai_audit=decision_ai_audit,
         decision_verdicts_by_id=decision_verdicts,
         ui_language=ui_lang,
+        ai_use_declaration=ai_use_declaration,
     )
     decision_checks_dict = _build_decision_checks_dict(
         raw_check_details,

@@ -19,7 +19,7 @@ from typing import Any, Final
 
 from essay_writer.citations.citation_grounding import page_span_printed
 from essay_writer.citations.cite_open import (
-    extract_printed_page_index_map,
+    extract_printed_page_index_map_and_total,
     extract_printed_page_map,
     open_for_citation,
     read_gathered_text,
@@ -212,21 +212,14 @@ def _resolve_evidence_path(
     return target
 
 
-def resolve_verified_pdf_uri(
+def _resolve_verified_pdf_path(
     essay_id: str,
     locator: str,
     *,
     source_id: str | None = None,
     base_dir: Path | None = None,
-) -> tuple[str | None, bool]:
-    """Return ``(pdf_file_uri, missing_on_disk)`` for a confined, non-symlink source locator.
-
-    Checks ``refuse_absolute_symlink_chain`` on the pre-``resolve()`` root (and on any
-    workspace fallback root resolved by ``locator_target``) before delegating to
-    ``_resolve_evidence_path`` so symlinked ancestors above ``base_dir`` cannot slip
-    through. Returns ``(None, False)`` for valid non-PDF files, ``(None, True)`` for
-    missing/invalid/symlinked/escaping/empty/unreadable locators, and never raises.
-    """
+) -> tuple[Path | None, bool]:
+    """Return ``(resolved_pdf_path, missing_on_disk)`` for a confined, non-symlink PDF locator."""
     try:
         parts = _validate_locator_parts(locator, source_id)
         default_work = work_dir(essay_id)
@@ -286,9 +279,35 @@ def resolve_verified_pdf_uri(
             os.close(fd)
         if not pdf_magic(head):
             return None, True
-        return target.resolve().as_uri(), False
+        return target.resolve(), False
     except (OSError, ValueError):
         return None, True
+
+
+def resolve_verified_pdf_uri(
+    essay_id: str,
+    locator: str,
+    *,
+    source_id: str | None = None,
+    base_dir: Path | None = None,
+) -> tuple[str | None, bool]:
+    """Return ``(pdf_file_uri, missing_on_disk)`` for a confined, non-symlink source locator.
+
+    Checks ``refuse_absolute_symlink_chain`` on the pre-``resolve()`` root (and on any
+    workspace fallback root resolved by ``locator_target``) before delegating to
+    ``_resolve_evidence_path`` so symlinked ancestors above ``base_dir`` cannot slip
+    through. Returns ``(None, False)`` for valid non-PDF files, ``(None, True)`` for
+    missing/invalid/symlinked/escaping/empty/unreadable locators, and never raises.
+    """
+    target, missing = _resolve_verified_pdf_path(
+        essay_id,
+        locator,
+        source_id=source_id,
+        base_dir=base_dir,
+    )
+    if target is None:
+        return None, missing
+    return target.as_uri(), False
 
 
 def _open_verified_file(
@@ -676,19 +695,20 @@ def load_verified_source_page_maps(
     return MappingProxyType(out)
 
 
-def load_verified_pdf_page_index_maps(
+def _load_verified_pdf_page_index_and_totals(
     essay_id: str,
     evidence: EvidenceCatalog | None,
     *,
     base_dir: Path | None = None,
     only_source_ids: Collection[str] | None = None,
-) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int]]]]:
-    """Read-only hash-verified PDF paths and printed-page index maps (skipping retracted/tampered/symlinks)."""
+) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int]]], dict[str, int]]:
+    """Read-only hash-verified PDF paths, printed-page index maps, and physical page counts."""
     if evidence is None or not evidence.records:
-        return {}, {}
+        return {}, {}, {}
     wanted = set(only_source_ids) if only_source_ids is not None else None
     pdf_paths: dict[str, Path] = {}
     index_maps: dict[str, dict[str, tuple[int, int]]] = {}
+    total_pages_by_id: dict[str, int] = {}
     for rec in evidence.records:
         if rec.retracted:
             continue
@@ -696,17 +716,17 @@ def load_verified_pdf_page_index_maps(
             continue
         if not rec.locator.strip():
             continue
+        target, _missing = _resolve_verified_pdf_path(
+            essay_id,
+            rec.locator,
+            source_id=rec.source_id,
+            base_dir=base_dir,
+        )
+        if target is None:
+            continue
         try:
-            target = _resolve_evidence_path(
-                essay_id,
-                rec.locator,
-                source_id=rec.source_id,
-                base_dir=base_dir,
-            )
-            if target.is_symlink() or target.suffix.lower() != ".pdf":
-                continue
             actual_sha = file_sha256(target)
-        except (ValueError, OSError):
+        except OSError:
             continue
         if rec.file_sha256 and actual_sha != rec.file_sha256:
             continue
@@ -716,11 +736,59 @@ def load_verified_pdf_page_index_maps(
                 cite_essay_id = essay_id
         except ValueError:
             cite_essay_id = None
-        page_index_map = extract_printed_page_index_map(target, essay_id=cite_essay_id)
+        page_index_map, total_pages = extract_printed_page_index_map_and_total(
+            target, essay_id=cite_essay_id
+        )
         if page_index_map:
             pdf_paths[rec.source_id] = target
             index_maps[rec.source_id] = page_index_map
+        if total_pages > 0:
+            total_pages_by_id[rec.source_id] = total_pages
+    return pdf_paths, index_maps, total_pages_by_id
+
+
+def load_verified_pdf_page_index_maps(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+    only_source_ids: Collection[str] | None = None,
+) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int]]]]:
+    """Read-only hash-verified PDF paths and printed-page index maps (skipping retracted/tampered/symlinks)."""
+    pdf_paths, index_maps, _totals = _load_verified_pdf_page_index_and_totals(
+        essay_id,
+        evidence,
+        base_dir=base_dir,
+        only_source_ids=only_source_ids,
+    )
     return pdf_paths, index_maps
+
+
+def load_verified_pdf_ui_page_maps(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+    only_source_ids: Collection[str] | None = None,
+) -> tuple[dict[str, dict[str, int]], dict[str, int]]:
+    """Read-only 1-based physical PDF page maps and total page counts for verified local PDFs."""
+    _pdf_paths, index_maps, total_pages_by_id = _load_verified_pdf_page_index_and_totals(
+        essay_id,
+        evidence,
+        base_dir=base_dir,
+        only_source_ids=only_source_ids,
+    )
+    page_maps_1based: dict[str, dict[str, int]] = {}
+    for sid, raw_map in index_maps.items():
+        total = total_pages_by_id.get(sid)
+        converted: dict[str, int] = {}
+        for label, (page_idx_0, _chars) in raw_map.items():
+            phys = page_idx_0 + 1
+            if phys >= 1 and (total is None or phys <= total):
+                converted[label] = phys
+        if converted:
+            page_maps_1based[sid] = converted
+    return page_maps_1based, total_pages_by_id
 
 
 def load_verified_pdf_page_visual_metrics(
