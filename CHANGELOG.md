@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.19.4 — 2026-12-23
+
+- **PyPI script alias & publish verification** (PR #645): added the `essay-writer-mcp` console script alias and hardened PyPI archive and entry-point publish verification.
+- **PDF grounding two-column & soft-hyphen fixes** (PR #644): peeled split edge headers/footers and normalized soft-hyphen sentinels in PDF grounding (`pdf_grounding_helpers.py`, `manuscript_codec.py`, `cite_open.py`).
+- **Acyclic module splits & guardrails** (PRs #643, #646): split `dsh_plugin/__init__.py` (1,547 lines → 6 acyclic modules) and `cite_open.py` (4,759 lines → 10 acyclic modules) with zero behavior changes, keeping every function under 100 lines and tightening compartment, import-graph, `ctypes`, and non-`pypdfium2` leaf guardrails.
+- **Docs, comment cleanup, & symmetry** (PR #647): synced `ARCHITECTURE.md`, `THREAT-MODEL.md`, `docs/refusals.md`, stale docstrings, and test labels; enforced minimal comments across all 16 refactored modules; removed `# type: ignore[arg-type]` in `dsh_plugin/market.py`; and added explicit `refuse_repo_write` symmetry in `pdf_cache.py`.
+- **Citations & DSH edge-case fixes and hardening** (PR #648): fixed dynamic `chop_pdf` limit wording, targeted ACM download-banner matching (allowing `"download"` in titles), word-boundary `_PROFILE_LOCK_RE` (adding Win32/POSIX/SQLite lock errors without false positives), and YAML 1.2 comment stripping in `dsh_reviewer_enabled`; added shared `read_regular_pdf_bytes` (`O_NOFOLLOW`/`O_BINARY`/`O_NONBLOCK`/`O_CLOEXEC` + `fstat` + truncation check), `chop_pdf` and `read_confined_pdf_bytes` ancestor symlink checks, delimiter-checked `/Encrypt` + stream-stripped pre-checks before PDFium, bounded uncompressed stream budget accounting, and Windows `ComSpec` absolute/non-symlink `cmd.exe` validation; removed unused `which` parameter from `dsh_plugin/bundle.py` helpers.
+- **Availability docs** (PR #642): updated PyPI and Official MCP Registry availability notes in docs after `v0.19.3`.
+
 ## 0.19.3 — 2026-12-23
 
 - **Apache 2.0 relicensing** (PR #636): switched the repository license from `AGPL-3.0-only` to `Apache-2.0` (`LICENSE`, `pyproject.toml`, `README.md`, DSH plugin metadata, and license/author/plugin tests). The `python-mcp-bootstrap` MIT attribution and historical changelog entries remain unchanged.
