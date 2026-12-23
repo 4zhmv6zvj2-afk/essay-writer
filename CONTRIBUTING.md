@@ -11,7 +11,7 @@ Essay Writer is a source-available distribution maintained by one person. The re
 
 ## Setup
 
-Requires Python 3.12 or newer on macOS or Linux. Install dependencies and developer tools with `uv`:
+Requires Python 3.12 or newer on macOS, Windows 10/11, or Linux. Install dependencies and developer tools with `uv`:
 
 ```bash
 uv sync --extra dev
@@ -55,15 +55,15 @@ New behaviour and bug fixes require tests (including regression tests for fixes)
 - [HISTORY.md](HISTORY.md): background on the initial public import.
 - [docs/runbook.md](docs/runbook.md): five-minute release check, Pre-Release Quick-Scan Check, student support bundle, and immutable-release recovery.
 
-Lockfiles and entry points: `uv.lock` is the developer lockfile, `requirements-ci.txt` pins CI, `requirements-build.txt` pins build tools, and `requirements-runtime.txt` pins runtime dependencies for manual installs. Root `first_run.py` (with `bootstrap.sh` on macOS/Linux) is the pre-install bootstrap, while `src/essay_writer/install/first_run.py` holds the installed setup logic.
+Lockfiles and entry points: `uv.lock` is the developer lockfile, `requirements-ci.txt` pins CI, `requirements-build.txt` pins build tools, and `requirements-runtime.txt` pins runtime dependencies for manual installs. Root `first_run.py` (with `bootstrap.sh` on macOS/Linux and `bootstrap.ps1` on Windows) is the pre-install bootstrap, while `src/essay_writer/install/first_run.py` holds the installed setup logic.
 
 ## If you hit a bug
 
 Open an issue containing:
 
 - Output from `essay-writer --health` (including `build_commit`).
-- Your Python version, OS, and install method (Antigravity App, DeepSeek Harness / `dsh`, Grok Bot, `./bootstrap.sh`, `uv sync`, or hash-pinned `pip`).
-- `support.zip` from `essay_system(action="support_bundle")` or `essay-writer --support-bundle` (plus the essay/sequence ID and phase/step you were on).
+- Your Python version, OS, and install method (Antigravity App, DeepSeek Harness / `dsh`, Grok Bot, `./bootstrap.sh`, `bootstrap.ps1`, `uv sync`, or hash-pinned `pip`).
+- `support.zip` from `essay_system(action="support_bundle")` or `essay-writer --support-bundle` (the CLI flag omits `sequence-snapshot.json`; plus the essay/sequence ID and phase/step you were on).
 - Optionally, whether `ESSAY_WRITER_DEBUG=1` was enabled, along with the redacted zip from `essay-writer --debug-export` if available.
 - The tool name, arguments, and smallest reproduction with all secrets removed.
 

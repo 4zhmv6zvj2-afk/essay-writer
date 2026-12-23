@@ -1,6 +1,6 @@
 # Companion UI (MCP App)
 
-On MCP App–capable hosts (such as **Antigravity App**), Essay Writer includes an interactive, 4-tab side-by-side companion workspace synced directly to `sequence.db`. It lets students follow workflow progress, verify cited sources against opened PDFs, fill out their Micro Writing Sheet, and review or edit individual draft sentences without leaving the app or opening Terminal.
+On MCP App–capable hosts (such as **Antigravity App** and **DeepSeek Harness (`dsh`)**), Essay Writer includes an interactive, 4-tab side-by-side companion workspace synced directly to `sequence.db`. It lets students follow workflow progress, verify cited sources against opened PDFs, fill out their Micro Writing Sheet, and review or edit individual draft sentences without leaving the app or opening Terminal.
 
 - **Single self-contained bundle:** Ships as `src/essay_ui/assets/sources.html` with zero external fonts, CDNs, or network fetches.
 - **Split module & version picker:** Always shows the essay module selector (`#project-select`) and automatically reveals a version selector (`#version-select`) whenever a module has more than one version (so archived `V1` and active `V2` stay easy to compare without cluttering single-version essays).
@@ -41,6 +41,7 @@ A section-by-section flowing inline prose viewer with formatted citations, **All
   - `essay_ui_writing_sheet` — `load`, `save`, `autosave`, and confirmation-gated `skip` for the **Writing Sheet** tab (`engine/ui_writing_sheet.py`).
   - `essay_ui_draft_state` — read-only on-demand section loader with search and flagged filters for the **Draft** tab (`engine/ui_draft.py`).
   - `essay_ui_draft_edit_sentence` — single-sentence edit preserving locked citation anchors with `expected_ir_sha256` optimistic concurrency (`engine/ui_draft.py`).
+  - `essay_ui_draft_save_section` — citation-aware free-edit section save preserving locked headings and visuals verbatim, enforcing Gate 1 citation/source/quote integrity checks, and writing with `expected_ir_sha256` optimistic concurrency (`engine/ui_draft_free_edit.py`).
   - `essay_ui_delete_archived` — human-only **Move to Trash / Recycle Bin** for archived essays (`engine/ui_delete_archived.py`), gated by an inline confirmation strip, `expected_state_sha256` freshness check, and a server-enforced native OS confirmation popup while keeping Word copies in **Documents** untouched.
 - **Security & read-only guarantees:** Read-only views open `sequence.db` via `?mode=ro` + `PRAGMA query_only = ON` and verify local PDF/deliverable URIs against symlinks and size bounds. Interactive writes reject archived versions, reject forged `@S#` citation markers, stage Writing Sheet skips on elicitation-capable hosts, and fence chat handoffs with `BEGIN/END UNTRUSTED SOURCE DATA`. Archived essay removal rejects non-archived or stale essays, requires a native OS confirmation dialog outside the iframe, and moves only the verified archived folder to Trash or the Recycle Bin.
 - **Visual design & build commands:** See [ui-style.md](ui-style.md) for `--ui-*` tokens, accessibility rules, and `ui/sources/` build commands.

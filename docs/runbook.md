@@ -32,7 +32,7 @@ When inspecting older legacy fixtures (`tests/fixtures/state/`), read-only loade
 From the repository root, on the commit you are about to call the release:
 
 ```bash
-uv run python tools/check_release_version.py --tag v0.19.4
+uv run python tools/check_release_version.py --tag v0.20.0
 uv run essay-writer --health
 ```
 
@@ -80,7 +80,7 @@ not patch the product in the same change as this harness.
 
 Ask for these, and nothing that contains the essay:
 
-- `support.zip`, from `essay_system(action="support_bundle")` or `essay-writer --support-bundle`
+- `support.zip`, from `essay_system(action="support_bundle")` or `essay-writer --support-bundle` (the CLI flag omits `sequence-snapshot.json`; only `essay_system(action="support_bundle")` includes it)
 - the sequence id, such as `MOD1004AA-1`
 - the step they were on
 - the time they saw the problem

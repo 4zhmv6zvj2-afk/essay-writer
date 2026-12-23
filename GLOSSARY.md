@@ -101,7 +101,7 @@ A compact 1-page Microsoft Word sheet (`writing-sheet.docx`) or the matching int
 _Avoid_: Full draft worksheet, essay template, rough-draft questionnaire
 
 **Companion UI (MCP App)**:
-The 4-tab side-by-side interactive interface (`ui://essay-writer/sources.html`, **Progress & Review**, **Citations & Sources**, **Writing Sheet**, and **Draft**) served on MCP App–capable hosts via five app-only tools (`visibility: ["app"]`, including `essay_ui_delete_archived` for human-only Move to Trash confirmation of archived essays) and backed directly by `sequence.db`.
+The 4-tab side-by-side interactive interface (`ui://essay-writer/sources.html`, **Progress & Review**, **Citations & Sources**, **Writing Sheet**, and **Draft**) served on MCP App–capable hosts via six app-only tools (`visibility: ["app"]`, including `essay_ui_draft_save_section` for Gate 1–checked free-edit section saves and `essay_ui_delete_archived` for human-only Move to Trash confirmation of archived essays) and backed directly by `sequence.db`.
 _Avoid_: Dashboard plugin, web portal, sidecar app
 
 **Sequence Store**:
