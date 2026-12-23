@@ -871,3 +871,24 @@ def test_pdf_cache_rejects_symlinked_extracted_text_dir(workspace):
     opened = cite_open.open_for_citation(pdf_path, seq)
     assert "Body." in opened.text
     assert list(outside.iterdir()) == []
+
+
+def test_pdf_cache_extract_refuses_symlink_pdf_target(workspace):
+    import pytest
+
+    from essay_writer.citations import pdf_cache
+
+    module = "SYM1002AA"
+    seq = open_sequence(module)
+    real_pdf = _write_pdf(workspace, module, "real.pdf", ["Smith, J. (2022) Title\nReal body.\n5"])
+    sym_pdf = real_pdf.with_name("sym_target.pdf")
+    sym_pdf.symlink_to(real_pdf)
+
+    with pytest.raises(OSError, match="symlink"):
+        pdf_cache._extract_and_record_pdf_pages(
+            sym_pdf,
+            seq,
+            [],
+            stamp=None,
+            record_gaps=False,
+        )

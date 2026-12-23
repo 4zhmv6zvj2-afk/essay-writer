@@ -93,9 +93,9 @@ def _is_edge_band_row(
 
 def has_pdf_encrypt_name(data: bytes) -> bool:
     """Return True when raw PDF bytes contain ``/Encrypt`` including ``#XX`` hex escapes."""
-    if b"/Encrypt" in data:
-        return True
-    return b"#" in data and _PDF_ENCRYPT_NAME_RE.search(data) is not None
+    if b"/Encrypt" not in data and b"#" not in data:
+        return False
+    return _PDF_ENCRYPT_NAME_RE.search(data) is not None
 
 
 def is_bare_roman_front_matter(token: str) -> bool:

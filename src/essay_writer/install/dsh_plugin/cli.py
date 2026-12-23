@@ -322,6 +322,34 @@ def resolve_win32_cmd_node_entrypoint(cli: Path) -> tuple[Path, Path] | None:
     return node_exe, js_entry
 
 
+def _is_valid_cmd_exe(raw: str) -> bool:
+    if not raw or any(ord(ch) < 32 for ch in raw):
+        return False
+    candidate = Path(raw)
+    try:
+        return (
+            candidate.is_absolute()
+            and candidate.name.casefold() == "cmd.exe"
+            and not is_link(candidate)
+            and not has_symlink_ancestor(candidate)
+            and candidate.is_file()
+        )
+    except OSError:
+        return False
+
+
+def _safe_comspec() -> str:
+    comspec_raw = (os.environ.get("ComSpec") or "").strip()
+    if _is_valid_cmd_exe(comspec_raw):
+        return comspec_raw
+    sys_root = (os.environ.get("SystemRoot") or "").strip()
+    if sys_root and not any(ord(ch) < 32 for ch in sys_root):
+        fallback = str(Path(sys_root) / "System32" / "cmd.exe")
+        if _is_valid_cmd_exe(fallback):
+            return fallback
+    return "cmd.exe"
+
+
 def prepare_dsh_cli_argv(cli: Path, args: list[str]) -> list[str]:
     """Build a safe subprocess argv for ``dsh`` (hardened for Windows ``.cmd``/``.bat``)."""
     raw_argv = [str(cli), *args]
@@ -340,8 +368,7 @@ def prepare_dsh_cli_argv(cli: Path, args: list[str]) -> list[str]:
                 "DeepSeek Harness CLI argument contains unsafe Windows batch metacharacters."
             )
 
-    comspec_raw = (os.environ.get("ComSpec") or "").strip()
-    comspec = comspec_raw if comspec_raw and not has_control_chars(comspec_raw) else "cmd.exe"
+    comspec = _safe_comspec()
     inner = " ".join(f'"{part}"' for part in raw_argv)
     quoted_cmdline = f'"{inner}"'
     return [comspec, "/d", "/s", "/c", quoted_cmdline]

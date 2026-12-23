@@ -16,6 +16,7 @@ from essay_writer.citations.pdf_gaps import (
     MAX_PAGE_IMAGE_PDF_BYTES,
     load_gaps,
     mask_gaps,
+    read_regular_pdf_bytes,
     record_blank_pages,
 )
 from essay_writer.workspace.durable import file_lock, refuse_repo_write, replace_text
@@ -238,10 +239,9 @@ def _extract_and_record_pdf_pages(
     stamp: tuple[int, int] | None,
     record_gaps: bool,
 ) -> tuple[list[str], list[dict[str, Any]]]:
-    file_size = stamp[1] if stamp is not None else target.stat().st_size
-    if file_size > MAX_PAGE_IMAGE_PDF_BYTES:
+    if stamp is not None and stamp[1] > MAX_PAGE_IMAGE_PDF_BYTES:
         raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
-    data = target.read_bytes()
+    data = read_regular_pdf_bytes(target, max_bytes=MAX_PAGE_IMAGE_PDF_BYTES)
     page_texts = pdf_extract.extract_pdf_pages(mask_gaps(data, source_gaps))
     fresh = (
         record_blank_pages(target, page_texts, source_gaps, essay_id=essay_id)

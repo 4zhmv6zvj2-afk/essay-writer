@@ -591,12 +591,19 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
     huge_pdf = folder / "huge.pdf"
     huge_pdf.write_bytes(b"%PDF-1.4\n%%EOF\n")
 
-    real_stat = Path.stat
-    real_read_bytes = Path.read_bytes
+    import os
 
-    def fake_stat(self: Path, *args, **kwargs):
-        st = real_stat(self, *args, **kwargs)
-        if self == huge_pdf:
+    import pytest
+
+    from essay_writer.citations import pdf_cache
+
+    real_fstat = os.fstat
+    real_os_read = os.read
+    huge_inode = os.stat(huge_pdf).st_ino
+
+    def fake_fstat(fd: int):
+        st = real_fstat(fd)
+        if st.st_ino == huge_inode:
             return type(
                 "FakeStat",
                 (),
@@ -609,13 +616,21 @@ def test_cite_open_size_cap_regex_linearity_and_spacing_diacritics(
             )()
         return st
 
-    def guard_read_bytes(self: Path):
-        if self == huge_pdf:
-            raise AssertionError("read_bytes must not be called for over-cap PDF")
-        return real_read_bytes(self)
+    def guard_os_read(fd: int, n: int) -> bytes:
+        if real_fstat(fd).st_ino == huge_inode:
+            raise AssertionError("os.read must not be called for over-cap PDF")
+        return real_os_read(fd, n)
 
-    monkeypatch.setattr(Path, "stat", fake_stat)
-    monkeypatch.setattr(Path, "read_bytes", guard_read_bytes)
+    monkeypatch.setattr(os, "fstat", fake_fstat)
+    monkeypatch.setattr(os, "read", guard_os_read)
+    with pytest.raises(OSError, match="exceeds the maximum readable PDF size"):
+        pdf_cache._extract_and_record_pdf_pages(
+            huge_pdf,
+            seq,
+            [],
+            stamp=None,
+            record_gaps=False,
+        )
     opened = cite_open.open_for_citation(huge_pdf, seq)
     assert opened.text == ""
     assert opened.unquoted is True

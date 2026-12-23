@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import ctypes
-import os
 import re
-import stat
 from pathlib import Path
 from typing import Any
 
 import pypdfium2 as pdfium
 
 from essay_writer.citations.pdf_extract import MAX_PDF_PAGES, PDFIUM_LOCK
-from essay_writer.citations.pdf_gaps import MAX_PAGE_IMAGE_PDF_BYTES, pdf_magic
+from essay_writer.citations.pdf_gaps import (
+    MAX_PAGE_IMAGE_PDF_BYTES,
+    pdf_magic,
+    read_regular_pdf_bytes,
+)
+from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
 from essay_writer.workspace.known_paths import research_file
+from essay_writer.workspace.paths import refuse_absolute_symlink_chain
 
 FORBIDDEN_SLICE_PDF_TOKENS_RE = re.compile(
     rb"/(?:Metadata|PieceInfo|AA|JavaScript|JS|OpenAction|Launch|RichMedia|"
@@ -52,31 +56,22 @@ def read_confined_pdf_bytes(path: Path, *, essay_id: str | None = None) -> bytes
         target = allowed
         if target.is_symlink() or target.suffix.lower() != ".pdf":
             return None
-
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    try:
-        fd = os.open(target, flags)
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_PAGE_IMAGE_PDF_BYTES:
+    else:
+        try:
+            refuse_absolute_symlink_chain(target)
+            if not target.is_absolute():
+                refuse_absolute_symlink_chain(Path.cwd())
+        except OSError:
             return None
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_PAGE_IMAGE_PDF_BYTES:
-                return None
-            chunks.append(chunk)
-        data = b"".join(chunks)
+
+    try:
+        data = read_regular_pdf_bytes(
+            target,
+            max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+            require_nonempty=True,
+        )
     except OSError:
         return None
-    finally:
-        os.close(fd)
     return data if pdf_magic(data) else None
 
 
@@ -468,7 +463,7 @@ def slice_pdf_page_bytes(
     if isinstance(max_pdf_bytes, bool) or not isinstance(max_pdf_bytes, int) or max_pdf_bytes <= 0:
         return None
     data = read_confined_pdf_bytes(path, essay_id=essay_id)
-    if data is None:
+    if data is None or has_pdf_encrypt_name(strip_verified_pdf_stream_bodies(data)):
         return None
 
     src_doc = None

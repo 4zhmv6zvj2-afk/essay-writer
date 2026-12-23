@@ -1814,6 +1814,108 @@ def test_slice_pdf_page_bytes_ignores_verified_image_stream_tokens_and_fails_clo
     assert null_string_at_calls == 0
 
 
+def test_read_confined_pdf_bytes_refuses_symlink_ancestor_without_essay_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.citations import pdf_slice
+
+    real_dir = tmp_path / "real_docs"
+    real_dir.mkdir()
+    real_pdf = real_dir / "clean.pdf"
+    real_pdf.write_bytes(make_standard_pdf([["Readable content."]]))
+
+    direct = pdf_slice.read_confined_pdf_bytes(real_pdf, essay_id=None)
+    assert direct is not None and direct.startswith(b"%PDF-")
+
+    linked_dir = tmp_path / "linked_docs"
+    linked_dir.symlink_to(real_dir, target_is_directory=True)
+    assert pdf_slice.read_confined_pdf_bytes(linked_dir / "clean.pdf", essay_id=None) is None
+
+    monkeypatch.chdir(tmp_path)
+    assert pdf_slice.read_confined_pdf_bytes(Path("linked_docs/clean.pdf"), essay_id=None) is None
+    assert pdf_slice.read_confined_pdf_bytes(Path("real_docs/clean.pdf"), essay_id=None) is not None
+
+
+def test_slice_and_render_refuse_encrypt_marker_before_pdfium(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.citations import pdf_slice, pdf_visual
+
+    pdfium_calls = 0
+
+    def forbid_pdfium(_data: bytes) -> Any:
+        nonlocal pdfium_calls
+        pdfium_calls += 1
+        raise AssertionError("PDFium must not be invoked for encrypted PDFs")
+
+    monkeypatch.setattr(pdf_slice.pdfium, "PdfDocument", forbid_pdfium)
+    monkeypatch.setattr(pdf_visual.pdfium, "PdfDocument", forbid_pdfium)
+
+    for idx, marker in enumerate((b"/Encrypt", b"/#45ncrypt")):
+        enc_pdf = tmp_path / f"enc_{idx}.pdf"
+        enc_pdf.write_bytes(b"%PDF-1.6\n1 0 obj << " + marker + b" 2 0 R >> endobj\n%%EOF\n")
+        assert pdf_slice.slice_pdf_page_bytes(enc_pdf, 0, essay_id=None) is None
+        assert pdf_visual.render_pdf_page_png_bytes(enc_pdf, 0, essay_id=None) is None
+
+    assert pdfium_calls == 0
+
+
+def test_encrypt_precheck_allows_encrypted_word_and_verified_stream_body(
+    tmp_path: Path,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.citations import pdf_slice, pdf_visual
+    from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
+
+    assert has_pdf_encrypt_name(b"<< /Encrypted true /EncryptionInfo 1 >>") is False
+    assert has_pdf_encrypt_name(b"<< /Encrypt 2 0 R >>") is True
+    assert has_pdf_encrypt_name(b"<< /#45ncrypt 2 0 R >>") is True
+
+    encrypted_word_pdf = tmp_path / "word_encrypted.pdf"
+    encrypted_word_pdf.write_bytes(make_standard_pdf([["Overview of Encrypted Systems."]]))
+    assert pdf_slice.slice_pdf_page_bytes(encrypted_word_pdf, 0, essay_id=None) is not None
+    assert pdf_visual.render_pdf_page_png_bytes(encrypted_word_pdf, 0, essay_id=None) is not None
+
+    stream_payload = b"BT /F1 12 Tf 72 720 Td (Literal /Encrypt inside stream) Tj ET"
+    stream_len = len(stream_payload)
+    obj1 = b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n"
+    obj2 = b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n"
+    obj3 = (
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+    )
+    obj4 = b"4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n"
+    obj5 = (
+        f"5 0 obj\n<< /Length {stream_len} >>\nstream\n".encode("ascii")
+        + stream_payload
+        + b"\nendstream\nendobj\n"
+    )
+    header = b"%PDF-1.4\n"
+    offsets: list[int] = []
+    body = bytearray(header)
+    for obj in (obj1, obj2, obj3, obj4, obj5):
+        offsets.append(len(body))
+        body.extend(obj)
+    xref_pos = len(body)
+    body.extend(f"xref\n0 {len(offsets) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets:
+        body.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    body.extend(
+        f"trailer\n<< /Size {len(offsets) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode(
+            "ascii"
+        )
+    )
+    stream_pdf = tmp_path / "stream_encrypt_literal.pdf"
+    stream_pdf.write_bytes(bytes(body))
+    assert has_pdf_encrypt_name(stream_pdf.read_bytes()) is True
+    assert pdf_slice.slice_pdf_page_bytes(stream_pdf, 0, essay_id=None) is not None
+    assert pdf_visual.render_pdf_page_png_bytes(stream_pdf, 0, essay_id=None) is not None
+    assert pdf_visual.extract_printed_page_visual_metrics(stream_pdf, essay_id=None) is not None
+
+
 def test_v0152_visual_lane_piggybacks_shrink_integrity_and_diag_question_count(
     workspace: Path,
     tmp_path: Path,

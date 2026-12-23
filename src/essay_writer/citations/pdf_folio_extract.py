@@ -11,7 +11,6 @@ from essay_writer.citations.pdf_grounding_helpers import (
     repeated_edge_skeletons_for_pages,
     select_edge_line_indices,
 )
-from essay_writer.citations.pdf_metadata import DOWNLOAD_RE
 from essay_writer.domain.manuscript_codec import parse_roman_page
 
 YEAR_TOKEN_RE = re.compile(r"^(?:1[6-9]\d{2}|20\d{2})$")
@@ -179,6 +178,19 @@ _PUBLISHER_BANNER_CUE = re.compile(
     re.IGNORECASE,
 )
 _EDGE_ACM_LEADING = re.compile(r"^([1-9]\d{0,3}):([1-9]\d{0,3})[ \t]++[A-Z]")
+_ACM_DOWNLOAD_BANNER_RE = re.compile(
+    r"(?i)(?:"
+    r"^(?:view\s+the\s+article\s+online|this\s+content\s+was\s+downloaded|"
+    r"content\s+from\s+this\s+work|downloaded\b|accessed\b|terms\b|https?://|doi\s*:)"
+    r"|\bdownloaded\s+(?:from|on|via|by|\d)"
+    r"|\bdownloaded\s*:"
+    r"|\blast\s+accessed\b"
+    r"|\baccessed\s+(?:on|via|at|from|:|\d)"
+    r"|\bretrieved\s+(?:from|\d)"
+    r"|\bretrieved\s*:"
+    r"|https?://"
+    r")"
+)
 _ACM_FOLIO_TOKEN = re.compile(r"([1-9]\d{0,3}):([1-9]\d{0,3})")
 _MARGIN_LINE_NUM = re.compile(r"^\d{1,4}\t+\S")
 _EDGE_PAGE_LABEL = re.compile(
@@ -746,7 +758,7 @@ def extract_acm_edge_folio(line: str, *, total_pages: int | None = None) -> str 
     if len(parts) == 2:
         before, tail = parts[0].strip(), parts[1]
         trail_acm = _ACM_FOLIO_TOKEN.fullmatch(tail)
-        if trail_acm is not None and before and DOWNLOAD_RE.search(before) is None:
+        if trail_acm is not None and before and _ACM_DOWNLOAD_BANNER_RE.search(before) is None:
             prev_tokens = before.split()
             prev = prev_tokens[-1].rstrip(".,:;)") if prev_tokens else ""
             prev_clean = prev.casefold()

@@ -1167,7 +1167,10 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
 
     # 5. Fallback .cmd execution without sibling node.exe: rejects batch metacharacters & uses ComSpec /d /s /c.
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
-    monkeypatch.setenv("ComSpec", "C:\\Windows\\System32\\cmd.exe")
+    fake_comspec = tmp_path / "System32" / "cmd.exe"
+    fake_comspec.parent.mkdir(parents=True)
+    fake_comspec.write_text("exe\n", encoding="utf-8")
+    monkeypatch.setenv("ComSpec", str(fake_comspec))
     solo_dir = tmp_path / "solo cmd dir"
     solo_dir.mkdir()
     solo_cmd = solo_dir / "dsh.cmd"
@@ -1176,7 +1179,7 @@ def test_dsh_win32_hardening_stop_walk_cli_filtering_cmd_execution_and_utf8(
     argv_safe = dsh_plugin_cli.prepare_dsh_cli_argv(
         solo_cmd, ["plugin", "--profile", "desktop", "add", str(tmp_path / "my bundle")]
     )
-    assert argv_safe[:4] == ["C:\\Windows\\System32\\cmd.exe", "/d", "/s", "/c"]
+    assert argv_safe[:4] == [str(fake_comspec), "/d", "/s", "/c"]
     assert argv_safe[4].startswith('""') and argv_safe[4].endswith('""')
     assert f'"{solo_cmd}"' in argv_safe[4]
 
@@ -1743,3 +1746,176 @@ def test_build_dsh_npm_package_cli_verifies_sha256_and_refuses_tampering_or_repo
     assert bad_idx_res.returncode == 1
     assert not atomic_out.exists()
     assert not atomic_idx.exists()
+
+
+def test_attach_dsh_profile_lock_markers_avoid_false_positives() -> None:
+    from essay_writer.install.dsh_plugin.attach import _looks_like_profile_lock
+
+    for locked_msg in (
+        "EBUSY: profile lock held by DeepSeek Harness Desktop",
+        "Another instance is currently running",
+        "lockfile exists at profile dir",
+        "resource busy or locked",
+        "Quit DeepSeek Harness before adding plugins",
+        "SQLITE_BUSY: database is locked",
+        "ERROR_SHARING_VIOLATION: being used by another process",
+        "ERROR_LOCK_VIOLATION",
+        "EWOULDBLOCK",
+    ):
+        assert _looks_like_profile_lock(locked_msg) is True, locked_msg
+
+    for unrelated_msg in (
+        "error running node script",
+        "package-lock.json parse failed",
+        "deadlock detected in npm registry",
+        "running postinstall hook failed with exit code 1",
+        "plugin user rejected install",
+        "request blocked by proxy",
+        "workspace unlocked successfully",
+        "electronic mail notification failed",
+    ):
+        assert _looks_like_profile_lock(unrelated_msg) is False, unrelated_msg
+
+
+def test_dsh_reviewer_enabled_ignores_yaml_comments(tmp_path: Path) -> None:
+    from essay_writer.install.dsh_plugin.bundle import dsh_reviewer_enabled
+
+    commented_dir = tmp_path / "commented"
+    commented_dir.mkdir()
+    (commented_dir / "cordis.patch.yml").write_text(
+        "- insert:\n"
+        "    - id: essay-writer-mcp\n"
+        "      name: '@deepseek-ai/dsh-mcp-client'\n"
+        "      config:\n"
+        "        serverName: essay_writer\n"
+        "    # - id: essay-writer-reviewer-mcp\n"
+        "    #   config:\n"
+        "    #     serverName: essay_reviewer\n",
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(commented_dir) is False
+
+    active_dir = tmp_path / "active"
+    active_dir.mkdir()
+    (active_dir / "cordis.patch.yml").write_text(
+        "- insert:\n"
+        "    - id: 'essay-writer-reviewer-mcp' # active # comment\n"
+        "      config:\n"
+        "        serverName: 'essay_reviewer'\n",
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(active_dir) is True
+
+    quoted_hash_dir = tmp_path / "quoted-hash"
+    quoted_hash_dir.mkdir()
+    (quoted_hash_dir / "cordis.patch.yml").write_text(
+        "- insert:\n    - id: 'foo#bar'\n      note: \"keep # hash essay_reviewer\"\n",
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(quoted_hash_dir) is True
+
+    assert dsh_reviewer_enabled(tmp_path / "missing") is True
+
+    unquoted_hash_dir = tmp_path / "unquoted-hash"
+    unquoted_hash_dir.mkdir()
+    (unquoted_hash_dir / "cordis.patch.yml").write_text(
+        "- insert:\n    - command: /opt/tool#v1/essay_reviewer\n",
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(unquoted_hash_dir) is True
+
+    apostrophe_dir = tmp_path / "apostrophe"
+    apostrophe_dir.mkdir()
+    (apostrophe_dir / "cordis.patch.yml").write_text(
+        "- insert:\n"
+        "    - note: it's active # essay_reviewer\n"
+        '      size: 24" display # essay-writer-reviewer-mcp\n',
+        encoding="utf-8",
+    )
+    assert dsh_reviewer_enabled(apostrophe_dir) is False
+
+
+def test_prepare_dsh_cli_argv_rejects_symlinked_comspec(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.install.dsh_plugin import cli as dsh_plugin_cli
+
+    monkeypatch.setattr(dsh_plugin_cli.sys, "platform", "win32")
+    monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "missing_winroot"))
+
+    solo_dir = tmp_path / "solo"
+    solo_dir.mkdir()
+    solo_cmd = solo_dir / "dsh.cmd"
+    solo_cmd.write_text("@echo off\n", encoding="utf-8")
+
+    real_dir = tmp_path / "real_bin"
+    real_dir.mkdir()
+    real_cmd = real_dir / "cmd.exe"
+    real_cmd.write_text("exe\n", encoding="utf-8")
+
+    monkeypatch.setenv("ComSpec", str(real_cmd))
+    argv_real = dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])
+    assert argv_real[0] == str(real_cmd)
+
+    sym_leaf = real_dir / "cmd-link.exe"
+    sym_leaf.symlink_to(real_cmd)
+    monkeypatch.setenv("ComSpec", str(sym_leaf))
+    argv_sym_leaf = dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])
+    assert argv_sym_leaf[0] == "cmd.exe"
+
+    sym_dir = tmp_path / "sym_bin"
+    sym_dir.symlink_to(real_dir, target_is_directory=True)
+    monkeypatch.setenv("ComSpec", str(sym_dir / "cmd.exe"))
+    argv_sym_dir = dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])
+    assert argv_sym_dir[0] == "cmd.exe"
+
+    monkeypatch.setenv("ComSpec", "cmd.exe")
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    monkeypatch.setenv("ComSpec", "relative/cmd.exe")
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    non_cmd = real_dir / "evil.exe"
+    non_cmd.write_text("exe\n", encoding="utf-8")
+    monkeypatch.setenv("ComSpec", str(non_cmd))
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    monkeypatch.setenv("ComSpec", f"{real_cmd}\x07")
+    assert (
+        dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == "cmd.exe"
+    )
+
+    sys_root = tmp_path / "winroot"
+    fallback_cmd = sys_root / "System32" / "cmd.exe"
+    fallback_cmd.parent.mkdir(parents=True)
+    fallback_cmd.write_text("exe\n", encoding="utf-8")
+    monkeypatch.setenv("SystemRoot", str(sys_root))
+    monkeypatch.setenv("ComSpec", str(non_cmd))
+    assert dsh_plugin_cli.prepare_dsh_cli_argv(solo_cmd, ["plugin", "add", "bundle"])[0] == str(
+        fallback_cmd
+    )
+
+
+def test_dsh_bundle_helpers_do_not_accept_unused_which_param() -> None:
+    import inspect
+
+    from essay_writer.install.dsh_plugin import (
+        attach_dsh_plugin,
+        dsh_launch_entry,
+        find_dsh_cli,
+        render_dsh_bundle,
+        render_dsh_cordis_patch,
+    )
+
+    assert "which" not in inspect.signature(dsh_launch_entry).parameters
+    assert "which" not in inspect.signature(render_dsh_cordis_patch).parameters
+    assert "which" not in inspect.signature(render_dsh_bundle).parameters
+    assert "which" in inspect.signature(attach_dsh_plugin).parameters
+    assert "which" in inspect.signature(find_dsh_cli).parameters
