@@ -202,18 +202,18 @@ def inspect_for_review(
         and decision_client.decision_audit_opted_in()
         and safe_url.resolver_mode() == "live"
     )
+    evaluation = evaluate_sequence(
+        ro_store,
+        word_count_acknowledged=word_count_acknowledged,
+        use_default_stylometry_profile=True,
+    )
+    if (
+        evaluation.manuscript is None
+        or evaluation.gate_report is None
+        or evaluation.loaded_evidence is None
+    ):
+        raise ValueError(f"No saved manuscript found for review in sequence {essay_id!r}.")
     with ro_store.read_snapshot():
-        evaluation = evaluate_sequence(
-            ro_store,
-            word_count_acknowledged=word_count_acknowledged,
-            use_default_stylometry_profile=True,
-        )
-        if (
-            evaluation.manuscript is None
-            or evaluation.gate_report is None
-            or evaluation.loaded_evidence is None
-        ):
-            raise ValueError(f"No saved manuscript found for review in sequence {essay_id!r}.")
         prior_verdict = ro_store.load_latest_review_verdict()
         seq_archived_db = ro_store.is_version_archived() if semantic_live else False
 

@@ -342,41 +342,41 @@ def compute_phase(
             else word_count_acknowledged
         )
         live_profile = _resolve_profile(store)
-        gate_report: GateReport | None = None
-        if (
-            evaluation is not None
-            and evaluation.essay_id == store.essay_id
-            and evaluation.db_path == store.db_path
-            and evaluation.gate_report is not None
-            and evaluation.use_default_stylometry_profile is True
-            and evaluation.word_count_acknowledged == expected_wc_ack
-            and evaluation.manuscript is not None
-            and evaluation.manuscript.ir_sha256 == manuscript.ir_sha256
-            and evaluation.contract is not None
-            and evaluation.contract.content_sha256() == contract.content_sha256()
-            and evaluation.evidence is not None
-            and evaluation.evidence.catalog_sha256 == evidence.catalog_sha256
-            and evaluation.claim_graph == claim_graph
-            and evaluation.profile == live_profile
-            and evaluation.evidence_files_fingerprint
-            == evidence_files_fingerprint(store.essay_id, evidence, base_dir=store.db_path.parent)
-        ):
-            gate_report = evaluation.gate_report
-        else:
-            gate_report = evaluate_sequence(
-                store, word_count_acknowledged=expected_wc_ack
-            ).gate_report
-        if gate_report is None or not gate_report.passed:
-            return Phase.VERIFY_AND_REVISE
         passing_verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-        if (
-            passing_verdict is None
-            or not passing_verdict.passed
-            or passing_verdict.reviewer_seat != "reviewer"
-            or not store.is_draft_approved_for_compile(manuscript.ir_sha256)
-        ):
-            return Phase.VERIFY_AND_REVISE
-        return Phase.COMPLETE if store.is_compiled_for(manuscript.ir_sha256) else Phase.COMPILE
+        draft_approved = store.is_draft_approved_for_compile(manuscript.ir_sha256)
+        compiled = store.is_compiled_for(manuscript.ir_sha256)
+    gate_report: GateReport | None = None
+    if (
+        evaluation is not None
+        and evaluation.essay_id == store.essay_id
+        and evaluation.db_path == store.db_path
+        and evaluation.gate_report is not None
+        and evaluation.use_default_stylometry_profile is True
+        and evaluation.word_count_acknowledged == expected_wc_ack
+        and evaluation.manuscript is not None
+        and evaluation.manuscript.ir_sha256 == manuscript.ir_sha256
+        and evaluation.contract is not None
+        and evaluation.contract.content_sha256() == contract.content_sha256()
+        and evaluation.evidence is not None
+        and evaluation.evidence.catalog_sha256 == evidence.catalog_sha256
+        and evaluation.claim_graph == claim_graph
+        and evaluation.profile == live_profile
+        and evaluation.evidence_files_fingerprint
+        == evidence_files_fingerprint(store.essay_id, evidence, base_dir=store.db_path.parent)
+    ):
+        gate_report = evaluation.gate_report
+    else:
+        gate_report = evaluate_sequence(store, word_count_acknowledged=expected_wc_ack).gate_report
+    if gate_report is None or not gate_report.passed:
+        return Phase.VERIFY_AND_REVISE
+    if (
+        passing_verdict is None
+        or not passing_verdict.passed
+        or passing_verdict.reviewer_seat != "reviewer"
+        or not draft_approved
+    ):
+        return Phase.VERIFY_AND_REVISE
+    return Phase.COMPLETE if compiled else Phase.COMPILE
 
 
 def _build_next_action_summary(
@@ -530,20 +530,20 @@ def resume_status(
             if (compiled or version_archived) and latest_ir is not None
             else MappingProxyType({})
         )
-        evaluation: SequenceEvaluation | None = None
-        gate_blockers_count = 0
-        if (
-            manuscript is not None
-            and contract is not None
-            and evidence is not None
-            and not remaining_ids
-        ):
-            evaluation = evaluate_sequence(store, word_count_acknowledged=word_count_acknowledged)
-            if evaluation.gate_report is not None:
-                gate_blockers_count = len(evaluation.gate_report.blockers)
-        current_phase = compute_phase(
-            store, word_count_acknowledged=word_count_acknowledged, evaluation=evaluation
-        )
+    evaluation: SequenceEvaluation | None = None
+    gate_blockers_count = 0
+    if (
+        manuscript is not None
+        and contract is not None
+        and evidence is not None
+        and not remaining_ids
+    ):
+        evaluation = evaluate_sequence(store, word_count_acknowledged=word_count_acknowledged)
+        if evaluation.gate_report is not None:
+            gate_blockers_count = len(evaluation.gate_report.blockers)
+    current_phase = compute_phase(
+        store, word_count_acknowledged=word_count_acknowledged, evaluation=evaluation
+    )
     phase_idx = PHASE_ORDER.index(current_phase)
     completed_phases = PHASE_ORDER[:phase_idx]
 

@@ -561,8 +561,184 @@ def test_read_snapshot_reentrant_guards_and_missing_db(
             assert row == ("v2",)
     assert connect_calls == 2
 
-    # Composite pure-read entry points use a single SQLite read connection per call.
-    for fn in (evaluate_sequence, compute_phase, resume_status):
+    # Pure-read entry points use bounded SQLite read connections per call
+    # (resume_status releases its snapshot before calling compute_phase).
+    for fn, expected in (
+        (evaluate_sequence, 1),
+        (compute_phase, 1),
+        (resume_status, 2),
+    ):
         connect_calls = 0
         fn(store)
-        assert connect_calls == 1, f"{fn.__name__} opened {connect_calls} connections"
+        assert connect_calls == expected, (
+            f"{fn.__name__} opened {connect_calls} connections (expected {expected})"
+        )
+
+
+def test_read_snapshot_released_before_disk_and_gates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        ClaimGraph,
+        ClaimNode,
+        CoverSpec,
+        EvidenceCatalog,
+        EvidenceSpanRef,
+        ManuscriptIR,
+        RubricRow,
+        SectionIR,
+        SentenceUnit,
+        StylometricProfile,
+        WordBand,
+    )
+    from essay_writer.engine import fsm, reviewer, sequence_eval
+    from essay_writer.engine.evidence_verify import LoadedEvidenceTexts
+    from essay_writer.engine.evidence_verify import evidence_files_fingerprint as real_fp
+    from essay_writer.engine.evidence_verify import load_verified_source_texts as real_load_texts
+    from essay_writer.engine.gates import run_unified_gates as real_gates
+    from essay_writer.store.sequence_db import SequenceStore
+
+    db_path = tmp_path / "seq" / "sequence.db"
+    seq = "MOD1006AA-1"
+    store = SequenceStore(seq, db_path=db_path)
+    store.initialize()
+    c_sha = store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Discuss transit.",
+            word_band=WordBand(min_words=1000, max_words=2000, target_words=1500),
+            cover_spec=CoverSpec(required_fields=("title",)),
+            required_headings=("Introduction",),
+            rubric_criteria=(
+                RubricRow(criterion="Arg", weight_percent=100.0, top_band_description="Ok"),
+            ),
+            gather_floor=1,
+        )
+    )
+    evidence = EvidenceCatalog(records=())
+    store.save_evidence(evidence)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Transit matters.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Transit matters.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(source_id="S1", page="1", quote_or_fact="Fact."),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan()
+    store.save_profile(
+        StylometricProfile(
+            mode="student_samples",
+            sample_hashes=("a" * 64,),
+            sentence_len_mean=18.5,
+            sentence_len_std=4.2,
+            clause_depth_mean=1.4,
+            nominalization_rate=0.12,
+            discourse_marker_rate=0.05,
+            passive_voice_ratio=0.15,
+            integral_citation_ratio=0.4,
+            long_word_rate=0.22,
+        )
+    )
+    store.set_writing_sheet_status("skipped")
+    store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=seq,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256=evidence.catalog_sha256,
+            title="Transit",
+            sections=(
+                SectionIR(
+                    section_id="sec-1",
+                    heading="Introduction",
+                    heading_locked_by_outline=True,
+                    paragraphs=(
+                        (SentenceUnit(sentence_id="s1", text="Text.", origin="assistant"),),
+                    ),
+                ),
+            ),
+        )
+    )
+
+    watched_stores: list[SequenceStore] = [store]
+    real_open_readonly = SequenceStore.open_readonly
+
+    @classmethod  # type: ignore[misc]
+    def tracking_open_readonly(cls, *args, **kwargs):
+        ro = real_open_readonly.__func__(cls, *args, **kwargs)
+        watched_stores.append(ro)
+        return ro
+
+    monkeypatch.setattr(SequenceStore, "open_readonly", tracking_open_readonly)
+
+    events: list[str] = []
+
+    def assert_no_active_snapshot(stage: str) -> None:
+        events.append(stage)
+        for s in watched_stores:
+            assert s._snapshot_active is False, f"_snapshot_active was True during {stage}"
+
+    def wrapped_fp(*args, **kwargs):
+        assert_no_active_snapshot("evidence_files_fingerprint")
+        return real_fp(*args, **kwargs)
+
+    def wrapped_load_texts(*args, **kwargs) -> LoadedEvidenceTexts:
+        assert_no_active_snapshot("load_verified_source_texts")
+        return real_load_texts(*args, **kwargs)
+
+    def wrapped_gates(*args, **kwargs):
+        assert_no_active_snapshot("run_unified_gates")
+        return real_gates(*args, **kwargs)
+
+    monkeypatch.setattr(sequence_eval, "evidence_files_fingerprint", wrapped_fp)
+    monkeypatch.setattr(fsm, "evidence_files_fingerprint", wrapped_fp)
+    monkeypatch.setattr(sequence_eval, "load_verified_source_texts", wrapped_load_texts)
+    monkeypatch.setattr(sequence_eval, "run_unified_gates", wrapped_gates)
+
+    connect_calls = 0
+    real_connect = sqlite3.connect
+
+    def counting_connect(*args, **kwargs):
+        nonlocal connect_calls
+        connect_calls += 1
+        return real_connect(*args, **kwargs)
+
+    monkeypatch.setattr("essay_writer.store.sequence_db.sqlite3.connect", counting_connect)
+
+    cases = (
+        ("evaluate_sequence", lambda: sequence_eval.evaluate_sequence(store), 1),
+        ("compute_phase", lambda: fsm.compute_phase(store), 2),
+        ("resume_status", lambda: fsm.resume_status(store), 3),
+        (
+            "inspect_for_review",
+            lambda: reviewer.inspect_for_review(seq, db_path=db_path),
+            2,
+        ),
+    )
+    for name, call, max_connects in cases:
+        events.clear()
+        connect_calls = 0
+        call()
+        assert "load_verified_source_texts" in events, (
+            f"{name} did not run load_verified_source_texts"
+        )
+        assert "run_unified_gates" in events, f"{name} did not run run_unified_gates"
+        assert connect_calls <= max_connects, (
+            f"{name} opened {connect_calls} connections (expected <= {max_connects})"
+        )
+        for s in watched_stores:
+            assert s._snapshot_active is False
