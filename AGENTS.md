@@ -13,7 +13,7 @@
 
 - Bootstrap a fresh worktree offline in ~70ms: `[ -x .venv/bin/python ] || uv sync --frozen --offline --extra dev`.
 - Fast repo-wide policy/contract checks: `.venv/bin/python -m pytest -m contract -q`.
-- Full local fast gate (docs, snapshot, schemas, ruff, format, mypy, compartments, repo hygiene, pin ceiling, pytest): `.venv/bin/python tools/run_gates.py --allow-dirty`.
+- Full local fast gate (docs, snapshot, schemas, ruff, format, mypy, compartments, file sizes, repo hygiene, pin ceiling, pytest): `.venv/bin/python tools/run_gates.py --allow-dirty`.
 
 ## High-impact couplings
 
@@ -21,6 +21,7 @@
 - `src/essay_writer/prompts/`, `src/essay_writer/mcp/schemas.py`, and `src/essay_writer/mcp/server_vnext.py` (plus `src/essay_writer/install/antigravity_plugin.py` and `src/essay_writer/install/setup.py`): regenerate snapshots (`tools/update_prompt_snapshot.py --write` and `tools/update_schema_snapshot.py --write`) and docs (`tools/generate_docs.py --write`), then run `pytest -m contract -q`.
 - `src/essay_writer/` imports: `tests/test_import_graph.py` enforces exact `INTENTIONAL_LAZY_IMPORTS` and `INTENTIONAL_EXTERNAL_LAZY_IMPORTS` allowlists (`CYCLE_BREAKERS` and `MUTUAL_PAIRS` are empty); update or shrink them when changing deferred imports.
 - Compartment borders (`tools/check_compartments.py`): enforces default-deny compartment imports, 3-way host plugin quarantine, external `install(core)` seams, zero dynamic import backdoors, JS/TS file locations, shared UI host-neutrality, atomic-write single-ownership (`ALLOWED_DIRECT_FILE_WRITES`), and orphan-module detection (`ALLOWED_ENTRY_MODULES`); `ALLOWED_COMPARTMENT_EDGES` may shrink, never widen without explicit user approval.
+- File size ratchet (`tools/check_file_sizes.py`): caps new non-excluded `src/` Python files at `<= 500` lines and pins existing oversized modules in a downward-only `LEGACY_FILE_CEILINGS` map (lower or remove stale entries in the same change).
 - Refusals (`workspace/confirm.py:refuse`): sync new or changed refusal codes and `next` text with `docs/refusals.md` and run `pytest tests/test_refusals.py -q`.
 - MCP tool parameters: when tightening a tool's required parameters (such as `action`, `ir_sha256`, `tx_id`, or `confirm`), check `.github/workflows/ci.yml` (the wheel-install smoke test) and `tools/release_acceptance.py` in addition to `tests/`.
 - Pinned downstream contracts: external MCP hosts and companion desktop apps may pin `tests/snapshots/mcp_schemas.json`, `docs/refusals.md`, and `docs/ui-style.md`; accompany any breaking tool, refusal-code, or `--ui-*` token rename/removal with a version bump and changelog note.
