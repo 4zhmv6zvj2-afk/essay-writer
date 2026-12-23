@@ -717,3 +717,41 @@ def test_pdfium_soft_hyphen_sentinels_join_and_preserve_negation() -> None:
         "failedto converge", "The study failed\u00ad", "to converge."
     )
     assert quote_crosses_page_seam("failed to converge", "The study failed\u00ad", "to converge.")
+
+
+def test_page_seam_reexports_and_leaf_helpers() -> None:
+    """Moved page-seam and quote-normalization helpers match manuscript_codec re-exports by identity."""
+    from essay_writer.domain import manuscript_codec, page_seam
+
+    for name in (
+        "format_roman_page",
+        "parse_roman_page",
+        "join_soft_hyphen_wraps",
+        "parse_page_of_line",
+        "is_page_of_footer_layout",
+        "strip_page_seam_pair",
+        "strip_page_seam_boilerplate",
+        "normalize_quote_text",
+        "strip_punctuation_footnote_superscripts",
+        "normalize_quote_text_with_hyphen_wraps",
+        "LINEBREAK_HYPHEN_RE",
+        "ZERO_WIDTH_TRANS",
+    ):
+        assert getattr(manuscript_codec, name) is getattr(page_seam, name)
+
+    assert page_seam.parse_page_of_line("Journal (2024) 1:2 Page 3 of 10") == "3"
+    assert page_seam.parse_page_of_line("The drug did not work Page 3 of 10") is None
+    assert page_seam.is_page_of_footer_layout(
+        ["Body", "Page 1 of 2", "Body", "Page 2 of 2"], [1, 3]
+    )
+    assert not page_seam.is_page_of_footer_layout(["Page 1 of 2", "Body", "Page 2 of 2"], [0, 2])
+    stripped = page_seam.strip_page_seam_boilerplate(
+        "--- Page 1 ---\nAlpha line.\n--- Page 2 ---\nBeta line.\n"
+    )
+    assert "Alpha line." in stripped and "Beta line." in stripped and "--- Page" not in stripped
+    assert page_seam.strip_punctuation_footnote_superscripts("result.12 p.12 3.14") == (
+        "result. p.12 3.14"
+    )
+    assert page_seam.normalize_quote_text_with_hyphen_wraps("interven- tion post- War") == (
+        "intervention post- war"
+    )
