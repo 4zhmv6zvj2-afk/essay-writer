@@ -132,39 +132,57 @@ def open_for_citation(
     )
 
 
+def load_confined_printed_pages(
+    path: Path,
+    *,
+    essay_id: str | None = None,
+    require_file: bool = False,
+    check_symlink_chain: bool = False,
+) -> tuple[Path, tuple[str, ...], tuple[tuple[str, ...], ...], tuple[str, ...]] | None:
+    """Validate and load a PDF's printed-page metadata without writing cache or gap records."""
+    target = Path(path)
+    for check_relative in (True, False):
+        if check_symlink_chain:
+            try:
+                refuse_absolute_symlink_chain(target)
+                if check_relative and not target.is_absolute():
+                    refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
+            except OSError:
+                return None
+        if target.is_symlink() or target.suffix.lower() != ".pdf":
+            return None
+        if require_file and not target.is_file():
+            return None
+        if not (check_relative and essay_id):
+            break
+        allowed = research_file(essay_id, str(target))
+        if allowed is None:
+            return None
+        target = allowed
+    try:
+        loaded = load_pdf_pages(target, essay_id, write_cache=False, record_gaps=False)
+    except OSError:
+        return None
+    page_texts = loaded.page_texts
+    if not page_texts:
+        return None
+    joined = "\n".join(page for page in page_texts if page.strip())
+    by_page = printed_numbers_by_page(page_texts, article_number_in(joined))
+    printed = tuple(tok for toks in by_page for tok in toks)
+    cleaned = strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    return target, tuple(page_texts), tuple(tuple(t) for t in by_page), tuple(cleaned)
+
+
 def extract_printed_page_map(
     path: Path,
     *,
     essay_id: str | None = None,
 ) -> dict[str, str]:
     """Return a read-only ``printed_page_token -> cleaned_page_text`` map for a PDF, or ``{}``."""
-    target = Path(path)
-    if target.is_symlink() or target.suffix.lower() != ".pdf":
+    loaded = load_confined_printed_pages(path, essay_id=essay_id)
+    if loaded is None:
         return {}
-    if essay_id:
-        allowed = research_file(essay_id, str(target))
-        if allowed is None:
-            return {}
-        target = allowed
-        if target.is_symlink() or target.suffix.lower() != ".pdf":
-            return {}
-    try:
-        loaded = load_pdf_pages(
-            target,
-            essay_id,
-            write_cache=False,
-            record_gaps=False,
-        )
-    except OSError:
-        return {}
-    page_texts = loaded.page_texts
-    if not page_texts:
-        return {}
-    joined_text = "\n".join(page for page in page_texts if page.strip())
-    number = article_number_in(joined_text)
-    by_page = printed_numbers_by_page(page_texts, number)
-    printed = tuple(tok for toks in by_page for tok in toks)
-    cleaned_pages = strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    _target, page_texts, by_page, cleaned_pages = loaded
     page_map: dict[str, str] = {}
     for page_idx, tokens in enumerate(by_page):
         page_body = cleaned_pages[page_idx].strip() or page_texts[page_idx].strip()
@@ -188,43 +206,15 @@ def extract_printed_page_index_map_and_total(
     essay_id: str | None = None,
 ) -> tuple[dict[str, tuple[int, int]], int]:
     """Return read-only ``(printed_page_token -> (0-based_pdf_page_index, stripped_char_count), total_pdf_pages)``."""
-    target = Path(path)
-    try:
-        refuse_absolute_symlink_chain(target)
-        if not target.is_absolute():
-            refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
-    except OSError:
+    loaded = load_confined_printed_pages(
+        path,
+        essay_id=essay_id,
+        require_file=True,
+        check_symlink_chain=True,
+    )
+    if loaded is None:
         return {}, 0
-    if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
-        return {}, 0
-    if essay_id:
-        allowed = research_file(essay_id, str(target))
-        if allowed is None:
-            return {}, 0
-        target = allowed
-        try:
-            refuse_absolute_symlink_chain(target)
-        except OSError:
-            return {}, 0
-        if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
-            return {}, 0
-    try:
-        loaded = load_pdf_pages(
-            target,
-            essay_id,
-            write_cache=False,
-            record_gaps=False,
-        )
-    except OSError:
-        return {}, 0
-    page_texts = loaded.page_texts
-    if not page_texts:
-        return {}, 0
-    joined_text = "\n".join(page for page in page_texts if page.strip())
-    number = article_number_in(joined_text)
-    by_page = printed_numbers_by_page(page_texts, number)
-    printed = tuple(tok for toks in by_page for tok in toks)
-    cleaned_pages = strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    _target, page_texts, by_page, cleaned_pages = loaded
     index_map: dict[str, tuple[int, int]] = {}
     for page_idx, tokens in enumerate(by_page):
         char_count = len(cleaned_pages[page_idx].strip())
@@ -232,7 +222,7 @@ def extract_printed_page_index_map_and_total(
             key = token.strip()
             if key and key not in index_map:
                 index_map[key] = (page_idx, char_count)
-    total_pages = len(page_texts) if (index_map or bool(joined_text)) else 0
+    total_pages = len(page_texts) if (index_map or any(p.strip() for p in page_texts)) else 0
     return index_map, total_pages
 
 

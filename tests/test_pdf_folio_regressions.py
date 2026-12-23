@@ -14,10 +14,13 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
 from helpers import docx_citation_fields, harvard_cite, make_standard_pdf
 
+from essay_writer.citations import cite_open, pdf_visual
 from essay_writer.citations.citation_grounding import page_span_printed
 from essay_writer.citations.cite_open import (
+    extract_printed_page_index_map_and_total,
     extract_printed_page_map,
     open_for_citation,
 )
@@ -571,3 +574,198 @@ def test_extract_acm_edge_folio_allows_download_in_title_and_rejects_banners() -
         "Archive retrieved: 2024-05-01 14:5",
     ):
         assert extract_acm_edge_folio(banner, total_pages=20) is None, banner
+
+
+def test_load_confined_printed_pages_and_caller_security_parity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pages = [
+        ["Quarterly Review", "10", "First body paragraph on housing supply."],
+        ["Quarterly Review", "11", "Second body paragraph on transit demand."],
+        ["Quarterly Review", "12", "Third body paragraph on zoning reform."],
+    ]
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    pdf_path = real_dir / "paper.pdf"
+    pdf_path.write_bytes(make_standard_pdf(pages))
+
+    loaded = cite_open.load_confined_printed_pages(
+        pdf_path,
+        require_file=True,
+        check_symlink_chain=True,
+    )
+    assert loaded is not None
+    target, page_texts, by_page, cleaned_pages = loaded
+    assert target == pdf_path
+    assert len(page_texts) == 3
+    assert by_page == (("10",), ("11",), ("12",))
+    assert "First body paragraph on housing supply." in cleaned_pages[0]
+    assert "Quarterly Review" not in cleaned_pages[0]
+
+    assert set(extract_printed_page_map(pdf_path)) == {"10", "11", "12"}
+    idx_map, total = extract_printed_page_index_map_and_total(pdf_path)
+    assert set(idx_map) == {"10", "11", "12"}
+    assert total == 3
+    assert set(pdf_visual.extract_printed_page_visual_metrics(pdf_path)) == {"10", "11", "12"}
+
+    symlink_pdf = real_dir / "link.pdf"
+    symlink_pdf.symlink_to(pdf_path)
+    assert cite_open.load_confined_printed_pages(symlink_pdf) is None
+    assert extract_printed_page_map(symlink_pdf) == {}
+    assert extract_printed_page_index_map_and_total(symlink_pdf) == ({}, 0)
+    assert pdf_visual.extract_printed_page_visual_metrics(symlink_pdf) == {}
+
+    txt_path = real_dir / "notes.txt"
+    txt_path.write_text("10\nNot a PDF", encoding="utf-8")
+    assert cite_open.load_confined_printed_pages(txt_path) is None
+    assert extract_printed_page_map(txt_path) == {}
+    assert extract_printed_page_index_map_and_total(txt_path) == ({}, 0)
+    assert pdf_visual.extract_printed_page_visual_metrics(txt_path) == {}
+
+    fake_pdf_dir = real_dir / "folder.pdf"
+    fake_pdf_dir.mkdir()
+    load_calls: list[Path] = []
+    real_load = cite_open.load_pdf_pages
+
+    def _recording_load(
+        path: Path,
+        essay_id: str | None = None,
+        *,
+        write_cache: bool = False,
+        record_gaps: bool = False,
+    ) -> object:
+        load_calls.append(path)
+        return real_load(path, essay_id, write_cache=write_cache, record_gaps=record_gaps)
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", _recording_load)
+    assert cite_open.load_confined_printed_pages(fake_pdf_dir, require_file=True) is None
+    assert extract_printed_page_index_map_and_total(fake_pdf_dir) == ({}, 0)
+    assert pdf_visual.extract_printed_page_visual_metrics(fake_pdf_dir) == {}
+    assert load_calls == []
+    assert extract_printed_page_map(fake_pdf_dir) == {}
+    assert load_calls == [fake_pdf_dir]
+
+    linked_parent = tmp_path / "linked-parent"
+    linked_parent.symlink_to(real_dir)
+    chained_pdf = linked_parent / "paper.pdf"
+    assert (
+        cite_open.load_confined_printed_pages(
+            chained_pdf,
+            require_file=True,
+            check_symlink_chain=True,
+        )
+        is None
+    )
+    assert extract_printed_page_index_map_and_total(chained_pdf) == ({}, 0)
+
+    monkeypatch.chdir(tmp_path)
+    rel_chained_pdf = Path("linked-parent/paper.pdf")
+    assert (
+        cite_open.load_confined_printed_pages(
+            rel_chained_pdf,
+            require_file=True,
+            check_symlink_chain=True,
+        )
+        is None
+    )
+    assert extract_printed_page_index_map_and_total(rel_chained_pdf) == ({}, 0)
+
+    with monkeypatch.context() as mp:
+        mp.chdir(real_dir)
+        mp.setattr(Path, "cwd", staticmethod(lambda: linked_parent))
+        assert (
+            cite_open.load_confined_printed_pages(
+                Path("paper.pdf"),
+                require_file=True,
+                check_symlink_chain=True,
+            )
+            is None
+        )
+        assert extract_printed_page_index_map_and_total(Path("paper.pdf")) == ({}, 0)
+
+    with monkeypatch.context() as mp:
+        mp.chdir(real_dir)
+        mp.setattr(cite_open, "workspace_root", lambda: linked_parent)
+        mp.setattr(cite_open, "research_file", lambda _eid, _raw: pdf_path)
+        assert (
+            cite_open.load_confined_printed_pages(
+                Path("paper.pdf"),
+                essay_id="MOD1-1",
+                require_file=True,
+                check_symlink_chain=True,
+            )
+            is None
+        )
+        assert extract_printed_page_index_map_and_total(Path("paper.pdf"), essay_id="MOD1-1") == (
+            {},
+            0,
+        )
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", real_load)
+    for bad_allowed in (None, symlink_pdf, txt_path, fake_pdf_dir, chained_pdf):
+        monkeypatch.setattr(cite_open, "research_file", lambda _eid, _raw, p=bad_allowed: p)
+        if bad_allowed is None or bad_allowed != chained_pdf:
+            assert cite_open.load_confined_printed_pages(pdf_path, essay_id="MOD1-1") is None
+            assert extract_printed_page_map(pdf_path, essay_id="MOD1-1") == {}
+        assert (
+            cite_open.load_confined_printed_pages(
+                pdf_path,
+                essay_id="MOD1-1",
+                require_file=True,
+                check_symlink_chain=True,
+            )
+            is None
+        )
+        assert extract_printed_page_index_map_and_total(pdf_path, essay_id="MOD1-1") == ({}, 0)
+        if bad_allowed != chained_pdf:
+            assert pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id="MOD1-1") == {}
+
+    monkeypatch.setattr(cite_open, "research_file", lambda _eid, _raw: pdf_path)
+
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(
+        cite_open,
+        "load_pdf_pages",
+        lambda *_a, **_kw: SimpleNamespace(page_texts=[]),
+    )
+    assert cite_open.load_confined_printed_pages(pdf_path, essay_id="MOD1-1") is None
+    assert extract_printed_page_map(pdf_path, essay_id="MOD1-1") == {}
+    assert extract_printed_page_index_map_and_total(pdf_path, essay_id="MOD1-1") == ({}, 0)
+    assert pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id="MOD1-1") == {}
+
+    monkeypatch.setattr(
+        cite_open,
+        "load_pdf_pages",
+        lambda *_a, **_kw: SimpleNamespace(page_texts=["   ", ""]),
+    )
+    assert extract_printed_page_index_map_and_total(pdf_path, essay_id="MOD1-1") == ({}, 0)
+
+    def _raise_oserror(*_a: object, **_kw: object) -> object:
+        raise OSError("unreadable")
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", _raise_oserror)
+    assert cite_open.load_confined_printed_pages(pdf_path, essay_id="MOD1-1") is None
+    assert extract_printed_page_map(pdf_path, essay_id="MOD1-1") == {}
+    assert extract_printed_page_index_map_and_total(pdf_path, essay_id="MOD1-1") == ({}, 0)
+    assert pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id="MOD1-1") == {}
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", real_load)
+    visual_target: list[Path] = []
+    real_read_bytes = pdf_visual.read_confined_pdf_bytes
+
+    def _spy_read_bytes(p: Path, *, essay_id: str | None = None) -> bytes | None:
+        visual_target.append(p)
+        return real_read_bytes(p, essay_id=essay_id)
+
+    monkeypatch.setattr(pdf_visual, "read_confined_pdf_bytes", _spy_read_bytes)
+    alt_pdf = real_dir / "alt.pdf"
+    alt_pdf.write_bytes(make_standard_pdf(pages))
+    monkeypatch.setattr(cite_open, "research_file", lambda _eid, _raw: alt_pdf)
+    assert set(pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id="MOD1-1")) == {
+        "10",
+        "11",
+        "12",
+    }
+    assert visual_target == [alt_pdf]

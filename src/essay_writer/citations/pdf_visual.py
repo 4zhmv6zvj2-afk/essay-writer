@@ -10,18 +10,14 @@ from pathlib import Path
 
 import pypdfium2 as pdfium
 
-from essay_writer.citations.pdf_cache import load_pdf_pages
+from essay_writer.citations.cite_open import load_confined_printed_pages
 from essay_writer.citations.pdf_extract import MAX_PDF_PAGES, PDFIUM_LOCK
-from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers_per_page
-from essay_writer.citations.pdf_folio_verify import printed_numbers_by_page
 from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
-from essay_writer.citations.pdf_metadata import article_number_in
 from essay_writer.citations.pdf_slice import (
     read_confined_pdf_bytes,
     slice_pdf_page_bytes,
     strip_verified_pdf_stream_bodies,
 )
-from essay_writer.workspace.known_paths import research_file
 
 MAX_PAGE_IMAGE_SIDE = 5000
 MAX_PAGE_IMAGE_PIXELS = 20_000_000
@@ -132,33 +128,10 @@ def extract_printed_page_visual_metrics(
     essay_id: str | None = None,
 ) -> dict[str, tuple[int, int, float, bool]]:
     """Return ``printed_page_token -> (pdf_page_index, body_char_count, max_image_area_ratio, has_visual_object)``."""
-    target = Path(path)
-    if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
+    loaded = load_confined_printed_pages(path, essay_id=essay_id, require_file=True)
+    if loaded is None:
         return {}
-    if essay_id:
-        allowed = research_file(essay_id, str(target))
-        if allowed is None:
-            return {}
-        target = allowed
-        if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
-            return {}
-    try:
-        loaded = load_pdf_pages(
-            target,
-            essay_id,
-            write_cache=False,
-            record_gaps=False,
-        )
-    except OSError:
-        return {}
-    page_texts = loaded.page_texts
-    if not page_texts:
-        return {}
-    joined_text = "\n".join(page for page in page_texts if page.strip())
-    number = article_number_in(joined_text)
-    by_page = printed_numbers_by_page(page_texts, number)
-    printed = tuple(tok for toks in by_page for tok in toks)
-    cleaned_pages = strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    target, _page_texts, by_page, cleaned_pages = loaded
 
     mapped_indices = [
         page_idx for page_idx, tokens in enumerate(by_page) if any(t.strip() for t in tokens)
