@@ -93,7 +93,7 @@ MAX_SENTENCE_TEXT_CHARS: Final[int] = 4_000
 MAX_ADVISORIES: Final[int] = 5
 _MAX_EXCERPT_CHARS: Final[int] = 500
 
-_SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
+SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 # Reject raw/forged citation markers while allowing ordinary email addresses.
 _INJECTED_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"\[@|(?<![A-Za-z0-9._%+-])@S(?![A-Za-z])|(?<![A-Za-z0-9._%+-])@S\s*\d+|"
@@ -108,7 +108,7 @@ _TERMINAL_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"([.!?。！？]+)$")
 _BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
-_INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
+INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
     frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
 )
 
@@ -151,10 +151,11 @@ class DraftState:
     summary: str
     active_essay_id: str | None
     phase: str
+    gate_warnings: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
-class _DraftSnapshot:
+class DraftSnapshot:
     contract: AssignmentContract | None
     evidence: EvidenceCatalog | None
     claim_graph: ClaimGraph | None
@@ -166,14 +167,14 @@ class _DraftSnapshot:
     phase: str
 
 
-def _has_forbidden_single_line_chars(text: str) -> bool:
+def has_forbidden_single_line_chars(text: str) -> bool:
     for ch in text:
         code = ord(ch)
         if (
             code <= 0x1F
             or code == 0x7F
             or (0x80 <= code <= 0x9F)
-            or ch in _INVISIBLE_FORMAT_AND_SEP_CHARS
+            or ch in INVISIBLE_FORMAT_AND_SEP_CHARS
             or unicodedata.category(ch) == "Cf"
         ):
             return True
@@ -197,7 +198,7 @@ def _contains_forged_marker(text: str) -> bool:
     return False
 
 
-def _scrub_opt(text: str) -> str:
+def scrub_opt(text: str) -> str:
     return scrub(text) if text else ""
 
 
@@ -437,9 +438,9 @@ def _format_sentence_citations(
                 if use_localized and rec.translated_title.strip()
                 else rec.title
             )
-            title = _scrub_opt(raw_title)
+            title = scrub_opt(raw_title)
             summary = (
-                _scrub_opt(rec.summary_localized.strip())
+                scrub_opt(rec.summary_localized.strip())
                 if use_localized and rec.summary_localized.strip()
                 else ""
             )
@@ -448,7 +449,7 @@ def _format_sentence_citations(
                 if rec.quotes
                 else (rec.key_findings[0].strip() if rec.key_findings else "")
             )
-            excerpt = _scrub_opt(excerpt_raw)
+            excerpt = scrub_opt(excerpt_raw)
             if len(excerpt) > _MAX_EXCERPT_CHARS:
                 excerpt = f"{excerpt[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
         else:
@@ -464,8 +465,8 @@ def _format_sentence_citations(
         citations.append(
             DraftCitationRef(
                 source_id=anchor.source_id,
-                formatted=_scrub_opt(formatted),
-                page=_scrub_opt(anchor.page) if anchor.page else None,
+                formatted=scrub_opt(formatted),
+                page=scrub_opt(anchor.page) if anchor.page else None,
                 title=title,
                 summary=summary,
                 excerpt=excerpt,
@@ -484,13 +485,13 @@ def _format_sentence_citations(
     return display_text, citation_summary, tuple(citations), span_offset
 
 
-def _read_snapshot(seq_id: str, db_file: Path) -> _DraftSnapshot:
+def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
     if db_file.is_symlink():
         raise OSError("sequence.db cannot be a symlink.")
     refuse_absolute_symlink_chain(db_file)
     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
 
-    def _read() -> _DraftSnapshot:
+    def _read() -> DraftSnapshot:
         with ro_store._readonly_snapshot():
             contract = ro_store.load_contract()
             evidence = ro_store.load_evidence()
@@ -511,7 +512,7 @@ def _read_snapshot(seq_id: str, db_file: Path) -> _DraftSnapshot:
                 manuscript=manuscript,
                 plan_approved=plan_approved,
             )
-            return _DraftSnapshot(
+            return DraftSnapshot(
                 contract=contract,
                 evidence=evidence,
                 claim_graph=claim_graph,
@@ -580,9 +581,9 @@ def _attach_exact_hash_notes(
                 source_kind="reviewer",
                 severity="blocker" if sev == "blocker" else "advisory",
                 label="Claim support note",
-                detail=_scrub_opt(cs_note.essay_claim),
-                source_says=_scrub_opt(cs_note.source_says),
-                suggested_fix=_scrub_opt(cs_note.suggested_fix),
+                detail=scrub_opt(cs_note.essay_claim),
+                source_says=scrub_opt(cs_note.source_says),
+                suggested_fix=scrub_opt(cs_note.suggested_fix),
                 source_id=cs_note.source_id,
             )
             notes_by_key.setdefault(target, []).append(note)
@@ -598,9 +599,9 @@ def _attach_exact_hash_notes(
                 source_kind="reviewer",
                 severity="blocker",
                 label="Revision needed",
-                detail=_scrub_opt(ticket.reason),
+                detail=scrub_opt(ticket.reason),
                 source_says="",
-                suggested_fix=_scrub_opt(ticket.suggested_action),
+                suggested_fix=scrub_opt(ticket.suggested_action),
                 source_id=None,
             )
             notes_by_key.setdefault(target, []).append(note)
@@ -645,8 +646,8 @@ def _attach_exact_hash_notes(
                     source_kind="decision_model",
                     severity="blocker" if sev_str == "blocker" else "advisory",
                     label=label,
-                    detail=_scrub_opt(detail_text),
-                    source_says=_scrub_opt(quote_raw),
+                    detail=scrub_opt(detail_text),
+                    source_says=scrub_opt(quote_raw),
                     suggested_fix="",
                     source_id=first_sid,
                 )
@@ -673,8 +674,8 @@ def _empty_draft_state(
     ui_lang = load_ui_language()
     payload = build_draft_view(
         active_essay_id=active_essay_id,
-        essay_title=_scrub_opt(essay_title),
-        essay_title_subtitle=_scrub_opt(essay_title_subtitle),
+        essay_title=scrub_opt(essay_title),
+        essay_title_subtitle=scrub_opt(essay_title_subtitle),
         referencing_style=referencing_style,
         phase=phase,
         ui_language=ui_lang,
@@ -802,13 +803,13 @@ def load_draft_state(
         heading_subtitle = eng_heading if loc_heading and loc_heading != eng_heading else ""
         wc = section_word_counts.get(sec.section_id, 0)
         sec_index_map[sec.section_id] = idx
-        sec_display_heading_map[sec.section_id] = _scrub_opt(display_heading) or sec.section_id
+        sec_display_heading_map[sec.section_id] = scrub_opt(display_heading) or sec.section_id
         section_summaries.append(
             DraftSectionSummary(
                 section_id=sec.section_id,
                 index=idx,
-                heading=_scrub_opt(display_heading) or sec.section_id,
-                heading_subtitle=_scrub_opt(heading_subtitle),
+                heading=scrub_opt(display_heading) or sec.section_id,
+                heading_subtitle=scrub_opt(heading_subtitle),
                 word_count=wc,
                 note_count=note_count_by_sec.get(sec.section_id, 0),
                 drafted=any(bool(p) for p in sec.paragraphs),
@@ -823,7 +824,7 @@ def load_draft_state(
             f"Search text must be under {MAX_QUERY_CHARS} characters.",
             "Shorten your search text and try again.",
         )
-    if _has_forbidden_single_line_chars(raw_query):
+    if has_forbidden_single_line_chars(raw_query):
         raise DraftActionError(
             "invalid-input",
             "Search text contains invalid control characters.",
@@ -839,7 +840,7 @@ def load_draft_state(
                 "Section ID was invalid or too long.",
                 "Refresh the Draft tab and try again.",
             )
-        if _has_forbidden_single_line_chars(section_id):
+        if has_forbidden_single_line_chars(section_id):
             raise DraftActionError(
                 "invalid-input",
                 "Section ID contains invalid control characters.",
@@ -982,9 +983,9 @@ def load_draft_state(
                 sentence_id=sent.sentence_id,
                 paragraph_index=p_idx,
                 sentence_index=s_idx,
-                prose_text=_scrub_opt(prose_text),
-                display_text=_scrub_opt(display_text),
-                citation_summary=_scrub_opt(citation_summary),
+                prose_text=scrub_opt(prose_text),
+                display_text=scrub_opt(display_text),
+                citation_summary=scrub_opt(citation_summary),
                 citations=citations,
                 origin=sent.origin,
                 notes=s_notes,
@@ -1013,8 +1014,8 @@ def load_draft_state(
 
     payload = build_draft_view(
         active_essay_id=seq_id,
-        essay_title=_scrub_opt(essay_title),
-        essay_title_subtitle=_scrub_opt(essay_title_subtitle),
+        essay_title=scrub_opt(essay_title),
+        essay_title_subtitle=scrub_opt(essay_title_subtitle),
         referencing_style=referencing_style,
         phase=snapshot.phase,
         ui_language=ui_lang,
@@ -1033,7 +1034,7 @@ def load_draft_state(
         truncated=truncated,
         sections=section_summaries,
         paragraphs=paragraphs_out,
-        advisories=[_scrub_opt(a) for a in advisories if a and a.strip()],
+        advisories=[scrub_opt(a) for a in advisories if a and a.strip()],
     )
     summary = (
         f"Loaded draft for {seq_id} ({total_word_count:,} body words, "
@@ -1177,10 +1178,10 @@ def _reattach_locked_markers(
     return _insert_markers_with_punctuation(clean_prose, " ".join(markers))
 
 
-def _validate_writable_essay(
+def validate_writable_essay(
     essay_id: object,
-) -> tuple[str, Path, SequenceStore, _DraftSnapshot]:
-    if not isinstance(essay_id, str) or _has_forbidden_single_line_chars(essay_id):
+) -> tuple[str, Path, SequenceStore, DraftSnapshot]:
+    if not isinstance(essay_id, str) or has_forbidden_single_line_chars(essay_id):
         raise DraftActionError(
             "invalid-input",
             "Use a valid essay ID such as URB7010-1.",
@@ -1287,7 +1288,7 @@ def edit_draft_sentence(
     text: str,
 ) -> DraftState:
     """Validate and save a single student sentence edit with citation-lock preservation."""
-    cleaned_id, _db_file, store, snapshot = _validate_writable_essay(essay_id)
+    cleaned_id, _db_file, store, snapshot = validate_writable_essay(essay_id)
     phase = snapshot.phase
 
     if not isinstance(section_id, str) or len(section_id) > MAX_ID_CHARS or not section_id.strip():
@@ -1298,7 +1299,7 @@ def edit_draft_sentence(
             essay_id=cleaned_id,
             phase=phase,
         )
-    if _has_forbidden_single_line_chars(section_id):
+    if has_forbidden_single_line_chars(section_id):
         raise DraftActionError(
             "invalid-input",
             "Choose a valid section to edit.",
@@ -1310,7 +1311,7 @@ def edit_draft_sentence(
         not isinstance(sentence_id, str)
         or len(sentence_id) > MAX_ID_CHARS
         or not sentence_id.strip()
-        or _has_forbidden_single_line_chars(sentence_id)
+        or has_forbidden_single_line_chars(sentence_id)
     ):
         raise DraftActionError(
             "invalid-input",
@@ -1319,7 +1320,7 @@ def edit_draft_sentence(
             essay_id=cleaned_id,
             phase=phase,
         )
-    if not isinstance(expected_ir_sha256, str) or not _SHA256_RE.fullmatch(
+    if not isinstance(expected_ir_sha256, str) or not SHA256_RE.fullmatch(
         expected_ir_sha256.strip().lower()
     ):
         raise DraftActionError(
@@ -1354,7 +1355,7 @@ def edit_draft_sentence(
             essay_id=cleaned_id,
             phase=phase,
         )
-    if _has_forbidden_single_line_chars(text):
+    if has_forbidden_single_line_chars(text):
         raise DraftActionError(
             "invalid-input",
             "Sentence text contains invalid control characters or line breaks.",
@@ -1528,7 +1529,7 @@ def edit_draft_sentence(
         forbid_author_year=True,
     )
     if issue is not None:
-        advisories.append(_scrub_opt(issue.reason)[:300])
+        advisories.append(scrub_opt(issue.reason)[:300])
 
     return load_draft_state(
         essay_id=cleaned_id,

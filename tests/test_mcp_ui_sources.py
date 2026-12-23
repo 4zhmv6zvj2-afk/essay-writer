@@ -346,7 +346,7 @@ def test_resources_list_read_unknown_and_sanitized_override_error(
 def test_tool_meta_visibility_and_empty_entrypoint_schema() -> None:
     by_name = {t.name: t for t in ALL_WRITER_TOOL_SPECS}
     assert len(WRITER_TOOL_SPECS) == 7
-    assert len(WRITER_APP_TOOL_SPECS) == 5
+    assert len(WRITER_APP_TOOL_SPECS) == 6
     assert set(by_name) == set(ALL_WRITER_TOOL_NAMES)
 
     research = by_name["essay_research"]

@@ -25,6 +25,7 @@ WRITER_APP_TOOL_NAMES: Final[tuple[str, ...]] = (
     "essay_ui_writing_sheet",
     "essay_ui_draft_state",
     "essay_ui_draft_edit_sentence",
+    "essay_ui_draft_save_section",
     "essay_ui_delete_archived",
 )
 
@@ -892,6 +893,44 @@ WRITER_APP_TOOL_SPECS: Final[tuple[types.Tool, ...]] = (
             "anyOf": [
                 {"required": ["expected_ir_sha256"]},
                 {"required": ["expected_version"]},
+            ],
+            "additionalProperties": False,
+        },
+        output_schema=base_output_schema(),
+        _meta={"ui": {"visibility": ["app"]}},
+    ),
+    types.Tool(
+        name="essay_ui_draft_save_section",
+        title="Save Draft Section",
+        description=(
+            "Save a student free-edited draft section with verified @S# citations while "
+            "preserving visual blocks, locked headings, and Gate 1 citation integrity."
+        ),
+        annotations=types.ToolAnnotations(
+            title="Save Draft Section",
+            read_only_hint=False,
+            destructive_hint=False,
+            idempotent_hint=False,
+            open_world_hint=False,
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "essay_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "section_id": {"type": "string", "minLength": 1, "maxLength": 128},
+                "expected_ir_sha256": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "pattern": "^[0-9a-fA-F]{64}$",
+                },
+                "markdown": {"type": "string", "minLength": 1, "maxLength": 60000},
+            },
+            "required": [
+                "essay_id",
+                "section_id",
+                "expected_ir_sha256",
+                "markdown",
             ],
             "additionalProperties": False,
         },
