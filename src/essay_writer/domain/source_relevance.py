@@ -6,6 +6,7 @@ stdlib and ``essay_writer.domain.*``.
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 import unicodedata
@@ -337,16 +338,9 @@ def _http_url(value: object) -> str:
     return ""
 
 
-def normalize_term(word: str) -> str:
-    """Normalize one academic term with UK<->US orthography and light plural stripping.
-
-    Runs in strictly O(L) linear time with no aggressive ``-tion``/``-ic`` stemming
-    so distinct terms such as ``policy`` and ``police`` are never conflated.
-    """
-    raw_word: object = word
-    if not isinstance(raw_word, str):
-        return ""
-    w = unicodedata.normalize("NFC", raw_word).translate(_BIDI_AND_CONTROL_TRANS).strip().casefold()
+@functools.lru_cache(maxsize=4096)
+def _normalize_term_str(word: str) -> str:
+    w = unicodedata.normalize("NFC", word).translate(_BIDI_AND_CONTROL_TRANS).strip().casefold()
     if not w:
         return ""
     if w.endswith(("'s", "\u2019s")):
@@ -408,6 +402,18 @@ def normalize_term(word: str) -> str:
             w = w[:-4] + "led"
 
     return _UK_US_EXACT_MAP.get(w, w)
+
+
+def normalize_term(word: str) -> str:
+    """Normalize one academic term with UK<->US orthography and light plural stripping.
+
+    Runs in strictly O(L) linear time with no aggressive ``-tion``/``-ic`` stemming
+    so distinct terms such as ``policy`` and ``police`` are never conflated.
+    """
+    raw_word: object = word
+    if not isinstance(raw_word, str):
+        return ""
+    return _normalize_term_str(raw_word)
 
 
 def tokenize_academic_terms(text: str) -> list[str]:
