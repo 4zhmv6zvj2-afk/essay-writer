@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 160_501
+MAX_TOTAL_SRC_LINES: int = 160_424
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -45,7 +45,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/styles/harvard_ctr/_runs.py": 543,
     "src/decision_model/cache.py": 985,
     "src/decision_model/providers.py": 939,
-    "src/decision_model/runtime.py": 1601,
+    "src/decision_model/runtime.py": 1575,
     "src/decision_model/types.py": 762,
     "src/essay_ui/activity_model.py": 1403,
     "src/essay_ui/draft_model.py": 588,
@@ -62,13 +62,13 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/citations/pdf_slice.py": 512,
     "src/essay_writer/citations/textutil.py": 788,
     "src/essay_writer/citations/writer_markers.py": 1290,
-    "src/essay_writer/decisions/adapter.py": 846,
+    "src/essay_writer/decisions/adapter.py": 840,
     "src/essay_writer/decisions/audit_cache.py": 1305,
     "src/essay_writer/decisions/claim_audit.py": 2180,
     "src/essay_writer/decisions/plan_audit.py": 773,
     "src/essay_writer/decisions/provenance_store.py": 876,
     "src/essay_writer/diagnostics/debug_log.py": 538,
-    "src/essay_writer/diagnostics/incident.py": 584,
+    "src/essay_writer/diagnostics/incident.py": 571,
     "src/essay_writer/diagnostics/operator_event.py": 784,
     "src/essay_writer/diagnostics/redaction.py": 690,
     "src/essay_writer/domain/claim_audit.py": 1382,
@@ -93,12 +93,12 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/word_import.py": 1645,
     "src/essay_writer/install/dsh_plugin/bundle.py": 660,
     "src/essay_writer/install/first_run_host.py": 545,
-    "src/essay_writer/install/first_run_install.py": 1153,
+    "src/essay_writer/install/first_run_install.py": 1106,
     "src/essay_writer/install/keys_dialog_win.py": 778,
     "src/essay_writer/install/mac_handoff.py": 1102,
     "src/essay_writer/install/mac_keys_dialog.py": 1203,
     "src/essay_writer/install/setup.py": 831,
-    "src/essay_writer/install/update.py": 1121,
+    "src/essay_writer/install/update.py": 1084,
     "src/essay_writer/mcp/common.py": 989,
     "src/essay_writer/mcp/confirm_mw.py": 1350,
     "src/essay_writer/mcp/popup_copy.py": 1755,

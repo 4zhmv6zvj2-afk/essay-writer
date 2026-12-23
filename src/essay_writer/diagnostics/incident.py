@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__, build_commit
+from essay_writer.diagnostics.log_io import read_bytes_nofollow
 from essay_writer.workspace.durable import (
     atomic_replace,
     file_lock,
@@ -235,20 +236,6 @@ def pack_support_zip(
     return [name for name, _payload in members]
 
 
-def _read_regular_bytes(path: Path) -> bytes:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("not a regular file")
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1
-            return handle.read()
-    finally:
-        if fd >= 0:
-            os.close(fd)
-
-
 def _commit(
     line: str,
     code: str,
@@ -264,7 +251,7 @@ def _commit(
         if is_link(path):
             raise OSError("refusing symlink incident file")
         path.parent.mkdir(parents=True, exist_ok=True)
-        existing = _read_regular_bytes(path) if path.exists() else b""
+        existing = read_bytes_nofollow(path) if path.exists() else b""
         if dedupe_file and _last_matches(existing, code, tool, sequence):
             return False
         if _over_cap(existing):
@@ -342,7 +329,7 @@ def _read_pair() -> list[tuple[str, bytes]]:
             continue
         try:
             if path.is_file():
-                found.append((name, _read_regular_bytes(path)))
+                found.append((name, read_bytes_nofollow(path)))
         except OSError:
             continue
     return found

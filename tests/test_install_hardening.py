@@ -423,7 +423,7 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
     """The install report carries the structured reason instead of installing silently."""
     _missing_grok(monkeypatch)
     monkeypatch.setattr(
-        "essay_writer.install.first_run_install._run_pip", lambda _cmd, _cwd: {"returncode": 0}
+        "essay_writer.install.subprocess_helpers.run_pip", lambda _cmd, _cwd: {"returncode": 0}
     )
     monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
     monkeypatch.setattr(
