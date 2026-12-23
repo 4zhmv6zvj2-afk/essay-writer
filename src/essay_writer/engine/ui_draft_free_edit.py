@@ -51,9 +51,8 @@ from essay_writer.workspace.paths import is_archived
 MAX_SECTION_MARKDOWN_CHARS: Final[int] = 60_000
 MAX_GATE_WARNINGS: Final[int] = 10
 
-_ATX_HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}#{1,6}(?:[ \t]|$)")
-_SETEXT_UNDERLINE_RE: Final[re.Pattern[str]] = re.compile(r"^[ \t]{0,3}(?:={3,}|-{3,})[ \t]*$")
-_FULLWIDTH_AT_RE: Final[re.Pattern[str]] = re.compile(r"[\uff20\uff33]")
+_ATX_HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^\s*#{1,6}(?:\s|$)")
+_SETEXT_UNDERLINE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(?:={3,}|-{3,})\s*$")
 _SOFT_GATE1_CODES: Final[frozenset[str]] = frozenset({"citation-decorative"})
 
 
@@ -83,13 +82,13 @@ def _has_embedded_heading(normalized_markdown: str) -> bool:
     return False
 
 
-def _has_fullwidth_marker_spoof(text: str) -> bool:
-    if _FULLWIDTH_AT_RE.search(text) is None:
+def _has_nfkc_marker_spoof(text: str) -> bool:
+    if text.isascii():
         return False
-    raw_scan = parse_markers(text)
-    nfkc = unicodedata.normalize("NFKC", text)
-    nfkc_scan = parse_markers(nfkc)
-    return bool(nfkc_scan.broken) or len(nfkc_scan.spans) > len(raw_scan.spans)
+    masked = parse_markers(text).masked()
+    nfkc_masked = unicodedata.normalize("NFKC", masked)
+    nfkc_scan = parse_markers(nfkc_masked)
+    return bool(nfkc_scan.broken) or bool(nfkc_scan.spans)
 
 
 def _rebuild_section_units(
@@ -267,10 +266,10 @@ def save_draft_section_free_edit(
             phase=phase,
         )
 
-    if _has_fullwidth_marker_spoof(normalized_md):
+    if _has_nfkc_marker_spoof(normalized_md):
         raise DraftActionError(
             "citation-broken-marker",
-            "Malformed or fullwidth citation marker found in section prose.",
+            "Malformed or obfuscated citation marker found in section prose.",
             "Use standard verified citation markers such as [@S1] or [@S1, p. 14] and save again.",
             essay_id=cleaned_id,
             phase=phase,

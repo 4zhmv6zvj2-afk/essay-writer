@@ -531,6 +531,8 @@ def test_free_edit_refuses_stale_hash_precheck_and_atomic_race(
         ("Malformed zero source [@S0] in text.", "citation-broken-marker"),
         ("Malformed page locator [@S1, p. abc] in text.", "citation-broken-marker"),
         ("Fullwidth spoof ＠Ｓ９ in prose.", "citation-broken-marker"),
+        ("Small-commercial-at spoof [\ufe6bS99] in prose.", "citation-broken-marker"),
+        ("Math-bold-S spoof [@\U0001d41299] in prose.", "citation-broken-marker"),
         ("", "invalid-input"),
         ("   \n\t  ", "invalid-input"),
         ("x" * (MAX_SECTION_MARKDOWN_CHARS + 1), "invalid-input"),
@@ -538,6 +540,14 @@ def test_free_edit_refuses_stale_hash_precheck_and_atomic_race(
         ("Bidi spoof \u202e in prose.", "invalid-input"),
         ("Zero width @\u200bS99 spoof.", "invalid-input"),
         ("## Embedded Heading\n\nUrban canopy cools streets [@S1, p. 14].", "invalid-input"),
+        (
+            "    ## Injected Heading\n\nUrban canopy cools streets [@S1, p. 14].",
+            "invalid-input",
+        ),
+        (
+            "##\u00a0Injected Heading\n\nUrban canopy cools streets [@S1, p. 14].",
+            "invalid-input",
+        ),
         (
             "Embedded Heading\n================\n\nUrban canopy cools streets [@S1, p. 14].",
             "invalid-input",
@@ -565,6 +575,28 @@ def test_free_edit_refuses_citation_and_input_violations_without_mutating_db(
 
     latest = store.load_latest_manuscript()
     assert latest is not None and latest.ir_sha256 == saved.ir_sha256
+
+
+def test_free_edit_accepts_verified_citation_with_benign_cjk_punctuation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+
+    state = save_draft_section_free_edit(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        expected_ir_sha256=saved.ir_sha256,
+        markdown="中文說明 [@S1, p. 14]。",
+    )
+    assert state.payload.ir_sha256 != saved.ir_sha256
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    unit = latest.sections[0].paragraphs[0][0]
+    assert unit.locked_citations == (
+        CitationAnchor(source_id="S1", page="14", raw_marker="[@S1, p. 14]"),
+    )
+    assert unit.origin == "student_repaired"
 
 
 def test_free_edit_refuses_rejected_source_unverified_page_and_quote_plagiarism(
