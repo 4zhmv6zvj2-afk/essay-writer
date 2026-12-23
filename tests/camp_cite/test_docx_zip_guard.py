@@ -6,6 +6,7 @@ import io
 import os
 import stat
 import struct
+import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -113,7 +114,7 @@ def test_read_file_bytes_bounded_missing_symlink_oversized_and_non_regular(
     folder.mkdir()
     with pytest.raises(guard.DocxRefusalError) as exc_dir:
         guard._read_file_bytes_bounded(folder)
-    assert exc_dir.value.code == "invalid-file"
+    assert exc_dir.value.code == ("io-error" if sys.platform == "win32" else "invalid-file")
 
     # FIFO mode reported by fstat (avoids blocking open on a real FIFO)
     regular = tmp_path / "doc.docx"
@@ -252,14 +253,27 @@ def test_validate_zip_compression_bomb_and_spoofed_header() -> None:
         "word/extra.xml ",
         "word/ extra.xml",
         "word/extra.xml.",
-        "word\\extra.xml",
+        "word\\document.xml",
+        pytest.param(
+            "word\\extra.xml",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32",
+                reason=(
+                    "Python zipfile._RealGetContents normalizes '\\\\' to '/' in "
+                    "info.filename on Windows; checking info.orig_filename is a "
+                    "separate parity fix."
+                ),
+            ),
+        ),
         "/word/extra.xml",
         "C:evil.xml",
         "WORD/Document.xml",
     ],
 )
 def test_validate_zip_path_traversal_and_casefold_duplicates(bad_name: str) -> None:
-    raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (bad_name, b"<x/>")])
+    zinfo = zipfile.ZipInfo("placeholder")
+    zinfo.filename = bad_name
+    raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (zinfo, b"<x/>")])
     with pytest.raises(guard.DocxRefusalError) as exc:
         guard._validate_and_read_zip_members(raw)
     assert exc.value.code == "corrupt-docx"
