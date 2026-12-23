@@ -1842,6 +1842,7 @@ def test_prepare_dsh_cli_argv_rejects_symlinked_comspec(
 
     monkeypatch.setattr(dsh_plugin_cli.sys, "platform", "win32")
     monkeypatch.delenv("DSH_NODE_EXECUTABLE", raising=False)
+    monkeypatch.setenv("SystemRoot", str(tmp_path / "missing_winroot"))
 
     solo_dir = tmp_path / "solo"
     solo_dir.mkdir()
