@@ -8,7 +8,6 @@ invent a student folder.
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 from essay_writer.research.download_state import load_download_state
@@ -151,16 +150,6 @@ def _resolve(raw: str, *, ws: Path | None = None) -> Path | None:
     if not path.is_absolute():
         path = (ws if ws is not None else workspace_root()) / path
     return _resolve_safe(path)
-
-
-def _read_json(path: Path) -> dict:
-    if not path.is_file():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
 
 
 _MAC_ROOT_SYMLINKS = frozenset({Path("/", "var"), Path("/", "tmp"), Path("/", "etc")})

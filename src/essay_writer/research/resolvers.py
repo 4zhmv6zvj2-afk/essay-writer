@@ -75,7 +75,6 @@ from essay_writer.research.sources import (
 )
 
 _exact_crossref_title = registry_parse.exact_crossref_title
-_first_clean_str = registry_parse.first_clean_str
 _normalize_registry_title = registry_parse.normalize_registry_title
 _record_from_crossref_message = registry_parse.record_from_crossref_message
 _record_from_openalex_work = registry_parse.record_from_openalex_work

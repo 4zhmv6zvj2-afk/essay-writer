@@ -77,7 +77,6 @@ _HARD_SYSTEM_PREFIXES = (
     "/system",
     "/library",
 )
-_SYSTEM_PREFIXES = (*_HARD_SYSTEM_PREFIXES, "/private/var")
 
 VOICE_PROFILE_NAME = "voice-profile.json"
 VOICE_PROFILE_VERSION = 1
@@ -159,7 +158,6 @@ _INLINE_STUDENT_ID_RE = re.compile(
     r"\bstudent[ \t]+(?:id|number|no\.?)(?:[ \t]*[:#-][ \t]*|[ \t]+)[A-Za-z]?\d{4,12}\b",
     re.IGNORECASE,
 )
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 _STRONG_HEADER_KEYS = (
     "student name",

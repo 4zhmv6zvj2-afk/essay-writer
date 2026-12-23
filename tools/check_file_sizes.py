@@ -118,7 +118,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/research/downloads.py": 1581,
     "src/essay_writer/research/min_sources.py": 723,
     "src/essay_writer/research/research.py": 1326,
-    "src/essay_writer/research/resolvers.py": 1901,
+    "src/essay_writer/research/resolvers.py": 1900,
     "src/essay_writer/research/safe_url.py": 1485,
     "src/essay_writer/research/saved_sources.py": 1209,
     "src/essay_writer/research/search.py": 1883,
@@ -137,7 +137,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/workspace/sequence_handoff.py": 1488,
     "src/essay_writer/workspace/setup_store.py": 541,
     "src/essay_writer/workspace/vnext_projects.py": 913,
-    "src/essay_writer/workspace/voice_profile.py": 1618,
+    "src/essay_writer/workspace/voice_profile.py": 1616,
 }
 
 

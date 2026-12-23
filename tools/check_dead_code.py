@@ -69,7 +69,6 @@ LEGACY_UNUSED_SYMBOLS: frozenset[tuple[str, str]] = frozenset(
         ("src/essay_writer/server.py", "build_vnext_review_server"),
         ("src/essay_writer/server.py", "build_vnext_server"),
         ("src/essay_writer/workspace/durable.py", "is_lock_held"),
-        ("src/essay_writer/workspace/known_paths.py", "_read_json"),
         ("src/essay_writer/workspace/roll_forward.py", "write_roll_record"),
     }
 )
