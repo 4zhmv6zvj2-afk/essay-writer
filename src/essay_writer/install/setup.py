@@ -45,12 +45,6 @@ from essay_writer.workspace.ui_language import MAX_SETUP_JSON_BYTES, normalize_u
 
 TOOL = "essay_setup"
 
-
-def mid_office() -> str:
-    """Operator name for the file-work host."""
-    return "Grok Build"
-
-
 _ORDINARY_SETUP_MARKER = "{{install:ordinary_setup}}"
 
 
