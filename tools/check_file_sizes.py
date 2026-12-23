@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 160_501
+MAX_TOTAL_SRC_LINES: int = 160_380
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -50,7 +50,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_ui/activity_model.py": 1403,
     "src/essay_ui/draft_model.py": 588,
     "src/essay_ui/evidence_map.py": 681,
-    "src/essay_ui/sources_model.py": 1575,
+    "src/essay_ui/sources_model.py": 1509,
     "src/essay_writer/brief/assignment_gate.py": 1601,
     "src/essay_writer/brief/brief_checks.py": 661,
     "src/essay_writer/brief/cover_spec.py": 1401,
@@ -87,9 +87,9 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/reviewer.py": 518,
     "src/essay_writer/engine/roll_forward.py": 1420,
     "src/essay_writer/engine/ui_delete_archived.py": 1026,
-    "src/essay_writer/engine/ui_draft.py": 1538,
+    "src/essay_writer/engine/ui_draft.py": 1429,
     "src/essay_writer/engine/ui_sources.py": 1312,
-    "src/essay_writer/engine/ui_writing_sheet.py": 884,
+    "src/essay_writer/engine/ui_writing_sheet.py": 777,
     "src/essay_writer/engine/word_import.py": 1645,
     "src/essay_writer/install/dsh_plugin/bundle.py": 660,
     "src/essay_writer/install/first_run_host.py": 545,

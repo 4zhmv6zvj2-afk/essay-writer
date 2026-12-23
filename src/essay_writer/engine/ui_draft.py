@@ -63,6 +63,10 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
 from essay_writer.engine.gates import count_manuscript_word_breakdown
+from essay_writer.engine.ui_action_common import (
+    UiActionError,
+    validate_writable_essay_core,
+)
 from essay_writer.engine.ui_sources import (
     DiscoveredProject,
     discover_projects_readonly,
@@ -72,18 +76,12 @@ from essay_writer.engine.ui_sources import (
     validate_explicit_essay_id,
 )
 from essay_writer.store.sequence_db import (
-    SEQUENCE_DB_NAME,
     ArchivedSequenceError,
     ManuscriptHashMismatchError,
     SequenceStore,
     run_readonly_safe,
 )
-from essay_writer.workspace.paths import (
-    SEQUENCE_ID,
-    is_archived,
-    refuse_absolute_symlink_chain,
-    work_dir,
-)
+from essay_writer.workspace.paths import refuse_absolute_symlink_chain
 from essay_writer.workspace.ui_language import load_ui_language
 
 MAX_FILTERED_SENTENCES: Final[int] = 120
@@ -120,26 +118,8 @@ _DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
 }
 
 
-class DraftActionError(Exception):
+class DraftActionError(UiActionError):
     """Typed plain-language refusal raised by Draft tab engine actions."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        next_step: str,
-        *,
-        essay_id: str | None = None,
-        phase: str | None = None,
-        data: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.next_step = next_step
-        self.essay_id = essay_id
-        self.phase = phase
-        self.data = dict(data) if data is not None else None
 
 
 @dataclass(frozen=True)
@@ -1181,102 +1161,13 @@ def _reattach_locked_markers(
 def validate_writable_essay(
     essay_id: object,
 ) -> tuple[str, Path, SequenceStore, DraftSnapshot]:
-    if not isinstance(essay_id, str) or has_forbidden_single_line_chars(essay_id):
-        raise DraftActionError(
-            "invalid-input",
-            "Use a valid essay ID such as URB7010-1.",
-            "Choose a valid essay project ID such as URB7010-1 and try again.",
-        )
-    if any(ch in essay_id for ch in ("/", "\\")) or ".." in essay_id:
-        raise DraftActionError(
-            "invalid-input",
-            "Use a valid essay ID such as URB7010-1.",
-            "Choose a valid essay project ID such as URB7010-1 and try again.",
-        )
-    cleaned = essay_id.strip()
-    if not cleaned or not SEQUENCE_ID.fullmatch(cleaned):
-        raise DraftActionError(
-            "invalid-input",
-            "Use a valid versioned essay ID such as URB7010-1.",
-            "Choose a versioned essay project ID such as URB7010-1 and try again.",
-        )
-
-    seq_folder = work_dir(cleaned)
-    try:
-        refuse_absolute_symlink_chain(seq_folder)
-    except OSError as exc:
-        raise DraftActionError(
-            "invalid-input",
-            "This essay folder could not be verified safely.",
-            "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        ) from exc
-
-    if seq_folder.is_symlink() or not seq_folder.is_dir():
-        raise DraftActionError(
-            "not-found",
-            f"Essay project {cleaned} was not found.",
-            "Refresh the essay list and select an existing project.",
-            essay_id=cleaned,
-        )
-
-    db_file = seq_folder / SEQUENCE_DB_NAME
-    try:
-        refuse_absolute_symlink_chain(db_file)
-    except OSError as exc:
-        raise DraftActionError(
-            "invalid-input",
-            "This essay database path could not be verified safely.",
-            "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        ) from exc
-
-    if db_file.is_symlink():
-        raise DraftActionError(
-            "invalid-input",
-            "This essay database path cannot be a symlink.",
-            "Choose a valid essay project from the list and try again.",
-            essay_id=cleaned,
-        )
-
-    if not db_file.is_file():
-        raise DraftActionError(
-            "not-found",
-            f"No saved database was found for {cleaned}.",
-            "Refresh the essay list and select an existing project.",
-            essay_id=cleaned,
-        )
-
-    module_id = cleaned.rsplit("-", 1)[0]
-    if is_archived(module_id):
-        raise DraftActionError(
-            "module-archived",
-            "This module is archived and read-only.",
-            "Unarchive the module or start a new essay project to make changes.",
-            essay_id=cleaned,
-        )
-
-    try:
-        snapshot = _read_snapshot(cleaned, db_file)
-    except (OSError, ValueError) as exc:
-        raise DraftActionError(
-            "not-found",
-            f"Could not read saved data for {cleaned}.",
-            "Refresh the essay list and try again.",
-            essay_id=cleaned,
-        ) from exc
-
-    if snapshot.version_archived:
-        raise DraftActionError(
-            "version-archived-readonly",
-            "This completed essay version is archived and read-only.",
-            "Start a new version if you want to edit this draft.",
-            essay_id=cleaned,
-            phase=snapshot.phase,
-        )
-
-    store = SequenceStore(cleaned, db_path=db_file)
-    return cleaned, db_file, store, snapshot
+    return validate_writable_essay_core(
+        essay_id,
+        error_cls=DraftActionError,
+        read_snapshot=_read_snapshot,
+        has_forbidden_chars=has_forbidden_single_line_chars,
+        version_archived_next_step="Start a new version if you want to edit this draft.",
+    )
 
 
 def edit_draft_sentence(
