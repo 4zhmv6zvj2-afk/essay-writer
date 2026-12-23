@@ -184,7 +184,7 @@ def _validate_and_read_zip_members(raw: bytes) -> dict[str, bytes]:
                     "Re-save a clean copy of the document in Word and try again.",
                 )
             _sec.validate_and_normalize_zip_member_name(
-                info.filename,
+                _sec.raw_zip_member_name(info),
                 seen_folded=names_folded,
                 refusal_cls=DocxRefusalError,
             )

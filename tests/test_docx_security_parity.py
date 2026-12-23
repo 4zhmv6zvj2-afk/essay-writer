@@ -20,6 +20,7 @@ from camp_cite.docx_io import (
 )
 from camp_cite.model import BibliographyLayout, ReferenceEntry, TextRun
 from essay_writer.word.docx_ooxml import (
+    find_zip_member,
     read_docx_bytes_bounded,
     strip_control_and_bidi,
     validate_docx_archive,
@@ -156,6 +157,43 @@ def test_casefolded_duplicate_entries_refused_by_both(tmp_path: Path) -> None:
         ],
     )
     _assert_both_refuse(dup)
+
+
+@pytest.mark.parametrize(
+    ("label", "raw_name"),
+    [
+        ("backslash_entry", "word\\extra.xml"),
+        ("null_byte_truncated", "word/extra.xml\x00.txt"),
+        ("content_types_null_byte", "[Content_Types].xml\x00junk"),
+    ],
+)
+def test_raw_orig_filename_bypass_refused_by_both(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    raw_name: str,
+) -> None:
+    import os
+
+    base = _build_base_docx(tmp_path / "base.docx")
+    zinfo = zipfile.ZipInfo("placeholder")
+    zinfo.filename = raw_name
+    if label == "content_types_null_byte":
+        bad = tmp_path / f"{label}.docx"
+        with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(bad, "w") as zout:
+            for item in zin.infolist():
+                payload = zin.read(item.filename)
+                if item.filename == "[Content_Types].xml":
+                    zout.writestr(zinfo, payload)
+                else:
+                    zout.writestr(item, payload)
+    else:
+        bad = _with_extra_members(base, tmp_path / f"{label}.docx", extra=[(zinfo, b"<x/>")])
+    monkeypatch.setattr(os, "sep", "\\")
+    _assert_both_refuse(bad)
+    if label == "backslash_entry":
+        with zipfile.ZipFile(bad, "r") as zf:
+            assert find_zip_member(zf, "word/extra.xml") is None
 
 
 @pytest.mark.parametrize("decl", ["<!doctype", "<!entity", "<!DocType", "<!EnTiTy"])

@@ -254,17 +254,8 @@ def test_validate_zip_compression_bomb_and_spoofed_header() -> None:
         "word/ extra.xml",
         "word/extra.xml.",
         "word\\document.xml",
-        pytest.param(
-            "word\\extra.xml",
-            marks=pytest.mark.skipif(
-                sys.platform == "win32",
-                reason=(
-                    "Python zipfile._RealGetContents normalizes '\\\\' to '/' in "
-                    "info.filename on Windows; checking info.orig_filename is a "
-                    "separate parity fix."
-                ),
-            ),
-        ),
+        "word\\extra.xml",
+        "word/extra.xml\x00.txt",
         "/word/extra.xml",
         "C:evil.xml",
         "WORD/Document.xml",
@@ -274,6 +265,22 @@ def test_validate_zip_path_traversal_and_casefold_duplicates(bad_name: str) -> N
     zinfo = zipfile.ZipInfo("placeholder")
     zinfo.filename = bad_name
     raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (zinfo, b"<x/>")])
+    with pytest.raises(guard.DocxRefusalError) as exc:
+        guard._validate_and_read_zip_members(raw)
+    assert exc.value.code == "corrupt-docx"
+
+
+def test_validate_zip_refuses_raw_backslash_when_zipfile_normalizes_sep(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    zinfo = zipfile.ZipInfo("placeholder")
+    zinfo.filename = "word\\extra.xml"
+    raw = _zip_bytes([("word/document.xml", _MINIMAL_DOC_XML), (zinfo, b"<x/>")])
+    monkeypatch.setattr(os, "sep", "\\")
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        entry = zf.infolist()[1]
+        assert entry.orig_filename == "word\\extra.xml"
+        assert entry.filename == "word/extra.xml"
     with pytest.raises(guard.DocxRefusalError) as exc:
         guard._validate_and_read_zip_members(raw)
     assert exc.value.code == "corrupt-docx"
