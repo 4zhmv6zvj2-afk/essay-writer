@@ -36,6 +36,7 @@ from essay_writer.engine.ui_draft import (
     DraftActionError,
     edit_draft_sentence,
     load_draft_state,
+    validate_writable_essay,
 )
 from essay_writer.mcp.schemas import (
     ALL_WRITER_TOOL_SPECS,
@@ -45,6 +46,7 @@ from essay_writer.mcp.schemas import (
 )
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.store.sequence_db import (
+    SEQUENCE_DB_NAME,
     ArchivedSequenceError,
     ManuscriptHashMismatchError,
     SequenceStore,
@@ -1723,3 +1725,46 @@ def test_draft_state_resolves_comma_list_and_roman_numeral_pages(
 
     assert sents_by_id["s-roman-range"].citations[0].pdf_page_index == 2
     assert sents_by_id["s-roman-range"].citations[0].pdf_total_pages == 6
+
+
+def test_validate_writable_essay_refusals_and_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _seed_project(ws, essay_id="URB7010-1")
+
+    # Invalid IDs (traversal, malformed, control/Cf).
+    for bad_id in ("../URB7010-1", "URB7010/1", "URB7010-1\u200b", "URB7010", ""):
+        with pytest.raises(DraftActionError) as exc_info:
+            validate_writable_essay(bad_id)
+        assert exc_info.value.code == "invalid-input", f"Expected invalid-input for {bad_id!r}"
+
+    # Missing project folder and folder without sequence.db.
+    with pytest.raises(DraftActionError) as exc_missing:
+        validate_writable_essay("URB7010-99")
+    assert exc_missing.value.code == "not-found"
+
+    no_db_dir = sequence_dir("URB7010", 5)
+    no_db_dir.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(DraftActionError) as exc_no_db:
+        validate_writable_essay("URB7010-5")
+    assert exc_no_db.value.code == "not-found"
+
+    # Symlinked sequence.db.
+    sym_db_dir = sequence_dir("URB7010", 6)
+    sym_db_dir.mkdir(parents=True, exist_ok=True)
+    outside_db = tmp_path / "outside.db"
+    outside_db.write_bytes(b"")
+    (sym_db_dir / SEQUENCE_DB_NAME).symlink_to(outside_db)
+    with pytest.raises(DraftActionError) as exc_sym_db:
+        validate_writable_essay("URB7010-6")
+    assert exc_sym_db.value.code == "invalid-input"
+
+    # Symlinked essay folder.
+    outside_dir = tmp_path / "outside_seq"
+    outside_dir.mkdir(parents=True, exist_ok=True)
+    sym_folder = sequence_dir("URB7010", 7)
+    sym_folder.symlink_to(outside_dir)
+    with pytest.raises(DraftActionError) as exc_sym_dir:
+        validate_writable_essay("URB7010-7")
+    assert exc_sym_dir.value.code in {"invalid-input", "not-found"}

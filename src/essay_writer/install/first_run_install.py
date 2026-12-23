@@ -9,13 +9,11 @@ Grok Build CLI installer is consent-gated, then hash-pinned before anything runs
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import tomllib
 import zipfile
@@ -23,8 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from essay_writer.diagnostics import redaction
-from essay_writer.install import first_run_host, host_env, mac_handoff
+from essay_writer.install import first_run_host, host_env, mac_handoff, subprocess_helpers
 from essay_writer.install import setup as _setup
 from essay_writer.install.host_env import (
     RESIDUALS,
@@ -328,25 +325,6 @@ def install_folder(dest: Path | None = None) -> Path | None:
     if essay_paths.has_cloud_workspace():
         return essay_paths.CLOUD_WORKSPACE / INSTALL_DIRNAME
     return None
-
-
-def _run_pip(command: list[str], cwd: Path) -> dict[str, Any]:
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=cwd,
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=180,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"returncode": 1, "stdout": "", "stderr": redaction.scrub(str(exc))}
-    return {
-        "returncode": completed.returncode,
-        "stdout": redaction.scrub(completed.stdout or "")[-2000:],
-        "stderr": redaction.scrub(completed.stderr or "")[-2000:],
-    }
 
 
 def _install_commands() -> list[list[str]]:
@@ -971,7 +949,7 @@ def install_uploaded_copy(
         prompt_present = _ensure_prompt(root)
     except (OSError, ValueError) as exc:
         return fail(str(exc), unpacked=unpacked, root=str(root))
-    runner = pip_runner or _run_pip
+    runner = pip_runner or subprocess_helpers.run_pip
     try:
         commands = _install_commands()
     except host_env.InstallerUnavailableError as exc:
@@ -1034,7 +1012,7 @@ def install_uploaded_copy(
         # The running process still holds the package it started with. Ask a
         # fresh interpreter what is installed now, so an update that did not
         # replace the old copy fails loudly instead of reporting success.
-        health_check = _health_summary(_installed_health())
+        health_check = _health_summary(subprocess_helpers.installed_health_report())
     else:
         # An injected runner simulates the install, so there is no new package
         # to probe. Keep the in-process check the caller can fake.
@@ -1126,28 +1104,3 @@ def _health_summary(health: dict[str, Any]) -> dict[str, Any]:
     from essay_writer.diagnostics.vnext_health import health_read
 
     return health_read(health)
-
-
-def _installed_health() -> dict[str, Any]:
-    """essay_health from a new interpreter, which sees the package pip installed.
-
-    The caller's interpreter already imported the old package, so its in-process
-    health report cannot prove an update landed.
-    """
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-m", "essay_writer", "--health"],
-            check=False,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return {"ok": False, "reason": str(exc)}
-    try:
-        payload = json.loads(completed.stdout)
-    except json.JSONDecodeError:
-        return {"ok": False, "reason": "essay_health did not return JSON"}
-    if not isinstance(payload, dict):
-        return {"ok": False, "reason": "essay_health did not return an object"}
-    return payload

@@ -953,6 +953,12 @@ def test_security_refusals_and_bounds(tmp_path: Path, monkeypatch: pytest.Monkey
     outside_db.write_bytes(b"")
     os.symlink(outside_db, sym_dir / SEQUENCE_DB_NAME)
 
+    # Symlinked essay folder
+    outside_folder = tmp_path / "outside_ws_seq"
+    outside_folder.mkdir(parents=True, exist_ok=True)
+    sym_folder = sequence_dir("URB7010", 8)
+    os.symlink(outside_folder, sym_folder)
+
     cases: list[tuple[dict[str, Any], str]] = [
         (
             {
@@ -1010,6 +1016,14 @@ def test_security_refusals_and_bounds(tmp_path: Path, monkeypatch: pytest.Monkey
             {
                 "action": "save",
                 "essay_id": "URB7010-6",
+                "notes": [{"section_id": "intro", "text": "x"}],
+            },
+            "invalid-input",
+        ),
+        (
+            {
+                "action": "save",
+                "essay_id": "URB7010-8",
                 "notes": [{"section_id": "intro", "text": "x"}],
             },
             "invalid-input",

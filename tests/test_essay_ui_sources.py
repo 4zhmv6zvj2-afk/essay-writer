@@ -329,6 +329,16 @@ def test_build_sources_view_handles_stale_review_and_invalid_pdf_uris() -> None:
         "file:///tmp/.ssh/a.pdf",
         "file:///tmp/.hidden.pdf",
         "file:///tmp/a.pdf ",
+        "file:///Users/student/a\u200b.pdf",
+        "file:///Users/student/a\u2060.pdf",
+        "file:///Users/student/a\u00ad.pdf",
+        "file:///Users/student/a\u180e.pdf",
+        "file:///Users/student/a\ufeff.pdf",
+        "file:///Users/student/a\u2028.pdf",
+        "file:///Users/student/a\u2029.pdf",
+        "file:///Users/student/a\u0600.pdf",
+        "file:///Users/student/a%e2%80%8b.pdf",
+        "file:///Users/student/a%e2%81%a0.pdf",
     ]
     records = [
         {"source_id": f"S{idx}", "title": f"Paper {idx}", "authors": ["Alice"], "year": "2024"}

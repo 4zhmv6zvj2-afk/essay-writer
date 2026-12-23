@@ -260,11 +260,11 @@ def test_upload_reports_when_health_still_names_the_old_version(tmp_path, monkey
         "doors": [{"name": "essay_health"}],
     }
     monkeypatch.setattr(
-        "essay_writer.install.first_run_install._run_pip",
+        "essay_writer.install.subprocess_helpers.run_pip",
         lambda _command, _cwd: {"returncode": 0, "stdout": "", "stderr": ""},
     )
     monkeypatch.setattr(
-        "essay_writer.install.first_run_install._installed_health", lambda: dict(health)
+        "essay_writer.install.subprocess_helpers.installed_health_report", lambda: dict(health)
     )
     monkeypatch.setattr("essay_writer.install.first_run_host.expose_writer_on_path", lambda: None)
 

@@ -184,7 +184,7 @@ def _percent_decode_strict(raw_path: str) -> str | None:
         return None
 
 
-def validate_docx_file_uri(raw: object) -> str | None:
+def validate_local_file_uri(raw: object, *, suffix: str) -> str | None:
     if not isinstance(raw, str) or not raw.startswith("file:///"):
         return None
     if any(tok in raw for tok in ("\\", "?", "#", "%25")) or has_forbidden_control_or_bidi(raw):
@@ -198,9 +198,18 @@ def validate_docx_file_uri(raw: object) -> str | None:
     if any(seg == ".." or seg.startswith(".") for seg in segments if seg):
         return None
     filename = segments[-1]
-    if not filename or filename.lower() == ".docx" or not filename.lower().endswith(".docx"):
+    lowered_suffix = suffix.lower()
+    if (
+        not filename
+        or filename.lower() == lowered_suffix
+        or not filename.lower().endswith(lowered_suffix)
+    ):
         return None
     return raw
+
+
+def validate_docx_file_uri(raw: object) -> str | None:
+    return validate_local_file_uri(raw, suffix=".docx")
 
 
 def prettify_section_id(section_id: str) -> str:

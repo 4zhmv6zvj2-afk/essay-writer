@@ -1154,12 +1154,14 @@ def test_sum_for_project_root_and_error_redaction(
     )
     assert update._project_root(tmp_path) == real_proj
 
+    from essay_writer.install import subprocess_helpers
+
     def raise_secret(*_args, **_kwargs):
         fake_key = "sk-or-" + "v1-" + ("0" * 20)
         raise OSError(f"failed with {fake_key} for student@example.org")
 
-    monkeypatch.setattr(update.subprocess, "run", raise_secret)
-    report = update._health_report()
+    monkeypatch.setattr(subprocess_helpers.subprocess, "run", raise_secret)
+    report = subprocess_helpers.installed_health_report()
     assert report["ok"] is False
     assert "sk-or-v1-" not in report["reason"]
     assert "student@example.org" not in report["reason"]

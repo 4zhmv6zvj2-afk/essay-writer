@@ -8,22 +8,18 @@ so both ``_extended.py`` and ``_format.py`` can depend on it with zero cycles or
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
 from typing import Final
 
 from camp_cite.casing import format_title
 from camp_cite.coerce import (
     normalize_source_type,
     sanitize_text_field,
-    strip_control_and_bidi,
 )
-from camp_cite.identifiers import canonical_doi, canonical_url, normalize_arxiv_id
+from camp_cite.identifiers import canonical_url, normalize_arxiv_id
 from camp_cite.model import (
-    FieldProvenance,
     PartialDate,
     SourceCard,
     SourceType,
-    StyledText,
     TextRun,
 )
 from camp_cite.names import fold_sort_text
@@ -42,6 +38,36 @@ from camp_cite.styles._shared_helpers import (
 )
 from camp_cite.styles._shared_helpers import (
     is_general_ai_tool as is_general_ai_tool,
+)
+from camp_cite.styles._style_common import (
+    BaseRunBuilder,
+)
+from camp_cite.styles._style_common import (
+    combined_title as _combined_title,
+)
+from camp_cite.styles._style_common import (
+    container_provenance as container_provenance,
+)
+from camp_cite.styles._style_common import (
+    display_doi as _display_doi,
+)
+from camp_cite.styles._style_common import (
+    expand_numeric_page_range as expand_numeric_page_range,
+)
+from camp_cite.styles._style_common import (
+    is_unpublished_conference as _is_unpublished_conference,
+)
+from camp_cite.styles._style_common import (
+    merge_runs as merge_runs,
+)
+from camp_cite.styles._style_common import (
+    ordinal_suffix as ordinal_suffix,
+)
+from camp_cite.styles._style_common import (
+    strip_stray_trailing_period as strip_stray_trailing_period,
+)
+from camp_cite.styles._style_common import (
+    title_provenance as title_provenance,
 )
 from camp_cite.styles.apa7._authors import (
     clean_str,
@@ -90,17 +116,7 @@ _VOLUME_PREFIX: Final[re.Pattern[str]] = re.compile(
     r"^(?:volumes?|vols?)(?:\.\s*+|\s++)", re.IGNORECASE
 )
 _SUPPL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^suppl(?:ement)?\.?\s*+", re.IGNORECASE)
-_DOI_STRIP_URL: Final[re.Pattern[str]] = re.compile(
-    r"^(?:https?://)?(?:dx\.)?doi\.org(?::(?:80|443))?/",
-    re.IGNORECASE,
-)
-_DOI_STRIP_LABEL: Final[re.Pattern[str]] = re.compile(r"^doi:\s*+", re.IGNORECASE)
-_CLOSING_QUOTES: Final[str] = "\"'\u201d\u2019"
 _CLOSING_DOUBLE_QUOTES: Final[str] = '"\u201d'
-_TITLE_ABBREV_END: Final[re.Pattern[str]] = re.compile(
-    r"(?:^|[\s(\[\"'“‘])(?:(?:[A-Za-z]\.){2,}|Ph\.D\.|et\s++al\.|etc\.|Inc\.|Ltd\.|Corp\.|Jr\.|Sr\.)$",
-    re.IGNORECASE,
-)
 _SEASON_WORDS_RE: Final[re.Pattern[str]] = re.compile(
     r"\b(spring|summer|fall|autumn|winter)\b", re.IGNORECASE
 )
@@ -157,82 +173,11 @@ def is_manuscript(card: SourceCard) -> bool:
 
 def is_unpublished_conference(card: SourceCard) -> bool:
     """True when a ``conference_paper`` card has no published proceedings container."""
-    return normalize_source_type(card.source_type) == SourceType.CONFERENCE_PAPER and not clean_str(
-        card.container_title
-    )
+    return _is_unpublished_conference(card, clean_fn=clean_str)
 
 
-def merge_runs(runs: Sequence[TextRun]) -> tuple[TextRun, ...]:
-    """Coalesce adjacent runs sharing style flags, strip control/bidi chars, and drop empty runs."""
-    merged: list[TextRun] = []
-    for run in runs:
-        clean_t = strip_control_and_bidi(run.text)
-        if not clean_t:
-            continue
-        if merged and (
-            merged[-1].italic == run.italic
-            and merged[-1].bold == run.bold
-            and merged[-1].superscript == run.superscript
-            and merged[-1].small_caps == run.small_caps
-        ):
-            merged[-1] = TextRun(
-                text=merged[-1].text + clean_t,
-                italic=run.italic,
-                bold=run.bold,
-                superscript=run.superscript,
-                small_caps=run.small_caps,
-            )
-        else:
-            merged.append(
-                TextRun(
-                    text=clean_t,
-                    italic=run.italic,
-                    bold=run.bold,
-                    superscript=run.superscript,
-                    small_caps=run.small_caps,
-                )
-            )
-    return tuple(merged)
-
-
-class RunBuilder:
-    """Incremental styled-run accumulator with double-punctuation guards."""
-
-    def __init__(self) -> None:
-        self._runs: list[TextRun] = []
-
-    def append(self, text: str, *, italic: bool = False) -> None:
-        cleaned = strip_control_and_bidi(text)
-        if cleaned:
-            self._runs.append(TextRun(text=cleaned, italic=italic))
-
-    def append_runs(self, runs: tuple[TextRun, ...]) -> None:
-        for run in runs:
-            cleaned = strip_control_and_bidi(run.text)
-            if cleaned:
-                self._runs.append(
-                    TextRun(
-                        text=cleaned,
-                        italic=run.italic,
-                        bold=run.bold,
-                        superscript=run.superscript,
-                        small_caps=run.small_caps,
-                    )
-                )
-
-    @property
-    def text(self) -> str:
-        return "".join(r.text for r in self._runs)
-
-    def ends_with_terminal_punct(self) -> bool:
-        t = self.text.rstrip()
-        if not t:
-            return False
-        if t[-1] in ".?!":
-            return True
-        if len(t) >= 2 and t[-1] in _CLOSING_QUOTES and t[-2] in ".?!":
-            return True
-        return False
+class RunBuilder(BaseRunBuilder):
+    """Incremental styled-run accumulator with APA 7th double-punctuation guards."""
 
     def ensure_period(self) -> None:
         if not self._runs or self.ends_with_terminal_punct():
@@ -256,15 +201,6 @@ class RunBuilder:
         if self._runs and not self.text.endswith(" "):
             self.append(" ")
 
-    def build(self) -> StyledText:
-        return StyledText(merge_runs(self._runs))
-
-
-def ordinal_suffix(number: int) -> str:
-    if 11 <= (number % 100) <= 13:
-        return "th"
-    return {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
-
 
 def format_edition_apa(value: str) -> str:
     """Format an edition string in APA 7th style (e.g. ``2nd ed.``, never ``2nd edn.``)."""
@@ -280,17 +216,6 @@ def format_edition_apa(value: str) -> str:
         if num >= 1:
             return f"{num}{ordinal_suffix(num)} ed."
     return text
-
-
-def expand_numeric_page_range(start: str, end: str) -> str:
-    """Expand abbreviated Arabic page ranges per CSL ``page-range-format="expanded"``."""
-    if not (start.isascii() and start.isdigit() and end.isascii() and end.isdigit()):
-        return end
-    if len(end) < len(start):
-        candidate = start[: len(start) - len(end)] + end
-        if candidate > start:
-            return candidate
-    return end
 
 
 def normalize_dashes_apa(value: str) -> str:
@@ -546,31 +471,8 @@ def date_sort_key(card: SourceCard, missing_year: str = "n.d.") -> tuple[int, in
     return (1, year_val, month_val, day_val, "")
 
 
-def strip_stray_trailing_period(text: str) -> str:
-    """Strip a stray sentence period from an input title while preserving abbreviations and ellipses."""
-    s = text.strip()
-    if not s or not s.endswith(".") or s.endswith(".."):
-        return s
-    if _TITLE_ABBREV_END.search(s):
-        return s
-    return s[:-1].rstrip()
-
-
 def combined_title(card: SourceCard) -> str:
-    title = strip_stray_trailing_period(clean_str(card.title))
-    subtitle = strip_stray_trailing_period(clean_str(card.subtitle))
-    if title and subtitle and not fold_sort_text(title).endswith(fold_sort_text(subtitle)):
-        sep = " " if title[-1] in ":?!" else ": "
-        return f"{title}{sep}{subtitle}"
-    return title
-
-
-def title_provenance(card: SourceCard) -> FieldProvenance | str | None:
-    return card.field_provenance.get("title")
-
-
-def container_provenance(card: SourceCard) -> FieldProvenance | str | None:
-    return card.field_provenance.get("container_title")
+    return _combined_title(card, clean_fn=clean_str)
 
 
 def format_work_title_sentence(card: SourceCard) -> str:
@@ -608,15 +510,7 @@ def format_container_title(card: SourceCard, *, target_casing: str) -> str:
 
 def display_doi(raw_doi: str) -> str:
     """Validate DOI via ``canonical_doi`` while preserving original suffix casing for display."""
-    if not canonical_doi(raw_doi):
-        return ""
-    cleaned = clean_str(raw_doi)
-    while cleaned:
-        updated = _DOI_STRIP_LABEL.sub("", _DOI_STRIP_URL.sub("", cleaned)).strip().rstrip(".")
-        if updated == cleaned:
-            break
-        cleaned = updated
-    return cleaned
+    return _display_doi(raw_doi, clean_fn=clean_str)
 
 
 def format_doi_or_url_apa(card: SourceCard) -> str:
