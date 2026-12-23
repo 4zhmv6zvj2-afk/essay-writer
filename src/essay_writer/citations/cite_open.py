@@ -182,22 +182,32 @@ def extract_printed_page_map(
     return page_map
 
 
-def extract_printed_page_index_map(
+def extract_printed_page_index_map_and_total(
     path: Path,
     *,
     essay_id: str | None = None,
-) -> dict[str, tuple[int, int]]:
-    """Return a read-only ``printed_page_token -> (0-based_pdf_page_index, stripped_char_count)`` map."""
+) -> tuple[dict[str, tuple[int, int]], int]:
+    """Return read-only ``(printed_page_token -> (0-based_pdf_page_index, stripped_char_count), total_pdf_pages)``."""
     target = Path(path)
+    try:
+        refuse_absolute_symlink_chain(target)
+        if not target.is_absolute():
+            refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
+    except OSError:
+        return {}, 0
     if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
-        return {}
+        return {}, 0
     if essay_id:
         allowed = research_file(essay_id, str(target))
         if allowed is None:
-            return {}
+            return {}, 0
         target = allowed
+        try:
+            refuse_absolute_symlink_chain(target)
+        except OSError:
+            return {}, 0
         if target.is_symlink() or target.suffix.lower() != ".pdf" or not target.is_file():
-            return {}
+            return {}, 0
     try:
         loaded = load_pdf_pages(
             target,
@@ -206,10 +216,10 @@ def extract_printed_page_index_map(
             record_gaps=False,
         )
     except OSError:
-        return {}
+        return {}, 0
     page_texts = loaded.page_texts
     if not page_texts:
-        return {}
+        return {}, 0
     joined_text = "\n".join(page for page in page_texts if page.strip())
     number = article_number_in(joined_text)
     by_page = printed_numbers_by_page(page_texts, number)
@@ -222,6 +232,17 @@ def extract_printed_page_index_map(
             key = token.strip()
             if key and key not in index_map:
                 index_map[key] = (page_idx, char_count)
+    total_pages = len(page_texts) if (index_map or bool(joined_text)) else 0
+    return index_map, total_pages
+
+
+def extract_printed_page_index_map(
+    path: Path,
+    *,
+    essay_id: str | None = None,
+) -> dict[str, tuple[int, int]]:
+    """Return a read-only ``printed_page_token -> (0-based_pdf_page_index, stripped_char_count)`` map."""
+    index_map, _total_pages = extract_printed_page_index_map_and_total(path, essay_id=essay_id)
     return index_map
 
 

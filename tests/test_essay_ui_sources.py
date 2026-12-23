@@ -2120,3 +2120,308 @@ def test_sources_payload_trash_fields_fail_closed() -> None:
     assert parsed_bad_sha.can_trash_archived is False
     assert parsed_bad_sha.trash_scope == ""
     assert parsed_bad_sha.trash_state_sha256 == ""
+
+
+def test_sources_view_pdf_page_index_map_and_total_pages_sanitization() -> None:
+    from essay_ui.sources_model import SourcesViewPayload, build_sources_view
+
+    # Backward-compatible defaults when omitted
+    default_payload = build_sources_view(
+        evidence=_sample_evidence(),
+        active_essay_id="URB7010-1",
+    )
+    by_default = {card.source_id: card for card in default_payload.sources}
+    assert dict(by_default["S1"].pdf_page_index_map) == {}
+    assert by_default["S1"].pdf_total_pages is None
+    assert default_payload.ai_use_declaration is None
+
+    # Valid mappings + fail-closed checks for missing, retracted, and invalid inputs
+    payload = build_sources_view(
+        evidence=_sample_evidence(),
+        pdf_page_index_maps_by_id={
+            "S1": {"214": 3, "215\u202e": 4, "bad_zero": 0, "bad_neg": -2, "too_high": 99},
+            "S2": {"45": 2.5},  # type: ignore[dict-item]
+            "S3": {"1": 1},  # retracted -> must fail closed
+            "S4": {"8": 2},  # marked missing_pdf -> must fail closed
+        },
+        pdf_total_pages_by_id={
+            "S1": 18,
+            "S2": True,  # type: ignore[dict-item]
+            "S3": 10,
+            "S4": 5,
+        },
+        missing_pdf_ids={"S4"},
+        active_essay_id="URB7010-1",
+    )
+    by_id = {card.source_id: card for card in payload.sources}
+
+    assert dict(by_id["S1"].pdf_page_index_map) == {"214": 3, "215": 4}
+    assert by_id["S1"].pdf_total_pages == 18
+    assert dict(by_id["S2"].pdf_page_index_map) == {}
+    assert by_id["S2"].pdf_total_pages is None
+    assert dict(by_id["S3"].pdf_page_index_map) == {}
+    assert by_id["S3"].pdf_total_pages is None
+    assert dict(by_id["S4"].pdf_page_index_map) == {}
+    assert by_id["S4"].pdf_total_pages is None
+
+    serialized = payload.to_dict()
+    _assert_no_floats(serialized)
+    roundtripped = SourcesViewPayload.from_dict(serialized)
+    rt_by_id = {card.source_id: card for card in roundtripped.sources}
+    assert dict(rt_by_id["S1"].pdf_page_index_map) == {"214": 3, "215": 4}
+    assert rt_by_id["S1"].pdf_total_pages == 18
+
+    # Legacy serialized payload without new keys still parses cleanly
+    legacy = dict(serialized)
+    legacy.pop("ai_use_declaration", None)
+    for src in legacy["sources"]:
+        src.pop("pdf_page_index_map", None)
+        src.pop("pdf_total_pages", None)
+    parsed_legacy = SourcesViewPayload.from_dict(legacy)
+    assert parsed_legacy.ai_use_declaration is None
+    assert dict(parsed_legacy.sources[0].pdf_page_index_map) == {}
+    assert parsed_legacy.sources[0].pdf_total_pages is None
+
+
+def test_sources_view_ai_use_declaration_sanitization_and_roundtrip() -> None:
+    from essay_ui.sources_model import SourcesViewPayload, build_sources_view
+
+    sha_leak = "deadbeef" * 8
+    raw_decl: dict[str, Any] = {
+        "essay_id": "URB7010-1\u202e",
+        "question": (
+            f"Evaluate /Users/alice/Documents/brief.pdf and C:\\Users\\bob\\notes.txt {sha_leak} policy."
+        ),
+        "genre": "essay",
+        "body_words": 1050,
+        "statement": (
+            "I used Essay Writer, a local academic planning and verification assistant, "
+            f"while preparing this essay\x07 (1050 words). Path /Users/alice/secret.pdf {sha_leak}"
+        ),
+        "stages_assisted": ["assignment_planning", "source_verification\u202e"],
+        "opened_pdf_count": 4,
+        "cited_source_count": 3,
+        "checkpoints_approved": ["plan_approved", "final_draft_approved"],
+        "student_voice_notes_used": 2,
+        "review_passed": True,
+        "student_approved": True,
+        "unverified_citations_exported": 0,
+    }
+    payload = build_sources_view(
+        evidence={"records": []},
+        active_essay_id="URB7010-1",
+        ai_use_declaration=raw_decl,
+    )
+    decl = payload.ai_use_declaration
+    assert decl is not None
+    assert decl["essay_id"] == "URB7010-1"
+    assert "/Users/alice" not in decl["question"]
+    assert "C:\\Users\\bob" not in decl["question"]
+    assert sha_leak not in decl["question"]
+    assert "assistant" in decl["statement"]
+    assert "/Users/alice" not in decl["statement"]
+    assert sha_leak not in decl["statement"]
+    assert "\x07" not in decl["statement"]
+    assert "\u202e" not in json.dumps(decl)
+    assert decl["body_words"] == 1050
+    assert decl["stages_assisted"] == ["assignment_planning", "source_verification"]
+    assert decl["unverified_citations_exported"] == 0
+
+    serialized = payload.to_dict()
+    _assert_no_floats(serialized)
+    roundtripped = SourcesViewPayload.from_dict(serialized)
+    assert roundtripped.ai_use_declaration == decl
+
+    # Float in declaration fails closed to None
+    bad_float_decl = dict(raw_decl, body_words=1050.5)
+    bad_payload = build_sources_view(
+        evidence={"records": []},
+        active_essay_id="URB7010-1",
+        ai_use_declaration=bad_float_decl,
+    )
+    assert bad_payload.ai_use_declaration is None
+
+    # Empty statement fails closed to None
+    empty_stmt_payload = build_sources_view(
+        evidence={"records": []},
+        active_essay_id="URB7010-1",
+        ai_use_declaration=dict(raw_decl, statement="   "),
+    )
+    assert empty_stmt_payload.ai_use_declaration is None
+
+
+def test_sources_view_pdf_page_map_dedup_lru_cache_invalidation_and_size_cap(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf, setup_workspace
+
+    from essay_writer.domain.ir import (
+        AssignmentContract,
+        CoverSpec,
+        EvidenceCatalog,
+        EvidenceRecord,
+        RubricRow,
+        WordBand,
+    )
+    from essay_writer.engine import evidence_verify
+    from essay_writer.engine.ui_sources import load_sources_view_state
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace.fingerprint import file_sha256
+    from essay_writer.workspace.paths import sequence_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    essay_id = "CAC9001-1"
+    seq_folder = sequence_dir("CAC9001", 1)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    pdf_v1 = make_standard_pdf(
+        [
+            [
+                "Journal of Urban Transport",
+                "This content downloaded from 198.51.100.1 on Mon, 01 Jan 2024",
+                "All use subject to https://about.jstor.org/terms",
+            ],
+            ["214", "First page of transit pricing evidence."],
+            ["215", "Second page of transit pricing evidence."],
+        ]
+    )
+    pdf_path = sources_dir / "shared.pdf"
+    pdf_path.write_bytes(pdf_v1)
+    sha_v1 = file_sha256(pdf_path)
+
+    store = SequenceStore(essay_id)
+    store.initialize()
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question="Evaluate urban transit policy.",
+            referencing_style="apa7",
+            word_band=WordBand(min_words=800, target_words=1000, max_words=1200),
+            cover_spec=CoverSpec(required_fields=("module_code",), optional_fields=()),
+            required_headings=("Introduction", "Conclusion"),
+            rubric_criteria=(
+                RubricRow(
+                    criterion="Evidence",
+                    weight_percent=50.0,
+                    top_band_description="Grounded in verified sources.",
+                ),
+            ),
+            gather_floor=1,
+        )
+    )
+    # S1 and S2 reference the exact same verified PDF; S3 references it with a tampered hash.
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Shared Paper Copy A",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/shared.pdf",
+                    file_sha256=sha_v1,
+                    printed_pages=("214", "215"),
+                ),
+                EvidenceRecord(
+                    source_id="S2",
+                    title="Shared Paper Copy B",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/shared.pdf",
+                    file_sha256=sha_v1,
+                    printed_pages=("214", "215"),
+                ),
+                EvidenceRecord(
+                    source_id="S3",
+                    title="Shared Paper Wrong Hash",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/shared.pdf",
+                    file_sha256="0" * 64,
+                    printed_pages=("214",),
+                ),
+            )
+        )
+    )
+
+    real_extract = evidence_verify.extract_printed_page_index_map_and_total
+    calls: list[Path] = []
+
+    def _counting_extract(
+        path: Path, *, essay_id: str | None = None
+    ) -> tuple[dict[str, tuple[int, int]], int]:
+        calls.append(Path(path))
+        return real_extract(path, essay_id=essay_id)
+
+    monkeypatch.setattr(
+        evidence_verify, "extract_printed_page_index_map_and_total", _counting_extract
+    )
+
+    entries_before = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+
+    # First call: duplicate S1/S2 locators deduplicated -> exactly 1 PDF extraction.
+    state1 = load_sources_view_state(essay_id=essay_id)
+    assert len(calls) == 1
+    by_sid1 = {c.source_id: c for c in state1.payload.sources}
+    assert dict(by_sid1["S1"].pdf_page_index_map) == {"214": 2, "215": 3}
+    assert by_sid1["S1"].pdf_total_pages == 3
+    assert dict(by_sid1["S2"].pdf_page_index_map) == {"214": 2, "215": 3}
+    assert by_sid1["S2"].pdf_total_pages == 3
+    assert dict(by_sid1["S3"].pdf_page_index_map) == {}
+    assert by_sid1["S3"].pdf_total_pages is None
+
+    # Second poll on unchanged PDF: hits process-local LRU cache -> still 1 extraction total.
+    state2 = load_sources_view_state(essay_id=essay_id)
+    assert len(calls) == 1
+    by_sid2 = {c.source_id: c for c in state2.payload.sources}
+    assert dict(by_sid2["S1"].pdf_page_index_map) == {"214": 2, "215": 3}
+    assert by_sid2["S1"].pdf_total_pages == 3
+    assert {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")} == entries_before
+
+    # Modifying PDF invalidates cache and reflects updated page map and total pages.
+    pdf_v2 = make_standard_pdf(
+        [
+            [
+                "Journal of Urban Transport",
+                "This content downloaded from 198.51.100.1 on Mon, 01 Jan 2024",
+                "All use subject to https://about.jstor.org/terms",
+            ],
+            ["214", "First page of transit pricing evidence."],
+            ["215", "Second page of transit pricing evidence."],
+            ["216", "Third page added in revised PDF."],
+        ]
+    )
+    pdf_path.write_bytes(pdf_v2)
+    sha_v2 = file_sha256(pdf_path)
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Shared Paper Copy A",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/shared.pdf",
+                    file_sha256=sha_v2,
+                    printed_pages=("214", "215", "216"),
+                ),
+            )
+        )
+    )
+    state3 = load_sources_view_state(essay_id=essay_id)
+    assert len(calls) == 2
+    by_sid3 = {c.source_id: c for c in state3.payload.sources}
+    assert dict(by_sid3["S1"].pdf_page_index_map) == {"214": 2, "215": 3, "216": 4}
+    assert by_sid3["S1"].pdf_total_pages == 4
+
+    # Oversized PDF exceeding MAX_PAGE_IMAGE_PDF_BYTES fails closed without parsing.
+    monkeypatch.setattr(evidence_verify, "MAX_PAGE_IMAGE_PDF_BYTES", 64)
+    state_over = load_sources_view_state(essay_id=essay_id)
+    assert len(calls) == 2
+    by_over = {c.source_id: c for c in state_over.payload.sources}
+    assert dict(by_over["S1"].pdf_page_index_map) == {}
+    assert by_over["S1"].pdf_total_pages is None

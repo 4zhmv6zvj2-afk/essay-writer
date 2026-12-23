@@ -1537,3 +1537,270 @@ def test_ui_sources_state_decision_checks_end_to_end_readonly_and_fail_closed(
     assert dc_float["pdf_page_check"] is None
     assert not (seq_folder / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
     assert not (seq_folder / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
+
+
+def test_sources_state_projects_verified_pdf_page_maps_and_compiled_ai_declaration_readonly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.domain.ir import StudentSeedNote
+    from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    setup_workspace(tmp_path, monkeypatch)
+    essay_id = "DEC9001-1"
+    seq_folder = sequence_dir("DEC9001", 1)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 5-page PDF: publisher cover sheet (1), printed pages 214/215/216 (2/3/4), appendix (5).
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "Journal of Urban Transport",
+                "This content downloaded from 198.51.100.1 on Mon, 01 Jan 2024",
+                "All use subject to https://about.jstor.org/terms",
+            ],
+            ["214", "Congestion pricing lowered peak journey times across twelve corridors."],
+            ["215", "Equity rebates offset commuter fares in lower-income districts."],
+            ["216", "Bus headway reliability rose steadily over three years."],
+            ["Appendix", "Unnumbered supplementary table."],
+        ]
+    )
+    verified_pdf = sources_dir / "verified.pdf"
+    verified_pdf.write_bytes(pdf_bytes)
+    verified_sha = file_sha256(verified_pdf)
+
+    tampered_pdf = sources_dir / "tampered.pdf"
+    tampered_pdf.write_bytes(pdf_bytes)
+
+    outside_pdf = tmp_path / "outside-secret.pdf"
+    outside_pdf.write_bytes(pdf_bytes)
+    symlink_pdf = sources_dir / "symlinked.pdf"
+    symlink_pdf.symlink_to(outside_pdf)
+
+    txt_file = sources_dir / "notes.txt"
+    txt_file.write_text("Plain text field notes.", encoding="utf-8")
+
+    fake_pdf = sources_dir / "fake.pdf"
+    fake_pdf.write_text("Not actually a PDF document.", encoding="utf-8")
+
+    sha_leak = "abcdef01" * 8
+    store = SequenceStore(essay_id)
+    store.initialize()
+    c_sha = store.save_contract(
+        _make_contract(
+            question=(
+                f"Evaluate transit policy from /Users/alice/private/brief.pdf "
+                f"alice@example.com {sha_leak}\u202e."
+            ),
+            referencing_style="apa7",
+        )
+    )
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Verified Transit Pricing Paper",
+                authors=("Smith, Alice",),
+                year="2024",
+                locator="sources/verified.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214", "215", "216"),
+                quotes=("Congestion pricing lowered peak journey times across twelve corridors.",),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Retracted Paper",
+                authors=("Jones, Bob",),
+                year="2023",
+                locator="sources/verified.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214",),
+                retracted=True,
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Tampered Paper",
+                authors=("Lee, Cara",),
+                year="2023",
+                locator="sources/tampered.pdf",
+                file_sha256="0" * 64,
+                printed_pages=("214",),
+            ),
+            EvidenceRecord(
+                source_id="S4",
+                title="Symlinked Paper",
+                authors=("Patel, Dev",),
+                year="2022",
+                locator="sources/symlinked.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214",),
+            ),
+            EvidenceRecord(
+                source_id="S5",
+                title="Missing Paper",
+                authors=("Kim, Eva",),
+                year="2022",
+                locator="sources/missing.pdf",
+                file_sha256=verified_sha,
+            ),
+            EvidenceRecord(
+                source_id="S6",
+                title="Text Notes",
+                authors=("Ng, Finn",),
+                year="2021",
+                locator="sources/notes.txt",
+                file_sha256=file_sha256(txt_file),
+            ),
+            EvidenceRecord(
+                source_id="S7",
+                title="Fake PDF",
+                authors=("Rao, Gia",),
+                year="2021",
+                locator="sources/fake.pdf",
+                file_sha256=file_sha256(fake_pdf),
+            ),
+        )
+    )
+    e_sha = store.save_evidence(evidence)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Congestion pricing improves bus reliability.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Peak journey times fell.",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page="214",
+                            quote_or_fact="lowered peak journey times",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    sec1 = parse_section_markdown(
+        section_id="sec-1",
+        heading="Introduction",
+        body_markdown="Congestion pricing lowered peak journey times across corridors [@S1, p. 214].",
+    )
+    ms = store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=essay_id,
+            revision=1,
+            contract_sha256=c_sha,
+            evidence_sha256=e_sha,
+            title="Urban Transit Pricing Review",
+            sections=(sec1,),
+            seed_notes=(
+                StudentSeedNote(
+                    note_id="N1",
+                    section_id="sec-1",
+                    kind="bullet",
+                    raw_text="Highlight equitable rebates for commuters.",
+                ),
+            ),
+        )
+    )
+
+    # 1. Before compile: verified PDF page maps present; ai_use_declaration is None; zero disk writes.
+    db_path = seq_folder / SEQUENCE_DB_NAME
+    db_before = db_path.read_bytes()
+    entries_before = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+
+    res_uncompiled = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
+    assert res_uncompiled.is_error is False
+    assert res_uncompiled.structured_content is not None
+    data_uncompiled = res_uncompiled.structured_content["data"]
+    _assert_no_floats(data_uncompiled)
+
+    assert data_uncompiled["ai_use_declaration"] is None
+    by_sid = {src["source_id"]: src for src in data_uncompiled["sources"]}
+    assert by_sid["S1"]["pdf_page_index_map"] == {"214": 2, "215": 3, "216": 4}
+    assert by_sid["S1"]["pdf_total_pages"] == 5
+    for bad_sid in ("S2", "S3", "S4", "S5", "S6", "S7"):
+        assert by_sid[bad_sid]["pdf_page_index_map"] == {}, bad_sid
+        assert by_sid[bad_sid]["pdf_total_pages"] is None, bad_sid
+
+    assert {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")} == entries_before
+    assert not (seq_folder / "extracted-text").exists()
+    assert not (sources_dir / "pdf-read-gaps.json").exists()
+    assert db_path.read_bytes() == db_before
+
+    # 2. After review + approval + compile + archive: deterministic ai_use_declaration projected cleanly.
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=ms.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
+            examiner_summary="Well-grounded.",
+            claim_support_notes=(),
+        )
+    )
+    store.approve_draft_for_compile(ms.ir_sha256, actor="student")
+    store.record_compiled(ms.ir_sha256, deliverables={}, deliverable_hashes={})
+    store.mark_version_archived(ms.ir_sha256, actor="system")
+
+    db_archived_before = db_path.read_bytes()
+    archived_entries_before = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+
+    # Enforce OS-level read-only directory mode on POSIX to prove zero writes on archived versions.
+    orig_seq_mode = seq_folder.stat().st_mode
+    orig_src_mode = sources_dir.stat().st_mode
+    try:
+        if os.name != "nt":
+            os.chmod(sources_dir, stat.S_IRUSR | stat.S_IXUSR)
+            os.chmod(seq_folder, stat.S_IRUSR | stat.S_IXUSR)
+        res_compiled = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": essay_id})
+    finally:
+        if os.name != "nt":
+            os.chmod(seq_folder, orig_seq_mode)
+            os.chmod(sources_dir, orig_src_mode)
+    assert res_compiled.is_error is False
+    assert res_compiled.structured_content is not None
+    data_compiled = res_compiled.structured_content["data"]
+    _assert_no_floats(data_compiled)
+
+    decl = data_compiled["ai_use_declaration"]
+    assert decl is not None
+    assert decl["essay_id"] == essay_id
+    assert decl["genre"] == "essay"
+    assert decl["body_words"] > 0
+    assert decl["opened_pdf_count"] == 6  # S1, S3, S4, S5, S6, S7 (non-retracted)
+    assert decl["cited_source_count"] == 1
+    assert decl["student_voice_notes_used"] == 1
+    assert decl["review_passed"] is True
+    assert decl["student_approved"] is True
+    assert decl["unverified_citations_exported"] == 0
+    assert "Essay Writer" in decl["statement"]
+    assert "verification assistant" in decl["statement"]
+    assert "final_draft_approved" in decl["checkpoints_approved"]
+    assert "independent_review_passed" in decl["checkpoints_approved"]
+    assert "plan_approved" in decl["checkpoints_approved"]
+    assert "/Users/alice" not in decl["question"]
+    assert "alice@example.com" not in decl["question"]
+    assert sha_leak not in decl["question"]
+    assert "\u202e" not in json.dumps(decl)
+
+    # Zero disk writes inside archived essay directory
+    assert {
+        p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")
+    } == archived_entries_before
+    assert not (seq_folder / "extracted-text").exists()
+    assert db_path.read_bytes() == db_archived_before
+
+    # 3. Security bypass probe: symlinked ancestor above base_dir must be rejected.
+    sym_parent = tmp_path / "sym-parent"
+    sym_parent.symlink_to(seq_folder.parent)
+    sym_base = sym_parent / seq_folder.name
+    sym_maps, sym_totals = load_verified_pdf_ui_page_maps(essay_id, evidence, base_dir=sym_base)
+    assert sym_maps == {}
+    assert sym_totals == {}

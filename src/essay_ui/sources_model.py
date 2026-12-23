@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Final, Literal, Protocol
 
 from essay_ui.activity_model import ActivityViewPayload
@@ -81,6 +82,24 @@ _AUDIT_STAGE_ORDER: Final[tuple[str, ...]] = (
 )
 _HEX_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-f]{8,}\Z")
 _MAX_AUDIT_TOKEN_CHARS: Final[int] = 128
+_MAX_PDF_PAGE_INDEX_ENTRIES: Final[int] = 1024
+_MAX_PDF_PAGE_NUMBER: Final[int] = 10_000
+_MAX_PDF_PAGE_LABEL_CHARS: Final[int] = 32
+_MAX_DECLARATION_QUESTION_CHARS: Final[int] = 1_000
+_MAX_DECLARATION_STATEMENT_CHARS: Final[int] = 2_000
+_MAX_DECLARATION_LIST_ITEMS: Final[int] = 16
+_VALID_DECLARATION_GENRES: Final[frozenset[str]] = frozenset(
+    {"essay", "report", "reflective_diary"}
+)
+_DECL_LOCAL_PATH_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:(?:/(?:private|System/Volumes/Data))?/(?:Users|home|Volumes)/[^\s\"'`,;}\])<>\\]+|"
+    r"[A-Za-z]:[\\/][^\s\"'`,;}\])<>]+|"
+    r"\\\\[A-Za-z0-9._-]+[\\/][^\s\"'`,;}\])<>]+)",
+    re.IGNORECASE,
+)
+_DECL_HEX_HASH_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?<![0-9A-Za-z])[0-9a-fA-F]{32,}(?![0-9A-Za-z])"
+)
 _UI_LANGUAGE_CANONICAL: Final[dict[str, str]] = {
     "en": "en",
     "zh-hk": "zh-HK",
@@ -261,6 +280,8 @@ class SourceCardView:
     decision_verdicts: SourceDecisionVerdicts | None = None
     translated_title: str = ""
     summary_localized: str = ""
+    pdf_page_index_map: Mapping[str, int] = field(default_factory=lambda: MappingProxyType({}))
+    pdf_total_pages: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -290,6 +311,8 @@ class SourceCardView:
             ),
             "translated_title": self.translated_title,
             "summary_localized": self.summary_localized,
+            "pdf_page_index_map": dict(self.pdf_page_index_map),
+            "pdf_total_pages": self.pdf_total_pages,
         }
 
 
@@ -368,6 +391,7 @@ class SourcesViewPayload:
     can_trash_archived: bool = False
     trash_scope: str = ""
     trash_state_sha256: str = ""
+    ai_use_declaration: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -396,6 +420,14 @@ class SourcesViewPayload:
             "can_trash_archived": self.can_trash_archived,
             "trash_scope": self.trash_scope,
             "trash_state_sha256": self.trash_state_sha256,
+            "ai_use_declaration": (
+                {
+                    k: list(v) if isinstance(v, list) else v
+                    for k, v in self.ai_use_declaration.items()
+                }
+                if self.ai_use_declaration is not None
+                else None
+            ),
         }
 
     @classmethod
@@ -440,12 +472,25 @@ class SourcesViewPayload:
                 status = "planned"
             else:
                 status = "unused"
+            is_retracted = bool(m.get("retracted", False))
+            is_missing = bool(m.get("missing_pdf", False))
+            raw_total = (
+                None if (is_retracted or is_missing) else _coerce_pos_int(m.get("pdf_total_pages"))
+            )
+            raw_page_map = (
+                MappingProxyType({})
+                if (is_retracted or is_missing)
+                else _coerce_pdf_page_index_map(
+                    m.get("pdf_page_index_map"),
+                    total_pages=raw_total,
+                )
+            )
             sources_out.append(
                 SourceCardView(
                     source_id=sid,
                     status=status,
-                    retracted=bool(m.get("retracted", False)),
-                    missing_pdf=bool(m.get("missing_pdf", False)),
+                    retracted=is_retracted,
+                    missing_pdf=is_missing,
                     pdf_file_uri=_validate_pdf_file_uri(m.get("pdf_file_uri")),
                     title=_str(m.get("title")).strip(),
                     authors=_str_tuple(m.get("authors")),
@@ -461,6 +506,8 @@ class SourcesViewPayload:
                     review_notes=(),
                     quotes=_str_tuple(m.get("quotes")),
                     printed_pages=_str_tuple(m.get("printed_pages")),
+                    pdf_page_index_map=raw_page_map,
+                    pdf_total_pages=raw_total,
                 )
             )
         return cls(
@@ -487,6 +534,7 @@ class SourcesViewPayload:
             can_trash_archived=can_trash,
             trash_scope=trash_scope if can_trash else "",
             trash_state_sha256=trash_sha if can_trash else "",
+            ai_use_declaration=_coerce_ai_use_declaration(raw.get("ai_use_declaration")),
         )
 
 
@@ -1152,6 +1200,96 @@ def _coerce_nonneg_int(raw: object) -> int | None:
     return raw
 
 
+def _coerce_pos_int(raw: object, *, max_value: int = _MAX_PDF_PAGE_NUMBER) -> int | None:
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1 or raw > max_value:
+        return None
+    return raw
+
+
+def _coerce_pdf_page_index_map(
+    raw: object,
+    *,
+    total_pages: int | None = None,
+) -> Mapping[str, int]:
+    if not isinstance(raw, Mapping) or _has_any_float(raw):
+        return MappingProxyType({})
+    out: dict[str, int] = {}
+    for raw_key, raw_val in raw.items():
+        if not isinstance(raw_key, str):
+            continue
+        label = _strip_control_and_bidi(raw_key).strip()
+        if not label or len(label) > _MAX_PDF_PAGE_LABEL_CHARS:
+            continue
+        page_num = _coerce_pos_int(raw_val)
+        if page_num is None:
+            continue
+        if total_pages is not None and page_num > total_pages:
+            continue
+        out[label] = page_num
+        if len(out) >= _MAX_PDF_PAGE_INDEX_ENTRIES:
+            break
+    return MappingProxyType(out)
+
+
+def _clean_declaration_text(raw: object, *, max_chars: int) -> str:
+    if not isinstance(raw, str):
+        return ""
+    bounded = _strip_control_and_bidi(raw[: max(max_chars * 4, 2048)])
+    cleaned = _DECL_LOCAL_PATH_RE.sub("", bounded)
+    cleaned = _DECL_HEX_HASH_RE.sub("", cleaned)
+    collapsed = " ".join(cleaned.split()).strip()
+    if len(collapsed) > max_chars:
+        return f"{collapsed[: max_chars - 1].rstrip()}…"
+    return collapsed
+
+
+def _clean_declaration_token_list(raw: object) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in _as_seq(raw):
+        if not isinstance(item, str):
+            continue
+        token = _strip_control_and_bidi(item).strip()
+        if not token or len(token) > 64 or token in seen:
+            continue
+        seen.add(token)
+        out.append(token)
+        if len(out) >= _MAX_DECLARATION_LIST_ITEMS:
+            break
+    return out
+
+
+def _coerce_ai_use_declaration(raw: object) -> dict[str, Any] | None:
+    if raw is None or not isinstance(raw, Mapping) or _has_any_float(raw):
+        return None
+    statement = _clean_declaration_text(
+        raw.get("statement"), max_chars=_MAX_DECLARATION_STATEMENT_CHARS
+    )
+    if not statement:
+        return None
+    raw_genre = _strip_control_and_bidi(_str(raw.get("genre"))).strip().casefold()
+    genre = raw_genre if raw_genre in _VALID_DECLARATION_GENRES else "essay"
+    return {
+        "essay_id": _clean_declaration_text(raw.get("essay_id"), max_chars=128),
+        "question": _clean_declaration_text(
+            raw.get("question"), max_chars=_MAX_DECLARATION_QUESTION_CHARS
+        ),
+        "genre": genre,
+        "body_words": _coerce_nonneg_int(raw.get("body_words")) or 0,
+        "statement": statement,
+        "stages_assisted": _clean_declaration_token_list(raw.get("stages_assisted")),
+        "opened_pdf_count": _coerce_nonneg_int(raw.get("opened_pdf_count")) or 0,
+        "cited_source_count": _coerce_nonneg_int(raw.get("cited_source_count")) or 0,
+        "checkpoints_approved": _clean_declaration_token_list(raw.get("checkpoints_approved")),
+        "student_voice_notes_used": _coerce_nonneg_int(raw.get("student_voice_notes_used")) or 0,
+        "review_passed": bool(raw.get("review_passed", False)),
+        "student_approved": bool(raw.get("student_approved", False)),
+        "unverified_citations_exported": (
+            _coerce_nonneg_int(raw.get("unverified_citations_exported")) or 0
+        ),
+    }
+
+
 def _coerce_source_decision_verdicts(raw: object) -> SourceDecisionVerdicts | None:
     if raw is None or _has_any_float(raw):
         return None
@@ -1191,6 +1329,8 @@ def build_sources_view(
     short_citations_by_id: Mapping[str, str] | None = None,
     pdf_file_uris_by_id: Mapping[str, str | None] | None = None,
     missing_pdf_ids: Collection[str] | None = None,
+    pdf_page_index_maps_by_id: Mapping[str, Mapping[str, int]] | None = None,
+    pdf_total_pages_by_id: Mapping[str, int | None] | None = None,
     active_essay_id: str | None = None,
     phase: str = "",
     referencing_style: str | None = None,
@@ -1203,6 +1343,7 @@ def build_sources_view(
     can_trash_archived: bool = False,
     trash_scope: str = "",
     trash_state_sha256: str = "",
+    ai_use_declaration: Mapping[str, Any] | None = None,
 ) -> SourcesViewPayload:
     """Build a JSON-safe Sources & Citations view model from IR mappings or models."""
     contract_map = _as_mapping(contract)
@@ -1276,6 +1417,8 @@ def build_sources_view(
     refs_map = formatted_references_by_id or {}
     short_map = short_citations_by_id or {}
     uris_map = pdf_file_uris_by_id or {}
+    page_maps = pdf_page_index_maps_by_id or {}
+    total_pages_map = pdf_total_pages_by_id or {}
     verdicts_map = decision_verdicts_by_id or {}
     missing_set = frozenset(missing_pdf_ids) if missing_pdf_ids is not None else frozenset()
 
@@ -1321,13 +1464,25 @@ def build_sources_view(
             review_is_current=review_is_current,
         )
         decision_verdicts = _coerce_source_decision_verdicts(verdicts_map.get(sid))
+        is_retracted = bool(rec.get("retracted", False))
         is_missing = sid in missing_set
         pdf_uri = None if is_missing else _validate_pdf_file_uri(uris_map.get(sid))
+        pdf_total_pages = (
+            None if (is_missing or is_retracted) else _coerce_pos_int(total_pages_map.get(sid))
+        )
+        pdf_page_index_map = (
+            MappingProxyType({})
+            if (is_missing or is_retracted)
+            else _coerce_pdf_page_index_map(
+                page_maps.get(sid),
+                total_pages=pdf_total_pages,
+            )
+        )
         cards.append(
             SourceCardView(
                 source_id=sid,
                 status=status,
-                retracted=bool(rec.get("retracted", False)),
+                retracted=is_retracted,
                 missing_pdf=is_missing,
                 pdf_file_uri=pdf_uri,
                 title=_str(rec.get("title")).strip(),
@@ -1360,6 +1515,8 @@ def build_sources_view(
                     if use_localized
                     else ""
                 ),
+                pdf_page_index_map=pdf_page_index_map,
+                pdf_total_pages=pdf_total_pages,
             )
         )
 
@@ -1414,4 +1571,5 @@ def build_sources_view(
         can_trash_archived=bool(can_trash_archived),
         trash_scope=trash_scope if trash_scope in {"module", "version"} else "",
         trash_state_sha256=trash_state_sha256 if len(trash_state_sha256) == 64 else "",
+        ai_use_declaration=_coerce_ai_use_declaration(ai_use_declaration),
     )

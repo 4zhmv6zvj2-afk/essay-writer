@@ -1272,3 +1272,454 @@ def test_canonical_rendered_body_word_count_matches_draft_gate_and_cover(
         assert draft_total == 10
     else:
         assert draft_total == 14
+
+
+def test_draft_model_citation_ref_pdf_page_fields_and_sanitization() -> None:
+    from essay_ui import DraftCitationRef
+
+    # Backward-compatible construction without new fields
+    legacy_ref = DraftCitationRef(
+        source_id="S1",
+        formatted="(Smith, 2024, p. 214)",
+        page="214",
+        title="Transit Paper",
+        summary="",
+        excerpt="Excerpt.",
+    )
+    assert legacy_ref.pdf_page_index is None
+    assert legacy_ref.pdf_total_pages is None
+    assert legacy_ref.to_dict()["pdf_page_index"] is None
+    assert legacy_ref.to_dict()["pdf_total_pages"] is None
+
+    payload = build_draft_view(
+        active_essay_id="URB7010-1",
+        paragraphs=[
+            {
+                "section_id": "sec-1",
+                "section_index": 1,
+                "section_heading": "Intro",
+                "paragraph_index": 1,
+                "sentences": [
+                    {
+                        "section_id": "sec-1",
+                        "section_index": 1,
+                        "section_heading": "Intro",
+                        "sentence_id": "s1",
+                        "paragraph_index": 1,
+                        "sentence_index": 1,
+                        "prose_text": "Valid and invalid refs.",
+                        "display_text": "Valid and invalid refs.",
+                        "citations": [
+                            {
+                                "source_id": "S1",
+                                "formatted": "(Smith, 2024, p. 214)",
+                                "page": "214",
+                                "title": "Paper",
+                                "summary": "",
+                                "excerpt": "",
+                                "pdf_page_index": 3,
+                                "pdf_total_pages": 18,
+                            },
+                            {
+                                "source_id": "S2",
+                                "formatted": "(Bad, 2024, p. 5)",
+                                "page": "5",
+                                "title": "Bad float",
+                                "summary": "",
+                                "excerpt": "",
+                                "pdf_page_index": 3.5,
+                                "pdf_total_pages": True,
+                            },
+                            {
+                                "source_id": "S3",
+                                "formatted": "(Overflow, 2024, p. 99)",
+                                "page": "99",
+                                "title": "Page exceeds total",
+                                "summary": "",
+                                "excerpt": "",
+                                "pdf_page_index": 20,
+                                "pdf_total_pages": 18,
+                            },
+                        ],
+                    }
+                ],
+            }
+        ],
+    )
+    cites = payload.paragraphs[0].sentences[0].citations
+    assert cites[0].pdf_page_index == 3
+    assert cites[0].pdf_total_pages == 18
+    assert cites[1].pdf_page_index is None
+    assert cites[1].pdf_total_pages is None
+    assert cites[2].pdf_page_index is None
+    assert cites[2].pdf_total_pages is None
+
+
+def test_draft_state_resolves_pdf_page_index_and_total_pages_readonly(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    del ws
+    essay_id = "URB7090-1"
+    seq_folder = sequence_dir("URB7090", 1)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 5-page PDF: cover sheet (page 1), printed pages 214/215/216 (pages 2/3/4), appendix (page 5).
+    pdf_bytes = make_standard_pdf(
+        [
+            ["Journal of Urban Transport", "Downloaded cover sheet"],
+            [
+                "214",
+                "Congestion pricing reduced peak delays across central metropolitan bus routes.",
+            ],
+            [
+                "215",
+                "Targeted commuter rebates protected lower-income travellers from regressive impacts.",
+            ],
+            [
+                "216",
+                "Long-run modal shift increased bus reliability over three consecutive years.",
+            ],
+            ["Appendix A", "Supplementary methodological note without printed folio."],
+        ]
+    )
+    verified_pdf = sources_dir / "verified.pdf"
+    verified_pdf.write_bytes(pdf_bytes)
+    verified_sha = file_sha256(verified_pdf)
+
+    tampered_pdf = sources_dir / "tampered.pdf"
+    tampered_pdf.write_bytes(pdf_bytes)
+
+    outside_pdf = tmp_path / "outside-secret.pdf"
+    outside_pdf.write_bytes(pdf_bytes)
+    symlink_pdf = sources_dir / "symlinked.pdf"
+    symlink_pdf.symlink_to(outside_pdf)
+
+    txt_source = sources_dir / "notes.txt"
+    txt_source.write_text("Plain text notes page 214.", encoding="utf-8")
+
+    store = SequenceStore(essay_id)
+    store.initialize()
+    c_sha = store.save_contract(_make_contract())
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Verified Transit Pricing Study",
+                authors=("Smith, Alice",),
+                year="2024",
+                locator="sources/verified.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214", "215", "216"),
+            ),
+            EvidenceRecord(
+                source_id="S2",
+                title="Retracted Study",
+                authors=("Jones, Bob",),
+                year="2023",
+                locator="sources/verified.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214",),
+                retracted=True,
+            ),
+            EvidenceRecord(
+                source_id="S3",
+                title="Tampered PDF",
+                authors=("Lee, Cara",),
+                year="2022",
+                locator="sources/tampered.pdf",
+                file_sha256="0" * 64,
+                printed_pages=("214",),
+            ),
+            EvidenceRecord(
+                source_id="S4",
+                title="Symlinked PDF",
+                authors=("Patel, Dev",),
+                year="2022",
+                locator="sources/symlinked.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214",),
+            ),
+            EvidenceRecord(
+                source_id="S5",
+                title="Missing PDF",
+                authors=("Kim, Eva",),
+                year="2021",
+                locator="sources/missing.pdf",
+                file_sha256=verified_sha,
+                printed_pages=("214",),
+            ),
+            EvidenceRecord(
+                source_id="S6",
+                title="Text Notes",
+                authors=("Ng, Finn",),
+                year="2021",
+                locator="sources/notes.txt",
+                file_sha256=file_sha256(txt_source),
+            ),
+        )
+    )
+    e_sha = store.save_evidence(evidence)
+    ms = ManuscriptIR(
+        sequence_id=essay_id,
+        revision=1,
+        contract_sha256=c_sha,
+        evidence_sha256=e_sha,
+        title="Transit Policy Evaluation",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s-single",
+                            text="Single page citation [@S1, p. 214].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1", page="214", raw_marker="[@S1, p. 214]"
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-prefixed",
+                            text="Prefixed page citation [@S1, p. 215].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1", page="p. 215", raw_marker="[@S1, p. 215]"
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-range-hyphen",
+                            text="Hyphen range citation [@S1, pp. 214-216].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="214-216",
+                                    raw_marker="[@S1, pp. 214-216]",
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-range-endash",
+                            text="En-dash prefixed range citation [@S1, pp. 215–216].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="pp. 215–216",
+                                    raw_marker="[@S1, pp. 215–216]",
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-unmapped",
+                            text="Unmapped and pageless citations [@S1, p. 999; @S1].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1", page="999", raw_marker="[@S1, p. 999]"
+                                ),
+                                CitationAnchor(source_id="S1", page=None, raw_marker="[@S1]"),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-unverified",
+                            text=(
+                                "Unverified sources [@S2, p. 214; @S3, p. 214; "
+                                "@S4, p. 214; @S5, p. 214; @S6, p. 214]."
+                            ),
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S2", page="214", raw_marker="[@S2, p. 214]"
+                                ),
+                                CitationAnchor(
+                                    source_id="S3", page="214", raw_marker="[@S3, p. 214]"
+                                ),
+                                CitationAnchor(
+                                    source_id="S4", page="214", raw_marker="[@S4, p. 214]"
+                                ),
+                                CitationAnchor(
+                                    source_id="S5", page="214", raw_marker="[@S5, p. 214]"
+                                ),
+                                CitationAnchor(
+                                    source_id="S6", page="214", raw_marker="[@S6, p. 214]"
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    saved = store.save_manuscript(ms, actor="assistant")
+    store.mark_version_archived(saved.ir_sha256, actor="system")
+
+    db_path = seq_folder / "sequence.db"
+    db_before = db_path.read_bytes()
+    entries_before = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+
+    res = dispatch_writer_tool("essay_ui_draft_state", {"essay_id": essay_id})
+    assert res.is_error is False
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    sents_by_id = {s["sentence_id"]: s for p in data["paragraphs"] for s in p["sentences"]}
+
+    assert sents_by_id["s-single"]["citations"][0]["pdf_page_index"] == 2
+    assert sents_by_id["s-single"]["citations"][0]["pdf_total_pages"] == 5
+
+    assert sents_by_id["s-prefixed"]["citations"][0]["pdf_page_index"] == 3
+    assert sents_by_id["s-prefixed"]["citations"][0]["pdf_total_pages"] == 5
+
+    assert sents_by_id["s-range-hyphen"]["citations"][0]["pdf_page_index"] == 2
+    assert sents_by_id["s-range-hyphen"]["citations"][0]["pdf_total_pages"] == 5
+
+    assert sents_by_id["s-range-endash"]["citations"][0]["pdf_page_index"] == 3
+    assert sents_by_id["s-range-endash"]["citations"][0]["pdf_total_pages"] == 5
+
+    for unmapped_ref in sents_by_id["s-unmapped"]["citations"]:
+        assert unmapped_ref["pdf_page_index"] is None
+        assert unmapped_ref["pdf_total_pages"] is None
+
+    for bad_ref in sents_by_id["s-unverified"]["citations"]:
+        assert bad_ref["pdf_page_index"] is None
+        assert bad_ref["pdf_total_pages"] is None
+
+    # Strictly read-only inside archived essay directory
+    entries_after = {p.relative_to(seq_folder).as_posix() for p in seq_folder.rglob("*")}
+    assert entries_after == entries_before
+    assert not (seq_folder / "extracted-text").exists()
+    assert not (sources_dir / "pdf-read-gaps.json").exists()
+    assert db_path.read_bytes() == db_before
+
+
+def test_draft_state_resolves_comma_list_and_roman_numeral_pages(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from helpers import make_standard_pdf
+
+    from essay_writer.workspace.fingerprint import file_sha256
+
+    setup_workspace(tmp_path, monkeypatch)
+    essay_id = "URB7091-1"
+    seq_folder = sequence_dir("URB7091", 1)
+    sources_dir = seq_folder / "sources"
+    sources_dir.mkdir(parents=True, exist_ok=True)
+
+    # 6-page PDF: cover sheet (1), Roman front matter xiv/xv (2/3), Arabic 214/215 (4/5), appendix (6).
+    pdf_bytes = make_standard_pdf(
+        [
+            [
+                "Journal of Urban Transport",
+                "This content downloaded from 198.51.100.1 on Mon, 01 Jan 2024",
+                "All use subject to https://about.jstor.org/terms",
+            ],
+            ["xiv", "Preface introducing regional mobility governance themes."],
+            ["xv", "Preface continued with historical context and methodology."],
+            ["214", "Congestion pricing lowered peak delays across bus corridors."],
+            ["215", "Targeted commuter rebates protected lower-income travellers."],
+            ["Appendix", "Unnumbered supplementary note."],
+        ]
+    )
+    pdf_path = sources_dir / "roman-and-arabic.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    pdf_sha = file_sha256(pdf_path)
+
+    store = SequenceStore(essay_id)
+    store.initialize()
+    c_sha = store.save_contract(_make_contract())
+    e_sha = store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Mobility Governance Monograph",
+                    authors=("Smith, Alice",),
+                    year="2024",
+                    locator="sources/roman-and-arabic.pdf",
+                    file_sha256=pdf_sha,
+                    printed_pages=("xiv", "xv", "214", "215"),
+                ),
+            )
+        )
+    )
+    ms = ManuscriptIR(
+        sequence_id=essay_id,
+        revision=1,
+        contract_sha256=c_sha,
+        evidence_sha256=e_sha,
+        title="Mobility Governance Review",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Analysis",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s-comma",
+                            text="Comma-separated page list [@S1, pp. 214, 215].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="214, 215",
+                                    raw_marker="[@S1, pp. 214, 215]",
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-roman-single",
+                            text="Lowercase Roman page [@S1, p. xiv].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="xiv",
+                                    raw_marker="[@S1, p. xiv]",
+                                ),
+                            ),
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-roman-range",
+                            text="Uppercase prefixed Roman range [@S1, pp. XIV–XV].",
+                            origin="assistant",
+                            locked_citations=(
+                                CitationAnchor(
+                                    source_id="S1",
+                                    page="pp. XIV–XV",
+                                    raw_marker="[@S1, pp. XIV–XV]",
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    store.save_manuscript(ms, actor="assistant")
+
+    state = load_draft_state(essay_id=essay_id)
+    sents_by_id = {s.sentence_id: s for p in state.payload.paragraphs for s in p.sentences}
+
+    assert sents_by_id["s-comma"].citations[0].pdf_page_index == 4
+    assert sents_by_id["s-comma"].citations[0].pdf_total_pages == 6
+
+    assert sents_by_id["s-roman-single"].citations[0].pdf_page_index == 2
+    assert sents_by_id["s-roman-single"].citations[0].pdf_total_pages == 6
+
+    assert sents_by_id["s-roman-range"].citations[0].pdf_page_index == 2
+    assert sents_by_id["s-roman-range"].citations[0].pdf_total_pages == 6

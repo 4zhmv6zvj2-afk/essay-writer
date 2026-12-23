@@ -61,6 +61,7 @@ from essay_writer.domain.manuscript_codec import (
     extract_citation_anchors,
     strip_citation_markers,
 )
+from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
 from essay_writer.engine.gates import count_manuscript_word_breakdown
 from essay_writer.engine.ui_sources import (
     DiscoveredProject,
@@ -312,6 +313,52 @@ def _render_span_text(
     return " ".join(parts)
 
 
+_PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"^(?:(?:pp?\.|pages?)\s*|pp?\s+)", re.IGNORECASE
+)
+_PAGE_LIST_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[,;]")
+_PAGE_RANGE_SPLIT_RE: Final[re.Pattern[str]] = re.compile(r"[-–—\u2212]")
+
+
+def _resolve_citation_pdf_page(
+    source_id: str,
+    page: str | None,
+    *,
+    pdf_page_maps_by_id: Mapping[str, Mapping[str, int]],
+    pdf_total_pages_by_id: Mapping[str, int],
+) -> tuple[int | None, int | None]:
+    if not source_id or not isinstance(page, str):
+        return None, None
+    page_map = pdf_page_maps_by_id.get(source_id)
+    if not page_map:
+        return None, None
+    total_pages = pdf_total_pages_by_id.get(source_id)
+    cleaned_chars = "".join(
+        ch for ch in _strip_cf_chars(page) if not (ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F)
+    )
+    cleaned = " ".join(cleaned_chars.split()).strip()
+    if not cleaned:
+        return None, None
+    candidates: list[str] = [cleaned]
+    stripped = _PAGE_PREFIX_RE.sub("", cleaned).strip()
+    if stripped and stripped not in candidates:
+        candidates.append(stripped)
+    first_part = _PAGE_LIST_SPLIT_RE.split(stripped or cleaned, maxsplit=1)[0].strip()
+    first_part = _PAGE_PREFIX_RE.sub("", first_part).strip()
+    if first_part and first_part not in candidates:
+        candidates.append(first_part)
+    leading = _PAGE_RANGE_SPLIT_RE.split(first_part, maxsplit=1)[0].strip()
+    if leading and leading not in candidates:
+        candidates.append(leading)
+    for token in candidates:
+        found = page_map.get(token)
+        if found is None:
+            found = page_map.get(token.lower())
+        if found is not None:
+            return found, total_pages
+    return None, None
+
+
 def _format_sentence_citations(
     sent: SentenceUnit,
     *,
@@ -320,6 +367,8 @@ def _format_sentence_citations(
     records_by_id: Mapping[str, EvidenceRecord],
     use_localized: bool,
     span_offset: int,
+    pdf_page_maps_by_id: Mapping[str, Mapping[str, int]] | None = None,
+    pdf_total_pages_by_id: Mapping[str, int] | None = None,
 ) -> tuple[str, str, tuple[DraftCitationRef, ...], int]:
     """Return ``(display_text, citation_summary, citations, next_span_offset)``."""
     raw_text = sent.text
@@ -406,6 +455,12 @@ def _format_sentence_citations(
             title = ""
             summary = ""
             excerpt = ""
+        pdf_page_index, pdf_total_pages = _resolve_citation_pdf_page(
+            anchor.source_id,
+            anchor.page,
+            pdf_page_maps_by_id=pdf_page_maps_by_id or {},
+            pdf_total_pages_by_id=pdf_total_pages_by_id or {},
+        )
         citations.append(
             DraftCitationRef(
                 source_id=anchor.source_id,
@@ -414,6 +469,8 @@ def _format_sentence_citations(
                 title=title,
                 summary=summary,
                 excerpt=excerpt,
+                pdf_page_index=pdf_page_index,
+                pdf_total_pages=pdf_total_pages,
             )
         )
 
@@ -854,6 +911,23 @@ def load_draft_state(
         referencing_style, evidence, spans_to_plan
     )
 
+    paged_source_ids: set[str] = set()
+    for _sec, _p_idx, _s_idx, sent, _s_notes in selected_rows:
+        row_anchors = (
+            sent.locked_citations if sent.locked_citations else extract_citation_anchors(sent.text)
+        )
+        for anchor in row_anchors:
+            if anchor.source_id and anchor.page and anchor.page.strip():
+                paged_source_ids.add(anchor.source_id)
+    if paged_source_ids and evidence is not None:
+        pdf_page_maps_by_id, pdf_total_pages_by_id = load_verified_pdf_ui_page_maps(
+            seq_id,
+            evidence,
+            only_source_ids=paged_source_ids,
+        )
+    else:
+        pdf_page_maps_by_id, pdf_total_pages_by_id = {}, {}
+
     # Group returned sentences into DraftParagraphViews preserving order.
     paragraphs_out: list[DraftParagraphView] = []
     current_key: tuple[str, int] | None = None
@@ -897,6 +971,8 @@ def load_draft_state(
             records_by_id=records_by_id,
             use_localized=use_localized,
             span_offset=span_offset,
+            pdf_page_maps_by_id=pdf_page_maps_by_id,
+            pdf_total_pages_by_id=pdf_total_pages_by_id,
         )
         current_sents.append(
             DraftSentenceView(
