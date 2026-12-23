@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
@@ -200,29 +200,6 @@ def paragraph_style_name(
     if style_names is not None and sid in style_names:
         return style_names[sid]
     return sid
-
-
-def iter_table_tc_elements(
-    table: Any,
-    *,
-    max_cells: int = MAX_DOCX_TABLE_CELLS,
-) -> Iterator[Any]:
-    """Yield unique <w:tc> elements directly without triggering python-docx row.cells expansion."""
-    tbl = getattr(table, "_tbl", None)
-    if tbl is None:
-        return
-    # Keep strong references to <w:tc> elements so CPython cannot recycle lxml proxy ids.
-    seen: set[Any] = set()
-    emitted = 0
-    for tr in tbl.tr_lst:
-        for tc in tr.tc_lst:
-            if tc in seen:
-                continue
-            seen.add(tc)
-            yield tc
-            emitted += 1
-            if emitted >= max_cells:
-                return
 
 
 def tc_text(tc: Any) -> str:
@@ -447,20 +424,6 @@ def add_heading(
     for run in heading.runs:
         font(run, size, bold=True)
     return heading
-
-
-def write_body(document: DocumentType, text: str, *, justify: bool, heading_size: int = 14) -> None:
-    """Write markdown-headed body lines to a Word document."""
-    if not text.strip():
-        return
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        match = HASH_HEADING.match(line.strip())
-        if match:
-            add_heading(document, line, level=1, size=heading_size)
-            continue
-        paragraph(document, line, justify=justify)
 
 
 def flat_title(value: object) -> str:

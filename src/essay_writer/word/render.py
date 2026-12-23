@@ -1390,15 +1390,6 @@ def count_rendered_word_breakdown(
     }
 
 
-def count_rendered_words(
-    draft: Mapping[str, Any],
-    sources: Sequence[Mapping[str, Any]],
-    requirements: Mapping[str, Any] | None = None,
-) -> int:
-    """Compute the exact rendered body word count for ``draft`` under ``referencing_style``."""
-    return count_rendered_word_breakdown(draft, sources, requirements)[0]
-
-
 def render_word_document(
     draft: Mapping[str, Any],
     sources: Sequence[Mapping[str, Any]],

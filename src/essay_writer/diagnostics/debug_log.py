@@ -29,15 +29,14 @@ from essay_writer.diagnostics.redaction import (
     ML_EVENTS_FILENAME,
     ML_EVENTS_ROTATED_FILENAME,
     OPERATOR_LOG_FILENAMES,
-    cover_audit_fields,
     debug_enabled,
     debug_log_path,
     ferry_tip_sha,
     ml_events_path,
     redact_bytes,
-    scrub,
     valid_log_essay_id,
 )
+from essay_writer.diagnostics.redaction import scrub as scrub
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import RepoSaveRefused
@@ -69,7 +68,6 @@ _FOR_ESSAY = re.compile(r"\bfor ([A-Za-z0-9-]+)\b")
 _KV_PACK = re.compile(r"\bpack_path=(\S+)")
 _JSON_PACK = re.compile(r'"pack_path"\s*:\s*"([^"]+)"')
 _PROSE_PACK = re.compile(r"Pack path ([^.]+)\.")
-_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
@@ -502,98 +500,6 @@ def support_bundle() -> dict[str, Any]:
             "complete": True,
             "next": "Wrote the support bundle.",
         }
-    )
-
-
-def log_word_step(
-    step: str,
-    essay_id: str,
-    *,
-    stage: str | None = None,
-    saved_pack: str | None = None,
-    title: str | None = None,
-    cover: list[str] | None = None,
-    sources_count: int | None = None,
-    refs_count: int | None = None,
-    output_path: Path | str | None = None,
-    refused: str | None = None,
-    reason: str | None = None,
-) -> None:
-    if not isinstance(essay_id, str) or not essay_id.strip():
-        return
-    if not isinstance(step, str) or not step.strip():
-        return
-    found = essay_id.strip()
-    event: dict[str, object] = {"tool": f"essay.product.{step.strip()}", "essay_id": found}
-    if stage:
-        event["stage"] = stage
-    if saved_pack:
-        event["saved_pack"] = saved_pack
-    if title is not None:
-        event["title"] = title or "empty"
-    if cover is not None:
-        event.update(cover_audit_fields(found, cover))
-    if sources_count is not None:
-        event["sources_n"] = sources_count
-    if refs_count is not None:
-        event["refs_n"] = refs_count
-    if output_path is not None:
-        path = Path(output_path)
-        if path.is_file():
-            try:
-                event["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
-            except OSError:
-                pass
-    if refused:
-        event["refused"] = refused
-    if reason:
-        event["reason"] = reason
-    try:
-        operator_event.emit(event)
-    except Exception:
-        return
-
-
-def _short_cli_line(text: str, limit: int = 160) -> str:
-    """One short CLI outcome line. Redacted before slicing the tail."""
-    cleaned = _ANSI.sub("", text)
-    cleaned = "".join(ch if ch.isprintable() else " " for ch in cleaned)
-    cleaned = scrub(" ".join(cleaned.split()))
-    if len(cleaned) <= limit:
-        return cleaned
-    return cleaned[-limit:]
-
-
-def note_mid_office(
-    event: str,
-    essay_id: str,
-    shell: str,
-    *,
-    reason: str = "",
-    exit_code: int | None = None,
-    stage: str | None = None,
-    stderr_line: str = "",
-) -> None:
-    """One start, done, or exit line. Unknown events and shells are not written."""
-    if event not in {"start", "done", "exit"} or shell not in {"Cursor", "Build"}:
-        return
-    if not isinstance(essay_id, str) or not essay_id.strip():
-        return
-    payload: dict[str, Any] = {"ok": True, "wrote": False, "mid_office": event, "mid_shell": shell}
-    if event == "start" and isinstance(stage, str) and stage.strip():
-        payload["stage"] = stage.strip()
-    if isinstance(reason, str) and reason.strip():
-        payload["mid_exit_reason"] = reason.strip()
-    if exit_code is not None and not isinstance(exit_code, bool):
-        payload["mid_exit_code"] = int(exit_code)
-    if isinstance(stderr_line, str) and stderr_line.strip():
-        short = _short_cli_line(scrub(stderr_line))
-        if short:
-            payload["mid_stderr"] = short
-    note_call(
-        "mid-office",
-        {"essay_id": essay_id.strip(), "step": event},
-        result=payload,
     )
 
 

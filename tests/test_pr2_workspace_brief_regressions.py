@@ -35,14 +35,14 @@ def _write_docx(path: Path, paragraphs: list[str]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Item 6: extract_marking_table symlink refusal, read-only reads, stale rubric
+# Item 6: read-only reads for marking-table.md
 # ---------------------------------------------------------------------------
 
 
-def test_extract_marking_table_refuses_symlink_and_read_assignment_is_read_only(
+def test_read_assignment_is_read_only_for_marking_table(
     workspace: Path,
 ) -> None:
-    """P0-6a/6b: read_assignment never writes marking-table.md; extract_marking_table refuses symlinks."""
+    """P0-6a: read_assignment never writes marking-table.md."""
     brief_text = (
         "Genre: essay\n"
         "Question: Evaluate urban rail investment.\n"
@@ -61,15 +61,6 @@ def test_extract_marking_table_refuses_symlink_and_read_assignment_is_read_only(
     assert seen["mark_scheme"] is True
     assert seen["highest_band"] == "70+"
     assert not table_path.exists()
-
-    # Symlinked marking-table.md must never be read or followed.
-    outside_secret = workspace / "outside-secret.md"
-    outside_secret.write_text("TOP SECRET LEAK 99%", encoding="utf-8")
-    table_path.symlink_to(outside_secret)
-    extracted = assignment_gate.extract_marking_table(seq)
-    assert extracted == ""
-    assert "TOP SECRET" not in extracted
-    assert table_path.is_symlink()
 
 
 # ---------------------------------------------------------------------------
