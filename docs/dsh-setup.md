@@ -8,8 +8,15 @@ Essay Writer ships a native **DeepSeek Harness** (`dsh`) plugin alongside Antigr
 
 Install the published npm package `dsh-essay-writer` directly inside DeepSeek Harness — no separate `git clone` or manual virtual-environment setup required on supported Desktop platforms.
 
-- **From DeepSeek Harness Plugins:** Open **Plugins → Add plugin** and enter `dsh-essay-writer` (or run `dsh plugin add dsh-essay-writer` from the `dsh` CLI).
-- **From DeepSeek Harness Discover:** Open **Plugins → Discover** and add the direct Format 1 index URL:
+- **From DeepSeek Harness Desktop (Official npm registry):**
+  1. Left sidebar → **Plugins**
+  2. Top right → **＋ Add plugin** → **Install a third-party plugin**
+  3. Enter `dsh-essay-writer`, leave **Registry: Official npm registry**, click **Install**
+  4. On the **Installed** sheet, click **Enable now** *(required — Install alone leaves it disabled)*
+  5. Open the right sidebar → **Essay Writer** *(no reload or restart required)*
+
+  *(From the `dsh` CLI, you can also run `dsh plugin add dsh-essay-writer`.)*
+- **From DeepSeek Harness Discover (optional):** Open **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…** and add the direct Format 1 index URL:
 
   ```text
   https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json

@@ -21,7 +21,7 @@ Essay Writer helps university students research real journal articles, books, an
 
 ## Quick Start
 
-Pick your app and paste the matching prompt into a new chat — no downloads, no Terminal, and no config files:
+Pick your app for 1-click setup or paste the matching prompt into a new chat — no downloads, no Terminal, and no config files:
 
 **Antigravity App**
 
@@ -31,9 +31,13 @@ Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/es
 
 **DeepSeek Harness**
 
-```text
-Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in DeepSeek Harness (follow docs/dsh-setup.md). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or edit config files.
-```
+1. Left sidebar → **Plugins**
+2. Top right → **＋ Add plugin** → **Install a third-party plugin**
+3. Enter `dsh-essay-writer`, leave **Registry: Official npm registry**, click **Install**
+4. On the **Installed** sheet, click **Enable now** *(required — Install alone leaves it disabled)*
+5. Open the right sidebar → **Essay Writer** *(no reload or restart required)*
+
+*Optional Discover index:* you can also add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` under **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…** (not needed for the npm-name path above). Intel Mac (`darwin/x64`), 32-bit Windows (`win32/ia32`), and musl Linux users should follow [docs/dsh-setup.md](docs/dsh-setup.md) Option 2.
 
 **Grok Build (Desktop & CLI)**
 
@@ -175,7 +179,7 @@ For manual or offline release archive notes, see [docs/antigravity-setup.md](doc
 
 ### DeepSeek Harness (`dsh`)
 
-Install in one click with `dsh-essay-writer` via DeepSeek Harness **Plugins → Add plugin** or **Plugins → Discover** using `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json`. Alternatively, attach a local checkout with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). Both mount `essay_writer`, `essay_reviewer`, and the 4-tab companion sidebar over stdio, write zero secrets to disk, and share `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
+Install in one click via **Plugins → ＋ Add plugin → Install a third-party plugin** → enter `dsh-essay-writer` → **Install** → **Enable now**, or add `https://raw.githubusercontent.com/4zhmv6zvj2-afk/essay-writer/dsh-discover/dsh-market-index.json` via **Plugins → Discover → Awesome DSH Plugin ▾ → Manage index sources…**. Alternatively, attach a local checkout with `essay-writer --attach-dsh` (add `--dsh-profile NAME`, `--plugin-dir FOLDER`, or `--no-reviewer` as needed). Both mount `essay_writer`, `essay_reviewer`, and the 4-tab companion sidebar over stdio, write zero secrets to disk, and share `~/.essay-writer` settings and keys. See [docs/dsh-setup.md](docs/dsh-setup.md).
 
 ### Grok Bot
 
