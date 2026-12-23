@@ -27,6 +27,7 @@ from tests._decision_audit_helpers import (
     _fake_or_key,
     _no_floats_anywhere,
     _resp,
+    _stub_openrouter_decision_url,
     _write_authorized_user_adc,
 )
 
@@ -134,7 +135,7 @@ def test_evaluate_decisions_with_meta_respects_audit_gate_and_returns_provider_m
         calls.append(url)
         return _resp({"answers": {"q1": {"choice": "supported"}}})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_open_url)
+    _stub_openrouter_decision_url(monkeypatch, fake_open_url)
 
     q = decision_client.DecisionQuestion(
         question_id="q1",
@@ -494,7 +495,7 @@ def test_128kib_shrink_loop_cjk_utf8_payload_too_large_pii_and_prompt_injection(
         q_ids = list(parsed["questions"].keys())
         return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in q_ids}})
 
-    monkeypatch.setattr(safe_url, "open_url", capture_post)
+    _stub_openrouter_decision_url(monkeypatch, capture_post)
     verdicts = plan_audit.audit_plan_evidence(
         "URB9100-1",
         graph,
@@ -662,7 +663,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_inspect_post)
+    _stub_openrouter_decision_url(monkeypatch, fake_inspect_post)
     inspect_res = dispatch_reviewer_tool(
         "essay_review",
         {"action": "inspect", "essay_id": seq_id},
@@ -834,7 +835,7 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
         plan_envelopes.append(json.loads(body["state"]))
         return _resp({"answers": {qid: {"choice": "supports_claim"} for qid in body["questions"]}})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_plan_post)
+    _stub_openrouter_decision_url(monkeypatch, fake_plan_post)
     plan_res = plan_audit.audit_plan_evidence(
         "URB9300-1",
         graph,
@@ -881,7 +882,7 @@ def test_source_year_hostile_values_scrubbed_and_valid_years_preserved_in_both_a
                 ans[qid] = {"probability": 0.05}
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_claim_post)
+    _stub_openrouter_decision_url(monkeypatch, fake_claim_post)
     claim_res = claim_audit.audit_draft_claims(
         "URB9300-1",
         manuscript,
@@ -1039,7 +1040,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
             }
         )
 
-    monkeypatch.setattr(safe_url, "open_url", fake_auto_transport)
+    _stub_openrouter_decision_url(monkeypatch, fake_auto_transport)
     res1 = plan_audit.audit_plan_evidence(
         "URB9100-auto",
         graph,
@@ -1976,7 +1977,15 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
             return _resp({"answers": ans})
         return _resp({"error": "rate_limited"}, status=429)
 
-    monkeypatch.setattr(safe_url, "open_url", fake_429_second)
+    _stub_openrouter_decision_url(
+        monkeypatch,
+        fake_429_second,
+        catalog_models=(
+            ("perplexity/pplx-decider-v1.3:free", "0", "0"),
+            ("liquid/d1.3-ultra", "0.001", "0.001"),
+            ("microsoft/microsoft-decision-1.1", "0.002", "0.002"),
+        ),
+    )
     res1 = claim_audit.audit_draft_grounding(
         "URB9944-1",
         ms,
@@ -2007,7 +2016,7 @@ def test_mid_run_429_preserves_and_caches_completed_batch_and_aborts_unstarted(
         }
         return _resp({"answers": ans})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_recover)
+    _stub_openrouter_decision_url(monkeypatch, fake_recover)
     res2 = claim_audit.audit_draft_grounding(
         "URB9944-1",
         ms,
@@ -2059,7 +2068,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
             with lock:
                 in_flight["cur"] -= 1
 
-    monkeypatch.setattr(safe_url, "open_url", slow_or)
+    _stub_openrouter_decision_url(monkeypatch, slow_or)
     res_or = claim_audit.audit_draft_grounding(
         "URB9945-or",
         ms,
@@ -2104,7 +2113,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
             with lock:
                 in_flight["cur"] -= 1
 
-    monkeypatch.setattr(safe_url, "open_url", slow_gem)
+    _stub_openrouter_decision_url(monkeypatch, slow_gem)
     res_gem = claim_audit.audit_draft_grounding(
         "URB9945-gem",
         ms,
@@ -2135,7 +2144,7 @@ def test_capped_concurrency_openrouter_vs_google_and_25s_wall_clock_cutoff(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(claim_audit.time, "monotonic", fake_monotonic)
-    monkeypatch.setattr(safe_url, "open_url", wall_post)
+    _stub_openrouter_decision_url(monkeypatch, wall_post)
     wall_dir = tmp_path / "wall_clock"
     wall_dir.mkdir()
     res_wall = claim_audit.audit_draft_grounding(

@@ -11,12 +11,17 @@ from typing import Any
 import pytest
 from _decision_client_helpers import _enable_live_rerank, _resp
 
+from decision_model.types import OPENROUTER_MODELS_URL
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import rerank as decision_rerank
 from essay_writer.domain.source_relevance import (
     RelevanceContext,
 )
 from essay_writer.research import safe_url
+from tests._decision_audit_helpers import (
+    _openrouter_catalog_resp,
+    _stub_openrouter_decision_url,
+)
 
 
 def _write_adc(gcloud_dir: Path, payload: dict[str, Any] | bytes) -> Path:
@@ -221,6 +226,9 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
             ai_body = json.loads(kwargs["data"].decode("utf-8"))
             assert "input" in ai_body and "state" not in ai_body
             raise safe_url.GaveUp(safe_url.RATE_COPY, status=429)
+        if url == OPENROUTER_MODELS_URL:
+            assert kwargs["allowed_hosts"] == frozenset({"openrouter.ai"})
+            return _openrouter_catalog_resp()
         assert url == "https://openrouter.ai/api/v1/decisions"
         assert kwargs["allowed_hosts"] == frozenset({"openrouter.ai"})
         body = json.loads(kwargs["data"].decode("utf-8"))
@@ -268,6 +276,7 @@ def test_provider_priority_ai_studio_openrouter_fallback_and_schema_bijection(
     assert len(reranked) == 25
     assert seen_urls == [
         "https://generativelanguage.googleapis.com/v1beta/decisions",
+        OPENROUTER_MODELS_URL,
         "https://openrouter.ai/api/v1/decisions",
     ]
     scored_count = sum(1 for _c, out in reranked if out.decision_applied)
@@ -702,7 +711,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
         }
         return _resp({"answers": answers})
 
-    monkeypatch.setattr(safe_url, "open_url", rate_limit_then_ok)
+    _stub_openrouter_decision_url(monkeypatch, rate_limit_then_ok)
     ok_res = decision_rerank.rerank_search_candidates(papers, ctx)
     assert ok_res is not None
 
@@ -751,7 +760,7 @@ def test_decision_client_diagnostic_logging_outcomes_and_secret_safety(
             return _resp({"error": f"RAW_AI_STUDIO_BODY {gemini_secret}"}, status=400)
         return _resp({"error": f"RAW_OPENROUTER_BODY {openrouter_secret}"}, status=400)
 
-    monkeypatch.setattr(safe_url, "open_url", all_fail_transport)
+    _stub_openrouter_decision_url(monkeypatch, all_fail_transport)
     assert decision_rerank.rerank_search_candidates(papers, ctx) is None
 
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT", raising=False)
@@ -934,7 +943,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         }
         return _resp({"answers": answers})
 
-    monkeypatch.setattr(safe_url, "open_url", _ok_transport)
+    _stub_openrouter_decision_url(monkeypatch, _ok_transport)
 
     assert decision_client._provider_preference() == "auto"
     assert decision_client._configured_providers() == (
@@ -970,14 +979,14 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
         called_hosts.append(host)
         return _resp({"error": "upstream down"}, status=500)
 
-    monkeypatch.setattr(safe_url, "open_url", _fail_openrouter)
+    _stub_openrouter_decision_url(monkeypatch, _fail_openrouter)
     assert decision_client.evaluate_decisions("paper text", q) is None
     assert called_hosts == ["openrouter.ai"]
     called_hosts.clear()
     assert decision_rerank.rerank_search_candidates(papers, ctx) is None
     assert called_hosts == ["openrouter.ai"]
 
-    monkeypatch.setattr(safe_url, "open_url", _ok_transport)
+    _stub_openrouter_decision_url(monkeypatch, _ok_transport)
     called_hosts.clear()
     decision_client.clear_decision_token_cache()
     monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "google_cloud")
@@ -1002,7 +1011,7 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
     assert decision_client.evaluate_decisions("paper text", q) is None
     assert called_hosts == ["aiplatform.googleapis.com"]
 
-    monkeypatch.setattr(safe_url, "open_url", _ok_transport)
+    _stub_openrouter_decision_url(monkeypatch, _ok_transport)
     for raw_gem in ("gemini", "  Google_AI_Studio  "):
         called_hosts.clear()
         monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", raw_gem)
@@ -1377,7 +1386,7 @@ def test_score_wire_schema_criteria_array_live_response_and_rejection(
         assert "levels" not in req["questions"]["r01"]
         return _resp({"answers": {"r01": live_answer}})
 
-    monkeypatch.setattr(safe_url, "open_url", fake_live_score)
+    _stub_openrouter_decision_url(monkeypatch, fake_live_score)
     res = decision_client.evaluate_decisions("draft text", [q_seq])
     assert res is not None
     assert captured_hosts == ["openrouter.ai"]
@@ -1453,6 +1462,8 @@ def test_decision_end_to_end_monotonic_deadline_budget(
         if host == "generativelanguage.googleapis.com":
             now["t"] += 5.5
             return _resp({"error": "slow"}, status=503)
+        if url == OPENROUTER_MODELS_URL:
+            return _openrouter_catalog_resp()
         if host == "openrouter.ai":
             return _resp({"answers": {"q1": 0.77}})
         raise AssertionError(f"unexpected host {host}")
@@ -1464,6 +1475,7 @@ def test_decision_end_to_end_monotonic_deadline_budget(
     assert auto_res["q1"].probability == pytest.approx(0.77)
     assert seen_calls == [
         ("generativelanguage.googleapis.com", pytest.approx(10.0 / 3.0)),
+        ("openrouter.ai", pytest.approx(2.25 * 0.35, rel=1e-6)),
         ("openrouter.ai", pytest.approx(2.25)),
     ]
 
@@ -2183,7 +2195,7 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
             return _resp({"error": f"forbidden {bad_gem_key}"}, status=403)
         return _resp({"answers": {"q1": 0.91}})
 
-    monkeypatch.setattr(safe_url, "open_url", fail_gem_generic_403_ok_or)
+    _stub_openrouter_decision_url(monkeypatch, fail_gem_generic_403_ok_or)
     res_waf = decision_client.evaluate_decisions_with_meta("paper text", q)
     assert res_waf is not None and res_waf[1] == "openrouter"
     assert seen_hosts == ["generativelanguage.googleapis.com", "openrouter.ai"]
@@ -2202,7 +2214,7 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
             return _resp({"detail": {"error_type": "authentication_error"}}, status=403)
         return _resp({"answers": {"q1": 0.91}})
 
-    monkeypatch.setattr(safe_url, "open_url", fail_gem_auth_403_ok_or)
+    _stub_openrouter_decision_url(monkeypatch, fail_gem_auth_403_ok_or)
     res1 = decision_client.evaluate_decisions_with_meta("paper text", q)
     assert res1 is not None and res1[1] == "openrouter"
     assert seen_hosts == ["generativelanguage.googleapis.com", "openrouter.ai"]
@@ -2236,7 +2248,7 @@ def test_auth_failed_classification_session_exclusion_and_health_last_outcomes_d
         return _resp({"answers": {"q1": 0.91}})
 
     seen_hosts.clear()
-    monkeypatch.setattr(safe_url, "open_url", fail_gem_401_ok_or)
+    _stub_openrouter_decision_url(monkeypatch, fail_gem_401_ok_or)
     res_401 = decision_client.evaluate_decisions_with_meta("paper text", q)
     assert res_401 is not None and res_401[1] == "openrouter"
     assert "google_ai_studio" in decision_client.session_excluded_providers()
