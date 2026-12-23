@@ -13,6 +13,7 @@ from docx.oxml.ns import qn
 from essay_writer.citations.textutil import is_reference_heading
 from essay_writer.citations.writer_markers import parse_markers, parse_secondary_citation_clause
 from essay_writer.domain.manuscript_codec import NON_PAGE_LOCATOR_PAT, is_non_page_locator
+from essay_writer.word.docx_ooxml import MAX_SDT_DEPTH
 from essay_writer.word.docx_primitives import (
     docx_style_names,
     open_docx_safe,
@@ -208,7 +209,9 @@ def run_visible_text(run: Any) -> str:
     return "".join(_child_visible_text(child) for child in run)
 
 
-def iter_para_children(element: Any) -> list[Any]:
+def iter_para_children(element: Any, depth: int = 0) -> list[Any]:
+    if depth > MAX_SDT_DEPTH:
+        return []
     nodes: list[Any] = []
     for child in element:
         if child.tag in {qn("w:r"), qn("w:fldSimple")}:
@@ -221,7 +224,7 @@ def iter_para_children(element: Any) -> list[Any]:
             qn("w:sdtContent"),
             qn("w:smartTag"),
         }:
-            nodes.extend(iter_para_children(child))
+            nodes.extend(iter_para_children(child, depth + 1))
     return nodes
 
 
