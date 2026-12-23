@@ -34,10 +34,64 @@ def _write_lines(path: Path, count: int) -> None:
 def test_live_repo_passes_strict_file_size_ratchet() -> None:
     mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
     assert mod.MAX_LINES == 500
+    assert mod.MAX_TOTAL_SRC_LINES == 162_320
     assert mod.LEGACY_FILE_CEILINGS
     assert list(mod.LEGACY_FILE_CEILINGS) == sorted(mod.LEGACY_FILE_CEILINGS)
     assert all(ceiling > mod.MAX_LINES for ceiling in mod.LEGACY_FILE_CEILINGS.values())
     assert mod.check_file_sizes(REPO, strict_no_stale=True) == []
+
+
+def test_total_src_loc_exact_exceeded_shrunk_and_non_strict(tmp_path: Path) -> None:
+    mod = _load_tool("_essay_writer_check_file_sizes", "check_file_sizes.py")
+    repo = tmp_path / "repo"
+    _write_lines(repo / "src" / "pkg" / "a.py", 10)
+    _write_lines(repo / "src" / "pkg" / "b.py", 15)
+
+    assert (
+        mod.check_file_sizes(
+            repo,
+            legacy_ceilings={},
+            max_total_lines=25,
+            strict_no_stale=True,
+        )
+        == []
+    )
+
+    exceeded = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        max_total_lines=24,
+        strict_no_stale=True,
+    )
+    assert len(exceeded) == 1
+    assert exceeded[0].startswith(
+        "TOTAL SRC LOC EXCEEDED: non-excluded src/ Python files total 25 lines "
+        "(ceiling 24; grew by 1)."
+    )
+    assert "raising MAX_TOTAL_SRC_LINES requires explicit maintainer approval." in exceeded[0]
+
+    shrunk = mod.check_file_sizes(
+        repo,
+        legacy_ceilings={},
+        max_total_lines=26,
+        strict_no_stale=True,
+    )
+    assert len(shrunk) == 1
+    assert shrunk[0].startswith(
+        "STALE TOTAL SRC LOC CEILING: non-excluded src/ Python files now total 25 lines "
+        "(ceiling 26)."
+    )
+    assert "Lower MAX_TOTAL_SRC_LINES to 25" in shrunk[0]
+
+    assert (
+        mod.check_file_sizes(
+            repo,
+            legacy_ceilings={},
+            max_total_lines=26,
+            strict_no_stale=False,
+        )
+        == []
+    )
 
 
 def test_new_file_at_and_above_limit(tmp_path: Path) -> None:
@@ -222,6 +276,7 @@ def test_cli_pass_and_fail_exit_codes(tmp_path: Path, capsys: pytest.CaptureFixt
     assert mod.main(["--root", str(REPO)]) == 0
     captured_ok = capsys.readouterr()
     assert "file sizes ok" in captured_ok.out
+    assert f"({mod.MAX_TOTAL_SRC_LINES}/{mod.MAX_TOTAL_SRC_LINES} total lines" in captured_ok.out
     assert captured_ok.err == ""
 
     bad_root = tmp_path / "bad"
