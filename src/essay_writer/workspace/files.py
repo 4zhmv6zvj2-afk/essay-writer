@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import struct
+import threading
 import zlib
 from pathlib import Path
 from typing import Any
@@ -24,8 +25,10 @@ from essay_writer.workspace.paths import (
     BRIEF_NAMES,
     confine,
     essay_dir,
+    is_link,
     kb1_module_dir,
     module_code,
+    path_has_symlink_from,
     relative,
     sequence_number,
     target_error,
@@ -46,6 +49,7 @@ MAX_PAGE_IMAGE_SIDE = 5000
 MAX_PAGE_IMAGE_PIXELS = 20_000_000
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_PAGE_IMAGE_IO_LOCK = threading.Lock()
 
 
 def _files(folder) -> list[dict[str, Any]]:
@@ -79,22 +83,6 @@ def material_locators(essay_id: str) -> list[str]:
             if path.is_file():
                 locators.append(relative(path))
     return locators
-
-
-def _has_symlink_component(raw_target: Path, root: Path) -> bool:
-    """True if root or any path segment between root and raw_target is a symlink."""
-    try:
-        rel_parts = raw_target.relative_to(root).parts
-    except ValueError:
-        return True
-    cur = root
-    if cur.is_symlink():
-        return True
-    for part in rel_parts:
-        cur = cur / part
-        if cur.is_symlink():
-            return True
-    return False
 
 
 def _resolve_page_image_locator(
@@ -263,7 +251,7 @@ def _resolve_page_image_locator(
         rel_inside = "/".join(parts)
 
     raw_candidate = base.joinpath(*rel_inside.split("/"))
-    if _has_symlink_component(raw_candidate, base):
+    if path_has_symlink_from(raw_candidate, base):
         return (
             None,
             "",
@@ -418,7 +406,7 @@ def _render_pdf_page_image(
         resolved_dpi = dpi
 
     out_dir = work_dir(essay_id) / "page-images"
-    if out_dir.is_symlink() or _has_symlink_component(out_dir, work_dir(essay_id)):
+    if path_has_symlink_from(out_dir, work_dir(essay_id)):
         return refuse(
             "files",
             "That page-image folder cannot be a symlink.",
@@ -447,42 +435,43 @@ def _render_pdf_page_image(
     png_path = out_dir / f"{safe_stem}-p{page}.png"
     meta_path = out_dir / f".{safe_stem}-p{page}.meta.json"
 
-    if (
-        page >= 1
-        and png_path.is_file()
-        and not png_path.is_symlink()
-        and meta_path.is_file()
-        and not meta_path.is_symlink()
-    ):
-        try:
-            stored = json.loads(meta_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            stored = None
+    with _PAGE_IMAGE_IO_LOCK:
         if (
-            isinstance(stored, dict)
-            and stored.get("source") == source_locator
-            and stored.get("mtime_ns") == st.st_mtime_ns
-            and stored.get("size") == st.st_size
-            and stored.get("page") == page
-            and stored.get("dpi") == resolved_dpi
-            and isinstance(stored.get("page_count"), int)
-            and isinstance(stored.get("width"), int)
-            and isinstance(stored.get("height"), int)
-            and 1 <= page <= stored["page_count"]
+            page >= 1
+            and png_path.is_file()
+            and not is_link(png_path)
+            and meta_path.is_file()
+            and not is_link(meta_path)
         ):
-            return {
-                "ok": True,
-                "essay_id": essay_id,
-                "read_only": True,
-                "locator": source_locator,
-                "page": page,
-                "page_count": stored["page_count"],
-                "dpi": resolved_dpi,
-                "width": stored["width"],
-                "height": stored["height"],
-                "image_path": relative(png_path),
-                "cached": True,
-            }
+            try:
+                stored = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                stored = None
+            if (
+                isinstance(stored, dict)
+                and stored.get("source") == source_locator
+                and stored.get("mtime_ns") == st.st_mtime_ns
+                and stored.get("size") == st.st_size
+                and stored.get("page") == page
+                and stored.get("dpi") == resolved_dpi
+                and isinstance(stored.get("page_count"), int)
+                and isinstance(stored.get("width"), int)
+                and isinstance(stored.get("height"), int)
+                and 1 <= page <= stored["page_count"]
+            ):
+                return {
+                    "ok": True,
+                    "essay_id": essay_id,
+                    "read_only": True,
+                    "locator": source_locator,
+                    "page": page,
+                    "page_count": stored["page_count"],
+                    "dpi": resolved_dpi,
+                    "width": stored["width"],
+                    "height": stored["height"],
+                    "image_path": relative(png_path),
+                    "cached": True,
+                }
 
     import pypdfium2 as pdfium
 
@@ -562,14 +551,6 @@ def _render_pdf_page_image(
             next="Try another page or PDF file from this essay.",
         )
 
-    if out_dir.is_symlink() or png_path.is_symlink() or meta_path.is_symlink():
-        return refuse(
-            "files",
-            "That page-image path cannot be a symlink.",
-            next="Remove the symlinked page-image file or folder, then try again.",
-        )
-    out_dir.mkdir(parents=True, exist_ok=True)
-    replace_bytes(png_path, png_bytes)
     meta = {
         "source": source_locator,
         "mtime_ns": st.st_mtime_ns,
@@ -580,7 +561,16 @@ def _render_pdf_page_image(
         "width": width,
         "height": height,
     }
-    replace_text(meta_path, json.dumps(meta, sort_keys=True) + "\n", mkdir=True)
+    with _PAGE_IMAGE_IO_LOCK:
+        if is_link(out_dir) or is_link(png_path) or is_link(meta_path):
+            return refuse(
+                "files",
+                "That page-image path cannot be a symlink.",
+                next="Remove the symlinked page-image file or folder, then try again.",
+            )
+        out_dir.mkdir(parents=True, exist_ok=True)
+        replace_bytes(png_path, png_bytes)
+        replace_text(meta_path, json.dumps(meta, sort_keys=True) + "\n", mkdir=True)
     return {
         "ok": True,
         "essay_id": essay_id,
@@ -634,7 +624,7 @@ def _sequence_files(essay_id: str) -> list[dict[str, Any]]:
         rel = path.relative_to(base)
         if not _is_allowed_sequence_rel(rel.parts, essay_id):
             continue
-        if _has_symlink_component(path, base):
+        if path_has_symlink_from(path, base):
             continue
         found.append(
             {
@@ -743,7 +733,7 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
             str(exc),
             next="Choose a file inside this essay's folder, then try again.",
         )
-    if _has_symlink_component(raw_candidate, base) or path.is_symlink():
+    if path_has_symlink_from(raw_candidate, base) or is_link(path):
         return refuse(
             "files", "that file is not in this essay", next="Name a file that is in this essay."
         )
@@ -902,8 +892,8 @@ def essay_originals(
             next="Choose a file inside this essay's folder, then try again.",
         )
     if (
-        _has_symlink_component(raw_candidate, base)
-        or path.is_symlink()
+        path_has_symlink_from(raw_candidate, base)
+        or is_link(path)
         or path.name.casefold() in _EXCLUDED_FILES
     ):
         return refuse(

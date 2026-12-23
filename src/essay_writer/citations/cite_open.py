@@ -39,6 +39,7 @@ from essay_writer.workspace.durable import RepoSaveRefused
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     TEXT_SUFFIXES,
+    is_link,
     refuse_absolute_symlink_chain,
     sequence_number,
     workspace_root,
@@ -136,8 +137,8 @@ def load_confined_printed_pages(
     path: Path,
     *,
     essay_id: str | None = None,
-    require_file: bool = False,
-    check_symlink_chain: bool = False,
+    require_file: bool = True,
+    check_symlink_chain: bool = True,
 ) -> tuple[Path, tuple[str, ...], tuple[tuple[str, ...], ...], tuple[str, ...]] | None:
     """Validate and load a PDF's printed-page metadata without writing cache or gap records."""
     target = Path(path)
@@ -149,7 +150,7 @@ def load_confined_printed_pages(
                     refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
             except OSError:
                 return None
-        if target.is_symlink() or target.suffix.lower() != ".pdf":
+        if is_link(target) or target.suffix.lower() != ".pdf":
             return None
         if require_file and not target.is_file():
             return None

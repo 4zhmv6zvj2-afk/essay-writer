@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 1,
+  "urlGuardVectors": {
+    "httpsStrictBlockedUrls": [
+      "http://example.com",
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "https://user:pass@example.com",
+      "https://127.0.0.1",
+      "https://[::1]",
+      "https://169.254.169.254/latest/meta-data",
+      "https://10.0.0.1",
+      "https://192.168.1.1",
+      "https://172.16.0.1",
+      "https://localhost",
+      "https://foo.localhost",
+      "https://[::ffff:127.0.0.1]",
+      "https://example.com:8443/path",
+      "https://[fc00::1]",
+      "https://[fe80::1]",
+      "https://[64:ff9b::127.0.0.1]",
+      "https://intranet"
+    ],
+    "allowedHttpsUrls": [
+      "https://openrouter.ai/api/v1/models",
+      "https://example.com/path?a=1",
+      "https://1.1.1.1/dns-query"
+    ],
+    "blockedIps": [
+      "127.0.0.1",
+      "10.0.0.1",
+      "172.16.0.1",
+      "192.168.1.1",
+      "169.254.169.254",
+      "100.64.0.1",
+      "0.0.0.0",
+      "::1",
+      "::",
+      "fc00::1",
+      "fe80::1",
+      "::ffff:127.0.0.1",
+      "::ffff:10.0.0.1",
+      "64:ff9b::127.0.0.1"
+    ],
+    "publicIps": [
+      "1.1.1.1",
+      "8.8.8.8",
+      "93.184.216.34",
+      "2606:4700:4700::1111"
+    ]
+  },
+  "redactionVectors": {
+    "secretSamples": [
+      {
+        "name": "openrouter_key",
+        "parts": ["sk-or-v1-", "testplaceholder0001"],
+        "forbiddenSubstring": "testplaceholder0001",
+        "containsControlOrBidi": false
+      },
+      {
+        "name": "google_api_key",
+        "parts": ["AIza", "TestPlaceholderKey000001"],
+        "forbiddenSubstring": "TestPlaceholderKey000001",
+        "containsControlOrBidi": false
+      },
+      {
+        "name": "bearer_token",
+        "parts": ["Bearer ", "test-secret-bearer-token-1234"],
+        "forbiddenSubstring": "test-secret-bearer-token-1234",
+        "containsControlOrBidi": false
+      },
+      {
+        "name": "bidi_wrapped_bearer_secret",
+        "parts": ["Bearer ", "\u202etest-secret-token-9999\u0000"],
+        "forbiddenSubstring": "test-secret-token-9999",
+        "containsControlOrBidi": true
+      },
+      {
+        "name": "bidi_wrapped_openrouter_key",
+        "parts": ["\u202esk-or-v1-", "testplaceholder0002\u0000"],
+        "forbiddenSubstring": "testplaceholder0002",
+        "containsControlOrBidi": true
+      }
+    ],
+    "hostPathSamples": [
+      {
+        "name": "posix_home",
+        "sample": "/Users/student/Documents/essay.pdf",
+        "forbiddenSubstring": "student",
+        "isUnc": false
+      },
+      {
+        "name": "macos_volume",
+        "sample": "/Volumes/ResearchDrive/notes.docx",
+        "forbiddenSubstring": "ResearchDrive",
+        "isUnc": false
+      },
+      {
+        "name": "windows_home",
+        "sample": "C:\\Users\\student\\essay.pdf",
+        "forbiddenSubstring": "student",
+        "isUnc": false
+      },
+      {
+        "name": "windows_unc",
+        "sample": "\\\\example\\share\\file.pdf",
+        "forbiddenSubstring": "\\\\example\\share",
+        "isUnc": true
+      },
+      {
+        "name": "file_uri",
+        "sample": "file:///Users/student/paper.pdf",
+        "forbiddenSubstring": "student",
+        "isUnc": false
+      }
+    ]
+  }
+}
