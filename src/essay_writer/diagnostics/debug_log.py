@@ -10,9 +10,7 @@ import functools
 import hashlib
 import inspect
 import json
-import os
 import re
-import stat
 import zipfile
 from collections.abc import Callable
 from pathlib import Path
@@ -21,6 +19,7 @@ from typing import Any
 from essay_writer.diagnostics import incident as diagnostics_incident
 from essay_writer.diagnostics import operator_event, redaction
 from essay_writer.diagnostics import vnext_health as diagnostics_health
+from essay_writer.diagnostics.log_io import read_bytes_nofollow
 from essay_writer.diagnostics.redaction import (
     DEBUG_WIPE_TOOL,
     FERRY_ZIP_TIP,
@@ -292,21 +291,6 @@ def _ferry_manifest(members: list[tuple[str, bytes]]) -> tuple[bytes, list[str],
     return raw, essay_ids, pack_paths
 
 
-def _read_bytes_nofollow(path: Path) -> bytes:
-    """Read a regular file without following symlinks."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("not a regular file")
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1
-            return handle.read()
-    finally:
-        if fd >= 0:
-            os.close(fd)
-
-
 def _write_debug_zip(path: Path, members: list[tuple[str, bytes]]) -> None:
     """Deflate every member whole. Callers verify the archive against these bytes."""
     diagnostics_incident.write_private_zip(path, members, compression=zipfile.ZIP_DEFLATED)
@@ -351,7 +335,7 @@ def essay_debug_export() -> dict[str, Any]:
             )
         seen.add(name)
         try:
-            payload = redact_bytes(_read_bytes_nofollow(path))
+            payload = redact_bytes(read_bytes_nofollow(path))
         except OSError:
             return refuse(
                 "debug-export",

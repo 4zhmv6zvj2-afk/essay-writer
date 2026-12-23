@@ -644,7 +644,7 @@ def test_load_confined_printed_pages_and_caller_security_parity(
     assert pdf_visual.extract_printed_page_visual_metrics(fake_pdf_dir) == {}
     assert load_calls == []
     assert extract_printed_page_map(fake_pdf_dir) == {}
-    assert load_calls == [fake_pdf_dir]
+    assert load_calls == []
 
     linked_parent = tmp_path / "linked-parent"
     linked_parent.symlink_to(real_dir)
@@ -705,9 +705,8 @@ def test_load_confined_printed_pages_and_caller_security_parity(
     monkeypatch.setattr(cite_open, "load_pdf_pages", real_load)
     for bad_allowed in (None, symlink_pdf, txt_path, fake_pdf_dir, chained_pdf):
         monkeypatch.setattr(cite_open, "research_file", lambda _eid, _raw, p=bad_allowed: p)
-        if bad_allowed is None or bad_allowed != chained_pdf:
-            assert cite_open.load_confined_printed_pages(pdf_path, essay_id="MOD1-1") is None
-            assert extract_printed_page_map(pdf_path, essay_id="MOD1-1") == {}
+        assert cite_open.load_confined_printed_pages(pdf_path, essay_id="MOD1-1") is None
+        assert extract_printed_page_map(pdf_path, essay_id="MOD1-1") == {}
         assert (
             cite_open.load_confined_printed_pages(
                 pdf_path,
@@ -718,8 +717,18 @@ def test_load_confined_printed_pages_and_caller_security_parity(
             is None
         )
         assert extract_printed_page_index_map_and_total(pdf_path, essay_id="MOD1-1") == ({}, 0)
-        if bad_allowed != chained_pdf:
-            assert pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id="MOD1-1") == {}
+        assert pdf_visual.extract_printed_page_visual_metrics(pdf_path, essay_id="MOD1-1") == {}
+
+    from essay_writer.citations import pdf_slice
+
+    with monkeypatch.context() as mp:
+        mp.setattr(pdf_slice, "research_file", lambda _eid, _raw: chained_pdf)
+        assert pdf_slice.read_confined_pdf_bytes(pdf_path, essay_id="MOD1-1") is None
+    with monkeypatch.context() as mp:
+        mp.chdir(real_dir)
+        mp.setattr(pdf_slice, "workspace_root", lambda: linked_parent)
+        mp.setattr(pdf_slice, "research_file", lambda _eid, _raw: pdf_path)
+        assert pdf_slice.read_confined_pdf_bytes(Path("paper.pdf"), essay_id="MOD1-1") is None
 
     monkeypatch.setattr(cite_open, "research_file", lambda _eid, _raw: pdf_path)
 
