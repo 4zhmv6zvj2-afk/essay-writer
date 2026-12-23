@@ -73,10 +73,6 @@ LEGACY_DUPLICATE_GROUPS: frozenset[tuple[tuple[str, str], ...]] = frozenset(
             ("src/essay_writer/citations/pdf_visual.py", "extract_printed_page_visual_metrics"),
         ),
         (
-            ("src/essay_writer/decisions/audit_cache.py", "scrub_audit_text"),
-            ("src/essay_writer/decisions/rerank.py", "_scrub_rerank_query_text"),
-        ),
-        (
             ("src/essay_writer/diagnostics/redaction.py", "_fold_for_email_scan"),
             ("src/essay_writer/domain/stylometry_cleaning.py", "_fold_for_email_scan"),
         ),
