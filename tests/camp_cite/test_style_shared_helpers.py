@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 
-from camp_cite.model import PartialDate, SourceCard
+from camp_cite.model import Contributor, PartialDate, SourceCard
 from camp_cite.styles import _shared_helpers
+from camp_cite.styles.apa7 import _authors as apa_authors
+from camp_cite.styles.apa7 import _common as apa_common
 from camp_cite.styles.apa7 import _extended as apa_ext
 from camp_cite.styles.apa7._common import RunBuilder as ApaRunBuilder
 from camp_cite.styles.apa7._common import attach_year_suffix as apa_attach_suffix
 from camp_cite.styles.apa7._common import base_year_label as apa_base_year
+from camp_cite.styles.harvard_au import _authors as au_authors
+from camp_cite.styles.harvard_au import _common as au_common
 from camp_cite.styles.harvard_au import _extended as au_ext
 from camp_cite.styles.harvard_au._common import RunBuilder as AuRunBuilder
 from camp_cite.styles.harvard_au._common import attach_year_suffix as au_attach_suffix
@@ -226,3 +232,164 @@ def test_ctr_audit_sort_key_matches_authors_particle_demotion(
     assert (lead[0], lead[1]) == (expected_main, expected_particle)
     assert count == 1
     assert rest == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", ""),
+        ("Undated memo", ""),
+        ("1499 chronicle", ""),
+        ("2100 forecast", ""),
+        ("12020 edition", ""),
+        ("[2021] UKSC 9", "2021"),
+        ("(1992) 175 CLR 1", "1992"),
+        ("Case from 1899 updated 2020", "1899"),
+        ("2024b", "2024"),
+    ],
+)
+def test_extract_embedded_year(text: str, expected: str) -> None:
+    assert _shared_helpers.extract_embedded_year(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("contributor", "expected"),
+    [
+        (
+            Contributor(literal="  World Health Organization  ", is_organisation=True),
+            "World Health Organization",
+        ),
+        (
+            Contributor(family="  Australian Bureau of Statistics ", is_organisation=True),
+            "Australian Bureau of Statistics",
+        ),
+        (Contributor(literal="WHO\u202e", family="Fallback", is_organisation=True), "WHO"),
+        (Contributor(is_organisation=True), ""),
+    ],
+)
+def test_group_in_text_name(contributor: Contributor, expected: str) -> None:
+    assert _shared_helpers.group_in_text_name(contributor) == expected
+
+
+@pytest.mark.parametrize(
+    ("contributor", "expected"),
+    [
+        (
+            Contributor(literal="World Health Organization", is_organisation=True),
+            "World Health Organization",
+        ),
+        (Contributor(literal="Plato", is_mononym=True), "Plato"),
+        (Contributor(family="Aristotle", is_mononym=True), "Aristotle"),
+        (Contributor(literal="Zhang Wei", static_ordering=True), "Zhang Wei"),
+        (Contributor(family="Zhang", given="Wei", static_ordering=True), "Zhang Wei"),
+        (Contributor(family="SMITH", given="Ada"), "Smith"),
+        (Contributor(family="Berg", non_dropping_particle="van der"), "van der Berg"),
+        (Contributor(family="van der Berg", non_dropping_particle="van der"), "van der Berg"),
+        (Contributor(family="VAN DER BERG", non_dropping_particle="van der"), "Van Der Berg"),
+        (Contributor(non_dropping_particle="de la"), "de la"),
+        (Contributor(literal="Anonymous Group"), "Anonymous Group"),
+        (Contributor(), ""),
+    ],
+)
+def test_surname_block(contributor: Contributor, expected: str) -> None:
+    assert _shared_helpers.surname_block(contributor) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("", ""),
+        ("  [Generative AI]  ", "generative ai"),
+        ("<b>Large Language Model</b>\u202e", "large language model"),
+        ("&amp;lt;script&amp;gt;", "&lt;script&gt;"),
+        ("&amp;#65;", "a"),
+    ],
+)
+def test_clean_genre_key(raw: str, expected: str) -> None:
+    assert _shared_helpers.clean_genre_key(raw) == expected
+
+
+def test_clean_genre_key_non_string_returns_empty() -> None:
+    assert _shared_helpers.clean_genre_key(cast(str, None)) == ""
+
+
+def test_clean_genre_key_bounds_length() -> None:
+    assert len(_shared_helpers.clean_genre_key("A" * 200)) == 120
+
+
+@pytest.mark.parametrize(
+    ("card", "expected"),
+    [
+        (SourceCard(source_id="1", source_type="webpage", genre="AI chat"), False),
+        (SourceCard(source_id="2", source_type="software", genre="AI chat"), True),
+        (
+            SourceCard(source_id="3", source_type="software", descriptors=("LLM chat transcript",)),
+            True,
+        ),
+        (
+            SourceCard(source_id="4", source_type="software", raw_source_type="generative-chat"),
+            True,
+        ),
+        (SourceCard(source_id="5", source_type="software", genre="Chat app"), False),
+        (SourceCard(source_id="6", source_type="software", genre="Large language model"), False),
+    ],
+)
+def test_is_ai_chat_software(card: SourceCard, expected: bool) -> None:
+    assert _shared_helpers.is_ai_chat_software(card) is expected
+
+
+@pytest.mark.parametrize(
+    ("card", "expected"),
+    [
+        (SourceCard(source_id="1", source_type="journal_article", genre="LLM"), False),
+        (SourceCard(source_id="2", source_type="software", genre="AI chat"), False),
+        (SourceCard(source_id="3", source_type="software", genre="Generative AI"), True),
+        (SourceCard(source_id="4", source_type="software", genre="Large language model"), True),
+        (SourceCard(source_id="5", source_type="software", genre="LLM"), True),
+        (SourceCard(source_id="6", source_type="software", genre="AI model"), True),
+        (SourceCard(source_id="7", source_type="software", genre="Chatbot"), True),
+        (
+            SourceCard(
+                source_id="8",
+                source_type="software",
+                genre="Computer software",
+                descriptors=("LLM",),
+                raw_source_type="llm",
+            ),
+            False,
+        ),
+        (SourceCard(source_id="9", source_type="software", genre="Mobile app"), False),
+        (SourceCard(source_id="10", source_type="software", descriptors=("Generative AI",)), True),
+        (
+            SourceCard(
+                source_id="11",
+                source_type="software",
+                descriptors=("Desktop utility",),
+                raw_source_type="llm",
+            ),
+            False,
+        ),
+        (SourceCard(source_id="12", source_type="software", raw_source_type="llm"), True),
+        (SourceCard(source_id="13", source_type="software", raw_source_type="generative-ai"), True),
+        (SourceCard(source_id="14", source_type="software", raw_source_type="ai"), True),
+        (SourceCard(source_id="15", source_type="software", raw_source_type="software"), False),
+    ],
+)
+def test_is_general_ai_tool(card: SourceCard, expected: bool) -> None:
+    assert _shared_helpers.is_general_ai_tool(card) is expected
+
+
+def test_style_modules_reexport_shared_helpers() -> None:
+    assert apa_authors.group_in_text_name is _shared_helpers.group_in_text_name
+    assert au_authors.group_in_text_name is _shared_helpers.group_in_text_name
+    assert apa_authors.surname_block is _shared_helpers.surname_block
+    assert au_authors.surname_block is _shared_helpers.surname_block
+    assert apa_common.clean_genre_key is _shared_helpers.clean_genre_key
+    assert au_common.clean_genre_key is _shared_helpers.clean_genre_key
+    assert apa_common.is_ai_chat_software is _shared_helpers.is_ai_chat_software
+    assert au_common.is_ai_chat_software is _shared_helpers.is_ai_chat_software
+    assert apa_common.is_general_ai_tool is _shared_helpers.is_general_ai_tool
+    assert au_common.is_general_ai_tool is _shared_helpers.is_general_ai_tool
+    assert apa_common.extract_embedded_year is _shared_helpers.extract_embedded_year
+    assert au_common.extract_embedded_year is _shared_helpers.extract_embedded_year
+    assert apa_common.EMBEDDED_YEAR_RE is _shared_helpers.EMBEDDED_YEAR_RE

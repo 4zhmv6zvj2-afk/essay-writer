@@ -29,6 +29,18 @@ from camp_cite.model import (
 )
 from camp_cite.names import fold_sort_text
 from camp_cite.pages import clean_issue_value, page_prefix
+from camp_cite.styles._shared_helpers import (
+    clean_genre_key as clean_genre_key,
+)
+from camp_cite.styles._shared_helpers import (
+    extract_embedded_year as extract_embedded_year,
+)
+from camp_cite.styles._shared_helpers import (
+    is_ai_chat_software as is_ai_chat_software,
+)
+from camp_cite.styles._shared_helpers import (
+    is_general_ai_tool as is_general_ai_tool,
+)
 from camp_cite.styles.harvard_au._authors import (
     clean_str,
     group_display_name,
@@ -53,7 +65,6 @@ MONTH_NAMES: Final[tuple[str, ...]] = (
 _NUMERIC_YEAR: Final[re.Pattern[str]] = re.compile(r"^(?:ca\.\s++)?\d{1,4}(?:-\d{1,4})?$")
 _RAW_FOUR_DIGIT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{4})(?!\d)", re.ASCII)
 _RAW_SHORT_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(\d{1,3})(?!\d)", re.ASCII)
-_EMBEDDED_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
 _PAGE_LABEL_PREFIX: Final[re.Pattern[str]] = re.compile(r"^pp?\.\s*+", re.IGNORECASE)
 _PAGE_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9])([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)\s*+[-\u2010\u2011\u2012\u2013\u2014]{1,2}\s*+([A-Za-z]?\d++|[ivxlcdmIVXLCDM]++)(?![A-Za-z0-9])",
@@ -97,8 +108,6 @@ _UPPER_V_OR_NUMERIC_VERSION_RE: Final[re.Pattern[str]] = re.compile(
     re.ASCII,
 )
 _LEADING_VERSION_WORD_RE: Final[re.Pattern[str]] = re.compile(r"^versions?\b", re.IGNORECASE)
-_CHAT_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\bchat\b", re.IGNORECASE)
-_AI_WORD_RE: Final[re.Pattern[str]] = re.compile(r"\b(?:ai|llm|generative)\b", re.IGNORECASE)
 _STATUTE_LOCATOR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^(§{1,2}|ss?\.|arts?\.|cls?\.|schs?\.|(?:articles?|clauses?|schedules?)(?=\s))\s*+(.+)$",
     re.IGNORECASE,
@@ -106,61 +115,6 @@ _STATUTE_LOCATOR_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
 _TIMESTAMP_RANGE_SEP: Final[re.Pattern[str]] = re.compile(
     r"(\d{1,2}:\d{2}(?::\d{2})?)\s*+[-\u2010\u2011\u2012\u2013\u2014]\s*+(\d{1,2}:\d{2}(?::\d{2})?)"
 )
-
-_AI_GENRE_HINTS: Final[tuple[str, ...]] = (
-    "generative ai",
-    "large language model",
-    "llm",
-    "ai chat",
-    "ai model",
-    "chatbot",
-)
-_AI_RAW_TYPE_ALIASES: Final[frozenset[str]] = frozenset({"llm", "generative_ai", "ai"})
-_NON_AI_SOFTWARE_GENRES: Final[frozenset[str]] = frozenset(
-    {"computer software", "computer program", "mobile app", "software", "app"}
-)
-
-
-def clean_genre_key(value: str) -> str:
-    """Sanitize a genre/descriptor string before branch comparisons."""
-    return sanitize_text_field(clean_str(value), max_len=120).strip("[]").strip().casefold()
-
-
-def is_ai_chat_software(card: SourceCard) -> bool:
-    """True when a ``software`` card explicitly represents a specific generative AI chat."""
-    if normalize_source_type(card.source_type) != SourceType.SOFTWARE:
-        return False
-    candidates = [
-        clean_genre_key(card.genre),
-        *(clean_genre_key(d) for d in card.descriptors),
-        clean_str(card.raw_source_type).casefold().replace("-", " ").replace("_", " "),
-    ]
-    for text in candidates:
-        if text and _CHAT_WORD_RE.search(text) and _AI_WORD_RE.search(text):
-            return True
-    return False
-
-
-def is_general_ai_tool(card: SourceCard) -> bool:
-    """True when a ``software`` card represents a general generative AI tool / LLM."""
-    if normalize_source_type(card.source_type) != SourceType.SOFTWARE:
-        return False
-    if is_ai_chat_software(card):
-        return False
-    genre_low = clean_genre_key(card.genre)
-    if genre_low:
-        if genre_low in _NON_AI_SOFTWARE_GENRES:
-            return False
-        return any(hint in genre_low for hint in _AI_GENRE_HINTS)
-    for desc in card.descriptors:
-        d_low = clean_genre_key(desc)
-        if any(hint in d_low for hint in _AI_GENRE_HINTS):
-            return True
-    if not card.descriptors:
-        raw_norm = clean_str(card.raw_source_type).casefold().replace("-", "_").replace(" ", "_")
-        if raw_norm in _AI_RAW_TYPE_ALIASES:
-            return True
-    return False
 
 
 def is_unpublished_conference(card: SourceCard) -> bool:
@@ -507,12 +461,6 @@ def format_accessed_date_us(date: PartialDate | None) -> str:
             return f"{month_name} {date.year}"
         return str(date.year)
     return clean_str(date.raw)
-
-
-def extract_embedded_year(text: str) -> str:
-    """Return the first 4-digit publication year (1500-2099) embedded in ``text``."""
-    m = _EMBEDDED_YEAR_RE.search(text)
-    return m.group(1) if m is not None else ""
 
 
 def text_contains_year(text: str, year_str: str) -> bool:

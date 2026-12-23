@@ -12,7 +12,13 @@ from camp_cite.coerce import (
     sanitize_text_field,
 )
 from camp_cite.model import Contributor, SourceCard, SourceType
-from camp_cite.names import fold_sort_text, normalize_surname_case
+from camp_cite.names import fold_sort_text
+from camp_cite.styles._shared_helpers import (
+    group_in_text_name as group_in_text_name,
+)
+from camp_cite.styles._shared_helpers import (
+    surname_block as surname_block,
+)
 
 _LEADING_ARTICLE = re.compile(r"^(?:a|an|the)\s++", re.IGNORECASE)
 _HYPHEN_CHARS = re.compile(r"[-\u2010\u2011\u2012\u2013]")
@@ -43,11 +49,6 @@ def strip_leading_article(text: str) -> str:
 
 def group_display_name(contributor: Contributor) -> str:
     """Organisation display name for the UNSW author slot."""
-    return clean_str(contributor.literal) or clean_str(contributor.family)
-
-
-def group_in_text_name(contributor: Contributor) -> str:
-    """In-text full name of a group/organisation contributor."""
     return clean_str(contributor.literal) or clean_str(contributor.family)
 
 
@@ -113,28 +114,6 @@ def format_initials_spaced(given: str) -> str:
     """Format personal given names into UNSW spaced undotted initials (e.g. ``A K``, ``J A``)."""
     tokens = _extract_initial_tokens(given)
     return " ".join(tokens)
-
-
-def surname_block(contributor: Contributor) -> str:
-    """Return the surname block preserving non-dropping particles."""
-    if contributor.is_organisation:
-        return group_in_text_name(contributor)
-    if contributor.is_mononym:
-        return clean_str(contributor.literal) or clean_str(contributor.family)
-    if contributor.static_ordering:
-        return (
-            clean_str(contributor.literal)
-            or f"{clean_str(contributor.family)} {clean_str(contributor.given)}".strip()
-        )
-    family = normalize_surname_case(clean_str(contributor.family))
-    ndp = clean_str(contributor.non_dropping_particle)
-    if ndp:
-        if family and not fold_sort_text(family).startswith(fold_sort_text(ndp) + " "):
-            return f"{ndp} {family}"
-        return family or ndp
-    if family:
-        return family
-    return clean_str(contributor.literal)
 
 
 def format_reference_contributor(contributor: Contributor) -> str:
