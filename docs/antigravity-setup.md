@@ -6,7 +6,7 @@ This guide helps a student on a Mac or Windows 10/11 PC use Essay Writer inside 
 
 You do not need to visit GitHub Releases, pick release assets, download a `.tar.gz` file, or open Terminal. Open **Antigravity App** on your Mac or Windows PC, start a new chat, and paste this prompt:
 
-> Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App on my Mac or Windows PC (follow `docs/antigravity-setup.md`). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or PowerShell or edit config files.
+> Please install and set up Essay Writer from https://github.com/4zhmv6zvj2-afk/essay-writer in Antigravity App (follow `docs/antigravity-setup.md`). Fetch the latest verified release automatically, ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or PowerShell or edit config files.
 
 You can write in any language, and Antigravity will reply in the language you use.
 
@@ -14,7 +14,7 @@ You can write in any language, and Antigravity will reply in the language you us
 
 If you already downloaded `essay_writer-<version>.tar.gz` (or a release zip) from GitHub Releases or received it offline, open **Antigravity App**, attach or mention the archive, and paste this prompt:
 
-> Please set up Essay Writer from the attached release archive in Antigravity App on my Mac or Windows PC. Ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or PowerShell or edit config files.
+> Please set up Essay Writer from the attached release archive in Antigravity App. Ask me simple yes/no questions before installing anything or saving folders, keep everything in plain language, and do not ask me to open Terminal or PowerShell or edit config files.
 
 ## Operator Instructions (For Antigravity)
 
