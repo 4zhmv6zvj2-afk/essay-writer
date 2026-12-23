@@ -244,6 +244,52 @@ def test_normalize_tutor_comments_caps_count() -> None:
     assert normalized[-1]["comment_id"] == f"tutor-comment-{MAX_TUTOR_COMMENTS}"
 
 
+def test_normalize_tutor_comments_strips_control_and_bidi_chars() -> None:
+    import ast
+
+    controls = "".join(chr(c) for c in range(0x00, 0x20) if c not in (0x09, 0x0A, 0x0D))
+    bidi = "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\U000e0041"
+    unsafe = controls + "\x7f\x85" + bidi
+
+    normalized = normalize_tutor_comments(
+        [
+            {"comment_text": f"{unsafe} \t\r\n  "},
+            {
+                "comment_id": f"id{unsafe}\t\r\n1",
+                "author": f"Dr.{unsafe}\t\nSmith",
+                "date": f"2026-03-14{unsafe}\r\n",
+                "comment_text": ("\u202e" * 500) + f"Clarify{unsafe}\t claim.\r\n\r\nSecond line.",
+                "quoted_excerpt": f"Some{unsafe}\t\r\nquote",
+                "section_heading": f"Intro{unsafe}\t\nSection",
+            },
+        ]
+    )
+    assert len(normalized) == 1
+    entry = normalized[0]
+    assert entry == {
+        "comment_id": "id 1",
+        "author": "Dr. Smith",
+        "date": "2026-03-14",
+        "comment_text": "Clarify claim.\nSecond line.",
+        "quoted_excerpt": "Some quote",
+        "section_heading": "Intro Section",
+        "resolved": False,
+    }
+    for ch in unsafe + "\t\r":
+        for value in entry.values():
+            if isinstance(value, str):
+                assert ch not in value
+
+    codec_ast = ast.parse(Path(sequence_codecs.__file__).read_text(encoding="utf-8"))
+    imported_names = {
+        alias.name
+        for node in ast.walk(codec_ast)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {node.module or "" for node in ast.walk(codec_ast) if isinstance(node, ast.ImportFrom)}
+    assert "sqlite3" not in imported_names
+
+
 def test_compute_plan_sha256_is_deterministic_and_sensitive() -> None:
     c1 = _sample_contract(question="Q1?")
     c2 = _sample_contract(question="Q2?")
