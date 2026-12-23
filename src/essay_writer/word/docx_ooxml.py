@@ -79,10 +79,11 @@ def _is_xml_content_type(content_type: str) -> bool:
     return folded.endswith("+xml") or folded in {"application/xml", "text/xml"}
 
 
-def _raw_zip_member_name(info: zipfile.ZipInfo) -> str:
-    """Return the raw ZIP entry name before ``zipfile`` separator/NUL sanitization."""
+def _safe_zip_member_name(info: zipfile.ZipInfo) -> str | None:
+    """Return the ZIP entry name only if ``orig_filename`` matches ``filename`` and is safe."""
     orig = getattr(info, "orig_filename", None)
-    return orig if isinstance(orig, str) else info.filename
+    raw = orig if isinstance(orig, str) else info.filename
+    return None if raw != info.filename or is_unsafe_zip_member_name(raw) else raw
 
 
 def _xml_parts_from_content_types(
@@ -95,7 +96,8 @@ def _xml_parts_from_content_types(
         (
             info
             for info in infos
-            if _raw_zip_member_name(info).lstrip("/").casefold() == "[content_types].xml"
+            if (safe := _safe_zip_member_name(info)) is not None
+            and safe.casefold() == "[content_types].xml"
         ),
         None,
     )
@@ -104,7 +106,7 @@ def _xml_parts_from_content_types(
     if ct_info.file_size > MAX_DOCX_RELS_BYTES:
         raise ValueError("Word document content types exceed size limit.")
     _check_compression_ratio(ct_info.file_size, ct_info.compress_size, archive_len)
-    raw = read_zip_member_bounded(archive, ct_info.filename, MAX_DOCX_RELS_BYTES)
+    raw = read_zip_member_bounded(archive, ct_info, MAX_DOCX_RELS_BYTES)
     if has_unsafe_xml_decl(raw):
         raise ValueError("Word document contains disallowed XML declarations.")
     root = parse_xml_safe(raw)
@@ -153,7 +155,7 @@ def strip_control_and_bidi(text: str) -> str:
 
 def read_zip_member_bounded(
     archive: zipfile.ZipFile,
-    name: str,
+    name: str | zipfile.ZipInfo,
     max_bytes: int,
 ) -> bytes:
     """Read one ZIP member in bounded chunks, raising ValueError if it exceeds max_bytes."""
@@ -225,17 +227,14 @@ def find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
     names = archive.namelist()
     if target_path in names:
         info = archive.getinfo(target_path)
-        raw_name = _raw_zip_member_name(info)
-        if not stat.S_ISLNK(info.external_attr >> 16) and not is_unsafe_zip_member_name(raw_name):
+        if not stat.S_ISLNK(info.external_attr >> 16) and _safe_zip_member_name(info) is not None:
             return target_path
         return None
     target_folded = target_path.lstrip("/").casefold()
     for info in archive.infolist():
-        raw_name = _raw_zip_member_name(info)
-        if stat.S_ISLNK(info.external_attr >> 16) or is_unsafe_zip_member_name(raw_name):
-            continue
-        if raw_name.lstrip("/").casefold() == target_folded:
-            return info.filename
+        safe = None if stat.S_ISLNK(info.external_attr >> 16) else _safe_zip_member_name(info)
+        if safe is not None and safe.casefold() == target_folded:
+            return safe
     return None
 
 
@@ -352,8 +351,8 @@ def validate_docx_archive(
         for info in infos:
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise ValueError("Word document must not contain symlink ZIP members.")
-            raw_name = _raw_zip_member_name(info)
-            if is_unsafe_zip_member_name(raw_name):
+            raw_name = _safe_zip_member_name(info)
+            if raw_name is None:
                 raise ValueError("Word document contains an unsafe ZIP member path.")
             norm_name = posixpath.normpath(raw_name.rstrip("/")).casefold()
             if norm_name in seen_names:

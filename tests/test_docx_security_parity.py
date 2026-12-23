@@ -7,6 +7,7 @@ import stat
 import struct
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 import pytest
@@ -194,6 +195,57 @@ def test_raw_orig_filename_bypass_refused_by_both(
     if label == "backslash_entry":
         with zipfile.ZipFile(bad, "r") as zf:
             assert find_zip_member(zf, "word/extra.xml") is None
+
+
+def _unicode_path_extra(orig_name: bytes, unicode_name: str) -> bytes:
+    u_bytes = unicode_name.encode("utf-8")
+    crc = zlib.crc32(orig_name) & 0xFFFFFFFF
+    return struct.pack("<HHBL", 0x7075, 5 + len(u_bytes), 1, crc) + u_bytes
+
+
+@pytest.mark.parametrize(
+    ("label", "spoofed_unicode_name"),
+    [
+        ("dup_document", "word/document.xml"),
+        ("zip_slip", "../evil.xml"),
+        ("rels_spoof", "word/_rels/document.xml.rels"),
+        ("content_types_collision", "[Content_Types].xml"),
+    ],
+)
+def test_info_zip_0x7075_spoof_refused_by_both(
+    tmp_path: Path,
+    label: str,
+    spoofed_unicode_name: str,
+) -> None:
+    base = _build_base_docx(tmp_path / "base.docx")
+    zinfo = zipfile.ZipInfo("word/benign.xml")
+    zinfo.extra = _unicode_path_extra(b"word/benign.xml", spoofed_unicode_name)
+    bad = _with_extra_members(base, tmp_path / f"up7075_{label}.docx", extra=[(zinfo, b"<x/>")])
+    with zipfile.ZipFile(bad, "r") as zf:
+        entry = zf.infolist()[-1]
+        assert entry.orig_filename == "word/benign.xml"
+        assert entry.filename == spoofed_unicode_name
+        assert find_zip_member(zf, spoofed_unicode_name) is None
+    _assert_both_refuse(bad)
+
+
+def test_content_types_collision_reads_matched_zipinfo(tmp_path: Path) -> None:
+    from essay_writer.word.docx_ooxml import _xml_parts_from_content_types
+
+    base = _build_base_docx(tmp_path / "base.docx")
+    spoof = zipfile.ZipInfo("word/benign.xml")
+    spoof.extra = _unicode_path_extra(b"word/benign.xml", "[Content_Types].xml")
+    collided = _with_extra_members(
+        base,
+        tmp_path / "ct_collision.docx",
+        extra=[(spoof, b"<not-content-types/>")],
+    )
+    with zipfile.ZipFile(collided, "r") as zf:
+        infos = zf.infolist()
+        parts, exts = _xml_parts_from_content_types(zf, infos, collided.stat().st_size)
+        assert ".xml" in exts and ".rels" in exts
+        assert isinstance(parts, set)
+    _assert_both_refuse(collided)
 
 
 @pytest.mark.parametrize("decl", ["<!doctype", "<!entity", "<!DocType", "<!EnTiTy"])

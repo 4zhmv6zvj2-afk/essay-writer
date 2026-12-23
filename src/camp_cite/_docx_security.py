@@ -56,10 +56,17 @@ def is_rels_part_name(name: str) -> bool:
     return name.rstrip(" \t\r\n/.").casefold().endswith(".rels")
 
 
-def raw_zip_member_name(info: zipfile.ZipInfo) -> str:
-    """Return the raw ZIP entry name before ``zipfile`` separator/NUL sanitization."""
+def checked_zip_member_name(info: zipfile.ZipInfo, refusal_cls: type[Exception]) -> str:
+    """Return the ZIP entry name, refusing mismatches between ``orig_filename`` and ``filename``."""
     orig = getattr(info, "orig_filename", None)
-    return orig if isinstance(orig, str) else info.filename
+    raw_name = orig if isinstance(orig, str) else info.filename
+    if raw_name != info.filename:
+        raise refusal_cls(
+            "corrupt-docx",
+            "This Word archive contains an unsafe internal file path.",
+            "Re-save a clean copy of the document in Word and try again.",
+        )
+    return raw_name
 
 
 def is_zip_symlink(external_attr: int) -> bool:
@@ -199,7 +206,7 @@ def read_and_check_zip_member(
     refusal_cls: type[Exception],
 ) -> tuple[bytes | None, int, int, int]:
     """Stream one ZIP member enforcing size, compression ratio, and cumulative ``.rels`` bounds."""
-    raw_name = raw_zip_member_name(info)
+    raw_name = checked_zip_member_name(info, refusal_cls)
     if len(raw_name.encode("utf-8", errors="surrogatepass")) > max_name_bytes:
         raise refusal_cls(
             "zip-bounds-exceeded",
