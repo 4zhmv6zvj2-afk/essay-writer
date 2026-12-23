@@ -8,9 +8,10 @@ Run it from the root of the tree being released. The tag is optional: without
 it, the file versions are still compared. The CHANGELOG version is the version
 in its newest release heading, so an "## Unreleased" section on top does not
 count. When present under the root, ``src/essay_writer/__init__.py``,
-``server.json``, ``ui/sources/package.json``, ``ui/sources/package-lock.json``,
-and ``ui/sources/src/main.ts`` must also parse cleanly and agree with
-``pyproject.toml``. Exit status is 0 when the versions agree and 1 when they do
+``package.json``, ``server.json``, ``ui/sources/package.json``,
+``ui/sources/package-lock.json``, and ``ui/sources/src/main.ts`` must also
+parse cleanly and agree with ``pyproject.toml``. Exit status is 0 when the
+versions agree and 1 when they do
 not; each disagreement is printed as a GitHub error annotation.
 """
 
@@ -29,6 +30,7 @@ RELEASE_HEADING = re.compile(r"^##\s+v?(\d+\.\d+\.\d+)\b")
 APP_VERSION = re.compile(r'new App\(\s*\{[^}]*\bversion:\s*["\']([^"\']+)["\']')
 
 INIT_PY = "src/essay_writer/__init__.py"
+ROOT_PACKAGE_JSON = "package.json"
 SERVER_JSON = "server.json"
 UI_PACKAGE_JSON = "ui/sources/package.json"
 UI_PACKAGE_LOCK = "ui/sources/package-lock.json"
@@ -186,6 +188,13 @@ def _check_server_json(path: Path, project: str) -> list[str]:
     return problems
 
 
+def _check_root_package_json(path: Path, project: str) -> list[str]:
+    data, err = _load_json_object(path, ROOT_PACKAGE_JSON, project)
+    if err is not None or data is None:
+        return [err] if err is not None else []
+    return _check_top_level_version(data, ROOT_PACKAGE_JSON, project)
+
+
 def _check_ui_package_json(path: Path, project: str) -> list[str]:
     data, err = _load_json_object(path, UI_PACKAGE_JSON, project)
     if err is not None or data is None:
@@ -251,6 +260,7 @@ def _check_ui_main_ts(path: Path, project: str) -> list[str]:
 
 _EXTRA_CHECKS: tuple[tuple[str, Callable[[Path, str], list[str]]], ...] = (
     (INIT_PY, _check_init_py),
+    (ROOT_PACKAGE_JSON, _check_root_package_json),
     (SERVER_JSON, _check_server_json),
     (UI_PACKAGE_JSON, _check_ui_package_json),
     (UI_PACKAGE_LOCK, _check_ui_package_lock),

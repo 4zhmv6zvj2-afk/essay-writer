@@ -1952,3 +1952,24 @@ def test_dsh_bundle_helpers_do_not_accept_unused_which_param() -> None:
     assert "which" not in inspect.signature(render_dsh_bundle).parameters
     assert "which" in inspect.signature(attach_dsh_plugin).parameters
     assert "which" in inspect.signature(find_dsh_cli).parameters
+
+
+def test_root_package_json_matches_npm_dsh_manifest() -> None:
+    from essay_writer.install.dsh_plugin import render_dsh_package_json
+
+    pkg_path = REPO / "package.json"
+    assert pkg_path.is_file()
+
+    expected_obj = render_dsh_package_json(mode="npm")
+    expected_text = json.dumps(expected_obj, indent=2) + "\n"
+    actual_text = pkg_path.read_text(encoding="utf-8")
+    assert actual_text == expected_text
+
+    parsed = json.loads(actual_text)
+    assert parsed["name"] == "dsh-essay-writer"
+    assert parsed["dsh"]["bundle"]["patch"] == "./cordis.patch.yml"
+    assert parsed["license"] == "Apache-2.0"
+    assert "4zhmv6zvj2-afk/essay-writer" in parsed["repository"]["url"]
+
+    manifest_lines = (REPO / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
+    assert "include package.json" in manifest_lines
