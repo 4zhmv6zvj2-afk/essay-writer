@@ -26,20 +26,17 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from camp_cite import CitationCluster, CitationItem
-from essay_writer.citations.camp_cite_adapter import (
-    format_reference_for_style,
-    get_essay_style,
-    normalize_essay_style,
-    source_mapping_to_card,
-)
 from essay_writer.citations.citation_grounding import printed_pages_for
 from essay_writer.citations.textutil import fold_name
-from essay_writer.citations.writer_markers import is_reference_line
-from essay_writer.research.search_state import load_gather_record, load_search_card
-from essay_writer.research.sources import (
-    ABSTRACT_FIELDS as KEPT_ON_ABSTRACT,
+from essay_writer.research import saved_sources_format as _fmt
+from essay_writer.research.saved_sources_format import (
+    full_reference,
+    short_in_text,
 )
+from essay_writer.research.saved_sources_format import (
+    same_lookup_value as same_lookup_value,
+)
+from essay_writer.research.search_state import load_gather_record, load_search_card
 from essay_writer.research.sources import (
     assign_short_ids,
     author_text,
@@ -53,13 +50,8 @@ from essay_writer.research.sources import (
     propagate_retraction,
     safe_source_record_stem,
     same_source,
-    short_form,
     stored_authors,
-    structured_authors,
     token_matches,
-)
-from essay_writer.research.sources import (
-    text as _source_text,
 )
 from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.fingerprint import file_sha256
@@ -272,75 +264,8 @@ def raw_saved_entries(essay_id: str) -> list[dict[str, Any]]:
     return [dict(item) for item in record.get("entries") or [] if isinstance(item, dict)]
 
 
-def _text(value: object) -> str:
-    if isinstance(value, bool) or value is None:
-        return ""
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, str):
-        return value.strip()
-    return ""
-
-
-def _plugin_in_text(source: Mapping[str, Any], referencing_style: str) -> str:
-    canon = normalize_essay_style(referencing_style)
-    raw_id = _text(source.get("source_id") or source.get("id") or source.get("short_id")) or "S1"
-    card = source_mapping_to_card(source, source_id=raw_id)
-    plugin = get_essay_style(canon)
-    plan = plugin.plan_document([card])
-    cluster = CitationCluster(
-        occurrence_id="list-0",
-        form="parenthetical",
-        items=(CitationItem(source_id=card.source_id),),
-        position_index=0,
-    )
-    return plugin.render_cluster(cluster, plan).inline_text
-
-
-def short_in_text(
-    author: object,
-    year: object,
-    *,
-    referencing_style: str | None = None,
-    source: Mapping[str, Any] | None = None,
-) -> str:
-    """Short in-text citation stored on the entry. Defaults to Harvard (Cite Them Right, UK)."""
-    if referencing_style is None or normalize_essay_style(referencing_style) == "harvard_ctr":
-        return short_form({"author": author, "year": year})
-    payload: dict[str, Any] = dict(source) if isinstance(source, Mapping) else {}
-    if _text(author) and not _text(payload.get("author")):
-        payload["author"] = _text(author)
-    if _text(year) and not _text(payload.get("year")):
-        payload["year"] = _text(year)
-    if not _text(payload.get("author")) and not payload.get("authors"):
-        return ""
-    return _plugin_in_text(payload, referencing_style)
-
-
-def full_reference(
-    source: dict[str, Any],
-    *,
-    referencing_style: str | None = None,
-) -> str:
-    """Full reference line stored on the entry. Defaults to Harvard (Cite Them Right, UK)."""
-    payload = (
-        {key: value for key, value in source.items() if key != "authors"}
-        if normalize_essay_style(referencing_style) == "harvard_ctr"
-        else source
-    )
-    formatted, _runs = format_reference_for_style(payload, referencing_style=referencing_style)
-    return formatted
-
-
-def _label(entry: dict[str, Any]) -> str:
-    shown = _text(entry.get("in_text"))
-    if shown:
-        return shown
-    author = _text(entry.get("author"))
-    year = _text(entry.get("year"))
-    if author and year:
-        return f"{author} ({year})"
-    return _text(entry.get("title")) or _text(entry.get("source_id")) or "this source"
+_text = _fmt.text
+_label = _fmt.source_label
 
 
 def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
@@ -1272,238 +1197,27 @@ def reference_entries_for_token(essay_id: str, token: str) -> list[dict[str, Any
     return [entry for entry in rows if _wording_matches(folded, entry)]
 
 
-def student_list_text(
-    essay_id: str,
-    *,
-    referencing_style: str | None = None,
-) -> str:
+def student_list_text(essay_id: str, *, referencing_style: str | None = None) -> str:
     """Plain list for the research notes the student already receives."""
-    presented = load_citation_list(essay_id)
-    lines = ["Citation list"]
-    entries = presented["entries"]
-    if not entries:
-        lines.append(_text(presented.get("gap")) or EMPTY_GAP)
-        return "\n".join(lines)
-    canon = normalize_essay_style(referencing_style) if referencing_style is not None else None
-    for entry in entries:
-        if canon is not None and canon != "harvard_ctr":
-            in_text = short_in_text(
-                entry.get("author"),
-                entry.get("year"),
-                referencing_style=canon,
-                source=entry,
-            ) or _text(entry.get("in_text"))
-            reference = full_reference(entry, referencing_style=canon) or _text(
-                entry.get("reference")
-            )
-        else:
-            in_text = _text(entry.get("in_text"))
-            reference = _text(entry.get("reference"))
-        if in_text:
-            lines.append(in_text)
-        if reference:
-            lines.append(reference)
-        source_id = _text(entry.get("source_id"))
-        if source_id:
-            names = _part_names(source_id)
-            lines.append(names["part_source"])
-            lines.append(names["part_note"])
-            lines.append(names["part_list"])
-        note_name = Path(_text(entry.get("note"))).name if _text(entry.get("note")) else ""
-        if note_name:
-            lines.append(f"Research note: {note_name}")
-        elif _text(entry.get("source_id")):
-            lines.append(f"Research note: {_text(entry.get('source_id'))}")
-        if _text(entry.get("gap")):
-            lines.append(_text(entry.get("gap")))
-        if _text(entry.get("conflict")):
-            lines.append(_text(entry.get("conflict")))
-    return "\n".join(lines)
-
-
-_SUPPORT_FIT = re.compile(r"^\s*(?:[-*#]+\s*)?(?:fit|supports)\s*[.:]\s*(.+)$", re.IGNORECASE)
-_SUPPORT_SECONDARY = re.compile(
-    r"^\s*(?:[-*#]+\s*)?(?:what it adds|aim|aims|findings)\s*[.:]\s*(.+)$", re.IGNORECASE
-)
-_NOTE_META = re.compile(
-    r"^\s*(?:source id|doi|author|year|title|short citation|critical note)\s*[:.]",
-    re.IGNORECASE,
-)
-
-
-def _clean_slot(value: str) -> str:
-    return re.sub(r"\s+", " ", value.replace("·", "-")).strip()
-
-
-def _first_sentence(value: str) -> str:
-    cleaned = _clean_slot(value)
-    if not cleaned:
-        return ""
-    match = re.search(r"(?<=[.!?])\s+", cleaned)
-    return cleaned[: match.start()].strip() if match else cleaned
-
-
-def _entry_authors(entry: Mapping[str, Any]) -> list[dict[str, str]]:
-    raw = entry.get("authors")
-    if isinstance(raw, list):
-        kept = [
-            {
-                k: str(v).strip()
-                for k, v in item.items()
-                if isinstance(k, str) and isinstance(v, str)
-            }
-            for item in raw
-            if isinstance(item, Mapping)
-        ]
-        kept = [
-            item
-            for item in kept
-            if item.get("family") or item.get("organisation") or item.get("given")
-        ]
-        if kept:
-            return kept
-    author = _text(entry.get("author"))
-    if author:
-        return structured_authors(author)
-    return []
-
-
-def _writer_label(
-    entry: Mapping[str, Any],
-    authors: list[dict[str, str]],
-    *,
-    referencing_style: str | None = None,
-) -> str:
-    names = [
-        item.get("family") or item.get("organisation") or item.get("given") or ""
-        for item in authors
-    ]
-    names = [name for name in names if name]
-    year = _text(entry.get("year"))
-    canon = (
-        normalize_essay_style(referencing_style) if referencing_style is not None else "harvard_ctr"
+    return _fmt.format_student_list(
+        load_citation_list(essay_id), referencing_style=referencing_style, empty_gap=EMPTY_GAP
     )
-    missing_lbl = "n.d." if canon in {"harvard_au", "apa7"} else "no date"
-    year_part = f"({year})" if year else f"({missing_lbl})"
-    if names:
-        if len(names) == 1:
-            lead = names[0]
-        elif len(names) == 2:
-            lead = f"{names[0]} and {names[1]}"
-        elif len(names) == 3:
-            lead = f"{names[0]}, {names[1]} and {names[2]}"
-        else:
-            lead = f"{names[0]} et al."
-        return _clean_slot(f"{lead} {year_part}")
-    title = _text(entry.get("title")) or _text(entry.get("source_id")) or "untitled source"
-    return _clean_slot(f"{title} {year_part}")
-
-
-def _author_count_label(authors: list[dict[str, str]]) -> str:
-    count = len(authors)
-    if count == 0:
-        return "0 authors"
-    if count == 1:
-        if authors[0].get("organisation") and not authors[0].get("family"):
-            return "1 organisation"
-        return "1 author"
-    return f"{count} authors"
 
 
 def _note_support(note_raw: str, essay_id: str | None = None) -> str:
-    if not note_raw:
-        return ""
-    body = _read_note(_resolve_note(note_raw, essay_id))
-    if not body.strip():
-        return ""
-    lines = [line.strip() for line in body.splitlines() if line.strip()]
-    for line in lines:
-        fit = _SUPPORT_FIT.match(line)
-        if fit:
-            return _clean_slot(fit.group(1))
-    for line in lines:
-        sec = _SUPPORT_SECONDARY.match(line)
-        if sec:
-            return _first_sentence(sec.group(1))
-    for index, line in enumerate(lines):
-        if line.startswith("#") or _NOTE_META.match(line):
-            continue
-        if index == 0 and (
-            "Available at:" in line or "doi:" in line.casefold() or is_reference_line(line)
-        ):
-            continue
-        return _first_sentence(line)
-    return ""
-
-
-def _support_label(
-    essay_id: str,
-    entry: Mapping[str, Any],
-    authors: list[dict[str, str]],
-    gathered: Sequence[Mapping[str, Any]] | None,
-) -> str:
-    direct = _text(entry.get("supports"))
-    if direct:
-        return _clean_slot(direct)
-    from_note = _note_support(_text(entry.get("note")), essay_id)
-    if from_note:
-        return from_note
-    pool = all_gathered(essay_id) if gathered is None else list(gathered)
-    for source in pool:
-        raw_source: object = source
-        if not isinstance(raw_source, Mapping):
-            continue
-        if not same_source(entry, source):
-            continue
-        for field in ("supports", "annotation", "tied_to"):
-            value = _text(source.get(field))
-            if value:
-                return _first_sentence(value) if field == "annotation" else _clean_slot(value)
-    if authors:
-        title = _text(entry.get("title"))
-        if title:
-            return _clean_slot(title)
-    return "support not noted"
-
-
-def _format_printed_pages(pages: Sequence[object]) -> str:
-    tokens: list[str] = []
-    seen: set[str] = set()
-    for page in pages:
-        token = _text(page)
-        if token and token not in seen:
-            seen.add(token)
-            tokens.append(token)
-    if not tokens:
-        return "no printed pages"
-    if len(tokens) == 1:
-        return f"p. {tokens[0]}"
-    if all(token.isdigit() for token in tokens):
-        numbers = sorted({int(token) for token in tokens})
-        if len(numbers) == 1:
-            return f"p. {numbers[0]}"
-        ranges: list[str] = []
-        start = end = numbers[0]
-        for number in numbers[1:]:
-            if number == end + 1:
-                end = number
-            else:
-                ranges.append(f"{start}-{end}" if start != end else str(start))
-                start = end = number
-        ranges.append(f"{start}-{end}" if start != end else str(start))
-        return "pp. " + ", ".join(ranges)
-    return "pp. " + ", ".join(tokens)
+    return (
+        _fmt.note_support_from_body(_read_note(_resolve_note(note_raw, essay_id)))
+        if note_raw
+        else ""
+    )
 
 
 def _printed_pages_label(essay_id: str, entry: Mapping[str, Any]) -> str:
     stored = entry.get("printed_pages")
     if isinstance(stored, (list, tuple)) and stored:
-        return _format_printed_pages(stored)
-
+        return _fmt.format_printed_pages(stored)
     opened = printed_pages_for(dict(entry), essay_id)
-    if opened:
-        return _format_printed_pages(opened)
-    return "no printed pages"
+    return _fmt.format_printed_pages(opened) if opened else "no printed pages"
 
 
 def writer_source_line(
@@ -1514,20 +1228,17 @@ def writer_source_line(
     referencing_style: str | None = None,
 ) -> str:
     """One saved source in the named-id form shown to the writing model."""
-    short_id = _text(entry.get("short_id")) or _text(entry.get("source_id"))
-    authors = _entry_authors(entry)
-    label = _writer_label(entry, authors, referencing_style=referencing_style)
-    count = _author_count_label(authors)
-    supports = _support_label(essay_id, entry, authors, gathered)
-    printed = _printed_pages_label(essay_id, entry)
-    return f"{short_id} · {label} · {count} · {supports} · {printed}"
+    return _fmt.format_writer_source_line(
+        entry,
+        gathered=gathered,
+        referencing_style=referencing_style,
+        note_support=lambda note_raw: _note_support(note_raw, essay_id),
+        load_gathered=lambda: all_gathered(essay_id),
+        printed_pages=_printed_pages_label(essay_id, entry),
+    )
 
 
-def writer_sources_lines(
-    essay_id: str,
-    *,
-    referencing_style: str | None = None,
-) -> list[str]:
+def writer_sources_lines(essay_id: str, *, referencing_style: str | None = None) -> list[str]:
     """Saved sources for this sequence in named-id form for the writing model."""
     if not list_written(essay_id):
         return []
@@ -1544,69 +1255,21 @@ def writer_sources_lines(
 
 def saved_source_id(essay_id: str, locator: str) -> str:
     """The id already stored for this file, or empty when this is the first sight."""
-    raw = _source_text(locator).replace("\\", "/")
-    if not _source_text(essay_id) or not raw:
+    raw = _text(locator).replace("\\", "/")
+    if not _text(essay_id) or not raw:
         return ""
     root = work_dir(essay_id)
     listed = read_json(root / "sources.json")
     if isinstance(listed, dict):
-        for entry in listed.get("entries") or []:
-            if not isinstance(entry, dict):
-                continue
-            if _source_text(entry.get("locator")).replace("\\", "/") != raw:
-                continue
-            ident = _source_text(entry.get("source_id"))
-            if ident:
-                return ident
+        if found := _fmt.source_id_for_locator(listed.get("entries"), raw):
+            return found
     folder = root / "output" / "source-records"
     if not folder.is_dir():
         return ""
     for path in sorted(folder.glob("*.record.json")):
-        data = read_json(path)
-        if not isinstance(data, dict):
-            continue
-        if _source_text(data.get("locator")).replace("\\", "/") != raw:
-            continue
-        ident = _source_text(data.get("source_id"))
-        if ident:
-            return ident
+        if found := _fmt.source_id_for_locator([read_json(path)], raw):
+            return found
     return ""
-
-
-def _norm_lookup_text(value: str) -> str:
-    return re.sub(r"\s+", " ", value).strip()
-
-
-def same_lookup_value(field: str, claimed: str, stored: str) -> bool:
-    """True when the claimed value is the one the look-up already stored."""
-    if field == "doi":
-        norm_stored = canonical_doi(stored)
-        return bool(norm_stored) and canonical_doi(claimed) == norm_stored
-    return _norm_lookup_text(claimed) == _norm_lookup_text(stored)
-
-
-def _fields_on_row(row: dict[str, Any]) -> dict[str, str]:
-    kept: dict[str, str] = {}
-    for field in KEPT_ON_ABSTRACT:
-        value = row.get(field)
-        if isinstance(value, str) and value.strip():
-            kept[field] = value.strip()
-    if "journal" in kept and "container" not in kept:
-        kept["container"] = kept["journal"]
-    return kept
-
-
-def _matching_lookup_row(rows: object, wanted: str) -> dict[str, str] | None:
-    if not isinstance(rows, list):
-        return None
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        found = row.get("locator")
-        if not isinstance(found, str) or found.strip().replace("\\", "/") != wanted:
-            continue
-        return _fields_on_row(row)
-    return None
 
 
 def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
@@ -1615,15 +1278,4 @@ def abstract_lookup_fields(essay_id: str, locator: str) -> dict[str, str]:
     A saved abstract and a kept PDF use the same record. Only fields the
     look-up returned are present. Nothing is invented.
     """
-
-    if not isinstance(locator, str) or not locator.strip():
-        return {}
-    wanted = locator.strip().replace("\\", "/")
-    stored = load_search_card(essay_id)
-    if not stored:
-        return {}
-    for key in ("abstract_files", "pdf_files"):
-        matched = _matching_lookup_row(stored.get(key), wanted)
-        if matched is not None:
-            return matched
-    return {}
+    return _fmt.lookup_fields_from_card(load_search_card(essay_id), locator)

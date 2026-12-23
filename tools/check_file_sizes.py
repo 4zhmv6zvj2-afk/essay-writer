@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 161_573
+MAX_TOTAL_SRC_LINES: int = 161_571
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -118,7 +118,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/research/research.py": 1327,
     "src/essay_writer/research/resolvers.py": 1901,
     "src/essay_writer/research/safe_url.py": 1485,
-    "src/essay_writer/research/saved_sources.py": 1629,
+    "src/essay_writer/research/saved_sources.py": 1281,
     "src/essay_writer/research/search.py": 1905,
     "src/essay_writer/research/sources.py": 1333,
     "src/essay_writer/store/sequence_db.py": 2814,
