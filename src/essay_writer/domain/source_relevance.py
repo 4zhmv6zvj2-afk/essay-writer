@@ -29,11 +29,9 @@ from essay_writer.domain.manuscript_codec import (
     find_quote_spans,
     format_roman_page,
     is_non_page_locator,
-    is_page_of_footer_layout,
     missing_printed_pages,
     normalize_quote_text,
     normalize_quote_text_with_hyphen_wraps,
-    parse_page_of_line,
     parse_roman_page,
     quote_appears_in_normalized,
     quote_appears_in_text,
@@ -45,8 +43,6 @@ from essay_writer.domain.manuscript_codec import (
 from essay_writer.domain.numeric_grounding import (
     HYPHEN_LINEWRAP_EXT_RE,
     extract_numeric_facts_v2,
-    find_running_header_start,
-    running_header_page_token,
 )
 from essay_writer.domain.relevance_lexicon import (
     ACADEMIC_BOILERPLATE_TERMS as _ACADEMIC_BOILERPLATE_TERMS,
@@ -82,6 +78,27 @@ from essay_writer.domain.source_identity import (
 )
 from essay_writer.domain.source_identity import (
     transliterate_unicode as transliterate_unicode,
+)
+from essay_writer.domain.source_page_extract import (
+    EXPLICIT_PAGE_HEADER_RE as _EXPLICIT_PAGE_HEADER_RE,
+)
+from essay_writer.domain.source_page_extract import (
+    PAGE_RANGE_SEP_RE as _PAGE_RANGE_SEP_RE,
+)
+from essay_writer.domain.source_page_extract import (
+    extract_full_page_text as extract_full_page_text,
+)
+from essay_writer.domain.source_page_extract import (
+    extract_full_page_text_raw as _extract_full_page_text,
+)
+from essay_writer.domain.source_page_extract import (
+    looks_like_non_page_standalone_digit as _looks_like_non_page_standalone_digit,  # noqa: F401
+)
+from essay_writer.domain.source_page_extract import (
+    parse_page_targets as _parse_page_targets,
+)
+from essay_writer.domain.source_page_extract import (
+    standalone_page_token as _standalone_page_token,
 )
 
 RelevanceBand = Literal["strong", "partial", "weak", "off_topic"]
@@ -135,19 +152,6 @@ _MAX_SUMMARY_ABSTRACT_CHARS: Final[int] = 250
 _POSSESSIVE_RE: Final[re.Pattern[str]] = re.compile(r"['\u2019]s\b", re.IGNORECASE)
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[A-Za-z0-9]+(?:\.[0-9]+)?")
 _UNICODE_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W_]+(?:\.[0-9]+)?", re.UNICODE)
-_EXPLICIT_PAGE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
-    r"^(?:---\s*+)?(?:\[\s*+)?(?:pages?|pp?\.)\s++([0-9]{1,5}|[ivxlc]{1,9})\b"
-    r"(?:\s*+[-–—]\s*+(?:[0-9]{1,5}|[ivxlc]{1,9}))?\s*+\]?(?:\s*+---)?\s*+(.*)$",
-    re.IGNORECASE,
-)
-_EXPLICIT_PAGE_OF_HINT_RE: Final[re.Pattern[str]] = re.compile(
-    r"\bpage\s++[1-9]\d{0,3}\s++of\s++[1-9]\d{0,3}(?![A-Za-z0-9])",
-    re.IGNORECASE,
-)
-_STANDALONE_ARABIC_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(\d{1,5})\s*$")
-_STANDALONE_ROMAN_PAGE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*([ivxlc]{1,9})\s*$")
-_PAGE_RANGE_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-–—]")
-_PAGE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"([0-9]{1,5}|[ivxlc]{1,9})", re.IGNORECASE)
 _SENTENCE_BREAK_RE: Final[re.Pattern[str]] = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -1382,405 +1386,6 @@ def summarize_candidates_for_host(
     return out
 
 
-def _parse_page_targets(page_spec: str) -> tuple[str | None, frozenset[str]]:
-    """Return ``(first_page_token, allowed_page_tokens)`` for Arabic or Roman specs."""
-    cleaned = page_spec.strip()
-    if not cleaned:
-        return None, frozenset()
-    parts = [p.strip() for p in _PAGE_RANGE_SEP_RE.split(cleaned) if p.strip()]
-    if len(parts) == 2:
-        lo_m = _PAGE_TOKEN_RE.search(parts[0])
-        hi_m = _PAGE_TOKEN_RE.search(parts[1])
-        if lo_m is not None and hi_m is not None:
-            lo_s = lo_m.group(1).casefold()
-            hi_s = hi_m.group(1).casefold()
-            if lo_s.isascii() and lo_s.isdigit() and hi_s.isascii() and hi_s.isdigit():
-                lo_i, hi_i = int(lo_s), int(hi_s)
-                if lo_i <= hi_i and (hi_i - lo_i) <= 10:
-                    return lo_s, frozenset(str(n) for n in range(lo_i, hi_i + 1))
-                return lo_s, frozenset({lo_s, hi_s})
-            lo_r = parse_roman_page(lo_s)
-            hi_r = parse_roman_page(hi_s)
-            if lo_r is not None and hi_r is not None and lo_r <= hi_r and (hi_r - lo_r) <= 10:
-                tokens = {
-                    tok for n in range(lo_r, hi_r + 1) if (tok := format_roman_page(n)) is not None
-                }
-                return lo_s, frozenset(tokens)
-            return lo_s, frozenset({lo_s, hi_s})
-
-    first_m = _PAGE_TOKEN_RE.search(cleaned)
-    if first_m is None:
-        return None, frozenset()
-    tok = first_m.group(1).casefold()
-    return tok, frozenset({tok})
-
-
-def _standalone_page_token(line: str) -> str | None:
-    m_num = _STANDALONE_ARABIC_PAGE_RE.match(line)
-    if m_num is not None:
-        return m_num.group(1)
-    m_rom = _STANDALONE_ROMAN_PAGE_RE.match(line.casefold())
-    if m_rom is not None and parse_roman_page(m_rom.group(1)) is not None:
-        return m_rom.group(1)
-    return None
-
-
-def _is_nearby_page_token(found: str, target: str) -> bool:
-    if found == target:
-        return False
-    if found.isascii() and found.isdigit() and target.isascii() and target.isdigit():
-        return 1 <= abs(int(found) - int(target)) <= 5
-    f_r = parse_roman_page(found)
-    t_r = parse_roman_page(target)
-    if f_r is not None and t_r is not None:
-        return 1 <= abs(f_r - t_r) <= 5
-    return False
-
-
-_NON_PAGE_NEXT_PREFIXES: Final[tuple[str, ...]] = (
-    "http://",
-    "https://",
-    "www.",
-    "doi:",
-    "footnote",
-    "note:",
-)
-_NON_PAGE_LOOKAHEAD_WINDOW: Final[int] = 12
-
-
-def _is_standalone_arabic_digit(line: str) -> bool:
-    stripped = line.strip()
-    return 1 <= len(stripped) <= 5 and stripped.isascii() and stripped.isdigit()
-
-
-def _looks_like_non_page_standalone_digit(lines: Sequence[str], idx: int) -> bool:
-    """Identify standalone numeric lines that are footnotes/URLs/table cells in O(1) time."""
-    if idx < 0 or idx >= len(lines):
-        return False
-    if not _is_standalone_arabic_digit(lines[idx]):
-        return False
-
-    next_non_empty: list[tuple[int, str]] = []
-    limit = min(len(lines), idx + 1 + _NON_PAGE_LOOKAHEAD_WINDOW)
-    for j in range(idx + 1, limit):
-        stripped = lines[j].strip()
-        if stripped:
-            next_non_empty.append((j, stripped))
-            if len(next_non_empty) == 3:
-                break
-
-    if not next_non_empty:
-        return False
-
-    first_text = next_non_empty[0][1]
-    if first_text.casefold().startswith(_NON_PAGE_NEXT_PREFIXES):
-        return True
-
-    # Immediately adjacent standalone numeric line (e.g. vertical table/axis values "43\n1\n20\n41").
-    if _is_standalone_arabic_digit(first_text):
-        return True
-
-    # Another standalone numeric line within the next 2 non-empty lines (e.g. dense footnote list
-    # "2\n...\n3\n..."), unless that second line is a clean footer at the very end of the document.
-    if len(next_non_empty) >= 2:
-        second_idx, second_text = next_non_empty[1]
-        if _is_standalone_arabic_digit(second_text):
-            if len(next_non_empty) >= 3:
-                return True
-            tail_limit = min(len(lines), second_idx + 1 + _NON_PAGE_LOOKAHEAD_WINDOW)
-            for k in range(second_idx + 1, tail_limit):
-                if lines[k].strip():
-                    return True
-            if tail_limit < len(lines):
-                return True
-            return False
-
-    return False
-
-
-def _extract_full_page_text(
-    source_text: str,
-    page: str,
-    *,
-    max_page_chars: int,
-) -> tuple[str | None, str | None, bool, bool]:
-    """Extract the full cited page block up to ``max_page_chars`` (rejoined hyphen wraps).
-
-    Returns ``(page_text, matched_page_token, clipped, page_boundary_explicit)``.
-    """
-    target_tok, allowed_tokens = _parse_page_targets(page)
-    if target_tok is None:
-        return None, None, False, False
-
-    lines = source_text.splitlines()
-    if not lines:
-        return None, None, False, False
-
-    # 1a. Publisher running header/footer lines carrying explicit "Page N of M" (checked before
-    # _EXPLICIT_PAGE_HEADER_RE so "Page 2 of 4" is never misparsed as a header with body "of 4",
-    # unless the document already carries non-"of M" explicit markers like "--- Page 4 ---").
-    has_non_pof_explicit = any(
-        _EXPLICIT_PAGE_OF_HINT_RE.search(line) is None
-        and _EXPLICIT_PAGE_HEADER_RE.match(line.strip()) is not None
-        and parse_page_of_line(line) is not None
-        for line in lines
-    )
-    pof_markers = (
-        []
-        if has_non_pof_explicit
-        else [
-            (idx, tok)
-            for idx, line in enumerate(lines)
-            if _EXPLICIT_PAGE_OF_HINT_RE.search(line) is not None
-            and (tok := parse_page_of_line(line)) is not None
-        ]
-    )
-    if len(pof_markers) >= 2:
-        is_pof_footer = is_page_of_footer_layout(lines, [i for i, _t in pof_markers])
-        matched_positions = [
-            pos for pos, (_i, tok) in enumerate(pof_markers) if tok in allowed_tokens
-        ]
-        if matched_positions:
-            collected: list[str] = []
-            total_chars = 0
-            clipped = False
-            for pos in matched_positions:
-                if is_pof_footer:
-                    seg_start = pof_markers[pos - 1][0] + 1 if pos > 0 else 0
-                    seg_end = pof_markers[pos][0]
-                else:
-                    seg_start = pof_markers[pos][0] + 1
-                    seg_end = pof_markers[pos + 1][0] if pos + 1 < len(pof_markers) else len(lines)
-                for idx in range(seg_start, seg_end):
-                    stripped = lines[idx].strip()
-                    if not stripped:
-                        continue
-                    sep = 1 if collected else 0
-                    if total_chars + len(stripped) + sep > max_page_chars:
-                        remaining = max_page_chars - total_chars - sep
-                        if remaining > 0:
-                            collected.append(stripped[:remaining])
-                        clipped = True
-                        break
-                    collected.append(stripped)
-                    total_chars += len(stripped) + sep
-                if clipped:
-                    break
-            if collected:
-                return "\n".join(collected), target_tok, clipped, True
-
-    # 1. Explicit page boundary headers: "[p. 12]", "--- Page 12 ---", "[Page 12]", "Page 12", "[p. iv]".
-    explicit_idx: int | None = None
-    explicit_rest = ""
-    explicit_header_count = 0
-    for idx, line in enumerate(lines):
-        m = _EXPLICIT_PAGE_HEADER_RE.match(line.strip())
-        if m is not None:
-            explicit_header_count += 1
-            if explicit_idx is None and m.group(1).casefold() in allowed_tokens:
-                explicit_idx = idx
-                explicit_rest = m.group(2).strip()
-    has_multi_explicit_headers = explicit_header_count >= 2
-    if explicit_idx is not None:
-        collected = []
-        total_chars = 0
-        clipped = False
-        if explicit_rest:
-            if len(explicit_rest) > max_page_chars:
-                collected.append(explicit_rest[:max_page_chars])
-                return "\n".join(collected), target_tok, True, True
-            collected.append(explicit_rest)
-            total_chars = len(explicit_rest)
-        for idx in range(explicit_idx + 1, len(lines)):
-            stripped = lines[idx].strip()
-            if not stripped:
-                continue
-            m_hdr = _EXPLICIT_PAGE_HEADER_RE.match(stripped)
-            if m_hdr is not None:
-                if m_hdr.group(1).casefold() in allowed_tokens:
-                    rest = m_hdr.group(2).strip()
-                    if rest:
-                        sep = 1 if collected else 0
-                        if total_chars + len(rest) + sep > max_page_chars:
-                            remaining = max_page_chars - total_chars - sep
-                            if remaining > 0:
-                                collected.append(rest[:remaining])
-                            clipped = True
-                            break
-                        collected.append(rest)
-                        total_chars += len(rest) + sep
-                    continue
-                break
-            pof_tok = parse_page_of_line(stripped)
-            if pof_tok is not None:
-                if pof_tok in allowed_tokens:
-                    continue
-                break
-            if not has_multi_explicit_headers:
-                standalone = _standalone_page_token(stripped)
-                if (
-                    standalone is not None
-                    and standalone not in allowed_tokens
-                    and _is_nearby_page_token(standalone, target_tok)
-                    and not _looks_like_non_page_standalone_digit(lines, idx)
-                ):
-                    break
-            sep = 1 if collected else 0
-            if total_chars + len(stripped) + sep > max_page_chars:
-                remaining = max_page_chars - total_chars - sep
-                if remaining > 0:
-                    collected.append(stripped[:remaining])
-                clipped = True
-                break
-            collected.append(stripped)
-            total_chars += len(stripped) + sep
-        if collected:
-            return "\n".join(collected), target_tok, clipped, True
-
-    # 2. Standalone numeric/Roman page lines, detecting footer vs header orientation.
-    standalone_idx: int | None = None
-    fallback_standalone_idx: int | None = None
-    for idx, line in enumerate(lines):
-        tok = _standalone_page_token(line)
-        if tok is not None and tok in allowed_tokens:
-            if fallback_standalone_idx is None:
-                fallback_standalone_idx = idx
-            if not _looks_like_non_page_standalone_digit(lines, idx):
-                standalone_idx = idx
-                break
-    if standalone_idx is None:
-        standalone_idx = fallback_standalone_idx
-
-    if standalone_idx is not None:
-        non_empty = [(idx, line.strip()) for idx, line in enumerate(lines) if line.strip()]
-        last_is_standalone = bool(non_empty and _standalone_page_token(non_empty[-1][1]))
-        first_is_standalone = bool(non_empty and _standalone_page_token(non_empty[0][1]))
-        is_footer = last_is_standalone and (not first_is_standalone or len(non_empty) >= 2)
-        has_prose_before = any(
-            _standalone_page_token(text) is None for idx, text in non_empty if idx < standalone_idx
-        )
-        has_prose_after = any(
-            _standalone_page_token(text) is None for idx, text in non_empty if idx > standalone_idx
-        )
-        if is_footer and has_prose_before:
-            collected_rev: list[str] = []
-            total_chars = 0
-            clipped = False
-            for idx in range(standalone_idx - 1, -1, -1):
-                stripped = lines[idx].strip()
-                if not stripped:
-                    continue
-                tok = _standalone_page_token(stripped)
-                if (
-                    tok is not None
-                    and tok not in allowed_tokens
-                    and _is_nearby_page_token(tok, target_tok)
-                    and not _looks_like_non_page_standalone_digit(lines, idx)
-                ):
-                    break
-                if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
-                    break
-                if total_chars + len(stripped) + 1 > max_page_chars:
-                    clipped = True
-                    break
-                collected_rev.append(stripped)
-                total_chars += len(stripped) + 1
-            if collected_rev:
-                return "\n".join(reversed(collected_rev)), target_tok, clipped, False
-        elif has_prose_after:
-            collected = []
-            total_chars = 0
-            clipped = False
-            for idx in range(standalone_idx + 1, len(lines)):
-                stripped = lines[idx].strip()
-                if not stripped:
-                    continue
-                tok = _standalone_page_token(stripped)
-                if (
-                    tok is not None
-                    and tok not in allowed_tokens
-                    and _is_nearby_page_token(tok, target_tok)
-                    and not _looks_like_non_page_standalone_digit(lines, idx)
-                ):
-                    break
-                if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
-                    break
-                if total_chars + len(stripped) + 1 > max_page_chars:
-                    remaining = max_page_chars - total_chars
-                    if remaining > 0:
-                        collected.append(stripped[:remaining])
-                    clipped = True
-                    break
-                collected.append(stripped)
-                total_chars += len(stripped) + 1
-            if collected:
-                return "\n".join(collected), target_tok, clipped, False
-
-    # 2b. Running headers with embedded folios (e.g. "14   J. Smith").
-    hdr_idx = find_running_header_start(lines, allowed_tokens)
-    if hdr_idx is not None:
-        collected = []
-        total_chars = 0
-        clipped = False
-        for idx in range(hdr_idx + 1, len(lines)):
-            stripped = lines[idx].strip()
-            if not stripped:
-                continue
-            next_tok = running_header_page_token(stripped)
-            if next_tok is not None and next_tok.casefold() not in allowed_tokens:
-                break
-            if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
-                break
-            sep = 1 if collected else 0
-            if total_chars + len(stripped) + sep > max_page_chars:
-                remaining = max_page_chars - total_chars - sep
-                if remaining > 0:
-                    collected.append(stripped[:remaining])
-                clipped = True
-                break
-            collected.append(stripped)
-            total_chars += len(stripped) + sep
-        if collected:
-            return "\n".join(collected), target_tok, clipped, False
-
-    # 3. Inline "Page N" / "p. N" fallback when no standalone page markers exist.
-    has_any_standalone = any(_standalone_page_token(line) is not None for line in lines)
-    if has_any_standalone:
-        return None, None, False, False
-    fallback_re = re.compile(
-        rf"(?:\bpages?\s++{re.escape(target_tok)}\b|\bp\.\s*+{re.escape(target_tok)}\b)",
-        re.IGNORECASE,
-    )
-    start_idx: int | None = None
-    for idx, line in enumerate(lines):
-        if fallback_re.search(line):
-            start_idx = idx
-            break
-    if start_idx is None:
-        return None, None, False, False
-    first_line = lines[start_idx].strip()
-    if len(first_line) > max_page_chars:
-        return first_line[:max_page_chars], target_tok, True, False
-    collected = [first_line]
-    total_chars = len(first_line)
-    clipped = False
-    for idx in range(start_idx + 1, len(lines)):
-        stripped = lines[idx].strip()
-        if not stripped:
-            continue
-        if _EXPLICIT_PAGE_HEADER_RE.match(stripped):
-            break
-        if total_chars + len(stripped) + 1 > max_page_chars:
-            remaining = max_page_chars - total_chars - 1
-            if remaining > 0:
-                collected.append(stripped[:remaining])
-            clipped = True
-            break
-        collected.append(stripped)
-        total_chars += len(stripped) + 1
-    return "\n".join(collected), target_tok, clipped, False
-
-
 def _split_into_segments(text: str, max_chars: int) -> list[str]:
     """Split dehyphenated text into clean line/sentence segments in linear time."""
     segments: list[str] = []
@@ -1978,27 +1583,6 @@ def extract_best_passage(
         matched_terms=best_terms,
         truncated=was_truncated,
     )
-
-
-def extract_full_page_text(
-    source_text: str,
-    page: str,
-    *,
-    max_page_chars: int = 12_000,
-) -> str | None:
-    """Extract the full cited page text up to ``max_page_chars`` with hyphen wraps rejoined."""
-    if not isinstance(source_text, str) or not source_text.strip():
-        return None
-    if not isinstance(page, str) or not page.strip() or max_page_chars <= 0:
-        return None
-    extracted, _tok, _clipped, _explicit = _extract_full_page_text(
-        source_text,
-        page,
-        max_page_chars=max_page_chars,
-    )
-    if extracted is None:
-        return None
-    return HYPHEN_LINEWRAP_EXT_RE.sub(r"\1\2", extracted)
 
 
 def extract_key_numeric_facts(text: str) -> tuple[str, ...]:
