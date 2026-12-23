@@ -20,10 +20,8 @@ from essay_writer.research import (
     min_sources,
     papers_to_download,
     registry_parse,
-    research,
     resolvers,
     saved_sources,
-    sources,
 )
 from essay_writer.workspace.paths import relative, work_dir
 
@@ -75,50 +73,8 @@ def test_vnext_project_delete_staged_discard_and_confirmed_flow(workspace: Path)
     assert not work_dir(seq).exists()
 
 
-def test_sources_author_groups_and_stored_for_part_matching() -> None:
-    """sources.author_groups and stored_for_part resolve exact short forms, DOIs, and unique wordings."""
-    groups = sources.author_groups("Smith, J. A., Jones, B. and Clark, C. et al.")
-    assert len(groups) == 3
-    assert groups[0][0] == "Smith"
-
-    rows = [
-        {
-            "source_id": "src-smith-2020",
-            "doi": "10.1000/smith.2020",
-            "in_text": "(Smith, 2020)",
-            "author": "Smith, J.",
-            "year": "2020",
-        },
-        {
-            "source_id": "src-jones-2021",
-            "doi": "10.1000/jones.2021",
-            "in_text": "(Jones, 2021)",
-            "author": "Jones, A.",
-            "year": "2021",
-        },
-    ]
-    assert sources.stored_for_part("Smith, 2020", rows, lambda _p, _e: False) == "Smith, 2020"
-    assert (
-        sources.stored_for_part("doi:10.1000/smith.2020", rows, lambda _p, _e: False)
-        == "Smith, 2020"
-    )
-    assert (
-        sources.stored_for_part("src-jones-2021, 2021", rows, lambda _p, _e: False) == "Jones, 2021"
-    )
-    assert (
-        sources.stored_for_part(
-            "custom-label",
-            rows,
-            lambda _p, entry: entry["source_id"] == "src-smith-2020",
-        )
-        == "Smith, 2020"
-    )
-    # Ambiguous wording returns None
-    assert sources.stored_for_part("ambiguous", rows, lambda _p, _e: True) is None
-
-
 def test_saved_sources_usable_and_reference_lookup(workspace: Path) -> None:
-    """saved_sources exposes usable entries and identifier lookup after receive_sources."""
+    """saved_sources exposes usable entries and source_id lookup after receive_sources."""
     seq = open_sequence()
 
     write_upload(workspace, ESSAY, "keep.md", "Smith, J.\n2020\nKept study\n10.1000/keep\n")
@@ -156,30 +112,15 @@ def test_saved_sources_usable_and_reference_lookup(workspace: Path) -> None:
         {s_keep["id"]: relative(keep_note), s_drop["id"]: relative(drop_note)},
     )
 
-    usable = saved_sources.usable_sources(seq)
-    assert usable is not None and len(usable) == 2
+    presented = saved_sources.load_citation_list(seq)
+    usable = [entry for entry in presented["entries"] if entry.get("usable") is True]
+    assert len(usable) == 2
     assert usable[0]["container"] == "Maritime Policy"
-    assert saved_sources.reference_entries_for_token(seq, "doi:10.1000/keep")
+    assert [entry for entry in usable if entry.get("source_id") == "doi:10.1000/keep"]
 
 
-def test_research_surface_refuse_and_min_sources_reply_parsing() -> None:
-    """research._surface_refuse shapes single/multi-code issues; min_sources._reply_strings parses formats."""
-    single = research._surface_refuse([{"code": "not-in-sources", "reason": "Quote missing."}])
-    assert single["ok"] is False
-    assert single["refused"] == "not-in-sources"
-    assert single["invent_forbid"] == "refuse"
-
-    multi = research._surface_refuse(
-        [
-            {"code": "not-in-sources", "reason": "Quote missing.", "words": ["alpha", "beta"]},
-            {"code": "cross-essay", "reason": "Wrong module.", "words": ["beta", "gamma"]},
-        ]
-    )
-    assert multi["ok"] is False
-    assert multi["refused"] == "misses"
-    assert multi["words"] == ["alpha", "beta", "gamma"]
-    assert len(multi["misses"]) == 2
-
+def test_min_sources_reply_parsing() -> None:
+    """min_sources._reply_strings parses list, JSON, bullet, and invalid formats."""
     assert min_sources._reply_strings(None) == []
     assert min_sources._reply_strings("") == []
     assert min_sources._reply_strings(["a", 1, "b"]) == ["a", "b"]

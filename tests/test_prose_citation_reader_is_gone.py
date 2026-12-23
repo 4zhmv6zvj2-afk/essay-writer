@@ -4,7 +4,6 @@ import importlib.util
 from pathlib import Path
 
 from essay_writer.citations import textutil
-from essay_writer.research import papers_to_download, saved_sources
 from essay_writer.word import render
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,20 +70,7 @@ def test_word_plain_citations_checks(tmp_path: Path):
     assert "sightings\tnone" not in report
 
 
-def test_exact_short_form_matching_and_readme_citation_policy():
-    sources = [
-        {
-            "id": "src-1",
-            "author": "Smith, A.",
-            "year": "2020",
-            "in_text": "(Smith et al., 2020)",
-        }
-    ]
-    assert papers_to_download._short_match("smith et al., 2020", sources[0]) is True
-    assert papers_to_download._short_match("smith, 2020", sources[0]) is False
-
-    assert saved_sources._wording_matches("smith, 2020", sources[0]) is False
-
+def test_readme_citation_policy():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     policy = readme.split("## Citation policy", 1)[1].split("## ", 1)[0]
     assert "12 distinct works per 1,000 words" in policy

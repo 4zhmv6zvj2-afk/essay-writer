@@ -575,49 +575,6 @@ def _payload(
     return payload
 
 
-def _surface_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
-    """One note or review reply. Several codes name every current miss."""
-    codes: list[str] = []
-    for item in issues:
-        code = item.get("code")
-        if isinstance(code, str) and code not in codes:
-            codes.append(code)
-    if len(codes) <= 1:
-        code = codes[0] if codes else "not-in-sources"
-        return refuse(
-            code,
-            str(issues[0].get("reason") or ""),
-            next="Fix the source issue noted above, then try this research step again.",
-            issues=issues,
-            invent_forbid="refuse" if code == "not-in-sources" else "pass",
-        )
-    misses: list[dict[str, Any]] = []
-    words: list[str] = []
-    for item in issues:
-        miss: dict[str, Any] = {"code": item.get("code"), "reason": item.get("reason")}
-        item_words = item.get("words")
-        if isinstance(item_words, list) and item_words:
-            miss["words"] = list(item_words)
-            for word in item_words:
-                if isinstance(word, str) and word not in words:
-                    words.append(word)
-        misses.append(miss)
-    extra: dict[str, Any] = {
-        "issues": issues,
-        "misses": misses,
-        "invent_forbid": "refuse" if "not-in-sources" in codes else "pass",
-    }
-    if words:
-        extra["words"] = words
-    reasons = [str(item.get("reason") or "") for item in issues if item.get("reason")]
-    return refuse(
-        "misses",
-        " ".join(reasons),
-        next="Fix the research issues listed above, then try this step again.",
-        **extra,
-    )
-
-
 def _batch_refuse(issues: list[dict[str, Any]]) -> dict[str, Any]:
     """Report all collected validation issues together, keeping existing codes and first reason."""
     if any(item.get("code") == "cross-essay" for item in issues):

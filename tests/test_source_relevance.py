@@ -1336,7 +1336,6 @@ def test_jats_math_preservation_placeholders_canonical_doi_and_distinct_doi_dedu
     assert source_relevance.sanitize_evidence_text(math_prose) == math_prose
 
     t0 = time.monotonic()
-    _ = sources.author_groups("a" + (" " * 6000) + "b")
     _ = sources._norm_title_for_match("<a " * 6000)
     assert time.monotonic() - t0 < 0.5
 

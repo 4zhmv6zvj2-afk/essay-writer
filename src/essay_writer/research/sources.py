@@ -18,7 +18,7 @@ import hashlib
 import html
 import math
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,7 +37,6 @@ from camp_cite.names import (
 from camp_cite.names import (
     KNOWN_ORGANISATIONS,
     fold_name,
-    is_initial_token,
     is_initials_only,
     is_personal_given_token,
 )
@@ -99,7 +98,6 @@ from essay_writer.domain.source_identity import (
 
 _ORG_EXACT = KNOWN_ORGANISATIONS
 _fold_name = fold_name
-_is_initial = is_initial_token
 _is_initials_only = is_initials_only
 _is_personal_given_token = is_personal_given_token
 _normalize_surname_case = normalize_surname_case
@@ -175,7 +173,6 @@ _SUPPLIED = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}$")
 _SHORT_ID = re.compile(r"^S([1-9][0-9]*)$")
 _STRICT_DOI = re.compile(r"^10\.\d{4,9}/[^\s?#\\]+$")
 _SAFE_DOI = re.compile(r"^10\.\d{1,9}/[^\s?#\\]+$")
-_YEAR_TAIL = r"\d{4}[a-z]?"
 _ASCII_YEAR_ISO = re.compile(
     r"^([12]\d{3})(?:-(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|[12]\d|3[01]))?(?:[T\s].*)?)?$"
 )
@@ -860,35 +857,6 @@ def token_overlap(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
     return False
 
 
-def author_groups(author: str) -> list[list[str]]:
-    """Co-authors as words. The author's own hyphen character is kept."""
-    raw = " ".join(author.split())
-    raw = re.sub(r" et\.? al\.?$", "", raw, flags=re.IGNORECASE)
-    raw = re.sub(r" and others$", "", raw, flags=re.IGNORECASE)
-    chunks = [
-        chunk.strip()
-        for chunk in re.split(r"(?:&|\band\b)", raw, flags=re.IGNORECASE)
-        if chunk.strip()
-    ]
-    people: list[list[str]] = []
-    for chunk in chunks:
-        current: list[str] = []
-        for part in [piece.strip() for piece in chunk.split(",") if piece.strip()]:
-            words = [word for word in part.split() if word]
-            if words and (
-                all(_is_initial(word) for word in words)
-                or (current and len(words) == 1 and is_generational_suffix(words[0]))
-            ):
-                current.extend(words)
-                continue
-            if current:
-                people.append(current)
-            current = words
-        if current:
-            people.append(current)
-    return people
-
-
 def short_form(record: SourceRecord | Mapping[str, Any]) -> str:
     """Short Harvard citation. Empty when the name or the year is missing."""
     data = _mapping(record)
@@ -955,96 +923,6 @@ def part_names(source_id: str) -> dict[str, str]:
         "part_note": f"{ident}:note",
         "part_list": f"{ident}:list",
     }
-
-
-def token_matches(token: str, entry: Mapping[str, Any]) -> bool:
-    """True only when the token is the short form stored on this entry."""
-    stored = text(entry.get("in_text"))
-    inner = stored[1:-1] if stored.startswith("(") and stored.endswith(")") else stored
-    if not inner:
-        return False
-    left = _fold_name(inner).casefold().rstrip(".")
-    right = _fold_name(token).casefold().rstrip(".")
-    return bool(left) and left == right
-
-
-def identifier_keys(entry: Mapping[str, Any]) -> set[str]:
-    """Source id and DOI keys long enough to name one stored work."""
-    keys: set[str] = set()
-    source_id = text(entry.get("source_id")).casefold()
-    if source_id:
-        keys.add(source_id)
-        keys.update(name.casefold() for name in part_names(source_id).values())
-    raw_doi = text(entry.get("doi")).casefold().rstrip(".")
-    canon_doi = canonical_doi(entry.get("doi"))
-    if canon_doi:
-        keys.add(canon_doi)
-        keys.add(f"doi:{canon_doi}")
-    if raw_doi and raw_doi != canon_doi:
-        keys.add(raw_doi)
-    return {key for key in keys if len(key) >= TOKEN_MIN}
-
-
-def _short_inner(entry: Mapping[str, Any]) -> str:
-    stored = text(entry.get("in_text"))
-    if stored.startswith("(") and stored.endswith(")"):
-        return stored[1:-1]
-    return stored
-
-
-def stored_for_part(
-    part: str,
-    rows: Sequence[dict[str, Any]],
-    wording_matches: Callable[[str, dict[str, Any]], bool],
-) -> str | None:
-    """The stored short form for this parenthesis part.
-
-    A source id is exact. The stored short form is next, and it beats a
-    co-author wording. Another wording is used only when it names exactly
-    one stored form. The research-note heading is not read.
-    """
-    folded = re.sub(r"\s+", " ", part).strip().casefold().rstrip(".")
-    exact = list(
-        dict.fromkeys(
-            _short_inner(entry)
-            for entry in rows
-            if _short_inner(entry) and token_matches(folded, entry)
-        )
-    )
-    if len(exact) == 1:
-        return exact[0]
-    if len(exact) > 1:
-        return None
-    bare = folded.removeprefix("doi:").strip()
-    canon = canonical_doi(folded)
-    hits: list[str] = []
-    for entry in rows:
-        inner = _short_inner(entry)
-        if not inner:
-            continue
-        keys = identifier_keys(entry)
-        matched = folded in keys or bare in keys or (bool(canon) and canon in keys)
-        if not matched:
-            for key in keys:
-                if re.fullmatch(re.escape(key) + rf"(?:,\s*{_YEAR_TAIL})?", bare):
-                    matched = True
-                    break
-        if matched:
-            hits.append(inner)
-    unique = list(dict.fromkeys(hits))
-    if len(unique) == 1:
-        return unique[0]
-    if len(unique) > 1:
-        return None
-    wordings = [
-        _short_inner(entry)
-        for entry in rows
-        if _short_inner(entry) and wording_matches(folded, entry)
-    ]
-    wordings = list(dict.fromkeys(wordings))
-    if len(wordings) == 1:
-        return wordings[0]
-    return None
 
 
 _JOINED_NAMES = re.compile(r"(?<!\s)\s++(?:and|&)\s++", re.IGNORECASE)
