@@ -165,9 +165,10 @@ def test_the_release_workflow_runs_the_check_before_building() -> None:
 
 
 def _write_extra_files(root: Path, version: str = "0.8.0") -> None:
-    """Write all five optional-if-present version-bearing files matching ``version``."""
+    """Write all six optional-if-present version-bearing files matching ``version``."""
     files: dict[str, str] = {
         "src/essay_writer/__init__.py": f'"""Pkg."""\n\n__version__ = "{version}"\n',
+        "package.json": json.dumps({"name": "dsh-essay-writer", "version": version}),
         "server.json": json.dumps(
             {
                 "name": "io.github.example/essay-writer",
@@ -203,7 +204,7 @@ def _write_extra_files(root: Path, version: str = "0.8.0") -> None:
 
 
 def test_full_tree_with_all_extra_files_passes(tmp_path: Path) -> None:
-    """A full tree where all five extra version files match pyproject.toml passes."""
+    """A full tree where all six extra version files match pyproject.toml passes."""
     root = _tree(tmp_path, project="0.8.0", changelog_version="0.8.0")
     _write_extra_files(root, "0.8.0")
     result = _run("--tag", "v0.8.0", "--root", str(root))
@@ -303,6 +304,24 @@ def test_legacy_minimal_tree_still_passes(tmp_path: Path) -> None:
             "{not json",
             "server.json",
             id="server-json-malformed",
+        ),
+        pytest.param(
+            "package.json",
+            json.dumps({"name": "dsh-essay-writer", "version": "0.7.0"}),
+            "package.json",
+            id="root-package-json-stale",
+        ),
+        pytest.param(
+            "package.json",
+            json.dumps({"name": "dsh-essay-writer"}),
+            "package.json",
+            id="root-package-json-missing-version",
+        ),
+        pytest.param(
+            "package.json",
+            "{bad json",
+            "package.json",
+            id="root-package-json-malformed",
         ),
         pytest.param(
             "ui/sources/package.json",

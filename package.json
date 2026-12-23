@@ -1,0 +1,65 @@
+{
+  "name": "dsh-essay-writer",
+  "version": "0.19.4",
+  "license": "Apache-2.0",
+  "description": "Go from an assignment to a Harvard or APA Word (.docx) essay: research and download journal articles, then draft with optional decision model checks.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/4zhmv6zvj2-afk/essay-writer.git"
+  },
+  "homepage": "https://github.com/4zhmv6zvj2-afk/essay-writer",
+  "bugs": {
+    "url": "https://github.com/4zhmv6zvj2-afk/essay-writer/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "cordis",
+    "mcp",
+    "essay",
+    "academic"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "icon": "icon.svg",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./launcher": "./lib/launcher.mjs",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cordis.patch.yml",
+    "lib/**",
+    "assets/sources.html",
+    "locale/*.json",
+    "icon.svg",
+    "runtime-manifest.json",
+    "requirements-runtime.txt",
+    "LICENSE",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  }
+}
