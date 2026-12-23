@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 MAX_LINES: int = 500
-MAX_TOTAL_SRC_LINES: int = 161_561
+MAX_TOTAL_SRC_LINES: int = 161_553
 EXCLUDED_PREFIXES: tuple[str, ...] = ("src/essay_writer/_vendor/",)
 
 LEGACY_FILE_CEILINGS: dict[str, int] = {
@@ -51,7 +51,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_ui/draft_model.py": 588,
     "src/essay_ui/evidence_map.py": 681,
     "src/essay_ui/sources_model.py": 1575,
-    "src/essay_writer/brief/assignment_gate.py": 1784,
+    "src/essay_writer/brief/assignment_gate.py": 1780,
     "src/essay_writer/brief/brief_checks.py": 781,
     "src/essay_writer/brief/cover_spec.py": 1465,
     "src/essay_writer/brief/referencing_detect.py": 1010,
@@ -64,7 +64,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/citations/writer_markers.py": 1306,
     "src/essay_writer/decisions/adapter.py": 846,
     "src/essay_writer/decisions/audit_cache.py": 1306,
-    "src/essay_writer/decisions/claim_audit.py": 2181,
+    "src/essay_writer/decisions/claim_audit.py": 2180,
     "src/essay_writer/decisions/plan_audit.py": 773,
     "src/essay_writer/decisions/provenance_store.py": 876,
     "src/essay_writer/diagnostics/debug_log.py": 648,

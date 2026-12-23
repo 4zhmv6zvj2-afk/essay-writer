@@ -59,9 +59,6 @@ from essay_writer.brief.referencing_detect import (
     detect_referencing_styles as detect_referencing_styles,
 )
 from essay_writer.brief.referencing_detect import (
-    filter_non_reference_brief_lines as filter_non_reference_brief_lines,
-)
-from essay_writer.brief.referencing_detect import (
     referencing_style_notice as referencing_style_notice,
 )
 from essay_writer.brief.referencing_detect import (
@@ -258,7 +255,6 @@ QUESTION_UNREAD = "Question: I could not read the assignment question from this 
 FORMAT_NAMED_ONE = "Format: the brief does not name one."
 QUESTION_NAMED_ONE = "Question: the brief does not name one."
 
-# A format word a reader can see in prose, and a task verb that sets the job.
 _FORMAT_WORD = re.compile(r"(?i)\b(?:report|essay|reflective\s+diary|diary|reflection)\b")
 _TASK_VERB = re.compile(
     r"(?i)\b(?:evaluate|analyse|analyze|assess|discuss|compare|contrast|"
