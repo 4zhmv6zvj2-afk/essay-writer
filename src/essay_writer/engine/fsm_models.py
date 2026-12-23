@@ -1,0 +1,333 @@
+"""Pure FSM phase enum, section/seed/budget/voice helpers, and result models."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from types import MappingProxyType
+from typing import Any, Final
+
+from essay_writer.domain.ir import (
+    AssignmentContract,
+    ClaimGraph,
+    ClaimNode,
+    EvidenceRecord,
+    GateFinding,
+    ManuscriptIR,
+    PendingAction,
+    RevisionActor,
+    RevisionTicket,
+    SectionIR,
+    StudentSeedNote,
+    StylometricProfile,
+)
+from essay_writer.domain.source_relevance import sanitize_evidence_text
+from essay_writer.domain.stylometry import standard_profile
+from essay_writer.engine.gates import GateReport
+from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.store.sequence_db import WritingSheetStatus
+
+
+class Phase(StrEnum):
+    """Canonical workflow states for essay-writer vNext."""
+
+    INGEST_CONTRACT = "INGEST_CONTRACT"
+    EVIDENCE_GRAPH = "EVIDENCE_GRAPH"
+    MICRO_SHEET_AND_DRAFTING = "MICRO_SHEET_AND_DRAFTING"
+    VERIFY_AND_REVISE = "VERIFY_AND_REVISE"
+    COMPILE = "COMPILE"
+    COMPLETE = "COMPLETE"
+
+
+PHASE_ORDER: Final[tuple[Phase, ...]] = (
+    Phase.INGEST_CONTRACT,
+    Phase.EVIDENCE_GRAPH,
+    Phase.MICRO_SHEET_AND_DRAFTING,
+    Phase.VERIFY_AND_REVISE,
+    Phase.COMPILE,
+    Phase.COMPLETE,
+)
+
+SLICE_ITEM_MAX_CHARS: Final[int] = 400
+_SECTION_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^(?:sec|section)[-_ ]+", re.IGNORECASE)
+_SLUG_SEP_RE: Final[re.Pattern[str]] = re.compile(r"[-_]+")
+_POSITIONAL_SEC_RE: Final[re.Pattern[str]] = re.compile(r"^sec[-_]?(\d+)$", re.IGNORECASE)
+
+
+def _unwrap_entry_mappings(entries: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    return [{k: list(v) if isinstance(v, tuple) else v for k, v in e.items()} for e in entries]
+
+
+def planned_section_ids(claim_graph: ClaimGraph | None) -> tuple[str, ...]:
+    """Return distinct section IDs in ClaimGraph order."""
+    if claim_graph is None:
+        return ()
+    return tuple(dict.fromkeys(node.section_id for node in claim_graph.nodes))
+
+
+def normalize_slug(text: str) -> str:
+    """Normalize a section identifier or heading for slug comparison."""
+    cleaned = _SLUG_SEP_RE.sub(" ", _SECTION_PREFIX_RE.sub("", text.strip()))
+    return " ".join(cleaned.split()).casefold()
+
+
+def humanize_section_id(section_id: str) -> str:
+    """Convert a section identifier into a readable fallback heading."""
+    words = _SLUG_SEP_RE.sub(" ", _SECTION_PREFIX_RE.sub("", section_id.strip())).strip()
+    return words.title() if words else section_id.strip()
+
+
+def resolve_section_heading(
+    section_id: str,
+    *,
+    existing_section: SectionIR | None,
+    planned_ids: Sequence[str],
+    contract: AssignmentContract | None,
+) -> tuple[str, bool]:
+    """Return the display heading and outline-lock flag for a section."""
+    if existing_section is not None:
+        return existing_section.heading, existing_section.heading_locked_by_outline
+    if contract is not None and contract.required_headings:
+        target_slug = normalize_slug(section_id)
+        for req in contract.required_headings:
+            if normalize_slug(req) == target_slug:
+                return req, False
+        if section_id in planned_ids:
+            idx = list(planned_ids).index(section_id)
+            if idx < len(contract.required_headings):
+                return contract.required_headings[idx], False
+    return humanize_section_id(section_id), False
+
+
+def canonicalize_seed_notes(
+    notes: tuple[StudentSeedNote, ...],
+    *,
+    claim_graph: ClaimGraph | None,
+    contract: AssignmentContract | None,
+) -> tuple[StudentSeedNote, ...]:
+    """Map heading/slug/positional seed section_ids onto planned ClaimGraph section_ids."""
+    planned_ids = planned_section_ids(claim_graph)
+    if not planned_ids:
+        return notes
+    planned_set = set(planned_ids)
+    headings = {
+        sid: resolve_section_heading(
+            sid, existing_section=None, planned_ids=planned_ids, contract=contract
+        )[0]
+        for sid in planned_ids
+    }
+    resolved: list[StudentSeedNote] = []
+    for note in notes:
+        raw_sid = note.section_id.strip()
+        if raw_sid in planned_set or raw_sid.casefold() in {"general", "unassigned"}:
+            resolved.append(note)
+            continue
+        matched_sid: str | None = None
+        raw_folded = raw_sid.casefold()
+        raw_slug = normalize_slug(raw_sid)
+        for sid in planned_ids:
+            heading = headings[sid]
+            if heading and (
+                raw_folded == heading.casefold() or raw_slug == normalize_slug(heading)
+            ):
+                matched_sid = sid
+                break
+        if matched_sid is None and (pos_m := _POSITIONAL_SEC_RE.fullmatch(raw_sid)) is not None:
+            pos = int(pos_m.group(1))
+            if 1 <= pos <= len(planned_ids):
+                matched_sid = planned_ids[pos - 1]
+        resolved.append(replace(note, section_id=matched_sid) if matched_sid is not None else note)
+    return tuple(resolved)
+
+
+def seed_note_matches_section(note: StudentSeedNote, section_id: str, heading: str) -> bool:
+    """Report whether a saved student seed note belongs to a section."""
+    if note.section_id == section_id:
+        return True
+    note_folded = note.section_id.strip().casefold()
+    if note_folded in {"general", "unassigned"}:
+        return True
+    stripped_heading = heading.strip()
+    if stripped_heading and (
+        note_folded == stripped_heading.casefold()
+        or normalize_slug(note.section_id) == normalize_slug(stripped_heading)
+    ):
+        return True
+    return False
+
+
+def allocate_target_words(
+    section_id: str,
+    *,
+    claim_graph: ClaimGraph | None,
+    contract: AssignmentContract | None,
+) -> int:
+    """Return the allocated word target for a planned section."""
+    total_target = contract.word_band.target_words if contract is not None else 1000
+    if claim_graph is None or not claim_graph.nodes:
+        return max(50, total_target)
+    sec_claims = sum(1 for node in claim_graph.nodes if node.section_id == section_id)
+    if sec_claims == 0:
+        return max(50, round(total_target / max(1, len(planned_section_ids(claim_graph)))))
+    return max(50, round(total_target * (sec_claims / len(claim_graph.nodes))))
+
+
+def build_voice_targets(profile: StylometricProfile | None) -> Mapping[str, Any]:
+    """Build the immutable voice-target payload and drafting guidance for a section slice."""
+    active = profile if profile is not None else standard_profile()
+    low_len = max(6, round(active.sentence_len_mean - max(active.sentence_len_std, 3.0)))
+    high_len = max(low_len + 4, round(active.sentence_len_mean + max(active.sentence_len_std, 4.0)))
+    guidance = (
+        f"Match the student's {active.mode} register: vary sentence length naturally around "
+        f"{low_len}-{high_len} words (mean ~{active.sentence_len_mean:.1f}, "
+        f"std ~{active.sentence_len_std:.1f}), keep nominalizations near "
+        f"{active.nominalization_rate:.1f}% or lower, avoid repetitive discourse crutches "
+        "(Furthermore/Moreover/pivotal/delve/not-X-but-Y), and keep citations in @S# markers only."
+    )
+    return MappingProxyType(
+        {
+            "mode": active.mode,
+            "sentence_len_mean": active.sentence_len_mean,
+            "sentence_len_std": active.sentence_len_std,
+            "clause_depth_mean": active.clause_depth_mean,
+            "nominalization_rate": active.nominalization_rate,
+            "discourse_marker_rate": active.discourse_marker_rate,
+            "passive_voice_ratio": active.passive_voice_ratio,
+            "integral_citation_ratio": active.integral_citation_ratio,
+            "long_word_rate": active.long_word_rate,
+            "scrubbed_excerpts": active.scrubbed_excerpts,
+            "guidance": guidance,
+        }
+    )
+
+
+@dataclass(frozen=True)
+class ResumeSnapshot:
+    """Crash- and multi-day-safe progress snapshot reconstructed from ``sequence.db``."""
+
+    sequence_id: str
+    current_phase: Phase
+    completed_phases: tuple[Phase, ...]
+    drafted_section_ids: tuple[str, ...]
+    remaining_section_ids: tuple[str, ...]
+    pending_actions: tuple[PendingAction, ...]
+    open_revision_tickets: tuple[RevisionTicket, ...]
+    latest_ir_sha256: str | None
+    review_passed_for_current_ir: bool
+    recommended_sheet_points: int | None
+    next_action_summary: str
+    plan_approved: bool = False
+    writing_sheet_status: WritingSheetStatus = "pending"
+    draft_approved_for_compile: bool = False
+    draft_status: str = "no_draft"
+    compiled_deliverables: Mapping[str, str] = MappingProxyType({})
+    version_archived: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sequence_id": self.sequence_id,
+            "current_phase": self.current_phase.value,
+            "completed_phases": [phase.value for phase in self.completed_phases],
+            "drafted_section_ids": list(self.drafted_section_ids),
+            "remaining_section_ids": list(self.remaining_section_ids),
+            "pending_actions": [action.to_dict() for action in self.pending_actions],
+            "open_revision_tickets": [ticket.to_dict() for ticket in self.open_revision_tickets],
+            "latest_ir_sha256": self.latest_ir_sha256,
+            "review_passed_for_current_ir": self.review_passed_for_current_ir,
+            "recommended_sheet_points": self.recommended_sheet_points,
+            "next_action_summary": self.next_action_summary,
+            "plan_approved": self.plan_approved,
+            "writing_sheet_status": self.writing_sheet_status,
+            "draft_approved_for_compile": self.draft_approved_for_compile,
+            "draft_status": self.draft_status,
+            "compiled_deliverables": dict(self.compiled_deliverables),
+            "version_archived": self.version_archived,
+        }
+
+
+@dataclass(frozen=True)
+class SectionSlice:
+    """Minimal fresh-context payload for drafting or revising a single section."""
+
+    section_id: str
+    heading: str
+    heading_locked: bool
+    target_words: int
+    claims: tuple[ClaimNode, ...]
+    evidence: tuple[EvidenceRecord, ...]
+    student_notes: tuple[StudentSeedNote, ...]
+    student_note_instructions: str
+    voice_targets: Mapping[str, Any]
+    existing_section_markdown: str | None = None
+    open_tickets: tuple[RevisionTicket, ...] = ()
+    anchored_evidence: tuple[Mapping[str, Any], ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        voice_dict = dict(self.voice_targets)
+        excerpts = voice_dict.get("scrubbed_excerpts")
+        if isinstance(excerpts, tuple):
+            voice_dict["scrubbed_excerpts"] = list(excerpts)
+        claims_list: list[dict[str, Any]] = []
+        for claim in self.claims:
+            c_dict = claim.to_dict()
+            c_dict["claim_text"] = sanitize_evidence_text(claim.claim_text, max_chars=1_000)
+            c_dict["student_note"] = (
+                sanitize_evidence_text(claim.student_note, max_chars=1_000)
+                if claim.student_note
+                else None
+            )
+            c_dict["evidence_refs"] = [
+                {
+                    "source_id": sanitize_evidence_text(ref.source_id, max_chars=40),
+                    "page": sanitize_evidence_text(ref.page, max_chars=40) if ref.page else None,
+                    "quote_or_fact": sanitize_evidence_text(
+                        ref.quote_or_fact, max_chars=SLICE_ITEM_MAX_CHARS
+                    ),
+                }
+                for ref in claim.evidence_refs
+            ]
+            claims_list.append(c_dict)
+        return {
+            "section_id": self.section_id,
+            "heading": self.heading,
+            "heading_locked": self.heading_locked,
+            "target_words": self.target_words,
+            "claims": claims_list,
+            "evidence": [rec.to_dict() for rec in self.evidence],
+            "anchored_evidence": _unwrap_entry_mappings(self.anchored_evidence),
+            "student_notes": [note.to_dict() for note in self.student_notes],
+            "student_note_instructions": self.student_note_instructions,
+            "voice_targets": voice_dict,
+            "existing_section_markdown": self.existing_section_markdown,
+            "open_tickets": [ticket.to_dict() for ticket in self.open_tickets],
+            "untrusted": True,
+            "untrusted_notice": UNTRUSTED_FENCE,
+        }
+
+
+@dataclass(frozen=True)
+class CommitSectionResult:
+    """Outcome of committing one drafted or revised section into ``sequence.db``."""
+
+    manuscript: ManuscriptIR
+    gate_report: GateReport
+    phase: Phase
+    polish_highlights: tuple[GateFinding, ...]
+    draft_status: str = "draft_awaiting_student_approval"
+    student_approved: bool = False
+    actor: RevisionActor = "assistant"
+    unanchored_citation_notes: tuple[Mapping[str, Any], ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "manuscript": self.manuscript.to_dict(),
+            "gate_report": self.gate_report.to_dict(),
+            "phase": self.phase.value,
+            "polish_highlights": [finding.to_dict() for finding in self.polish_highlights],
+            "draft_status": self.draft_status,
+            "student_approved": self.student_approved,
+            "actor": self.actor,
+            "unanchored_citation_notes": _unwrap_entry_mappings(self.unanchored_citation_notes),
+        }
