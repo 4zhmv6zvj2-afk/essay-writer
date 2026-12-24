@@ -338,3 +338,51 @@ def test_write_bytes_atomic_refuses_existing_without_overwrite(tmp_path: Path) -
 
     guard._write_bytes_atomic(dest, b"updated", overwrite=True)
     assert dest.read_bytes() == b"updated"
+
+
+def test_docx_io_xml_walkers_handle_deep_nesting_without_recursion_error() -> None:
+    from lxml import etree
+
+    from camp_cite import docx_io
+
+    w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+    def _nested_p(depth: int, inner: str) -> object:
+        xml = (
+            f'<w:p xmlns:w="{w_ns}">'
+            + ("<w:customXml>" * depth)
+            + inner
+            + ("</w:customXml>" * depth)
+            + "</w:p>"
+        )
+        parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+        return etree.fromstring(xml.encode("utf-8"), parser=parser)
+
+    deep_p = _nested_p(1500, "<w:r><w:t>too-deep</w:t></w:r>")
+    para, has_tracked, txbx_count, native_fields = docx_io._extract_paragraph(
+        deep_p,
+        index=0,
+        style_names={},
+        in_table=False,
+        location_prefix="Paragraph",
+        third_party_out=set(),
+        mismatches_out=[],
+    )
+    assert para.text == ""
+    assert not has_tracked and txbx_count == 0 and native_fields == 0
+    assert docx_io._collect_visible_run_segments(deep_p) == []
+
+    # Depth strictly within _MAX_XML_WALK_DEPTH (64) extracts unchanged.
+    ok_p = _nested_p(20, "<w:r><w:t>nested-ok</w:t></w:r>")
+    ok_para, _, _, _ = docx_io._extract_paragraph(
+        ok_p,
+        index=0,
+        style_names={},
+        in_table=False,
+        location_prefix="Paragraph",
+        third_party_out=set(),
+        mismatches_out=[],
+    )
+    assert ok_para.text == "nested-ok"
+    segs = docx_io._collect_visible_run_segments(ok_p)
+    assert "".join(seg[2] for seg in segs) == "nested-ok"

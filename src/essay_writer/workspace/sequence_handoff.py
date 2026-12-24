@@ -919,6 +919,10 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                         next="Use a smaller handoff archive with fewer files.",
                     )
                 for info in infos:
+                    if getattr(info, "orig_filename", info.filename) != info.filename:
+                        return None, _fresh_export_refusal(
+                            "The handoff archive contains a mismatched entry name."
+                        )
                     folded = info.filename.casefold()
                     if folded in seen_names:
                         return None, _fresh_export_refusal(
@@ -935,30 +939,12 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                         return None, _fresh_export_refusal(path_error)
                     if is_dir:
                         continue
-                    if info.filename == "manifest.json":
-                        if info.file_size > MAX_MANIFEST_BYTES:
-                            return None, _fresh_export_refusal(
-                                "The handoff archive manifest exceeds the maximum allowed size."
-                            )
-                        declared_total += info.file_size
-                        if declared_total > MAX_ARCHIVE_BYTES:
-                            return None, refuse(
-                                "handoff",
-                                "The handoff archive exceeds the maximum allowed size.",
-                                next="Use a smaller handoff archive.",
-                            )
-                        data, size_err = _read_bounded_member(
-                            archive,
-                            info,
-                            min(MAX_MANIFEST_BYTES, MAX_ARCHIVE_BYTES - actual_total),
-                            archive_len,
+                    is_manifest = info.filename == "manifest.json"
+                    if is_manifest and info.file_size > MAX_MANIFEST_BYTES:
+                        return None, _fresh_export_refusal(
+                            "The handoff archive manifest exceeds the maximum allowed size."
                         )
-                        if size_err is not None or data is None:
-                            return None, _fresh_export_refusal(size_err or "Invalid manifest.")
-                        actual_total += len(data)
-                        manifest_bytes = data
-                        continue
-                    if len(entries) >= MAX_ARCHIVE_FILES:
+                    if not is_manifest and len(entries) >= MAX_ARCHIVE_FILES:
                         return None, refuse(
                             "handoff",
                             f"The handoff archive has more than {MAX_ARCHIVE_FILES} files.",
@@ -971,6 +957,18 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                             "The handoff archive exceeds the maximum allowed size.",
                             next="Use a smaller handoff archive.",
                         )
+                    if is_manifest:
+                        data, size_err = _read_bounded_member(
+                            archive,
+                            info,
+                            min(MAX_MANIFEST_BYTES, MAX_ARCHIVE_BYTES - actual_total),
+                            archive_len,
+                        )
+                        if size_err is not None or data is None:
+                            return None, _fresh_export_refusal(size_err or "Invalid manifest.")
+                        actual_total += len(data)
+                        manifest_bytes = data
+                        continue
                     data, size_err = _read_bounded_member(
                         archive, info, MAX_ARCHIVE_BYTES - actual_total, archive_len
                     )

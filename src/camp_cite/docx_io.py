@@ -35,6 +35,7 @@ from camp_cite._docx_zip_guard import reject_symlink_chain as reject_symlink_cha
 from camp_cite.model import BibliographyLayout, CheckCoverage, ReferenceEntry, TextRun
 
 MAX_TABLE_CELLS: Final[int] = 20_000
+_MAX_XML_WALK_DEPTH: Final[int] = 64
 
 _W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _MC_NS: Final[str] = "http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -106,16 +107,7 @@ _W_COMMENT: Final[str] = f"{{{_W_NS}}}comment"
 _MC_FALLBACK: Final[str] = f"{{{_MC_NS}}}Fallback"
 
 _SKIP_VISIBLE_TAGS: Final[frozenset[str]] = frozenset(
-    {
-        _W_DEL,
-        _W_MOVE_FROM,
-        _W_DEL_TEXT,
-        _W_PPR,
-        _W_RPR,
-        _W_FLD_DATA,
-        _W_TXBX_CONTENT,
-        _MC_FALLBACK,
-    }
+    {_W_DEL, _W_MOVE_FROM, _W_DEL_TEXT, _W_PPR, _W_RPR, _W_FLD_DATA, _W_TXBX_CONTENT, _MC_FALLBACK}
 )
 
 _REF_HEADING_RE: Final[re.Pattern[str]] = re.compile(
@@ -473,8 +465,10 @@ def _extract_paragraph(
     result_parts: list[str] = []
     location = f"{location_prefix} {index + 1}"
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any, depth: int = 0) -> None:
         nonlocal has_tracked, txbx_count, native_fields, field_depth, in_result
+        if depth > _MAX_XML_WALK_DEPTH:
+            return
         tag = getattr(node, "tag", None)
         if tag in _TRACKED_CHANGE_TAGS:
             has_tracked = True
@@ -490,7 +484,7 @@ def _extract_paragraph(
             instr = str(node.get(_W_INSTR_ATTR) or "")
             before_len = len(runs)
             for child in node:
-                _walk(child)
+                _walk(child, depth + 1)
             vis = "".join(r.text for r in runs[before_len:])
             native_fields += _classify_field_instruction(
                 instr, vis, location, third_party_out, mismatches_out
@@ -578,7 +572,7 @@ def _extract_paragraph(
             return
 
         for child in node:
-            _walk(child)
+            _walk(child, depth + 1)
 
     _walk(p_el)
     merged = _merge_runs(runs)
@@ -1074,8 +1068,10 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
     field_depth = 0
     in_result = False
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any, depth: int = 0) -> None:
         nonlocal pos, field_depth, in_result
+        if depth > _MAX_XML_WALK_DEPTH:
+            return
         tag = getattr(node, "tag", None)
         if tag in _SKIP_VISIBLE_TAGS:
             return
@@ -1115,7 +1111,7 @@ def _collect_visible_run_segments(p_el: Any) -> list[tuple[int, int, str, Any, A
                         pos = end
             return
         for child in node:
-            _walk(child)
+            _walk(child, depth + 1)
 
     _walk(p_el)
     return segments

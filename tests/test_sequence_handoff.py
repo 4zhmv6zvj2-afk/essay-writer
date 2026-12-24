@@ -1223,3 +1223,72 @@ def test_handoff_draft_cleanup_preserves_sibling_sequence_drafts_in_same_module(
     assert save2["ok"] is True
     # After both are consumed, empty draft directories are pruned cleanly
     assert not (ws / "Essay-writer" / ".handoff-drafts" / "MOD2005AA").exists()
+
+
+def _handoff_unicode_path_extra(orig_name: bytes, unicode_name: str) -> bytes:
+    import struct
+    import zlib
+
+    u_bytes = unicode_name.encode("utf-8")
+    crc = zlib.crc32(orig_name) & 0xFFFFFFFF
+    return struct.pack("<HHBL", 0x7075, 5 + len(u_bytes), 1, crc) + u_bytes
+
+
+@pytest.mark.parametrize("spoofed", ["manifest.json", "../evil.txt", "sequence\\win.txt"])
+def test_import_refuses_info_zip_0x7075_spoofed_entry_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, spoofed: str
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    base = _build_handoff_zip(tmp_path / "base.zip", {"sequence/state.json": b"{}"})
+    spoof_zip = tmp_path / "spoof.zip"
+    with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(spoof_zip, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        bad = zipfile.ZipInfo("sequence/benign.txt")
+        bad.extra = _handoff_unicode_path_extra(b"sequence/benign.txt", spoofed)
+        zout.writestr(bad, b"x")
+    with zipfile.ZipFile(spoof_zip, "r") as zf:
+        entry = zf.infolist()[-1]
+        assert entry.orig_filename == "sequence/benign.txt"
+        assert entry.filename == spoofed
+    res = essay_handoff("import", step="preview", archive_path=str(spoof_zip))
+    assert res["ok"] is False
+    assert "mismatched entry name" in res["reason"].casefold()
+
+
+@pytest.mark.parametrize(
+    ("label", "raw_name", "sep"),
+    [
+        ("backslash", "sequence\\win.txt", "\\"),
+        ("nul_byte", "sequence/ok.txt\x00.exe", "/"),
+    ],
+)
+def test_import_refuses_raw_orig_filename_mismatch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    raw_name: str,
+    sep: str,
+) -> None:
+    import os
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    base = _build_handoff_zip(tmp_path / "base.zip", {"sequence/state.json": b"{}"})
+    bad_zip = tmp_path / f"{label}.zip"
+    with zipfile.ZipFile(base, "r") as zin, zipfile.ZipFile(bad_zip, "w") as zout:
+        for item in zin.infolist():
+            zout.writestr(item, zin.read(item.filename))
+        bad = zipfile.ZipInfo("placeholder")
+        bad.filename = raw_name
+        zout.writestr(bad, b"x")
+    monkeypatch.setattr(os, "sep", sep)
+    with zipfile.ZipFile(bad_zip, "r") as zf:
+        entry = zf.infolist()[-1]
+        assert entry.orig_filename != entry.filename
+    res = essay_handoff("import", step="preview", archive_path=str(bad_zip))
+    assert res["ok"] is False
+    assert "mismatched entry name" in res["reason"].casefold()
