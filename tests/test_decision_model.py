@@ -7,6 +7,7 @@ import os
 import stat
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -3010,13 +3011,14 @@ def test_openrouter_account_exhausted_429_latches_and_skips_remaining_free_model
             return TransportResponse(status=200, headers={}, body=four_free_catalog)
         if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
             return TransportResponse(status=200, headers={}, body=b'{"data":{"is_free_tier":true}}')
-        if "oauth2.googleapis.com" in req.url:
+        host = urlsplit(req.url).hostname
+        if host == "oauth2.googleapis.com":
             return TransportResponse(
                 status=200,
                 headers={},
                 body=b'{"access_token":"tok-backup","expires_in":3600}',
             )
-        if "openrouter.ai" in req.url:
+        if host == "openrouter.ai":
             return TransportResponse(
                 status=429,
                 headers={"X-RateLimit-Remaining": "0"},
