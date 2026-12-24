@@ -12,7 +12,6 @@ import hashlib
 import json
 import os
 import re
-import stat
 import tempfile
 import threading
 import zipfile
@@ -23,12 +22,10 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer import __version__, build_commit
-from essay_writer.diagnostics.log_io import read_bytes_nofollow
+from essay_writer.diagnostics import log_io
 from essay_writer.workspace.durable import (
     atomic_replace,
-    file_lock,
     harden_private_fd,
-    is_allowed_os_link,
     is_link,
     refuse_repo_write,
 )
@@ -38,6 +35,7 @@ from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     STAGE_POINTER_REL,
     STATE_FILENAME,
+    refuse_absolute_symlink_chain,
     workspace_root,
 )
 
@@ -53,9 +51,9 @@ DEFAULT_DOORS: tuple[str, ...] = (
     "essay_system",
     "essay_review",
 )
-MODE = 0o600
-MAX_LINES = 200
-MAX_BYTES = 256 * 1024
+MODE = log_io.PRIVATE_MODE
+MAX_LINES = log_io.DEFAULT_MAX_LINES
+MAX_BYTES = log_io.DEFAULT_MAX_BYTES
 # Exact exception text only. A free-form message is dropped. Redaction does
 # not make essay or prompt text safe to store.
 ALLOWED_MESSAGES = frozenset({"Windows is not supported."})
@@ -68,7 +66,6 @@ _TOKEN = re.compile(r"^[a-z0-9._-]+$")
 _STEP = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,31}$")
 _STAGE = re.compile(r"^(?:[0-9]{1,2}|annotated-bibliography|critical-review)$")
 _CLASS = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_LOCK = threading.Lock()
 _CACHE_LOCK = threading.Lock()
 _CACHE: dict[str, str] = {}
 _FRAME: contextvars.ContextVar[_Frame | None] = contextvars.ContextVar(
@@ -94,11 +91,12 @@ def rotated_path() -> Path:
     return incident_path().with_name(ROTATED_NAME)
 
 
-@contextmanager
-def _incident_lock() -> Iterator[None]:
-
-    with _LOCK, file_lock(incident_path().with_name(f".{FILENAME}.lock"), file_mode=MODE):
-        yield
+def _incident_target(path: Path | None = None) -> tuple[Path, log_io.LogTarget]:
+    live = incident_path() if path is None else path
+    return (
+        live.with_name(f".{FILENAME}.lock"),
+        log_io.LogTarget(live=live, rotated=live.with_name(ROTATED_NAME)),
+    )
 
 
 @contextmanager
@@ -179,32 +177,18 @@ def note_exception(exc: BaseException) -> None:
 
 def wipe_incident_files() -> bool:
     """Remove the live record and the rotated file. Missing files stay missing."""
-    removed = False
     try:
-        root = incident_path().parent
-        if not any((root / name).exists() for name in (FILENAME, ROTATED_NAME)):
-            return False
-        with _incident_lock():
-            for name in (FILENAME, ROTATED_NAME):
-                path = root / name
-                try:
-                    if path.is_file():
-                        path.unlink(missing_ok=True)
-                        removed = True
-                except OSError:
-                    pass
+        lock_path, target = _incident_target()
+        removed = log_io.locked_wipe_files(lock_path, (target.live, target.rotated), mode=MODE)
     except Exception:
-        return removed
-    return removed
+        return False
+    return bool(removed)
 
 
 def locked_incident_files() -> list[tuple[str, bytes]]:
     """Live and rotated records. The lock covers the read."""
-    root = incident_path().parent
-    if not any((root / name).exists() for name in (FILENAME, ROTATED_NAME)):
-        return []
-    with _incident_lock():
-        return _read_pair()
+    lock_path, target = _incident_target()
+    return log_io.locked_read_log_pair(lock_path, target, mode=MODE)
 
 
 def pack_support_zip(
@@ -244,39 +228,22 @@ def _commit(
     *,
     dedupe_file: bool,
 ) -> bool:
+    lock_path, target = _incident_target()
+    payload = line.encode("utf-8")
 
-    with _incident_lock():
-        path = incident_path()
-        refuse_repo_write(path)
-        if is_link(path):
-            raise OSError("refusing symlink incident file")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        existing = read_bytes_nofollow(path) if path.exists() else b""
-        if dedupe_file and _last_matches(existing, code, tool, sequence):
-            return False
-        if _over_cap(existing):
-            rotated = path.with_name(ROTATED_NAME)
-            if is_link(rotated):
-                raise OSError("refusing symlink rotated incident file")
-            atomic_replace(path, rotated)
-            try:
-                os.chmod(rotated, MODE)
-            except OSError:
-                pass
-            existing = b""
-        payload = line.encode("utf-8")
-        if existing and not existing.endswith(b"\n"):
-            payload = b"\n" + payload
-        _append_bytes(path, payload)
-        return True
+    def _skip(existing: Mapping[Path, bytes | None]) -> bool:
+        return dedupe_file and _last_matches(existing.get(target.live) or b"", code, tool, sequence)
 
-
-def _over_cap(existing: bytes) -> bool:
-    if not existing:
-        return False
-    if len(existing) >= MAX_BYTES:
-        return True
-    return len(existing.splitlines()) >= MAX_LINES
+    return log_io.append_rotating_logs(
+        lock_path,
+        (target,),
+        lambda _existing: {target.live: payload},
+        max_lines=MAX_LINES,
+        max_bytes=MAX_BYTES,
+        mode=MODE,
+        skip_before_rotate=_skip,
+        ensure_leading_newline=True,
+    )
 
 
 def _last_matches(existing: bytes, code: str, tool: str, sequence: str) -> bool:
@@ -294,45 +261,6 @@ def _last_matches(existing: bytes, code: str, tool: str, sequence: str) -> bool:
         and last.get("tool") == tool
         and last.get("sequence") == sequence
     )
-
-
-def _append_bytes(path: Path, data: bytes) -> None:
-    if is_link(path):
-        raise OSError("refusing symlink incident file")
-    flags = (
-        os.O_APPEND
-        | os.O_CREAT
-        | os.O_WRONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NOINHERIT", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    fd = os.open(path, flags, MODE)
-    try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("not a regular file")
-        harden_private_fd(fd, MODE)
-        view = memoryview(data)
-        while view:
-            written = os.write(fd, view)
-            if written <= 0:
-                raise OSError("short write")
-            view = view[written:]
-    finally:
-        os.close(fd)
-
-
-def _read_pair() -> list[tuple[str, bytes]]:
-    found: list[tuple[str, bytes]] = []
-    for name, path in ((FILENAME, incident_path()), (ROTATED_NAME, rotated_path())):
-        if is_link(path):
-            continue
-        try:
-            if path.is_file():
-                found.append((name, read_bytes_nofollow(path)))
-        except OSError:
-            continue
-    return found
 
 
 def _counts(blobs: list[bytes]) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
@@ -434,15 +362,11 @@ def write_private_zip(
     """Write a mode-0600 zip atomically, refusing symlinks and repo-checkout paths."""
 
     refuse_repo_write(dest)
-    leaf = dest
-    cur = leaf
-    while True:
-        is_ancestor = cur != leaf
-        if is_link(cur) and not (is_ancestor and is_allowed_os_link(cur)):
-            raise OSError("refusing symlink destination")
-        if cur.parent == cur:
-            break
-        cur = cur.parent
+    if is_link(dest):
+        raise OSError("refusing symlink destination")
+    refuse_absolute_symlink_chain(dest)
+    if not dest.is_absolute():
+        refuse_absolute_symlink_chain(Path.cwd())
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{dest.name}-",

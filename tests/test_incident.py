@@ -214,13 +214,13 @@ def test_wipe_removes_the_record_and_the_rotated_file(workspace, monkeypatch) ->
 
 
 def test_a_logging_failure_does_not_stop_the_student(workspace, monkeypatch) -> None:
-    from essay_writer.diagnostics import incident
+    from essay_writer.diagnostics import log_io
     from essay_writer.word.docx_primitives import WORD_TITLE_SPARE, document_title
 
-    def boom(_path, _data):
+    def boom(*_args, **_kwargs):
         raise OSError("full")
 
-    monkeypatch.setattr(incident, "_append_bytes", boom)
+    monkeypatch.setattr(log_io, "append_private_bytes", boom)
     assert document_title("x" * 300) == WORD_TITLE_SPARE
 
 
@@ -479,26 +479,28 @@ def test_incident_rejects_symlinks_and_enforces_repo_write_guard(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from essay_writer.diagnostics import log_io
     from essay_writer.workspace.durable import RepoSaveRefused, repo_root
 
     outside = tmp_path / "outside-target.txt"
     outside.write_text("ORIGINAL-OUTSIDE-DATA\n", encoding="utf-8")
 
-    # _append_bytes refuses symlink destinations and leaves the target intact.
+    # append_private_bytes refuses symlink destinations and leaves the target intact.
     link_path = workspace / "incident.jsonl"
     link_path.symlink_to(outside)
     with pytest.raises(OSError):
-        incident._append_bytes(link_path, b'{"code":"bad"}\n')
+        log_io.append_private_bytes(link_path, b'{"code":"bad"}\n')
     assert outside.read_text(encoding="utf-8") == "ORIGINAL-OUTSIDE-DATA\n"
 
-    # _read_pair skips symlinked live and rotated incident files.
+    # read_log_pair / locked_incident_files skip symlinked live and rotated incident files.
     rot_link = workspace / "incident.jsonl.1"
     rot_link.symlink_to(outside)
-    assert incident._read_pair() == []
+    assert log_io.read_log_pair(log_io.LogTarget(live=link_path, rotated=rot_link)) == []
+    assert incident.locked_incident_files() == []
 
     # read_bytes_nofollow refuses symlinks directly as well.
     with pytest.raises(OSError):
-        incident.read_bytes_nofollow(link_path)
+        log_io.read_bytes_nofollow(link_path)
 
     # _commit refuses symlinked incident file and refuses writing into the code checkout.
     with pytest.raises(OSError):
@@ -512,3 +514,68 @@ def test_incident_rejects_symlinks_and_enforces_repo_write_guard(
     with pytest.raises(RepoSaveRefused):
         incident._commit('{"code":"repo"}\n', "repo", "word", "", dedupe_file=False)
     assert not probe.exists()
+
+
+def test_incident_append_sets_cloexec_and_refuses_symlink_ancestor_and_fifo(
+    workspace: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+
+    real_open = os.open
+    opened_flags: list[int] = []
+
+    def _spy_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        if Path(str(path)).name == FILENAME:
+            opened_flags.append(flags)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", _spy_open)
+    _plant("cloexec-check")
+    assert opened_flags, "expected os.open on incident.jsonl"
+    if hasattr(os, "O_CLOEXEC"):
+        assert all(flags & os.O_CLOEXEC for flags in opened_flags)
+    if hasattr(os, "O_NOFOLLOW"):
+        assert all(flags & os.O_NOFOLLOW for flags in opened_flags)
+    monkeypatch.setattr(os, "open", real_open)
+
+    # Symlinked ancestor directory is refused before writing to the target.
+    outside_dir = tmp_path / "outside-inc-dir"
+    outside_dir.mkdir()
+    sym_dir = workspace / "sym-inc-dir"
+    sym_dir.symlink_to(outside_dir)
+    monkeypatch.setattr(incident, "incident_path", lambda: sym_dir / FILENAME)
+    with pytest.raises(OSError):
+        incident._commit('{"code":"sym-dir"}\n', "sym-dir", "word", "", dedupe_file=False)
+    assert not (outside_dir / FILENAME).exists()
+
+    # Mocked Windows junction ancestor is refused before writing to the target.
+    junc_dir = workspace / "junc-inc-dir"
+    junc_dir.mkdir()
+    monkeypatch.setattr(Path, "is_junction", lambda self: self == junc_dir, raising=False)
+    monkeypatch.setattr(incident, "incident_path", lambda: junc_dir / FILENAME)
+    with pytest.raises(OSError):
+        incident._commit('{"code":"junc-dir"}\n', "junc-dir", "word", "", dedupe_file=False)
+    assert not (junc_dir / FILENAME).exists()
+
+    # FIFO destination is refused without blocking.
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo_dir = tmp_path / "fifo-inc-dir"
+        fifo_dir.mkdir()
+        fifo = fifo_dir / FILENAME
+        os.mkfifo(fifo)
+        monkeypatch.setattr(incident, "incident_path", lambda: fifo)
+
+        def _timeout(_signum: int, _frame: object) -> None:
+            raise TimeoutError("incident append blocked on FIFO")
+
+        old_handler = signal.signal(signal.SIGALRM, _timeout)
+        signal.alarm(2)
+        try:
+            with pytest.raises(OSError):
+                incident._commit('{"code":"fifo"}\n', "fifo", "word", "", dedupe_file=False)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)

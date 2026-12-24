@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from essay_writer.diagnostics import incident as diagnostics_incident
-from essay_writer.diagnostics import operator_event, redaction
+from essay_writer.diagnostics import log_io, operator_event, redaction
 from essay_writer.diagnostics import vnext_health as diagnostics_health
 from essay_writer.diagnostics.log_io import read_bytes_nofollow
 from essay_writer.diagnostics.redaction import (
@@ -39,7 +39,14 @@ from essay_writer.diagnostics.redaction import scrub as scrub
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import RepoSaveRefused
-from essay_writer.workspace.paths import SETUP_DIRNAME, is_link, relative, work_dir, workspace_root
+from essay_writer.workspace.paths import (
+    SETUP_DIRNAME,
+    is_link,
+    path_has_symlink_from,
+    relative,
+    work_dir,
+    workspace_root,
+)
 
 EXPORT_FILENAME = "debug.zip"
 SNAPSHOT_FILENAME = "health-land.json"
@@ -69,16 +76,6 @@ _JSON_PACK = re.compile(r'"pack_path"\s*:\s*"([^"]+)"')
 _PROSE_PACK = re.compile(r"Pack path ([^.]+)\.")
 
 
-def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
-    current = path
-    while True:
-        if is_link(current):
-            return True
-        if current == stop_at or current.parent == current:
-            return False
-        current = current.parent
-
-
 def _sequence_operator_log_paths() -> list[Path]:
     root = workspace_root()
     essay_root = root / SETUP_DIRNAME
@@ -87,7 +84,7 @@ def _sequence_operator_log_paths() -> list[Path]:
     found: list[Path] = []
     for name in OPERATOR_LOG_FILENAMES:
         for path in essay_root.rglob(name):
-            if _has_symlink_ancestor(path, essay_root):
+            if path_has_symlink_from(path, essay_root):
                 continue
             if path.is_file():
                 found.append(path)
@@ -134,22 +131,17 @@ def wipe_operator_log_files() -> dict[str, bool]:
     for path in operator_log_paths():
         by_folder.setdefault(path.parent, []).append(path)
     for folder, paths in by_folder.items():
-        if not any(path.is_file() for path in paths):
-            continue
         try:
-            with operator_event.operator_log_lock(folder):
-                for path in paths:
-                    if not path.is_file():
-                        continue
-                    try:
-                        path.unlink(missing_ok=True)
-                    except OSError:
-                        continue
-                    key = live_name.get(path.name)
-                    if key is not None:
-                        removed[key] = True
+            unlinked = log_io.locked_wipe_files(
+                folder / operator_event.OPERATOR_LOG_LOCK,
+                paths,
+            )
         except (OSError, RepoSaveRefused):
             continue
+        for path in unlinked:
+            key = live_name.get(path.name)
+            if key is not None:
+                removed[key] = True
     return removed
 
 
