@@ -1250,9 +1250,13 @@ def test_import_refuses_info_zip_0x7075_spoofed_entry_name(
         bad.extra = _handoff_unicode_path_extra(b"sequence/benign.txt", spoofed)
         zout.writestr(bad, b"x")
     with zipfile.ZipFile(spoof_zip, "r") as zf:
+        import os
+
         entry = zf.infolist()[-1]
         assert entry.orig_filename == "sequence/benign.txt"
-        assert entry.filename == spoofed
+        expected_filename = spoofed.replace("\\", "/") if os.sep == "\\" else spoofed
+        assert entry.filename == expected_filename
+        assert entry.orig_filename != entry.filename
     res = essay_handoff("import", step="preview", archive_path=str(spoof_zip))
     assert res["ok"] is False
     assert "mismatched entry name" in res["reason"].casefold()
