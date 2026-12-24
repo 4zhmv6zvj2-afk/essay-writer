@@ -34,7 +34,7 @@ from essay_writer.install.host_env import (
     prompt_path,
     under,
 )
-from essay_writer.workspace import durable
+from essay_writer.workspace import durable, zip_guard
 from essay_writer.workspace import paths as essay_paths
 
 INSTALL_DIRNAME = "essay-writer-install"
@@ -67,32 +67,22 @@ GROK_MANUAL_INSTALL = (
 )
 
 
-def _is_symlink(info: zipfile.ZipInfo) -> bool:
-    return stat.S_ISLNK(info.external_attr >> 16)
+def _upload_zip_policy() -> zip_guard.ZipPolicy:
+    return zip_guard.ZipPolicy(
+        max_archive_bytes=MAX_UPLOAD_BYTES,
+        max_entries=MAX_UPLOAD_MEMBERS,
+        max_total_uncompressed=MAX_UPLOAD_BYTES,
+        max_member_bytes=MAX_UPLOAD_BYTES,
+        enforce_windows_safe_names=True,
+        chunk_bytes=_EXTRACT_CHUNK_BYTES,
+    )
 
 
-def _checked_zip_name(info: zipfile.ZipInfo) -> str:
-    if getattr(info, "orig_filename", info.filename) != info.filename:
-        raise ValueError("upload archive contains a mismatched entry name")
-    return info.filename
-
-
-def _member_target(dest: Path, name: str) -> Path:
-    if not name or "\x00" in name:
-        raise ValueError(name or "empty zip member")
-    trimmed = name[:-1] if name.endswith(("/", "\\")) else name
-    essay_paths.validate_windows_safe_relative_path(trimmed)
-    pure = Path(name.replace("\\", "/"))
-    if pure.is_absolute() or ".." in pure.parts:
-        raise ValueError(name)
-    target = (dest / pure).resolve()
+def _confined_member_target(dest: Path, parts: tuple[str, ...], raw_name: str) -> Path:
+    target = (dest / Path(*parts)).resolve()
     if not under(target, dest):
-        raise ValueError(name)
+        raise ValueError(raw_name)
     return target
-
-
-def _has_symlink_ancestor(path: Path) -> bool:
-    return essay_paths.has_symlink_ancestor(path)
 
 
 def _open_nofollow_write(path: Path) -> BinaryIO:
@@ -149,54 +139,37 @@ def _publish_staged_tree(stage_dir: Path, dest: Path, rel_paths: list[Path]) -> 
                     durable.atomic_replace(Path(dirpath) / filename, dest_dir / filename)
 
 
-def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
-    if _has_symlink_ancestor(dest):
+def _safe_extract(
+    archive: zipfile.ZipFile,
+    dest: Path,
+    *,
+    archive_len: int | None = None,
+) -> None:
+    if essay_paths.has_symlink_ancestor(dest):
         raise ValueError("install destination cannot be or sit inside a symbolic link")
     if dest.exists() and not dest.is_dir():
         raise ValueError("install destination must be a directory")
-    infos = archive.infolist()
-    if len(infos) > MAX_UPLOAD_MEMBERS:
-        raise ValueError("upload archive has too many entries")
-    planned: list[tuple[zipfile.ZipInfo, Path]] = []
-    seen_folded: set[str] = set()
+    if isinstance(archive.filename, (str, os.PathLike)):
+        zip_guard.refuse_symlink_path(Path(archive.filename), check_ancestors=True)
+    policy = _upload_zip_policy()
+    effective_len = zip_guard.archive_byte_length(archive) if archive_len is None else archive_len
+    validated = zip_guard.validate_zip_members(archive, policy=policy, archive_len=effective_len)
     root = dest.resolve()
-    declared_bytes = 0
-    for info in infos:
-        filename = _checked_zip_name(info)
-        if not filename or filename.endswith("/"):
-            continue
-        if _is_symlink(info):
-            raise ValueError(filename)
-        if info.file_size < 0:
-            raise ValueError("upload archive has an invalid entry size")
-        declared_bytes += info.file_size
-        if declared_bytes > MAX_UPLOAD_BYTES:
-            raise ValueError("upload archive exceeds decompressed size limit")
-        _member_target(root, filename)
-        rel_parts = essay_paths.validate_windows_safe_relative_path(filename)
-        if not rel_parts:
-            raise ValueError(filename)
-        rel_key = "/".join(rel_parts).casefold()
-        if rel_key in seen_folded:
-            raise ValueError("upload archive contains duplicate entries")
-        seen_folded.add(rel_key)
-        planned.append((info, Path(*rel_parts)))
+    planned = [
+        (item.info, Path(*item.parts))
+        for item in validated
+        if not item.is_dir and _confined_member_target(root, item.parts, item.name)
+    ]
     dest.parent.mkdir(parents=True, exist_ok=True)
     stage_dir = Path(tempfile.mkdtemp(prefix=f".{dest.name}.stage-", dir=dest.parent))
     try:
         os.chmod(stage_dir, 0o700)
-        extracted_bytes = 0
+        budget = zip_guard.ZipReadBudget(archive_len=effective_len, policy=policy)
         for info, rel in planned:
             staged_target = stage_dir / rel
             staged_target.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(info, "r") as src, _open_nofollow_write(staged_target) as dst:
-                while True:
-                    chunk = src.read(_EXTRACT_CHUNK_BYTES)
-                    if not chunk:
-                        break
-                    extracted_bytes += len(chunk)
-                    if extracted_bytes > MAX_UPLOAD_BYTES:
-                        raise ValueError("upload archive exceeds decompressed size limit")
+            with _open_nofollow_write(staged_target) as dst:
+                for chunk in zip_guard.iter_zip_member_chunks(archive, info, budget=budget):
                     dst.write(chunk)
         _publish_staged_tree(stage_dir, dest, [rel for _info, rel in planned])
     finally:
@@ -236,22 +209,23 @@ def _archive_project_root(source: Path, dest: Path) -> Path | None:
     still report success. The archive names the root unambiguously.
     """
     candidates: list[tuple[Path, bool]] = []
-    with zipfile.ZipFile(source) as archive:
-        infos = archive.infolist()
-        if len(infos) > MAX_UPLOAD_MEMBERS:
-            raise ValueError("upload archive has too many entries")
-        for info in infos:
-            filename = _checked_zip_name(info)
-            if not filename or filename.endswith("/") or _is_symlink(info):
+    policy = _upload_zip_policy()
+    base = dest.resolve()
+    with zip_guard.open_zip_file_bounded(source, policy=policy) as opened:
+        validated = zip_guard.validate_zip_members(
+            opened.archive, policy=policy, archive_len=opened.archive_len
+        )
+        budget = zip_guard.ZipReadBudget(archive_len=opened.archive_len, policy=policy)
+        for item in validated:
+            if item.is_dir:
                 continue
-            target = _member_target(dest, filename)
+            target = _confined_member_target(base, item.parts, item.name)
             if target.name != "pyproject.toml":
                 continue
             try:
-                with archive.open(info, "r") as handle:
-                    raw_pyproject = handle.read(1024 * 1024 + 1)
-                if len(raw_pyproject) > 1024 * 1024:
-                    raise ValueError("upload archive exceeds decompressed size limit")
+                raw_pyproject = zip_guard.read_zip_member_bytes(
+                    opened.archive, item.info, budget=budget, max_member_bytes=1024 * 1024
+                )
                 text = raw_pyproject.decode("utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
@@ -259,7 +233,6 @@ def _archive_project_root(source: Path, dest: Path) -> Path | None:
     if not candidates:
         return None
     pool = [path for path, named in candidates if named] or [path for path, _named in candidates]
-    base = dest.resolve()
     return min(pool, key=lambda path: (len(path.relative_to(base).parts), path.as_posix()))
 
 
@@ -292,7 +265,7 @@ def _saved_app_folder() -> Path | None:
 
 
 def _blocked_dest(dest: Path) -> str | None:
-    if _has_symlink_ancestor(dest):
+    if essay_paths.has_symlink_ancestor(dest):
         return "That install path cannot be or sit inside a symbolic link."
     if internal_volume(dest):
         return "That folder is not an install path on this computer. Name a folder on this computer, or use the cloud computer."
@@ -348,10 +321,19 @@ def _install_commands() -> list[list[str]]:
 
 
 def _copy_and_sha256(source: Path, dest: Path) -> str:
-    """Copy a file once while computing its SHA-256 to avoid TOCTOU races."""
+    """Copy a regular file once without following symlinks while computing bounded SHA-256."""
     digest = hashlib.sha256()
-    with Path(source).open("rb") as src, Path(dest).open("wb") as dst:
+    copied = 0
+    with (
+        zip_guard.open_regular_file_nofollow(source, max_bytes=MAX_UPLOAD_BYTES) as (src, _size),
+        _open_nofollow_write(dest) as dst,
+    ):
         for chunk in iter(lambda: src.read(1024 * 1024), b""):
+            copied += len(chunk)
+            if copied > MAX_UPLOAD_BYTES:
+                raise zip_guard.ZipGuardError(
+                    "archive-too-large", "upload archive exceeds size limit"
+                )
             digest.update(chunk)
             dst.write(chunk)
     return digest.hexdigest()
@@ -360,28 +342,23 @@ def _copy_and_sha256(source: Path, dest: Path) -> str:
 def _zip_has_requirement(path: Path, requirement_name: str) -> bool:
     """True when the zip carries requirement_name at its project root.
 
-    An unreadable zip returns True so the extractor reports the bad archive
-    instead of this check masking it.
+    An unreadable or corrupt zip returns True so the extractor reports the bad
+    archive instead of this check masking it. Policy violations (symlinks,
+    mismatched names, compression-ratio bombs) propagate as ValueError.
     """
+    policy = _upload_zip_policy()
     try:
-        with zipfile.ZipFile(path) as archive:
+        with zip_guard.open_zip_file_bounded(path, policy=policy) as opened:
+            validated = zip_guard.validate_zip_members(
+                opened.archive, policy=policy, archive_len=opened.archive_len
+            )
             return any(
-                name == requirement_name or name.endswith("/" + requirement_name)
-                for info in archive.infolist()
-                if (name := _checked_zip_name(info))
+                not item.is_dir
+                and (item.name == requirement_name or item.name.endswith("/" + requirement_name))
+                for item in validated
             )
     except (OSError, zipfile.BadZipFile):
         return True
-
-
-def _zip_has_runtime_requirements(path: Path) -> bool:
-    """True when the zip carries requirements-runtime.txt at its project root."""
-    return _zip_has_requirement(path, RUNTIME_REQUIREMENTS)
-
-
-def _zip_has_build_requirements(path: Path) -> bool:
-    """True when the zip carries requirements-build.txt at its project root."""
-    return _zip_has_requirement(path, BUILD_REQUIREMENTS)
 
 
 def _expected_upload_sha256(value: str | None = None) -> str | None:
@@ -831,6 +808,11 @@ def install_uploaded_copy(
         source = Path(upload).expanduser()
         if clone_url(str(source)):
             return fail("Nothing is cloned. Pass the uploaded zip, not a git URL.")
+        if durable.is_link(source):
+            return fail(
+                "The upload was not read: upload path cannot be a symbolic link.",
+                upload=str(source),
+            )
         if source.is_dir():
             found = _project_root(source)
             if found is None:
@@ -850,6 +832,7 @@ def install_uploaded_copy(
             if blocked:
                 return fail(blocked, upload=str(source), dest=str(folder))
             try:
+                zip_guard.refuse_symlink_path(source, check_ancestors=True)
                 pinned, checksum_source = _upload_checksum(source, upload_sha256)
             except ValueError as exc:
                 return fail(str(exc), upload=str(source), dest=str(folder))
@@ -859,7 +842,7 @@ def install_uploaded_copy(
                 staged_zip = staging_dir / "upload.zip"
                 try:
                     digest = _copy_and_sha256(source, staged_zip)
-                except OSError as exc:
+                except (OSError, ValueError) as exc:
                     return fail(
                         f"The upload was not read: {exc}",
                         upload=str(source),
@@ -880,26 +863,28 @@ def install_uploaded_copy(
                 else:
                     upload_verified = False
                 upload_checksum_source = checksum_source
-                if not _zip_has_runtime_requirements(staged_zip):
-                    return fail(
-                        "That upload has no requirements-runtime.txt, so nothing was unpacked "
-                        "or installed with unpinned dependencies. Use the release zip.",
-                        upload=str(source),
-                        dest=str(folder),
-                        requirements_verified=False,
-                    )
-                if not _zip_has_build_requirements(staged_zip):
-                    return fail(
-                        "That upload has no requirements-build.txt, so nothing was unpacked "
-                        "or installed with unpinned build dependencies. Use the release zip.",
-                        upload=str(source),
-                        dest=str(folder),
-                        requirements_verified=False,
-                    )
                 try:
+                    if not _zip_has_requirement(staged_zip, RUNTIME_REQUIREMENTS):
+                        return fail(
+                            "That upload has no requirements-runtime.txt, so nothing was unpacked "
+                            "or installed with unpinned dependencies. Use the release zip.",
+                            upload=str(source),
+                            dest=str(folder),
+                            requirements_verified=False,
+                        )
+                    if not _zip_has_requirement(staged_zip, BUILD_REQUIREMENTS):
+                        return fail(
+                            "That upload has no requirements-build.txt, so nothing was unpacked "
+                            "or installed with unpinned build dependencies. Use the release zip.",
+                            upload=str(source),
+                            dest=str(folder),
+                            requirements_verified=False,
+                        )
                     found = _archive_project_root(staged_zip, folder)
-                    with zipfile.ZipFile(staged_zip) as archive:
-                        _safe_extract(archive, folder)
+                    with zip_guard.open_zip_file_bounded(
+                        staged_zip, policy=_upload_zip_policy()
+                    ) as opened:
+                        _safe_extract(opened.archive, folder, archive_len=opened.archive_len)
                 except (OSError, zipfile.BadZipFile, ValueError) as exc:
                     return fail(
                         f"The upload was not unpacked: {exc}", upload=str(source), dest=str(folder)

@@ -1490,3 +1490,153 @@ def test_upload_zip_refuses_mismatched_orig_filename_in_all_readers(
 
     with pytest.raises(ValueError, match="mismatched entry name"):
         first_run_install._zip_has_requirement(archive_path, "requirements-runtime.txt")
+
+
+def _patch_zip_cd_compress_size(raw: bytes, *, target_name: bytes, new_size: int) -> bytes:
+    import struct
+
+    buf = bytearray(raw)
+    pos = 0
+    patched = False
+    while True:
+        idx = buf.find(b"PK\x01\x02", pos)
+        if idx == -1:
+            break
+        name_len = struct.unpack_from("<H", buf, idx + 28)[0]
+        extra_len = struct.unpack_from("<H", buf, idx + 30)[0]
+        comment_len = struct.unpack_from("<H", buf, idx + 32)[0]
+        name = bytes(buf[idx + 46 : idx + 46 + name_len])
+        if name == target_name:
+            struct.pack_into("<I", buf, idx + 20, new_size)
+            patched = True
+        pos = idx + 46 + name_len + extra_len + comment_len
+    assert patched, f"Central directory entry {target_name!r} not found"
+    return bytes(buf)
+
+
+def test_upload_zip_rejects_symlink_and_junction_paths_across_all_entry_points(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All first_run_install ZIP entry points reject leaf symlinks, symlink ancestors, and junctions."""
+    real_dir = tmp_path / "real-uploads"
+    real_dir.mkdir()
+    real_zip = _upload_zip(real_dir)
+
+    leaf_link = tmp_path / "link-upload.zip"
+    leaf_link.symlink_to(real_zip)
+
+    anc_link = tmp_path / "anc-link"
+    anc_link.symlink_to(real_dir, target_is_directory=True)
+    via_anc = anc_link / real_zip.name
+
+    dest = tmp_path / "dest-sym"
+
+    for bad_path in (leaf_link, via_anc):
+        with pytest.raises(ValueError, match=r"symlink|link"):
+            first_run_install._archive_project_root(bad_path, dest)
+        with pytest.raises(ValueError, match=r"symlink|link"):
+            first_run_install._zip_has_requirement(bad_path, "requirements-runtime.txt")
+        with pytest.raises(ValueError, match=r"symlink|link"):
+            first_run_install._copy_and_sha256(bad_path, tmp_path / "staged.zip")
+        res = first_run_install.install_uploaded_copy(
+            bad_path,
+            dest=dest,
+            pip_runner=lambda _cmd, _cwd: {"returncode": 0},
+            attach=False,
+            path_exposer=lambda: None,
+            allow_grok_install=False,
+        )
+        assert res["ok"] is False, bad_path
+        assert not dest.exists()
+
+    # Mocked Windows directory junction on archive parent directory is also rejected.
+    jdir = tmp_path / "junction-dir"
+    jdir.mkdir()
+    jzip = _upload_zip(jdir)
+    real_is_junction = getattr(Path, "is_junction", None)
+    jdir_norm = os.path.normcase(os.path.normpath(str(jdir)))
+
+    def _fake_is_junction(self: Path) -> bool:
+        if os.path.normcase(os.path.normpath(str(self))) == jdir_norm:
+            return True
+        return bool(real_is_junction(self)) if callable(real_is_junction) else False
+
+    monkeypatch.setattr(Path, "is_junction", _fake_is_junction, raising=False)
+    with pytest.raises(ValueError, match=r"symlink|link"):
+        first_run_install._archive_project_root(jzip, dest)
+    with pytest.raises(ValueError, match=r"symlink|link"):
+        first_run_install._zip_has_requirement(jzip, "requirements-runtime.txt")
+    res_j = first_run_install.install_uploaded_copy(
+        jzip,
+        dest=dest,
+        pip_runner=lambda _cmd, _cwd: {"returncode": 0},
+        attach=False,
+        path_exposer=lambda: None,
+        allow_grok_install=False,
+    )
+    assert res_j["ok"] is False
+    assert not dest.exists()
+
+
+def test_upload_zip_rejects_compression_ratio_bombs_across_all_entry_points(
+    tmp_path: Path,
+) -> None:
+    """Single-member, split-member, and spoofed-header ZIP bombs are refused by every reader."""
+    # 1. Single-member high-compression ratio bomb (> 1 MiB uncompressed, > 100x ratio)
+    bomb = tmp_path / "ratio-bomb.zip"
+    with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("essay-writer-main/pyproject.toml", '[project]\nname = "essay-writer"\n')
+        zf.writestr(
+            "essay-writer-main/requirements-build.txt",
+            "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n",
+        )
+        zf.writestr(
+            "essay-writer-main/requirements-runtime.txt",
+            "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n",
+        )
+        zf.writestr("essay-writer-main/bomb.txt", b"A" * (2 * 1024 * 1024))
+
+    # 2. Split-member bomb (10 x 400 KiB = 4 MiB total, each member < 1 MiB)
+    split_bomb = tmp_path / "split-bomb.zip"
+    with zipfile.ZipFile(split_bomb, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("essay-writer-main/pyproject.toml", '[project]\nname = "essay-writer"\n')
+        zf.writestr(
+            "essay-writer-main/requirements-build.txt",
+            "setuptools==84.2.1 --hash=sha256:" + "0" * 64 + "\n",
+        )
+        zf.writestr(
+            "essay-writer-main/requirements-runtime.txt",
+            "mcp==2.3.0 --hash=sha256:" + "0" * 64 + "\n",
+        )
+        for idx in range(10):
+            zf.writestr(f"essay-writer-main/part-{idx}.txt", b"A" * 400_000)
+
+    # 3. Spoofed central-directory compress_size exceeding archive byte length
+    base = _upload_zip(tmp_path)
+    spoof_over = tmp_path / "spoof-over.zip"
+    spoof_over.write_bytes(
+        _patch_zip_cd_compress_size(
+            base.read_bytes(),
+            target_name=b"essay-writer-main/pyproject.toml",
+            new_size=base.stat().st_size + 10_000,
+        )
+    )
+
+    for candidate in (bomb, split_bomb, spoof_over):
+        dest = tmp_path / f"dest-{candidate.stem}"
+        with pytest.raises(ValueError, match=r"compress"):
+            first_run_install._zip_has_requirement(candidate, "requirements-runtime.txt")
+        with pytest.raises(ValueError, match=r"compress"):
+            first_run_install._archive_project_root(candidate, dest)
+        with zipfile.ZipFile(candidate, "r") as zf, pytest.raises(ValueError, match=r"compress"):
+            first_run_install._safe_extract(zf, dest)
+        res = first_run_install.install_uploaded_copy(
+            candidate,
+            dest=dest,
+            pip_runner=lambda _cmd, _cwd: {"returncode": 0},
+            attach=False,
+            path_exposer=lambda: None,
+            allow_grok_install=False,
+        )
+        assert res["ok"] is False, candidate.name
+        assert not dest.exists()
