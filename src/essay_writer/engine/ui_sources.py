@@ -1,8 +1,8 @@
 """Read-only Sources & Citations view projection for the MCP App companion view.
 
 Strictly free of MCP, server, and ``sqlite3`` imports: every database read goes
-through ``SequenceStore.open_readonly`` wrapped in ``store.sequence_db.run_readonly_safe``,
-and every PDF URI is verified through ``engine.evidence_verify.resolve_verified_pdf_uri``.
+through ``engine.ui_access.read_readonly_sequence``, and every PDF URI is verified
+through ``engine.evidence_verify.resolve_verified_pdf_uri``.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import Any
 
 from essay_ui import (
-    EssayProjectOption,
     SourcesViewPayload,
     build_activity_view,
     build_sources_view,
@@ -48,30 +47,28 @@ from essay_writer.engine.evidence_verify import (
 )
 from essay_writer.engine.gates import count_manuscript_words
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
+from essay_writer.engine.ui_access import (
+    DiscoveredProject,
+    discover_projects_readonly,
+    has_forbidden_single_line_chars,
+    pick_default_project,
+    read_readonly_sequence,
+    validate_explicit_essay_id,
+)
 from essay_writer.engine.ui_delete_archived import (
     ArchivedTrashError,
     compute_archived_trash_plan,
     desktop_trash_supported,
 )
-from essay_writer.store.sequence_db import (
-    SEQUENCE_DB_NAME,
-    SequenceStore,
-    run_readonly_safe,
-)
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import (
-    ESSAY_ID,
-    SEQUENCE_ID,
-    SETUP_DIRNAME,
-    is_archived,
     is_link,
     refuse_absolute_symlink_chain,
     validate_windows_safe_segment,
-    workspace_root,
 )
 from essay_writer.workspace.ui_language import load_ui_language
 
 _DEFAULT_STYLE = "harvard_ctr"
-MAX_UI_PROJECTS = 100
 MAX_UI_SOURCES = 500
 MAX_ACTIVITY_PROVENANCE_EVENTS = 200
 MAX_ACTIVITY_REVISIONS = 40
@@ -84,22 +81,6 @@ _STUDENT_DELIVERABLE_KEYS: tuple[tuple[str, str], ...] = (
     ("findings_path", "Review findings (.docx)"),
     ("comments_path", "Comments copy (.docx)"),
     ("track_changes_path", "Tracked changes (.docx)"),
-)
-_BIDI_CONTROL_CHARS: frozenset[str] = frozenset(
-    {
-        "\u061c",
-        "\u200e",
-        "\u200f",
-        "\u202a",
-        "\u202b",
-        "\u202c",
-        "\u202d",
-        "\u202e",
-        "\u2066",
-        "\u2067",
-        "\u2068",
-        "\u2069",
-    }
 )
 
 
@@ -114,211 +95,6 @@ class SourcesViewState:
     phase: str
     source_count: int
     project_count: int
-
-
-@dataclass(frozen=True)
-class DiscoveredProject:
-    option: EssayProjectOption
-    is_current: bool
-    is_effectively_archived: bool
-    mtime_ns: int
-    db_file: Path
-
-
-_DiscoveredProject = DiscoveredProject
-
-
-def _parse_version_dirname(name: str) -> int | None:
-    if not name or not name.isascii() or not name.isdigit() or name.startswith("0"):
-        return None
-    num = int(name)
-    return num if num >= 1 else None
-
-
-def validate_explicit_essay_id(raw: str) -> str:
-    if not isinstance(raw, str) or any(ch in raw for ch in ("\x00", "\n", "\r", "/", "\\")):
-        raise ValueError("Use a valid essay ID such as URB7010-1.")
-    cleaned = raw.strip()
-    if (
-        not cleaned
-        or ".." in cleaned
-        or not (SEQUENCE_ID.fullmatch(cleaned) or ESSAY_ID.fullmatch(cleaned))
-    ):
-        raise ValueError("Use a valid essay ID such as URB7010-1.")
-    return cleaned
-
-
-_validate_explicit_essay_id = validate_explicit_essay_id
-
-
-def project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
-    if manuscript is not None and manuscript.title.strip():
-        return manuscript.title.strip()
-    if contract is not None and contract.question.strip():
-        return contract.question.strip()
-    return ""
-
-
-_project_title = project_title
-
-
-@dataclass(frozen=True)
-class _CandidateEntry:
-    seq_id: str
-    module: str
-    mod_archived: bool
-    is_current: bool
-    mtime_ns: int
-    db_file: Path
-
-
-def discover_projects_readonly() -> list[DiscoveredProject]:
-    essay_root = workspace_root() / SETUP_DIRNAME
-    try:
-        refuse_absolute_symlink_chain(essay_root)
-    except OSError:
-        return []
-    if not essay_root.is_dir():
-        return []
-
-    candidates: list[_CandidateEntry] = []
-    seen_ids: set[str] = set()
-    seen_realpaths: set[Path] = set()
-
-    try:
-        mod_dirs = sorted(essay_root.iterdir(), key=lambda p: p.name)
-    except OSError:
-        return []
-
-    for mod_dir in mod_dirs:
-        if is_link(mod_dir) or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
-            continue
-        mod_archived = is_archived(mod_dir.name, folder=mod_dir)
-
-        versions_dir = mod_dir / "versions"
-        if versions_dir.is_dir() and not is_link(versions_dir):
-            numbered: list[tuple[int, Path]] = []
-            try:
-                version_children = list(versions_dir.iterdir())
-            except OSError:
-                version_children = []
-            for child in version_children:
-                if is_link(child) or not child.is_dir():
-                    continue
-                ver_num = _parse_version_dirname(child.name)
-                if ver_num is None:
-                    continue
-                numbered.append((ver_num, child))
-            numbered.sort(key=lambda item: (item[0], item[1].name))
-
-            for ver_num, child in numbered:
-                seq_id = f"{mod_dir.name}-{ver_num}"
-                try:
-                    resolved_child = child.resolve()
-                except OSError:
-                    continue
-                if seq_id in seen_ids or resolved_child in seen_realpaths:
-                    continue
-
-                db_file = child / SEQUENCE_DB_NAME
-                if db_file.is_file() and not is_link(db_file):
-                    try:
-                        refuse_absolute_symlink_chain(db_file)
-                        mtime_ns = db_file.stat().st_mtime_ns
-                    except OSError:
-                        continue
-                    candidates.append(
-                        _CandidateEntry(
-                            seq_id=seq_id,
-                            module=mod_dir.name,
-                            mod_archived=mod_archived,
-                            is_current=True,
-                            mtime_ns=mtime_ns,
-                            db_file=db_file,
-                        )
-                    )
-                    seen_ids.add(seq_id)
-                    seen_realpaths.add(resolved_child)
-
-    candidates.sort(
-        key=lambda item: (
-            0 if item.is_current and not item.mod_archived else (1 if item.is_current else 2),
-            -item.mtime_ns if item.is_current else 0,
-            item.seq_id,
-        )
-    )
-
-    found: list[_DiscoveredProject] = []
-    for cand in candidates:
-        if len(found) >= MAX_UI_PROJECTS:
-            break
-
-        ro_store = SequenceStore.open_readonly(cand.seq_id, db_path=cand.db_file)
-        try:
-
-            def _read_meta(
-                s: SequenceStore = ro_store,
-            ) -> tuple[bool, str, AssignmentContract | None, ManuscriptIR | None]:
-                with s._readonly_snapshot():
-                    snap = load_sequence_snapshot(s, include_profile=False)
-                    return (
-                        snap.version_archived,
-                        derive_phase(snap).value,
-                        snap.contract,
-                        snap.manuscript,
-                    )
-
-            version_archived, phase, contract, ms = run_readonly_safe(_read_meta)
-        except (OSError, ValueError):
-            continue
-        effectively_archived = bool(cand.mod_archived or version_archived)
-        option = EssayProjectOption(
-            essay_id=cand.seq_id,
-            module=cand.module,
-            title=_project_title(ms, contract),
-            phase=phase,
-            version_archived=bool(version_archived),
-            status_label=("Completed (archived)" if effectively_archived else "Current"),
-            read_only=effectively_archived,
-        )
-        found.append(
-            _DiscoveredProject(
-                option=option,
-                is_current=True,
-                is_effectively_archived=effectively_archived,
-                mtime_ns=cand.mtime_ns,
-                db_file=cand.db_file,
-            )
-        )
-
-    found.sort(
-        key=lambda item: (
-            0
-            if item.is_current and not item.is_effectively_archived
-            else (1 if item.is_current else 2),
-            -item.mtime_ns if item.is_current else 0,
-            item.option.essay_id,
-        )
-    )
-    return found
-
-
-def pick_default_project(projects: list[DiscoveredProject]) -> DiscoveredProject | None:
-    candidates = [p for p in projects if p.is_current]
-    if not candidates:
-        return None
-    candidates.sort(
-        key=lambda item: (
-            1 if item.is_effectively_archived else 0,
-            -item.mtime_ns,
-            item.option.essay_id,
-        )
-    )
-    return candidates[0]
-
-
-_discover_projects_readonly = discover_projects_readonly
-_pick_default_project = pick_default_project
 
 
 def _format_sources_references(
@@ -427,14 +203,6 @@ def _resolve_sources_pdfs(
         if missing:
             missing_ids.add(rec.source_id)
     return pdf_uris, missing_ids
-
-
-def _has_control_or_bidi(text: str) -> bool:
-    for ch in text:
-        code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            return True
-    return False
 
 
 def _open_confined_regular_fd_non_dirfd(seq_abs: Path, rel_parts: tuple[str, ...]) -> int | None:
@@ -569,7 +337,7 @@ def _resolve_verified_deliverables(
         if not isinstance(raw, str):
             continue
         cleaned = raw.strip()
-        if not cleaned or _has_control_or_bidi(cleaned):
+        if not cleaned or has_forbidden_single_line_chars(cleaned):
             continue
         normalized_parts = [p for p in cleaned.replace("\\", "/").split("/") if p]
         if not normalized_parts or any(p == ".." or p.startswith(".") for p in normalized_parts):
@@ -858,7 +626,7 @@ def _build_decision_checks_dict(
 
 def _empty_state(
     *,
-    projects: list[_DiscoveredProject],
+    projects: list[DiscoveredProject],
     active_essay_id: str | None = None,
     read_only: bool = False,
     empty_reason: str | None = None,
@@ -913,78 +681,76 @@ def _read_selected_snapshot(
     seq_id: str,
     db_file: Path,
 ) -> _SelectedSnapshot:
-    if is_link(db_file):
-        raise OSError("sequence.db cannot be a symlink.")
-    refuse_absolute_symlink_chain(db_file)
-    ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
+    def _read(ro_store: SequenceStore) -> _SelectedSnapshot:
+        snap = load_sequence_snapshot(ro_store, include_profile=False)
+        contract = snap.contract
+        evidence = snap.evidence
+        claim_graph = snap.claim_graph
+        manuscript = snap.manuscript
+        version_archived = snap.version_archived
+        provenance_events = ro_store.list_provenance_tail(MAX_ACTIVITY_PROVENANCE_EVENTS)
+        rev_rows = ro_store.list_manuscript_revisions(tail_limit=MAX_ACTIVITY_REVISIONS)
+        revisions: list[dict[str, Any]] = []
+        for rev_num, rev_sha, rev_ts in rev_rows:
+            rev_ms = ro_store.load_manuscript_revision(rev_num)
+            if rev_ms is not None:
+                rev_dict = rev_ms.to_dict()
+                rev_dict["created_at"] = rev_ts
+                revisions.append(rev_dict)
+            else:
+                revisions.append(
+                    {
+                        "revision": rev_num,
+                        "ir_sha256": rev_sha,
+                        "created_at": rev_ts,
+                        "sections": [],
+                        "student_revision_log": [],
+                    }
+                )
+        review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
+        verdict = review_verdicts[-1] if review_verdicts else None
+        plan_approved = snap.plan_approved
+        draft_approved = (
+            ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
+            if (version_archived and manuscript is not None)
+            else snap.draft_approved_for_compile
+        )
+        is_compiled = snap.compiled
+        raw_deliverables = dict(snap.compiled_deliverables) if is_compiled else {}
+        deliverable_hashes = (
+            ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
+            if manuscript is not None and is_compiled
+            else {}
+        )
+        phase = derive_phase(snap).value
+        return _SelectedSnapshot(
+            contract=contract,
+            evidence=evidence,
+            claim_graph=claim_graph,
+            manuscript=manuscript,
+            verdict=verdict,
+            phase=phase,
+            version_archived=version_archived,
+            provenance_events=provenance_events,
+            revisions=revisions,
+            review_verdicts=review_verdicts,
+            plan_approved=plan_approved,
+            draft_approved=draft_approved,
+            is_compiled=is_compiled,
+            raw_deliverables=raw_deliverables,
+            deliverable_hashes=deliverable_hashes,
+        )
 
-    def _read() -> _SelectedSnapshot:
-        with ro_store._readonly_snapshot():
-            snap = load_sequence_snapshot(ro_store, include_profile=False)
-            contract = snap.contract
-            evidence = snap.evidence
-            claim_graph = snap.claim_graph
-            manuscript = snap.manuscript
-            version_archived = snap.version_archived
-            provenance_events = ro_store.list_provenance_tail(MAX_ACTIVITY_PROVENANCE_EVENTS)
-            rev_rows = ro_store.list_manuscript_revisions(tail_limit=MAX_ACTIVITY_REVISIONS)
-            revisions: list[dict[str, Any]] = []
-            for rev_num, rev_sha, rev_ts in rev_rows:
-                rev_ms = ro_store.load_manuscript_revision(rev_num)
-                if rev_ms is not None:
-                    rev_dict = rev_ms.to_dict()
-                    rev_dict["created_at"] = rev_ts
-                    revisions.append(rev_dict)
-                else:
-                    revisions.append(
-                        {
-                            "revision": rev_num,
-                            "ir_sha256": rev_sha,
-                            "created_at": rev_ts,
-                            "sections": [],
-                            "student_revision_log": [],
-                        }
-                    )
-            review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
-            verdict = review_verdicts[-1] if review_verdicts else None
-            plan_approved = snap.plan_approved
-            draft_approved = snap.draft_approved_for_compile
-            is_compiled = snap.compiled
-            raw_deliverables = dict(snap.compiled_deliverables) if is_compiled else {}
-            deliverable_hashes = (
-                ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
-                if manuscript is not None and is_compiled
-                else {}
-            )
-            phase = derive_phase(snap).value
-            return _SelectedSnapshot(
-                contract=contract,
-                evidence=evidence,
-                claim_graph=claim_graph,
-                manuscript=manuscript,
-                verdict=verdict,
-                phase=phase,
-                version_archived=version_archived,
-                provenance_events=provenance_events,
-                revisions=revisions,
-                review_verdicts=review_verdicts,
-                plan_approved=plan_approved,
-                draft_approved=draft_approved,
-                is_compiled=is_compiled,
-                raw_deliverables=raw_deliverables,
-                deliverable_hashes=deliverable_hashes,
-            )
-
-    return run_readonly_safe(_read)
+    return read_readonly_sequence(seq_id, db_file, _read)
 
 
 def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     """Load the read-only Sources & Citations view state for an explicit or default essay."""
-    projects = _discover_projects_readonly()
-    selected: _DiscoveredProject | None
+    projects = discover_projects_readonly()
+    selected: DiscoveredProject | None
 
     if essay_id is not None:
-        req_id = _validate_explicit_essay_id(essay_id)
+        req_id = validate_explicit_essay_id(essay_id)
         selected = next((p for p in projects if p.option.essay_id == req_id), None)
         if selected is None:
             return _empty_state(
@@ -994,7 +760,7 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
                 summary=f"No readable essay project found for {req_id}.",
             )
     else:
-        selected = _pick_default_project(projects)
+        selected = pick_default_project(projects)
         if selected is None:
             return _empty_state(projects=projects)
 
@@ -1211,8 +977,8 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
 
 def build_sources_entrypoint_summary() -> dict[str, Any]:
     """Return a compact, zero-write summary for ``essay_research({})`` entrypoint launches."""
-    projects = _discover_projects_readonly()
-    selected = _pick_default_project(projects)
+    projects = discover_projects_readonly()
+    selected = pick_default_project(projects)
     if selected is None or selected.db_file is None:
         return {
             "entrypoint": "sources",
@@ -1226,11 +992,12 @@ def build_sources_entrypoint_summary() -> dict[str, Any]:
     source_count = 0
     phase = selected.option.phase
     try:
-        if not is_link(selected.db_file):
-            refuse_absolute_symlink_chain(selected.db_file)
-            ro_store = SequenceStore.open_readonly(seq_id, db_path=selected.db_file)
-            evidence = run_readonly_safe(ro_store.load_evidence)
-            source_count = len(evidence.records) if evidence is not None else 0
+        evidence = read_readonly_sequence(
+            seq_id,
+            selected.db_file,
+            lambda ro_store: ro_store.load_evidence(),
+        )
+        source_count = len(evidence.records) if evidence is not None else 0
     except (OSError, ValueError):
         source_count = 0
 

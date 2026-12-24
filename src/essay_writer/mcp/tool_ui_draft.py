@@ -7,34 +7,27 @@ from typing import Any
 
 from mcp import types
 
+from essay_writer.engine.ui_access import UiActionError
 from essay_writer.engine.ui_draft import (
-    DraftActionError,
     edit_draft_sentence,
     load_draft_state,
 )
 from essay_writer.engine.ui_draft_free_edit import save_draft_section_free_edit
 from essay_writer.mcp.common import make_result
-
-_INVALID_ESSAY_ID_MSG = "Use a valid essay ID such as URB7010-1."
-_INVALID_ESSAY_ID_NEXT = "Choose a valid essay project ID such as URB7010-1 and try again."
+from essay_writer.mcp.tool_ui_common import (
+    invalid_essay_id_result,
+    parse_optional_essay_id_arg,
+    ui_action_error_result,
+)
 
 
 def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
     """Handle app-only read-only ``essay_ui_draft_state`` requests."""
-    raw_essay_id: str | None = None
-    if "essay_id" in args and args["essay_id"] is not None:
-        val = args["essay_id"]
-        if not isinstance(val, str):
-            return make_result(
-                tool="essay_ui_draft_state",
-                action="load",
-                ok=False,
-                error_code="invalid-input",
-                summary=_INVALID_ESSAY_ID_MSG,
-                next_step=_INVALID_ESSAY_ID_NEXT,
-                essay_id=None,
-            )
-        raw_essay_id = val
+    raw_essay_id, err = parse_optional_essay_id_arg(
+        args, tool="essay_ui_draft_state", action="load"
+    )
+    if err is not None:
+        return err
 
     raw_section_id: str | None = None
     if "section_id" in args and args["section_id"] is not None:
@@ -84,28 +77,10 @@ def handle_ui_draft_state(args: Mapping[str, Any]) -> types.CallToolResult:
             flagged_only=raw_flagged,
             query=raw_query,
         )
-    except DraftActionError as exc:
-        return make_result(
-            tool="essay_ui_draft_state",
-            action="load",
-            ok=False,
-            error_code=exc.code,
-            summary=exc.message,
-            next_step=exc.next_step,
-            essay_id=exc.essay_id,
-            phase=exc.phase,
-            data=exc.data,
-        )
+    except UiActionError as exc:
+        return ui_action_error_result("essay_ui_draft_state", "load", exc)
     except ValueError:
-        return make_result(
-            tool="essay_ui_draft_state",
-            action="load",
-            ok=False,
-            error_code="invalid-input",
-            summary=_INVALID_ESSAY_ID_MSG,
-            next_step=_INVALID_ESSAY_ID_NEXT,
-            essay_id=None,
-        )
+        return invalid_essay_id_result("essay_ui_draft_state", "load")
 
     data = dict(state.payload_dict)
     data["draft_version"] = state.payload.ir_sha256
@@ -156,15 +131,7 @@ def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResu
     text = args.get("text")
 
     if not isinstance(essay_id, str) or not essay_id.strip():
-        return make_result(
-            tool="essay_ui_draft_edit_sentence",
-            action="edit_sentence",
-            ok=False,
-            error_code="invalid-input",
-            summary=_INVALID_ESSAY_ID_MSG,
-            next_step=_INVALID_ESSAY_ID_NEXT,
-            essay_id=None,
-        )
+        return invalid_essay_id_result("essay_ui_draft_edit_sentence", "edit_sentence")
     if not isinstance(section_id, str) or not isinstance(sentence_id, str):
         return make_result(
             tool="essay_ui_draft_edit_sentence",
@@ -205,18 +172,8 @@ def handle_ui_draft_edit_sentence(args: Mapping[str, Any]) -> types.CallToolResu
             expected_ir_sha256=expected_sha,
             text=text,
         )
-    except DraftActionError as exc:
-        return make_result(
-            tool="essay_ui_draft_edit_sentence",
-            action="edit_sentence",
-            ok=False,
-            error_code=exc.code,
-            summary=exc.message,
-            next_step=exc.next_step,
-            essay_id=exc.essay_id,
-            phase=exc.phase,
-            data=exc.data,
-        )
+    except UiActionError as exc:
+        return ui_action_error_result("essay_ui_draft_edit_sentence", "edit_sentence", exc)
 
     data = dict(state.payload_dict)
     data["draft_version"] = state.payload.ir_sha256
@@ -239,15 +196,7 @@ def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResul
     markdown = args.get("markdown")
 
     if not isinstance(essay_id, str) or not essay_id.strip():
-        return make_result(
-            tool="essay_ui_draft_save_section",
-            action="save_section",
-            ok=False,
-            error_code="invalid-input",
-            summary=_INVALID_ESSAY_ID_MSG,
-            next_step=_INVALID_ESSAY_ID_NEXT,
-            essay_id=None,
-        )
+        return invalid_essay_id_result("essay_ui_draft_save_section", "save_section")
     if not isinstance(section_id, str) or not section_id.strip():
         return make_result(
             tool="essay_ui_draft_save_section",
@@ -286,18 +235,8 @@ def handle_ui_draft_save_section(args: Mapping[str, Any]) -> types.CallToolResul
             expected_ir_sha256=expected_ir_sha256.strip().lower(),
             markdown=markdown,
         )
-    except DraftActionError as exc:
-        return make_result(
-            tool="essay_ui_draft_save_section",
-            action="save_section",
-            ok=False,
-            error_code=exc.code,
-            summary=exc.message,
-            next_step=exc.next_step,
-            essay_id=exc.essay_id,
-            phase=exc.phase,
-            data=exc.data,
-        )
+    except UiActionError as exc:
+        return ui_action_error_result("essay_ui_draft_save_section", "save_section", exc)
 
     data = dict(state.payload_dict)
     data["draft_version"] = state.payload.ir_sha256

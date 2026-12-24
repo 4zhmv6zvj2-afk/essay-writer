@@ -1,9 +1,9 @@
 """Read/write engine projection and sentence editing for the Draft tab.
 
-Strictly free of MCP, server, and ``sqlite3`` imports: reads open
-``SequenceStore.open_readonly`` inside ``run_readonly_safe``, and writes
-validate essay IDs, symlinks, archive state, citation-lock integrity, and
-optimistic concurrency (``expected_ir_sha256``) atomically inside
+Strictly free of MCP, server, and ``sqlite3`` imports: reads go through
+``engine.ui_access.read_readonly_sequence``, and writes validate essay IDs,
+symlinks/junctions, archive state, citation-lock integrity, and optimistic
+concurrency (``expected_ir_sha256``) atomically inside
 ``SequenceStore.save_manuscript_if_hash_matches``.
 """
 
@@ -64,24 +64,26 @@ from essay_writer.domain.manuscript_codec import (
 from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
 from essay_writer.engine.gates import count_manuscript_word_breakdown
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
-from essay_writer.engine.ui_action_common import (
-    UiActionError,
-    validate_writable_essay_core,
-)
-from essay_writer.engine.ui_sources import (
+from essay_writer.engine.ui_access import (
     DiscoveredProject,
+    UiActionError,
+    WritableEssay,
     discover_projects_readonly,
+    has_forbidden_single_line_chars,
     pick_default_project,
     project_title,
+    read_readonly_sequence,
+    strip_invisible_format_chars,
     validate_explicit_essay_id,
+)
+from essay_writer.engine.ui_access import (
+    validate_writable_essay as validate_writable_essay_access,
 )
 from essay_writer.store.sequence_db import (
     ArchivedSequenceError,
     ManuscriptHashMismatchError,
     SequenceStore,
-    run_readonly_safe,
 )
-from essay_writer.workspace.paths import refuse_absolute_symlink_chain
 from essay_writer.workspace.ui_language import load_ui_language
 
 MAX_FILTERED_SENTENCES: Final[int] = 120
@@ -103,12 +105,6 @@ _CLOSING_QUOTE_OR_PAREN_RE: Final[re.Pattern[str]] = re.compile(
 )
 _ELLIPSIS_END_RE: Final[re.Pattern[str]] = re.compile(r"(?:\.{3}|…)$")
 _TERMINAL_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"([.!?。！？]+)$")
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-)
-INVISIBLE_FORMAT_AND_SEP_CHARS: Final[frozenset[str]] = (
-    frozenset("\u00ad\u180e\u200b\u200c\u200d\u2060\ufeff\u2028\u2029") | _BIDI_CONTROL_CHARS
-)
 
 _DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
     "contradicted": ("Conflicts with source", "blocker"),
@@ -147,26 +143,8 @@ class DraftSnapshot:
     phase: str
 
 
-def has_forbidden_single_line_chars(text: str) -> bool:
-    for ch in text:
-        code = ord(ch)
-        if (
-            code <= 0x1F
-            or code == 0x7F
-            or (0x80 <= code <= 0x9F)
-            or ch in INVISIBLE_FORMAT_AND_SEP_CHARS
-            or unicodedata.category(ch) == "Cf"
-        ):
-            return True
-    return False
-
-
-def _strip_cf_chars(text: str) -> str:
-    return "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and ch != "\u180e")
-
-
 def _contains_forged_marker(text: str) -> bool:
-    no_cf = _strip_cf_chars(text)
+    no_cf = strip_invisible_format_chars(text)
     nfkc = unicodedata.normalize("NFKC", no_cf)
     for candidate in (text, no_cf, nfkc):
         if has_markers(candidate):
@@ -315,7 +293,9 @@ def _resolve_citation_pdf_page(
         return None, None
     total_pages = pdf_total_pages_by_id.get(source_id)
     cleaned_chars = "".join(
-        ch for ch in _strip_cf_chars(page) if not (ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F)
+        ch
+        for ch in strip_invisible_format_chars(page)
+        if not (ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F)
     )
     cleaned = " ".join(cleaned_chars.split()).strip()
     if not cleaned:
@@ -466,27 +446,29 @@ def _format_sentence_citations(
 
 
 def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
-    if db_file.is_symlink():
-        raise OSError("sequence.db cannot be a symlink.")
-    refuse_absolute_symlink_chain(db_file)
-    ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
+    def _read(ro_store: SequenceStore) -> DraftSnapshot:
+        snap = load_sequence_snapshot(ro_store, include_profile=False)
+        verdict = (
+            ro_store.load_latest_review_verdict() if snap.version_archived else snap.latest_verdict
+        )
+        draft_approved = (
+            ro_store.is_draft_approved_for_compile(snap.manuscript.ir_sha256)
+            if (snap.version_archived and snap.manuscript is not None)
+            else snap.draft_approved_for_compile
+        )
+        return DraftSnapshot(
+            contract=snap.contract,
+            evidence=snap.evidence,
+            claim_graph=snap.claim_graph,
+            manuscript=snap.manuscript,
+            verdict=verdict,
+            draft_approved=draft_approved,
+            is_compiled=snap.compiled,
+            version_archived=snap.version_archived,
+            phase=derive_phase(snap).value,
+        )
 
-    def _read() -> DraftSnapshot:
-        with ro_store._readonly_snapshot():
-            snap = load_sequence_snapshot(ro_store, include_profile=False)
-            return DraftSnapshot(
-                contract=snap.contract,
-                evidence=snap.evidence,
-                claim_graph=snap.claim_graph,
-                manuscript=snap.manuscript,
-                verdict=snap.latest_verdict,
-                draft_approved=snap.draft_approved_for_compile,
-                is_compiled=snap.compiled,
-                version_archived=snap.version_archived,
-                phase=derive_phase(snap).value,
-            )
-
-    return run_readonly_safe(_read)
+    return read_readonly_sequence(seq_id, db_file, _read)
 
 
 def _attach_exact_hash_notes(
@@ -1140,14 +1122,10 @@ def _reattach_locked_markers(
     return _insert_markers_with_punctuation(clean_prose, " ".join(markers))
 
 
-def validate_writable_essay(
-    essay_id: object,
-) -> tuple[str, Path, SequenceStore, DraftSnapshot]:
-    return validate_writable_essay_core(
+def validate_writable_essay(essay_id: object) -> WritableEssay:
+    return validate_writable_essay_access(
         essay_id,
         error_cls=DraftActionError,
-        read_snapshot=_read_snapshot,
-        has_forbidden_chars=has_forbidden_single_line_chars,
         version_archived_next_step="Start a new version if you want to edit this draft.",
     )
 
@@ -1161,8 +1139,11 @@ def edit_draft_sentence(
     text: str,
 ) -> DraftState:
     """Validate and save a single student sentence edit with citation-lock preservation."""
-    cleaned_id, _db_file, store, snapshot = validate_writable_essay(essay_id)
-    phase = snapshot.phase
+    writable = validate_writable_essay(essay_id)
+    cleaned_id = writable.essay_id
+    store = writable.store
+    snapshot = writable.snapshot
+    phase = writable.phase
 
     if not isinstance(section_id, str) or len(section_id) > MAX_ID_CHARS or not section_id.strip():
         raise DraftActionError(

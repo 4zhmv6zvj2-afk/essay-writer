@@ -763,3 +763,22 @@ def test_mcp_tool_ui_delete_archived_validation_and_dispatch(
         "module": "MTR1001",
         "essay_id": "MTR1001-1",
     }
+
+
+def test_delete_archived_invisible_unicode_and_ui_action_error_hierarchy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine.ui_access import UiActionError
+
+    _setup_workspace(tmp_path, monkeypatch)
+    assert issubclass(ArchivedTrashError, UiActionError)
+
+    raw_title = "Essay\u200bTitle\ufeffWith\u00adHidden\u2028Chars\u202e"
+    sanitized = sanitize_dialog_title(raw_title)
+    for bad_ch in ("\u200b", "\ufeff", "\u00ad", "\u2028", "\u202e"):
+        assert bad_ch not in sanitized
+
+    for bad_id in ("MTR1001-1\u200b", "MTR1001-1\ufeff", "MTR1001-1\u202e"):
+        with pytest.raises(ArchivedTrashError) as exc:
+            compute_archived_trash_plan(bad_id)
+        assert exc.value.code == "invalid-input"

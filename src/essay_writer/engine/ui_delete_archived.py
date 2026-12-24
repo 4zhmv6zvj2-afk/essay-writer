@@ -2,7 +2,7 @@
 
 Strictly stays inside the ``engine/`` compartment with zero MCP, ``ctypes``, or
 direct ``sqlite3`` imports. Every database inspection goes through
-``SequenceStore.open_readonly`` wrapped in ``store.sequence_db.run_readonly_safe``.
+``engine.ui_access.read_readonly_sequence``.
 """
 
 from __future__ import annotations
@@ -24,11 +24,13 @@ from pathlib import Path
 from typing import Any, Final, Literal
 
 from essay_writer.diagnostics.incident import note
-from essay_writer.store.sequence_db import (
-    SEQUENCE_DB_NAME,
-    SequenceStore,
-    run_readonly_safe,
+from essay_writer.engine.ui_access import (
+    UiActionError,
+    has_forbidden_single_line_chars,
+    is_forbidden_unicode_char,
+    read_readonly_sequence,
 )
+from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.workspace.durable import RepoSaveRefused, is_link, refuse_repo_write
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
@@ -58,22 +60,6 @@ JSON_START_MARKER: Final[str] = "<<<EW_TRASH_JSON_START>>>"
 JSON_END_MARKER: Final[str] = "<<<EW_TRASH_JSON_END>>>"
 
 _HEX64_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-fA-F]{64}\Z")
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    {
-        "\u061c",
-        "\u200e",
-        "\u200f",
-        "\u202a",
-        "\u202b",
-        "\u202c",
-        "\u202d",
-        "\u202e",
-        "\u2066",
-        "\u2067",
-        "\u2068",
-        "\u2069",
-    }
-)
 
 _CONFIRM_LOCK = threading.Lock()
 _COOLDOWN_STATE_LOCK = threading.Lock()
@@ -239,24 +225,8 @@ try {
 )
 
 
-class ArchivedTrashError(Exception):
+class ArchivedTrashError(UiActionError):
     """Structured error raised when an archived-essay trash request is refused."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        next_step: str = "",
-        essay_id: str | None = None,
-        data: Mapping[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.next_step = next_step
-        self.essay_id = essay_id
-        self.data: dict[str, Any] = dict(data) if data is not None else {}
 
 
 @dataclass(frozen=True)
@@ -282,14 +252,8 @@ def desktop_trash_supported(platform: str | None = None) -> bool:
 
 
 def sanitize_dialog_title(raw: str) -> str:
-    """Strip control/bidi characters, collapse whitespace, and clamp essay titles for dialogs."""
-    cleaned_chars: list[str] = []
-    for ch in raw:
-        code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            cleaned_chars.append(" ")
-        else:
-            cleaned_chars.append(ch)
+    """Strip control/invisible/bidi characters, collapse whitespace, and clamp essay titles for dialogs."""
+    cleaned_chars = [" " if is_forbidden_unicode_char(ch) else ch for ch in raw]
     collapsed = " ".join("".join(cleaned_chars).split()).strip()
     if len(collapsed) > MAX_TITLE_CHARS:
         return f"{collapsed[: MAX_TITLE_CHARS - 1]}…"
@@ -363,8 +327,10 @@ def _check_no_symlink_and_confined(
 
 def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
     """Validate and compute the reversible Trash plan for an archived essay version."""
-    if not isinstance(essay_id, str) or any(
-        ch in essay_id for ch in ("\x00", "\n", "\r", "/", "\\")
+    if (
+        not isinstance(essay_id, str)
+        or has_forbidden_single_line_chars(essay_id)
+        or any(ch in essay_id for ch in ("/", "\\"))
     ):
         raise ArchivedTrashError(
             "invalid-input",
@@ -449,25 +415,24 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         )
     module_archived = is_archived(module, folder=mod_dir)
 
-    ro_store = SequenceStore.open_readonly(canonical_id, db_path=db_file)
-
-    def _read_meta() -> tuple[bool, dict[str, Any], str, str]:
-        with ro_store._readonly_snapshot():
-            v_arch = ro_store.is_version_archived()
-            arch_info = ro_store.version_archived_info()
-            contract = ro_store.load_contract()
-            latest_ms = ro_store.load_latest_manuscript()
-            raw_title = ""
-            latest_sha = ""
-            if latest_ms is not None:
-                latest_sha = latest_ms.ir_sha256 or ""
-                raw_title = latest_ms.title or ""
-            if not raw_title.strip() and contract is not None:
-                raw_title = contract.question or ""
-            return bool(v_arch), dict(arch_info), raw_title, latest_sha
+    def _read_meta(ro_store: SequenceStore) -> tuple[bool, dict[str, Any], str, str]:
+        v_arch = ro_store.is_version_archived()
+        arch_info = ro_store.version_archived_info()
+        contract = ro_store.load_contract()
+        latest_ms = ro_store.load_latest_manuscript()
+        raw_title = ""
+        latest_sha = ""
+        if latest_ms is not None:
+            latest_sha = latest_ms.ir_sha256 or ""
+            raw_title = latest_ms.title or ""
+        if not raw_title.strip() and contract is not None:
+            raw_title = contract.question or ""
+        return bool(v_arch), dict(arch_info), raw_title, latest_sha
 
     try:
-        version_archived, archived_info, raw_title, latest_ir_sha256 = run_readonly_safe(_read_meta)
+        version_archived, archived_info, raw_title, latest_ir_sha256 = read_readonly_sequence(
+            canonical_id, db_file, _read_meta
+        )
     except (OSError, ValueError) as exc:
         raise ArchivedTrashError(
             "io-error",

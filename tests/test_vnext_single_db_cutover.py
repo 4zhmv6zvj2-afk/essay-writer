@@ -497,7 +497,7 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
 def test_non_db_folders_are_ignored_untouched_and_skipped_on_create(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.engine.ui_sources import discover_projects_readonly
+    from essay_writer.engine.ui_access import discover_projects_readonly
 
     setup_workspace(tmp_path, monkeypatch, isolate_home=True)
 

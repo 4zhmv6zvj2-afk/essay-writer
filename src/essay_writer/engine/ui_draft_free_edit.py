@@ -30,14 +30,16 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import run_gate1_citations
+from essay_writer.engine.ui_access import (
+    has_forbidden_multiline_chars,
+    has_forbidden_single_line_chars,
+)
 from essay_writer.engine.ui_draft import (
-    INVISIBLE_FORMAT_AND_SEP_CHARS,
     MAX_ADVISORIES,
     MAX_ID_CHARS,
     SHA256_RE,
     DraftActionError,
     DraftState,
-    has_forbidden_single_line_chars,
     load_draft_state,
     scrub_opt,
     validate_writable_essay,
@@ -54,22 +56,6 @@ MAX_GATE_WARNINGS: Final[int] = 10
 _ATX_HEADING_RE: Final[re.Pattern[str]] = re.compile(r"^\s*#{1,6}(?:\s|$)")
 _SETEXT_UNDERLINE_RE: Final[re.Pattern[str]] = re.compile(r"^\s*(?:={3,}|-{3,})\s*$")
 _SOFT_GATE1_CODES: Final[frozenset[str]] = frozenset({"citation-decorative"})
-
-
-def _has_forbidden_multiline_chars(text: str) -> bool:
-    for ch in text:
-        if ch in ("\n", "\r", "\t"):
-            continue
-        code = ord(ch)
-        if (
-            code <= 0x1F
-            or code == 0x7F
-            or (0x80 <= code <= 0x9F)
-            or ch in INVISIBLE_FORMAT_AND_SEP_CHARS
-            or unicodedata.category(ch) == "Cf"
-        ):
-            return True
-    return False
 
 
 def _has_embedded_heading(normalized_markdown: str) -> bool:
@@ -172,8 +158,12 @@ def save_draft_section_free_edit(
     markdown: str,
 ) -> DraftState:
     """Validate, Gate 1-check, and atomically save a free-edited draft section."""
-    cleaned_id, db_file, store, snapshot = validate_writable_essay(essay_id)
-    phase = snapshot.phase
+    writable = validate_writable_essay(essay_id)
+    cleaned_id = writable.essay_id
+    db_file = writable.db_file
+    store = writable.store
+    snapshot = writable.snapshot
+    phase = writable.phase
 
     if (
         not isinstance(section_id, str)
@@ -216,7 +206,7 @@ def save_draft_section_free_edit(
             essay_id=cleaned_id,
             phase=phase,
         )
-    if _has_forbidden_multiline_chars(markdown):
+    if has_forbidden_multiline_chars(markdown):
         raise DraftActionError(
             "invalid-input",
             "Section text contains invalid control or invisible formatting characters.",
