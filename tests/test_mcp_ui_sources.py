@@ -605,6 +605,8 @@ def test_ui_sources_uses_fast_db_phase_and_single_readonly_connection(
     _seed_rich_essay(ws, "CCC1003-1")
 
     assert not hasattr(ui_sources, "compute_phase")
+    assert not hasattr(ui_sources, "fast_db_phase")
+    assert not hasattr(ui_sources, "_fast_db_phase")
 
     fsm_calls: list[str] = []
     real_compute_phase = fsm.compute_phase
@@ -616,13 +618,13 @@ def test_ui_sources_uses_fast_db_phase_and_single_readonly_connection(
     monkeypatch.setattr(fsm, "compute_phase", _forbid_compute_phase)
 
     fast_calls: list[str] = []
-    real_fast_phase = ui_sources._fast_db_phase
+    real_derive_phase = ui_sources.derive_phase
 
-    def _counting_fast_phase(ro_store: Any, **kwargs: Any) -> str:
-        fast_calls.append(ro_store.essay_id)
-        return real_fast_phase(ro_store, **kwargs)
+    def _counting_derive_phase(snapshot: Any, **kwargs: Any) -> Any:
+        fast_calls.append(snapshot.essay_id)
+        return real_derive_phase(snapshot, **kwargs)
 
-    monkeypatch.setattr(ui_sources, "_fast_db_phase", _counting_fast_phase)
+    monkeypatch.setattr(ui_sources, "derive_phase", _counting_derive_phase)
 
     summary = ui_sources.build_sources_entrypoint_summary()
     assert summary["project_count"] == 3

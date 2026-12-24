@@ -77,7 +77,12 @@ from essay_writer.engine.roll_forward import (
 )
 from essay_writer.engine.sequence_eval import (
     SequenceEvaluation,
+    SequenceSnapshot,
+    derive_draft_status,
+    derive_phase,
     evaluate_sequence,
+    evaluate_snapshot,
+    load_sequence_snapshot,
 )
 
 __all__ = [
@@ -105,6 +110,7 @@ __all__ = [
     "SectionExecutor",
     "SectionSlice",
     "SequenceEvaluation",
+    "SequenceSnapshot",
     "SnowballSequenceResult",
     "VerifiedEvidenceBundle",
     "WorkflowGateError",
@@ -120,9 +126,13 @@ __all__ = [
     "compute_phase",
     "count_manuscript_words",
     "default_research_providers",
+    "derive_draft_status",
+    "derive_phase",
     "evaluate_sequence",
+    "evaluate_snapshot",
     "execute_roll_forward_payload",
     "inspect_for_review",
+    "load_sequence_snapshot",
     "load_verified_source_texts",
     "next_section_slice",
     "open_sequence_source",

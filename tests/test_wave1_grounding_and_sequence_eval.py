@@ -283,30 +283,38 @@ def test_compute_phase_reuses_evaluation_and_reads_live_store_flags_with_zero_cr
     monkeypatch.setattr(eval_mod, "load_verified_source_texts", _counting_load)
     monkeypatch.setattr(eval_mod, "run_unified_gates", _counting_gates)
 
-    # Before student approval: VERIFY_AND_REVISE with 0 extra loads/gates.
-    assert compute_phase(store, evaluation=evaluation) is Phase.VERIFY_AND_REVISE
+    # Before student approval: derived phase is VERIFY_AND_REVISE with 0 extra loads/gates.
+    assert evaluation.phase is Phase.VERIFY_AND_REVISE
     assert counts == {"load": 0, "gates": 0}
 
-    # After live approval in store: COMPILE using the same precomputed evaluation (0 extra loads/gates).
+    # After live approval in store: compute_phase observes live approval directly (1 load/gate pass),
+    # and pure derive_phase on an updated snapshot needs 0 extra loads/gates.
+    from dataclasses import replace as dc_replace
+
+    from essay_writer.engine.sequence_eval import derive_phase
+
     store.approve_draft_for_compile(evaluation.manuscript.ir_sha256, actor="student")
-    assert compute_phase(store, evaluation=evaluation) is Phase.COMPILE
+    approved_snap = dc_replace(evaluation.snapshot, draft_approved_for_compile=True)
+    assert (
+        derive_phase(approved_snap, gate_report=evaluation.gate_report, require_gates=True)
+        is Phase.COMPILE
+    )
     assert counts == {"load": 0, "gates": 0}
+    assert compute_phase(store) is Phase.COMPILE
+    assert counts == {"load": 1, "gates": 1}
 
     # Separate fresh evaluate_sequence call must NOT be cached across calls: deleting PDF is seen immediately.
     (folder / "sources" / "smith-2023.pdf").unlink()
     fresh_eval = evaluate_sequence(store)
     assert fresh_eval.gate_report is not None
     assert fresh_eval.gate_report.passed is False
-    assert counts == {"load": 1, "gates": 1}
-    assert compute_phase(store, evaluation=fresh_eval) is Phase.VERIFY_AND_REVISE
-    assert counts == {"load": 1, "gates": 1}
-
-    # Passing a different word_count_acknowledged flag forces fresh evaluation rather than reusing mismatched evaluation.
-    assert (
-        compute_phase(store, word_count_acknowledged=True, evaluation=fresh_eval)
-        is Phase.VERIFY_AND_REVISE
-    )
     assert counts == {"load": 2, "gates": 2}
+    assert fresh_eval.phase is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 2, "gates": 2}
+
+    # compute_phase with word_count_acknowledged=True runs a fresh pass and still sees missing PDF.
+    assert compute_phase(store, word_count_acknowledged=True) is Phase.VERIFY_AND_REVISE
+    assert counts == {"load": 3, "gates": 3}
 
     # Preview on a sequence with no manuscript yet does 0 PDF loads / 0 gate runs.
     empty_id = "WAV1019-1"
@@ -760,12 +768,11 @@ def test_compute_phase_rejects_mismatched_wc_ack_when_called_with_default_none(
 
     eval_wc_true = evaluate_sequence(store, word_count_acknowledged=True)
     assert eval_wc_true.gate_report is not None and eval_wc_true.gate_report.passed is True
-    # Default word_count_acknowledged=None must compare against live store (False) -> VERIFY_AND_REVISE!
-    assert compute_phase(store, evaluation=eval_wc_true) is Phase.VERIFY_AND_REVISE
-    # Explicit word_count_acknowledged=True matches eval_wc_true -> COMPILE.
-    assert (
-        compute_phase(store, word_count_acknowledged=True, evaluation=eval_wc_true) is Phase.COMPILE
-    )
+    assert eval_wc_true.phase is Phase.COMPILE
+    # Default word_count_acknowledged=None reads live store (False) -> VERIFY_AND_REVISE!
+    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
+    # Explicit word_count_acknowledged=True -> COMPILE.
+    assert compute_phase(store, word_count_acknowledged=True) is Phase.COMPILE
 
 
 def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
@@ -775,9 +782,6 @@ def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
         tmp_path, monkeypatch, module="WAV1031", review_pass=True, approve_draft=True
     )
     assert compute_phase(store) is Phase.COMPILE
-
-    stale_eval = evaluate_sequence(store)
-    assert stale_eval.gate_report is not None and stale_eval.gate_report.passed is True
 
     counts = {"load": 0, "gates": 0}
     orig_load = eval_mod.load_verified_source_texts
@@ -794,41 +798,35 @@ def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
     monkeypatch.setattr(eval_mod, "load_verified_source_texts", _counting_load)
     monkeypatch.setattr(eval_mod, "run_unified_gates", _counting_gates)
 
-    # Fresh matching evaluation reuses in 0 extra loads/gates.
-    assert compute_phase(store, evaluation=stale_eval) is Phase.COMPILE
-    assert counts == {"load": 0, "gates": 0}
-
-    # Case 1: Modified verified PDF on disk invalidates stale_eval via stat fingerprint.
+    # Case 1: Modified verified PDF on disk is immediately detected in a single pass.
     pdf_path = folder / "sources" / "smith-2023.pdf"
     orig_pdf_bytes = pdf_path.read_bytes()
     pdf_path.write_bytes(orig_pdf_bytes + b"\n% tampered\n")
-    assert compute_phase(store, evaluation=stale_eval) is Phase.VERIFY_AND_REVISE
+    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
     assert counts == {"load": 1, "gates": 1}
 
-    # Case 2: Deleted verified PDF on disk invalidates stale_eval via stat fingerprint.
+    # Case 2: Deleted verified PDF on disk is immediately detected.
     pdf_path.unlink()
     counts["load"] = 0
     counts["gates"] = 0
-    assert compute_phase(store, evaluation=stale_eval) is Phase.VERIFY_AND_REVISE
+    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
     assert counts == {"load": 1, "gates": 1}
 
-    # Case 2b: Replacing verified PDF with a symlink to identical bytes invalidates stale_eval.
+    # Case 2b: Replacing verified PDF with a symlink to identical bytes is immediately detected.
     external_pdf = tmp_path / "external-smith.pdf"
     external_pdf.write_bytes(orig_pdf_bytes)
     pdf_path.symlink_to(external_pdf)
     counts["load"] = 0
     counts["gates"] = 0
-    assert compute_phase(store, evaluation=stale_eval) is Phase.VERIFY_AND_REVISE
+    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
     assert counts == {"load": 1, "gates": 1}
     pdf_path.unlink()
 
-    # Restore PDF and capture a fresh evaluation before mutating the manuscript in sequence.db.
+    # Restore PDF and confirm live COMPILE phase.
     pdf_path.write_bytes(orig_pdf_bytes)
-    fresh_eval = evaluate_sequence(store)
-    assert compute_phase(store, evaluation=fresh_eval) is Phase.COMPILE
+    assert compute_phase(store) is Phase.COMPILE
 
-    # Case 3: Live manuscript mutation in store (e.g. direct DB revision with a broken citation)
-    # must NOT be masked by passing the pre-mutation evaluation.
+    # Case 3: Live manuscript mutation in store (broken citation) is immediately detected.
     commit_section(
         store,
         "sec-1",
@@ -841,8 +839,162 @@ def test_compute_phase_detects_live_manuscript_and_disk_pdf_staleness(
     )
     counts["load"] = 0
     counts["gates"] = 0
-    assert compute_phase(store, evaluation=fresh_eval) is Phase.VERIFY_AND_REVISE
+    assert compute_phase(store) is Phase.VERIFY_AND_REVISE
     assert counts == {"load": 1, "gates": 1}
+
+
+def test_derive_phase_and_draft_status_in_process_invariants(tmp_path: Path) -> None:
+    """Pure in-process tests for derive_phase (including DB-only mode) and derive_draft_status."""
+    from dataclasses import replace as dc_replace
+
+    from essay_writer.domain.ir import ReviewVerdict, SectionIR, SentenceUnit
+    from essay_writer.engine.gates import GateReport
+    from essay_writer.engine.sequence_eval import (
+        SequenceSnapshot,
+        derive_draft_status,
+        derive_phase,
+    )
+
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Does congestion pricing improve transit?",
+        word_band=WordBand(min_words=100, max_words=2000, target_words=500),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Transport",),
+        rubric_criteria=(RubricRow("Evidence", 100.0, "Uses verified opened sources."),),
+        gather_floor=1,
+    )
+    evidence = EvidenceCatalog(records=())
+    claim_graph = ClaimGraph(
+        thesis_or_purpose="Cordon tolls help.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Cordon tolls help.",
+                rhetorical_move="argument",
+                evidence_refs=(),
+            ),
+        ),
+    )
+    empty_sec_ms = ManuscriptIR(
+        sequence_id="INP1001-1",
+        revision=1,
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=evidence.catalog_sha256,
+        title="Transit",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Transport",
+                heading_locked_by_outline=True,
+                paragraphs=(),
+            ),
+        ),
+    )
+    prose_ms = ManuscriptIR(
+        sequence_id="INP1001-1",
+        revision=2,
+        contract_sha256=contract.content_sha256(),
+        evidence_sha256=evidence.catalog_sha256,
+        title="Transit",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Transport",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s1",
+                            text="Bus speeds rose steadily.",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    passing_verdict = ReviewVerdict(
+        ir_sha256=prose_ms.ir_sha256,
+        passed=True,
+        rubric_rows=(),
+        craft_findings=(),
+        revision_tickets=(),
+        reviewer_seat="reviewer",
+    )
+    failed_verdict = dc_replace(passing_verdict, passed=False)
+    stale_verdict = dc_replace(passing_verdict, ir_sha256="0" * 64)
+
+    base = SequenceSnapshot(
+        essay_id="INP1001-1",
+        db_path=tmp_path / "sequence.db",
+        contract=contract,
+        evidence=evidence,
+        claim_graph=claim_graph,
+        profile=None,
+        manuscript=prose_ms,
+        word_count_acknowledged=False,
+        plan_approved=True,
+    )
+
+    # Empty whitespace-only section counts as undrafted even in DB-only mode.
+    empty_snap = dc_replace(
+        base,
+        manuscript=empty_sec_ms,
+        passing_verdict=passing_verdict,
+        draft_approved_for_compile=True,
+    )
+    assert derive_phase(empty_snap) is Phase.MICRO_SHEET_AND_DRAFTING
+    assert derive_draft_status(empty_snap) == "no_draft"
+
+    # DB-only mode (gate_report=None) must NOT return COMPILE or COMPLETE without a valid reviewer seal.
+    approved_unreviewed = dc_replace(base, draft_approved_for_compile=True, compiled=True)
+    assert derive_phase(approved_unreviewed) is Phase.VERIFY_AND_REVISE
+    assert derive_draft_status(approved_unreviewed) == "draft_awaiting_review"
+
+    assert (
+        derive_phase(dc_replace(approved_unreviewed, passing_verdict=failed_verdict))
+        is Phase.VERIFY_AND_REVISE
+    )
+    assert (
+        derive_phase(dc_replace(approved_unreviewed, passing_verdict=stale_verdict))
+        is Phase.VERIFY_AND_REVISE
+    )
+
+    # With a valid passing reviewer verdict + approval: DB-only derives COMPILE / COMPLETE cleanly.
+    ready_snap = dc_replace(
+        base,
+        passing_verdict=passing_verdict,
+        draft_approved_for_compile=True,
+    )
+    assert derive_phase(ready_snap) is Phase.COMPILE
+    assert derive_phase(ready_snap, require_gates=True) is Phase.VERIFY_AND_REVISE
+    assert derive_draft_status(ready_snap) == "approved_for_compile"
+
+    compiled_snap = dc_replace(ready_snap, compiled=True)
+    assert derive_phase(compiled_snap) is Phase.COMPLETE
+    assert derive_draft_status(compiled_snap) == "compiled"
+
+    # Failing gate report blocks COMPILE and resets draft_status even when DB flags are set.
+    failing_gate = GateReport(
+        ir_sha256=prose_ms.ir_sha256,
+        passed=False,
+        blockers=(),
+        advisories=(),
+        polish_highlights=(),
+        word_count=4,
+        cited_ids=(),
+    )
+    assert derive_phase(compiled_snap, gate_report=failing_gate) is Phase.VERIFY_AND_REVISE
+    assert derive_draft_status(compiled_snap, gate_report=failing_gate) == "draft_awaiting_review"
+
+    # Archived version is always COMPLETE / compiled.
+    archived_snap = dc_replace(base, version_archived=True)
+    assert derive_phase(archived_snap, gate_report=failing_gate) is Phase.COMPLETE
+    assert derive_draft_status(archived_snap, gate_report=failing_gate) == "compiled"
 
 
 def test_evaluate_sequence_resolves_global_voice_profile_uniformly_without_double_eval(

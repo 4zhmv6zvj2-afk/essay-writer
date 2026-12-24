@@ -21,7 +21,7 @@ from essay_writer.engine.compiler import (
     verify_ready_for_compile,
 )
 from essay_writer.engine.fsm import compute_phase
-from essay_writer.engine.sequence_eval import evaluate_sequence
+from essay_writer.engine.sequence_eval import derive_draft_status, evaluate_sequence
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.mcp.common import (
     coerce_bool,
@@ -68,15 +68,12 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             phase="INGEST_CONTRACT",
         )
     evaluation = evaluate_sequence(ro_store)
-    manuscript = evaluation.manuscript
-    contract = evaluation.contract
-    evidence = evaluation.evidence
-    effective_wc_ack = evaluation.word_count_acknowledged
-    phase = compute_phase(
-        ro_store,
-        word_count_acknowledged=effective_wc_ack,
-        evaluation=evaluation,
-    ).value
+    snapshot = evaluation.snapshot
+    manuscript = snapshot.manuscript
+    contract = snapshot.contract
+    evidence = snapshot.evidence
+    current_phase = evaluation.phase
+    phase = current_phase.value
     if manuscript is None or evaluation.gate_report is None:
         return make_result(
             tool="essay_compile",
@@ -94,18 +91,8 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
             },
         )
     gate_report = evaluation.gate_report
-    verdict = ro_store.load_passing_verdict_for(manuscript.ir_sha256)
-    review_passed = (
-        verdict is not None
-        and verdict.passed
-        and verdict.reviewer_seat == "reviewer"
-        and verdict.ir_sha256 == manuscript.ir_sha256
-    )
-    current_verdict = verdict
-    if current_verdict is None:
-        latest_verdict = ro_store.load_latest_review_verdict()
-        if latest_verdict is not None and latest_verdict.ir_sha256 == manuscript.ir_sha256:
-            current_verdict = latest_verdict
+    review_passed = snapshot.review_passed
+    current_verdict = snapshot.current_verdict
     two_line_check = format_two_line_verification_note(gate_report, current_verdict, evidence)
     formatted_claim_notes = (
         format_claim_support_notes_payload(current_verdict.claim_support_notes, evidence)
@@ -119,46 +106,43 @@ def _action_preview(ctx: _CompileContext) -> types.CallToolResult:
         if current_verdict is not None
         else []
     )
-    student_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
-    version_archived = ro_store.is_version_archived()
-    compiled = version_archived or ro_store.is_compiled_for(manuscript.ir_sha256)
-    compiled_deliverables = (
-        ro_store.load_compiled_deliverables(manuscript.ir_sha256) if compiled else {}
-    )
+    student_approved = snapshot.draft_approved_for_compile
+    version_archived = snapshot.version_archived
+    compiled = version_archived or snapshot.compiled
+    compiled_deliverables = dict(snapshot.compiled_deliverables) if compiled else {}
     ready = not version_archived and gate_report.passed and review_passed and student_approved
+    draft_status = derive_draft_status(
+        snapshot,
+        gate_report=gate_report,
+        current_phase=current_phase,
+    )
     if version_archived:
-        draft_status = "compiled"
         summary = (
             f"Version {ctx.seq_id} ({gate_report.word_count} words) is finished and archived "
             "(read-only) so your approved Word file stays protected. Start a new version "
             "to make changes."
         )
     elif ready and compiled:
-        draft_status = "compiled"
         summary = (
             f"Your final Word essay ({gate_report.word_count} words) is already compiled "
             "and ready to review and submit."
         )
     elif ready:
-        draft_status = "approved_for_compile"
         summary = (
             f"Your essay ({gate_report.word_count} words) passed all required checks, "
             "independent review, and your approval. Ready to compile the final Word files."
         )
     elif not gate_report.passed:
-        draft_status = "draft_awaiting_review"
         summary = (
             f"Not ready to compile yet: {len(gate_report.blockers)} required check(s) "
             "must be fixed first."
         )
     elif not review_passed:
-        draft_status = "draft_awaiting_review"
         summary = (
             "All automated checks passed, but independent review has not sealed the current "
             "draft yet. Run independent review before compiling."
         )
     else:
-        draft_status = "draft_awaiting_student_approval"
         summary = (
             f"Independent review passed ({gate_report.word_count} words). "
             "Read the draft and approve it before creating your final Word files."
@@ -202,7 +186,6 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
     )
     manuscript = readiness.manuscript
     gate_report = readiness.gate_report
-    effective_wc_ack = readiness.word_count_acknowledged
     verdict = readiness.verdict
     contract = readiness.evaluation.contract
     evidence = readiness.evaluation.evidence
@@ -256,11 +239,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
                 "Confirm to unlock final Word compilation, or discard to make edits first."
             ),
             essay_id=ctx.seq_id,
-            phase=compute_phase(
-                store,
-                word_count_acknowledged=effective_wc_ack,
-                evaluation=readiness.evaluation,
-            ).value,
+            phase=readiness.evaluation.phase.value,
             data={
                 "staged": True,
                 "tx_id": pending.tx_id,
@@ -273,11 +252,7 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
         )
 
     approved_sha = store.approve_draft_for_compile(manuscript.ir_sha256, actor="student")
-    phase = compute_phase(
-        store,
-        word_count_acknowledged=effective_wc_ack,
-        evaluation=readiness.evaluation,
-    ).value
+    phase = readiness.evaluation.phase_after_draft_approval().value
     return make_result(
         tool="essay_compile",
         action=ctx.action,

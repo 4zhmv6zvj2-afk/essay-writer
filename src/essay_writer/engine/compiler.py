@@ -67,7 +67,11 @@ from essay_writer.engine.gates import (
     evidence_to_word_sources,
     pack_to_render_draft,
 )
-from essay_writer.engine.sequence_eval import SequenceEvaluation, evaluate_sequence
+from essay_writer.engine.sequence_eval import (
+    SequenceEvaluation,
+    evaluate_snapshot,
+    load_sequence_snapshot,
+)
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.docx_primitives import (
@@ -726,14 +730,18 @@ def verify_ready_for_compile(
     word_count_acknowledged: bool | None = None,
 ) -> CompileReadiness:
     """Verify archive lock, manuscript/SHA bindings, plan approval, verdict, live gates, and approval."""
-    if store.is_version_archived():
+    snapshot = load_sequence_snapshot(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
+    )
+    if snapshot.version_archived:
         raise CompileError(
             "version-archived-readonly",
             f"Version {store.essay_id} is finished and archived so your approved Word file stays protected. "
             "Start a new version to make changes.",
         )
 
-    manuscript = store.load_latest_manuscript()
+    manuscript = snapshot.manuscript
     if manuscript is None:
         raise CompileError(
             "missing-manuscript",
@@ -752,12 +760,12 @@ def verify_ready_for_compile(
                 details={"ir_sha256": manuscript.ir_sha256},
             )
 
-    contract = store.load_contract()
-    evidence = store.load_evidence()
-    claim_graph = store.load_claim_graph()
+    contract = snapshot.contract
+    evidence = snapshot.evidence
+    claim_graph = snapshot.claim_graph
 
-    if store.is_contract_reopen_required() or (
-        contract is not None and claim_graph is not None and not store.is_plan_approved()
+    if snapshot.contract_reopen_required or (
+        contract is not None and claim_graph is not None and not snapshot.plan_approved
     ):
         raise CompileError(
             "plan-approval-required",
@@ -768,7 +776,7 @@ def verify_ready_for_compile(
             ),
             details={"ir_sha256": manuscript.ir_sha256},
         )
-    if store.is_drafting_reopen_required():
+    if snapshot.drafting_reopen_required:
         raise CompileError(
             "unreviewed-manuscript",
             (
@@ -823,13 +831,8 @@ def verify_ready_for_compile(
             details={"ir_sha256": manuscript.ir_sha256},
         )
 
-    verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-    if (
-        verdict is None
-        or not verdict.passed
-        or verdict.reviewer_seat != "reviewer"
-        or verdict.ir_sha256 != manuscript.ir_sha256
-    ):
+    verdict = snapshot.passing_verdict
+    if verdict is None or not snapshot.review_passed:
         raise CompileError(
             "unreviewed-manuscript",
             (
@@ -842,10 +845,7 @@ def verify_ready_for_compile(
             details={"ir_sha256": manuscript.ir_sha256},
         )
 
-    evaluation = evaluate_sequence(
-        store,
-        word_count_acknowledged=word_count_acknowledged,
-    )
+    evaluation = evaluate_snapshot(snapshot)
     if (
         evaluation.manuscript is None
         or evaluation.gate_report is None
@@ -869,7 +869,7 @@ def verify_ready_for_compile(
             details={"blocker_codes": [b.code for b in gate_report.blockers]},
         )
 
-    if require_student_approval and not store.is_draft_approved_for_compile(manuscript.ir_sha256):
+    if require_student_approval and not snapshot.draft_approved_for_compile:
         raise CompileError(
             "student-approval-required",
             "Independent review passed, but you have not approved this draft for final Word export yet. "

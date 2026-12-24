@@ -185,11 +185,7 @@ def execute_confirmed_payload(
             "student_approved": True,
             "draft_approved_for_compile": True,
             "ir_sha256": approved_sha,
-            "phase": compute_phase(
-                store,
-                word_count_acknowledged=readiness.word_count_acknowledged,
-                evaluation=readiness.evaluation,
-            ).value,
+            "phase": readiness.evaluation.phase_after_draft_approval().value,
         }
     if kind == "delete_project":
         module = str(payload["module"])

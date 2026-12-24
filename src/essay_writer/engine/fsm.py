@@ -43,10 +43,7 @@ from essay_writer.domain.stylometry import (
     standard_profile,
 )
 from essay_writer.domain.stylometry_cleaning import contains_cjk, scrub_excerpt
-from essay_writer.engine.evidence_verify import (
-    evidence_files_fingerprint,
-    load_verified_source_texts,
-)
+from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.fsm_models import (
     PHASE_ORDER as PHASE_ORDER,
 )
@@ -54,7 +51,9 @@ from essay_writer.engine.fsm_models import (
     SLICE_ITEM_MAX_CHARS,
     build_voice_targets,
     canonicalize_seed_notes,
+    drafted_section_ids,
     planned_section_ids,
+    section_has_prose,
 )
 from essay_writer.engine.fsm_models import CommitSectionResult as CommitSectionResult
 from essay_writer.engine.fsm_models import Phase as Phase
@@ -63,8 +62,13 @@ from essay_writer.engine.fsm_models import SectionSlice as SectionSlice
 from essay_writer.engine.fsm_models import allocate_target_words as allocate_target_words
 from essay_writer.engine.fsm_models import resolve_section_heading as resolve_section_heading
 from essay_writer.engine.fsm_models import seed_note_matches_section as seed_note_matches_section
-from essay_writer.engine.gates import GateReport
-from essay_writer.engine.sequence_eval import SequenceEvaluation, evaluate_sequence
+from essay_writer.engine.sequence_eval import (
+    derive_draft_status,
+    derive_phase,
+    evaluate_sequence,
+    evaluate_snapshot,
+    load_sequence_snapshot,
+)
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
@@ -103,16 +107,6 @@ def _resolve_profile(store: SequenceStore) -> StylometricProfile | None:
 
 def _utc_now_iso() -> str:
     return datetime.now(UTC).replace(microsecond=0).isoformat()
-
-
-def _section_has_prose(section: SectionIR) -> bool:
-    return any(unit.text.strip() for para in section.paragraphs for unit in para)
-
-
-def _drafted_section_ids(manuscript: ManuscriptIR | None) -> tuple[str, ...]:
-    if manuscript is None:
-        return ()
-    return tuple(sec.section_id for sec in manuscript.sections if _section_has_prose(sec))
 
 
 def _section_markdown(section: SectionIR) -> str:
@@ -314,69 +308,26 @@ def compute_phase(
     store: SequenceStore,
     *,
     word_count_acknowledged: bool | None = None,
-    evaluation: SequenceEvaluation | None = None,
 ) -> Phase:
     """Deterministically derive the current 5-phase FSM state from ``sequence.db`` facts only."""
-    with store.read_snapshot():
-        if store.is_version_archived():
-            return Phase.COMPLETE
-        contract = store.load_contract()
-        if contract is None or store.is_contract_reopen_required():
-            return Phase.INGEST_CONTRACT
-        evidence = store.load_evidence()
-        claim_graph = store.load_claim_graph()
-        if evidence is None or claim_graph is None or not store.is_plan_approved():
-            return Phase.EVIDENCE_GRAPH
-        if store.is_drafting_reopen_required():
-            return Phase.MICRO_SHEET_AND_DRAFTING
-        manuscript = store.load_latest_manuscript()
-        if manuscript is None:
-            return Phase.MICRO_SHEET_AND_DRAFTING
-        planned_ids = planned_section_ids(claim_graph)
-        drafted_set = set(_drafted_section_ids(manuscript))
-        if any(sid not in drafted_set for sid in planned_ids) if planned_ids else not drafted_set:
-            return Phase.MICRO_SHEET_AND_DRAFTING
-        expected_wc_ack = (
-            store.is_word_count_acknowledged(manuscript.ir_sha256)
-            if word_count_acknowledged is None
-            else word_count_acknowledged
-        )
-        live_profile = _resolve_profile(store)
-        passing_verdict = store.load_passing_verdict_for(manuscript.ir_sha256)
-        draft_approved = store.is_draft_approved_for_compile(manuscript.ir_sha256)
-        compiled = store.is_compiled_for(manuscript.ir_sha256)
-    gate_report: GateReport | None = None
+    snapshot = load_sequence_snapshot(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
+    )
     if (
-        evaluation is not None
-        and evaluation.essay_id == store.essay_id
-        and evaluation.db_path == store.db_path
-        and evaluation.gate_report is not None
-        and evaluation.use_default_stylometry_profile is True
-        and evaluation.word_count_acknowledged == expected_wc_ack
-        and evaluation.manuscript is not None
-        and evaluation.manuscript.ir_sha256 == manuscript.ir_sha256
-        and evaluation.contract is not None
-        and evaluation.contract.content_sha256() == contract.content_sha256()
-        and evaluation.evidence is not None
-        and evaluation.evidence.catalog_sha256 == evidence.catalog_sha256
-        and evaluation.claim_graph == claim_graph
-        and evaluation.profile == live_profile
-        and evaluation.evidence_files_fingerprint
-        == evidence_files_fingerprint(store.essay_id, evidence, base_dir=store.db_path.parent)
+        snapshot.version_archived
+        or snapshot.contract is None
+        or snapshot.contract_reopen_required
+        or snapshot.evidence is None
+        or snapshot.claim_graph is None
+        or not snapshot.plan_approved
+        or snapshot.drafting_reopen_required
+        or snapshot.manuscript is None
+        or not snapshot.all_sections_drafted
     ):
-        gate_report = evaluation.gate_report
-    else:
-        gate_report = evaluate_sequence(store, word_count_acknowledged=expected_wc_ack).gate_report
-    if gate_report is None or not gate_report.passed:
-        return Phase.VERIFY_AND_REVISE
-    if (
-        passing_verdict is None
-        or not passing_verdict.passed
-        or passing_verdict.reviewer_seat != "reviewer"
-        or not draft_approved
-    ):
-        return Phase.VERIFY_AND_REVISE
-    return Phase.COMPLETE if compiled else Phase.COMPILE
+        return derive_phase(snapshot)
+    evaluation = evaluate_snapshot(snapshot)
+    return derive_phase(snapshot, gate_report=evaluation.gate_report, require_gates=True)
 
 
 def _build_next_action_summary(
@@ -468,113 +419,64 @@ def _build_next_action_summary(
     )
 
 
-def _derive_draft_status(
-    *,
-    drafted_ids: Sequence[str],
-    remaining_ids: Sequence[str],
-    review_passed: bool,
-    draft_approved_for_compile: bool,
-    compiled: bool = False,
-    version_archived: bool = False,
-) -> str:
-    if version_archived:
-        return "compiled"
-    if not drafted_ids:
-        return "no_draft"
-    if remaining_ids:
-        return "draft_in_progress"
-    if compiled and review_passed and draft_approved_for_compile:
-        return "compiled"
-    if review_passed and draft_approved_for_compile:
-        return "approved_for_compile"
-    if review_passed:
-        return "draft_awaiting_student_approval"
-    return "draft_awaiting_review"
-
-
 def resume_status(
     store: SequenceStore,
     *,
     word_count_acknowledged: bool | None = None,
 ) -> ResumeSnapshot:
     """Reconstruct complete workflow progress and surviving pending actions from ``sequence.db``."""
-    with store.read_snapshot():
-        contract = store.load_contract()
-        evidence = store.load_evidence()
-        claim_graph = store.load_claim_graph()
-        manuscript = store.load_latest_manuscript()
-        pending_actions = tuple(store.list_pending_tx())
-        open_tickets = _open_revision_tickets(store)
-        planned_ids = planned_section_ids(claim_graph)
-        drafted_ids = _drafted_section_ids(manuscript)
-        drafted_set = set(drafted_ids)
-        remaining_ids = tuple(sid for sid in planned_ids if sid not in drafted_set)
-        plan_approved = store.is_plan_approved()
-        writing_sheet_status = store.get_writing_sheet_status()
-        latest_ir = manuscript.ir_sha256 if manuscript is not None else None
-        passing_verdict = (
-            store.load_passing_verdict_for(latest_ir) if latest_ir is not None else None
-        )
-        review_passed = (
-            passing_verdict is not None
-            and passing_verdict.passed
-            and passing_verdict.reviewer_seat == "reviewer"
-        )
-        draft_approved = (
-            store.is_draft_approved_for_compile(latest_ir) if latest_ir is not None else False
-        )
-        version_archived = store.is_version_archived()
-        compiled = store.is_compiled_for(latest_ir) if latest_ir is not None else False
-        compiled_deliverables = (
-            MappingProxyType(store.load_compiled_deliverables(latest_ir))
-            if (compiled or version_archived) and latest_ir is not None
-            else MappingProxyType({})
-        )
-    evaluation: SequenceEvaluation | None = None
+    snapshot = load_sequence_snapshot(
+        store,
+        word_count_acknowledged=word_count_acknowledged,
+        include_resume_extras=True,
+    )
+    drafted_ids = snapshot.drafted_section_ids
+    remaining_ids = snapshot.remaining_section_ids
+    gate_report = None
     gate_blockers_count = 0
     if (
-        manuscript is not None
-        and contract is not None
-        and evidence is not None
+        snapshot.manuscript is not None
+        and snapshot.contract is not None
+        and snapshot.evidence is not None
         and not remaining_ids
     ):
-        evaluation = evaluate_sequence(store, word_count_acknowledged=word_count_acknowledged)
-        if evaluation.gate_report is not None:
-            gate_blockers_count = len(evaluation.gate_report.blockers)
-    current_phase = compute_phase(
-        store, word_count_acknowledged=word_count_acknowledged, evaluation=evaluation
+        evaluation = evaluate_snapshot(snapshot)
+        gate_report = evaluation.gate_report
+        if gate_report is not None:
+            gate_blockers_count = len(gate_report.blockers)
+    current_phase = derive_phase(
+        snapshot,
+        gate_report=gate_report,
+        require_gates=True,
     )
     phase_idx = PHASE_ORDER.index(current_phase)
     completed_phases = PHASE_ORDER[:phase_idx]
 
     recommended_points = (
-        recommended_writing_sheet_points(contract.word_band.target_words)
-        if contract is not None
+        recommended_writing_sheet_points(snapshot.contract.word_band.target_words)
+        if snapshot.contract is not None
         else None
     )
-    draft_status = _derive_draft_status(
-        drafted_ids=drafted_ids,
-        remaining_ids=remaining_ids,
-        review_passed=review_passed,
-        draft_approved_for_compile=draft_approved,
-        compiled=compiled and current_phase is Phase.COMPLETE,
-        version_archived=version_archived,
+    draft_status = derive_draft_status(
+        snapshot,
+        gate_report=gate_report,
+        current_phase=current_phase,
     )
     summary = _build_next_action_summary(
         current_phase=current_phase,
         drafted_ids=drafted_ids,
         remaining_ids=remaining_ids,
-        pending_actions=pending_actions,
-        open_tickets=open_tickets,
+        pending_actions=snapshot.pending_actions,
+        open_tickets=snapshot.open_revision_tickets,
         recommended_points=recommended_points,
-        has_evidence=evidence is not None,
-        has_claim_graph=claim_graph is not None,
-        plan_approved=plan_approved,
-        writing_sheet_status=writing_sheet_status,
-        review_passed=review_passed,
-        draft_approved_for_compile=draft_approved,
+        has_evidence=snapshot.evidence is not None,
+        has_claim_graph=snapshot.claim_graph is not None,
+        plan_approved=snapshot.plan_approved,
+        writing_sheet_status=snapshot.writing_sheet_status,
+        review_passed=snapshot.review_passed,
+        draft_approved_for_compile=snapshot.draft_approved_for_compile,
         gate_blockers_count=gate_blockers_count,
-        version_archived=version_archived,
+        version_archived=snapshot.version_archived,
     )
 
     return ResumeSnapshot(
@@ -583,18 +485,18 @@ def resume_status(
         completed_phases=completed_phases,
         drafted_section_ids=drafted_ids,
         remaining_section_ids=remaining_ids,
-        pending_actions=pending_actions,
-        open_revision_tickets=open_tickets,
-        latest_ir_sha256=latest_ir,
-        review_passed_for_current_ir=review_passed,
+        pending_actions=snapshot.pending_actions,
+        open_revision_tickets=snapshot.open_revision_tickets,
+        latest_ir_sha256=snapshot.latest_ir_sha256,
+        review_passed_for_current_ir=snapshot.review_passed,
         recommended_sheet_points=recommended_points,
         next_action_summary=summary,
-        plan_approved=plan_approved,
-        writing_sheet_status=writing_sheet_status,
-        draft_approved_for_compile=draft_approved,
+        plan_approved=snapshot.plan_approved,
+        writing_sheet_status=snapshot.writing_sheet_status,
+        draft_approved_for_compile=snapshot.draft_approved_for_compile,
         draft_status=draft_status,
-        compiled_deliverables=compiled_deliverables,
-        version_archived=version_archived,
+        compiled_deliverables=snapshot.compiled_deliverables,
+        version_archived=snapshot.version_archived,
     )
 
 
@@ -675,7 +577,7 @@ def next_section_slice(
     require_drafting_stops(store, contract=contract, claim_graph=claim_graph)
 
     planned_ids = planned_section_ids(claim_graph)
-    drafted_set = set(_drafted_section_ids(manuscript))
+    drafted_set = set(drafted_section_ids(manuscript))
     sections_by_id = {sec.section_id: sec for sec in manuscript.sections} if manuscript else {}
 
     target_section_id: str
@@ -893,7 +795,7 @@ def next_section_slice(
         )
 
     existing_md: str | None = None
-    if existing_sec is not None and _section_has_prose(existing_sec):
+    if existing_sec is not None and section_has_prose(existing_sec):
         existing_md = _section_markdown(existing_sec)
 
     section_tickets = tuple(
@@ -1248,11 +1150,7 @@ def commit_section(
         MappingProxyType({k: tuple(v) if isinstance(v, list) else v for k, v in item.items()})
         for item in find_unanchored_citations(parsed_section, evidence)
     )
-    phase = compute_phase(
-        store,
-        word_count_acknowledged=word_count_acknowledged,
-        evaluation=evaluation,
-    )
+    phase = evaluation.phase
     return CommitSectionResult(
         manuscript=saved,
         gate_report=gate_report,

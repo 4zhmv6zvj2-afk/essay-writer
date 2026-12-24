@@ -67,6 +67,18 @@ def planned_section_ids(claim_graph: ClaimGraph | None) -> tuple[str, ...]:
     return tuple(dict.fromkeys(node.section_id for node in claim_graph.nodes))
 
 
+def section_has_prose(section: SectionIR) -> bool:
+    """Report whether a manuscript section contains any non-whitespace prose."""
+    return any(unit.text.strip() for para in section.paragraphs for unit in para)
+
+
+def drafted_section_ids(manuscript: ManuscriptIR | None) -> tuple[str, ...]:
+    """Return section IDs in ``manuscript`` that contain non-whitespace prose."""
+    if manuscript is None:
+        return ()
+    return tuple(sec.section_id for sec in manuscript.sections if section_has_prose(sec))
+
+
 def normalize_slug(text: str) -> str:
     """Normalize a section identifier or heading for slug comparison."""
     cleaned = _SLUG_SEP_RE.sub(" ", _SECTION_PREFIX_RE.sub("", text.strip()))

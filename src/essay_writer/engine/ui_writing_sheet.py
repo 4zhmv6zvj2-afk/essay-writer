@@ -42,6 +42,7 @@ from essay_writer.engine.fsm import (
     seed_note_matches_section,
     skip_micro_writing_sheet,
 )
+from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
 from essay_writer.engine.ui_action_common import (
     UiActionError,
     validate_writable_essay_core,
@@ -49,7 +50,6 @@ from essay_writer.engine.ui_action_common import (
 from essay_writer.engine.ui_sources import (
     DiscoveredProject,
     discover_projects_readonly,
-    fast_db_phase,
     pick_default_project,
     project_title,
     validate_explicit_essay_id,
@@ -325,31 +325,17 @@ def _read_snapshot(seq_id: str, db_file: Path) -> _WritingSheetSnapshot:
 
     def _read() -> _WritingSheetSnapshot:
         with ro_store._readonly_snapshot():
-            contract = ro_store.load_contract()
-            evidence = ro_store.load_evidence()
-            claim_graph = ro_store.load_claim_graph()
-            manuscript = ro_store.load_latest_manuscript()
-            version_archived = ro_store.is_version_archived()
-            plan_approved = ro_store.is_plan_approved()
+            snap = load_sequence_snapshot(ro_store, include_profile=False)
             ws_status = ro_store.get_writing_sheet_status()
-            phase = fast_db_phase(
-                ro_store,
-                version_archived=version_archived,
-                contract=contract,
-                evidence=evidence,
-                claim_graph=claim_graph,
-                manuscript=manuscript,
-                plan_approved=plan_approved,
-            )
             return _WritingSheetSnapshot(
-                contract=contract,
-                evidence=evidence,
-                claim_graph=claim_graph,
-                manuscript=manuscript,
-                plan_approved=plan_approved,
-                version_archived=version_archived,
+                contract=snap.contract,
+                evidence=snap.evidence,
+                claim_graph=snap.claim_graph,
+                manuscript=snap.manuscript,
+                plan_approved=snap.plan_approved,
+                version_archived=snap.version_archived,
                 writing_sheet_status=ws_status,
-                phase=phase,
+                phase=derive_phase(snap).value,
             )
 
     return run_readonly_safe(_read)
