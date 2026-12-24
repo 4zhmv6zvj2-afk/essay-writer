@@ -1086,3 +1086,63 @@ def test_evaluate_sequence_resolves_global_voice_profile_uniformly_without_doubl
     )
     assert commit_res.gate_report.passed is True
     assert counts == {"load": 1, "gates": 1}
+
+
+def test_sequence_snapshot_profile_loaded_guard_and_archived_fast_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq_id, _folder, store = _seed_sequence(
+        tmp_path, monkeypatch, module="WAV1099", number=1, review_pass=True, approve_draft=True
+    )
+    snap_no_profile = eval_mod.load_sequence_snapshot(store, include_profile=False)
+    assert snap_no_profile.profile_loaded is False
+    assert snap_no_profile.manuscript is not None
+
+    with pytest.raises(ValueError, match="include_profile=True"):
+        eval_mod.evaluate_snapshot(snap_no_profile)
+
+    # Full snapshot still evaluates cleanly.
+    snap_full = eval_mod.load_sequence_snapshot(store, include_profile=True)
+    assert snap_full.profile_loaded is True
+    ev = eval_mod.evaluate_snapshot(snap_full)
+    assert ev.gate_report is not None
+
+    # Archived sequence with include_profile=False & include_resume_extras=False
+    # skips unnecessary verdict/draft-approval queries while deriving Phase.COMPLETE.
+    ms = store.load_latest_manuscript()
+    assert ms is not None
+    store.mark_version_archived(ms.ir_sha256, actor="system")
+
+    ro_store = SequenceStore.open_readonly(seq_id)
+    calls: dict[str, int] = {
+        "latest_verdict": 0,
+        "passing_verdict": 0,
+        "draft_approved": 0,
+    }
+    orig_latest = SequenceStore.load_latest_review_verdict
+    orig_passing = SequenceStore.load_passing_verdict_for
+    orig_approved = SequenceStore.is_draft_approved_for_compile
+
+    def _count_latest(self: SequenceStore) -> Any:
+        calls["latest_verdict"] += 1
+        return orig_latest(self)
+
+    def _count_passing(self: SequenceStore, ir_sha256: str) -> Any:
+        calls["passing_verdict"] += 1
+        return orig_passing(self, ir_sha256)
+
+    def _count_approved(self: SequenceStore, ir_sha256: str) -> bool:
+        calls["draft_approved"] += 1
+        return orig_approved(self, ir_sha256)
+
+    monkeypatch.setattr(SequenceStore, "load_latest_review_verdict", _count_latest)
+    monkeypatch.setattr(SequenceStore, "load_passing_verdict_for", _count_passing)
+    monkeypatch.setattr(SequenceStore, "is_draft_approved_for_compile", _count_approved)
+
+    with ro_store.readonly_snapshot():
+        archived_snap = eval_mod.load_sequence_snapshot(
+            ro_store, include_profile=False, include_resume_extras=False
+        )
+    assert archived_snap.version_archived is True
+    assert eval_mod.derive_phase(archived_snap) is Phase.COMPLETE
+    assert calls == {"latest_verdict": 0, "passing_verdict": 0, "draft_approved": 0}

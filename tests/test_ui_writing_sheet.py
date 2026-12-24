@@ -1275,3 +1275,94 @@ def test_writing_sheet_preserves_corporate_author_short_citation(
     assert ws_view.points[0].sources[0].short_citation == "World Health Organization (2021)"
     src_view = load_sources_view_state(essay_id="URB7010-1").payload
     assert src_view.sources[0].short_citation == "World Health Organization (2021)"
+
+
+def test_writing_sheet_rejects_invisible_unicode_and_windows_junctions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine import ui_writing_sheet
+
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    _seed_project("URB7010-1", approve_plan=True)
+
+    # Invisible Unicode Cf / zero-width / line-separator parity across notes, section_id, skip, essay_id.
+    for bad_ch in ("\u200b", "\u200c", "\u200d", "\ufeff", "\u00ad", "\u180e", "\u2028", "\u2029"):
+        res_note = dispatch_writer_tool(
+            "essay_ui_writing_sheet",
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": "intro", "text": f"bad{bad_ch}note"}],
+            },
+        )
+        assert res_note.is_error is True, f"Expected invisible char {bad_ch!r} rejected in note"
+        assert res_note.structured_content is not None
+        assert res_note.structured_content["error_code"] == "invalid-input"
+
+        res_sid = dispatch_writer_tool(
+            "essay_ui_writing_sheet",
+            {
+                "action": "save",
+                "essay_id": "URB7010-1",
+                "notes": [{"section_id": f"intro{bad_ch}", "text": "plain text"}],
+            },
+        )
+        assert res_sid.is_error is True
+        assert res_sid.structured_content is not None
+        assert res_sid.structured_content["error_code"] == "invalid-input"
+
+        res_skip = dispatch_writer_tool(
+            "essay_ui_writing_sheet",
+            {"action": "skip", "essay_id": "URB7010-1", "reason": f"skip{bad_ch}reason"},
+        )
+        assert res_skip.is_error is True
+        assert res_skip.structured_content is not None
+        assert res_skip.structured_content["error_code"] == "invalid-input"
+
+        res_id = dispatch_writer_tool(
+            "essay_ui_writing_sheet",
+            {"action": "load", "essay_id": f"URB7010-1{bad_ch}"},
+        )
+        assert res_id.is_error is True
+        assert res_id.structured_content is not None
+        assert res_id.structured_content["error_code"] == "invalid-input"
+
+    # Windows NTFS junction rejection (Path.is_symlink=False, mocked Path.is_junction=True).
+    seq_folder = sequence_dir("URB7010", 1)
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    junction_targets: set[Path] = set()
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+    monkeypatch.setattr(Path, "is_junction", lambda self: self in junction_targets, raising=False)
+
+    junction_targets.add(db_file)
+    with pytest.raises(OSError, match=r"symlink|junction"):
+        ui_writing_sheet._read_snapshot("URB7010-1", db_file)
+
+    res_db_junc = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "intro", "text": "clean note"}],
+        },
+    )
+    assert res_db_junc.is_error is True
+    assert res_db_junc.structured_content is not None
+    assert res_db_junc.structured_content["error_code"] == "invalid-input"
+
+    junction_targets.clear()
+    junction_targets.add(seq_folder)
+    with pytest.raises(OSError, match=r"symlink|junction"):
+        ui_writing_sheet._read_snapshot("URB7010-1", db_file)
+
+    res_dir_junc = dispatch_writer_tool(
+        "essay_ui_writing_sheet",
+        {
+            "action": "save",
+            "essay_id": "URB7010-1",
+            "notes": [{"section_id": "intro", "text": "clean note"}],
+        },
+    )
+    assert res_dir_junc.is_error is True
+    assert res_dir_junc.structured_content is not None
+    assert res_dir_junc.structured_content["error_code"] == "invalid-input"

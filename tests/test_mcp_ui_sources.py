@@ -657,10 +657,10 @@ def test_ui_sources_uses_fast_db_phase_and_single_readonly_connection(
     assert len(connect_calls) == 1
     assert "?mode=ro" in connect_calls[0]
 
-    # _readonly_snapshot must refuse writable stores.
+    # readonly_snapshot must refuse writable stores.
     writable_store = SequenceStore(state.active_essay_id, db_path=db_file)
-    with pytest.raises(ValueError):
-        with writable_store._readonly_snapshot():
+    with pytest.raises(ValueError, match="read-only"):
+        with writable_store.readonly_snapshot():
             pass
 
 
@@ -1806,3 +1806,26 @@ def test_sources_state_projects_verified_pdf_page_maps_and_compiled_ai_declarati
     sym_maps, sym_totals = load_verified_pdf_ui_page_maps(essay_id, evidence, base_dir=sym_base)
     assert sym_maps == {}
     assert sym_totals == {}
+
+
+def test_ui_sources_rejects_invisible_unicode_in_deliverables_and_essay_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine import ui_sources
+
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_folder = tmp_path / "seq"
+    seq_folder.mkdir()
+
+    for bad_ch in ("\u200b", "\ufeff", "\u00ad", "\u2028", "\u202e"):
+        res = dispatch_writer_tool("essay_ui_sources_state", {"essay_id": f"URB7010-1{bad_ch}"})
+        assert res.is_error is True
+        assert res.structured_content is not None
+        assert res.structured_content["error_code"] == "invalid-input"
+
+        deliverables = ui_sources._resolve_verified_deliverables(
+            seq_folder,
+            {"docx_path": f"essay{bad_ch}.docx"},
+            expected_hashes={},
+        )
+        assert deliverables == [], f"Expected invisible char {bad_ch!r} rejected in deliverable"

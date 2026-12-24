@@ -455,10 +455,10 @@ class SequenceStore:
                 self._pinned_read_conn = None
 
     @contextmanager
-    def _readonly_snapshot(self) -> Iterator[None]:
-        """Backward-compatible wrapper around ``read_snapshot()`` requiring ``read_only=True``."""
+    def readonly_snapshot(self) -> Iterator[None]:
+        """Reuse one verified read-only SQLite connection, enforcing ``read_only=True``."""
         if not self._read_only:
-            raise ValueError("_readonly_snapshot requires a read-only SequenceStore")
+            raise ValueError("readonly_snapshot requires a read-only SequenceStore")
         with self.read_snapshot():
             yield
 

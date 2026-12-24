@@ -7,8 +7,8 @@ from typing import Any
 
 from mcp import types
 
+from essay_writer.engine.ui_access import UiActionError
 from essay_writer.engine.ui_writing_sheet import (
-    WritingSheetActionError,
     load_writing_sheet_state,
     save_writing_sheet_notes,
     skip_writing_sheet,
@@ -20,10 +20,13 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
     supports_elicitation,
 )
+from essay_writer.mcp.tool_ui_common import (
+    invalid_essay_id_result,
+    parse_optional_essay_id_arg,
+    ui_action_error_result,
+)
 
 _VALID_ACTIONS = frozenset({"load", "save", "autosave", "skip"})
-_INVALID_ESSAY_ID_MSG = "Use a valid essay ID such as URB7010-1."
-_INVALID_ESSAY_ID_NEXT = "Choose a valid essay project ID such as URB7010-1 and try again."
 
 
 def handle_ui_writing_sheet(
@@ -45,35 +48,18 @@ def handle_ui_writing_sheet(
         )
     action = raw_action
 
-    raw_essay_id: str | None = None
-    if "essay_id" in args and args["essay_id"] is not None:
-        raw_arg = args["essay_id"]
-        if not isinstance(raw_arg, str):
-            return make_result(
-                tool="essay_ui_writing_sheet",
-                action=action,
-                ok=False,
-                error_code="invalid-input",
-                summary=_INVALID_ESSAY_ID_MSG,
-                next_step=_INVALID_ESSAY_ID_NEXT,
-                essay_id=None,
-            )
-        raw_essay_id = raw_arg
+    raw_essay_id, err = parse_optional_essay_id_arg(
+        args, tool="essay_ui_writing_sheet", action=action
+    )
+    if err is not None:
+        return err
 
     try:
         if action == "load":
             state = load_writing_sheet_state(essay_id=raw_essay_id)
         elif action in {"save", "autosave"}:
             if not raw_essay_id:
-                return make_result(
-                    tool="essay_ui_writing_sheet",
-                    action=action,
-                    ok=False,
-                    error_code="invalid-input",
-                    summary=_INVALID_ESSAY_ID_MSG,
-                    next_step=_INVALID_ESSAY_ID_NEXT,
-                    essay_id=None,
-                )
+                return invalid_essay_id_result("essay_ui_writing_sheet", action)
             raw_notes = args.get("notes")
             if isinstance(raw_notes, (str, bytes)) or not isinstance(raw_notes, Sequence):
                 return make_result(
@@ -92,15 +78,7 @@ def handle_ui_writing_sheet(
             )
         else:
             if not raw_essay_id:
-                return make_result(
-                    tool="essay_ui_writing_sheet",
-                    action=action,
-                    ok=False,
-                    error_code="invalid-input",
-                    summary=_INVALID_ESSAY_ID_MSG,
-                    next_step=_INVALID_ESSAY_ID_NEXT,
-                    essay_id=None,
-                )
+                return invalid_essay_id_result("essay_ui_writing_sheet", action)
             raw_reason = args.get("reason", "")
             if raw_reason is None:
                 raw_reason = ""
@@ -146,28 +124,10 @@ def handle_ui_writing_sheet(
                     data={"staged": True, "tx_id": pending.tx_id, "confirmation": prompt},
                 )
             state = skip_writing_sheet(essay_id=raw_essay_id, reason=raw_reason)
-    except WritingSheetActionError as exc:
-        return make_result(
-            tool="essay_ui_writing_sheet",
-            action=action,
-            ok=False,
-            error_code=exc.code,
-            summary=exc.message,
-            next_step=exc.next_step,
-            essay_id=exc.essay_id,
-            phase=exc.phase,
-            data=exc.data,
-        )
+    except UiActionError as exc:
+        return ui_action_error_result("essay_ui_writing_sheet", action, exc)
     except ValueError:
-        return make_result(
-            tool="essay_ui_writing_sheet",
-            action=action,
-            ok=False,
-            error_code="invalid-input",
-            summary=_INVALID_ESSAY_ID_MSG,
-            next_step=_INVALID_ESSAY_ID_NEXT,
-            essay_id=None,
-        )
+        return invalid_essay_id_result("essay_ui_writing_sheet", action)
 
     return make_result(
         tool="essay_ui_writing_sheet",

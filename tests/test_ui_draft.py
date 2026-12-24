@@ -1768,3 +1768,41 @@ def test_validate_writable_essay_refusals_and_symlinks(
     with pytest.raises(DraftActionError) as exc_sym_dir:
         validate_writable_essay("URB7010-7")
     assert exc_sym_dir.value.code in {"invalid-input", "not-found"}
+
+
+def test_ui_draft_and_access_reject_windows_junctions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.engine import ui_access, ui_draft
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    _seed_project(ws, essay_id="URB7010-1")
+
+    seq_folder = sequence_dir("URB7010", 1)
+    db_file = seq_folder / SEQUENCE_DB_NAME
+    junction_targets: set[Path] = set()
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+    monkeypatch.setattr(Path, "is_junction", lambda self: self in junction_targets, raising=False)
+
+    # Junction on sequence.db
+    junction_targets.add(db_file)
+    with pytest.raises(OSError, match=r"symlink|junction"):
+        ui_draft._read_snapshot("URB7010-1", db_file)
+    with pytest.raises(DraftActionError) as exc_draft_db:
+        validate_writable_essay("URB7010-1")
+    assert exc_draft_db.value.code == "invalid-input"
+    with pytest.raises(ui_access.UiActionError) as exc_access_db:
+        ui_access.validate_writable_essay("URB7010-1")
+    assert exc_access_db.value.code == "invalid-input"
+
+    # Junction on essay folder
+    junction_targets.clear()
+    junction_targets.add(seq_folder)
+    with pytest.raises(OSError, match=r"symlink|junction"):
+        ui_draft._read_snapshot("URB7010-1", db_file)
+    with pytest.raises(DraftActionError) as exc_draft_dir:
+        validate_writable_essay("URB7010-1")
+    assert exc_draft_dir.value.code == "invalid-input"
+    with pytest.raises(ui_access.UiActionError) as exc_access_dir:
+        ui_access.validate_writable_essay("URB7010-1")
+    assert exc_access_dir.value.code == "invalid-input"

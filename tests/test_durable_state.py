@@ -546,14 +546,15 @@ def test_read_snapshot_reentrant_guards_and_missing_db(
     store.set_meta("k3", "v3")
     assert store.get_meta("k3") == "v3"
 
-    # _readonly_snapshot preserves ValueError on read-write store and works on read-only store.
+    # readonly_snapshot enforces read_only=True on read-write store and works on read-only store.
+    assert not hasattr(SequenceStore, "_readonly_snapshot")
     with pytest.raises(ValueError, match="read-only"):
-        with store._readonly_snapshot():
+        with store.readonly_snapshot():
             pass
 
     ro_store = SequenceStore.open_readonly("MOD1005AA-1", db_path=db_path)
     connect_calls = 0
-    with ro_store._readonly_snapshot():
+    with ro_store.readonly_snapshot():
         assert ro_store.get_meta("marker") == "created_during_snapshot"
         assert ro_store.get_meta("k3") == "v3"
         with ro_store.open_connection() as conn:

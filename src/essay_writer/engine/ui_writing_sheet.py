@@ -1,9 +1,9 @@
 """Read/write engine projection and actions for the in-app Writing Sheet tab.
 
-Strictly free of MCP, server, and ``sqlite3`` imports: reads open
-``SequenceStore.open_readonly`` inside ``run_readonly_safe``, and writes
-validate essay IDs, symlinks, archive state, plan approval, and input bounds
-before opening a writable ``SequenceStore``.
+Strictly free of MCP, server, and ``sqlite3`` imports: reads go through
+``engine.ui_access.read_readonly_sequence``, and writes validate essay IDs,
+symlinks/junctions, archive state, plan approval, and input bounds before
+opening a writable ``SequenceStore``.
 """
 
 from __future__ import annotations
@@ -43,22 +43,20 @@ from essay_writer.engine.fsm import (
     skip_micro_writing_sheet,
 )
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
-from essay_writer.engine.ui_action_common import (
-    UiActionError,
-    validate_writable_essay_core,
-)
-from essay_writer.engine.ui_sources import (
+from essay_writer.engine.ui_access import (
     DiscoveredProject,
+    UiActionError,
+    WritableEssay,
     discover_projects_readonly,
+    has_forbidden_multiline_chars,
+    has_forbidden_single_line_chars,
     pick_default_project,
     project_title,
+    read_readonly_sequence,
     validate_explicit_essay_id,
+    validate_writable_essay,
 )
-from essay_writer.store.sequence_db import (
-    SequenceStore,
-    run_readonly_safe,
-)
-from essay_writer.workspace.paths import refuse_absolute_symlink_chain
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.ui_language import load_ui_language
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
@@ -71,9 +69,6 @@ _MAX_GOAL_CHARS: Final[int] = 280
 _MAX_EXCERPT_CHARS: Final[int] = 500
 _MAX_SOURCES_PER_POINT: Final[int] = 8
 
-_BIDI_CONTROL_CHARS: Final[frozenset[str]] = frozenset(
-    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
-)
 _INTRO_CONCLUSION_SLUGS: Final[frozenset[str]] = frozenset(
     {
         "intro",
@@ -114,24 +109,6 @@ class _WritingSheetSnapshot:
     version_archived: bool
     writing_sheet_status: WritingSheetStatus
     phase: str
-
-
-def _has_forbidden_single_line_chars(text: str) -> bool:
-    for ch in text:
-        code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            return True
-    return False
-
-
-def _has_forbidden_multiline_chars(text: str) -> bool:
-    for ch in text:
-        if ch in ("\n", "\r", "\t"):
-            continue
-        code = ord(ch)
-        if code <= 0x1F or code == 0x7F or (0x80 <= code <= 0x9F) or ch in _BIDI_CONTROL_CHARS:
-            return True
-    return False
 
 
 def _scrub_opt(text: str) -> str:
@@ -318,27 +295,21 @@ def _empty_writing_sheet_state(
 
 
 def _read_snapshot(seq_id: str, db_file: Path) -> _WritingSheetSnapshot:
-    if db_file.is_symlink():
-        raise OSError("sequence.db cannot be a symlink.")
-    refuse_absolute_symlink_chain(db_file)
-    ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
+    def _read(ro_store: SequenceStore) -> _WritingSheetSnapshot:
+        snap = load_sequence_snapshot(ro_store, include_profile=False)
+        ws_status = ro_store.get_writing_sheet_status()
+        return _WritingSheetSnapshot(
+            contract=snap.contract,
+            evidence=snap.evidence,
+            claim_graph=snap.claim_graph,
+            manuscript=snap.manuscript,
+            plan_approved=snap.plan_approved,
+            version_archived=snap.version_archived,
+            writing_sheet_status=ws_status,
+            phase=derive_phase(snap).value,
+        )
 
-    def _read() -> _WritingSheetSnapshot:
-        with ro_store._readonly_snapshot():
-            snap = load_sequence_snapshot(ro_store, include_profile=False)
-            ws_status = ro_store.get_writing_sheet_status()
-            return _WritingSheetSnapshot(
-                contract=snap.contract,
-                evidence=snap.evidence,
-                claim_graph=snap.claim_graph,
-                manuscript=snap.manuscript,
-                plan_approved=snap.plan_approved,
-                version_archived=snap.version_archived,
-                writing_sheet_status=ws_status,
-                phase=derive_phase(snap).value,
-            )
-
-    return run_readonly_safe(_read)
+    return read_readonly_sequence(seq_id, db_file, _read)
 
 
 def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetState:
@@ -506,17 +477,13 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
     )
 
 
-def _validate_writable_essay(
-    essay_id: object,
-) -> tuple[str, Path, SequenceStore, _WritingSheetSnapshot]:
-    cleaned, db_file, store, snapshot = validate_writable_essay_core(
+def _validate_writable_essay(essay_id: object) -> WritableEssay:
+    writable = validate_writable_essay(
         essay_id,
         error_cls=WritingSheetActionError,
-        read_snapshot=_read_snapshot,
-        has_forbidden_chars=_has_forbidden_single_line_chars,
         version_archived_next_step="Start a new version if you want to edit your Writing Sheet.",
     )
-
+    snapshot = writable.snapshot
     if (
         not snapshot.plan_approved
         or snapshot.contract is None
@@ -527,11 +494,11 @@ def _validate_writable_essay(
             "plan-approval-required",
             "Approve your essay plan first to unlock your guided writing sheet.",
             "Review and approve your essay plan in chat, then return to this tab.",
-            essay_id=cleaned,
-            phase=snapshot.phase,
+            essay_id=writable.essay_id,
+            phase=writable.phase,
         )
 
-    return cleaned, db_file, store, snapshot
+    return writable
 
 
 def _validate_notes_input(
@@ -576,7 +543,7 @@ def _validate_notes_input(
             not isinstance(raw_sid, str)
             or not raw_sid.strip()
             or len(raw_sid) > MAX_UI_SECTION_ID_CHARS
-            or _has_forbidden_single_line_chars(raw_sid)
+            or has_forbidden_single_line_chars(raw_sid)
         ):
             raise WritingSheetActionError(
                 "invalid-input",
@@ -605,7 +572,7 @@ def _validate_notes_input(
         if (
             not isinstance(raw_text, str)
             or len(raw_text) > MAX_UI_NOTE_CHARS
-            or _has_forbidden_multiline_chars(raw_text)
+            or has_forbidden_multiline_chars(raw_text)
         ):
             raise WritingSheetActionError(
                 "invalid-input",
@@ -656,14 +623,18 @@ def save_writing_sheet_notes(
     autosave: bool = False,
 ) -> WritingSheetState:
     """Validate and save student notes from the Writing Sheet tab."""
-    cleaned_id, _db_file, store, snapshot = _validate_writable_essay(essay_id)
+    writable = _validate_writable_essay(essay_id)
+    cleaned_id = writable.essay_id
+    store = writable.store
+    snapshot = writable.snapshot
+    phase = writable.phase
     if snapshot.claim_graph is None:
         raise WritingSheetActionError(
             "plan-approval-required",
             "Approve your essay plan first to unlock your guided writing sheet.",
             "Review and approve your essay plan in chat, then return to this tab.",
             essay_id=cleaned_id,
-            phase=snapshot.phase,
+            phase=phase,
         )
     allowed_sections = {node.section_id for node in snapshot.claim_graph.nodes if node.section_id}
     if snapshot.manuscript is not None:
@@ -678,7 +649,7 @@ def save_writing_sheet_notes(
         notes,
         allowed_sections=allowed_sections,
         essay_id=cleaned_id,
-        phase=snapshot.phase,
+        phase=phase,
     )
     submitted_sections = {sec_id for sec_id, _text in validated_notes}
     parsed_notes = _parse_seed_notes(validated_notes)
@@ -691,7 +662,7 @@ def save_writing_sheet_notes(
                     "Write at least one short note before saving, or choose Skip to start drafting from your plan.",
                     "Add a sentence or bullet point to any card, or click Skip.",
                     essay_id=cleaned_id,
-                    phase=snapshot.phase,
+                    phase=phase,
                 )
             latest = snapshot.manuscript
             if (
@@ -717,7 +688,7 @@ def save_writing_sheet_notes(
             "This essay version is read-only and cannot be edited.",
             "Start a new version if you want to update your Writing Sheet.",
             essay_id=cleaned_id,
-            phase=snapshot.phase,
+            phase=phase,
         ) from exc
 
     return load_writing_sheet_state(essay_id=cleaned_id)
@@ -729,20 +700,23 @@ def validate_skip_writing_sheet(
     reason: object = "",
 ) -> tuple[str, SequenceStore, str, str]:
     """Validate essay state and reason for skipping the Writing Sheet without writing."""
-    cleaned_id, _db_file, store, snapshot = _validate_writable_essay(essay_id)
+    writable = _validate_writable_essay(essay_id)
+    cleaned_id = writable.essay_id
+    store = writable.store
+    phase = writable.phase
     if (
         not isinstance(reason, str)
         or len(reason) > MAX_UI_REASON_CHARS
-        or _has_forbidden_single_line_chars(reason)
+        or has_forbidden_single_line_chars(reason)
     ):
         raise WritingSheetActionError(
             "invalid-input",
             "Skip reason contains invalid characters or exceeds the length limit.",
             f"Keep the reason under {MAX_UI_REASON_CHARS} characters of plain text.",
             essay_id=cleaned_id,
-            phase=snapshot.phase,
+            phase=phase,
         )
-    return cleaned_id, store, snapshot.phase, reason.strip()
+    return cleaned_id, store, phase, reason.strip()
 
 
 def skip_writing_sheet(*, essay_id: str, reason: str = "") -> WritingSheetState:

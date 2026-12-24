@@ -62,6 +62,7 @@ class SequenceSnapshot:
     profile: StylometricProfile | None
     manuscript: ManuscriptIR | None
     word_count_acknowledged: bool
+    profile_loaded: bool = True
     use_default_stylometry_profile: bool = True
     version_archived: bool = False
     contract_reopen_required: bool = False
@@ -185,24 +186,38 @@ def load_sequence_snapshot(
     """Load all persisted workflow records and lifecycle flags in one SQLite snapshot."""
     with store.read_snapshot():
         version_archived = store.is_version_archived()
+        skip_archived_gate_queries = (
+            version_archived and not include_resume_extras and not include_profile
+        )
         contract = store.load_contract()
-        contract_reopen_required = store.is_contract_reopen_required()
+        contract_reopen_required = (
+            False if skip_archived_gate_queries else store.is_contract_reopen_required()
+        )
         evidence = store.load_evidence()
         claim_graph = store.load_claim_graph()
         plan_approved = store.is_plan_approved()
-        drafting_reopen_required = store.is_drafting_reopen_required()
+        drafting_reopen_required = (
+            False if skip_archived_gate_queries else store.is_drafting_reopen_required()
+        )
         db_profile = store.load_profile() if include_profile else None
         manuscript = store.load_latest_manuscript()
-        latest_verdict = store.load_latest_review_verdict()
+        latest_verdict = None if skip_archived_gate_queries else store.load_latest_review_verdict()
         if manuscript is not None:
             ir_sha = manuscript.ir_sha256
-            effective_wc_ack = (
-                word_count_acknowledged
-                if isinstance(word_count_acknowledged, bool)
-                else store.is_word_count_acknowledged(ir_sha)
-            )
-            passing_verdict = store.load_passing_verdict_for(ir_sha)
-            draft_approved = store.is_draft_approved_for_compile(ir_sha)
+            if skip_archived_gate_queries:
+                effective_wc_ack = (
+                    word_count_acknowledged if isinstance(word_count_acknowledged, bool) else False
+                )
+                passing_verdict = None
+                draft_approved = False
+            else:
+                effective_wc_ack = (
+                    word_count_acknowledged
+                    if isinstance(word_count_acknowledged, bool)
+                    else store.is_word_count_acknowledged(ir_sha)
+                )
+                passing_verdict = store.load_passing_verdict_for(ir_sha)
+                draft_approved = store.is_draft_approved_for_compile(ir_sha)
             compiled = store.is_compiled_for(ir_sha)
             compiled_deliverables: Mapping[str, str] = (
                 MappingProxyType(store.load_compiled_deliverables(ir_sha))
@@ -240,6 +255,7 @@ def load_sequence_snapshot(
         profile=profile,
         manuscript=manuscript,
         word_count_acknowledged=effective_wc_ack,
+        profile_loaded=include_profile,
         use_default_stylometry_profile=use_default_stylometry_profile,
         version_archived=version_archived,
         contract_reopen_required=contract_reopen_required,
@@ -326,6 +342,8 @@ def evaluate_snapshot(snapshot: SequenceSnapshot) -> SequenceEvaluation:
             gate_report=None,
             evidence_files_fingerprint=(),
         )
+    if not snapshot.profile_loaded:
+        raise ValueError("evaluate_snapshot requires a snapshot loaded with include_profile=True")
     files_fp = evidence_files_fingerprint(
         snapshot.essay_id,
         snapshot.evidence,
