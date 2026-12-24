@@ -1202,3 +1202,146 @@ def test_add_pdf_retraction_upgrade_match_cleans_up_redundant_copied_file(
     assert after_s1.retracted is True
     assert after_s1.file_sha256 == orig_s1.file_sha256
     assert after_s1.locator == orig_s1.locator
+
+
+def test_add_verified_pdf_source_parses_pdf_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.citations import cite_open, pdf_extract
+
+    _seq_id, folder, store = _seed_sequence(tmp_path, monkeypatch, stage="phase3")
+
+    ext_pdf = _write_external_pdf(
+        tmp_path / "downloads",
+        "single-pass-2025.pdf",
+        pages=[
+            ["41", "Single Pass Extraction Study", "Urban corridor demand fell by 14 percent."],
+            ["42", "Follow-up transit throughput climbed steadily."],
+        ],
+    )
+    local_pdf = folder / "sources" / "local-single-pass-2025.pdf"
+    local_pdf.write_bytes(
+        make_standard_pdf(
+            [
+                ["71", "Local Single Pass Paper", "Commuter reliability improved across hubs."],
+                ["72", "Suburban feeder buses ran every five minutes."],
+            ]
+        )
+    )
+
+    load_calls: list[Path] = []
+    extract_calls: list[int] = []
+    real_load = cite_open.load_pdf_pages
+    real_extract = pdf_extract.extract_pdf_pages
+
+    def _counting_load(
+        target: Path,
+        essay_id: str | None,
+        *,
+        write_cache: bool,
+        record_gaps: bool = True,
+    ) -> Any:
+        load_calls.append(Path(target))
+        return real_load(target, essay_id, write_cache=write_cache, record_gaps=record_gaps)
+
+    def _counting_extract(data: bytes) -> list[str]:
+        extract_calls.append(len(data))
+        return real_extract(data)
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", _counting_load)
+    monkeypatch.setattr(pdf_extract, "extract_pdf_pages", _counting_extract)
+
+    res_ext = add_verified_pdf_source(
+        store,
+        source_path=str(ext_pdf),
+        author="Patel, R.",
+        year="2025",
+        providers=_make_providers(),
+    )
+    assert res_ext.pdf_page_index_map == {"41": 1, "42": 2}
+    assert res_ext.pdf_total_pages == 2
+    assert len(load_calls) == 1
+    assert len(extract_calls) == 1
+
+    load_calls.clear()
+    extract_calls.clear()
+    res_loc = add_verified_pdf_source(
+        store,
+        locator="sources/local-single-pass-2025.pdf",
+        author="Ng, T.",
+        year="2025",
+        providers=_make_providers(),
+    )
+    assert res_loc.pdf_page_index_map == {"71": 1, "72": 2}
+    assert res_loc.pdf_total_pages == 2
+    assert len(load_calls) == 1
+    assert len(extract_calls) == 1
+
+
+def test_add_pdf_refuses_fifo_junction_and_samestat_toctou(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import sys
+
+    seq_id, folder, store = _seed_sequence(tmp_path, monkeypatch, stage="phase3")
+    before_db = store.read_db_bytes()
+
+    # 1) POSIX FIFO named .pdf refused without blocking
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo_pdf = folder / "sources" / "pipe.pdf"
+        os.mkfifo(fifo_pdf)
+        try:
+            res_fifo = dispatch_writer_tool(
+                "essay_research",
+                {"action": "add_pdf", "essay_id": seq_id, "locator": "sources/pipe.pdf"},
+            )
+            assert res_fifo.is_error is True
+        finally:
+            fifo_pdf.unlink(missing_ok=True)
+
+    # 2) Mocked Windows NTFS junction on source directory refused
+    jdir = tmp_path / "junction-downloads"
+    jpdf = _write_external_pdf(jdir, "jpaper-2025.pdf")
+    real_is_junction = getattr(Path, "is_junction", None)
+    jdir_norm = os.path.normcase(os.path.normpath(str(jdir)))
+
+    def _fake_is_junction(self: Path) -> bool:
+        if os.path.normcase(os.path.normpath(str(self))) == jdir_norm:
+            return True
+        return bool(real_is_junction(self)) if callable(real_is_junction) else False
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "is_junction", _fake_is_junction, raising=False)
+        res_j = dispatch_writer_tool(
+            "essay_research",
+            {"action": "add_pdf", "essay_id": seq_id, "source_path": str(jpdf)},
+        )
+        assert res_j.is_error is True
+        assert res_j.structured_content is not None
+        assert res_j.structured_content["error_code"] == "symlink-refused"
+
+    # 3) TOCTOU lstat/fstat samestat mismatch refused on both source_path and locator
+    valid_ext = _write_external_pdf(tmp_path / "downloads", "race-2025.pdf")
+    valid_loc = folder / "sources" / "local-race-2025.pdf"
+    valid_loc.write_bytes(valid_ext.read_bytes())
+    with monkeypatch.context() as mp:
+        mp.setattr(os.path, "samestat", lambda _a, _b: False)
+        res_race_ext = dispatch_writer_tool(
+            "essay_research",
+            {"action": "add_pdf", "essay_id": seq_id, "source_path": str(valid_ext)},
+        )
+        assert res_race_ext.is_error is True
+        assert res_race_ext.structured_content is not None
+        assert res_race_ext.structured_content["error_code"] == "symlink-refused"
+
+        res_race_loc = dispatch_writer_tool(
+            "essay_research",
+            {"action": "add_pdf", "essay_id": seq_id, "locator": "sources/local-race-2025.pdf"},
+        )
+        assert res_race_loc.is_error is True
+        assert res_race_loc.structured_content is not None
+        assert res_race_loc.structured_content["error_code"] == "symlink-refused"
+
+    valid_loc.unlink(missing_ok=True)
+    assert store.read_db_bytes() == before_db

@@ -1549,3 +1549,139 @@ def test_numeric_sign_scale_range_and_page_scoped_quote_grounding() -> None:
         sentence_id="s-1",
     )
     assert good == []
+
+
+def test_semantic_plan_audit_opens_each_cited_pdf_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from helpers import setup_workspace, write_standard_pdf
+
+    from essay_writer.citations import cite_open
+    from essay_writer.engine import research_ops
+    from essay_writer.workspace.paths import sequence_dir
+
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    seq_id = "SPA5001-1"
+    folder = sequence_dir("SPA5001", 1)
+    folder.mkdir(parents=True, exist_ok=True)
+    write_standard_pdf(
+        folder,
+        "sources/smith-2023.pdf",
+        [
+            [
+                "12",
+                "Urban Congestion Pricing",
+                "Peak traffic dropped by 18 percent in the inner zone.",
+            ],
+            ["13", "Bus speeds improved across central corridors."],
+        ],
+    )
+    store = SequenceStore(seq_id)
+    contract = AssignmentContract(
+        brief_sha256="a" * 64,
+        rubric_sha256=None,
+        genre="essay",
+        question="Does congestion pricing cut peak car traffic?",
+        word_band=WordBand(min_words=10, max_words=2000, target_words=500),
+        cover_spec=CoverSpec(required_fields=()),
+        required_headings=("Analysis",),
+        rubric_criteria=(RubricRow("Evidence", 100.0, "Accurately cites opened papers."),),
+        gather_floor=1,
+    )
+    store.save_contract(contract, actor="student")
+    verified = verify_and_open_evidence(
+        seq_id,
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title="Urban Congestion Pricing",
+                    authors=("Smith, J.",),
+                    year="2023",
+                    locator="sources/smith-2023.pdf",
+                ),
+            )
+        ),
+        base_dir=folder,
+    )
+    store.save_evidence(verified.catalog, actor="assistant")
+
+    monkeypatch.setattr(research_ops.decision_client, "decision_audit_opted_in", lambda: True)
+    monkeypatch.setattr(research_ops.safe_url, "resolver_mode", lambda: "live")
+
+    captured: list[tuple[dict[str, str], dict[str, dict[str, str]]]] = []
+
+    def _fake_audit_plan_evidence(
+        _essay_id: str,
+        _graph: ClaimGraph,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        texts = dict(kwargs.get("source_texts_by_id") or {})
+        pmaps = {
+            sid: dict(pmap) for sid, pmap in (kwargs.get("page_maps_by_source_id") or {}).items()
+        }
+        captured.append((texts, pmaps))
+        return {}
+
+    monkeypatch.setattr(research_ops, "audit_plan_evidence", _fake_audit_plan_evidence)
+
+    load_calls: list[Path] = []
+    real_load = cite_open.load_pdf_pages
+
+    def _counting_load(
+        target: Path,
+        essay_id: str | None,
+        *,
+        write_cache: bool,
+        record_gaps: bool = True,
+    ) -> Any:
+        load_calls.append(Path(target))
+        return real_load(target, essay_id, write_cache=write_cache, record_gaps=record_gaps)
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", _counting_load)
+
+    # Case 1: ClaimGraph without explicit quotes (semantic audit loads texts + page maps itself)
+    graph_no_quote = ClaimGraph(
+        thesis_or_purpose="Cordon charges cut peak traffic.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Peak traffic fell 18 percent in the inner zone.",
+                rhetorical_move="argument",
+                evidence_refs=(EvidenceSpanRef(source_id="S1", page="12"),),
+            ),
+        ),
+    )
+    research_ops.audit_claim_graph(store, graph_no_quote)
+    assert len(load_calls) == 1
+    assert len(captured) == 1
+    assert "S1" in captured[0][0]
+    assert "12" in captured[0][1]["S1"]
+
+    # Case 2: ClaimGraph with explicit quotes (pre-loaded source texts reused with page maps -> still 1 open!)
+    load_calls.clear()
+    captured.clear()
+    graph_with_quote = ClaimGraph(
+        thesis_or_purpose="Cordon charges cut peak traffic.",
+        nodes=(
+            ClaimNode(
+                claim_id="c1",
+                section_id="sec-1",
+                claim_text="Peak traffic fell 18 percent in the inner zone.",
+                rhetorical_move="argument",
+                evidence_refs=(
+                    EvidenceSpanRef(
+                        source_id="S1",
+                        page="12",
+                        quote_or_fact='"Peak traffic dropped by 18 percent"',
+                    ),
+                ),
+            ),
+        ),
+    )
+    research_ops.audit_claim_graph(store, graph_with_quote)
+    assert len(load_calls) == 1
+    assert len(captured) == 1
+    assert "S1" in captured[0][0]
+    assert "12" in captured[0][1]["S1"]

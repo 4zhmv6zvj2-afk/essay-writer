@@ -89,21 +89,14 @@ def strip_repeated_edge_headers_per_page(
 
 
 def strip_repeated_edge_headers(
-    page_texts: Sequence[str],
-    *,
-    printed_pages: Sequence[str] = (),
+    page_texts: Sequence[str], *, printed_pages: Sequence[str] = ()
 ) -> str:
-    """Strip repeated page-edge running headers/footers and edge folios across >= 3 pages.
-
-    Inspects ONLY the top 2 and bottom 2 non-empty lines of each page (never interior body lines).
-    An edge line is stripped ONLY when its digit-skeleton repeats on >= 3 distinct pages, or when
-    it is a standalone verified printed folio on an edge line and at least 3 pages carry edge folios.
-    """
-    cleaned_pages = strip_repeated_edge_headers_per_page(
-        page_texts,
-        printed_pages=printed_pages,
-    )
+    """Strip repeated page-edge headers/footers and edge folios across >= 3 pages."""
+    cleaned_pages = strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed_pages)
     return "\n".join(page for page in cleaned_pages if page.strip())
+
+
+__all__ = ["strip_repeated_edge_headers"]
 
 
 _MAX_EDGE_LINE_CHARS = 512

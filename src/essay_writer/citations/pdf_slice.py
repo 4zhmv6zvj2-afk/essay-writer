@@ -10,14 +10,15 @@ from typing import Any
 import pypdfium2 as pdfium
 
 from essay_writer.citations.pdf_extract import MAX_PDF_PAGES, PDFIUM_LOCK
-from essay_writer.citations.pdf_gaps import (
-    MAX_PAGE_IMAGE_PDF_BYTES,
-    pdf_magic,
-    read_regular_pdf_bytes,
-)
 from essay_writer.citations.pdf_grounding_helpers import has_pdf_encrypt_name
+from essay_writer.citations.pdf_io import (
+    MAX_PAGE_IMAGE_PDF_BYTES,
+)
+from essay_writer.citations.pdf_io import (
+    read_confined_pdf_bytes as _read_confined_pdf_bytes,
+)
 from essay_writer.workspace.known_paths import research_file
-from essay_writer.workspace.paths import is_link, refuse_absolute_symlink_chain, workspace_root
+from essay_writer.workspace.paths import workspace_root
 
 FORBIDDEN_SLICE_PDF_TOKENS_RE = re.compile(
     rb"/(?:Metadata|PieceInfo|AA|JavaScript|JS|OpenAction|Launch|RichMedia|"
@@ -46,32 +47,13 @@ _PDF_COMMENT_END_RE = re.compile(rb"[\r\n]")
 
 def read_confined_pdf_bytes(path: Path, *, essay_id: str | None = None) -> bytes | None:
     """Safely read a regular non-symlink PDF under MAX_PAGE_IMAGE_PDF_BYTES with optional essay confinement."""
-    target = Path(path)
-    for check_relative in (True, False):
-        if is_link(target) or target.suffix.lower() != ".pdf":
-            return None
-        try:
-            refuse_absolute_symlink_chain(target)
-            if check_relative and not target.is_absolute():
-                refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
-        except OSError:
-            return None
-        if not (check_relative and essay_id):
-            break
-        allowed = research_file(essay_id, str(target))
-        if allowed is None:
-            return None
-        target = allowed
-
-    try:
-        data = read_regular_pdf_bytes(
-            target,
-            max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
-            require_nonempty=True,
-        )
-    except OSError:
-        return None
-    return data if pdf_magic(data) else None
+    return _read_confined_pdf_bytes(
+        path,
+        essay_id=essay_id,
+        max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+        research_file_fn=research_file,
+        workspace_root_fn=workspace_root,
+    )
 
 
 class ByteLimitExceeded(Exception):

@@ -8,10 +8,8 @@ invalidate stale Phase 4 review seals and draft compile approvals.
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
-import stat
 import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -22,11 +20,12 @@ from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     format_short_citation_for_style,
 )
-from essay_writer.citations.cite_open import (
-    extract_printed_page_index_map_and_total,
-    open_for_citation,
+from essay_writer.citations.cite_open import open_for_citation
+from essay_writer.citations.pdf_io import (
+    MAX_PAGE_IMAGE_PDF_BYTES,
+    PdfReadError,
+    read_regular_pdf,
 )
-from essay_writer.citations.pdf_gaps import MAX_PAGE_IMAGE_PDF_BYTES, pdf_magic
 from essay_writer.domain.ir import (
     DEFAULT_REFERENCING_STYLE,
     EvidenceCatalog,
@@ -34,6 +33,8 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.domain.progress import report_progress
 from essay_writer.engine.evidence_verify import (
+    check_locator_symlink_chain,
+    cite_essay_id_for_target,
     resolve_evidence_path,
     validate_locator_parts,
 )
@@ -54,20 +55,15 @@ from essay_writer.research.sources import (
 )
 from essay_writer.store.sequence_db import ArchivedSequenceError, SequenceStore
 from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
-from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
-    essay_dir,
     has_symlink_ancestor,
     is_archived,
-    kb1_module_dir,
     module_code,
     refuse_absolute_symlink_chain,
     refuse_system_source_path,
     resolve_upload_source_path,
-    uploads_dir,
     validate_windows_safe_segment,
-    work_dir,
 )
 
 _UNSAFE_STEM_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
@@ -102,7 +98,6 @@ _GENERIC_FILENAME_STEMS: Final[frozenset[str]] = frozenset(
     }
 )
 _MAX_STEM_CHARS: Final[int] = 96
-_READ_CHUNK_BYTES: Final[int] = 65536
 _ADD_PDF_LOCK_NAME: Final[str] = ".add-pdf.lock"
 _MAX_TITLE_CHARS: Final[int] = 300
 _MAX_AUTHOR_CHARS: Final[int] = 150
@@ -199,45 +194,37 @@ def _refuse_archived_before_write(store: SequenceStore, seq_dir: Path) -> None:
         )
 
 
-def _read_pdf_bytes_nofollow(path: Path, *, max_bytes: int) -> tuple[bytes, str]:
-    """Open ``path`` via single-fd ``O_NOFOLLOW``, verify regular file, size cap, and ``%PDF-`` magic."""
-    if is_link(path):
-        raise OSError(f"{path.name} cannot be a symlink.")
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    fd = os.open(path, flags)
+def _read_pdf_for_add(
+    path: Path, *, max_bytes: int, return_bytes: bool
+) -> tuple[bytes | None, str]:
+    """Read/hash a regular non-symlink PDF via ``pdf_io`` and map validation errors cleanly."""
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError("The selected path does not point to a regular PDF file.")
-        if st.st_size <= 0:
-            raise ValueError("That PDF file is empty.")
-        if st.st_size > max_bytes:
+        result = read_regular_pdf(
+            path,
+            max_bytes=max_bytes,
+            require_nonempty=True,
+            require_pdf_magic=True,
+            compute_sha256=True,
+            return_bytes=return_bytes,
+        )
+    except PdfReadError as exc:
+        if exc.reason == "symlink":
+            raise
+        if exc.reason == "not-regular":
+            raise ValueError("The selected path does not point to a regular PDF file.") from exc
+        if exc.reason == "empty":
+            raise ValueError("That PDF file is empty.") from exc
+        if exc.reason == "too-large":
             limit_mb = max(1, max_bytes // (1024 * 1024))
-            raise ValueError(f"That PDF file is too large (maximum {limit_mb} MB).")
-        buf = bytearray()
-        hasher = hashlib.sha256()
-        while True:
-            chunk = os.read(fd, _READ_CHUNK_BYTES)
-            if not chunk:
-                break
-            if len(buf) + len(chunk) > max_bytes:
-                limit_mb = max(1, max_bytes // (1024 * 1024))
-                raise ValueError(f"That PDF file is too large (maximum {limit_mb} MB).")
-            buf.extend(chunk)
-            hasher.update(chunk)
-        if not buf:
-            raise ValueError("That PDF file is empty.")
-        if not pdf_magic(bytes(buf[:1024])):
-            raise ValueError("That file is not a valid PDF document (missing %PDF- header).")
-        return bytes(buf), hasher.hexdigest()
-    finally:
-        os.close(fd)
+            raise ValueError(f"That PDF file is too large (maximum {limit_mb} MB).") from exc
+        if exc.reason == "invalid-magic":
+            raise ValueError(
+                "That file is not a valid PDF document (missing %PDF- header)."
+            ) from exc
+        raise
+    if result.sha256 is None:
+        raise OSError(f"{path.name} could not be hashed.")
+    return result.data, result.sha256
 
 
 def _sanitize_pdf_stem(raw_stem: str) -> str:
@@ -254,63 +241,6 @@ def _sanitize_pdf_stem(raw_stem: str) -> str:
     return cleaned
 
 
-def _check_locator_symlink_chain(
-    essay_id: str,
-    parts: Sequence[str],
-    seq_dir: Path,
-) -> None:
-    """Verify ``seq_dir``, relative sub-parts, and any workspace fallback roots are symlink/junction-free."""
-    seq_abs = seq_dir if seq_dir.is_absolute() else Path(os.path.abspath(seq_dir))
-    refuse_absolute_symlink_chain(seq_abs)
-    if is_link(seq_dir):
-        raise OSError("The essay folder cannot be a symlink.")
-    cur = seq_dir
-    for part in parts:
-        cur = cur / part
-        if is_link(cur):
-            raise OSError(f"{part} cannot be a symlink.")
-
-    if parts[0] not in {"uploads", "Essay-writer", "kb1"}:
-        return
-    direct_candidate = seq_dir.joinpath(*parts)
-    if direct_candidate.exists() or is_link(direct_candidate):
-        return
-    default_work = work_dir(essay_id)
-    try:
-        use_workspace_lookup = seq_abs.resolve() == default_work.resolve()
-    except OSError:
-        use_workspace_lookup = False
-    if not use_workspace_lookup:
-        return
-
-    fb_root: Path | None = None
-    fb_rel_parts: Sequence[str] = ()
-    if parts[0] == "uploads" and len(parts) >= 3:
-        fb_root = uploads_dir(essay_id)
-        fb_rel_parts = parts[2:]
-    elif parts[0] == "kb1" and len(parts) >= 3:
-        fb_root = kb1_module_dir(essay_id)
-        fb_rel_parts = parts[2:]
-    elif parts[0] == "Essay-writer" and len(parts) >= 4 and parts[2] == "kb1":
-        fb_root = essay_dir(essay_id) / "kb1"
-        fb_rel_parts = parts[3:]
-    elif parts[0] == "Essay-writer" and len(parts) == 3:
-        fb_root = essay_dir(essay_id)
-        fb_rel_parts = parts[2:]
-
-    if fb_root is None:
-        return
-    fb_abs = fb_root if fb_root.is_absolute() else Path(os.path.abspath(fb_root))
-    refuse_absolute_symlink_chain(fb_abs)
-    if is_link(fb_root):
-        raise OSError(f"{fb_root.name} cannot be a symlink.")
-    fb_cur = fb_root
-    for part in fb_rel_parts:
-        fb_cur = fb_cur / part
-        if is_link(fb_cur):
-            raise OSError(f"{part} cannot be a symlink.")
-
-
 def _existing_pdf_with_sha(
     store: SequenceStore,
     seq_dir: Path,
@@ -325,7 +255,7 @@ def _existing_pdf_with_sha(
             if rec.file_sha256 == target_sha and rec.locator.strip():
                 try:
                     rec_parts = validate_locator_parts(rec.locator, source_id=rec.source_id)
-                    _check_locator_symlink_chain(store.essay_id, rec_parts, seq_dir)
+                    check_locator_symlink_chain(store.essay_id, rec_parts, seq_dir)
                     existing_target = resolve_evidence_path(
                         store.essay_id,
                         rec.locator,
@@ -333,8 +263,8 @@ def _existing_pdf_with_sha(
                         base_dir=seq_dir,
                     )
                     if not has_symlink_ancestor(existing_target):
-                        _raw, actual_sha = _read_pdf_bytes_nofollow(
-                            existing_target, max_bytes=max_bytes
+                        _raw, actual_sha = _read_pdf_for_add(
+                            existing_target, max_bytes=max_bytes, return_bytes=False
                         )
                         if actual_sha == target_sha:
                             return existing_target, rec.locator.strip().replace("\\", "/")
@@ -350,7 +280,7 @@ def _existing_pdf_with_sha(
             if is_link(entry) or not entry.is_file() or entry.suffix.lower() != ".pdf":
                 continue
             try:
-                _raw, actual_sha = _read_pdf_bytes_nofollow(entry, max_bytes=max_bytes)
+                _raw, actual_sha = _read_pdf_for_add(entry, max_bytes=max_bytes, return_bytes=False)
             except (OSError, ValueError):
                 continue
             if actual_sha == target_sha:
@@ -394,7 +324,9 @@ def _stage_external_pdf(
     )
     refuse_system_source_path(src)
     refuse_absolute_symlink_chain(src)
-    pdf_bytes, pdf_sha = _read_pdf_bytes_nofollow(src, max_bytes=max_bytes)
+    pdf_bytes, pdf_sha = _read_pdf_for_add(src, max_bytes=max_bytes, return_bytes=True)
+    if pdf_bytes is None:
+        raise ValueError("That PDF file is empty.")
 
     seq_abs = seq_dir if seq_dir.is_absolute() else Path(os.path.abspath(seq_dir))
     refuse_absolute_symlink_chain(seq_abs)
@@ -432,8 +364,8 @@ def _stage_external_pdf(
                 dest = candidate
                 break
             try:
-                _existing_bytes, existing_sha = _read_pdf_bytes_nofollow(
-                    candidate, max_bytes=max_bytes
+                _existing_bytes, existing_sha = _read_pdf_for_add(
+                    candidate, max_bytes=max_bytes, return_bytes=False
                 )
             except (OSError, ValueError):
                 continue
@@ -459,7 +391,7 @@ def _resolve_existing_locator_pdf(
     max_bytes: int,
 ) -> tuple[Path, str, str]:
     parts = validate_locator_parts(locator_raw, source_id=None)
-    _check_locator_symlink_chain(store.essay_id, parts, seq_dir)
+    check_locator_symlink_chain(store.essay_id, parts, seq_dir)
 
     target = resolve_evidence_path(
         store.essay_id,
@@ -471,7 +403,7 @@ def _resolve_existing_locator_pdf(
         raise OSError(f"{target.name} cannot be a symlink.")
     if target.suffix.lower() != ".pdf":
         raise ValueError("Only PDF (.pdf) files can be added with add_pdf.")
-    _pdf_bytes, pdf_sha = _read_pdf_bytes_nofollow(target, max_bytes=max_bytes)
+    _pdf_bytes, pdf_sha = _read_pdf_for_add(target, max_bytes=max_bytes, return_bytes=False)
     canonical_locator = "/".join(parts)
     return target, canonical_locator, pdf_sha
 
@@ -701,12 +633,7 @@ def add_verified_pdf_source(
 
     try:
         report_progress(2, 4, "Reading PDF pages")
-        cite_essay_id: str | None = None
-        try:
-            if research_file(store.essay_id, str(target)) is not None:
-                cite_essay_id = store.essay_id
-        except ValueError:
-            cite_essay_id = None
+        cite_essay_id = cite_essay_id_for_target(store.essay_id, target)
 
         opened = open_for_citation(target, cite_essay_id, write_cache=False)
         if not opened.text.strip():
@@ -715,14 +642,10 @@ def add_verified_pdf_source(
                 "could be extracted from it."
             )
 
-        raw_index_map, pdf_total_pages = extract_printed_page_index_map_and_total(
-            target, essay_id=cite_essay_id
-        )
+        raw_index_map = opened.page_index_map
+        pdf_total_pages = opened.total_pages
         if pdf_total_pages <= 0:
-            raise ValueError(
-                f"The PDF ({canonical_locator}) could not be verified because its pages could "
-                "not be read."
-            )
+            pdf_total_pages = max(1, len(opened.printed_pages))
 
         pdf_page_index_map: dict[str, int] = {}
         for label, (page_idx_0, _chars) in raw_index_map.items():

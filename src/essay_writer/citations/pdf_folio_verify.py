@@ -375,3 +375,6 @@ def printed_numbers(page_texts: list[str], article_number: str | None) -> tuple[
     for tokens in printed_numbers_by_page(page_texts, article_number):
         found.extend(tokens)
     return tuple(found)
+
+
+__all__ = ["printed_numbers", "printed_numbers_by_page"]

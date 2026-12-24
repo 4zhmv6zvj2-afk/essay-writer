@@ -39,11 +39,11 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.engine.evidence_verify import (
+    LoadedEvidenceTexts,
     build_source_provenance_badge,
     check_downloaded_pdfs,
     evidence_files_fingerprint,
     inspect_downloaded_source,
-    load_verified_source_page_maps,
     load_verified_source_texts,
     verify_and_open_evidence,
 )
@@ -457,7 +457,7 @@ def _load_plan_source_texts_best_effort(
     evidence: EvidenceCatalog | None,
     *,
     base_dir: Path | None = None,
-) -> Mapping[str, str] | None:
+) -> LoadedEvidenceTexts | None:
     if evidence is None or not evidence.records:
         return None
     has_explicit_quote = any(
@@ -469,10 +469,9 @@ def _load_plan_source_texts_best_effort(
     if not has_explicit_quote:
         return None
     try:
-        loaded = load_verified_source_texts(seq_id, evidence, base_dir=base_dir, read_only=True)
+        return load_verified_source_texts(seq_id, evidence, base_dir=base_dir, read_only=True)
     except (OSError, RuntimeError, ValueError):
         return None
-    return loaded.texts_by_source_id
 
 
 def _run_semantic_plan_audit_best_effort(
@@ -481,7 +480,7 @@ def _run_semantic_plan_audit_best_effort(
     *,
     contract: AssignmentContract | None,
     evidence: EvidenceCatalog | None,
-    existing_source_texts: Mapping[str, str] | None,
+    existing_loaded: LoadedEvidenceTexts | None,
 ) -> tuple[tuple[GateFinding, ...], tuple[str, ...], dict[str, Any] | None]:
     if not decision_client.decision_audit_opted_in() or safe_url.resolver_mode() != "live":
         return (), (), None
@@ -503,22 +502,17 @@ def _run_semantic_plan_audit_best_effort(
     sentinel_out: dict[str, bool] = {}
     fallback_out: dict[str, Any] = {}
     try:
-        if existing_source_texts is not None and all(
-            rec.source_id in existing_source_texts for rec in cited_records
+        if existing_loaded is not None and all(
+            rec.source_id in existing_loaded.texts_by_source_id for rec in cited_records
         ):
-            plan_texts: Mapping[str, str] = existing_source_texts
+            plan_texts = existing_loaded.texts_by_source_id
+            page_maps = existing_loaded.page_maps_by_source_id
         else:
-            plan_texts = load_verified_source_texts(
-                store.essay_id,
-                cited_catalog,
-                base_dir=base_dir,
-                read_only=True,
-            ).texts_by_source_id
-        page_maps = load_verified_source_page_maps(
-            store.essay_id,
-            cited_catalog,
-            base_dir=base_dir,
-        )
+            loaded_cited = load_verified_source_texts(
+                store.essay_id, cited_catalog, base_dir=base_dir, read_only=True
+            )
+            plan_texts = loaded_cited.texts_by_source_id
+            page_maps = loaded_cited.page_maps_by_source_id
         meta_index = index_search_card_metadata(store.essay_id)
         abstracts_by_id: dict[str, str] = {}
         for rec in cited_records:
@@ -586,12 +580,13 @@ def audit_claim_graph(
         contract if contract is not None else (store.load_contract() if store_exists else None)
     )
     structural_warnings = tuple(lint_claim_graph(resolved_graph))
-    source_texts = _load_plan_source_texts_best_effort(
+    loaded_sources = _load_plan_source_texts_best_effort(
         store.essay_id,
         resolved_graph,
         resolved_evidence,
         base_dir=store.db_path.parent,
     )
+    source_texts = loaded_sources.texts_by_source_id if loaded_sources is not None else None
     evidence_warnings = tuple(
         audit_claim_graph_evidence(
             resolved_graph,
@@ -606,7 +601,7 @@ def audit_claim_graph(
         resolved_graph,
         contract=resolved_contract,
         evidence=resolved_evidence,
-        existing_source_texts=source_texts,
+        existing_loaded=loaded_sources,
     )
     return ClaimGraphAuditResult(
         graph=resolved_graph,
