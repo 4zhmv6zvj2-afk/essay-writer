@@ -8,13 +8,12 @@ compiled essay. Reuses ``citations/`` PDF and grounding modules for all PDF/text
 
 from __future__ import annotations
 
-import hashlib
 import os
 import re
 import stat
 import threading
 from collections import OrderedDict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
@@ -27,7 +26,12 @@ from essay_writer.citations.cite_open import (
     open_for_citation,
     read_gathered_text,
 )
-from essay_writer.citations.pdf_gaps import GAPS_NAME, MAX_PAGE_IMAGE_PDF_BYTES, pdf_magic
+from essay_writer.citations.pdf_gaps import GAPS_NAME
+from essay_writer.citations.pdf_io import (
+    MAX_PAGE_IMAGE_PDF_BYTES,
+    RegularPdfRead,
+    read_regular_pdf,
+)
 from essay_writer.citations.pdf_visual import extract_printed_page_visual_metrics
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -91,6 +95,19 @@ class LoadedEvidenceTexts:
     edge_stripped_texts_by_source_id: Mapping[str, str] = field(
         default_factory=lambda: MappingProxyType({})
     )
+    page_maps_by_source_id: Mapping[str, Mapping[str, str]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+
+
+def cite_essay_id_for_target(essay_id: str, target: Path) -> str | None:
+    """Return ``essay_id`` when ``target`` falls inside its confined research paths, else ``None``."""
+    try:
+        if research_file(essay_id, str(target)) is not None:
+            return essay_id
+    except ValueError:
+        return None
+    return None
 
 
 def _subject_label(source_id: str | None) -> str:
@@ -157,6 +174,32 @@ def _confine_no_symlink(base: Path, rel_parts: Sequence[str], *, source_id: str 
     return target_resolved
 
 
+def _workspace_fallback_root(
+    essay_id: str,
+    parts: Sequence[str],
+) -> tuple[Path, Sequence[str]] | None:
+    if not parts:
+        return None
+    if parts[0] == "uploads" and len(parts) >= 3:
+        return uploads_dir(essay_id), parts[2:]
+    if parts[0] == "kb1" and len(parts) >= 3:
+        return kb1_module_dir(essay_id), parts[2:]
+    if parts[0] == "Essay-writer" and len(parts) >= 4 and parts[2] == "kb1":
+        return essay_dir(essay_id) / "kb1", parts[3:]
+    if parts[0] == "Essay-writer" and len(parts) == 3:
+        return essay_dir(essay_id), parts[2:]
+    return None
+
+
+def _is_default_work_root(essay_id: str, base_dir: Path | None) -> bool:
+    if base_dir is None:
+        return True
+    try:
+        return Path(base_dir).resolve() == work_dir(essay_id).resolve()
+    except OSError:
+        return False
+
+
 def _workspace_locator_target_no_symlink(
     essay_id: str,
     locator: str,
@@ -168,17 +211,45 @@ def _workspace_locator_target_no_symlink(
         kind, target = locator_target(essay_id, locator)
     except ValueError:
         return None
-    if target is None:
+    if target is None or kind not in {"upload", "kb1-file", "brief"}:
         return None
-    if kind == "upload":
-        return _confine_no_symlink(uploads_dir(essay_id), parts[2:], source_id=source_id)
-    if kind == "kb1-file":
-        if parts[0] == "kb1":
-            return _confine_no_symlink(kb1_module_dir(essay_id), parts[2:], source_id=source_id)
-        return _confine_no_symlink(essay_dir(essay_id) / "kb1", parts[3:], source_id=source_id)
-    if kind == "brief":
-        return _confine_no_symlink(essay_dir(essay_id), parts[2:], source_id=source_id)
-    return None
+    fallback = _workspace_fallback_root(essay_id, parts)
+    if fallback is None:
+        return None
+    fb_root, fb_rel_parts = fallback
+    return _confine_no_symlink(fb_root, fb_rel_parts, source_id=source_id)
+
+
+def _check_chain_oserror(base: Path, rel_parts: Sequence[str], *, root_label: str) -> None:
+    base_abs = base if base.is_absolute() else Path(os.path.abspath(base))
+    refuse_absolute_symlink_chain(base_abs)
+    if is_link(base):
+        raise OSError(f"{root_label} cannot be a symlink.")
+    cur = base
+    for part in rel_parts:
+        cur = cur / part
+        if is_link(cur):
+            raise OSError(f"{part} cannot be a symlink.")
+
+
+def check_locator_symlink_chain(
+    essay_id: str,
+    parts: Sequence[str],
+    base_dir: Path,
+) -> None:
+    """Verify ``base_dir``, relative locator parts, and workspace fallback roots are link-free."""
+    _check_chain_oserror(base_dir, parts, root_label="The essay folder")
+    if not parts or parts[0] not in {"uploads", "Essay-writer", "kb1"}:
+        return
+    direct_candidate = base_dir.joinpath(*parts)
+    if direct_candidate.exists() or is_link(direct_candidate):
+        return
+    if not _is_default_work_root(essay_id, base_dir):
+        return
+    fallback = _workspace_fallback_root(essay_id, parts)
+    if fallback is not None:
+        fb_root, fb_rel_parts = fallback
+        _check_chain_oserror(fb_root, fb_rel_parts, root_label=fb_root.name)
 
 
 def resolve_evidence_path(
@@ -190,25 +261,23 @@ def resolve_evidence_path(
 ) -> Path:
     subject = _subject_label(source_id)
     parts = validate_locator_parts(locator, source_id)
-    default_work = work_dir(essay_id)
-    root = Path(base_dir) if base_dir is not None else default_work
+    root = Path(base_dir) if base_dir is not None else work_dir(essay_id)
 
     candidate = _confine_no_symlink(root, parts, source_id=source_id)
     target = candidate
-    if not candidate.exists() and parts[0] in {"uploads", "Essay-writer", "kb1"}:
-        use_workspace_lookup = base_dir is None
-        if not use_workspace_lookup:
-            try:
-                use_workspace_lookup = root.resolve() == default_work.resolve()
-            except OSError:
-                use_workspace_lookup = False
-        if use_workspace_lookup:
-            ws_target = _workspace_locator_target_no_symlink(
-                essay_id, locator, parts, source_id=source_id
-            )
-            if ws_target is not None:
-                target = ws_target
+    if (
+        not candidate.exists()
+        and parts[0] in {"uploads", "Essay-writer", "kb1"}
+        and _is_default_work_root(essay_id, base_dir)
+    ):
+        ws_target = _workspace_locator_target_no_symlink(
+            essay_id, locator, parts, source_id=source_id
+        )
+        if ws_target is not None:
+            target = ws_target
 
+    if is_link(target):
+        raise ValueError(f"{subject} cannot use a symlinked file or folder ({locator!r}).")
     if not target.exists():
         raise ValueError(
             f"{subject} could not be verified because its downloaded file was not found "
@@ -230,55 +299,19 @@ def resolve_evidence_path(
     return target
 
 
-def _confine_verified_pdf_candidate(
+def _confine_pdf_target(
     essay_id: str,
     locator: str,
     *,
     source_id: str | None = None,
     base_dir: Path | None = None,
 ) -> tuple[Path | None, bool]:
-    """Confine ``locator`` to a non-symlink ``.pdf`` path without opening or parsing its contents."""
+    """Confine ``locator`` to a non-link ``.pdf`` path; return ``(resolved_path, missing_on_disk)``."""
     try:
         parts = validate_locator_parts(locator, source_id)
-        default_work = work_dir(essay_id)
-        root = Path(base_dir) if base_dir is not None else default_work
-        root_abs = root if root.is_absolute() else Path(os.path.abspath(root))
-        refuse_absolute_symlink_chain(root_abs)
-
-        if parts[0] in {"uploads", "Essay-writer", "kb1"}:
-            direct_candidate = root_abs.joinpath(*parts)
-            if not direct_candidate.exists() and not direct_candidate.is_symlink():
-                use_workspace_lookup = base_dir is None
-                if not use_workspace_lookup:
-                    try:
-                        use_workspace_lookup = root_abs.resolve() == default_work.resolve()
-                    except OSError:
-                        use_workspace_lookup = False
-                if use_workspace_lookup:
-                    kind, ws_target = locator_target(essay_id, locator)
-                    if ws_target is not None:
-                        if kind == "upload":
-                            refuse_absolute_symlink_chain(uploads_dir(essay_id))
-                        elif kind == "kb1-file":
-                            kb_root = (
-                                kb1_module_dir(essay_id)
-                                if parts[0] == "kb1"
-                                else essay_dir(essay_id) / "kb1"
-                            )
-                            refuse_absolute_symlink_chain(kb_root)
-                        elif kind == "brief":
-                            refuse_absolute_symlink_chain(essay_dir(essay_id))
-
-        target = resolve_evidence_path(
-            essay_id,
-            locator,
-            source_id=source_id,
-            base_dir=base_dir,
-        )
-        if target.is_symlink() or not target.is_file():
-            return None, True
-        if target.stat().st_size <= 0:
-            return None, True
+        root = Path(base_dir) if base_dir is not None else work_dir(essay_id)
+        check_locator_symlink_chain(essay_id, parts, root)
+        target = resolve_evidence_path(essay_id, locator, source_id=source_id, base_dir=base_dir)
         if target.suffix.lower() != ".pdf":
             return None, False
         return target.resolve(), False
@@ -286,43 +319,51 @@ def _confine_verified_pdf_candidate(
         return None, True
 
 
-def _resolve_verified_pdf_path(
+def _verify_confined_pdf(
     essay_id: str,
     locator: str,
     *,
     source_id: str | None = None,
     base_dir: Path | None = None,
-) -> tuple[Path | None, bool]:
-    """Return ``(resolved_pdf_path, missing_on_disk)`` for a confined, non-symlink PDF locator."""
-    target, missing = _confine_verified_pdf_candidate(
-        essay_id,
-        locator,
-        source_id=source_id,
-        base_dir=base_dir,
+    compute_sha256: bool = False,
+) -> tuple[Path | None, RegularPdfRead | None, bool]:
+    """Confine and validate a local PDF via ``O_NOFOLLOW`` + ``samestat`` + ``%PDF-`` magic."""
+    resolved, missing = _confine_pdf_target(
+        essay_id, locator, source_id=source_id, base_dir=base_dir
     )
-    if target is None:
-        return None, missing
+    if resolved is None:
+        return None, None, missing
     try:
-        open_flags = (
-            os.O_RDONLY
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_NONBLOCK", 0)
-            | getattr(os, "O_BINARY", 0)
-            | getattr(os, "O_CLOEXEC", 0)
+        pdf_read = read_regular_pdf(
+            resolved,
+            max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+            require_nonempty=True,
+            require_pdf_magic=True,
+            compute_sha256=compute_sha256,
+            return_bytes=False,
         )
-        fd = os.open(target, open_flags)
-        try:
-            st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
-                return None, True
-            head = os.read(fd, 1024)
-        finally:
-            os.close(fd)
-        if not pdf_magic(head):
-            return None, True
-        return target, False
+        return resolved, pdf_read, False
     except OSError:
-        return None, True
+        return None, None, True
+
+
+def _read_verified_file_sha(target: Path) -> tuple[str, bool]:
+    """Read SHA-256 for an already-confined source file (``O_NOFOLLOW`` + ``samestat`` for PDFs)."""
+    if target.suffix.lower() == ".pdf":
+        pdf_read = read_regular_pdf(
+            target,
+            max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+            require_nonempty=True,
+            require_pdf_magic=False,
+            compute_sha256=True,
+            return_bytes=False,
+        )
+        if pdf_read.sha256 is None:
+            raise OSError(f"{target.name} could not be hashed.")
+        return pdf_read.sha256, pdf_read.is_pdf
+    if is_link(target):
+        raise OSError(f"{target.name} cannot be a symlink.")
+    return file_sha256(target), False
 
 
 def resolve_verified_pdf_uri(
@@ -340,11 +381,12 @@ def resolve_verified_pdf_uri(
     through. Returns ``(None, False)`` for valid non-PDF files, ``(None, True)`` for
     missing/invalid/symlinked/escaping/empty/unreadable locators, and never raises.
     """
-    target, missing = _resolve_verified_pdf_path(
+    target, _pdf_read, missing = _verify_confined_pdf(
         essay_id,
         locator,
         source_id=source_id,
         base_dir=base_dir,
+        compute_sha256=False,
     )
     if target is None:
         return None, missing
@@ -358,15 +400,10 @@ def _open_verified_file(
     source_id: str | None,
     locator: str,
     read_only: bool = False,
-) -> tuple[str, tuple[str, ...], bool, str]:
-    """Open an already-confined file via ``cite_open`` and return ``(text, printed_pages, is_pdf, body_text)``."""
+) -> tuple[str, tuple[str, ...], bool, str, Mapping[str, str]]:
+    """Open an already-confined file via ``cite_open`` and return text, pages, pdf flag, body, and page map."""
     subject = _subject_label(source_id)
-    cite_essay_id: str | None = None
-    try:
-        if research_file(essay_id, str(target)) is not None:
-            cite_essay_id = essay_id
-    except ValueError:
-        cite_essay_id = None
+    cite_essay_id = cite_essay_id_for_target(essay_id, target)
 
     if target.suffix.lower() == ".pdf":
         opened = open_for_citation(target, cite_essay_id, write_cache=not read_only)
@@ -376,7 +413,7 @@ def _open_verified_file(
                 f"{subject} could not be verified because no readable text could be "
                 f"extracted from the PDF ({locator})."
             )
-        return text, opened.printed_pages, True, opened.body_text
+        return text, opened.printed_pages, True, opened.body_text, opened.cleaned_page_map
 
     text = read_gathered_text(target, cite_essay_id)
     if not text.strip():
@@ -384,7 +421,7 @@ def _open_verified_file(
             f"{subject} could not be verified because no readable text could be "
             f"extracted from the downloaded file ({locator})."
         )
-    return text, (), False, ""
+    return text, (), False, "", MappingProxyType({})
 
 
 def inspect_downloaded_source(
@@ -398,7 +435,7 @@ def inspect_downloaded_source(
     """Read-only inspection of a downloaded PDF or text file inside the essay folder.
 
     Reuses ``resolve_evidence_path`` (symlink-, traversal-, and hidden-path-safe),
-    ``file_sha256``, and ``_open_verified_file(..., read_only=True)`` so callers get
+    single-fd PDF verification, and ``_open_verified_file(..., read_only=True)`` so callers get
     verified hashes, printed page numbers, and extracted text slices directly through
     MCP without mutating disk or writing sidecar caches.
     """
@@ -413,8 +450,13 @@ def inspect_downloaded_source(
         source_id=None,
         base_dir=base_dir,
     )
-    actual_sha = file_sha256(target)
-    text, printed_pages, is_pdf, _edge_stripped = _open_verified_file(
+    actual_sha, is_pdf_magic = _read_verified_file_sha(target)
+    if target.suffix.lower() == ".pdf" and not is_pdf_magic:
+        raise ValueError(
+            f"The requested file could not be verified because no readable text could be "
+            f"extracted from the PDF ({locator})."
+        )
+    text, printed_pages, is_pdf, _edge_stripped, _page_map = _open_verified_file(
         target,
         essay_id,
         source_id=None,
@@ -466,14 +508,24 @@ def verify_and_open_evidence(
             source_id=rec.source_id,
             base_dir=base_dir,
         )
-        actual_sha = file_sha256(target)
+        try:
+            actual_sha, is_pdf_magic = _read_verified_file_sha(target)
+        except OSError as exc:
+            raise ValueError(
+                f"Source @{rec.source_id} could not be read from disk ({rec.locator}): {exc}"
+            ) from exc
         if rec.file_sha256 and rec.file_sha256 != actual_sha:
             raise ValueError(
                 f"Source @{rec.source_id} could not be verified because its downloaded file hash "
                 f"does not match the file on disk ({rec.locator})."
             )
+        if target.suffix.lower() == ".pdf" and not is_pdf_magic:
+            raise ValueError(
+                f"Source @{rec.source_id} could not be verified because no readable text could be "
+                f"extracted from the PDF ({rec.locator})."
+            )
 
-        text, extracted_pages, is_pdf, edge_stripped_text = _open_verified_file(
+        text, extracted_pages, is_pdf, edge_stripped_text, _page_map = _open_verified_file(
             target,
             essay_id,
             source_id=rec.source_id,
@@ -536,7 +588,7 @@ def evidence_files_fingerprint(
     *,
     base_dir: Path | None = None,
 ) -> tuple[tuple[str, str, int, int], ...]:
-    """Capture lightweight ``os.stat`` metadata for each evidence file without opening PDFs."""
+    """Capture lightweight ``os.lstat`` metadata for each evidence file without opening PDFs."""
     if evidence is None or not evidence.records:
         return ()
     entries: list[tuple[str, str, int, int]] = []
@@ -552,7 +604,10 @@ def evidence_files_fingerprint(
                 source_id=rec.source_id,
                 base_dir=base_dir,
             )
-            st = os.stat(target)
+            if is_link(target):
+                entries.append((rec.source_id, locator, -1, -1))
+                continue
+            st = os.lstat(target)
         except (ValueError, OSError):
             entries.append((rec.source_id, locator, -1, -1))
             continue
@@ -561,6 +616,23 @@ def evidence_files_fingerprint(
             continue
         entries.append((rec.source_id, str(target), st.st_mtime_ns, st.st_size))
     return tuple(entries)
+
+
+def _disk_blocker(
+    code: str,
+    message: str,
+    *,
+    remediation: str,
+    excerpt: str = "",
+) -> GateFinding:
+    return GateFinding(
+        code=code,
+        severity="blocker",
+        gate_group="citation",
+        message=message,
+        excerpt=excerpt[:180],
+        remediation=remediation,
+    )
 
 
 def load_verified_source_texts(
@@ -580,58 +652,48 @@ def load_verified_source_texts(
 
     texts_map: dict[str, str] = {}
     edge_stripped_map: dict[str, str] = {}
+    page_maps: dict[str, Mapping[str, str]] = {}
     gathered_list: list[str] = []
     blockers: list[GateFinding] = []
+    download_fix = (
+        "Download the full-text file into the essay folder and re-save verified evidence."
+    )
+    replace_fix = "Replace the unreadable file with a text-readable downloaded PDF or document."
 
     for rec in evidence.records:
         if not rec.locator.strip():
             blockers.append(
-                GateFinding(
-                    code="citation-unopened-source",
-                    severity="blocker",
-                    gate_group="citation",
-                    message=(
-                        f"Source @{rec.source_id} ({rec.title}) has no downloaded file path on disk."
-                    ),
-                    remediation=(
-                        "Download the full-text file into the essay folder and re-save verified evidence."
-                    ),
+                _disk_blocker(
+                    "citation-unopened-source",
+                    f"Source @{rec.source_id} ({rec.title}) has no downloaded file path on disk.",
+                    remediation=download_fix,
                 )
             )
             continue
 
         try:
             target = resolve_evidence_path(
-                essay_id,
-                rec.locator,
-                source_id=rec.source_id,
-                base_dir=base_dir,
+                essay_id, rec.locator, source_id=rec.source_id, base_dir=base_dir
             )
         except (ValueError, OSError) as exc:
             blockers.append(
-                GateFinding(
-                    code="citation-unopened-source",
-                    severity="blocker",
-                    gate_group="citation",
-                    message=str(exc),
-                    excerpt=rec.locator[:180],
-                    remediation=(
-                        "Download the full-text file into the essay folder and re-save verified evidence."
-                    ),
+                _disk_blocker(
+                    "citation-unopened-source",
+                    str(exc),
+                    excerpt=rec.locator,
+                    remediation=download_fix,
                 )
             )
             continue
 
         try:
-            actual_sha = file_sha256(target)
+            actual_sha, is_pdf_magic = _read_verified_file_sha(target)
         except OSError as exc:
             blockers.append(
-                GateFinding(
-                    code="citation-unopened-source",
-                    severity="blocker",
-                    gate_group="citation",
-                    message=f"Source @{rec.source_id} could not be read on disk ({rec.locator}): {exc}",
-                    excerpt=rec.locator[:180],
+                _disk_blocker(
+                    "citation-unopened-source",
+                    f"Source @{rec.source_id} could not be read on disk ({rec.locator}): {exc}",
+                    excerpt=rec.locator,
                     remediation="Check that the downloaded source file is readable and re-verify it.",
                 )
             )
@@ -639,15 +701,11 @@ def load_verified_source_texts(
 
         if rec.file_sha256 and actual_sha != rec.file_sha256:
             blockers.append(
-                GateFinding(
-                    code="citation-source-changed",
-                    severity="blocker",
-                    gate_group="citation",
-                    message=(
-                        f"Downloaded file for source @{rec.source_id} ({rec.locator}) changed on disk "
-                        "after verification."
-                    ),
-                    excerpt=rec.locator[:180],
+                _disk_blocker(
+                    "citation-source-changed",
+                    f"Downloaded file for source @{rec.source_id} ({rec.locator}) changed on disk "
+                    "after verification.",
+                    excerpt=rec.locator,
                     remediation=(
                         "Re-run evidence verification after replacing or updating a downloaded source file."
                     ),
@@ -655,8 +713,20 @@ def load_verified_source_texts(
             )
             continue
 
+        if target.suffix.lower() == ".pdf" and not is_pdf_magic:
+            blockers.append(
+                _disk_blocker(
+                    "citation-unopened-source",
+                    f"Source @{rec.source_id} could not be verified because no readable text "
+                    f"could be extracted from the PDF ({rec.locator}).",
+                    excerpt=rec.locator,
+                    remediation=replace_fix,
+                )
+            )
+            continue
+
         try:
-            text, _pages, _is_pdf, edge_stripped_text = _open_verified_file(
+            text, _pages, is_pdf, edge_stripped_text, cleaned_page_map = _open_verified_file(
                 target,
                 essay_id,
                 source_id=rec.source_id,
@@ -665,15 +735,11 @@ def load_verified_source_texts(
             )
         except (ValueError, OSError) as exc:
             blockers.append(
-                GateFinding(
-                    code="citation-unopened-source",
-                    severity="blocker",
-                    gate_group="citation",
-                    message=str(exc),
-                    excerpt=rec.locator[:180],
-                    remediation=(
-                        "Replace the unreadable file with a text-readable downloaded PDF or document."
-                    ),
+                _disk_blocker(
+                    "citation-unopened-source",
+                    str(exc),
+                    excerpt=rec.locator,
+                    remediation=replace_fix,
                 )
             )
             continue
@@ -681,6 +747,8 @@ def load_verified_source_texts(
         texts_map[rec.source_id] = text
         if edge_stripped_text:
             edge_stripped_map[rec.source_id] = edge_stripped_text
+        if is_pdf and not rec.retracted and cleaned_page_map:
+            page_maps[rec.source_id] = cleaned_page_map
         gathered_list.append(text)
 
     return LoadedEvidenceTexts(
@@ -688,7 +756,62 @@ def load_verified_source_texts(
         texts_by_source_id=MappingProxyType(texts_map),
         disk_blockers=tuple(blockers),
         edge_stripped_texts_by_source_id=MappingProxyType(edge_stripped_map),
+        page_maps_by_source_id=MappingProxyType(page_maps),
     )
+
+
+def _iter_verified_pdf_records(
+    essay_id: str,
+    evidence: EvidenceCatalog | None,
+    *,
+    base_dir: Path | None = None,
+    only_source_ids: Collection[str] | None = None,
+) -> Iterator[tuple[EvidenceRecord, Path, os.stat_result, str, str | None]]:
+    """Yield verified non-retracted PDF records with single-fd ``O_NOFOLLOW`` + ``samestat`` + SHA-256."""
+    if evidence is None or not evidence.records:
+        return
+    wanted = set(only_source_ids) if only_source_ids is not None else None
+    seen_targets: dict[Path, tuple[os.stat_result, str, str | None] | None] = {}
+    for rec in evidence.records:
+        if rec.retracted or not rec.locator.strip():
+            continue
+        if wanted is not None and rec.source_id not in wanted:
+            continue
+        target, _missing = _confine_pdf_target(
+            essay_id, rec.locator, source_id=rec.source_id, base_dir=base_dir
+        )
+        if target is None:
+            continue
+        if target in seen_targets:
+            seen_entry = seen_targets[target]
+        else:
+            try:
+                pdf_read = read_regular_pdf(
+                    target,
+                    max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+                    require_nonempty=True,
+                    require_pdf_magic=True,
+                    compute_sha256=True,
+                    return_bytes=False,
+                )
+            except OSError:
+                seen_targets[target] = None
+                continue
+            if pdf_read.sha256 is None:
+                seen_targets[target] = None
+                continue
+            seen_entry = (
+                pdf_read.stat_result,
+                pdf_read.sha256,
+                cite_essay_id_for_target(essay_id, target),
+            )
+            seen_targets[target] = seen_entry
+        if seen_entry is None:
+            continue
+        st, actual_sha, cite_essay_id = seen_entry
+        if rec.file_sha256 and actual_sha != rec.file_sha256:
+            continue
+        yield rec, target, st, actual_sha, cite_essay_id
 
 
 def load_verified_source_page_maps(
@@ -699,37 +822,13 @@ def load_verified_source_page_maps(
     only_source_ids: Collection[str] | None = None,
 ) -> Mapping[str, Mapping[str, str]]:
     """Read-only printed-page text maps for verified non-retracted PDF sources."""
-    if evidence is None or not evidence.records:
-        return MappingProxyType({})
-    wanted = set(only_source_ids) if only_source_ids is not None else None
     out: dict[str, Mapping[str, str]] = {}
-    for rec in evidence.records:
-        if rec.retracted:
-            continue
-        if wanted is not None and rec.source_id not in wanted:
-            continue
-        if not rec.locator.strip():
-            continue
-        try:
-            target = resolve_evidence_path(
-                essay_id,
-                rec.locator,
-                source_id=rec.source_id,
-                base_dir=base_dir,
-            )
-            if target.suffix.lower() != ".pdf":
-                continue
-            actual_sha = file_sha256(target)
-        except (ValueError, OSError):
-            continue
-        if rec.file_sha256 and actual_sha != rec.file_sha256:
-            continue
-        cite_essay_id: str | None = None
-        try:
-            if research_file(essay_id, str(target)) is not None:
-                cite_essay_id = essay_id
-        except ValueError:
-            cite_essay_id = None
+    for rec, target, _st, _sha, cite_essay_id in _iter_verified_pdf_records(
+        essay_id,
+        evidence,
+        base_dir=base_dir,
+        only_source_ids=only_source_ids,
+    ):
         page_map = extract_printed_page_map(target, essay_id=cite_essay_id)
         if page_map:
             out[rec.source_id] = MappingProxyType(page_map)
@@ -739,8 +838,8 @@ def load_verified_source_page_maps(
 def _pdf_gaps_stat_sig(target: Path) -> tuple[int, int]:
     gaps_path = target.parent / GAPS_NAME
     try:
-        if not gaps_path.is_symlink() and gaps_path.is_file():
-            st = gaps_path.stat()
+        if not is_link(gaps_path) and gaps_path.is_file():
+            st = os.lstat(gaps_path)
             if stat.S_ISREG(st.st_mode):
                 return (st.st_mtime_ns, st.st_size)
     except OSError:
@@ -748,51 +847,12 @@ def _pdf_gaps_stat_sig(target: Path) -> tuple[int, int]:
     return (0, 0)
 
 
-def _read_verified_pdf_stat_and_sha(target: Path) -> tuple[os.stat_result, str] | None:
-    """Open ``target`` once via ``O_NOFOLLOW``, enforce PDF magic & size cap, and return ``(fstat, sha256)``."""
-    open_flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-    try:
-        fd = os.open(target, open_flags)
-    except OSError:
-        return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > MAX_PAGE_IMAGE_PDF_BYTES:
-            return None
-        hasher = hashlib.sha256()
-        head = bytearray()
-        total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > MAX_PAGE_IMAGE_PDF_BYTES:
-                return None
-            if len(head) < 1024:
-                head.extend(chunk[: 1024 - len(head)])
-            hasher.update(chunk)
-        if total <= 0 or not pdf_magic(bytes(head)):
-            return None
-        return st, hasher.hexdigest()
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-
-
 def _cached_pdf_page_index_and_total(
     target: Path,
     st: os.stat_result,
     actual_sha: str,
     *,
-    essay_id: str,
+    cite_essay_id: str | None,
 ) -> tuple[Mapping[str, tuple[int, int]], int]:
     """Return cached or freshly extracted ``(index_map, total_pages)`` with zero disk writes."""
     cache_key = (
@@ -810,12 +870,6 @@ def _cached_pdf_page_index_and_total(
             _PDF_PAGE_INDEX_CACHE.move_to_end(cache_key)
             return cached
 
-    cite_essay_id: str | None = None
-    try:
-        if research_file(essay_id, str(target)) is not None:
-            cite_essay_id = essay_id
-    except ValueError:
-        cite_essay_id = None
     page_index_map, total_pages = extract_printed_page_index_map_and_total(
         target, essay_id=cite_essay_id
     )
@@ -839,56 +893,21 @@ def _load_verified_pdf_page_index_and_totals(
     only_source_ids: Collection[str] | None = None,
 ) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int]]], dict[str, int]]:
     """Read-only hash-verified PDF paths, printed-page index maps, and physical page counts."""
-    if evidence is None or not evidence.records:
-        return {}, {}, {}
-    wanted = set(only_source_ids) if only_source_ids is not None else None
     pdf_paths: dict[str, Path] = {}
     index_maps: dict[str, dict[str, tuple[int, int]]] = {}
     total_pages_by_id: dict[str, int] = {}
-    # Per-call deduplication by resolved target path: maps target -> (st, sha, extracted_or_none)
-    # or None when the path failed PDF/size/regular-file verification.
-    seen_targets: dict[
-        Path,
-        tuple[os.stat_result, str, tuple[Mapping[str, tuple[int, int]], int] | None] | None,
-    ] = {}
-    for rec in evidence.records:
-        if rec.retracted:
-            continue
-        if wanted is not None and rec.source_id not in wanted:
-            continue
-        if not rec.locator.strip():
-            continue
-        target, _missing = _confine_verified_pdf_candidate(
-            essay_id,
-            rec.locator,
-            source_id=rec.source_id,
-            base_dir=base_dir,
+    for rec, target, st, actual_sha, cite_essay_id in _iter_verified_pdf_records(
+        essay_id,
+        evidence,
+        base_dir=base_dir,
+        only_source_ids=only_source_ids,
+    ):
+        page_index_map, total_pages = _cached_pdf_page_index_and_total(
+            target,
+            st,
+            actual_sha,
+            cite_essay_id=cite_essay_id,
         )
-        if target is None:
-            continue
-        if target in seen_targets:
-            seen_entry = seen_targets[target]
-        else:
-            stat_sha = _read_verified_pdf_stat_and_sha(target)
-            if stat_sha is None:
-                seen_targets[target] = None
-                continue
-            seen_entry = (stat_sha[0], stat_sha[1], None)
-            seen_targets[target] = seen_entry
-        if seen_entry is None:
-            continue
-        st, actual_sha, extracted = seen_entry
-        if rec.file_sha256 and actual_sha != rec.file_sha256:
-            continue
-        if extracted is None:
-            extracted = _cached_pdf_page_index_and_total(
-                target,
-                st,
-                actual_sha,
-                essay_id=essay_id,
-            )
-            seen_targets[target] = (st, actual_sha, extracted)
-        page_index_map, total_pages = extracted
         if page_index_map:
             pdf_paths[rec.source_id] = target
             index_maps[rec.source_id] = dict(page_index_map)
@@ -949,56 +968,19 @@ def load_verified_pdf_page_visual_metrics(
     only_source_ids: Collection[str] | None = None,
 ) -> tuple[dict[str, Path], dict[str, dict[str, tuple[int, int, float, bool]]]]:
     """Read-only hash-verified PDF paths and per-page visual metrics (skipping retracted/tampered/symlinks)."""
-    if evidence is None or not evidence.records:
-        return {}, {}
-    wanted = set(only_source_ids) if only_source_ids is not None else None
     pdf_paths: dict[str, Path] = {}
     metrics_maps: dict[str, dict[str, tuple[int, int, float, bool]]] = {}
-    for rec in evidence.records:
-        if rec.retracted:
-            continue
-        if wanted is not None and rec.source_id not in wanted:
-            continue
-        if not rec.locator.strip():
-            continue
-        try:
-            target = resolve_evidence_path(
-                essay_id,
-                rec.locator,
-                source_id=rec.source_id,
-                base_dir=base_dir,
-            )
-            if target.is_symlink() or target.suffix.lower() != ".pdf":
-                continue
-            actual_sha = file_sha256(target)
-        except (ValueError, OSError):
-            continue
-        if rec.file_sha256 and actual_sha != rec.file_sha256:
-            continue
-        cite_essay_id: str | None = None
-        try:
-            if research_file(essay_id, str(target)) is not None:
-                cite_essay_id = essay_id
-        except ValueError:
-            cite_essay_id = None
+    for rec, target, _st, _sha, cite_essay_id in _iter_verified_pdf_records(
+        essay_id,
+        evidence,
+        base_dir=base_dir,
+        only_source_ids=only_source_ids,
+    ):
         page_metrics = extract_printed_page_visual_metrics(target, essay_id=cite_essay_id)
         if page_metrics:
             pdf_paths[rec.source_id] = target
             metrics_maps[rec.source_id] = page_metrics
     return pdf_paths, metrics_maps
-
-
-def _is_valid_pdf_file(path: Path) -> bool:
-    if path.is_symlink() or not path.is_file() or path.suffix.lower() != ".pdf":
-        return False
-    try:
-        if path.stat().st_size <= 0:
-            return False
-        with path.open("rb") as handle:
-            head = handle.read(1024)
-    except OSError:
-        return False
-    return pdf_magic(head)
 
 
 _NON_SOURCE_UPLOAD_PDF_RE: Final[re.Pattern[str]] = re.compile(
@@ -1016,7 +998,7 @@ def _collect_pdf_candidates_no_symlink(
     out: list[tuple[Path, str, bool]],
     skip_brief_names: bool = False,
 ) -> None:
-    if folder.is_symlink() or not folder.is_dir():
+    if is_link(folder) or not folder.is_dir():
         return
     try:
         entries = sorted(folder.iterdir(), key=lambda p: p.name.casefold())
@@ -1024,7 +1006,7 @@ def _collect_pdf_candidates_no_symlink(
         return
     for entry in entries:
         name = entry.name
-        if name.startswith(".") or entry.is_symlink():
+        if name.startswith(".") or is_link(entry):
             continue
         if entry.is_dir():
             if not recursive:
@@ -1145,16 +1127,25 @@ def check_downloaded_pdfs(
         candidate_entries, start=1
     ):
         try:
-            if not _is_valid_pdf_file(entry):
-                continue
             if is_upload_candidate and _NON_SOURCE_UPLOAD_PDF_RE.search(entry.name):
                 continue
-            if is_upload_candidate and skip_hashes:
-                try:
-                    if file_sha256(entry) in skip_hashes:
-                        continue
-                except OSError:
+            need_sha = bool(is_upload_candidate and skip_hashes)
+            try:
+                if entry.suffix.lower() != ".pdf":
                     continue
+                refuse_absolute_symlink_chain(entry)
+                pdf_read = read_regular_pdf(
+                    entry,
+                    max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+                    require_nonempty=True,
+                    require_pdf_magic=True,
+                    compute_sha256=need_sha,
+                    return_bytes=False,
+                )
+            except OSError:
+                continue
+            if need_sha and pdf_read.sha256 in skip_hashes:
+                continue
             real = entry.resolve()
             if real in seen_real:
                 continue

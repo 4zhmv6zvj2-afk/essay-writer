@@ -1415,3 +1415,145 @@ def test_review_followups_quarantine_and_nested_archived_bundle(
     )
     assert res_nested_arch.is_error is True
     assert not nested_arch.exists()
+
+
+def test_evidence_verify_pdf_paths_refuse_toctou_fifo_non_regular_and_junction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import sys
+
+    from essay_writer.engine import evidence_verify
+
+    _setup_ws(tmp_path, monkeypatch)
+    seq_id, folder, store = _seed_reviewable_essay("SEC4010", 1)
+    evidence = store.load_evidence()
+    assert evidence is not None
+    rec = evidence.records[0]
+    pdf_path = folder / rec.locator
+    assert pdf_path.is_file()
+
+    # Baseline sanity: clean PDF passes every evidence_verify PDF path.
+    uri_ok, missing_ok = evidence_verify.resolve_verified_pdf_uri(
+        seq_id, rec.locator, source_id=rec.source_id, base_dir=folder
+    )
+    assert uri_ok is not None and missing_ok is False
+    assert (
+        evidence_verify.check_downloaded_pdfs(seq_id, contract=None, base_dir=folder)[
+            "downloaded_count"
+        ]
+        >= 1
+    )
+    assert rec.source_id in evidence_verify.load_verified_source_page_maps(
+        seq_id, evidence, base_dir=folder
+    )
+    assert (
+        rec.source_id
+        in evidence_verify.load_verified_pdf_page_index_maps(seq_id, evidence, base_dir=folder)[1]
+    )
+    assert (
+        rec.source_id
+        in evidence_verify.load_verified_pdf_page_visual_metrics(seq_id, evidence, base_dir=folder)[
+            1
+        ]
+    )
+
+    # 1) TOCTOU lstat/fstat samestat mismatch refused across ALL evidence_verify PDF seams
+    with monkeypatch.context() as mp:
+        mp.setattr(os.path, "samestat", lambda _a, _b: False)
+        assert evidence_verify.resolve_verified_pdf_uri(
+            seq_id, rec.locator, source_id=rec.source_id, base_dir=folder
+        ) == (None, True)
+        chk = evidence_verify.check_downloaded_pdfs(seq_id, contract=None, base_dir=folder)
+        assert chk["downloaded_count"] == 0
+        assert (
+            evidence_verify.load_verified_source_page_maps(seq_id, evidence, base_dir=folder) == {}
+        )
+        assert evidence_verify.load_verified_pdf_page_index_maps(
+            seq_id, evidence, base_dir=folder
+        ) == ({}, {})
+        assert evidence_verify.load_verified_pdf_page_visual_metrics(
+            seq_id, evidence, base_dir=folder
+        ) == ({}, {})
+        loaded_texts = evidence_verify.load_verified_source_texts(seq_id, evidence, base_dir=folder)
+        assert loaded_texts.texts_by_source_id == {}
+        assert any(b.code == "citation-unopened-source" for b in loaded_texts.disk_blockers)
+
+    # 2) Mocked Windows NTFS junction on leaf PDF and parent directory refused
+    real_is_junction = getattr(Path, "is_junction", None)
+    for bad_junction_target in (pdf_path, pdf_path.parent):
+        j_norm = os.path.normcase(os.path.normpath(str(bad_junction_target)))
+
+        def _fake_is_junction(self: Path, target_norm: str = j_norm) -> bool:
+            if os.path.normcase(os.path.normpath(str(self))) == target_norm:
+                return True
+            return bool(real_is_junction(self)) if callable(real_is_junction) else False
+
+        with monkeypatch.context() as mp:
+            mp.setattr(Path, "is_junction", _fake_is_junction, raising=False)
+            assert evidence_verify.resolve_verified_pdf_uri(
+                seq_id, rec.locator, source_id=rec.source_id, base_dir=folder
+            ) == (None, True)
+            assert (
+                evidence_verify.check_downloaded_pdfs(seq_id, contract=None, base_dir=folder)[
+                    "downloaded_count"
+                ]
+                == 0
+            )
+            assert (
+                evidence_verify.load_verified_source_page_maps(seq_id, evidence, base_dir=folder)
+                == {}
+            )
+            assert evidence_verify.load_verified_pdf_page_index_maps(
+                seq_id, evidence, base_dir=folder
+            ) == ({}, {})
+            assert evidence_verify.load_verified_pdf_page_visual_metrics(
+                seq_id, evidence, base_dir=folder
+            ) == ({}, {})
+
+    # 3) Size cap enforced in load_verified_source_page_maps & load_verified_pdf_page_visual_metrics
+    with monkeypatch.context() as mp:
+        mp.setattr(evidence_verify, "MAX_PAGE_IMAGE_PDF_BYTES", 32)
+        assert (
+            evidence_verify.load_verified_source_page_maps(seq_id, evidence, base_dir=folder) == {}
+        )
+        assert evidence_verify.load_verified_pdf_page_visual_metrics(
+            seq_id, evidence, base_dir=folder
+        ) == ({}, {})
+        assert (
+            evidence_verify.check_downloaded_pdfs(seq_id, contract=None, base_dir=folder)[
+                "downloaded_count"
+            ]
+            == 0
+        )
+
+    # 4) POSIX FIFO named .pdf is refused without hanging in check_downloaded_pdfs and page maps
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo_pdf = folder / "sources" / "fifo-source.pdf"
+        os.mkfifo(fifo_pdf)
+        try:
+            fifo_ev = EvidenceCatalog(
+                records=(
+                    EvidenceRecord(
+                        source_id="S9",
+                        title="FIFO Source",
+                        authors=("Doe, J.",),
+                        year="2024",
+                        locator="sources/fifo-source.pdf",
+                    ),
+                )
+            )
+            assert evidence_verify.resolve_verified_pdf_uri(
+                seq_id, "sources/fifo-source.pdf", source_id="S9", base_dir=folder
+            ) == (None, True)
+            assert (
+                evidence_verify.load_verified_source_page_maps(seq_id, fifo_ev, base_dir=folder)
+                == {}
+            )
+            assert evidence_verify.load_verified_pdf_page_visual_metrics(
+                seq_id, fifo_ev, base_dir=folder
+            ) == ({}, {})
+            chk_fifo = evidence_verify.check_downloaded_pdfs(seq_id, contract=None, base_dir=folder)
+            assert "sources/fifo-source.pdf" not in chk_fifo["downloaded_files"]
+        finally:
+            fifo_pdf.unlink(missing_ok=True)

@@ -15,18 +15,18 @@ number stays in the article-number slot.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 from essay_writer.brief.vision import is_image_suffix, saved_photo_words
 from essay_writer.citations.pdf_cache import load_pdf_pages
-from essay_writer.citations.pdf_folio_extract import (
-    strip_repeated_edge_headers,
-    strip_repeated_edge_headers_per_page,
-)
-from essay_writer.citations.pdf_folio_verify import printed_numbers, printed_numbers_by_page
+from essay_writer.citations.pdf_folio_extract import strip_repeated_edge_headers_per_page
+from essay_writer.citations.pdf_folio_verify import printed_numbers_by_page
 from essay_writer.citations.pdf_gaps import can_record_gaps, is_byte_mask_gap, record_read_gaps
+from essay_writer.citations.pdf_io import confine_pdf_path
 from essay_writer.citations.pdf_metadata import (
     article_number_in,
     compound_author,
@@ -40,7 +40,6 @@ from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     TEXT_SUFFIXES,
     is_link,
-    refuse_absolute_symlink_chain,
     sequence_number,
     workspace_root,
 )
@@ -55,6 +54,38 @@ class OpenedPaper:
     unquoted: bool
     year: str | None = None
     body_text: str = ""
+    total_pages: int = 0
+    page_index_map: Mapping[str, tuple[int, int]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    cleaned_page_map: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+
+def _build_page_projections(
+    page_texts: Sequence[str],
+    by_page: Sequence[Sequence[str]],
+    cleaned_pages: Sequence[str],
+) -> tuple[dict[str, str], dict[str, tuple[int, int]], int]:
+    page_map: dict[str, str] = {}
+    index_map: dict[str, tuple[int, int]] = {}
+    for page_idx, tokens in enumerate(by_page):
+        cleaned_page = cleaned_pages[page_idx].strip()
+        page_body = cleaned_page or page_texts[page_idx].strip()
+        char_count = len(cleaned_page)
+        for token in tokens:
+            key = token.strip()
+            if not key:
+                continue
+            if key not in index_map:
+                index_map[key] = (page_idx, char_count)
+            if page_body:
+                existing = page_map.get(key)
+                if existing is None:
+                    page_map[key] = page_body
+                elif page_body not in existing:
+                    page_map[key] = f"{existing}\n{page_body}"
+    total_pages = len(page_texts) if (index_map or any(p.strip() for p in page_texts)) else 0
+    return page_map, index_map, total_pages
 
 
 def open_for_citation(
@@ -64,20 +95,17 @@ def open_for_citation(
     write_cache: bool = True,
 ) -> OpenedPaper:
     """Read one PDF for citation. Size is not a reason to refuse the file."""
-    target = Path(path)
-    try:
-        refuse_absolute_symlink_chain(target)
-        if not target.is_absolute():
-            refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
-    except OSError:
+    target = confine_pdf_path(
+        path,
+        essay_id=essay_id,
+        require_pdf_suffix=False,
+        require_file=False,
+        check_symlink_chain=True,
+        research_file_fn=research_file,
+        workspace_root_fn=workspace_root,
+    )
+    if target is None:
         return OpenedPaper("", (), None, None, True)
-    if is_link(target):
-        return OpenedPaper("", (), None, None, True)
-    if essay_id:
-        allowed = research_file(essay_id, str(target))
-        if allowed is None:
-            return OpenedPaper("", (), None, None, True)
-        target = allowed
     effective_write_cache = bool(write_cache and essay_id and sequence_number(essay_id) is not None)
     try:
         loaded = load_pdf_pages(
@@ -119,9 +147,12 @@ def open_for_citation(
     year = publication_year(first_page)
     if year is None and len(page_texts) >= 2 and is_publisher_cover_sheet(first_page):
         year = publication_year(page_texts[1])
-    printed = printed_numbers(page_texts, number)
-    stripped_body = strip_repeated_edge_headers(page_texts, printed_pages=printed)
+    by_page = printed_numbers_by_page(page_texts, number)
+    printed = tuple(tok for toks in by_page for tok in toks)
+    cleaned_pages = strip_repeated_edge_headers_per_page(page_texts, printed_pages=printed)
+    stripped_body = "\n".join(page for page in cleaned_pages if page.strip())
     body_text = stripped_body if stripped_body != text else ""
+    page_map, index_map, total_pages = _build_page_projections(page_texts, by_page, cleaned_pages)
     return OpenedPaper(
         text,
         printed,
@@ -130,6 +161,9 @@ def open_for_citation(
         unquoted,
         year=year,
         body_text=body_text,
+        total_pages=total_pages,
+        page_index_map=MappingProxyType(index_map),
+        cleaned_page_map=MappingProxyType(page_map),
     )
 
 
@@ -141,25 +175,17 @@ def load_confined_printed_pages(
     check_symlink_chain: bool = True,
 ) -> tuple[Path, tuple[str, ...], tuple[tuple[str, ...], ...], tuple[str, ...]] | None:
     """Validate and load a PDF's printed-page metadata without writing cache or gap records."""
-    target = Path(path)
-    for check_relative in (True, False):
-        if check_symlink_chain:
-            try:
-                refuse_absolute_symlink_chain(target)
-                if check_relative and not target.is_absolute():
-                    refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
-            except OSError:
-                return None
-        if is_link(target) or target.suffix.lower() != ".pdf":
-            return None
-        if require_file and not target.is_file():
-            return None
-        if not (check_relative and essay_id):
-            break
-        allowed = research_file(essay_id, str(target))
-        if allowed is None:
-            return None
-        target = allowed
+    target = confine_pdf_path(
+        path,
+        essay_id=essay_id,
+        require_pdf_suffix=True,
+        require_file=require_file,
+        check_symlink_chain=check_symlink_chain,
+        research_file_fn=research_file,
+        workspace_root_fn=workspace_root,
+    )
+    if target is None:
+        return None
     try:
         loaded = load_pdf_pages(target, essay_id, write_cache=False, record_gaps=False)
     except OSError:
@@ -184,20 +210,7 @@ def extract_printed_page_map(
     if loaded is None:
         return {}
     _target, page_texts, by_page, cleaned_pages = loaded
-    page_map: dict[str, str] = {}
-    for page_idx, tokens in enumerate(by_page):
-        page_body = cleaned_pages[page_idx].strip() or page_texts[page_idx].strip()
-        if not page_body:
-            continue
-        for token in tokens:
-            key = token.strip()
-            if not key:
-                continue
-            existing = page_map.get(key)
-            if existing is None:
-                page_map[key] = page_body
-            elif page_body not in existing:
-                page_map[key] = f"{existing}\n{page_body}"
+    page_map, _index_map, _total_pages = _build_page_projections(page_texts, by_page, cleaned_pages)
     return page_map
 
 
@@ -216,14 +229,7 @@ def extract_printed_page_index_map_and_total(
     if loaded is None:
         return {}, 0
     _target, page_texts, by_page, cleaned_pages = loaded
-    index_map: dict[str, tuple[int, int]] = {}
-    for page_idx, tokens in enumerate(by_page):
-        char_count = len(cleaned_pages[page_idx].strip())
-        for token in tokens:
-            key = token.strip()
-            if key and key not in index_map:
-                index_map[key] = (page_idx, char_count)
-    total_pages = len(page_texts) if (index_map or any(p.strip() for p in page_texts)) else 0
+    _page_map, index_map, total_pages = _build_page_projections(page_texts, by_page, cleaned_pages)
     return index_map, total_pages
 
 

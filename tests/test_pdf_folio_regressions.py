@@ -778,3 +778,130 @@ def test_load_confined_printed_pages_and_caller_security_parity(
         "12",
     }
     assert visual_target == [alt_pdf]
+
+
+def test_pdf_io_single_fd_reader_and_opened_paper_single_pass_projections(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+    import os
+    import sys
+
+    from essay_writer.citations import pdf_io
+
+    pages = [
+        ["Quarterly Review", "10", "First body paragraph on housing supply."],
+        ["Quarterly Review", "11", "Second body paragraph on transit demand."],
+        ["Quarterly Review", "12", "Third body paragraph on zoning reform."],
+    ]
+    real_dir = tmp_path / "real"
+    real_dir.mkdir()
+    pdf_bytes = make_standard_pdf(pages)
+    pdf_path = real_dir / "paper.pdf"
+    pdf_path.write_bytes(pdf_bytes)
+    expected_sha = hashlib.sha256(pdf_bytes).hexdigest()
+
+    # 1) pdf_io.read_regular_pdf happy paths (full bytes+sha, metadata-only)
+    full = pdf_io.read_regular_pdf(
+        pdf_path,
+        require_nonempty=True,
+        require_pdf_magic=True,
+        compute_sha256=True,
+        return_bytes=True,
+    )
+    assert full.data == pdf_bytes
+    assert full.sha256 == expected_sha
+    assert full.is_pdf is True
+    assert full.stat_result.st_size == len(pdf_bytes)
+
+    meta_only = pdf_io.read_regular_pdf(
+        pdf_path,
+        require_nonempty=True,
+        require_pdf_magic=True,
+        compute_sha256=False,
+        return_bytes=False,
+    )
+    assert meta_only.data is None
+    assert meta_only.sha256 is None
+    assert meta_only.is_pdf is True
+
+    # 2) pdf_io refusals: symlink, NTFS junction, directory, FIFO, samestat TOCTOU, bad magic, size cap
+    sym_pdf = real_dir / "sym.pdf"
+    sym_pdf.symlink_to(pdf_path)
+    assert pdf_io.confine_pdf_path(sym_pdf) is None
+    with pytest.raises(OSError, match="symlink"):
+        pdf_io.read_regular_pdf(sym_pdf)
+
+    dir_pdf = real_dir / "dir.pdf"
+    dir_pdf.mkdir()
+    assert pdf_io.confine_pdf_path(dir_pdf, require_file=True) is None
+    with pytest.raises(OSError, match="regular file"):
+        pdf_io.read_regular_pdf(dir_pdf)
+
+    bad_magic_pdf = real_dir / "bad.pdf"
+    bad_magic_pdf.write_bytes(b"NOT A PDF AT ALL")
+    with pytest.raises(OSError, match="valid PDF"):
+        pdf_io.read_regular_pdf(bad_magic_pdf, require_nonempty=True, require_pdf_magic=True)
+    bad_magic_ok = pdf_io.read_regular_pdf(
+        bad_magic_pdf, require_nonempty=True, require_pdf_magic=False, compute_sha256=True
+    )
+    assert bad_magic_ok.is_pdf is False
+    assert bad_magic_ok.sha256 == hashlib.sha256(b"NOT A PDF AT ALL").hexdigest()
+
+    with pytest.raises(OSError, match="exceeds the maximum readable PDF size"):
+        pdf_io.read_regular_pdf(pdf_path, max_bytes=16)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os.path, "samestat", lambda _a, _b: False)
+        with pytest.raises(OSError, match="symlink"):
+            pdf_io.read_regular_pdf(pdf_path)
+
+    real_is_junction = getattr(Path, "is_junction", None)
+    j_norm = os.path.normcase(os.path.normpath(str(pdf_path)))
+
+    def _fake_is_junction(self: Path) -> bool:
+        if os.path.normcase(os.path.normpath(str(self))) == j_norm:
+            return True
+        return bool(real_is_junction(self)) if callable(real_is_junction) else False
+
+    with monkeypatch.context() as mp:
+        mp.setattr(Path, "is_junction", _fake_is_junction, raising=False)
+        assert pdf_io.confine_pdf_path(pdf_path) is None
+        with pytest.raises(OSError, match="symlink"):
+            pdf_io.read_regular_pdf(pdf_path)
+
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo_pdf = real_dir / "fifo.pdf"
+        os.mkfifo(fifo_pdf)
+        with pytest.raises(OSError, match="regular file"):
+            pdf_io.read_regular_pdf(fifo_pdf)
+
+    # 3) OpenedPaper exposes single-pass total_pages, page_index_map, and cleaned_page_map
+    load_calls: list[Path] = []
+    real_load = cite_open.load_pdf_pages
+
+    def _counting_load(
+        target: Path,
+        essay_id: str | None,
+        *,
+        write_cache: bool,
+        record_gaps: bool = True,
+    ) -> object:
+        load_calls.append(Path(target))
+        return real_load(target, essay_id, write_cache=write_cache, record_gaps=record_gaps)
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", _counting_load)
+    opened = open_for_citation(pdf_path, write_cache=False)
+    assert len(load_calls) == 1
+    assert opened.total_pages == 3
+    assert set(opened.page_index_map) == {"10", "11", "12"}
+    assert opened.page_index_map["10"][0] == 0
+    assert opened.page_index_map["12"][0] == 2
+    assert set(opened.cleaned_page_map) == {"10", "11", "12"}
+    assert "First body paragraph on housing supply." in opened.cleaned_page_map["10"]
+    assert "Quarterly Review" not in opened.cleaned_page_map["10"]
+
+    monkeypatch.setattr(cite_open, "load_pdf_pages", real_load)
+    assert dict(opened.page_index_map) == extract_printed_page_index_map_and_total(pdf_path)[0]
+    assert dict(opened.cleaned_page_map) == extract_printed_page_map(pdf_path)

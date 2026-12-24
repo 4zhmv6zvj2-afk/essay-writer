@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
-import os
-import stat
 from pathlib import Path
 from typing import Any
 
+from essay_writer.citations.pdf_io import (
+    MAX_PAGE_IMAGE_PDF_BYTES,
+    pdf_magic,
+    read_regular_pdf,
+)
 from essay_writer.diagnostics.incident import note
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
@@ -17,7 +20,6 @@ from essay_writer.workspace.durable import (
     replace_text,
 )
 from essay_writer.workspace.paths import (
-    is_link,
     refuse_absolute_symlink_chain,
     uploads_dir,
     work_dir,
@@ -29,15 +31,6 @@ MAX_CHOP_PARTS = 64
 MAX_BLANK_PAGE_GAPS = 64
 MAX_TOTAL_GAPS = 256
 MAX_GAPS_FILE_BYTES = 2 * 1024 * 1024
-MAX_PAGE_IMAGE_PDF_BYTES = 100 * 1024 * 1024
-
-
-def pdf_magic(body: bytes) -> bool:
-    """True when the bytes are a PDF, allowing a short BOM or whitespace prefix."""
-    if not body:
-        return False
-    window = body[:1024].lstrip(b"\xef\xbb\xbf \t\r\n\x0c\x00")
-    return window.startswith(b"%PDF-")
 
 
 def readable_pdf(data: bytes) -> bool:
@@ -287,40 +280,16 @@ def read_regular_pdf_bytes(
     max_bytes: int = MAX_PAGE_IMAGE_PDF_BYTES,
     require_nonempty: bool = False,
 ) -> bytes:
-    """Read a regular non-symlink PDF via O_NOFOLLOW and fstat within ``max_bytes``."""
-    if is_link(target):
-        raise OSError(f"{target.name} cannot be a symlink.")
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_CLOEXEC", 0)
+    """Read a regular non-symlink PDF via O_NOFOLLOW, samestat, and fstat within ``max_bytes``."""
+    result = read_regular_pdf(
+        target,
+        max_bytes=max_bytes,
+        require_nonempty=require_nonempty,
+        require_pdf_magic=False,
+        compute_sha256=False,
+        return_bytes=True,
     )
-    fd = os.open(target, flags)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError(f"{target.name} must be a regular file.")
-        if require_nonempty and st.st_size <= 0:
-            raise OSError(f"{target.name} is empty.")
-        if st.st_size > max_bytes:
-            raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise OSError(f"{target.name} exceeds the maximum readable PDF size.")
-            chunks.append(chunk)
-        if require_nonempty and total == 0:
-            raise OSError(f"{target.name} is empty.")
-        return b"".join(chunks)
-    finally:
-        os.close(fd)
+    return b"" if result.data is None else result.data
 
 
 def _format_part_limit(limit: int) -> str:
