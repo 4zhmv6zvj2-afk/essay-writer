@@ -285,7 +285,7 @@ def validate_member_name(
         max_name_bytes is not None
         and len(name.encode("utf-8", errors="surrogatepass")) > max_name_bytes
     ):
-        raise ZipGuardError("name-too-long", "Archive contains an oversized entry name.")
+        raise ZipGuardError("name-too-long", "Archive contains an oversized ZIP member name.")
     has_slash = name.endswith("/")
     effective_dir = has_slash if is_dir is None else is_dir
     trimmed = name[:-1] if (effective_dir and has_slash) else name
@@ -380,7 +380,7 @@ def _check_member_bounds(
     if member_bytes < 0:
         raise ZipGuardError("invalid-size", "Archive contains an invalid entry size.")
     if member_cap is not None and member_bytes > member_cap:
-        raise ZipGuardError("member-too-large", "Archive member exceeds maximum size limit.")
+        raise ZipGuardError("member-too-large", "Oversized ZIP member exceeds size limit.")
     if total_bytes > max_total:
         raise ZipGuardError("uncompressed-too-large", "Archive exceeds decompressed size limit.")
 
