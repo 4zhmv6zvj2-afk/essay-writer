@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import errno
 import io
-import os
-import posixpath
 import re
-import stat
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,7 +11,21 @@ from typing import Any, Final
 
 from lxml import etree
 
-from essay_writer.workspace.paths import refuse_absolute_symlink_chain
+from essay_writer.workspace.zip_guard import (
+    ZipGuardError,
+    ZipPolicy,
+    ZipReadBudget,
+    check_compression_ratio,
+    find_safe_zip_member,
+    iter_zip_member_chunks,
+    read_file_bytes_bounded,
+    safe_member_name,
+    validate_member_name,
+    validate_zip_members,
+)
+from essay_writer.workspace.zip_guard import (
+    read_zip_member_bounded as _read_zip_member_bounded,
+)
 
 MAX_DOCX_FILE_BYTES: Final[int] = 50 * 1024 * 1024
 MAX_DOCX_ENTRIES: Final[int] = 2_000
@@ -61,7 +71,6 @@ _UNSAFE_XML_WIDE_PATTERNS: Final[tuple[re.Pattern[bytes], ...]] = tuple(
     for enc in ("utf-16le", "utf-16be", "utf-32le", "utf-32be")
 )
 _UNSAFE_XML_TAIL_BYTES: Final[int] = 64
-_WINDOWS_DRIVE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z]:")
 _XML_EXTS: Final[tuple[str, ...]] = (".xml", ".rels", ".vml")
 _XML_BOMS: Final[tuple[bytes, ...]] = (
     b"\xef\xbb\xbf",
@@ -72,18 +81,29 @@ _XML_BOMS: Final[tuple[bytes, ...]] = (
 )
 
 
+def _docx_zip_policy(file_limit: int = MAX_DOCX_FILE_BYTES) -> ZipPolicy:
+    return ZipPolicy(
+        max_archive_bytes=file_limit,
+        max_entries=MAX_DOCX_ENTRIES,
+        max_total_uncompressed=MAX_DOCX_TOTAL_UNCOMPRESSED,
+        max_member_bytes=MAX_DOCX_MEMBER_BYTES,
+        max_member_name_bytes=MAX_DOCX_MEMBER_NAME_BYTES,
+        max_compression_ratio=MAX_DOCX_COMPRESSION_RATIO,
+        min_ratio_check_bytes=MIN_COMPRESSION_RATIO_CHECK_BYTES,
+        allow_directories=True,
+        check_symlink_ancestors=True,
+        enforce_windows_safe_names=False,
+        forbid_hidden_segments=False,
+        forbid_trailing_slash_exts=_XML_EXTS,
+        verify_declared_size=False,
+    )
+
+
 def _is_xml_content_type(content_type: str) -> bool:
     folded = content_type.strip().casefold()
     if not folded or folded.startswith("image/"):
         return False
     return folded.endswith("+xml") or folded in {"application/xml", "text/xml"}
-
-
-def _safe_zip_member_name(info: zipfile.ZipInfo) -> str | None:
-    """Return the ZIP entry name only if ``orig_filename`` matches ``filename`` and is safe."""
-    orig = getattr(info, "orig_filename", None)
-    raw = orig if isinstance(orig, str) else info.filename
-    return None if raw != info.filename or is_unsafe_zip_member_name(raw) else raw
 
 
 def _xml_parts_from_content_types(
@@ -96,16 +116,18 @@ def _xml_parts_from_content_types(
         (
             info
             for info in infos
-            if (safe := _safe_zip_member_name(info)) is not None
+            if (safe := safe_member_name(info, forbid_trailing_slash_exts=_XML_EXTS)) is not None
             and safe.casefold() == "[content_types].xml"
         ),
         None,
     )
-    if ct_info is None or stat.S_ISLNK(ct_info.external_attr >> 16):
+    if ct_info is None:
         return set(), ()
     if ct_info.file_size > MAX_DOCX_RELS_BYTES:
         raise ValueError("Word document content types exceed size limit.")
-    _check_compression_ratio(ct_info.file_size, ct_info.compress_size, archive_len)
+    check_compression_ratio(
+        ct_info.file_size, ct_info.compress_size, archive_len, _docx_zip_policy()
+    )
     raw = read_zip_member_bounded(archive, ct_info, MAX_DOCX_RELS_BYTES)
     if has_unsafe_xml_decl(raw):
         raise ValueError("Word document contains disallowed XML declarations.")
@@ -123,8 +145,14 @@ def _xml_parts_from_content_types(
             continue
         if tag == "Override" or tag.endswith("}Override"):
             part = (elem.get("PartName") or "").lstrip("/")
-            if part and not is_unsafe_zip_member_name(part):
-                part_names.add(posixpath.normpath(part.rstrip("/")).casefold())
+            if part:
+                try:
+                    norm_key, _parts = validate_member_name(
+                        part, forbid_trailing_slash_exts=_XML_EXTS
+                    )
+                except ZipGuardError:
+                    continue
+                part_names.add(norm_key)
         elif tag == "Default" or tag.endswith("}Default"):
             ext = (elem.get("Extension") or "").strip().lstrip(".").casefold()
             if ext:
@@ -159,18 +187,7 @@ def read_zip_member_bounded(
     max_bytes: int,
 ) -> bytes:
     """Read one ZIP member in bounded chunks, raising ValueError if it exceeds max_bytes."""
-    chunks: list[bytes] = []
-    total = 0
-    with archive.open(name, "r") as handle:
-        while True:
-            chunk = handle.read(65536)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError(f"Word ZIP member {name!r} exceeds {max_bytes} bytes.")
-            chunks.append(chunk)
-    return b"".join(chunks)
+    return _read_zip_member_bounded(archive, name, max_bytes=max_bytes)
 
 
 def has_unsafe_xml_decl(raw: bytes) -> bool:
@@ -203,39 +220,9 @@ def parse_xml_safe(raw: bytes) -> Any | None:
     return root
 
 
-def is_unsafe_zip_member_name(name: str) -> bool:
-    """True when a ZIP member name contains traversal, empty/dot segments, or non-POSIX paths."""
-    if not name or name != name.strip() or "\x00" in name:
-        return True
-    if name.startswith(("/", "\\")) or "\\" in name:
-        return True
-    if _WINDOWS_DRIVE_RE.match(name) is not None:
-        return True
-    stripped = name[:-1] if name.endswith("/") else name
-    if not stripped:
-        return True
-    if name.endswith("/") and stripped.rstrip(" \t\r\n/.").casefold().endswith(_XML_EXTS):
-        return True
-    return any(
-        part in ("", ".", "..") or part != part.strip() or part.endswith(".")
-        for part in stripped.split("/")
-    )
-
-
 def find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
     """Locate a safe ZIP member by exact path first, then case-insensitive normalized path."""
-    names = archive.namelist()
-    if target_path in names:
-        info = archive.getinfo(target_path)
-        if not stat.S_ISLNK(info.external_attr >> 16) and _safe_zip_member_name(info) is not None:
-            return target_path
-        return None
-    target_folded = target_path.lstrip("/").casefold()
-    for info in archive.infolist():
-        safe = None if stat.S_ISLNK(info.external_attr >> 16) else _safe_zip_member_name(info)
-        if safe is not None and safe.casefold() == target_folded:
-            return safe
-    return None
+    return find_safe_zip_member(archive, target_path, forbid_trailing_slash_exts=_XML_EXTS)
 
 
 def _validate_rels_payload(rels_bytes: bytes, remaining_entries: int) -> int:
@@ -268,61 +255,10 @@ def _validate_rels_payload(rels_bytes: bytes, remaining_entries: int) -> int:
     return count
 
 
-def _check_compression_ratio(
-    uncompressed_size: int,
-    compress_size: int,
-    archive_len: int,
-) -> None:
-    if compress_size > archive_len:
-        raise ValueError("Word document contains an invalid ZIP compression header.")
-    if uncompressed_size > MIN_COMPRESSION_RATIO_CHECK_BYTES and (
-        compress_size <= 0 or uncompressed_size > compress_size * MAX_DOCX_COMPRESSION_RATIO
-    ):
-        raise ValueError("Word document contains a suspiciously compressed ZIP member.")
-
-
 def read_docx_bytes_bounded(path: Path, *, max_bytes: int | None = None) -> bytes:
     """Read a Word document file once without following symlinks into bounded bytes."""
     file_limit = MAX_DOCX_FILE_BYTES if max_bytes is None else max_bytes
-    source = Path(path)
-    try:
-        refuse_absolute_symlink_chain(source)
-        if not source.is_absolute():
-            refuse_absolute_symlink_chain(Path.cwd())
-    except OSError as exc:
-        raise ValueError("Word document must not be a symlink.") from exc
-    flags = os.O_RDONLY
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    flags |= getattr(os, "O_BINARY", 0)
-    try:
-        fd = os.open(source, flags)
-    except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise ValueError("Word document must not be a symlink.") from exc
-        raise
-    chunks: list[bytes] = []
-    total = 0
-    limit = file_limit + 1
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise ValueError("Word document must be a regular file.")
-        if st.st_size > file_limit:
-            raise ValueError("Word document exceeds size limit.")
-        while total < limit:
-            chunk = os.read(fd, min(65536, limit - total))
-            if not chunk:
-                break
-            total += len(chunk)
-            chunks.append(chunk)
-    finally:
-        os.close(fd)
-    if total > file_limit:
-        raise ValueError("Word document exceeds size limit.")
-    return b"".join(chunks)
+    return read_file_bytes_bounded(Path(path), max_bytes=file_limit, check_symlink_ancestors=True)
 
 
 def validate_docx_archive(
@@ -339,78 +275,47 @@ def validate_docx_archive(
     else:
         raw_bytes = read_docx_bytes_bounded(Path(source), max_bytes=file_limit)
     archive_len = len(raw_bytes)
+    policy = _docx_zip_policy(file_limit)
     with zipfile.ZipFile(io.BytesIO(raw_bytes), "r") as archive:
-        infos = archive.infolist()
-        if len(infos) > MAX_DOCX_ENTRIES:
-            raise ValueError("Word document has too many ZIP members.")
-        ct_xml_parts, ct_xml_exts = _xml_parts_from_content_types(archive, infos, archive_len)
-        total = 0
+        validated = validate_zip_members(archive, policy=policy, archive_len=archive_len)
+        ct_xml_parts, ct_xml_exts = _xml_parts_from_content_types(
+            archive, [item.info for item in validated], archive_len
+        )
+        budget = ZipReadBudget(archive_len=archive_len, policy=policy)
         rels_total_bytes = 0
         rels_total_entries = 0
-        seen_names: set[str] = set()
-        for info in infos:
-            if stat.S_ISLNK(info.external_attr >> 16):
-                raise ValueError("Word document must not contain symlink ZIP members.")
-            raw_name = _safe_zip_member_name(info)
-            if raw_name is None:
-                raise ValueError("Word document contains an unsafe ZIP member path.")
-            norm_name = posixpath.normpath(raw_name.rstrip("/")).casefold()
-            if norm_name in seen_names:
-                raise ValueError("Word document contains duplicate ZIP member names.")
-            seen_names.add(norm_name)
-            if len(raw_name.encode("utf-8", errors="surrogatepass")) > MAX_DOCX_MEMBER_NAME_BYTES:
-                raise ValueError("Word document contains an oversized ZIP member name.")
-            if info.file_size > MAX_DOCX_MEMBER_BYTES:
-                raise ValueError("Word document contains an oversized ZIP member.")
-            _check_compression_ratio(info.file_size, info.compress_size, archive_len)
-            folded_trimmed = raw_name.rstrip().rstrip("/").casefold()
+        for item in validated:
+            folded_trimmed = item.name.rstrip().rstrip("/").casefold()
             is_rels = folded_trimmed.endswith(".rels")
             is_xml = (
                 is_rels
                 or folded_trimmed.endswith(_XML_EXTS)
-                or norm_name in ct_xml_parts
+                or item.norm_key in ct_xml_parts
                 or (bool(ct_xml_exts) and folded_trimmed.endswith(ct_xml_exts))
             )
-            if is_rels and info.file_size > MAX_DOCX_RELS_BYTES:
+            if is_rels and item.info.file_size > MAX_DOCX_RELS_BYTES:
                 raise ValueError("Word document relationships exceed size limit.")
-            member_total = 0
             rels_chunks: list[bytes] = []
             xml_tail = b""
             sniff_decided = is_xml
             first_chunk = True
-            with archive.open(info, "r") as handle:
-                while True:
-                    chunk = handle.read(65536)
-                    if not chunk:
-                        break
-                    if not sniff_decided:
-                        sniff = _sniff_xml_lead(chunk, strip_bom=first_chunk)
-                        if sniff is not None:
-                            sniff_decided = True
-                            is_xml = sniff
-                    first_chunk = False
-                    member_total += len(chunk)
-                    total += len(chunk)
-                    if member_total > MAX_DOCX_MEMBER_BYTES or total > MAX_DOCX_TOTAL_UNCOMPRESSED:
-                        raise ValueError("Word document uncompressed size exceeds limit.")
-                    _check_compression_ratio(member_total, info.compress_size, archive_len)
-                    if (
-                        total > MIN_COMPRESSION_RATIO_CHECK_BYTES
-                        and total > max(archive_len, 1) * MAX_DOCX_COMPRESSION_RATIO
-                    ):
-                        raise ValueError(
-                            "Word document contains a suspiciously compressed archive."
-                        )
-                    if is_xml:
-                        window = xml_tail + chunk
-                        if has_unsafe_xml_decl(window):
-                            raise ValueError("Word document contains disallowed XML declarations.")
-                        xml_tail = window[-_UNSAFE_XML_TAIL_BYTES:]
-                    if is_rels:
-                        rels_total_bytes += len(chunk)
-                        if rels_total_bytes > MAX_DOCX_RELS_BYTES:
-                            raise ValueError("Word document relationships exceed size limit.")
-                        rels_chunks.append(chunk)
+            for chunk in iter_zip_member_chunks(archive, item.info, budget=budget):
+                if not sniff_decided:
+                    sniff = _sniff_xml_lead(chunk, strip_bom=first_chunk)
+                    if sniff is not None:
+                        sniff_decided = True
+                        is_xml = sniff
+                first_chunk = False
+                if is_xml:
+                    window = xml_tail + chunk
+                    if has_unsafe_xml_decl(window):
+                        raise ValueError("Word document contains disallowed XML declarations.")
+                    xml_tail = window[-_UNSAFE_XML_TAIL_BYTES:]
+                if is_rels:
+                    rels_total_bytes += len(chunk)
+                    if rels_total_bytes > MAX_DOCX_RELS_BYTES:
+                        raise ValueError("Word document relationships exceed size limit.")
+                    rels_chunks.append(chunk)
             if is_rels:
                 rels_total_entries += _validate_rels_payload(
                     b"".join(rels_chunks),
