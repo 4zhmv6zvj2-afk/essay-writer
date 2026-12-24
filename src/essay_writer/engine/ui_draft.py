@@ -63,6 +63,7 @@ from essay_writer.domain.manuscript_codec import (
 )
 from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
 from essay_writer.engine.gates import count_manuscript_word_breakdown
+from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
 from essay_writer.engine.ui_action_common import (
     UiActionError,
     validate_writable_essay_core,
@@ -70,7 +71,6 @@ from essay_writer.engine.ui_action_common import (
 from essay_writer.engine.ui_sources import (
     DiscoveredProject,
     discover_projects_readonly,
-    fast_db_phase,
     pick_default_project,
     project_title,
     validate_explicit_essay_id,
@@ -473,35 +473,17 @@ def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
 
     def _read() -> DraftSnapshot:
         with ro_store._readonly_snapshot():
-            contract = ro_store.load_contract()
-            evidence = ro_store.load_evidence()
-            claim_graph = ro_store.load_claim_graph()
-            manuscript = ro_store.load_latest_manuscript()
-            verdict = ro_store.load_latest_review_verdict()
-            version_archived = ro_store.is_version_archived()
-            plan_approved = ro_store.is_plan_approved()
-            cur_sha = manuscript.ir_sha256 if manuscript is not None else ""
-            draft_approved = bool(cur_sha and ro_store.is_draft_approved_for_compile(cur_sha))
-            is_compiled = bool(cur_sha and ro_store.is_compiled_for(cur_sha))
-            phase = fast_db_phase(
-                ro_store,
-                version_archived=version_archived,
-                contract=contract,
-                evidence=evidence,
-                claim_graph=claim_graph,
-                manuscript=manuscript,
-                plan_approved=plan_approved,
-            )
+            snap = load_sequence_snapshot(ro_store, include_profile=False)
             return DraftSnapshot(
-                contract=contract,
-                evidence=evidence,
-                claim_graph=claim_graph,
-                manuscript=manuscript,
-                verdict=verdict,
-                draft_approved=draft_approved,
-                is_compiled=is_compiled,
-                version_archived=version_archived,
-                phase=phase,
+                contract=snap.contract,
+                evidence=snap.evidence,
+                claim_graph=snap.claim_graph,
+                manuscript=snap.manuscript,
+                verdict=snap.latest_verdict,
+                draft_approved=snap.draft_approved_for_compile,
+                is_compiled=snap.compiled,
+                version_archived=snap.version_archived,
+                phase=derive_phase(snap).value,
             )
 
     return run_readonly_safe(_read)

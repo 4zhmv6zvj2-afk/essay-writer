@@ -213,9 +213,8 @@ def inspect_for_review(
         or evaluation.loaded_evidence is None
     ):
         raise ValueError(f"No saved manuscript found for review in sequence {essay_id!r}.")
-    with ro_store.read_snapshot():
-        prior_verdict = ro_store.load_latest_review_verdict()
-        seq_archived_db = ro_store.is_version_archived() if semantic_live else False
+    prior_verdict = evaluation.snapshot.latest_verdict
+    seq_archived_db = evaluation.snapshot.version_archived if semantic_live else False
 
     manuscript = evaluation.manuscript
     contract = evaluation.contract

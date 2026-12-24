@@ -47,6 +47,7 @@ from essay_writer.engine.evidence_verify import (
     resolve_verified_pdf_uri,
 )
 from essay_writer.engine.gates import count_manuscript_words
+from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
 from essay_writer.engine.ui_delete_archived import (
     ArchivedTrashError,
     compute_archived_trash_plan,
@@ -148,52 +149,6 @@ def validate_explicit_essay_id(raw: str) -> str:
 
 
 _validate_explicit_essay_id = validate_explicit_essay_id
-
-
-def fast_db_phase(
-    ro_store: SequenceStore,
-    *,
-    version_archived: bool,
-    contract: AssignmentContract | None,
-    evidence: EvidenceCatalog | None,
-    claim_graph: ClaimGraph | None,
-    manuscript: ManuscriptIR | None,
-    plan_approved: bool | None = None,
-    draft_approved: bool | None = None,
-    is_compiled: bool | None = None,
-) -> str:
-    """Derive a fast DB-only phase string without PDF extraction or gate evaluation."""
-    if version_archived:
-        return "COMPLETE"
-    if contract is None or ro_store.is_contract_reopen_required():
-        return "INGEST_CONTRACT"
-    resolved_plan_approved = ro_store.is_plan_approved() if plan_approved is None else plan_approved
-    if evidence is None or claim_graph is None or not resolved_plan_approved:
-        return "EVIDENCE_GRAPH"
-    if ro_store.is_drafting_reopen_required() or manuscript is None:
-        return "MICRO_SHEET_AND_DRAFTING"
-    planned_ids = {node.section_id for node in claim_graph.nodes if node.section_id}
-    drafted_ids = {sec.section_id for sec in manuscript.sections if sec.section_id}
-    if planned_ids and any(sid not in drafted_ids for sid in planned_ids):
-        return "MICRO_SHEET_AND_DRAFTING"
-    if not planned_ids and not drafted_ids:
-        return "MICRO_SHEET_AND_DRAFTING"
-    resolved_compiled = (
-        ro_store.is_compiled_for(manuscript.ir_sha256) if is_compiled is None else is_compiled
-    )
-    if resolved_compiled:
-        return "COMPLETE"
-    resolved_draft_approved = (
-        ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
-        if draft_approved is None
-        else draft_approved
-    )
-    if resolved_draft_approved:
-        return "COMPILE"
-    return "VERIFY_AND_REVISE"
-
-
-_fast_db_phase = fast_db_phase
 
 
 def project_title(manuscript: ManuscriptIR | None, contract: AssignmentContract | None) -> str:
@@ -305,20 +260,13 @@ def discover_projects_readonly() -> list[DiscoveredProject]:
                 s: SequenceStore = ro_store,
             ) -> tuple[bool, str, AssignmentContract | None, ManuscriptIR | None]:
                 with s._readonly_snapshot():
-                    version_archived = s.is_version_archived()
-                    contract = s.load_contract()
-                    evidence = s.load_evidence()
-                    claim_graph = s.load_claim_graph()
-                    ms = s.load_latest_manuscript()
-                    fast_phase = _fast_db_phase(
-                        s,
-                        version_archived=version_archived,
-                        contract=contract,
-                        evidence=evidence,
-                        claim_graph=claim_graph,
-                        manuscript=ms,
+                    snap = load_sequence_snapshot(s, include_profile=False)
+                    return (
+                        snap.version_archived,
+                        derive_phase(snap).value,
+                        snap.contract,
+                        snap.manuscript,
                     )
-                    return version_archived, fast_phase, contract, ms
 
             version_archived, phase, contract, ms = run_readonly_safe(_read_meta)
         except (OSError, ValueError):
@@ -972,11 +920,12 @@ def _read_selected_snapshot(
 
     def _read() -> _SelectedSnapshot:
         with ro_store._readonly_snapshot():
-            contract = ro_store.load_contract()
-            evidence = ro_store.load_evidence()
-            claim_graph = ro_store.load_claim_graph()
-            manuscript = ro_store.load_latest_manuscript()
-            version_archived = ro_store.is_version_archived()
+            snap = load_sequence_snapshot(ro_store, include_profile=False)
+            contract = snap.contract
+            evidence = snap.evidence
+            claim_graph = snap.claim_graph
+            manuscript = snap.manuscript
+            version_archived = snap.version_archived
             provenance_events = ro_store.list_provenance_tail(MAX_ACTIVITY_PROVENANCE_EVENTS)
             rev_rows = ro_store.list_manuscript_revisions(tail_limit=MAX_ACTIVITY_REVISIONS)
             revisions: list[dict[str, Any]] = []
@@ -998,34 +947,16 @@ def _read_selected_snapshot(
                     )
             review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
             verdict = review_verdicts[-1] if review_verdicts else None
-            plan_approved = ro_store.is_plan_approved()
-            if manuscript is not None:
-                draft_approved = ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
-                is_compiled = ro_store.is_compiled_for(manuscript.ir_sha256)
-                raw_deliverables = (
-                    ro_store.load_compiled_deliverables(manuscript.ir_sha256) if is_compiled else {}
-                )
-                deliverable_hashes = (
-                    ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
-                    if is_compiled
-                    else {}
-                )
-            else:
-                draft_approved = False
-                is_compiled = False
-                raw_deliverables = {}
-                deliverable_hashes = {}
-            phase = _fast_db_phase(
-                ro_store,
-                version_archived=version_archived,
-                contract=contract,
-                evidence=evidence,
-                claim_graph=claim_graph,
-                manuscript=manuscript,
-                plan_approved=plan_approved,
-                draft_approved=draft_approved,
-                is_compiled=is_compiled,
+            plan_approved = snap.plan_approved
+            draft_approved = snap.draft_approved_for_compile
+            is_compiled = snap.compiled
+            raw_deliverables = dict(snap.compiled_deliverables) if is_compiled else {}
+            deliverable_hashes = (
+                ro_store.load_compiled_deliverable_hashes(manuscript.ir_sha256)
+                if manuscript is not None and is_compiled
+                else {}
             )
+            phase = derive_phase(snap).value
             return _SelectedSnapshot(
                 contract=contract,
                 evidence=evidence,

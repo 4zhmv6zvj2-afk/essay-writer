@@ -553,11 +553,7 @@ def _action_gates(ctx: _DraftContext) -> types.CallToolResult:
         ok=True,
         summary=summary,
         essay_id=ctx.seq_id,
-        phase=compute_phase(
-            ctx.store,
-            word_count_acknowledged=evaluation.word_count_acknowledged,
-            evaluation=evaluation,
-        ).value,
+        phase=evaluation.phase.value,
         data={"gate_report": report.to_dict()},
     )
 

@@ -435,7 +435,7 @@ def test_invariant_1_and_3_compile_gate_soundness_and_restart_equivalence(
                 saw_invalidation = True
             saw_ready = saw_ready or compile_ready
 
-            phase_live = compute_phase(store, evaluation=ev)
+            phase_live = ev.phase
             phase_reopened = compute_phase(SequenceStore(seq_id, db_path=store.db_path))
             assert phase_live is phase_reopened, (
                 f"Restart mismatch {ctx_msg}: {phase_live} != {phase_reopened}"

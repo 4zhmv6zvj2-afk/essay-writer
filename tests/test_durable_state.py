@@ -561,12 +561,11 @@ def test_read_snapshot_reentrant_guards_and_missing_db(
             assert row == ("v2",)
     assert connect_calls == 2
 
-    # Pure-read entry points use bounded SQLite read connections per call
-    # (resume_status releases its snapshot before calling compute_phase).
+    # Pure-read entry points use at most one SQLite read connection per call.
     for fn, expected in (
         (evaluate_sequence, 1),
         (compute_phase, 1),
-        (resume_status, 2),
+        (resume_status, 1),
     ):
         connect_calls = 0
         fn(store)
@@ -588,13 +587,14 @@ def test_read_snapshot_released_before_disk_and_gates(
         EvidenceCatalog,
         EvidenceSpanRef,
         ManuscriptIR,
+        ReviewVerdict,
         RubricRow,
         SectionIR,
         SentenceUnit,
         StylometricProfile,
         WordBand,
     )
-    from essay_writer.engine import fsm, reviewer, sequence_eval
+    from essay_writer.engine import compiler, fsm, reviewer, sequence_eval
     from essay_writer.engine.evidence_verify import LoadedEvidenceTexts
     from essay_writer.engine.evidence_verify import evidence_files_fingerprint as real_fp
     from essay_writer.engine.evidence_verify import load_verified_source_texts as real_load_texts
@@ -654,7 +654,7 @@ def test_read_snapshot_released_before_disk_and_gates(
         )
     )
     store.set_writing_sheet_status("skipped")
-    store.save_manuscript(
+    saved_ms = store.save_manuscript(
         ManuscriptIR(
             sequence_id=seq,
             revision=1,
@@ -671,6 +671,15 @@ def test_read_snapshot_released_before_disk_and_gates(
                     ),
                 ),
             ),
+        )
+    )
+    store.save_review_verdict(
+        ReviewVerdict(
+            ir_sha256=saved_ms.ir_sha256,
+            passed=True,
+            rubric_rows=(),
+            craft_findings=(),
+            revision_tickets=(),
         )
     )
 
@@ -705,7 +714,6 @@ def test_read_snapshot_released_before_disk_and_gates(
         return real_gates(*args, **kwargs)
 
     monkeypatch.setattr(sequence_eval, "evidence_files_fingerprint", wrapped_fp)
-    monkeypatch.setattr(fsm, "evidence_files_fingerprint", wrapped_fp)
     monkeypatch.setattr(sequence_eval, "load_verified_source_texts", wrapped_load_texts)
     monkeypatch.setattr(sequence_eval, "run_unified_gates", wrapped_gates)
 
@@ -719,15 +727,22 @@ def test_read_snapshot_released_before_disk_and_gates(
 
     monkeypatch.setattr("essay_writer.store.sequence_db.sqlite3.connect", counting_connect)
 
+    def _run_verify_ready() -> None:
+        try:
+            compiler.verify_ready_for_compile(store, require_student_approval=False)
+        except compiler.CompileError as exc:
+            assert exc.code == "gate-blockers"
+
     cases = (
         ("evaluate_sequence", lambda: sequence_eval.evaluate_sequence(store), 1),
-        ("compute_phase", lambda: fsm.compute_phase(store), 2),
-        ("resume_status", lambda: fsm.resume_status(store), 3),
+        ("compute_phase", lambda: fsm.compute_phase(store), 1),
+        ("resume_status", lambda: fsm.resume_status(store), 1),
         (
             "inspect_for_review",
             lambda: reviewer.inspect_for_review(seq, db_path=db_path),
-            2,
+            1,
         ),
+        ("verify_ready_for_compile", _run_verify_ready, 1),
     )
     for name, call, max_connects in cases:
         events.clear()
