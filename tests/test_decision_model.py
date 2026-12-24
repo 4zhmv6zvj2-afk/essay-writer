@@ -7,6 +7,7 @@ import os
 import stat
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -2721,3 +2722,450 @@ def test_openrouter_timeout_stops_and_retired_400_falls_through() -> None:
     res = rt_retired.evaluate_decisions_with_meta("passage", q)
     assert res is not None and res[2] == "vendor/free-b:free"
     assert retired_models == ["vendor/free-a:free", "vendor/free-b:free"]
+
+
+def test_openrouter_rate_limit_header_and_probe_message_parsers() -> None:
+    from decision_model.openrouter_catalog import parse_openrouter_key_free_daily_requests
+    from decision_model.openrouter_limits import (
+        MAX_OPENROUTER_FREE_EXHAUSTED_TTL_SECONDS,
+        format_openrouter_probe_message,
+        parse_rate_limit_remaining,
+        parse_rate_limit_reset_seconds,
+    )
+    from decision_model.types import MAX_RESPONSE_BYTES
+
+    assert parse_rate_limit_remaining(None) is None
+    assert parse_rate_limit_remaining({}) is None
+    assert parse_rate_limit_remaining({"x-ratelimit-remaining": "0"}) == 0
+    assert parse_rate_limit_remaining({"X-RateLimit-Remaining": "12"}) == 12
+    assert parse_rate_limit_remaining({"X-RateLimit-Remaining": "-1"}) is None
+    assert parse_rate_limit_remaining({"X-RateLimit-Remaining": "1.5"}) is None
+    assert parse_rate_limit_remaining({"X-RateLimit-Remaining": "\u0660"}) is None
+    assert parse_rate_limit_remaining({"X-RateLimit-Remaining": "9" * 33}) is None
+
+    wall = 1_700_000_100.0
+    assert parse_rate_limit_reset_seconds(None, wall_time=wall) is None
+    assert parse_rate_limit_reset_seconds(
+        {"x-ratelimit-reset": str(int((wall + 45) * 1000))}, wall_time=wall
+    ) == pytest.approx(45.0)
+    assert parse_rate_limit_reset_seconds(
+        {"X-RateLimit-Reset": str(int(wall + 120))}, wall_time=wall
+    ) == pytest.approx(120.0)
+    assert parse_rate_limit_reset_seconds(
+        {"X-RateLimit-Reset": "90"}, wall_time=wall
+    ) == pytest.approx(90.0)
+    assert (
+        parse_rate_limit_reset_seconds({"X-RateLimit-Reset": str(int(wall - 10))}, wall_time=wall)
+        is None
+    )
+    assert parse_rate_limit_reset_seconds({"X-RateLimit-Reset": "0"}, wall_time=wall) is None
+    assert parse_rate_limit_reset_seconds({"X-RateLimit-Reset": "-5"}, wall_time=wall) is None
+    assert parse_rate_limit_reset_seconds({"X-RateLimit-Reset": "1_000"}, wall_time=wall) is None
+    assert parse_rate_limit_reset_seconds({"X-RateLimit-Reset": "\u0665"}, wall_time=wall) is None
+    assert parse_rate_limit_reset_seconds({"X-RateLimit-Reset": "abc"}, wall_time=wall) is None
+    assert (
+        parse_rate_limit_reset_seconds(
+            {"X-RateLimit-Reset": str(int(wall + 200_000))}, wall_time=wall
+        )
+        == MAX_OPENROUTER_FREE_EXHAUSTED_TTL_SECONDS
+    )
+
+    assert (
+        parse_openrouter_key_free_daily_requests(b'{"data":{"free_model_daily_requests":37}}') == 37
+    )
+    assert (
+        parse_openrouter_key_free_daily_requests(b'{"data":{"free_model_daily_requests":0}}') == 0
+    )
+    assert parse_openrouter_key_free_daily_requests(b'{"data":{}}') is None
+    assert (
+        parse_openrouter_key_free_daily_requests(b'{"data":{"free_model_daily_requests":null}}')
+        is None
+    )
+    assert (
+        parse_openrouter_key_free_daily_requests(b'{"data":{"free_model_daily_requests":true}}')
+        is None
+    )
+    assert (
+        parse_openrouter_key_free_daily_requests(b'{"data":{"free_model_daily_requests":3.5}}')
+        is None
+    )
+    assert (
+        parse_openrouter_key_free_daily_requests(b'{"data":{"free_model_daily_requests":-1}}')
+        is None
+    )
+    assert parse_openrouter_key_free_daily_requests(b"not-json") is None
+    assert parse_openrouter_key_free_daily_requests(b" " * (MAX_RESPONSE_BYTES + 1)) is None
+
+    label = "OpenRouter API key"
+    assert (
+        format_openrouter_probe_message(label, b'{"data":{"free_model_daily_requests":37}}')
+        == "OpenRouter API key worked. 37 free requests left today."
+    )
+    assert (
+        format_openrouter_probe_message(label, b'{"data":{"free_model_daily_requests":1}}')
+        == "OpenRouter API key worked. 1 free request left today."
+    )
+    assert (
+        format_openrouter_probe_message(label, b'{"data":{"free_model_daily_requests":0}}')
+        == "OpenRouter API key worked, though your free request limit is currently reached."
+    )
+    assert format_openrouter_probe_message(label, None) == "OpenRouter API key worked."
+    assert format_openrouter_probe_message(label, b"{}") == "OpenRouter API key worked."
+
+
+def test_openrouter_account_exhausted_429_latches_and_skips_remaining_free_models() -> None:
+    from decision_model.types import (
+        OPENROUTER_CREDITS_URL,
+        OPENROUTER_KEY_URL,
+        OPENROUTER_MODELS_URL,
+        AdcAuthorizedUser,
+    )
+
+    four_free_catalog = json.dumps(
+        {
+            "data": [
+                {"id": f"vendor/free-{i}:free", "pricing": {"prompt": "0", "completion": "0"}}
+                for i in range(1, 5)
+            ]
+            + [{"id": "vendor/paid-1", "pricing": {"prompt": "0.001", "completion": "0.001"}}]
+        }
+    ).encode("utf-8")
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    # 1. $0 account: 429 with X-RateLimit-Remaining: 0 tries only model 1, latches until reset,
+    # emits plain-English fallback message, and clears after reset / key rotation / clear_state().
+    clock = _FakeClock(start=100.0)
+    reset_at_ms = str(int((clock.wall_time() + 120.0) * 1000))
+    posted: list[str] = []
+
+    def exhausted_zero_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=four_free_catalog)
+        if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
+            return TransportResponse(status=200, headers={}, body=b'{"data":{"is_free_tier":true}}')
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        posted.append(model)
+        if model == "vendor/paid-1":
+            raise AssertionError("Paid model must not be called on $0 account")
+        return TransportResponse(
+            status=429,
+            headers={
+                "X-RateLimit-Remaining": "0",
+                "X-RateLimit-Reset": reset_at_ms,
+            },
+            body=b'{"error":"daily free quota reached"}',
+        )
+
+    broker = StaticCredentialBroker(
+        api_keys={"openrouter": _fake_or_key("exh-zero")},
+        provider_preference="openrouter",
+    )
+    rt = DecisionRuntime(
+        credentials=broker,
+        transport=_StubTransport(exhausted_zero_handler),
+        clock=clock,
+        sleeper=clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    outcomes: list[str] = []
+    tracker = DecisionFallbackTracker()
+    assert (
+        rt.evaluate_decisions_with_meta(
+            "passage", q, outcomes_out=outcomes, fallback_tracker=tracker
+        )
+        is None
+    )
+    assert posted == ["vendor/free-1:free"]
+    assert clock.sleeps == []
+    assert outcomes == ["free_quota_exhausted"]
+    assert tracker.build_hint() == {
+        "provider": "openrouter",
+        "reason": (
+            "OpenRouter's free request limit was reached, "
+            "so Essay Writer used the built-in checker instead."
+        ),
+        "backup_used": None,
+        "fallback_to_local": True,
+    }
+
+    # Before reset: zero /decisions POSTs.
+    posted.clear()
+    outcomes_warm: list[str] = []
+    assert rt.evaluate_decisions_with_meta("passage", q, outcomes_out=outcomes_warm) is None
+    assert posted == []
+    assert outcomes_warm == ["free_quota_exhausted"]
+
+    # Advancing clock past reset re-enables :free models.
+    clock.now += 121.0
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert posted == ["vendor/free-1:free"]
+
+    # Rotating key re-enables :free models immediately (before reset).
+    posted.clear()
+    broker._api_keys["openrouter"] = _fake_or_key("exh-rotated")
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert posted == ["vendor/free-1:free"]
+
+    # clear_state() clears the latch immediately.
+    posted.clear()
+    rt.clear_state()
+    assert rt.evaluate_decisions_with_meta("passage", q) is None
+    assert posted == ["vendor/free-1:free"]
+
+    # 2. Funded account: skips remaining :free models immediately and succeeds on paid model;
+    # subsequent call before reset goes directly to paid model in 1 POST.
+    funded_clock = _FakeClock(start=200.0)
+    funded_reset = str(int((funded_clock.wall_time() + 300.0) * 1000))
+    funded_posted: list[str] = []
+
+    def funded_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=four_free_catalog)
+        if req.url == OPENROUTER_KEY_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"is_free_tier":false,"limit_remaining":10.0}}',
+            )
+        if req.url == OPENROUTER_CREDITS_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"total_credits":10.0,"total_usage":0.0}}',
+            )
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        funded_posted.append(model)
+        if model.endswith(":free"):
+            return TransportResponse(
+                status=429,
+                headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": funded_reset},
+                body=b'{"error":"free quota reached"}',
+            )
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.95}}')
+
+    rt_funded = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("exh-funded")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(funded_handler),
+        clock=funded_clock,
+        sleeper=funded_clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    res_funded = rt_funded.evaluate_decisions_with_meta("passage", q)
+    assert res_funded is not None and res_funded[2] == "vendor/paid-1"
+    assert funded_posted == ["vendor/free-1:free", "vendor/paid-1"]
+    assert funded_clock.sleeps == []
+
+    funded_posted.clear()
+    res_funded_2 = rt_funded.evaluate_decisions_with_meta("passage", q)
+    assert res_funded_2 is not None and res_funded_2[2] == "vendor/paid-1"
+    assert funded_posted == ["vendor/paid-1"]
+
+    # 3. openrouter_free_only=True on funded account: zero /key, /credits, or paid POSTs.
+    fo_clock = _FakeClock(start=300.0)
+    fo_urls: list[str] = []
+    fo_posted: list[str] = []
+
+    def fo_handler(req: TransportRequest) -> TransportResponse:
+        fo_urls.append(req.url)
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=four_free_catalog)
+        if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
+            raise AssertionError("free_only must never call /key or /credits")
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        if model == "vendor/paid-1":
+            raise AssertionError("free_only must never call paid model")
+        fo_posted.append(model)
+        return TransportResponse(
+            status=429,
+            headers={"X-RateLimit-Remaining": "0"},
+            body=b'{"error":"free quota reached"}',
+        )
+
+    rt_fo = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("exh-fo")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(fo_handler),
+        clock=fo_clock,
+        sleeper=fo_clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+        openrouter_free_only=True,
+    )
+    assert rt_fo.evaluate_decisions_with_meta("passage", q) is None
+    assert fo_posted == ["vendor/free-1:free"]
+    assert OPENROUTER_KEY_URL not in fo_urls
+    assert OPENROUTER_CREDITS_URL not in fo_urls
+
+    # 4. Backup provider covering after OpenRouter hits free_quota_exhausted omits local-fallback copy.
+    backup_clock = _FakeClock(start=400.0)
+
+    def backup_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=four_free_catalog)
+        if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
+            return TransportResponse(status=200, headers={}, body=b'{"data":{"is_free_tier":true}}')
+        host = urlsplit(req.url).hostname
+        if host == "oauth2.googleapis.com":
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"access_token":"tok-backup","expires_in":3600}',
+            )
+        if host == "openrouter.ai":
+            return TransportResponse(
+                status=429,
+                headers={"X-RateLimit-Remaining": "0"},
+                body=b'{"error":"free quota reached"}',
+            )
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.82}}')
+
+    rt_backup = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("exh-backup")},
+            gcp_project_id="backup-proj-123",
+            adc=AdcAuthorizedUser(
+                client_id="cid-backup",
+                client_secret="-".join(("csec", "backup")),
+                refresh_token="-".join(("rtok", "backup")),
+                source_id="adc-backup",
+                mtime_ns=1,
+            ),
+            provider_preference="auto",
+        ),
+        transport=_StubTransport(backup_handler),
+        clock=backup_clock,
+        sleeper=backup_clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    backup_tracker = DecisionFallbackTracker()
+    res_backup = rt_backup.evaluate_decisions_with_meta(
+        "passage", q, fallback_tracker=backup_tracker
+    )
+    assert res_backup is not None and res_backup[1] == "google_cloud"
+    assert backup_tracker.build_hint() == {
+        "provider": "openrouter",
+        "reason": "OpenRouter's free request limit was reached.",
+        "backup_used": "google_cloud",
+        "fallback_to_local": False,
+    }
+
+
+def test_openrouter_transient_free_429_caps_hops_and_spaces_retries() -> None:
+    from decision_model.openrouter_limits import MAX_OPENROUTER_FREE_RATE_LIMIT_HOPS
+    from decision_model.types import (
+        OPENROUTER_CREDITS_URL,
+        OPENROUTER_KEY_URL,
+        OPENROUTER_MODELS_URL,
+    )
+
+    four_free_catalog = json.dumps(
+        {
+            "data": [
+                {"id": f"vendor/free-{i}:free", "pricing": {"prompt": "0", "completion": "0"}}
+                for i in range(1, 5)
+            ]
+            + [{"id": "vendor/paid-1", "pricing": {"prompt": "0.001", "completion": "0.001"}}]
+        }
+    ).encode("utf-8")
+    q = [DecisionQuestion("q1", "noul", "Relevant?")]
+
+    # Transient 429 with remaining > 0 caps :free attempts at 2, sleeps once (0.5-1.5s),
+    # does NOT latch free pool, and still falls through to paid model on funded account.
+    clock = _FakeClock(start=100.0)
+    posted: list[str] = []
+
+    def transient_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=four_free_catalog)
+        if req.url == OPENROUTER_KEY_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"is_free_tier":false,"limit_remaining":10.0}}',
+            )
+        if req.url == OPENROUTER_CREDITS_URL:
+            return TransportResponse(
+                status=200,
+                headers={},
+                body=b'{"data":{"total_credits":10.0,"total_usage":0.0}}',
+            )
+        model = json.loads(req.body.decode("utf-8"))["model"]
+        posted.append(model)
+        if model.endswith(":free"):
+            return TransportResponse(
+                status=429,
+                headers={"X-RateLimit-Remaining": "12", "Retry-After": "1.2"},
+                body=b'{"error":"upstream overloaded"}',
+            )
+        return TransportResponse(status=200, headers={}, body=b'{"answers":{"q1":0.79}}')
+
+    rt = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("hop-cap")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(transient_handler),
+        clock=clock,
+        sleeper=clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    res = rt.evaluate_decisions_with_meta("passage", q)
+    assert res is not None and res[2] == "vendor/paid-1"
+    assert posted == ["vendor/free-1:free", "vendor/free-2:free", "vendor/paid-1"]
+    assert len(clock.sleeps) == 1
+    assert clock.sleeps[0] == pytest.approx(1.2)
+    assert MAX_OPENROUTER_FREE_RATE_LIMIT_HOPS == 2
+
+    # Next call still tries :free models (no latch on non-zero remaining).
+    posted.clear()
+    clock.sleeps.clear()
+    res2 = rt.evaluate_decisions_with_meta("passage", q)
+    assert res2 is not None and res2[2] == "vendor/paid-1"
+    assert posted == ["vendor/free-1:free", "vendor/free-2:free", "vendor/paid-1"]
+
+    # Tight deadline skips sleep and 2nd :free hop cleanly.
+    tight_clock = _FakeClock(start=200.0)
+    tight_posted: list[str] = []
+
+    def tight_handler(req: TransportRequest) -> TransportResponse:
+        if req.url == OPENROUTER_MODELS_URL:
+            return TransportResponse(status=200, headers={}, body=four_free_catalog)
+        if req.url in {OPENROUTER_KEY_URL, OPENROUTER_CREDITS_URL}:
+            return TransportResponse(status=200, headers={}, body=b'{"data":{"is_free_tier":true}}')
+        tight_posted.append(json.loads(req.body.decode("utf-8"))["model"])
+        return TransportResponse(
+            status=429,
+            headers={"X-RateLimit-Remaining": "5"},
+            body=b'{"error":"busy"}',
+        )
+
+    rt_tight = DecisionRuntime(
+        credentials=StaticCredentialBroker(
+            api_keys={"openrouter": _fake_or_key("hop-tight")},
+            provider_preference="openrouter",
+        ),
+        transport=_StubTransport(tight_handler),
+        clock=tight_clock,
+        sleeper=tight_clock,
+        openrouter_dynamic_models=True,
+        openrouter_check_credits=True,
+    )
+    outcomes_tight: list[str] = []
+    assert (
+        rt_tight.evaluate_decisions_with_meta(
+            "passage", q, deadline_seconds=1.2, outcomes_out=outcomes_tight
+        )
+        is None
+    )
+    assert tight_posted == ["vendor/free-1:free"]
+    assert tight_clock.sleeps == []
+    assert outcomes_tight == ["rate_limited"]

@@ -155,6 +155,20 @@ def parse_openrouter_decision_models(
     return (free_capped, paid_capped)
 
 
+def parse_openrouter_key_free_daily_requests(raw_body: bytes) -> int | None:
+    """Parse ``data.free_model_daily_requests`` from ``GET /api/v1/key`` as a non-negative int."""
+    payload = _parse_json_dict(raw_body, max_bytes=MAX_RESPONSE_BYTES)
+    if payload is None:
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    val = data.get("free_model_daily_requests")
+    if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+        return val
+    return None
+
+
 def parse_openrouter_key_has_credits(raw_body: bytes) -> bool | None:
     """Parse ``GET /api/v1/key`` and return whether the key has usable paid credits."""
     payload = _parse_json_dict(raw_body, max_bytes=MAX_RESPONSE_BYTES)
@@ -249,13 +263,16 @@ class OpenRouterDiscoveryCache:
         self._credits_cache: dict[tuple[str, str], tuple[bool | None, float]] = {}
         # Keyed by (tenant, credential_fp)
         self._payment_required: set[tuple[str, str]] = set()
+        # Keyed by (tenant, credential_fp) -> expires_monotonic
+        self._free_pool_exhausted_until: dict[tuple[str, str], float] = {}
 
     def clear(self) -> None:
-        """Clear cached catalog, cached credit probes, and session 402 latches."""
+        """Clear cached catalog, credit probes, 402 latches, and free-pool rate-limit latches."""
         with self._lock:
             self._catalog = None
             self._credits_cache.clear()
             self._payment_required.clear()
+            self._free_pool_exhausted_until.clear()
 
     def peek_decision_models(self) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
         """Return warm unexpired ``(free_models, paid_models)`` without network I/O."""
@@ -322,6 +339,38 @@ class OpenRouterDiscoveryCache:
         key = (tenant or "default", credential_fp)
         with self._lock:
             return key in self._payment_required
+
+    def mark_free_pool_exhausted(
+        self,
+        tenant: str,
+        credential_fp: str,
+        *,
+        ttl_seconds: float,
+    ) -> None:
+        """Latch account-wide free-pool exhaustion for ``(tenant, credential_fp)``."""
+        if (
+            isinstance(ttl_seconds, bool)
+            or not isinstance(ttl_seconds, (int, float))
+            or not math.isfinite(ttl_seconds)
+            or ttl_seconds <= 0.0
+        ):
+            return
+        key = (tenant or "default", credential_fp)
+        with self._lock:
+            self._free_pool_exhausted_until[key] = self._clock.monotonic() + float(ttl_seconds)
+
+    def is_free_pool_exhausted(self, tenant: str, credential_fp: str) -> bool:
+        """True while ``(tenant, credential_fp)`` has an unexpired free-pool exhaustion latch."""
+        key = (tenant or "default", credential_fp)
+        now = self._clock.monotonic()
+        with self._lock:
+            expires_at = self._free_pool_exhausted_until.get(key)
+            if expires_at is None:
+                return False
+            if expires_at > now:
+                return True
+            self._free_pool_exhausted_until.pop(key, None)
+            return False
 
     def _store_credits(self, key: tuple[str, str], value: bool | None) -> bool | None:
         with self._lock:
@@ -411,5 +460,6 @@ __all__ = [
     "is_free_openrouter_model",
     "parse_openrouter_credits_has_balance",
     "parse_openrouter_decision_models",
+    "parse_openrouter_key_free_daily_requests",
     "parse_openrouter_key_has_credits",
 ]

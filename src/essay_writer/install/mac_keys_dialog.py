@@ -999,15 +999,21 @@ def _probe_request(choice: str, value: str) -> tuple[str, dict[str, str]]:
     return url, {"x-api-key": value, "User-Agent": "essay-writer"}
 
 
-def _classify_probe_status(choice: str, status: int) -> dict[str, Any]:
+def _classify_probe_status(
+    choice: str,
+    status: int,
+    *,
+    body: bytes | None = None,
+) -> dict[str, Any]:
     """Map an HTTP status code to a structured, secret-free plain-English result."""
     service, label = _HELPER_LABELS[choice]
     if 200 <= status < 300:
-        return {
-            "configured": True,
-            "status": "ok",
-            "message": f"{label} worked.",
-        }
+        message = (
+            decision_client.format_openrouter_probe_message(label, body)
+            if choice == "openrouter"
+            else f"{label} worked."
+        )
+        return {"configured": True, "status": "ok", "message": message}
     if status in {401, 403}:
         item_name = label.removeprefix(f"{service} ")
         return {
@@ -1040,6 +1046,13 @@ def _classify_probe_status(choice: str, status: int) -> dict[str, Any]:
 def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
     """Send one minimal free probe through safe_url without leaking secrets or URLs."""
     service, label = _HELPER_LABELS[choice]
+
+    def _err(msg: str, status: str = "error") -> dict[str, Any]:
+        return {"configured": True, "status": status, "message": msg}
+
+    timeout_msg = f"{service} timed out during the check. Check your connection and try again."
+    reach_msg = f"Could not reach {service} during the check. Check your connection and try again."
+
     fetch_kwargs: dict[str, Any] = {
         "timeout": PROBE_TIMEOUT_SECONDS,
         "max_bytes": PROBE_MAX_BYTES,
@@ -1049,35 +1062,23 @@ def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
     }
     if choice == "google_cloud":
         if not decision_client.is_valid_gcp_project_id(value):
-            return {
-                "configured": True,
-                "status": "error",
-                "message": (
-                    "The saved Google Cloud project ID is not valid. "
-                    "Update or clear it and try again."
-                ),
-            }
+            return _err(
+                "The saved Google Cloud project ID is not valid. Update or clear it and try again."
+            )
         adc_state, form_bytes = decision_client.adc_oauth_probe_state()
         if adc_state == "missing":
-            return {
-                "configured": True,
-                "status": "adc_missing",
-                "message": (
-                    "Google Cloud sign-in (Application Default Credentials) is missing on this "
-                    "computer. Follow docs/decision-reranker-setup.md to finish one-time sign-in, "
-                    "then try again."
-                ),
-            }
+            return _err(
+                "Google Cloud sign-in (Application Default Credentials) is missing on this "
+                "computer. Follow docs/decision-reranker-setup.md to finish one-time sign-in, "
+                "then try again.",
+                status="adc_missing",
+            )
         if adc_state != "ok" or form_bytes is None:
-            return {
-                "configured": True,
-                "status": "error",
-                "message": (
-                    "Local Google Cloud sign-in credentials are not a valid user login. "
-                    "Follow docs/decision-reranker-setup.md to refresh Application Default "
-                    "Credentials (skip service-account JSON keys), then try again."
-                ),
-            }
+            return _err(
+                "Local Google Cloud sign-in credentials are not a valid user login. "
+                "Follow docs/decision-reranker-setup.md to refresh Application Default "
+                "Credentials (skip service-account JSON keys), then try again."
+            )
         url = decision_client.OAUTH_TOKEN_URL
         fetch_kwargs["method"] = "POST"
         fetch_kwargs["data"] = form_bytes
@@ -1090,11 +1091,7 @@ def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
         if choice in {"gemini", "typesafe", "openrouter"} and not setup_store.is_valid_api_key(
             value
         ):
-            return {
-                "configured": True,
-                "status": "error",
-                "message": f"The saved {label} is not valid. Update or clear it and try again.",
-            }
+            return _err(f"The saved {label} is not valid. Update or clear it and try again.")
         url, headers = _probe_request(choice, value)
         fetch_kwargs["headers"] = headers
 
@@ -1105,29 +1102,9 @@ def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
     except safe_url.GaveUp as exc:
         if str(exc) == safe_url.RATE_COPY:
             return _classify_probe_status(choice, 429)
-        if str(exc) == safe_url.TIMEOUT_COPY:
-            return {
-                "configured": True,
-                "status": "error",
-                "message": (
-                    f"{service} timed out during the check. Check your connection and try again."
-                ),
-            }
-        return {
-            "configured": True,
-            "status": "error",
-            "message": (
-                f"Could not reach {service} during the check. Check your connection and try again."
-            ),
-        }
+        return _err(timeout_msg if str(exc) == safe_url.TIMEOUT_COPY else reach_msg)
     except TimeoutError:
-        return {
-            "configured": True,
-            "status": "error",
-            "message": (
-                f"{service} timed out during the check. Check your connection and try again."
-            ),
-        }
+        return _err(timeout_msg)
     except (
         safe_url.Refused,
         urllib.error.URLError,
@@ -1135,28 +1112,29 @@ def _probe_helper(choice: str, value: str, probe_fetch: Any) -> dict[str, Any]:
         OSError,
         ValueError,
     ) as exc:
-        if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
-            return {
-                "configured": True,
-                "status": "error",
-                "message": (
-                    f"{service} timed out during the check. Check your connection and try again."
-                ),
-            }
-        return {
-            "configured": True,
-            "status": "error",
-            "message": (
-                f"Could not reach {service} during the check. Check your connection and try again."
-            ),
-        }
+        is_timeout = isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)
+        return _err(timeout_msg if is_timeout else reach_msg)
+
+    body: bytes | None = None
+
+    def _read_probe_response(target: Any) -> int:
+        nonlocal body
+        code = int(getattr(target, "status", getattr(target, "code", 0)) or 0)
+        if choice == "openrouter" and 200 <= code < 300 and hasattr(target, "read"):
+            try:
+                raw = target.read()
+            except Exception:
+                raw = None
+            if isinstance(raw, (bytes, bytearray)):
+                body = bytes(raw)
+        return code
 
     if hasattr(response, "__enter__") and hasattr(response, "__exit__"):
         with response as opened:
-            status = int(getattr(opened, "status", getattr(opened, "code", 0)) or 0)
+            status = _read_probe_response(opened)
     else:
-        status = int(getattr(response, "status", getattr(response, "code", 0)) or 0)
-    return _classify_probe_status(choice, status)
+        status = _read_probe_response(response)
+    return _classify_probe_status(choice, status, body=body)
 
 
 def test_saved_keys(

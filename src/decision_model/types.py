@@ -91,7 +91,15 @@ ALLOWED_DIAG_PROVIDERS: Final[frozenset[str]] = frozenset(
     {"google_cloud", "google_ai_studio", "typesafe", "openrouter"}
 )
 BURST_FAILURE_OUTCOMES: Final[frozenset[str]] = frozenset(
-    {"auth_failed", "rate_limited", "overloaded", "timeout", "network_error", "oauth_failed"}
+    {
+        "auth_failed",
+        "rate_limited",
+        "free_quota_exhausted",
+        "overloaded",
+        "timeout",
+        "network_error",
+        "oauth_failed",
+    }
 )
 ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
     {
@@ -99,6 +107,7 @@ ALLOWED_DIAG_OUTCOMES: Final[frozenset[str]] = frozenset(
         "auth_failed",
         "http_error",
         "rate_limited",
+        "free_quota_exhausted",
         "overloaded",
         "timeout",
         "network_error",
@@ -481,9 +490,7 @@ def classify_http_status_detailed(
     )
 
 
-# ---------------------------------------------------------------------------
 # Host port 1: Transport
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -536,9 +543,7 @@ class Transport(Protocol):
     def send(self, request: TransportRequest) -> TransportResponse: ...
 
 
-# ---------------------------------------------------------------------------
 # Host port 2: CredentialBroker
-# ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -664,9 +669,7 @@ class StaticCredentialBroker:
         )
 
 
-# ---------------------------------------------------------------------------
 # Host port 3: Clock / Sleeper
-# ---------------------------------------------------------------------------
 
 
 @runtime_checkable
@@ -697,9 +700,7 @@ class SystemClock:
         time.sleep(seconds)
 
 
-# ---------------------------------------------------------------------------
 # Host port 4: CacheStore
-# ---------------------------------------------------------------------------
 
 
 @runtime_checkable
@@ -724,9 +725,7 @@ class CacheStore(Protocol):
     def clear(self) -> None: ...
 
 
-# ---------------------------------------------------------------------------
 # Host port 5: TextScrubber (mandatory) & DiagnosticSink (optional)
-# ---------------------------------------------------------------------------
 
 
 @runtime_checkable

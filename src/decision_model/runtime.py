@@ -13,17 +13,14 @@ from decision_model.cache import (
     build_composite_cache_key,
     sha256_canonical,
 )
-from decision_model.openrouter_catalog import (
-    OpenRouterDiscoveryCache,
-    is_free_openrouter_model,
-)
+from decision_model.openrouter_catalog import OpenRouterDiscoveryCache
+from decision_model.openrouter_limits import call_openrouter_provider
 from decision_model.providers import (
     GoogleOAuthTokenCache,
     build_multimodal_request_body,
     build_request_body,
     configured_providers,
     model_for_provider,
-    models_for_provider,
     parse_decision_response,
     post_decision_json,
     validate_multimodal_image_parts,
@@ -50,9 +47,7 @@ from decision_model.types import (
     MAX_MULTIMODAL_POST_BODY_BYTES,
     MAX_POST_BODY_BYTES,
     MAX_SOLO_429_RETRY_DELAY_SECONDS,
-    OPENROUTER_ALLOWED_HOSTS,
     OPENROUTER_MAX_ESTIMATED_TOKENS,
-    OPENROUTER_URL,
     TYPESAFE_ALLOWED_HOSTS,
     TYPESAFE_URL,
     CacheStore,
@@ -64,7 +59,6 @@ from decision_model.types import (
     DecisionQuestion,
     DiagnosticEvent,
     DiagnosticSink,
-    HttpErrorOutcome,
     IsLiveFn,
     Sleeper,
     StaticCredentialBroker,
@@ -81,33 +75,9 @@ _FALLBACK_OUTCOME_PRIORITY: Final[dict[str, int]] = {
     "auth_failed": 0,
     "oauth_failed": 0,
     "rate_limited": 1,
+    "free_quota_exhausted": 1,
     "overloaded": 1,
 }
-_OPENROUTER_MODEL_RETIRED_MARKERS: Final[tuple[str, ...]] = (
-    "not found",
-    "retired",
-    "deprecated",
-    "does not exist",
-    "unavailable",
-    "no longer available",
-    "unknown model",
-    "invalid model",
-)
-
-
-def _should_try_next_openrouter_model(
-    status: int | None,
-    outcome: HttpErrorOutcome,
-    error_body: bytes | None,
-) -> bool:
-    if outcome.is_credential_auth_failure or outcome.kind == "timeout":
-        return False
-    if status in {404, 422} or outcome.kind in {"rate_limited", "overloaded"}:
-        return True
-    if status in {400, 410} and error_body:
-        lowered = error_body[:4096].decode("utf-8", errors="ignore").casefold()
-        return "model" in lowered and any(m in lowered for m in _OPENROUTER_MODEL_RETIRED_MARKERS)
-    return False
 
 
 def plain_decision_failure_reason(provider: str, outcome: str) -> str:
@@ -118,6 +88,10 @@ def plain_decision_failure_reason(provider: str, outcome: str) -> str:
         return "The saved API key was rejected or expired."
     if outcome == "oauth_failed":
         return "Google Cloud sign-in expired and needs to be refreshed."
+    if outcome == "free_quota_exhausted":
+        if provider == "openrouter":
+            return "OpenRouter's free request limit was reached."
+        return "The service's free request limit was reached."
     if outcome == "rate_limited":
         return "The service is temporarily busy right now."
     if outcome == "overloaded":
@@ -196,9 +170,20 @@ class DecisionFallbackTracker:
         backup_used = next((p for p in successes if p != chosen_provider), None)
         if not fell_back_to_local and backup_used is None:
             return None
+        reason = plain_decision_failure_reason(chosen_provider, chosen_outcome)
+        if (
+            chosen_outcome == "free_quota_exhausted"
+            and chosen_provider == "openrouter"
+            and fell_back_to_local
+            and backup_used is None
+        ):
+            reason = (
+                "OpenRouter's free request limit was reached, "
+                "so Essay Writer used the built-in checker instead."
+            )
         return {
             "provider": chosen_provider,
-            "reason": plain_decision_failure_reason(chosen_provider, chosen_outcome),
+            "reason": reason,
             "backup_used": backup_used,
             "fallback_to_local": fell_back_to_local,
         }
@@ -950,136 +935,27 @@ class DecisionRuntime:
             )
 
         if provider == "openrouter":
-            api_key = self._credentials.api_key("openrouter")
-            if api_key is None:
-                return None
-            cred_fp = self._credentials.credential_fingerprint("openrouter", tenant=eff_tenant)
-            initial_candidates = models_for_provider(provider, model_override)
-            if not initial_candidates:
-                return None
-            catalog = self._openrouter_discovery.peek_decision_models()
-            if model_override is None and self._openrouter_dynamic_models and catalog is None:
-                rem_cat = self.remaining_budget(deadline_at)
-                if rem_cat > 0.0:
-                    catalog = self._openrouter_discovery.get_decision_models(
-                        eff_transport,
-                        deadline_seconds=min(3.0, rem_cat * 0.35),
-                    )
-            if model_override is not None:
-                warm_free = frozenset(catalog[0]) if catalog is not None else frozenset()
-                warm_paid = frozenset(catalog[1]) if catalog is not None else frozenset()
-                queue: list[tuple[str, bool]] = [
-                    (m, m in warm_free or (m not in warm_paid and is_free_openrouter_model(m)))
-                    for m in initial_candidates
-                ]
-            elif catalog is not None:
-                queue = [(m, True) for m in catalog[0]] + [(m, False) for m in catalog[1]]
-            else:
-                queue = [(m, is_free_openrouter_model(m)) for m in initial_candidates]
-            if not queue:
-                return None
-
-            tried_models: set[str] = set()
-            last_status: int | None = None
-            last_outcome: HttpErrorOutcome | None = None
-            last_model = queue[0][0]
-            credits_checked = False
-            credits_usable: bool | None = None
-            free_only = self._openrouter_free_only
-
-            def _allow_paid_openrouter_call() -> bool:
-                nonlocal credits_checked, credits_usable
-                if free_only() if callable(free_only) else free_only:
-                    return False
-                if self._openrouter_discovery.is_payment_required(eff_tenant, cred_fp):
-                    return False
-                if not self._openrouter_check_credits:
-                    return True
-                if not credits_checked:
-                    credits_checked = True
-                    rem = self.remaining_budget(deadline_at)
-                    if rem <= 0.0:
-                        credits_usable = None
-                    else:
-                        credits_usable = self._openrouter_discovery.has_usable_credits(
-                            eff_transport,
-                            tenant=eff_tenant,
-                            credential_fp=cred_fp,
-                            api_key=api_key,
-                            deadline_seconds=min(3.0, rem * 0.35),
-                        )
-                return credits_usable is not False
-
-            for model, is_free in queue:
-                if model in tried_models:
-                    continue
-                if not is_free and not _allow_paid_openrouter_call():
-                    if model_override is not None:
-                        return None
-                    continue
-                tried_models.add(model)
-                last_model = model
-                body = build_request_body(
-                    model,
-                    input_text,
-                    questions,
-                    input_field="state",
-                    provider="openrouter",
-                    max_post_bytes=max_post_bytes,
-                    max_estimated_tokens=openrouter_max_tokens,
-                )
-                if body is None:
-                    _payload_too_large()
-                    return None
-                remaining = self.remaining_budget(deadline_at)
-                if remaining <= 0.0:
-                    return _finish_payload(None, None, "timeout", model, is_auth_failure=False)
-                err_bodies: list[bytes] = []
-                payload, status, outcome_obj = post_decision_json(
-                    eff_transport,
-                    OPENROUTER_URL,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    body=body,
-                    allowed_hosts=OPENROUTER_ALLOWED_HOSTS,
-                    deadline_seconds=remaining,
-                    max_post_bytes=max_post_bytes,
-                    strict_403_auth=self._strict_403_auth,
-                    error_body_out=err_bodies,
-                )
-                last_status = status
-                last_outcome = outcome_obj
-                if payload is not None:
-                    return _finish_payload(
-                        payload,
-                        status,
-                        outcome_obj.legacy_outcome,
-                        model,
-                        is_auth_failure=outcome_obj.is_credential_auth_failure,
-                    )
-                if status == 402:
-                    self._openrouter_discovery.mark_payment_required(eff_tenant, cred_fp)
-                    break
-                if not _should_try_next_openrouter_model(
-                    status,
-                    outcome_obj,
-                    err_bodies[0] if err_bodies else None,
-                ):
-                    break
-                if self.remaining_budget(deadline_at) <= 0.0:
-                    break
-            if last_outcome is None:
-                return None
-            if retry_after_out is not None and last_outcome.retry_after_seconds is not None:
-                retry_after_out.append(last_outcome.retry_after_seconds)
-            return _finish_payload(
-                None,
-                last_status,
-                last_outcome.legacy_outcome,
-                last_model,
-                is_auth_failure=last_outcome.is_credential_auth_failure,
+            return call_openrouter_provider(
+                discovery=self._openrouter_discovery,
+                credentials=self._credentials,
+                transport=eff_transport,
+                clock=self._clock,
+                sleeper=self._sleeper,
+                remaining_budget=self.remaining_budget,
+                finish_payload=_finish_payload,
+                on_payload_too_large=_payload_too_large,
+                dynamic_models=self._openrouter_dynamic_models,
+                check_credits=self._openrouter_check_credits,
+                free_only=self._openrouter_free_only,
+                strict_403_auth=self._strict_403_auth,
+                tenant=eff_tenant,
+                input_text=input_text,
+                questions=questions,
+                model_override=model_override,
+                deadline_at=deadline_at,
+                max_post_bytes=max_post_bytes,
+                openrouter_max_tokens=openrouter_max_tokens,
+                retry_after_out=retry_after_out,
             )
 
         return None

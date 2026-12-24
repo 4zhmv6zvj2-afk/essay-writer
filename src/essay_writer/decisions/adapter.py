@@ -36,6 +36,7 @@ from decision_model import (
     TransportRequest,
     TransportResponse,
     evaluate_sentinel_answer,
+    format_openrouter_probe_message,
     is_valid_gcp_project_id,
     make_sentinel_question,
     normalize_provider_preference,
@@ -337,16 +338,12 @@ def decision_provider_preference() -> str:
 
 
 def rerank_opted_in() -> bool:
-    if decision_provider_preference() in {"local", "invalid"}:
-        return False
-    return _bool_flag(RERANK_ENV)
+    return decision_provider_preference() not in {"local", "invalid"} and _bool_flag(RERANK_ENV)
 
 
 def decision_audit_opted_in() -> bool:
     """True only when ESSAY_WRITER_DECISION_AUDIT is explicitly enabled and provider is valid."""
-    if decision_provider_preference() in {"local", "invalid"}:
-        return False
-    return _bool_flag(AUDIT_ENV)
+    return decision_provider_preference() not in {"local", "invalid"} and _bool_flag(AUDIT_ENV)
 
 
 def decision_model_override() -> str | None:
@@ -818,6 +815,7 @@ __all__ = [
     "evaluate_decisions_with_meta",
     "evaluate_multimodal_decisions_with_meta",
     "evaluate_sentinel_answer",
+    "format_openrouter_probe_message",
     "has_gemini_audit_provider",
     "is_valid_gcp_project_id",
     "last_decision_outcomes",
