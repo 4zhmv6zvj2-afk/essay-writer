@@ -34,11 +34,11 @@ dependencies = [
 dev = [
   "pytest>=9.2.0",
   "pytest-cov>=6.0",
-  "pytest-xdist==3.8.0",
+  "pytest-xdist==3.9.0",
   "execnet==2.1.2",
   "ruff>=0.17.6",
-  "mypy>=2.4.1",
-  "hypothesis>=6.173.2",
+  "mypy>=2.5.0",
+  "hypothesis>=6.177.0",
   "openxml-audit>=0.8.0",
 ]
 
