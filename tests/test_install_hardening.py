@@ -1436,3 +1436,57 @@ def test_upload_zip_safe_extract_enforces_member_and_byte_caps(
     with pytest.raises(ValueError, match="size"):
         with zipfile.ZipFile(big_zip) as zf:
             first_run_install._safe_extract(zf, dest_big)
+
+
+@pytest.mark.parametrize(
+    ("label", "orig_name", "spoofed_unicode", "raw_name", "sep"),
+    [
+        ("up7075_pyproject", "pkg/benign.txt", "pkg/pyproject.toml", None, "/"),
+        ("up7075_zip_slip", "pkg/benign.txt", "../evil.txt", None, "/"),
+        ("raw_backslash", None, None, "pkg\\extra.txt", "\\"),
+        ("raw_nul", None, None, "pkg/extra.txt\x00.py", "/"),
+    ],
+)
+def test_upload_zip_refuses_mismatched_orig_filename_in_all_readers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    label: str,
+    orig_name: str | None,
+    spoofed_unicode: str | None,
+    raw_name: str | None,
+    sep: str,
+) -> None:
+    import os
+    import struct
+    import zlib
+
+    archive_path = tmp_path / f"{label}.zip"
+    with zipfile.ZipFile(archive_path, "w") as zf:
+        zf.writestr("pkg/ok.txt", "ok")
+        if spoofed_unicode is not None and orig_name is not None:
+            bad = zipfile.ZipInfo(orig_name)
+            u_bytes = spoofed_unicode.encode("utf-8")
+            crc = zlib.crc32(orig_name.encode("utf-8")) & 0xFFFFFFFF
+            bad.extra = struct.pack("<HHBL", 0x7075, 5 + len(u_bytes), 1, crc) + u_bytes
+        else:
+            bad = zipfile.ZipInfo("placeholder")
+            bad.filename = str(raw_name)
+        zf.writestr(bad, "x")
+
+    monkeypatch.setattr(os, "sep", sep)
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        entry = zf.infolist()[-1]
+        assert entry.orig_filename != entry.filename
+
+    dest = tmp_path / f"dest-{label}"
+    dest.mkdir()
+    with pytest.raises(ValueError, match="mismatched entry name"):
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            first_run_install._safe_extract(zf, dest)
+    assert list(dest.iterdir()) == []
+
+    with pytest.raises(ValueError, match="mismatched entry name"):
+        first_run_install._archive_project_root(archive_path, dest)
+
+    with pytest.raises(ValueError, match="mismatched entry name"):
+        first_run_install._zip_has_requirement(archive_path, "requirements-runtime.txt")

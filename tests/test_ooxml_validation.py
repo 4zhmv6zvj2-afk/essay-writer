@@ -182,3 +182,65 @@ def test_save_docx_strips_stale_styles_with_effects_and_passes_ooxml_audit(
     ref.add_run("Smith, J. (2020) Climate policy. London: Academic Press.")
     save_docx(output, doc)
     _assert_valid_ooxml(output)
+
+
+def _nested_w_xml(
+    root_tag: str, depth: int, inner: str, *, outer_prefix: str = "", outer_suffix: str = ""
+) -> Any:
+    from lxml import etree
+
+    w_ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    opens = "".join("<w:customXml>" for _ in range(depth))
+    closes = "</w:customXml>" * depth
+    xml = (
+        f'<w:{root_tag} xmlns:w="{w_ns}">'
+        f"{outer_prefix}{opens}{inner}{closes}{outer_suffix}"
+        f"</w:{root_tag}>"
+    )
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=True)
+    return etree.fromstring(xml.encode("utf-8"), parser=parser)
+
+
+def test_docx_primitives_xml_walkers_handle_deep_nesting_without_recursion_error() -> None:
+    from essay_writer.word.docx_primitives import (
+        _collect_comment_node_text,
+        _collect_document_comment_anchors,
+        paragraph_text,
+    )
+
+    deep_inner = "<w:r><w:t>too-deep</w:t></w:r>"
+    deep_p = _nested_w_xml("p", 1500, deep_inner)
+    assert paragraph_text(deep_p) == ""
+    assert paragraph_text(deep_p, exclude_citation_fields=True) == ""
+
+    deep_comment = _nested_w_xml("comment", 1500, deep_inner)
+    assert _collect_comment_node_text(deep_comment) == ""
+
+    deep_body = _nested_w_xml(
+        "body",
+        1500,
+        '<w:commentRangeStart w:id="1"/><w:r><w:t>deep</w:t></w:r><w:commentRangeEnd w:id="1"/>',
+    )
+    excerpts, headings = _collect_document_comment_anchors(
+        deep_body, known_ids=frozenset({"1"}), style_names={}
+    )
+    assert excerpts == {"1": ""}
+    assert headings == {"1": ""}
+
+    # Depth strictly within _MAX_XML_WALK_DEPTH (64) extracts unchanged.
+    ok_p = _nested_w_xml("p", 20, "<w:r><w:t>nested-ok</w:t></w:r>")
+    assert paragraph_text(ok_p) == "nested-ok"
+    assert paragraph_text(ok_p, exclude_citation_fields=True) == "nested-ok"
+
+    ok_comment = _nested_w_xml("comment", 20, "<w:r><w:t>comment-ok</w:t></w:r>")
+    assert _collect_comment_node_text(ok_comment) == "comment-ok"
+
+    ok_body = _nested_w_xml(
+        "body",
+        20,
+        '<w:commentRangeStart w:id="7"/><w:r><w:t>quoted-ok</w:t></w:r><w:commentRangeEnd w:id="7"/>',
+    )
+    ok_excerpts, _ = _collect_document_comment_anchors(
+        ok_body, known_ids=frozenset({"7"}), style_names={}
+    )
+    assert ok_excerpts["7"] == "quoted-ok"

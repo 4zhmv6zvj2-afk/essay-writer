@@ -64,6 +64,7 @@ MAX_TUTOR_DATE_CHARS: Final[int] = 64
 MAX_TUTOR_HEADING_CHARS: Final[int] = 200
 MAX_COMMENTS_XML_BYTES: Final[int] = 2 * 1024 * 1024
 MAX_STYLES_XML_BYTES: Final[int] = 2 * 1024 * 1024
+_MAX_XML_WALK_DEPTH: Final[int] = 64
 
 _SAFE_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(
     r"^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$"
@@ -72,13 +73,7 @@ _LEADING_HEADING_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:#{1,6}\s+)?(?:\d+(?:\.\d+){0,3}[.)]?\s+)?"
 )
 _REF_HEADING_EXTRA: Final[frozenset[str]] = frozenset(
-    {
-        "references",
-        "reference list",
-        "list of references",
-        "bibliography",
-        "works cited",
-    }
+    {"references", "reference list", "list of references", "bibliography", "works cited"}
 )
 
 _REEXPORTED_OOXML = (
@@ -192,14 +187,10 @@ def paragraph_style_name(
             return ""
     p_pr = p_el.find(qn("w:pPr"))
     p_style = p_pr.find(qn("w:pStyle")) if p_pr is not None else None
-    if p_style is None:
-        return "Normal"
-    sid = p_style.get(qn("w:val"))
+    sid = p_style.get(qn("w:val")) if p_style is not None else None
     if not sid:
         return "Normal"
-    if style_names is not None and sid in style_names:
-        return style_names[sid]
-    return sid
+    return style_names[sid] if style_names is not None and sid in style_names else sid
 
 
 def tc_text(tc: Any) -> str:
@@ -508,7 +499,9 @@ _SKIP_REVISION_TAGS_KEEP_INSTR = SKIP_REVISION_TAGS - {_W_INSTR_TEXT}
 COVER_WORD_COUNT_RE = re.compile(r"(?i)^(?:word count|counted words)\s*:\s*\d+\s*$")
 
 
-def _collect_revision_text(node: Any, out: list[str], *, root: Any) -> None:
+def _collect_revision_text(node: Any, out: list[str], *, root: Any, depth: int = 0) -> None:
+    if depth > _MAX_XML_WALK_DEPTH:
+        return
     for child in node:
         tag = child.tag
         if tag in SKIP_REVISION_TAGS:
@@ -528,7 +521,7 @@ def _collect_revision_text(node: Any, out: list[str], *, root: Any) -> None:
         if tag in (_W_BR, _W_CR):
             out.append("\n")
             continue
-        _collect_revision_text(child, out, root=root)
+        _collect_revision_text(child, out, root=root, depth=depth + 1)
 
 
 def _collect_revision_text_without_citations(p_el: Any) -> str:
@@ -538,8 +531,10 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
     instr_parts: list[str] = []
     result_parts: list[str] = []
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any, xml_depth: int = 0) -> None:
         nonlocal depth, in_result
+        if xml_depth > _MAX_XML_WALK_DEPTH:
+            return
         tag = getattr(node, "tag", None)
         if tag in _SKIP_REVISION_TAGS_KEEP_INSTR or (tag == _W_P and node is not p_el):
             return
@@ -550,7 +545,7 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
                     chunks.append(" ")
                 return
             for child in node:
-                _walk(child)
+                _walk(child, xml_depth + 1)
             return
         if tag == _W_FLD_CHAR:
             kind = node.get(_W_FLD_CHAR_TYPE)
@@ -594,7 +589,7 @@ def _collect_revision_text_without_citations(p_el: Any) -> str:
                 chunks.append(piece)
             return
         for child in node:
-            _walk(child)
+            _walk(child, xml_depth + 1)
 
     _walk(p_el)
     if depth > 0 and result_parts and "CITATION" not in "".join(instr_parts).upper():
@@ -947,7 +942,9 @@ def _collect_comment_node_text(comment_el: Any) -> str:
 
     chunks: list[str] = []
 
-    def _walk(node: Any) -> None:
+    def _walk(node: Any, depth: int = 0) -> None:
+        if depth > _MAX_XML_WALK_DEPTH:
+            return
         tag = getattr(node, "tag", None)
         if tag in SKIP_REVISION_TAGS:
             return
@@ -965,7 +962,7 @@ def _collect_comment_node_text(comment_el: Any) -> str:
             chunks.append("\n")
             return
         for child in node:
-            _walk(child)
+            _walk(child, depth + 1)
 
     _walk(comment_el)
     return _sanitize_comment_body("".join(chunks))
@@ -1066,8 +1063,10 @@ def _collect_document_comment_anchors(
             excerpt_chunks.setdefault(cid, []).append(take)
             excerpt_lens[cid] = cur_len + len(take)
 
-    def _walk(node: Any, *, in_para: bool) -> None:
+    def _walk(node: Any, *, in_para: bool, depth: int = 0) -> None:
         nonlocal current_heading, current_para_el, current_para_text_cache
+        if depth > _MAX_XML_WALK_DEPTH:
+            return
         tag = getattr(node, "tag", None)
         if tag in SKIP_REVISION_TAGS:
             _close_ranges_inside_skipped(node)
@@ -1102,7 +1101,7 @@ def _collect_document_comment_anchors(
         if tag == _W_TC:
             saved_heading = current_heading
             for child in node:
-                _walk(child, in_para=in_para)
+                _walk(child, in_para=in_para, depth=depth + 1)
             current_heading = saved_heading
             return
 
@@ -1128,7 +1127,7 @@ def _collect_document_comment_anchors(
                         current_heading = _sanitize_single_line(p_txt, MAX_TUTOR_HEADING_CHARS)
 
             for child in node:
-                _walk(child, in_para=True)
+                _walk(child, in_para=True, depth=depth + 1)
 
             for unclosed_cid in unclosed_para_stack.pop():
                 if unclosed_cid in active_ids:
@@ -1151,7 +1150,7 @@ def _collect_document_comment_anchors(
             return
 
         for child in node:
-            _walk(child, in_para=in_para)
+            _walk(child, in_para=in_para, depth=depth + 1)
 
     for child in body_el:
         _walk(child, in_para=False)

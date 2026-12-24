@@ -71,6 +71,12 @@ def _is_symlink(info: zipfile.ZipInfo) -> bool:
     return stat.S_ISLNK(info.external_attr >> 16)
 
 
+def _checked_zip_name(info: zipfile.ZipInfo) -> str:
+    if getattr(info, "orig_filename", info.filename) != info.filename:
+        raise ValueError("upload archive contains a mismatched entry name")
+    return info.filename
+
+
 def _member_target(dest: Path, name: str) -> Path:
     if not name or "\x00" in name:
         raise ValueError(name or "empty zip member")
@@ -156,7 +162,7 @@ def _safe_extract(archive: zipfile.ZipFile, dest: Path) -> None:
     root = dest.resolve()
     declared_bytes = 0
     for info in infos:
-        filename = info.filename
+        filename = _checked_zip_name(info)
         if not filename or filename.endswith("/"):
             continue
         if _is_symlink(info):
@@ -235,9 +241,10 @@ def _archive_project_root(source: Path, dest: Path) -> Path | None:
         if len(infos) > MAX_UPLOAD_MEMBERS:
             raise ValueError("upload archive has too many entries")
         for info in infos:
-            if not info.filename or info.filename.endswith("/") or _is_symlink(info):
+            filename = _checked_zip_name(info)
+            if not filename or filename.endswith("/") or _is_symlink(info):
                 continue
-            target = _member_target(dest, info.filename)
+            target = _member_target(dest, filename)
             if target.name != "pyproject.toml":
                 continue
             try:
@@ -302,12 +309,7 @@ def _blocked_dest(dest: Path) -> str | None:
         except OSError:
             dest_resolved = dest
             app_resolved = app
-        inside = False
-        try:
-            dest_resolved.relative_to(app_resolved)
-            inside = True
-        except ValueError:
-            inside = False
+        inside = dest_resolved.is_relative_to(app_resolved)
         beside = (
             dest_resolved == app_resolved.parent and (app_resolved.parent / "setup.json").is_file()
         )
@@ -339,22 +341,9 @@ def _install_commands() -> list[list[str]]:
     """
     return [
         host_env.pip_install_command(
-            [
-                "--require-hashes",
-                "-r",
-                BUILD_REQUIREMENTS,
-                "-r",
-                RUNTIME_REQUIREMENTS,
-            ]
+            ["--require-hashes", "-r", BUILD_REQUIREMENTS, "-r", RUNTIME_REQUIREMENTS]
         ),
-        host_env.pip_install_command(
-            [
-                "--no-deps",
-                "--no-build-isolation",
-                "-e",
-                ".",
-            ]
-        ),
+        host_env.pip_install_command(["--no-deps", "--no-build-isolation", "-e", "."]),
     ]
 
 
@@ -378,7 +367,8 @@ def _zip_has_requirement(path: Path, requirement_name: str) -> bool:
         with zipfile.ZipFile(path) as archive:
             return any(
                 name == requirement_name or name.endswith("/" + requirement_name)
-                for name in archive.namelist()
+                for info in archive.infolist()
+                if (name := _checked_zip_name(info))
             )
     except (OSError, zipfile.BadZipFile):
         return True
