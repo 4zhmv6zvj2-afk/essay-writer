@@ -905,8 +905,8 @@ def test_files_cite_open_and_debug_log_refuse_windows_junctions(
     with pytest.raises(ValueError, match="symlink"):
         cite_open.read_gathered_text(junc_txt, essay_id=None)
 
-    # debug_log: _has_symlink_ancestor(), _sequence_operator_log_paths(), operator_log_paths(), export
-    assert debug_log._has_symlink_ancestor(seq_log, workspace / paths.SETUP_DIRNAME) is True
+    # debug_log: path_has_symlink_from(), _sequence_operator_log_paths(), operator_log_paths(), export
+    assert paths.path_has_symlink_from(seq_log, workspace / paths.SETUP_DIRNAME) is True
     assert seq_log not in debug_log._sequence_operator_log_paths()
     assert global_log not in debug_log.operator_log_paths()
 

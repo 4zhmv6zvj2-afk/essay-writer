@@ -229,7 +229,7 @@ def test_a_failed_rename_skips_the_append(workspace, monkeypatch) -> None:
     def _fail(*_args: object, **_kwargs: object) -> None:
         raise OSError("rename failed")
 
-    monkeypatch.setattr("essay_writer.diagnostics.operator_event.os.replace", _fail)
+    monkeypatch.setattr("os.replace", _fail)
     emit({"t": "", "tool": "essay_search", "phase": "read", "query": "skipped"})
     assert debug_log_path().read_bytes() == b"x" * MAX_BYTES
     assert ml_events_path().read_text(encoding="utf-8") == '{"tool":"essay_health"}\n'
@@ -434,7 +434,164 @@ def test_read_bytes_nofollow_refuses_fifo_nonblocking_and_windows_symlink(
         try:
             with pytest.raises(OSError):
                 read_bytes_nofollow(fifo)
-            assert operator_event._read(fifo) is None
+            assert operator_event.debug_tail() == 0
         finally:
             signal.alarm(0)
             signal.signal(signal.SIGALRM, old_handler)
+
+
+def test_operator_log_append_enforces_repo_guard_isreg_fifo_cloexec_and_symlink_ancestors(
+    workspace,
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import signal
+    import sys
+    from pathlib import Path
+
+    from essay_writer.diagnostics import operator_event
+    from essay_writer.workspace import durable
+
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+    sample_record: dict[str, object] = {
+        "t": "2026-01-01T00:00:00+00:00",
+        "tool": "essay_health",
+        "phase": "read",
+    }
+
+    # 1. Repo-write guard refuses writing operator logs inside a code checkout before mkdir.
+    fake_repo = tmp_path / "fake-repo"
+    (fake_repo / "src" / "essay_writer").mkdir(parents=True)
+    (fake_repo / "pyproject.toml").write_text("[project]\nname='essay-writer'\n", encoding="utf-8")
+    monkeypatch.setattr(durable, "repo_root", lambda: fake_repo)
+    repo_target = fake_repo / "src" / "_never_operator_logs"
+    with pytest.raises(durable.RepoSaveRefused):
+        operator_event._append(repo_target, sample_record, None)
+    assert not repo_target.exists()
+    monkeypatch.undo()
+    monkeypatch.setenv("ESSAY_WRITER_DEBUG", "1")
+
+    # 2. Symlinked ancestor directory is refused without creating files in target.
+    outside_dir = tmp_path / "outside-op-dir"
+    outside_dir.mkdir()
+    sym_dir = workspace / "sym-op-dir"
+    sym_dir.symlink_to(outside_dir)
+    with pytest.raises(OSError):
+        operator_event._append(sym_dir, sample_record, None)
+    assert not (outside_dir / "debug.log").exists()
+    assert not (outside_dir / "ml-events.jsonl").exists()
+
+    # 3. Mocked Windows junction ancestor is refused.
+    junc_dir = workspace / "junc-op-dir"
+    junc_dir.mkdir()
+    with monkeypatch.context() as mp:
+        mp.setattr(type(junc_dir), "is_junction", lambda self: self == junc_dir, raising=False)
+        with pytest.raises(OSError):
+            operator_event._append(junc_dir, sample_record, None)
+    assert not (junc_dir / "debug.log").exists()
+    assert not (junc_dir / "ml-events.jsonl").exists()
+
+    # 4. Symlinked rotated sibling aborts rotation atomically (neither live file rotated).
+    rot_dir = tmp_path / "rot-symlink-dir"
+    rot_dir.mkdir()
+    outside_rot = tmp_path / "outside-rotated.txt"
+    outside_rot.write_text("KEEP\n", encoding="utf-8")
+    (rot_dir / "debug.log").write_bytes(b"x" * MAX_BYTES)
+    (rot_dir / "ml-events.jsonl").write_text(
+        '{"t":"2026-01-01T00:00:00+00:00","tool":"essay_health"}\n',
+        encoding="utf-8",
+    )
+    (rot_dir / "ml-events.jsonl.1").symlink_to(outside_rot)
+    with pytest.raises(OSError):
+        operator_event._append(rot_dir, sample_record, None)
+    assert (rot_dir / "debug.log").is_file()
+    assert not (rot_dir / "debug.log.1").exists()
+    assert outside_rot.read_text(encoding="utf-8") == "KEEP\n"
+
+    # 5. Non-regular FIFO target is refused even when a reader is attached (S_ISREG guard).
+    if sys.platform != "win32" and hasattr(os, "mkfifo"):
+        fifo_dir = tmp_path / "fifo-op-dir"
+        fifo_dir.mkdir()
+        fifo = fifo_dir / "ml-events.jsonl"
+        os.mkfifo(fifo)
+
+        def _timeout(_signum: int, _frame: object) -> None:
+            raise TimeoutError("operator log append blocked on FIFO")
+
+        old_handler = signal.signal(signal.SIGALRM, _timeout)
+        signal.alarm(2)
+        reader_fd = os.open(fifo, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        try:
+            from essay_writer.diagnostics import log_io
+
+            with pytest.raises(OSError):
+                log_io.append_private_bytes(fifo, b'{"tool":"fifo"}\n')
+            with pytest.raises(OSError):
+                operator_event._append(fifo_dir, sample_record, None)
+            assert os.read(reader_fd, 64) == b""
+        finally:
+            os.close(reader_fd)
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
+
+        # Also refused cleanly without a reader (non-blocking).
+        old_handler = signal.signal(signal.SIGALRM, _timeout)
+        signal.alarm(2)
+        try:
+            with pytest.raises(OSError):
+                log_io.append_private_bytes(fifo, b'{"tool":"fifo"}\n')
+            with pytest.raises(OSError):
+                operator_event._append(fifo_dir, sample_record, None)
+        finally:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, old_handler)
+
+    # 6. Pre-existing loose-mode 0644 operator logs are tightened to 0600 on append,
+    #    and os.open receives O_CLOEXEC + O_NOFOLLOW.
+    upgrade_dir = tmp_path / "upgrade-op-dir"
+    upgrade_dir.mkdir()
+    live_events = upgrade_dir / "ml-events.jsonl"
+    live_debug = upgrade_dir / "debug.log"
+    live_events.write_text(
+        '{"t":"2026-01-01T00:00:00+00:00","tool":"essay_health"}\n', encoding="utf-8"
+    )
+    live_debug.write_text("2026-01-01T00:00:00+00:00 essay_health\n", encoding="utf-8")
+    if sys.platform != "win32":
+        live_events.chmod(0o644)
+        live_debug.chmod(0o644)
+
+    real_open = os.open
+    opened_flags: list[int] = []
+
+    def _spy_open(path: object, flags: int, *args: object, **kwargs: object) -> int:
+        if Path(str(path)).name in {"ml-events.jsonl", "debug.log"}:
+            opened_flags.append(flags)
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(os, "open", _spy_open)
+        operator_event._append(upgrade_dir, sample_record, None)
+    assert opened_flags
+    if hasattr(os, "O_CLOEXEC"):
+        assert all(flags & os.O_CLOEXEC for flags in opened_flags)
+    if hasattr(os, "O_NOFOLLOW"):
+        assert all(flags & os.O_NOFOLLOW for flags in opened_flags)
+    if sys.platform != "win32":
+        import stat
+
+        assert stat.S_IMODE(live_events.stat().st_mode) == 0o600
+        assert stat.S_IMODE(live_debug.stat().st_mode) == 0o600
+
+    # 7. debug_tail refuses a symlinked ancestor directory (exit 1).
+    (outside_dir / "ml-events.jsonl").write_text(
+        '{"t":"2026-01-01T00:00:00+00:00","tool":"essay_health"}\n',
+        encoding="utf-8",
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            operator_event.redaction,
+            "debug_log_path",
+            lambda _eid=None: sym_dir / "debug.log",
+        )
+        assert debug_tail() == 1

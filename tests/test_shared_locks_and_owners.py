@@ -223,6 +223,41 @@ def test_operator_and_incident_logs_handle_concurrent_emit_and_wipe(
     t2.join(5)
     assert errors == []
 
+    # Concurrent rotation + emit + wipe leaves only valid JSONL lines on disk.
+    monkeypatch.setattr(operator_event, "MAX_LINES", 3)
+    monkeypatch.setattr(incident, "MAX_LINES", 3)
+
+    def _rotate_emit_loop() -> None:
+        try:
+            for i in range(12):
+                operator_event.emit({"tool": "essay_health", "reason": f"rot-{i}"})
+                incident.note(
+                    f"rot-{i}",
+                    severity="info",
+                    disposition="fallback",
+                    tool="test",
+                )
+        except BaseException as exc:
+            errors.append(exc)
+
+    r1 = threading.Thread(target=_rotate_emit_loop)
+    r2 = threading.Thread(target=_wipe_loop)
+    r1.start()
+    r2.start()
+    r1.join(5)
+    r2.join(5)
+    assert errors == []
+    for log_file in (
+        workspace / "ml-events.jsonl",
+        workspace / "ml-events.jsonl.1",
+        workspace / "incident.jsonl",
+        workspace / "incident.jsonl.1",
+    ):
+        if log_file.is_file():
+            for line in log_file.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    assert isinstance(json.loads(line), dict)
+
 
 def test_mac_keys_dialog_preserves_concurrent_secret_update(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

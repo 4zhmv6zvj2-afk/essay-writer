@@ -23,8 +23,8 @@ ALLOWED = {
     "_vendor/python_mcp_bootstrap.py": "vendored pin file, not sequence state",
     "diagnostics/pack_backup.py": "bytes inside a staging directory published by rename",
     "workspace/durable.py": "the replace helper writes its temp with os.write, then renames",
-    "diagnostics/incident.py": "append-only incident metadata, created at 0600",
-    "diagnostics/operator_event.py": "append-only operator debug logs, created at 0600",
+    "diagnostics/incident.py": "write_private_zip temp archive stream via os.fdopen at 0600, then atomic replace",
+    "diagnostics/log_io.py": "append-only private incident and operator logs, created at 0600",
 }
 
 _NEEDLES = (

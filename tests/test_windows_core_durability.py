@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from decision_model.cache import HardenedFileCacheStore
-from essay_writer.diagnostics import incident, operator_event
+from essay_writer.diagnostics import incident, log_io
 from essay_writer.workspace import durable, setup_store
 
 _REPO = Path(__file__).resolve().parents[1]
@@ -268,21 +268,21 @@ def test_win32_acl_status_ignores_non_ntfs_and_raises_unexpected() -> None:
 def test_safe_fchmod_and_write_private_zip_survive_missing_fchmod(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Missing ``os.fchmod`` (Windows) never aborts ``write_private_zip`` or ``_append_bytes``."""
+    """Missing ``os.fchmod`` (Windows) never aborts ``write_private_zip`` or ``append_private_bytes``."""
     monkeypatch.delattr(durable.os, "fchmod", raising=False)
     monkeypatch.delattr(incident.os, "fchmod", raising=False)
-    monkeypatch.delattr(operator_event.os, "fchmod", raising=False)
+    monkeypatch.delattr(log_io.os, "fchmod", raising=False)
 
     zip_dest = tmp_path / "support.zip"
     incident.write_private_zip(zip_dest, [("manifest.json", b"{}\n")])
     assert zip_dest.is_file()
 
     log_file = tmp_path / "incident.jsonl"
-    incident._append_bytes(log_file, b'{"ok":true}\n')
+    log_io.append_private_bytes(log_file, b'{"ok":true}\n')
     assert log_file.read_bytes() == b'{"ok":true}\n'
 
     op_file = tmp_path / "ml-events.jsonl"
-    operator_event._append_private_line(op_file, '{"ok":true}')
+    log_io.append_private_bytes(op_file, b'{"ok":true}\n')
     assert op_file.read_text(encoding="utf-8") == '{"ok":true}\n'
 
 
@@ -409,7 +409,7 @@ def test_windows_ntfs_private_dacls_allow_only_current_user_and_system(
     secret_path = setup_dir / "setup.secrets.json"
     durable.replace_secret_text(secret_path, '{"TEST_KEY":"secret"}\n')
     incident_path = setup_dir / "incident.jsonl"
-    incident._append_bytes(incident_path, b'{"code":"test"}\n')
+    log_io.append_private_bytes(incident_path, b'{"code":"test"}\n')
     zip_path = setup_dir / "support.zip"
     incident.write_private_zip(zip_path, [("manifest.json", b"{}\n")])
     cache_store = HardenedFileCacheStore(setup_dir)
