@@ -158,11 +158,10 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
         OSError,
         UnicodeDecodeError,
         json.JSONDecodeError,
+        RecursionError,
     ):
         return None
-    if not isinstance(payload, dict):
-        return None
-    return payload
+    return payload if isinstance(payload, dict) else None
 
 
 def _normalize_title(title: str) -> str:
@@ -814,6 +813,7 @@ def _snowball_fetch_json(
         OSError,
         UnicodeDecodeError,
         json.JSONDecodeError,
+        RecursionError,
     ) as exc:
         detail = _scrub_snowball_text(str(exc), extra_secrets=extra_secrets).strip()
         return None, (detail[:220] or "OpenAlex lookup failed.")

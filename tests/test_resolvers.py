@@ -420,6 +420,44 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
     assert resolvers._lookup_json("https://example.org/bad2") is None
 
 
+def test_lookup_json_and_snowball_fetch_handle_recursion_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import resolvers
+
+    class _DeepJsonResp:
+        status = 200
+
+        def __enter__(self) -> _DeepJsonResp:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b"[" * 4000 + b"]" * 4000
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", lambda *_a, **_k: _DeepJsonResp())
+    assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
+    payload, err = resolvers._snowball_fetch_json("https://api.openalex.org/works/W1")
+    assert payload is None
+    assert isinstance(err, str) and err
+
+    # Guarantee RecursionError path regardless of interpreter JSON decoder limits.
+    def _raise_recursion(_raw: str) -> Any:
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr(resolvers.json, "loads", _raise_recursion)
+    assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
+    payload2, err2 = resolvers._snowball_fetch_json("https://api.openalex.org/works/W1")
+    assert payload2 is None
+    assert isinstance(err2, str) and "recursion" in err2.casefold()
+
+    # Non-dict JSON payloads still return None from _lookup_json.
+    monkeypatch.setattr(resolvers.json, "loads", lambda _raw: ["not", "a", "dict"])
+    assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
+
+
 def test_crossref_and_openalex_records_include_title_and_authors_without_overwriting_gathered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

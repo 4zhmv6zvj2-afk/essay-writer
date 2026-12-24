@@ -432,7 +432,7 @@ jobs:
           )
           total_bytes = sum(p.stat().st_size for p in files)
           # Offset shard 1's standalone-package step (~41s) minus shard 2's wheel smoke (~17s).
-          loads = [int(total_bytes * 0.10), 0]
+          loads = [int(total_bytes * 0.10)] + [0] * (total - 1)
           buckets: list[list[str]] = [[] for _ in range(total)]
           bucket_bytes = [0] * total
           for p in files:

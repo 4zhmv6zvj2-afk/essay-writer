@@ -1105,7 +1105,7 @@ def _retry_after_seconds(headers: Any) -> float | None:
         return None
     try:
         delay = float(stripped)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     if not math.isfinite(delay) or delay < 0.0:
         return None
@@ -1206,14 +1206,14 @@ def _normalize_open_url_args(
             raise TooLarge(TOO_LARGE_COPY)
     deadline_cap: float | None = None
     if deadline_seconds is not None:
-        if (
-            isinstance(deadline_seconds, bool)
-            or not isinstance(deadline_seconds, (int, float))
-            or not math.isfinite(deadline_seconds)
-            or deadline_seconds <= 0.0
-        ):
+        if isinstance(deadline_seconds, bool) or not isinstance(deadline_seconds, (int, float)):
             raise ValueError("deadline_seconds must be a positive finite number")
-        deadline_cap = float(deadline_seconds)
+        try:
+            deadline_cap = float(deadline_seconds)
+        except OverflowError as exc:
+            raise ValueError("deadline_seconds must be a positive finite number") from exc
+        if not math.isfinite(deadline_cap) or deadline_cap <= 0.0:
+            raise ValueError("deadline_seconds must be a positive finite number")
     if not isinstance(method, str) or not _HTTP_METHOD_RE.fullmatch(method):
         raise BlockedURL("invalid request method")
     verb = method.upper()
@@ -1282,15 +1282,16 @@ def open_url(
     else:
         opener = _open
     deadline_at: float | None = (timer.now() + deadline_cap) if deadline_cap is not None else None
-    connect = timeout if connect_timeout is None else connect_timeout
-    read = timeout if read_timeout is None else read_timeout
-    read_budget = max(60.0, float(read) * 6.0)
-    error_budget = max(30.0, float(read) * 2.0)
+    try:
+        connect = float(timeout if connect_timeout is None else connect_timeout)
+        read = float(timeout if read_timeout is None else read_timeout)
+    except OverflowError as exc:
+        raise ValueError("timeout must be a finite number") from exc
+    read_budget = max(60.0, read * 6.0)
+    error_budget = max(30.0, read * 2.0)
     if deadline_cap is not None:
-        connect = min(float(connect), deadline_cap)
-        read = min(float(read), deadline_cap)
-        read_budget = min(read_budget, deadline_cap)
-        error_budget = min(error_budget, deadline_cap)
+        connect, read = min(connect, deadline_cap), min(read, deadline_cap)
+        read_budget, error_budget = min(read_budget, deadline_cap), min(error_budget, deadline_cap)
     _check_allowed_host(url, normalized_hosts)
     dns_clock: Clock = (
         timer
@@ -1301,8 +1302,7 @@ def open_url(
     safe_headers = _validate_headers(headers)
     last_status = 0
     for attempt in range(attempts):
-        attempt_connect = float(connect)
-        attempt_read = float(read)
+        attempt_connect, attempt_read = connect, read
         if deadline_at is not None:
             remaining = deadline_at - timer.now()
             if remaining <= 0.0:

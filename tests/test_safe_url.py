@@ -2029,3 +2029,41 @@ def test_ephemeral_cookies_carry_within_one_call_discarded_after_and_isolated(mo
         monkeypatch.setattr(safe_url, "_open", lambda req, timeout, u=bad_url: _BadUrlRaw(u))
         resp_bad = safe_url.open_url("https://api.example.org/clean", max_bytes=1024)
         assert resp_bad.url == "https://api.example.org/clean"
+
+
+def test_open_url_and_retry_after_reject_huge_ints_without_overflow_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+    huge_pos = 10**400
+    huge_neg = -(10**400)
+
+    for bad in (huge_pos, huge_neg):
+        with pytest.raises(ValueError, match="deadline_seconds"):
+            safe_url.open_url(
+                "https://api.example.org/huge",
+                max_bytes=1024,
+                deadline_seconds=bad,
+                transport=lambda _req, _t: FakeRaw(b"{}"),
+            )
+        for kw in (
+            {"timeout": bad},
+            {"connect_timeout": bad},
+            {"read_timeout": bad},
+        ):
+            with pytest.raises(ValueError, match="timeout"):
+                safe_url.open_url(
+                    "https://api.example.org/huge",
+                    max_bytes=1024,
+                    transport=lambda _req, _t: FakeRaw(b"{}"),
+                    **kw,
+                )
+
+    assert safe_url._retry_after_seconds({"Retry-After": str(huge_pos)}) is None
+    assert safe_url._retry_after_seconds({"Retry-After": str(huge_neg)}) is None
+
+    def _raise_overflow(_val: Any) -> float:
+        raise OverflowError("float overflow")
+
+    monkeypatch.setattr(safe_url, "float", _raise_overflow, raising=False)
+    assert safe_url._retry_after_seconds({"Retry-After": "10"}) is None
