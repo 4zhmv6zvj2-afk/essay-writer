@@ -123,7 +123,7 @@ The wheel ships `src/essay_writer/**`, `src/camp_cite/**`, `src/decision_model/*
 - sinks: `subprocess.run` (`osascript`, `powershell.exe` via `keys_dialog_win.py`, `dsh`), writing plugin config under `~/.gemini/config/plugins/essay-writer/`, `~/.essay-writer/dsh-plugin/`, and `.grok/config.toml`, and `desktopFiles.open` for verified allowlisted local `.pdf`/`.docx` documents.
 
 ### S7 Diagnostics, Incident Logging & Debug Export
-- paths: `src/essay_writer/diagnostics/debug_log.py`, `src/essay_writer/diagnostics/redaction.py`, `src/essay_writer/diagnostics/incident.py`, `src/essay_writer/diagnostics/operator_event.py`, `src/essay_writer/diagnostics/vnext_health.py`
+- paths: `src/essay_writer/diagnostics/debug_log.py`, `src/essay_writer/diagnostics/log_io.py`, `src/essay_writer/diagnostics/redaction.py`, `src/essay_writer/diagnostics/incident.py`, `src/essay_writer/diagnostics/operator_event.py`, `src/essay_writer/diagnostics/vnext_health.py`
 - reached by: P3, P4, P5
 - input: tool arguments/results, exception classes/messages, on-disk operator logs packed into `debug.zip` or `support.zip`.
 - invariants:

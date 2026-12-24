@@ -854,3 +854,68 @@ def test_workspace_files_refuses_windows_junction_component(
     assert target is None
     assert err is not None and err.get("refused") == "files"
     assert paths.path_has_symlink_from(note, upload_base) is True
+
+
+def test_files_cite_open_and_debug_log_refuse_windows_junctions(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Remaining migrated is_link() checks refuse NTFS junctions even when is_symlink() is False."""
+    from essay_writer.citations import cite_open
+    from essay_writer.diagnostics import debug_log
+    from essay_writer.workspace import files
+
+    essay_id = "MOD1012AA-1"
+    seq_work = paths.work_dir(essay_id)
+    seq_work.mkdir(parents=True, exist_ok=True)
+    upload_base = paths.uploads_dir(essay_id)
+    upload_base.mkdir(parents=True, exist_ok=True)
+
+    # files._files(), files._resolve_page_image_locator(), and files._sequence_files()
+    junc_pdf = upload_base / "linked.pdf"
+    junc_pdf.write_bytes(b"%PDF-1.4\n")
+    junc_txt = upload_base / "linked.txt"
+    junc_txt.write_text("hello", encoding="utf-8")
+    junc_sources = seq_work / "sources.json"
+    junc_sources.write_text("{}", encoding="utf-8")
+    regular_draft = seq_work / "first-draft.md"
+    regular_draft.write_text("# draft\n", encoding="utf-8")
+
+    # debug_log targets: global log, per-sequence ancestor (distinct module), and root
+    global_log = debug_log.debug_log_path()
+    global_log.write_text("entry\n", encoding="utf-8")
+    seq_log_dir = workspace / paths.SETUP_DIRNAME / "MOD1013AA" / "versions" / "1"
+    seq_log_dir.mkdir(parents=True, exist_ok=True)
+    seq_log = seq_log_dir / debug_log.LOG_FILENAME
+    seq_log.write_text("seq-entry\n", encoding="utf-8")
+
+    junction_targets = {junc_pdf, junc_txt, junc_sources, global_log, seq_log_dir}
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+    monkeypatch.setattr(Path, "is_junction", lambda self: self in junction_targets, raising=False)
+
+    assert [item["name"] for item in files._files(upload_base)] == []
+    target, _stem, err = files._resolve_page_image_locator(essay_id, "linked.pdf")
+    assert target is None
+    assert err is not None and err.get("refused") == "files"
+    assert [item["name"] for item in files._sequence_files(essay_id)] == ["first-draft.md"]
+
+    # cite_open.open_for_citation() and cite_open.read_gathered_text()
+    opened = cite_open.open_for_citation(junc_pdf, essay_id=None)
+    assert opened.unquoted is True
+    assert opened.text == ""
+    with pytest.raises(ValueError, match="symlink"):
+        cite_open.read_gathered_text(junc_txt, essay_id=None)
+
+    # debug_log: _has_symlink_ancestor(), _sequence_operator_log_paths(), operator_log_paths(), export
+    assert debug_log._has_symlink_ancestor(seq_log, workspace / paths.SETUP_DIRNAME) is True
+    assert seq_log not in debug_log._sequence_operator_log_paths()
+    assert global_log not in debug_log.operator_log_paths()
+
+    monkeypatch.setattr(debug_log, "operator_log_paths", lambda: (global_log,))
+    monkeypatch.setattr(redaction, "land_sha", lambda: "unknown")
+    refused = debug_log.essay_debug_export()
+    assert refused["ok"] is False
+    assert refused["refused"] == "debug-export"
+
+    # Junctioned essay_root itself returns [] from _sequence_operator_log_paths()
+    junction_targets.add(workspace / paths.SETUP_DIRNAME)
+    assert debug_log._sequence_operator_log_paths() == []

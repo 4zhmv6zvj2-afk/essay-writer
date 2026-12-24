@@ -57,7 +57,7 @@ def _files(folder) -> list[dict[str, Any]]:
         return []
     found: list[dict[str, Any]] = []
     for path in sorted(folder.rglob("*")):
-        if path.is_symlink() or not path.is_file():
+        if is_link(path) or not path.is_file():
             continue
         if path.name.casefold() in _EXCLUDED_FILES:
             continue
@@ -273,7 +273,7 @@ def _resolve_page_image_locator(
                 next="Choose a file inside this essay's folder, then try again.",
             ),
         )
-    if target.is_symlink() or target.name.casefold() in _EXCLUDED_FILES:
+    if is_link(target) or target.name.casefold() in _EXCLUDED_FILES:
         return (
             None,
             "",
@@ -619,7 +619,7 @@ def _sequence_files(essay_id: str) -> list[dict[str, Any]]:
         return []
     found: list[dict[str, Any]] = []
     for path in sorted(base.rglob("*")):
-        if path.is_symlink() or not path.is_file():
+        if is_link(path) or not path.is_file():
             continue
         rel = path.relative_to(base)
         if not _is_allowed_sequence_rel(rel.parts, essay_id):

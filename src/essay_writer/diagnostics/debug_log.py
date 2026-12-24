@@ -39,7 +39,7 @@ from essay_writer.diagnostics.redaction import scrub as scrub
 from essay_writer.student_voice import speak
 from essay_writer.workspace.confirm import refuse
 from essay_writer.workspace.durable import RepoSaveRefused
-from essay_writer.workspace.paths import SETUP_DIRNAME, relative, work_dir, workspace_root
+from essay_writer.workspace.paths import SETUP_DIRNAME, is_link, relative, work_dir, workspace_root
 
 EXPORT_FILENAME = "debug.zip"
 SNAPSHOT_FILENAME = "health-land.json"
@@ -72,7 +72,7 @@ _PROSE_PACK = re.compile(r"Pack path ([^.]+)\.")
 def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
     current = path
     while True:
-        if current.is_symlink():
+        if is_link(current):
             return True
         if current == stop_at or current.parent == current:
             return False
@@ -82,7 +82,7 @@ def _has_symlink_ancestor(path: Path, stop_at: Path) -> bool:
 def _sequence_operator_log_paths() -> list[Path]:
     root = workspace_root()
     essay_root = root / SETUP_DIRNAME
-    if essay_root.is_symlink() or not essay_root.is_dir():
+    if is_link(essay_root) or not essay_root.is_dir():
         return []
     found: list[Path] = []
     for name in OPERATOR_LOG_FILENAMES:
@@ -105,7 +105,7 @@ def operator_log_paths() -> tuple[Path, ...]:
         ml_events_path().with_name(ML_EVENTS_ROTATED_FILENAME),
     )
     for path in (*app, *_sequence_operator_log_paths()):
-        if path.is_symlink():
+        if is_link(path):
             continue
         key = path.resolve()
         if key in seen:
@@ -318,7 +318,7 @@ def essay_debug_export() -> dict[str, Any]:
     members: list[tuple[str, bytes]] = []
     seen: set[str] = set()
     for path in operator_log_paths():
-        if path.is_symlink():
+        if is_link(path):
             return refuse(
                 "debug-export",
                 "The export could not be written.",

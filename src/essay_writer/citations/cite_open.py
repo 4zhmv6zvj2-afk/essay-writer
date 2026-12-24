@@ -71,7 +71,7 @@ def open_for_citation(
             refuse_absolute_symlink_chain(workspace_root() if essay_id else Path.cwd())
     except OSError:
         return OpenedPaper("", (), None, None, True)
-    if target.is_symlink():
+    if is_link(target):
         return OpenedPaper("", (), None, None, True)
     if essay_id:
         allowed = research_file(essay_id, str(target))
@@ -249,7 +249,7 @@ def read_gathered_text(path: Any, essay_id: str | None = None) -> str:
         from essay_writer.word.docx_primitives import MAX_DOCX_FILE_BYTES
 
         try:
-            if target.is_symlink():
+            if is_link(target):
                 raise ValueError(f"{target.name} cannot be a symlink.")
             if target.stat().st_size > MAX_DOCX_FILE_BYTES:
                 raise ValueError(f"{target.name} exceeds the maximum readable file size.")
