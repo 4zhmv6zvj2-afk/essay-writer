@@ -851,14 +851,11 @@ def post_decision_json(
     max_post_bytes: int | None = None,
     strict_403_auth: bool = True,
     error_body_out: list[bytes] | None = None,
+    error_headers_out: list[Mapping[str, str]] | None = None,
 ) -> tuple[dict[str, Any] | None, int | None, HttpErrorOutcome]:
     """POST one decision payload strictly through ``Transport.send``."""
     if deadline_seconds <= 0.0:
-        return (
-            None,
-            None,
-            HttpErrorOutcome(kind="timeout", legacy_outcome="timeout"),
-        )
+        return None, None, HttpErrorOutcome(kind="timeout", legacy_outcome="timeout")
     req = TransportRequest(
         url=url,
         method="POST",
@@ -876,6 +873,8 @@ def post_decision_json(
         if exc.status is not None:
             if error_body_out is not None and exc.body:
                 error_body_out.append(exc.body)
+            if error_headers_out is not None and exc.headers:
+                error_headers_out.append(exc.headers)
             return (
                 None,
                 exc.status,
@@ -904,6 +903,8 @@ def post_decision_json(
     if status < 200 or status >= 300:
         if error_body_out is not None and resp.body:
             error_body_out.append(resp.body)
+        if error_headers_out is not None and resp.headers:
+            error_headers_out.append(resp.headers)
         return (
             None,
             status,
@@ -917,13 +918,7 @@ def post_decision_json(
     try:
         parsed = json.loads(resp.body.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return (
-            None,
-            status,
-            HttpErrorOutcome(
-                kind="invalid_response", legacy_outcome="invalid_response", status=status
-            ),
-        )
+        parsed = None
     if not isinstance(parsed, dict):
         return (
             None,

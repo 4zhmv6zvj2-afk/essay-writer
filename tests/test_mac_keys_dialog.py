@@ -2693,3 +2693,50 @@ def test_set_decision_provider_surfaces_env_override_notes(
     res_same_local = mac_keys_dialog.set_decision_provider("local")
     assert res_same_local["ok"] is True
     assert "note" not in res_same_local
+
+
+@pytest.mark.parametrize(
+    ("body", "expected_message"),
+    [
+        (
+            b'{"data":{"free_model_daily_requests":37}}',
+            "OpenRouter API key worked. 37 free requests left today.",
+        ),
+        (
+            b'{"data":{"free_model_daily_requests":1}}',
+            "OpenRouter API key worked. 1 free request left today.",
+        ),
+        (
+            b'{"data":{"free_model_daily_requests":0}}',
+            "OpenRouter API key worked, though your free request limit is currently reached.",
+        ),
+        (b"{}", "OpenRouter API key worked."),
+        (b"not-json", "OpenRouter API key worked."),
+        (b'{"data":{"free_model_daily_requests":"37"}}', "OpenRouter API key worked."),
+        (b'{"data":{"free_model_daily_requests":true}}', "OpenRouter API key worked."),
+    ],
+)
+def test_test_saved_keys_openrouter_formats_live_free_quota_without_stale_tiers(
+    isolated_home: Path,
+    body: bytes,
+    expected_message: str,
+) -> None:
+    dot_dir = isolated_home / ".essay-writer"
+    dot_dir.mkdir(mode=0o700)
+    secret_file = dot_dir / "setup.secrets.json"
+    or_val = "or-live-quota-test-secret"
+    secret_file.write_text(json.dumps({"OPENROUTER_API_KEY": or_val}) + "\n", encoding="utf-8")
+    secret_file.chmod(0o600)
+
+    def _fetcher(url: str, **_kwargs: Any) -> safe_url.Response:
+        assert url == "https://openrouter.ai/api/v1/key"
+        return safe_url.Response(200, {"Content-Type": "application/json"}, body)
+
+    res = mac_keys_dialog.test_saved_keys(only="openrouter", fetcher=_fetcher)
+    assert res["ok"] is True
+    entry = res["results"]["openrouter"]
+    assert entry["status"] == "ok"
+    assert entry["message"] == expected_message
+    for forbidden in ("\u00b7", "\u2014", "\u2013", or_val):
+        assert forbidden not in entry["message"]
+    assert not JARGON_RE.search(entry["message"]), entry["message"]

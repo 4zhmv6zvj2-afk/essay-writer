@@ -9,6 +9,8 @@ from decision_model.cache import (
     has_any_float,
     sha256_canonical,
 )
+from decision_model.openrouter_catalog import parse_openrouter_key_free_daily_requests
+from decision_model.openrouter_limits import format_openrouter_probe_message
 from decision_model.runtime import (
     DecisionFallbackTracker,
     DecisionRuntime,
@@ -114,10 +116,12 @@ __all__ = [
     "build_composite_cache_key",
     "classify_http_status_detailed",
     "evaluate_sentinel_answer",
+    "format_openrouter_probe_message",
     "has_any_float",
     "is_valid_gcp_project_id",
     "make_sentinel_question",
     "normalize_provider_preference",
+    "parse_openrouter_key_free_daily_requests",
     "plain_decision_failure_reason",
     "salted_credential_fingerprint",
     "scrub_local_paths",
