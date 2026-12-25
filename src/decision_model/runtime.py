@@ -13,12 +13,8 @@ from decision_model.cache import (
     build_composite_cache_key,
     sha256_canonical,
 )
-from decision_model.fallback import (
-    DecisionFallbackTracker as DecisionFallbackTracker,
-)
-from decision_model.fallback import (
-    plain_decision_failure_reason as plain_decision_failure_reason,
-)
+from decision_model.fallback import DecisionFallbackTracker as DecisionFallbackTracker
+from decision_model.fallback import plain_decision_failure_reason as plain_decision_failure_reason
 from decision_model.openrouter_catalog import OpenRouterDiscoveryCache
 from decision_model.openrouter_limits import call_openrouter_provider
 from decision_model.providers import (
@@ -1101,6 +1097,7 @@ class DecisionRuntime:
             max_post_bytes=max_post_bytes,
             openrouter_max_tokens=openrouter_max_tokens,
             tenant=tenant,
+            credential_fp_out=credential_fp_out,
         )
 
     def evaluate_multimodal_decisions_with_meta(

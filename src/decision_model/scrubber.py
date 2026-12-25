@@ -28,8 +28,8 @@ _BEARER_RE: Final[re.Pattern[str]] = re.compile(
 )
 _AUTH_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization[ \t]*:[ \t]*)"""
-    rf"""(?![ \t]|{re.escape(REDACTED)}(?=$|["'\r\n]))"""
-    rf"""(?:{_QUOTED_OR_ESCAPED_VALUE}|[^\r\n"']+)"""
+    rf"""(?![ \t]|{re.escape(REDACTED)}(?=$|[\r\n]|["'](?:$|[\s,;}}\]])))"""
+    rf"""(?:{_QUOTED_OR_ESCAPED_VALUE}[^\r\n"']*|(?:{re.escape(REDACTED)})+[^\r\n]*|[^\r\n"']+)"""
 )
 _X_API_KEY_HEADER_RE: Final[re.Pattern[str]] = re.compile(
     rf"""(?i)(?<![A-Za-z0-9_.-])\b(x-(?:goog-)?api-key[ \t]*:[ \t]*)"""

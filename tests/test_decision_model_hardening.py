@@ -580,6 +580,31 @@ def test_runtime_evaluate_check_caches_under_pre_call_fp_on_rotation() -> None:
     assert res3 is not None and res3.from_cache is True and calls == 2
 
 
+def test_evaluate_decisions_with_meta_forwards_credential_fp_out() -> None:
+    broker = _MutableCredentialBroker(provider="typesafe", api_key="ts-key-old")
+    expected_fp = broker.credential_fingerprint("typesafe", tenant="t1")
+
+    def rotate_and_ok(_req: TransportRequest) -> TransportResponse:
+        broker.rotate_api_key("ts-key-new")
+        return TransportResponse(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            body=json.dumps({"answers": {"q1": 0.85}}).encode("utf-8"),
+        )
+
+    clock = _FakeClock()
+    rt = DecisionRuntime(credentials=broker, transport=_StubTransport(rotate_and_ok), clock=clock)
+    fp_holder: list[str] = []
+    res = rt.evaluate_decisions_with_meta(
+        "passage",
+        [DecisionQuestion("q1", "noul", "Supported?")],
+        credential_fp_out=fp_holder,
+    )
+    assert res is not None
+    assert fp_holder == [expected_fp]
+    assert fp_holder[0] != broker.credential_fingerprint("typesafe", tenant="t1")
+
+
 def test_scrubber_quoted_headers_redacted_prefix_bypass_and_at_passwords() -> None:
     scrubber = DefaultTextScrubber()
 
@@ -594,6 +619,8 @@ def test_scrubber_quoted_headers_redacted_prefix_bypass_and_at_passwords() -> No
         # [redacted] prefix bypasses
         ("Authorization: [redacted]trailing-auth-secret", "trailing-auth-secret"),
         ("Authorization: [redacted] spaced-auth-secret", "spaced-auth-secret"),
+        ('Authorization: [redacted]"secret', "secret"),
+        ('Authorization: "Bearer quoted-secret" extra', "quoted-secret"),
         ("x-api-key: [redacted]trailing-x-secret", "trailing-x-secret"),
         ("Bearer [redacted]trailing-bearer-secret", "trailing-bearer-secret"),
         ("Cookie: [redacted]trailing-cookie-secret", "trailing-cookie-secret"),
@@ -615,6 +642,8 @@ def test_scrubber_quoted_headers_redacted_prefix_bypass_and_at_passwords() -> No
     # Idempotence on already-redacted values
     already_clean = [
         "Authorization: [redacted]",
+        '{"err": "Authorization: [redacted]"}',
+        '{"err": "Authorization: [redacted]", "ok": true}',
         "x-api-key: [redacted]",
         "Bearer [redacted]",
         "Cookie: [redacted]",
@@ -625,6 +654,14 @@ def test_scrubber_quoted_headers_redacted_prefix_bypass_and_at_passwords() -> No
     ]
     for sample in already_clean:
         assert scrubber.scrub(sample) == sample
+
+    # Double-scrub idempotence for quoted Authorization with trailing text and outer JSON quotes.
+    assert scrubber.scrub('Authorization: "Bearer quoted-secret" extra') == (
+        "Authorization: [redacted]"
+    )
+    assert scrubber.scrub('{"err": "Authorization: \\"Bearer s\\""}') == (
+        '{"err": "Authorization: [redacted]"}'
+    )
 
     # Query string containing an email is NOT mistaken for a credential URL host.
     assert scrubber.scrub("https://example.org?note=ok") == "https://example.org?note=ok"
