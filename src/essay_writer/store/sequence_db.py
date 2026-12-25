@@ -202,7 +202,7 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
                 compiled_row[0].strip() if compiled_row and isinstance(compiled_row[0], str) else ""
             )
             latest_ir = ms_row[0].strip() if ms_row and isinstance(ms_row[0], str) else ""
-            if not compiled_ir or not latest_ir or compiled_ir != latest_ir:
+            if not compiled_ir or (latest_ir and compiled_ir != latest_ir):
                 return False
             row = conn.execute(
                 "SELECT value FROM meta WHERE key = ?",
@@ -221,7 +221,7 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
             expected_sha = lookup_expected_deliverable_sha256(
                 parsed,
                 filename,
-                latest_ir_sha256=latest_ir,
+                latest_ir_sha256=compiled_ir,
                 compiled_event_details_json=ev_json,
             )
             if not expected_sha:
