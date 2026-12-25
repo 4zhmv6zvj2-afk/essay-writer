@@ -94,7 +94,8 @@ def _lexical_posix_norm(path: Path) -> PurePosixPath:
 
 
 def _mac_alias_variants(norm: PurePosixPath) -> tuple[PurePosixPath, ...]:
-    if sys.platform != "darwin":
+    active_platform: str = sys.platform
+    if active_platform != "darwin":
         return (norm,)
     text = norm.as_posix()
     for prefix in _MAC_PRIVATE_ALIASES:
