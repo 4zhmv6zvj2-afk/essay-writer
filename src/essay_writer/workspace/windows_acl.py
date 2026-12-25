@@ -51,8 +51,12 @@ _FILE_SHARE_DELETE = 0x00000004
 _GENERIC_READ = 0x80000000
 _GENERIC_WRITE = 0x40000000
 _CREATE_NEW = 1
+_OPEN_EXISTING = 3
+_FILE_ATTRIBUTE_DIRECTORY = 0x00000010
 _FILE_ATTRIBUTE_NORMAL = 0x00000080
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
 _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
 _TEMP_CREATE_ATTEMPTS = 64
 
 
@@ -122,6 +126,44 @@ def win32_set_handle_dacl(
         k32.CloseHandle(reopened)
 
 
+def win32_set_dir_dacl(
+    k32: Any,
+    a32: Any,
+    path: Path,
+    dacl_ptr: Any,
+    dacl_ptr_value: Any,
+    *,
+    invalid_handle: Any,
+    get_last_error: Callable[[], int],
+    get_file_attributes: Callable[[Any, Any], int],
+) -> None:
+    """Open ``path`` without following reparse points and apply a protected DACL via handle."""
+    _require_non_null_dacl(True, dacl_ptr_value)
+    access = _READ_CONTROL | WRITE_DAC
+    share = _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE
+    flags = _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT
+    handle = k32.CreateFileW(str(path), access, share, None, _OPEN_EXISTING, flags, None)
+    if not handle or handle == invalid_handle:
+        err = int(get_last_error())
+        if err == 0:
+            raise OSError(f"CreateFileW failed with unknown error on {path}")
+        check_win32_acl_status(err, str(path))
+        return
+    sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
+    try:
+        attrs = int(get_file_attributes(k32, handle))
+        if attrs & _FILE_ATTRIBUTE_REPARSE_POINT:
+            raise OSError(errno.ELOOP, f"Refusing to harden reparse point directory: {path}")
+        if not (attrs & _FILE_ATTRIBUTE_DIRECTORY):
+            raise OSError(errno.ENOTDIR, f"Refusing to harden non-directory: {path}")
+        status = int(
+            a32.SetSecurityInfo(handle, _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None)
+        )
+        check_win32_acl_status(status, str(path))
+    finally:
+        k32.CloseHandle(handle)
+
+
 def _create_secret_temp_with_create_file(
     directory: Path,
     prefix: str,
@@ -183,6 +225,26 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             ("bInheritHandle", wintypes.BOOL),
         ]
 
+    class _ByHandleFileInformation(ctypes.Structure):
+        _fields_: ClassVar[list[tuple[str, Any]]] = [
+            ("dwFileAttributes", wintypes.DWORD),
+            ("ftCreationTime", wintypes.FILETIME),
+            ("ftLastAccessTime", wintypes.FILETIME),
+            ("ftLastWriteTime", wintypes.FILETIME),
+            ("dwVolumeSerialNumber", wintypes.DWORD),
+            ("nFileSizeHigh", wintypes.DWORD),
+            ("nFileSizeLow", wintypes.DWORD),
+            ("nNumberOfLinks", wintypes.DWORD),
+            ("nFileIndexHigh", wintypes.DWORD),
+            ("nFileIndexLow", wintypes.DWORD),
+        ]
+
+    def _win32_get_file_attributes(k32: Any, handle: Any) -> int:
+        info = _ByHandleFileInformation()
+        if not k32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return int(info.dwFileAttributes)
+
     _ACL_LOCK = threading.Lock()
     _ACL_KERNEL32: Any = None
     _ACL_ADVAPI32: Any = None
@@ -215,6 +277,11 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
                     ctypes.c_void_p,
                 ]
                 k32.CreateFileW.restype = ctypes.c_void_p
+                k32.GetFileInformationByHandle.argtypes = [
+                    ctypes.c_void_p,
+                    ctypes.POINTER(_ByHandleFileInformation),
+                ]
+                k32.GetFileInformationByHandle.restype = wintypes.BOOL
                 k32.LocalFree.argtypes = [ctypes.c_void_p]
                 k32.LocalFree.restype = ctypes.c_void_p
                 _ACL_KERNEL32 = k32
@@ -263,16 +330,6 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
                     ctypes.c_void_p,
                 ]
                 a32.SetSecurityInfo.restype = wintypes.DWORD
-                a32.SetNamedSecurityInfoW.argtypes = [
-                    wintypes.LPCWSTR,
-                    wintypes.DWORD,
-                    wintypes.DWORD,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                ]
-                a32.SetNamedSecurityInfoW.restype = wintypes.DWORD
                 _ACL_ADVAPI32 = a32
         return _ACL_KERNEL32, _ACL_ADVAPI32
 
@@ -330,13 +387,12 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
         """Apply a protected user+SYSTEM DACL to an open ``fd`` or directory ``path``."""
         k32, a32 = _win32_acl_libs()
         sd_ptr, dacl_ptr = _win32_build_private_sd(k32, a32, is_dir=is_dir)
+        invalid = ctypes.c_void_p(-1).value
         try:
-            sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
             if fd is not None:
                 if msvcrt is None:
                     raise OSError(errno.ENOSYS, "msvcrt is unavailable on this platform")
                 raw = msvcrt.get_osfhandle(fd)
-                invalid = ctypes.c_void_p(-1).value
                 if raw in (-1, 0, invalid):
                     raise OSError(errno.EBADF, "Invalid Win32 file handle")
                 win32_set_handle_dacl(
@@ -350,12 +406,16 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
                     get_last_error=ctypes.get_last_error,
                 )
             elif path is not None:
-                status = int(
-                    a32.SetNamedSecurityInfoW(
-                        str(path), _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None
-                    )
+                win32_set_dir_dacl(
+                    k32,
+                    a32,
+                    path,
+                    dacl_ptr,
+                    dacl_ptr.value,
+                    invalid_handle=invalid,
+                    get_last_error=ctypes.get_last_error,
+                    get_file_attributes=_win32_get_file_attributes,
                 )
-                check_win32_acl_status(status, str(path))
             else:
                 raise ValueError("Either path or fd must be provided")
         finally:

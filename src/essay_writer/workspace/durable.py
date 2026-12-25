@@ -287,40 +287,40 @@ def safe_fchmod(fd: int, mode: int) -> None:
 
 
 def harden_private_fd(fd: int, mode: int = 0o600) -> None:
-    """Restrict an open private/secret file handle before writing any bytes.
-
-    On Windows NTFS, reopens the open file object with ``WRITE_DAC`` via
-    ``ReOpenFile`` and applies a protected DACL granting full access only to
-    the current user SID and ``SYSTEM`` via ``SetSecurityInfo`` (ignoring
-    ``ERROR_INVALID_FUNCTION`` / ``ERROR_NOT_SUPPORTED`` on non-NTFS volumes).
-    On POSIX, calls ``os.fchmod(fd, mode)`` and fails closed on ``OSError``.
-    """
+    """Restrict an open private/secret file handle before writing any bytes."""
     if _win32_locking_available():
         _win32_apply_private_acl(None, fd, is_dir=False)
-    else:
-        fchmod = getattr(os, "fchmod", None)
-        if fchmod is None:
-            return
-        try:
+        return
+    fchmod = getattr(os, "fchmod", None)
+    if fchmod is not None:
+        with contextlib.suppress(AttributeError):
             fchmod(fd, mode)
-        except AttributeError:
-            return
 
 
 def harden_private_dir(path: Path, mode: int = 0o700) -> None:
-    """Restrict a private directory on creation or tightening.
-
-    On Windows NTFS, applies a protected inheriting DACL granting full access
-    only to the current user SID and ``SYSTEM`` via ``SetNamedSecurityInfoW``
-    (ignoring non-NTFS volumes). On POSIX, applies ``os.chmod(path, mode)``.
-    """
+    """Restrict a private directory without following symlinks or junctions."""
+    target = Path(path)
+    if is_link(target):
+        raise OSError(f"Refusing to harden symlink directory: {target}")
     if _win32_locking_available():
-        _win32_apply_private_acl(Path(path), None, is_dir=True)
-    else:
-        try:
-            os.chmod(path, mode)
-        except (AttributeError, OSError):
-            pass
+        _win32_apply_private_acl(target, None, is_dir=True)
+        return
+    fchmod = getattr(os, "fchmod", None)
+    if fchmod is None:
+        return
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    fd = os.open(target, flags)
+    try:
+        if not stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(f"Refusing to harden non-directory: {target}")
+        fchmod(fd, mode)
+    finally:
+        os.close(fd)
 
 
 def link_or_copy_exclusive(src: Path | str, dst: Path | str, mode: int = NEW_FILE_MODE) -> None:

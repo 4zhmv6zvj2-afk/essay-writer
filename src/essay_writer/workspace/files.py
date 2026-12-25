@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import struct
@@ -14,6 +15,7 @@ from essay_writer.citations.cite_open import read_gathered_text
 from essay_writer.citations.pdf_cache import cached_pdf_text_path
 from essay_writer.citations.pdf_extract import PDFIUM_LOCK
 from essay_writer.citations.pdf_gaps import MAX_PAGE_IMAGE_PDF_BYTES
+from essay_writer.citations.pdf_io import read_regular_pdf
 from essay_writer.citations.textutil import decode_stored_text
 from essay_writer.research.databases import database_view
 from essay_writer.research.saved_sources import writer_sources_lines
@@ -36,6 +38,7 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_FILES
+from essay_writer.workspace.upload_io import read_upload_source_bytes_bounded
 
 READ_CHAR_CAP = 200_000
 
@@ -47,6 +50,7 @@ MIN_PAGE_IMAGE_DPI = 72
 MAX_PAGE_IMAGE_DPI = 300
 MAX_PAGE_IMAGE_SIDE = 5000
 MAX_PAGE_IMAGE_PIXELS = 20_000_000
+_MAX_PAGE_IMAGE_PAGE = 100_000
 _WINDOWS_DRIVE = re.compile(r"^[A-Za-z]:")
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _PAGE_IMAGE_IO_LOCK = threading.Lock()
@@ -373,6 +377,19 @@ def _render_pdf_page_image(
     dpi: object,
 ) -> dict[str, object]:
     """Render one requested PDF page to a cached PNG under work_dir(essay_id)/page-images/."""
+    if (
+        page is None
+        or isinstance(page, bool)
+        or not isinstance(page, int)
+        or page < 1
+        or page > _MAX_PAGE_IMAGE_PAGE
+    ):
+        return refuse(
+            "files",
+            "Send a page number starting at 1.",
+            next="Choose a whole-number page from 1 up to the end of the PDF.",
+        )
+
     target, safe_stem, loc_error = _resolve_page_image_locator(essay_id, locator)
     if loc_error is not None or target is None:
         return loc_error or refuse(
@@ -381,29 +398,17 @@ def _render_pdf_page_image(
             next="Name a PDF file from this essay.",
         )
 
-    if page is None or isinstance(page, bool) or not isinstance(page, int):
-        return refuse(
-            "files",
-            "Send a page number starting at 1.",
-            next="Choose a whole-number page from 1 up to the end of the PDF.",
-        )
-
-    if dpi is None:
-        resolved_dpi = DEFAULT_PAGE_IMAGE_DPI
-    elif isinstance(dpi, bool) or not isinstance(dpi, int):
+    resolved_dpi = DEFAULT_PAGE_IMAGE_DPI if dpi is None else dpi
+    if (
+        isinstance(resolved_dpi, bool)
+        or not isinstance(resolved_dpi, int)
+        or not (MIN_PAGE_IMAGE_DPI <= resolved_dpi <= MAX_PAGE_IMAGE_DPI)
+    ):
         return refuse(
             "files",
             f"dpi must be a whole number between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}.",
             next=f"Choose a whole-number dpi between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}, or omit dpi to use {DEFAULT_PAGE_IMAGE_DPI}.",
         )
-    elif dpi < MIN_PAGE_IMAGE_DPI or dpi > MAX_PAGE_IMAGE_DPI:
-        return refuse(
-            "files",
-            f"dpi must be between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}.",
-            next=f"Choose a dpi between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}, or omit dpi to use {DEFAULT_PAGE_IMAGE_DPI}.",
-        )
-    else:
-        resolved_dpi = dpi
 
     out_dir = work_dir(essay_id) / "page-images"
     if path_has_symlink_from(out_dir, work_dir(essay_id)):
@@ -417,19 +422,25 @@ def _render_pdf_page_image(
         return blocked
 
     try:
-        st = target.stat()
-    except OSError:
-        return refuse(
-            "files",
-            "I could not read that PDF file.",
-            next="Try another PDF file from this essay.",
+        pdf_read = read_regular_pdf(
+            target,
+            max_bytes=MAX_PAGE_IMAGE_PDF_BYTES,
+            require_nonempty=True,
+            require_pdf_magic=True,
+            return_bytes=True,
         )
-    if st.st_size > MAX_PAGE_IMAGE_PDF_BYTES:
-        return refuse(
-            "files",
-            "That PDF is too large to render as a page photo.",
-            next="Try a smaller PDF file from this essay.",
+    except OSError as exc:
+        reason = getattr(exc, "reason", None)
+        msg = (
+            "That PDF is too large to render as a page photo."
+            if reason == "too-large"
+            else "I could not open that PDF to render a page photo."
+            if reason in {"empty", "invalid-magic"}
+            else "I could not read that PDF file."
         )
+        return refuse("files", msg, next="Try another PDF file from this essay.")
+    st = pdf_read.stat_result
+    data = pdf_read.data or b""
 
     source_locator = relative(target)
     png_path = out_dir / f"{safe_stem}-p{page}.png"
@@ -437,8 +448,7 @@ def _render_pdf_page_image(
 
     with _PAGE_IMAGE_IO_LOCK:
         if (
-            page >= 1
-            and png_path.is_file()
+            png_path.is_file()
             and not is_link(png_path)
             and meta_path.is_file()
             and not is_link(meta_path)
@@ -474,15 +484,6 @@ def _render_pdf_page_image(
                 }
 
     import pypdfium2 as pdfium
-
-    try:
-        data = target.read_bytes()
-    except OSError:
-        return refuse(
-            "files",
-            "I could not read that PDF file.",
-            next="Try another PDF file from this essay.",
-        )
 
     doc = None
     with PDFIUM_LOCK:
@@ -710,6 +711,31 @@ def _strip_read_prefix(
     return raw, None
 
 
+def _build_read_response(
+    essay_id: str,
+    path: Path,
+    text: str | None,
+    *,
+    raw_bytes: bytes | None = None,
+    reason: str | None = None,
+) -> dict[str, object]:
+    body: dict[str, object] = {
+        "ok": True,
+        "essay_id": essay_id,
+        "read_only": True,
+        "untrusted": True,
+        "locator": relative(path),
+        "sha256": hashlib.sha256(raw_bytes).hexdigest()
+        if raw_bytes is not None
+        else file_sha256(path),
+        "bytes": len(raw_bytes) if raw_bytes is not None else path.stat().st_size,
+    }
+    if reason is not None or text is None:
+        return {**body, "text": None, "reason": reason}
+    truncated = len(text) > READ_CHAR_CAP
+    return {**body, "text": text[:READ_CHAR_CAP] if truncated else text, "truncated": truncated}
+
+
 def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
     """Read one allowlisted review artifact inside work_dir(essay_id)."""
     if sequence_number(essay_id) is None:
@@ -755,40 +781,27 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
             "Do not invent a student folder path.",
             next="Name a folder you chose. I will not invent one.",
         )
+    raw_bytes: bytes | None = None
+    reason: str | None = None
+    text: str | None = None
+    is_json = path.name.casefold() in _SEQUENCE_JSON_ALLOWLIST
     try:
-        if path.name.casefold() in _SEQUENCE_JSON_ALLOWLIST:
-            if path.stat().st_size > _SEQUENCE_READ_MAX_BYTES:
-                raise ValueError(f"{path.name} exceeds the maximum readable file size.")
-
-            text = decode_stored_text(path.read_bytes())
+        if is_json:
+            raw_bytes, _ = read_upload_source_bytes_bounded(
+                path, max_bytes=_SEQUENCE_READ_MAX_BYTES
+            )
+            text = decode_stored_text(raw_bytes)
         else:
             text = read_gathered_text(path, essay_id)
+    except OSError:
+        return refuse(
+            "files", "that file is not in this essay", next="Name a file that is in this essay."
+        )
     except (UnicodeDecodeError, ValueError) as exc:
-        return {
-            "ok": True,
-            "essay_id": essay_id,
-            "read_only": True,
-            "untrusted": True,
-            "locator": relative(path),
-            "sha256": file_sha256(path),
-            "bytes": path.stat().st_size,
-            "text": None,
-            "reason": str(exc),
-        }
-    truncated = len(text) > READ_CHAR_CAP
-    if truncated:
-        text = text[:READ_CHAR_CAP]
-    return {
-        "ok": True,
-        "essay_id": essay_id,
-        "read_only": True,
-        "untrusted": True,
-        "locator": relative(path),
-        "sha256": file_sha256(path),
-        "bytes": path.stat().st_size,
-        "text": text,
-        "truncated": truncated,
-    }
+        if is_json and raw_bytes is None:
+            return refuse("files", str(exc), next="Choose a smaller file in this essay.")
+        reason = str(exc)
+    return _build_read_response(essay_id, path, text, raw_bytes=raw_bytes, reason=reason)
 
 
 def essay_originals(
@@ -918,28 +931,5 @@ def essay_originals(
             )
         text = read_gathered_text(path, essay_id)
     except ValueError as exc:
-        return {
-            "ok": True,
-            "essay_id": essay_id,
-            "read_only": True,
-            "untrusted": True,
-            "locator": relative(path),
-            "sha256": file_sha256(path),
-            "bytes": path.stat().st_size,
-            "text": None,
-            "reason": str(exc),
-        }
-    truncated = len(text) > READ_CHAR_CAP
-    if truncated:
-        text = text[:READ_CHAR_CAP]
-    return {
-        "ok": True,
-        "essay_id": essay_id,
-        "read_only": True,
-        "untrusted": True,
-        "locator": relative(path),
-        "sha256": file_sha256(path),
-        "bytes": path.stat().st_size,
-        "text": text,
-        "truncated": truncated,
-    }
+        return _build_read_response(essay_id, path, None, reason=str(exc))
+    return _build_read_response(essay_id, path, text)

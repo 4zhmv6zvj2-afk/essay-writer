@@ -224,3 +224,63 @@ def test_archive_unarchive_and_unassigned_upload(workspace, tmp_path):
     sym = loose / "sym.md"
     sym.symlink_to(tmp_path / "outside.md")
     assert vnext_upload_unassigned("sym.md", "preview", module=MODULE)["ok"] is False
+
+
+def test_tx_snapshots_refuse_symlink_ancestors_and_prune_ntfs_junctions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from essay_writer.mcp import tx_snapshots
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    secret = outside / "secret.txt"
+    secret.write_text("secret\n", encoding="utf-8")
+
+    # 1. _local_files_digest_entries marks symlinked ancestor and junctions without hashing.
+    sym_dir = tmp_path / "sym-parent"
+    sym_dir.symlink_to(outside, target_is_directory=True)
+    via_ancestor = sym_dir / "secret.txt"
+    anc_entries = tx_snapshots._local_files_digest_entries([str(via_ancestor)])
+    assert anc_entries == [{"path": str(via_ancestor), "symlink": True, "target": "ancestor"}]
+
+    junc_file = tmp_path / "junc-file.txt"
+    junc_file.write_text("x\n", encoding="utf-8")
+    real_is_junction = getattr(Path, "is_junction", None)
+    monkeypatch.setattr(
+        Path,
+        "is_junction",
+        lambda self: (
+            True
+            if self == junc_file
+            else (bool(real_is_junction(self)) if callable(real_is_junction) else False)
+        ),
+        raising=False,
+    )
+    junc_entries = tx_snapshots._local_files_digest_entries([str(junc_file)])
+    assert len(junc_entries) == 1
+    assert junc_entries[0]["symlink"] is True
+    assert "sha256" not in junc_entries[0]
+
+    # 2. _tree_digest_entries treats NTFS junction directories as links and prunes descent.
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "real.txt").write_text("ok\n", encoding="utf-8")
+    junc_subdir = root / "linked-dir"
+    junc_subdir.mkdir()
+    (junc_subdir / "hidden.txt").write_text("should-not-descend\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        Path,
+        "is_junction",
+        lambda self: (
+            True
+            if self == junc_subdir
+            else (bool(real_is_junction(self)) if callable(real_is_junction) else False)
+        ),
+        raising=False,
+    )
+    tree_entries = tx_snapshots._tree_digest_entries(root, tmp_path)
+    by_path = {entry["path"]: entry for entry in tree_entries}
+    assert "real.txt" in by_path
+    assert by_path["linked-dir"]["symlink"] is True
+    assert "linked-dir/hidden.txt" not in by_path

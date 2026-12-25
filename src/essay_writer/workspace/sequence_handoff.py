@@ -148,6 +148,8 @@ _JSON_PATH_CHECK_ENTRIES = frozenset(
     }
 )
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
+_STAGE_RE = re.compile(r"[A-Za-z0-9_-]{1,40}")
+_MAX_JSON_DEPTH = 64
 _DEFAULT_FILE_SHA256 = file_sha256
 _FIXED_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 _CHUNK_BYTES = 65_536
@@ -155,26 +157,18 @@ _CHUNK_BYTES = 65_536
 
 def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
     root = work_dir(essay_id)
-    pointer_file = root / STAGE_POINTER_REL
-    commit_file = root / STAGE_COMMIT
+    pointer_file, commit_file = root / STAGE_POINTER_REL, root / STAGE_COMMIT
     if pointer_file.is_file() or commit_file.is_file():
         raise_if_journal_damaged(root)
-        current: object = None
-        if commit_file.is_file():
-            try:
-                commit_data = json.loads(commit_file.read_text(encoding="utf-8"))
-                ptr = commit_data.get("pointer") if isinstance(commit_data, dict) else None
-                if isinstance(ptr, dict):
-                    current = ptr.get("current")
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
-        elif pointer_file.is_file():
-            try:
-                ptr_data = json.loads(pointer_file.read_text(encoding="utf-8"))
-                if isinstance(ptr_data, dict):
-                    current = ptr_data.get("current")
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
+        src = commit_file if commit_file.is_file() else pointer_file
+        try:
+            loaded = json.loads(src.read_text(encoding="utf-8"))
+            ptr = (
+                loaded.get("pointer") if src is commit_file and isinstance(loaded, dict) else loaded
+            )
+            current = ptr.get("current") if isinstance(ptr, dict) else None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            current = None
         if isinstance(current, str) and current.strip():
             return current.strip()
     return stage_name(load_state(essay_id))
@@ -672,22 +666,29 @@ def _validate_embedded_json_paths(
     if not folded.endswith(".json"):
         return None
     strict_entry = check_strict_keys and folded in _JSON_PATH_CHECK_ENTRIES
-    if folded == "sequence/state.json":
-        parsed: Any = parse_state_bytes(data, module)
-    else:
-        try:
-            parsed = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            if strict_entry:
-                return f"The handoff archive contains an unreadable JSON file ({arcname})."
-            return None
-
-    def walk(value: object) -> str | None:
+    try:
+        parsed: Any = (
+            parse_state_bytes(data, module)
+            if folded == "sequence/state.json"
+            else json.loads(data.decode("utf-8"))
+        )
+    except RecursionError:
+        return f"The handoff archive contains an excessively nested JSON file ({arcname})."
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        if strict_entry:
+            return f"The handoff archive contains an unreadable JSON file ({arcname})."
+        return None
+    except ValueError:
+        return f"The handoff archive contains an unreadable JSON file ({arcname})."
+    stack: list[tuple[object, int]] = [(parsed, 0)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > _MAX_JSON_DEPTH:
+            return f"The handoff archive contains an excessively nested JSON file ({arcname})."
         if isinstance(value, str):
             if _has_embedded_local_path(value):
                 return "The handoff archive contains an embedded local machine path."
-            return None
-        if isinstance(value, dict):
+        elif isinstance(value, dict):
             for key, item in value.items():
                 if isinstance(key, str) and _has_embedded_local_path(key):
                     return "The handoff archive contains an embedded local machine path."
@@ -700,17 +701,11 @@ def _validate_embedded_json_paths(
                     err = _embedded_path_error(item, module)
                     if err is not None:
                         return err
-                err = walk(item)
-                if err is not None:
-                    return err
+                stack.append((item, depth + 1))
         elif isinstance(value, list):
             for item in value:
-                err = walk(item)
-                if err is not None:
-                    return err
-        return None
-
-    return walk(parsed)
+                stack.append((item, depth + 1))
+    return None
 
 
 def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -813,7 +808,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         return None, _fresh_export_refusal("The handoff archive is missing manifest.json.")
     try:
         manifest = json.loads(manifest_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         return None, _fresh_export_refusal("The handoff archive manifest could not be read.")
     if not isinstance(manifest, dict):
         return None, _fresh_export_refusal("The handoff archive manifest is invalid.")
@@ -861,7 +856,8 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
         return None, entry_err
 
     raw_stage = manifest.get("stage")
-    stage = raw_stage.strip() if isinstance(raw_stage, str) and raw_stage.strip() else "open"
+    cand_stage = raw_stage.strip() if isinstance(raw_stage, str) else ""
+    stage = cand_stage if _STAGE_RE.fullmatch(cand_stage) else "open"
     return (
         {
             "raw_path": raw_path,

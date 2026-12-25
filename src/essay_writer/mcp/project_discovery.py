@@ -7,7 +7,13 @@ from typing import Any
 
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
-from essay_writer.workspace.paths import ESSAY_ID, SETUP_DIRNAME, is_archived, workspace_root
+from essay_writer.workspace.paths import (
+    ESSAY_ID,
+    SETUP_DIRNAME,
+    is_archived,
+    is_link,
+    workspace_root,
+)
 from essay_writer.workspace.vnext_projects import canonical_version_number
 
 
@@ -18,7 +24,7 @@ def discover_projects(
 ) -> list[dict[str, Any]]:
     """Discover current single-database essays."""
     essay_root = workspace_root() / SETUP_DIRNAME
-    if essay_root.is_symlink() or not essay_root.is_dir():
+    if is_link(essay_root) or not essay_root.is_dir():
         return []
 
     want_archived = view == "unarchive"
@@ -26,7 +32,7 @@ def discover_projects(
     seen_ids: set[str] = set()
     seen_realpaths: set[Path] = set()
     for mod_dir in sorted(essay_root.iterdir(), key=lambda p: p.name):
-        if mod_dir.is_symlink() or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
+        if is_link(mod_dir) or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
             continue
         if module and mod_dir.name != module:
             continue
@@ -35,10 +41,10 @@ def discover_projects(
             continue
 
         versions_dir = mod_dir / "versions"
-        if versions_dir.is_dir() and not versions_dir.is_symlink():
+        if versions_dir.is_dir() and not is_link(versions_dir):
             numbered: list[tuple[int, Path]] = []
             for child in versions_dir.iterdir():
-                if child.is_symlink() or not child.is_dir():
+                if is_link(child) or not child.is_dir():
                     continue
                 ver_num = canonical_version_number(child.name)
                 if ver_num is None:
@@ -51,7 +57,7 @@ def discover_projects(
                 if seq_id in seen_ids or resolved_child in seen_realpaths:
                     continue
                 db_file = child / SEQUENCE_DB_NAME
-                if db_file.is_file() and not db_file.is_symlink():
+                if db_file.is_file() and not is_link(db_file):
                     ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
                     version_archived = ro_store.is_version_archived()
                     phase = compute_phase(ro_store).value
