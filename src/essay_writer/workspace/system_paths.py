@@ -127,7 +127,7 @@ def has_private_user_ancestor(resolved: Path, shared_root: Path) -> bool:
 
 def is_world_writable_dir(path: Path) -> bool:
     """True on POSIX when an existing directory has the world-write bit set (``0o002``)."""
-    if sys.platform == "win32":
+    if os.name == "nt" or sys.platform == "win32":
         return False
     try:
         st = os.lstat(path)
