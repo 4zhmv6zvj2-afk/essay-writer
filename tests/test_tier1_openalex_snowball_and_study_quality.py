@@ -216,6 +216,14 @@ def test_openalex_snowball_fixture_mode_and_invalid_dois_make_zero_requests(
     assert res_fixture["requests_made"] == 0
     assert calls == []
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "weird")
+    res_weird = snowball.openalex_snowball(["10.1000/seed-1"])
+    assert res_weird["mode"] == "weird"
+    assert res_weird["prior_classics"] == []
+    assert res_weird["later_responses"] == []
+    assert res_weird["requests_made"] == 0
+    assert calls == []
+
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     res_bad = snowball.openalex_snowball(
         [

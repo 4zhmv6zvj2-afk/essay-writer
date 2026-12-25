@@ -260,7 +260,7 @@ def test_two_registry_single_hit_zero_hits_and_429_timeout_fallback(
     assert res_zero["badge"] == "Not confirmed in public registries — verify this source manually"
 
 
-@pytest.mark.parametrize("mode", ["fixture", "off"])
+@pytest.mark.parametrize("mode", ["fixture", "off", "weird"])
 def test_two_registry_fixture_and_off_modes_make_zero_http_calls(
     mode: str,
     monkeypatch: pytest.MonkeyPatch,
@@ -268,7 +268,7 @@ def test_two_registry_fixture_and_off_modes_make_zero_http_calls(
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
 
     def _forbid(*args: Any, **kwargs: Any) -> Any:
-        raise AssertionError("network must not be called in fixture/off mode")
+        raise AssertionError("network must not be called in non-live resolver modes")
 
     monkeypatch.setattr(safe_url, "open_url", _forbid)
 

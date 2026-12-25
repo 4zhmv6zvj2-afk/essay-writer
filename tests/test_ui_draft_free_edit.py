@@ -906,3 +906,110 @@ def test_free_edit_mcp_visibility_schema_dispatch_and_reviewer_isolation(
     assert reloaded.payload.ir_sha256 == data["draft_version"]
     assert "Street canopy lowers afternoon heat" in json.dumps(reloaded.payload_dict)
     assert len(WRITER_APP_TOOL_SPECS) == 6
+
+
+def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.citations.writer_markers import parse_markers
+    from essay_writer.domain.manuscript_codec import (
+        collect_manuscript_cited_source_ids,
+        strip_citation_markers,
+    )
+    from essay_writer.engine.ui_draft import _contains_forged_marker
+
+    sample_email = "user@S2" + ".com"
+    fake_tokens = (
+        "a@S2",
+        "e.g.@S2",
+        "x_y@S2",
+        "x_@S2",
+        "50%@S2",
+        "a+b@S2",
+        "a+@S2",
+        "foo-@S2",
+        "(foo@S99)",
+        sample_email,
+    )
+    for token in fake_tokens:
+        prose = f"Reach out via {token} for dataset access."
+        scan = parse_markers(prose)
+        assert scan.spans == (), f"{token!r} parsed by writer_markers.parse_markers"
+        assert scan.broken == (), f"{token!r} flagged broken by writer_markers.parse_markers"
+        assert extract_citation_anchors(prose) == (), f"{token!r} parsed as citation anchor"
+        assert strip_citation_markers(prose) == prose
+        assert _contains_forged_marker(prose) is False
+
+    # Valid whitespace, opening-paren, and CJK-spaced narrative anchors parse identically in both.
+    for valid_prose, expected_sid in (
+        ("Claim follows @S1 directly.", "S1"),
+        ("(@S2) confirmed the effect.", "S2"),
+        ("研究指出 @S1 支持此觀點。", "S1"),
+        ("研究（@S1）支持此觀點。", "S1"),
+    ):
+        scan = parse_markers(valid_prose)
+        assert list(scan.ids) == [expected_sid]
+        anchors = extract_citation_anchors(valid_prose)
+        assert [a.source_id for a in anchors] == [expected_sid]
+        assert _contains_forged_marker(valid_prose) is True
+
+    # Unspaced CJK-preceded narrative markers remain rejected by writer_markers (isalnum)
+    # while manuscript_codec still extracts ASCII-boundary narrative anchors.
+    cjk_unspaced = "研究指出@S1支持此觀點。"
+    assert [a.source_id for a in extract_citation_anchors(cjk_unspaced)] == ["S1"]
+    assert _contains_forged_marker(cjk_unspaced) is True
+
+    # Manuscript-level cited source collector ignores email-like tokens.
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    edited_ms = ManuscriptIR(
+        sequence_id=saved.sequence_id,
+        revision=saved.revision + 1,
+        contract_sha256=saved.contract_sha256,
+        evidence_sha256=saved.evidence_sha256,
+        title=saved.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Introduction",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s-email",
+                            text=f"Contact {sample_email} or a@S2 or (foo@S99) for details.",
+                            origin="student_repaired",
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-valid",
+                            text="Urban canopy cools streets (@S1).",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    assert collect_manuscript_cited_source_ids(edited_ms) == ("S1",)
+    # Keep legitimate email editable through free-edit while preserving real locked citation.
+    state = save_draft_section_free_edit(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        expected_ir_sha256=saved.ir_sha256,
+        markdown=(
+            f"Urban canopy cools streets [@S1, p. 14]. Contact {sample_email} for supplementary data."
+        ),
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    sec1_only = ManuscriptIR(
+        sequence_id=latest.sequence_id,
+        revision=latest.revision,
+        contract_sha256=latest.contract_sha256,
+        evidence_sha256=latest.evidence_sha256,
+        title=latest.title,
+        sections=(latest.sections[0],),
+    )
+    assert collect_manuscript_cited_source_ids(sec1_only) == ("S1",)
+    assert sample_email in " ".join(u.text for p in latest.sections[0].paragraphs for u in p)
+    assert state.payload.ir_sha256 == latest.ir_sha256

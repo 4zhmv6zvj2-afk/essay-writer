@@ -43,7 +43,6 @@ from essay_writer.citations.writer_markers import (
     parse_markers,
 )
 from essay_writer.decisions.provenance_summary import summarize_decision_check_details
-from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -80,6 +79,7 @@ from essay_writer.engine.ui_access import (
 from essay_writer.engine.ui_access import (
     validate_writable_essay as validate_writable_essay_access,
 )
+from essay_writer.engine.ui_sources_scrub import scrub_ui_text
 from essay_writer.store.sequence_db import (
     ArchivedSequenceError,
     ManuscriptHashMismatchError,
@@ -154,15 +154,13 @@ def _contains_forged_marker(text: str) -> bool:
             return True
         if _INJECTED_MARKER_RE.search(candidate) is not None:
             return True
+        if extract_citation_anchors(candidate):
+            return True
     return False
 
 
 def scrub_opt(text: str, *, allow_multiline_ws: bool = True) -> str:
-    return (
-        scrub(strip_forbidden_unicode_chars(text, allow_multiline_ws=allow_multiline_ws))
-        if text
-        else ""
-    )
+    return scrub_ui_text(text, allow_multiline_ws=allow_multiline_ws)
 
 
 def _clean_prose_text(

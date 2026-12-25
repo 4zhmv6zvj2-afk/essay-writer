@@ -34,6 +34,7 @@ from essay_writer.citations.writer_marker_refs import (
 from essay_writer.citations.writer_marker_refs import is_reference_line as is_reference_line
 from essay_writer.citations.writer_marker_refs import reference_hits as _reference_hits
 from essay_writer.domain.manuscript_codec import (
+    NARRATIVE_CITE_PREFIX_CHARS,
     NON_PAGE_LOCATOR_PAT,
     is_valid_page_locator,
     parse_cjk_bracket_citation,
@@ -643,7 +644,7 @@ def parse_markers(text: str) -> MarkerScan:
         if bracket < 0 and at < 0:
             break
         if at >= 0 and (bracket < 0 or at < bracket):
-            if at > 0 and text[at - 1].isalnum():
+            if at > 0 and (text[at - 1].isalnum() or text[at - 1] in NARRATIVE_CITE_PREFIX_CHARS):
                 index = at + 1
                 continue
             match = _NARRATIVE_MARKER.match(text, at)
@@ -654,15 +655,8 @@ def parse_markers(text: str) -> MarkerScan:
                     broken.append(text[at:bad_end])
                     index = bad_end
                 else:
-                    spans.append(
-                        MarkerSpan(
-                            at,
-                            end,
-                            "narrative",
-                            (MarkerItem(f"S{match.group(1)}", ""),),
-                            text[at:end],
-                        )
-                    )
+                    item = MarkerItem(f"S{match.group(1)}", "")
+                    spans.append(MarkerSpan(at, end, "narrative", (item,), text[at:end]))
                     index = end
                 continue
             if text.startswith("@S", at):
