@@ -404,6 +404,7 @@ def audit_plan_evidence(
     cited_file_fingerprints: Sequence[tuple[str, str, int, int]] = (),
     cache_dir: Path | None = None,
     is_archived: bool = False,
+    persist_provenance: bool = True,
     is_live: Callable[[], bool] | None = None,
     transport: safe_url.Transport | None = None,
     outcomes_out: list[str] | None = None,
@@ -643,33 +644,32 @@ def audit_plan_evidence(
         if hint is not None:
             fallback_out.update(hint)
     fallback_hops = provenance_store.fallback_hops_from_tracker(fallback_tracker)
-    archived = bool(is_archived) or audit_cache.is_archived_dir(resolved_dir, essay_id)
-    if evaluated is None:
-        if fallback_hops and not archived:
-            provenance_store.record_decision_provenance_run(
-                resolved_dir,
-                stage="plan_audit",
-                fallback_hops=fallback_hops,
-                is_archived=False,
-                essay_id=essay_id,
-            )
-        return None
-    answers, provider_name, model_name = evaluated
-    if not archived:
+    skip_disk = (
+        bool(is_archived)
+        or not persist_provenance
+        or audit_cache.is_archived_dir(resolved_dir, essay_id)
+    )
+    providers_used: list[dict[str, str]] = []
+    if evaluated is not None:
+        answers, provider_name, model_name = evaluated
+        providers_used.append(
+            {
+                "provider": provider_name,
+                "model": model_name,
+                "prompt_version": PLAN_AUDIT_PROMPT_VERSION,
+            }
+        )
+    if not skip_disk and (providers_used or fallback_hops):
         provenance_store.record_decision_provenance_run(
             resolved_dir,
             stage="plan_audit",
-            providers_used=[
-                {
-                    "provider": provider_name,
-                    "model": model_name,
-                    "prompt_version": PLAN_AUDIT_PROMPT_VERSION,
-                }
-            ],
+            providers_used=providers_used,
             fallback_hops=fallback_hops,
             is_archived=False,
             essay_id=essay_id,
         )
+    if evaluated is None:
+        return None
 
     sentinel_flag = decision_client.evaluate_sentinel_answer(
         answers.get(decision_client.SENTINEL_QUESTION_ID)
@@ -701,7 +701,7 @@ def audit_plan_evidence(
     if not verdicts:
         return None
 
-    if len(verdicts) == len(active_qid_to_verdict_key) and sentinel_flag is not True:
+    if len(verdicts) == len(active_qid_to_verdict_key) and sentinel_flag is False:
         audit_cache.cache_store(
             resolved_dir,
             essay_id,
@@ -714,7 +714,7 @@ def audit_plan_evidence(
             expected_primary_provider=expected_primary,
             prompt_version=PLAN_AUDIT_PROMPT_VERSION,
             graph_sha256=graph_sha,
-            force_memory_only=archived,
+            force_memory_only=skip_disk,
         )
     return verdicts
 

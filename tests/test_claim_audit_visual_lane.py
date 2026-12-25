@@ -529,7 +529,9 @@ def test_audit_draft_claims_multimodal_single_post_privacy_cache_and_short_circu
         qids = list(body["questions"].keys())
         answers: dict[str, Any] = {}
         for qid in qids:
-            if qid.endswith("_rev"):
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif qid.endswith("_rev"):
                 answers[qid] = {"probability": 0.88 if qid == "c02_rev" else 0.05}
             elif qid == "c01":
                 answers[qid] = {
@@ -940,6 +942,7 @@ def test_review_inspect_multimodal_merge_burst_short_circuit_and_zero_calls_on_v
                             "probabilities": {"extrapolatory": 0.82, "supported": 0.18},
                         },
                         "c03_rev": {"probability": 0.08},
+                        "prompt_injection_detected": {"probability": 0.01},
                     }
                 }
             )
@@ -1454,6 +1457,7 @@ def test_two_lane_claim_grounding_mixed_routing_triggers_failed_page_cache_and_n
                             },
                         },
                         "c01_rev": {"probability": 0.05},
+                        "prompt_injection_detected": {"probability": 0.01},
                     }
                 }
             )

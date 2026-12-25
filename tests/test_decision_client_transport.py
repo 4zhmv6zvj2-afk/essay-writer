@@ -938,7 +938,11 @@ def test_decision_provider_preference_pinning_local_pause_and_strict_fallback(
             return _resp({"access_token": "tok-pref-1", "expires_in": 3600})
         body = json.loads(kwargs["data"].decode("utf-8"))
         answers = {
-            qid: (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            qid: (
+                0.01
+                if qid == "prompt_injection_detected"
+                else (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
             for qid, spec in body["questions"].items()
         }
         return _resp({"answers": answers})
@@ -1597,7 +1601,11 @@ def test_decision_utf8_cjk_batch_trims_abstracts_under_post_cap(
         seen_bytes.append(len(kwargs["data"]))
         body = json.loads(kwargs["data"].decode("utf-8"))
         answers = {
-            qid: (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            qid: (
+                0.01
+                if qid == "prompt_injection_detected"
+                else (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
             for qid, spec in body["questions"].items()
         }
         return _resp({"answers": answers})

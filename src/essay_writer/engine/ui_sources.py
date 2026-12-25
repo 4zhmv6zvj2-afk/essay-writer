@@ -25,11 +25,8 @@ from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     style_display_name,
 )
-from essay_writer.decisions.provenance_summary import (
-    summarize_decision_audit_provenance,
-    summarize_decision_check_details,
-    summarize_decision_source_verdicts,
-)
+from essay_writer.decisions import audit_cache
+from essay_writer.decisions import provenance_summary as ps
 from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
@@ -812,13 +809,13 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         referencing_style=raw_style,
     )
     try:
-        decision_ai_audit = summarize_decision_audit_provenance(selected.db_file.parent)
+        decision_ai_audit = ps.summarize_decision_audit_provenance(selected.db_file.parent)
     except (OSError, ValueError, RecursionError):
         decision_ai_audit = None
     decision_verdicts: dict[str, dict[str, int]] | None = None
     if manuscript is not None and manuscript.ir_sha256:
         try:
-            decision_verdicts = summarize_decision_source_verdicts(
+            decision_verdicts = ps.summarize_decision_source_verdicts(
                 selected.db_file.parent,
                 ir_sha256=manuscript.ir_sha256,
             )
@@ -834,9 +831,11 @@ def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
         else []
     )
     try:
-        raw_check_details = summarize_decision_check_details(
+        gsha = audit_cache.sha256_canonical(claim_graph.to_dict()) if claim_graph else ""
+        raw_check_details = ps.summarize_decision_check_details(
             selected.db_file.parent,
             ir_sha256=manuscript.ir_sha256 if manuscript is not None else "",
+            graph_sha256=gsha,
         )
     except (OSError, ValueError, RecursionError):
         raw_check_details = None

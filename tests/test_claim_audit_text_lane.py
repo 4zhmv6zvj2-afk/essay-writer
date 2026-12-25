@@ -665,6 +665,7 @@ def test_review_inspect_claim_prioritization_multicite_mixed_quote_and_zero_call
                         },
                     },
                     "c03_rev": {"probability": 0.88},
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -1028,6 +1029,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
                     "answers": {
                         "p01": {"choice": "supports_claim"},
                         "p02": {"choice": "supports_claim"},
+                        "prompt_injection_detected": {"probability": 0.01},
                     }
                 }
             )
@@ -1042,6 +1044,7 @@ def test_auto_fallback_does_not_poison_cache_when_primary_recovers(
                         "choice": "partial_or_weak",
                         "probabilities": {"partial_or_weak": 0.80, "supports_claim": 0.20},
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )

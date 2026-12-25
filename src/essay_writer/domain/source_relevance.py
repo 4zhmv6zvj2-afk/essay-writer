@@ -287,12 +287,10 @@ def sanitize_decision_text(text: object, *, max_chars: int = 1200) -> str:
 
     Preserves legitimate bracketed academic notation such as ``[P1]``, ``[S1]``, ``[C14]``, and ``[R1]``.
     """
-    if max_chars <= 0:
-        return ""
-    cleaned = sanitize_remote_text(text)
-    if not cleaned:
-        return ""
-    return _clamp_text(cleaned, max_chars)
+    return _clamp_text(sanitize_remote_text(text), max_chars) if max_chars > 0 else ""
+
+
+__all__ = ["sanitize_decision_text"]
 
 
 _sanitize_remote_text = sanitize_remote_text
