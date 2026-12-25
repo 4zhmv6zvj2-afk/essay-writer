@@ -245,7 +245,7 @@ def _refusal_detail(status: int, body: bytes) -> str:
     """One short reason from the error body. Never a request key."""
     try:
         payload = json.loads(body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         payload = None
     candidates = _extract_error_strings(payload) if isinstance(payload, dict) else []
     if status == 429 and safe_url.is_quota_cap_body(body):
