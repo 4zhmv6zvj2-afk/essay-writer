@@ -120,6 +120,22 @@ def test_builders_produce_mrtr_and_fallback_envelopes() -> None:
             ),
         ),
         (
+            {"action": []},
+            ElicitationOutcome(
+                attempted=True, decision=None, fallback_reason="unexpected_response"
+            ),
+        ),
+        (
+            {"action": {}},
+            ElicitationOutcome(
+                attempted=True, decision=None, fallback_reason="unexpected_response"
+            ),
+        ),
+        (
+            {"action": "accept", "content": {"decision": ["confirm"]}},
+            ElicitationOutcome(attempted=True, decision=None, fallback_reason="missing_decision"),
+        ),
+        (
             None,
             ElicitationOutcome(
                 attempted=True, decision=None, fallback_reason="unexpected_response"
@@ -160,3 +176,80 @@ def test_attempt_form_elicitation_outcomes() -> None:
         ) == ElicitationOutcome(attempted=True, decision="confirm", note="go")
 
     anyio.run(_run)
+
+
+def test_english_popup_and_fallback_sanitize_control_ansi_bidi_and_tag_chars() -> None:
+    dirty_summary = "Approve \x07\x1b[31mplan\x1b[0m \u202eoverride\u2066\U000e0041"
+    dirty_preview = "Line \x00one\x1b[1m bold\x1b[0m\n\u202eLine \u2069two\U000e007f"
+    pending = PendingAction(
+        tx_id="tx-0123456789abcdef",
+        action="approve_plan",
+        summary=dirty_summary,
+        diff_preview=dirty_preview,
+        base_ir_sha256="a" * 64,
+        payload={},
+        created_at="2026-12-25T00:00:00+00:00",
+    )
+    req = build_elicitation_request(pending, ui_language="en")
+    for text in (
+        req["params"]["message"],
+        req["fallback"]["summary"],
+        req["fallback"]["diff_preview"],
+    ):
+        for forbidden in (
+            "\x00",
+            "\x07",
+            "\x1b",
+            "[31m",
+            "[1m",
+            "\u202e",
+            "\u2066",
+            "\u2069",
+            "\U000e0041",
+            "\U000e007f",
+        ):
+            assert forbidden not in text
+    assert req["fallback"]["summary"] == "Approve plan override"
+    assert req["fallback"]["diff_preview"] == "Line one bold\nLine two"
+
+
+def test_partial_prefix_roll_forward_sanitizes_unmatched_fields() -> None:
+    # Preview matches "Parent version:" while summary does not match English roll-forward prefixes.
+    unmatched_summary = PendingAction(
+        tx_id="tx-0123456789abcdef",
+        action="roll_forward",
+        summary="Custom \x07\x1b[31mtitle\x1b[0m \u202e\U000e0042",
+        diff_preview="Parent version: URB7090-1",
+        base_ir_sha256="a" * 64,
+        payload={
+            "parent_id": "URB7090-1",
+            "parent_num": 1,
+            "child_id": "URB7090-2",
+            "child_num": 2,
+        },
+        created_at="2026-12-25T00:00:00+00:00",
+    )
+    req_s = build_elicitation_request(unmatched_summary, ui_language="zh-HK")
+    assert req_s["fallback"]["summary"] == "Custom title"
+    for forbidden in ("\x07", "\x1b", "[31m", "\u202e", "\U000e0042"):
+        assert forbidden not in req_s["fallback"]["summary"]
+
+    # Summary matches "Version " while preview does not match "Parent version:".
+    unmatched_preview = PendingAction(
+        tx_id="tx-0123456789abcdef",
+        action="roll_forward",
+        summary="Version URB7090-1 roll forward",
+        diff_preview="Custom \x00line\x1b[32m\n\u202etwo\u2066\U000e0043",
+        base_ir_sha256="a" * 64,
+        payload={
+            "parent_id": "URB7090-1",
+            "parent_num": 1,
+            "child_id": "URB7090-2",
+            "child_num": 2,
+        },
+        created_at="2026-12-25T00:00:00+00:00",
+    )
+    req_p = build_elicitation_request(unmatched_preview, ui_language="zh-HK")
+    assert req_p["fallback"]["diff_preview"] == "Custom line\ntwo"
+    for forbidden in ("\x00", "\x1b", "[32m", "\u202e", "\u2066", "\U000e0043"):
+        assert forbidden not in req_p["fallback"]["diff_preview"]

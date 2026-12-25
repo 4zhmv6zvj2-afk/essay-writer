@@ -7,6 +7,7 @@ strict response parsing without touching durable ``pending_tx`` storage.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final, Literal
@@ -31,15 +32,14 @@ from essay_writer.mcp.popup_copy import (
     sanitize_popup_line,
     writing_sheet_skip_popup_body,
 )
-from essay_writer.workspace.ui_language import (
-    UiLanguage,
-    load_ui_language,
-    normalize_ui_language,
-)
+from essay_writer.workspace.ui_language import UiLanguage, load_ui_language, normalize_ui_language
 
 MIN_PROTOCOL_VERSION: Final[str] = "2025-11-25"
 SUPPORTED_PROTOCOL_VERSIONS: Final[tuple[str, ...]] = ("2026-07-28", "2025-11-25")
 MRTR_CONFIRM_INPUT_KEY: Final[str] = "confirm"
+_ANSI_RE: Final[re.Pattern[str]] = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
+)
 
 
 def extract_capabilities_mapping(
@@ -146,12 +146,24 @@ def _rf_common_kwargs(payload: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _sanitize_display_line(text: str, *, max_chars: int = 400) -> str:
+    return sanitize_popup_line(_ANSI_RE.sub("", text), max_chars=max_chars)
+
+
+def _sanitize_display_preview(preview: str, *, max_chars: int = 400) -> str:
+    return "\n".join(
+        cleaned
+        for raw_ln in preview.splitlines()[:64]
+        if (cleaned := _sanitize_display_line(raw_ln, max_chars=max_chars))
+    )
+
+
 def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tuple[str, str]:
     """Localize English-staged popup bodies when displaying in a non-English UI language."""
     summary = pending.summary
     preview = pending.diff_preview.strip()
     if lang == "en":
-        return summary, preview
+        return _sanitize_display_line(summary), _sanitize_display_preview(preview)
 
     payload = pending.payload if isinstance(pending.payload, Mapping) else {}
     if pending.action == "approve_plan":
@@ -207,8 +219,12 @@ def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tupl
             **common,
         )
         return (
-            loc_summary if summary.startswith(("Version ", "Your finished essay")) else summary,
-            "\n".join(loc_lines) if preview.startswith("Parent version:") else preview,
+            loc_summary
+            if summary.startswith(("Version ", "Your finished essay"))
+            else _sanitize_display_line(summary),
+            "\n".join(loc_lines)
+            if preview.startswith("Parent version:")
+            else _sanitize_display_preview(preview),
         )
 
     if pending.action == "reopen_module_roll_forward" and (
@@ -226,13 +242,7 @@ def _localized_pending_display(pending: PendingAction, lang: UiLanguage) -> tupl
         )
         return loc_summary, "\n".join(loc_lines)
 
-    safe_summary = sanitize_popup_line(summary, max_chars=400)
-    safe_preview = "\n".join(
-        cleaned
-        for raw_ln in preview.splitlines()[:64]
-        if (cleaned := sanitize_popup_line(raw_ln, max_chars=400))
-    )
-    return safe_summary, safe_preview
+    return _sanitize_display_line(summary), _sanitize_display_preview(preview)
 
 
 def _build_form_raw_params(
@@ -274,53 +284,34 @@ def build_elicitation_form_params(
     if len(preview_excerpt) > 600:
         preview_excerpt = preview_excerpt[:597].rstrip() + "..."
 
-    if pending.action == "roll_forward":
-        rf_copy = roll_forward_popup_copy(
-            lang=lang,
-            parent_num=_safe_positive_int(pending.payload.get("parent_num"), 1),
-            child_num=_safe_positive_int(pending.payload.get("child_num"), 2),
-            from_docx=bool(pending.payload.get("from_docx")),
-            fresh_start=pending.payload.get("fresh_start") is True,
-            parent_archived=bool(pending.payload.get("parent_archived", True)),
-            target_stage=_safe_stage(pending.payload.get("target_stage"), (1,), 2),
-        )
-        head = f"{rf_copy.header}\n\n{rf_copy.lead}"
-        raw_params = _build_form_raw_params(
-            f"{head}\n\n{preview_excerpt}" if preview_excerpt else head,
-            _titled_decision_schema(
-                title=rf_copy.decision_title,
-                description=rf_copy.decision_description,
-                confirm_title=rf_copy.confirm_title,
-                discard_title=rf_copy.discard_title,
-            ),
-            "other_stage",
-            rf_copy.other_stage_title,
-            rf_copy.other_stage_description,
-        )
-    elif pending.action == "reopen_module_roll_forward":
-        module = _safe_payload_str(pending.payload, "module", max_chars=80) or default_module_label(
-            lang
-        )
-        reopen_copy = reopen_module_popup_copy(
-            lang=lang,
-            module=module,
-            parent_num=_safe_positive_int(pending.payload.get("parent_num"), 1),
-            child_num=_safe_positive_int(pending.payload.get("child_num"), 2),
-            fresh_start=pending.payload.get("fresh_start") is True,
-        )
-        head = f"{reopen_copy.header}\n\n{display_summary}"
-        raw_params = _build_form_raw_params(
-            f"{head}\n\n{preview_excerpt}" if preview_excerpt else head,
-            _titled_decision_schema(
-                title=reopen_copy.decision_title,
-                description=reopen_copy.decision_description,
-                confirm_title=reopen_copy.confirm_title,
-                discard_title=reopen_copy.discard_title,
-            ),
-            "other_stage",
-            reopen_copy.other_stage_title,
-            reopen_copy.other_stage_description,
-        )
+    if pending.action in ("roll_forward", "reopen_module_roll_forward"):
+        if pending.action == "roll_forward":
+            selected: Any = roll_forward_popup_copy(
+                lang=lang,
+                parent_num=_safe_positive_int(pending.payload.get("parent_num"), 1),
+                child_num=_safe_positive_int(pending.payload.get("child_num"), 2),
+                from_docx=bool(pending.payload.get("from_docx")),
+                fresh_start=pending.payload.get("fresh_start") is True,
+                parent_archived=bool(pending.payload.get("parent_archived", True)),
+                target_stage=_safe_stage(pending.payload.get("target_stage"), (1,), 2),
+            )
+            head = f"{selected.header}\n\n{selected.lead}"
+        else:
+            module = _safe_payload_str(
+                pending.payload, "module", max_chars=80
+            ) or default_module_label(lang)
+            selected = reopen_module_popup_copy(
+                lang=lang,
+                module=module,
+                parent_num=_safe_positive_int(pending.payload.get("parent_num"), 1),
+                child_num=_safe_positive_int(pending.payload.get("child_num"), 2),
+                fresh_start=pending.payload.get("fresh_start") is True,
+            )
+            head = f"{selected.header}\n\n{display_summary}"
+        message = f"{head}\n\n{preview_excerpt}" if preview_excerpt else head
+        confirm_title, discard_title = selected.confirm_title, selected.discard_title
+        extra_key = "other_stage"
+        extra_title, extra_desc = selected.other_stage_title, selected.other_stage_description
     else:
         copy = checkpoint_popup_copy(pending.action, lang)
         if copy is not None:
@@ -334,20 +325,22 @@ def build_elicitation_form_params(
                 else generic_empty_message(display_summary, lang)
             )
             selected = generic_popup_copy(lang)
-
         confirm_title, discard_title = selected.option_titles
-        raw_params = _build_form_raw_params(
-            message,
-            _titled_decision_schema(
-                title=selected.decision_title,
-                description=selected.decision_description,
-                confirm_title=confirm_title,
-                discard_title=discard_title,
-            ),
-            "note",
-            selected.note_title,
-            selected.note_description,
-        )
+        extra_key = "note"
+        extra_title, extra_desc = selected.note_title, selected.note_description
+
+    raw_params = _build_form_raw_params(
+        message,
+        _titled_decision_schema(
+            title=selected.decision_title,
+            description=selected.decision_description,
+            confirm_title=confirm_title,
+            discard_title=discard_title,
+        ),
+        extra_key,
+        extra_title,
+        extra_desc,
+    )
 
     _validate_decision_schema(raw_params["requestedSchema"]["properties"]["decision"])
     return types.ElicitRequestFormParams.model_validate(raw_params)
@@ -385,7 +378,7 @@ def build_elicitation_request(
             "tx_id": pending.tx_id,
             "action": pending.action,
             "summary": fallback_summary,
-            "diff_preview": fallback_preview if lang != "en" else pending.diff_preview,
+            "diff_preview": fallback_preview,
             "base_ir_sha256": pending.base_ir_sha256,
             "created_at": pending.created_at,
         },
@@ -438,11 +431,16 @@ def parse_elicitation_response(response: Any) -> ElicitationOutcome:
     if raw_content is None and isinstance(response, Mapping):
         raw_content = response.get("content")
 
+    if not isinstance(raw_action, str):
+        return ElicitationOutcome(
+            attempted=True, decision=None, fallback_reason="unexpected_response"
+        )
     if raw_action in {"decline", "cancel"}:
         return ElicitationOutcome(attempted=True, decision="discard")
     if raw_action == "accept":
         content = raw_content if isinstance(raw_content, Mapping) else {}
-        decision_val = str(content.get("decision") or "").strip().casefold()
+        raw_decision = content.get("decision")
+        decision_val = raw_decision.strip().casefold() if isinstance(raw_decision, str) else ""
         note_val = str(content.get("note") or "").strip()
         other_stage_val = str(content.get("other_stage") or "").strip()
         decision: Literal["confirm", "discard"] | None = (
