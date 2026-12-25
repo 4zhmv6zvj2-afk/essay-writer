@@ -434,3 +434,24 @@ def test_known_paths_normalizes_separators_and_rejects_windows_unsafe_paths(
     # Valid backslash relative path is still collected by _collect_paths.
     known_paths._collect_paths([{"locator": f"uploads\\{ESSAY}\\paper.pdf"}], found, seq, roots)
     assert upload.resolve() in found
+
+
+def test_known_paths_rejects_windows_drive_paths_on_posix(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if Path("C:/").is_absolute():
+        pytest.skip("Windows drive paths are absolute on win32")
+    seq = open_sequence()
+    monkeypatch.chdir(durable.repo_root())
+    win_abs_cases = (
+        "C:\\Users\\alice\\paper.pdf",
+        "C:\\Data\\paper.pdf",
+        "C:/Users/alice/paper.pdf",
+    )
+    for raw in win_abs_cases:
+        res = known_paths.allow_research_path(seq, raw)
+        assert res["allowed"] is False, (raw, res)
+    roots = known_paths._EssayRoots(seq)
+    found: set[Path] = set()
+    known_paths._collect_paths([{"locator": raw} for raw in win_abs_cases], found, seq, roots)
+    assert found == set()

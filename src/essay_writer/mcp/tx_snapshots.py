@@ -185,12 +185,12 @@ def module_delete_snapshot_sha256(
         seq_folder = sequence_dir(clean_module, num)
         ro = SequenceStore.open_readonly(seq_id)
         if ro.exists():
-            if ro.db_path.is_symlink() or path_has_symlink_from(ro.db_path, ws_root):
+            if path_has_symlink_from(ro.db_path, ws_root):
                 raise OSError(f"Refusing to snapshot symlinked database for {seq_id}.")
             ms = ro.load_latest_manuscript()
             ir_sha = ms.ir_sha256 if ms is not None else ""
             wal_path = ro.db_path.with_name(f"{ro.db_path.name}-wal")
-            if wal_path.is_symlink() or path_has_symlink_from(wal_path, ws_root):
+            if path_has_symlink_from(wal_path, ws_root):
                 raise OSError(f"Refusing to snapshot symlinked WAL file for {seq_id}.")
             wal_sha = _sha256_file_bytes(wal_path) if wal_path.is_file() else ""
             seq_entries.append(

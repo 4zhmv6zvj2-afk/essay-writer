@@ -398,22 +398,17 @@ def _render_pdf_page_image(
             next="Name a PDF file from this essay.",
         )
 
-    if dpi is None:
-        resolved_dpi = DEFAULT_PAGE_IMAGE_DPI
-    elif isinstance(dpi, bool) or not isinstance(dpi, int):
+    resolved_dpi = DEFAULT_PAGE_IMAGE_DPI if dpi is None else dpi
+    if (
+        isinstance(resolved_dpi, bool)
+        or not isinstance(resolved_dpi, int)
+        or not (MIN_PAGE_IMAGE_DPI <= resolved_dpi <= MAX_PAGE_IMAGE_DPI)
+    ):
         return refuse(
             "files",
             f"dpi must be a whole number between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}.",
             next=f"Choose a whole-number dpi between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}, or omit dpi to use {DEFAULT_PAGE_IMAGE_DPI}.",
         )
-    elif dpi < MIN_PAGE_IMAGE_DPI or dpi > MAX_PAGE_IMAGE_DPI:
-        return refuse(
-            "files",
-            f"dpi must be between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}.",
-            next=f"Choose a dpi between {MIN_PAGE_IMAGE_DPI} and {MAX_PAGE_IMAGE_DPI}, or omit dpi to use {DEFAULT_PAGE_IMAGE_DPI}.",
-        )
-    else:
-        resolved_dpi = dpi
 
     out_dir = work_dir(essay_id) / "page-images"
     if path_has_symlink_from(out_dir, work_dir(essay_id)):
@@ -789,9 +784,10 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
     raw_bytes: bytes | None = None
     reason: str | None = None
     text: str | None = None
+    is_json = path.name.casefold() in _SEQUENCE_JSON_ALLOWLIST
     try:
-        if path.name.casefold() in _SEQUENCE_JSON_ALLOWLIST:
-            raw_bytes, _is_private = read_upload_source_bytes_bounded(
+        if is_json:
+            raw_bytes, _ = read_upload_source_bytes_bounded(
                 path, max_bytes=_SEQUENCE_READ_MAX_BYTES
             )
             text = decode_stored_text(raw_bytes)
@@ -802,6 +798,8 @@ def _read_sequence_artifact(essay_id: str, name: str) -> dict[str, object]:
             "files", "that file is not in this essay", next="Name a file that is in this essay."
         )
     except (UnicodeDecodeError, ValueError) as exc:
+        if is_json and raw_bytes is None:
+            return refuse("files", str(exc), next="Choose a smaller file in this essay.")
         reason = str(exc)
     return _build_read_response(essay_id, path, text, raw_bytes=raw_bytes, reason=reason)
 

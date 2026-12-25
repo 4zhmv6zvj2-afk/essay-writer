@@ -633,10 +633,15 @@ def test_read_sequence_artifact_uses_bounded_single_fd_reader(
     assert called is True
     assert '"ok": true' in str(res["text"])
 
+    def _forbid_sha256(_path):
+        raise AssertionError("file_sha256 must not run after bounded read refusal")
+
     monkeypatch.setattr(files, "_SEQUENCE_READ_MAX_BYTES", 4)
+    monkeypatch.setattr(files, "file_sha256", _forbid_sha256)
     too_big = files._read_sequence_artifact(seq, "sources.json")
-    assert too_big["ok"] is True
-    assert too_big["text"] is None
+    assert too_big["ok"] is False
+    assert too_big["refused"] == "files"
+    assert too_big.get("next")
     assert (
         "too large" in str(too_big["reason"]).lower() or "maximum" in str(too_big["reason"]).lower()
     )

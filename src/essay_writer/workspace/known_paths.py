@@ -159,7 +159,7 @@ def _normalize_and_validate_raw(raw_text: str) -> tuple[str, Path] | None:
     if norm.startswith("//"):
         return None
     if is_windows_drive_prefix(norm):
-        if len(norm) < 3 or norm[2] != "/":
+        if len(norm) < 3 or norm[2] != "/" or not Path(norm).is_absolute():
             return None
         tail = norm[3:]
     else:
@@ -221,7 +221,7 @@ def _collect_paths(value: object, found: set[Path], essay_id: str, roots: _Essay
                     continue
                 norm_text, raw_path = parsed
                 rel_root: Path | None = None
-                if not raw_path.is_absolute() and not is_windows_drive_prefix(norm_text):
+                if not raw_path.is_absolute():
                     rel_root = roots.ws
                     raw_path = rel_root / norm_text
                 try:
@@ -335,7 +335,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
     norm_text, raw_path = parsed
     ws: Path | None = None
     rel_root: Path | None = None
-    if not raw_path.is_absolute() and not is_windows_drive_prefix(norm_text):
+    if not raw_path.is_absolute():
         ws = workspace_root()
         rel_root = ws
         raw_path = rel_root / norm_text
