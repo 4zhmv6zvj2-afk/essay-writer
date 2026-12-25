@@ -156,12 +156,17 @@ def call_openrouter_provider(
     max_post_bytes: int,
     openrouter_max_tokens: int,
     retry_after_out: list[float] | None,
+    credential_fp: str | None = None,
 ) -> tuple[dict[str, DecisionAnswer], str] | None:
     """Execute one OpenRouter Decisions call with free-pool latching and bounded 429 hops."""
     api_key = credentials.api_key("openrouter")
     if api_key is None:
         return None
-    cred_fp = credentials.credential_fingerprint("openrouter", tenant=tenant)
+    cred_fp = (
+        credential_fp
+        if credential_fp is not None
+        else credentials.credential_fingerprint("openrouter", tenant=tenant)
+    )
     initial_candidates = models_for_provider("openrouter", model_override)
     if not initial_candidates:
         return None
