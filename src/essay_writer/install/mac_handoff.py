@@ -348,15 +348,15 @@ def _validate_mac_handoff_dir(
     confine_to_handoff_root: bool = False,
 ) -> str | None:
     """Reject traversal, NUL, symlinks, dotfiles, repo, roam roots, internal volumes, and unsafe targets."""
-    raw_check = raw if raw is not None else str(folder)
     try:
+        if raw is not None:
+            validate_lexical_path_text(
+                raw,
+                label="Mac handoff folder path",
+                reject_traversal=True,
+                reject_backslash_root=True,
+            )
         expanded = validate_lexical_path_text(
-            raw_check,
-            label="Mac handoff folder path",
-            reject_traversal=True,
-            reject_backslash_root=True,
-        )
-        validate_lexical_path_text(
             str(folder),
             label="Mac handoff folder path",
             reject_traversal=True,
