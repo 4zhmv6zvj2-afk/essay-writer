@@ -2145,7 +2145,7 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
     from helpers import make_standard_pdf
 
     from essay_writer.decisions import adapter as decision_client
-    from essay_writer.decisions import provenance_store
+    from essay_writer.decisions import provenance_summary
     from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord
     from essay_writer.domain.manuscript_codec import parse_section_markdown
     from essay_writer.engine.evidence_verify import load_verified_pdf_page_index_maps
@@ -2222,7 +2222,7 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
         enable_text_lane=False,
     )
     assert len(res.verdicts) == 1
-    summary = provenance_store.summarize_decision_audit_provenance(seq_folder)
+    summary = provenance_summary.summarize_decision_audit_provenance(seq_folder)
     assert summary is not None
     assert summary["lanes"]["claim_audit_visual"] == [
         {
@@ -2240,7 +2240,9 @@ def test_visual_lane_records_provenance_run_and_fallback_hops(
             "fallback_to_local": False,
         }
     ]
-    details = provenance_store.summarize_decision_check_details(seq_folder, ir_sha256=ms.ir_sha256)
+    details = provenance_summary.summarize_decision_check_details(
+        seq_folder, ir_sha256=ms.ir_sha256
+    )
     assert details is not None
     assert len(details["draft_items"]) == 1
     assert details["draft_items"][0]["lane"] == "visual"

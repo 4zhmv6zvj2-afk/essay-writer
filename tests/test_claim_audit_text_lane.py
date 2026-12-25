@@ -12,7 +12,13 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import (
+    audit_cache,
+    claim_audit,
+    plan_audit,
+    provenance_store,
+    provenance_summary,
+)
 from essay_writer.diagnostics.vnext_health import vnext_essay_health
 from essay_writer.install import mac_keys_dialog
 from essay_writer.research import safe_url
@@ -3136,7 +3142,7 @@ def test_claim_audit_records_text_provenance_run(
         enable_text_lane=True,
     )
     assert res.verdicts.get(sid) == "supported"
-    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["claim_audit_text"] == [
         {

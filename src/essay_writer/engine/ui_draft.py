@@ -42,7 +42,7 @@ from essay_writer.citations.writer_markers import (
     has_markers,
     parse_markers,
 )
-from essay_writer.decisions.provenance_store import summarize_decision_check_details
+from essay_writer.decisions.provenance_summary import summarize_decision_check_details
 from essay_writer.diagnostics.redaction import scrub
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (
