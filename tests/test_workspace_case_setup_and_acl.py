@@ -9,12 +9,13 @@ import shutil
 import stat
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 import pytest
 from helpers import ESSAY, OTHER, open_sequence
 
+from essay_writer.install import setup_paths
 from essay_writer.workspace import (
     durable,
     known_paths,
@@ -43,6 +44,240 @@ def test_path_case_helpers_fold_case_and_respect_anchor() -> None:
     assert path_case.relative_parts_folded(Path("/App/SRC"), Path("/app/src")) == ()
     assert path_case.relative_parts_folded(Path("/abs/path"), Path(".")) is None
     assert path_case.relative_parts_folded(Path("rel/path"), Path(".")) == ("rel", "path")
+
+
+def test_path_case_normalizes_windows_extended_drive_prefixes_only() -> None:
+    expected = ("c:\\", "users", "alice", "essay-writer", "mod1001", "notes.md")
+    variants = (
+        r"C:\Users\alice\Essay-writer\MOD1001\notes.md",
+        "C:/Users/alice/Essay-writer/MOD1001/notes.md",
+        r"\\?\C:\Users\alice\Essay-writer\MOD1001\notes.md",
+        "//?/C:/Users/alice/Essay-writer/MOD1001/notes.md",
+        r"\\.\C:\Users\alice\Essay-writer\MOD1001\notes.md",
+        "//./C:/Users/alice/Essay-writer/MOD1001/notes.md",
+        r"\\?\c:\USERS\alice\essay-writer\mod1001\NOTES.MD",
+        PureWindowsPath(r"\\?\C:\Users\alice\Essay-writer\MOD1001\notes.md"),
+        PureWindowsPath("//?/C:/Users/alice/Essay-writer/MOD1001/notes.md"),
+        PureWindowsPath(r"\\.\C:\Users\alice\Essay-writer\MOD1001\notes.md"),
+        PureWindowsPath("//./C:/Users/alice/Essay-writer/MOD1001/notes.md"),
+        Path(r"\\?\C:\Users\alice\Essay-writer\MOD1001\notes.md"),
+        Path("//?/C:/Users/alice/Essay-writer/MOD1001/notes.md"),
+    )
+    for variant in variants:
+        assert path_case.path_parts_folded(variant) == expected, f"failed for {variant!r}"
+        assert path_case.paths_equal_folded(variant, variants[0]) is True
+
+    root = r"C:\Users\alice\Essay-writer"
+    for variant in (
+        r"\\?\C:\Users\alice\Essay-writer\MOD1001\notes.md",
+        "//?/C:/Users/alice/Essay-writer/MOD1001/notes.md",
+        r"\\.\C:\Users\alice\Essay-writer\MOD1001\notes.md",
+        "//./C:/Users/alice/Essay-writer/MOD1001/notes.md",
+    ):
+        assert path_case.is_relative_to_folded(variant, root) is True
+        assert path_case.relative_parts_folded(variant, root) == ("mod1001", "notes.md")
+        assert path_case.relative_parts_folded(variant, Path(".")) is None
+
+    # Non-drive UNC/device paths and bare device drives must remain distinct.
+    assert path_case.paths_equal_folded(r"\\?\UNC\example\share\a", r"\\example\share\a") is False
+    assert (
+        path_case.paths_equal_folded(r"\\?\UNC\example\share\a", r"C:\UNC\example\share\a") is False
+    )
+    assert (
+        path_case.paths_equal_folded("//?/UNC/example/share/a", r"C:\UNC\example\share\a") is False
+    )
+    assert path_case.paths_equal_folded(r"\\.\PIPE\foo", r"C:\PIPE\foo") is False
+    assert path_case.paths_equal_folded(r"\\.\C:", r"C:\a") is False
+    assert path_case.path_parts_folded(PureWindowsPath(r"\\?\UNC\example\share\a")) == (
+        "\\\\?\\unc\\example\\share\\",
+        "a",
+    )
+
+
+def test_extended_drive_prefixes_blocked_in_durable_setup_roam_and_upload(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. durable.repo_save_refused / _resolved_repo_refused
+    class _ResolvedWinPath(PureWindowsPath):
+        def resolve(self) -> _ResolvedWinPath:
+            return self
+
+    win_checkout = Path(r"C:\Repo")
+    win_checkout_pure = _ResolvedWinPath(r"C:\Repo")
+    monkeypatch.setattr(durable, "repo_root", lambda: win_checkout)
+    orig_resolve = Path.resolve
+    for prefix in (r"\\?\C:", "//?/C:", r"\\.\C:", "//./C:"):
+        sep = "/" if prefix.startswith("//") else "\\"
+        evil_str = f"{prefix}{sep}Repo{sep}src{sep}essay_writer{sep}evil.py"
+        prod_str = f"{prefix}{sep}Repo{sep}Essay-writer{sep}MOD1{sep}brief.md"
+        evil_raw = Path(evil_str)
+        prod_raw = Path(prod_str)
+        assert path_case.is_relative_to_folded(evil_str, win_checkout) is True
+        assert path_case.relative_parts_folded(evil_str, win_checkout) == (
+            "src",
+            "essay_writer",
+            "evil.py",
+        )
+        assert path_case.relative_parts_folded(prod_str, win_checkout) == (
+            "essay-writer",
+            "mod1",
+            "brief.md",
+        )
+
+        # Mock resolve() so POSIX Path.resolve() returns the exact extended-length Windows path.
+        def _win_resolve(
+            self: Path,
+            strict: bool = False,
+            _er: Path = evil_raw,
+            _pr: Path = prod_raw,
+            _es: str = evil_str,
+            _ps: str = prod_str,
+        ) -> Path:
+            if self == win_checkout:
+                return win_checkout
+            if self == _er:
+                return Path(_es)
+            if self == _pr:
+                return Path(_ps)
+            return orig_resolve(self, strict=strict)
+
+        if prefix.startswith("\\\\"):
+            monkeypatch.setattr(Path, "resolve", _win_resolve)
+            assert durable.repo_save_refused(evil_raw) is True
+            assert durable.repo_save_refused(prod_raw) is False
+            monkeypatch.setattr(Path, "resolve", orig_resolve)
+        else:
+            # _ResolvedWinPath preserves //?/ and //./ before Path() on POSIX strips the dot.
+            evil_win = _ResolvedWinPath(evil_str)
+            prod_win = _ResolvedWinPath(prod_str)
+            assert durable._resolved_repo_refused(evil_win, win_checkout_pure) is True  # type: ignore[arg-type]
+            assert durable._resolved_repo_refused(prod_win, win_checkout_pure) is False  # type: ignore[arg-type]
+
+    # 2. is_roam_root catches extended-length/device drive variants
+    for roam in (
+        r"\\?\C:\Windows",
+        "//?/C:/Windows",
+        r"\\.\C:\ProgramData",
+        "//./C:/",
+        r"\\?\C:\\",
+    ):
+        assert paths.is_roam_root(Path(roam)) is True
+
+    # 3. setup_paths.check_setup_folder_path catches extended-length resolved paths
+    win_ws = Path(r"C:\ws")
+    probe_uploads = tmp_path / "probe-ext-uploads"
+    probe_module = tmp_path / "probe-ext-module"
+
+    def _is_synthetic_win(p: Path) -> bool:
+        return str(p).startswith(("C:\\ws", r"\\?\C:\ws", "//?/C:/ws", r"\\.\C:\ws"))
+
+    def _ext_resolve(self: Path, strict: bool = False) -> Path:
+        if self == probe_uploads:
+            return Path(r"\\?\C:\ws\uploads\sub")
+        if self == probe_module:
+            return Path(r"\\?\C:\ws\Essay-writer\MOD1004AA\sub")
+        if _is_synthetic_win(self):
+            return self
+        return orig_resolve(self, strict=strict)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(paths, "workspace_root", lambda: win_ws)
+        mp.setattr(Path, "resolve", _ext_resolve)
+        assert "outside uploads" in (setup_paths.check_setup_folder_path(probe_uploads) or "")
+        assert "outside an essay module folder" in (
+            setup_paths.check_setup_folder_path(probe_module) or ""
+        )
+
+    # 4. validate_upload_source_path blocks extended-length cross-essay paths in Essay-writer, uploads, and KB1
+    seq = open_sequence()
+    dummy_file = tmp_path / "dummy.txt"
+    dummy_file.write_text("content\n", encoding="utf-8")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(paths, "workspace_root", lambda: win_ws)
+        mp.setattr(paths, "kb1_root", lambda: win_ws / "KB1")
+        for target_resolved, pattern in (
+            (Path(r"\\?\C:\ws\Essay-writer") / OTHER / "brief.txt", "another essay project"),
+            (Path("//?/C:/ws/uploads") / OTHER / "paper.pdf", "another module's uploads"),
+            (Path(r"\\.\C:\ws\KB1") / OTHER / "notes.md", "another essay project"),
+            (
+                Path(r"\\?\C:\ws\KB1") / ESSAY / "versions" / "2" / "notes.md",
+                "another essay version",
+            ),
+        ):
+
+            def _resolve_target(
+                self: Path, strict: bool = False, _t: Path = target_resolved
+            ) -> Path:
+                if self == dummy_file:
+                    return _t
+                if _is_synthetic_win(self):
+                    return self
+                return orig_resolve(self, strict=strict)
+
+            mp.setattr(Path, "resolve", _resolve_target)
+            with pytest.raises(ValueError, match=pattern):
+                paths.validate_upload_source_path(dummy_file, active_essay_id=seq)
+
+
+def test_validate_upload_source_path_enforces_kb1_cross_essay_and_version_guards(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence()
+    custom_kb1 = tmp_path / "custom-kb1"
+    monkeypatch.setattr(paths, "load_saved_setup", lambda: {"kb1": str(custom_kb1)})
+
+    # Blocked: workspace KB1/ other module & other version
+    ws_kb1_other = workspace / "KB1" / OTHER / "notes.md"
+    ws_kb1_other.parent.mkdir(parents=True, exist_ok=True)
+    ws_kb1_other.write_text("other\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="another essay project"):
+        paths.validate_upload_source_path(ws_kb1_other, active_essay_id=seq)
+
+    ws_kb1_ver2 = workspace / "KB1" / ESSAY / "versions" / "2" / "notes.md"
+    ws_kb1_ver2.parent.mkdir(parents=True, exist_ok=True)
+    ws_kb1_ver2.write_text("v2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="another essay version"):
+        paths.validate_upload_source_path(ws_kb1_ver2, active_essay_id=seq)
+
+    # Blocked: custom kb1_root()/ other module & other version
+    cust_other = custom_kb1 / OTHER / "notes.md"
+    cust_other.parent.mkdir(parents=True, exist_ok=True)
+    cust_other.write_text("other\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="another essay project"):
+        paths.validate_upload_source_path(cust_other, active_essay_id=seq)
+
+    cust_ver2 = custom_kb1 / ESSAY / "versions" / "2" / "notes.md"
+    cust_ver2.parent.mkdir(parents=True, exist_ok=True)
+    cust_ver2.write_text("v2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="another essay version"):
+        paths.validate_upload_source_path(cust_ver2, active_essay_id=seq)
+
+    # Blocked: custom kb1_root()/Essay-writer/ other module & other version
+    cust_ew_other = custom_kb1 / "Essay-writer" / OTHER / "notes.md"
+    cust_ew_other.parent.mkdir(parents=True, exist_ok=True)
+    cust_ew_other.write_text("other\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="another essay project"):
+        paths.validate_upload_source_path(cust_ew_other, active_essay_id=seq)
+
+    cust_ew_ver2 = custom_kb1 / "Essay-writer" / ESSAY / "versions" / "2" / "notes.md"
+    cust_ew_ver2.parent.mkdir(parents=True, exist_ok=True)
+    cust_ew_ver2.write_text("v2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="another essay version"):
+        paths.validate_upload_source_path(cust_ew_ver2, active_essay_id=seq)
+
+    # Allowed: active module and active version in both workspace KB1 and custom kb1_root()
+    for allowed in (
+        workspace / "KB1" / ESSAY / "notes.md",
+        workspace / "KB1" / ESSAY / "versions" / "1" / "notes.md",
+        custom_kb1 / ESSAY / "notes.md",
+        custom_kb1 / ESSAY / "versions" / "1" / "notes.md",
+        custom_kb1 / "Essay-writer" / ESSAY / "notes.md",
+        custom_kb1 / "Essay-writer" / ESSAY / "versions" / "1" / "notes.md",
+    ):
+        allowed.parent.mkdir(parents=True, exist_ok=True)
+        allowed.write_text("ok\n", encoding="utf-8")
+        assert paths.validate_upload_source_path(allowed, active_essay_id=seq) == allowed
 
 
 def test_sensitive_diagnostic_and_state_files_shared_and_blocked(workspace: Path) -> None:

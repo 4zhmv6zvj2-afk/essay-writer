@@ -568,3 +568,174 @@ def test_is_lexically_under_any_windows_backslashes_and_case(
     assert lexical_guards.is_lexically_under_any(mixed_case, [root]) is True
     assert lexical_guards.is_lexically_under_any(sibling, [root]) is False
     assert lexical_guards.is_lexically_under_any(root, [root]) is False
+
+
+def test_read_upload_source_bytes_bounded_single_fd_flags_samestat_privacy_and_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    from types import SimpleNamespace
+
+    from essay_writer.workspace import upload_io
+
+    src = tmp_path / "brief.txt"
+    src.write_bytes(b"hello world")
+
+    # 1. Verifies O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC flags passed to os.open.
+    seen_flags: list[int] = []
+    orig_open = os.open
+
+    def _spy_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(path) == src:
+            seen_flags.append(flags)
+        return orig_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(upload_io.os, "open", _spy_open)
+    data, is_priv = upload_io.read_upload_source_bytes_bounded(src, max_bytes=1024)
+    assert data == b"hello world"
+    assert len(seen_flags) == 1
+    expected_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    assert (seen_flags[0] & expected_flags) == expected_flags
+    if os.name != "nt":
+        assert is_priv is False
+
+    # 2. ELOOP from os.open maps to symlink OSError.
+    def _eloop_open(_path: Any, _flags: int, *_args: Any) -> int:
+        raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+
+    monkeypatch.setattr(upload_io.os, "open", _eloop_open)
+    with pytest.raises(OSError, match="symlinks"):
+        upload_io.read_upload_source_bytes_bounded(src, max_bytes=1024)
+
+    # 3. samestat mismatch refuses and closes fd.
+    closed_fds: list[int] = []
+    fake_fd = 9001
+    monkeypatch.setattr(upload_io.os, "open", lambda *_a, **_kw: fake_fd)
+    monkeypatch.setattr(upload_io.os, "close", closed_fds.append)
+    orig_fstat = os.fstat
+    monkeypatch.setattr(
+        upload_io.os,
+        "fstat",
+        lambda _fd: SimpleNamespace(
+            st_mode=stat.S_IFREG | 0o600, st_ino=999999, st_dev=999999, st_size=11
+        ),
+    )
+    with pytest.raises(OSError, match="changed while being read"):
+        upload_io.read_upload_source_bytes_bounded(src, max_bytes=1024)
+    assert closed_fds == [fake_fd]
+
+    # 4. Privacy is derived from fstat mode (no Path.lstat after os.open; works on Python 3.12+ where is_symlink calls lstat).
+    if os.name != "nt":
+        real_lstat = src.lstat()
+        os.chmod(src, 0o644)
+        closed_fds.clear()
+        opened = False
+        lstat_calls_after_open = 0
+        orig_path_lstat = Path.lstat
+
+        def _spy_open_after(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            nonlocal opened
+            if Path(path) == src:
+                opened = True
+            return orig_open(path, flags, *args, **kwargs)
+
+        def _spy_lstat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
+            nonlocal lstat_calls_after_open
+            if opened and self == src:
+                lstat_calls_after_open += 1
+            return orig_path_lstat(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "lstat", _spy_lstat)
+        monkeypatch.setattr(upload_io.os, "open", _spy_open_after)
+        monkeypatch.setattr(upload_io.os, "close", os.close)
+        monkeypatch.setattr(
+            upload_io.os,
+            "fstat",
+            lambda _fd: SimpleNamespace(
+                st_mode=stat.S_IFREG | 0o600,
+                st_ino=real_lstat.st_ino,
+                st_dev=real_lstat.st_dev,
+                st_size=real_lstat.st_size,
+            ),
+        )
+        data2, is_priv2 = upload_io.read_upload_source_bytes_bounded(src, max_bytes=1024)
+        assert opened is True
+        assert data2 == b"hello world"
+        assert is_priv2 is True
+        assert lstat_calls_after_open == 0
+        monkeypatch.setattr(Path, "lstat", orig_path_lstat)
+
+    # 5. Oversized stream exceeding max_bytes raises ValueError without full read.
+    monkeypatch.setattr(upload_io.os, "open", orig_open)
+    monkeypatch.setattr(upload_io.os, "fstat", orig_fstat)
+    monkeypatch.setattr(upload_io.os, "close", os.close)
+    big = tmp_path / "oversized.bin"
+    big.write_bytes(b"A" * 100)
+    with pytest.raises(ValueError, match="too large to upload"):
+        upload_io.read_upload_source_bytes_bounded(big, max_bytes=50, chunk_bytes=16)
+
+    # Even if fstat.st_size lies (reports 10 bytes), streaming stops at max_bytes + 1.
+    real_big_lstat = big.lstat()
+    read_sizes: list[int] = []
+    orig_read = os.read
+
+    def _spy_read(fd: int, n: int) -> bytes:
+        read_sizes.append(n)
+        return orig_read(fd, n)
+
+    monkeypatch.setattr(upload_io.os, "read", _spy_read)
+    monkeypatch.setattr(
+        upload_io.os,
+        "fstat",
+        lambda _fd: SimpleNamespace(
+            st_mode=real_big_lstat.st_mode,
+            st_ino=real_big_lstat.st_ino,
+            st_dev=real_big_lstat.st_dev,
+            st_size=10,
+        ),
+    )
+    with pytest.raises(ValueError, match="too large to upload"):
+        upload_io.read_upload_source_bytes_bounded(big, max_bytes=32, chunk_bytes=16)
+    assert sum(read_sizes) <= 33
+
+    # 6. Symlink leaf is refused.
+    monkeypatch.setattr(upload_io.os, "fstat", orig_fstat)
+    monkeypatch.setattr(upload_io.os, "read", orig_read)
+    sym = tmp_path / "link.txt"
+    sym.symlink_to(src)
+    with pytest.raises(OSError, match="symlinks"):
+        upload_io.read_upload_source_bytes_bounded(sym, max_bytes=1024)
+
+
+def test_upload_file_to_vnext_folder_uses_single_fd_bounded_reader(
+    workspace: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seq = open_sequence()
+    SequenceStore(seq).initialize()
+    src = tmp_path / "note.txt"
+    src.write_bytes(b"student note")
+
+    calls: list[tuple[Path, int]] = []
+    orig_read_bytes = Path.read_bytes
+
+    def _forbid_read_bytes(self: Path) -> bytes:
+        if self == src:
+            raise AssertionError("upload_file_to_vnext_folder must not call Path.read_bytes()")
+        return orig_read_bytes(self)
+
+    def _spy_reader(path: Path, *, max_bytes: int, chunk_bytes: int = 65_536) -> tuple[bytes, bool]:
+        calls.append((path, max_bytes))
+        return b"student note", False
+
+    monkeypatch.setattr(Path, "read_bytes", _forbid_read_bytes)
+    monkeypatch.setattr(intake_upload, "read_upload_source_bytes_bounded", _spy_reader)
+
+    uploaded = intake_upload.upload_file_to_vnext_folder(seq, {"source_path": str(src)})
+    assert uploaded["size_bytes"] == len(b"student note")
+    assert calls == [(src, intake_upload.MAX_UPLOAD_FILE_BYTES)]
