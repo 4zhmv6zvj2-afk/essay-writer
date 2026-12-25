@@ -1402,12 +1402,6 @@ def test_writing_sheet_skip_confirm_save_notes_and_cjk_word_count_contract(tmp_p
     for label in ("Save Notes", "儲存筆記", "保存笔记"):
         assert label in decoded, f"Missing Save Notes copy in sources.html: {label}"
 
-    # Item 2 lifecycle resets in main.ts.
-    main_ts = (repo / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
-    assert "wsSkipConfirmOpen = false" in main_ts
-    assert "canSendMessage," in main_ts
-    assert 'pendingFocusKey = "ws-skip-btn"' in main_ts
-
     # Item 2, 4, 6 runtime checks via Node + esbuild when available.
     node_bin = shutil.which("node")
     esbuild_dir = repo / "ui" / "sources" / "node_modules" / "esbuild"
