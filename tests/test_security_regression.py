@@ -501,3 +501,65 @@ def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:
         )
         is None
     )
+
+
+def test_student_chat_path_redacts_apfs_data_and_private_volume_prefixes() -> None:
+    """APFS /System/Volumes/Data and /private prefixes redact before volume/user checks."""
+    from essay_writer.workspace.paths import student_chat_path
+
+    for private_path in (
+        "/System/Volumes/Data/Volumes/ResearchDrive/notes.pdf",
+        "/System/Volumes/Data/private/Volumes/ResearchDrive/notes.pdf",
+        "/System/Volumes/Data/private/Users/alice/work",
+        "/private/System/Volumes/Data/Volumes/ResearchDrive/notes.pdf",
+    ):
+        assert student_chat_path(private_path) == "a folder you named on this computer"
+        assert "alice" not in student_chat_path(private_path).casefold()
+        assert "researchdrive" not in student_chat_path(private_path).casefold()
+
+
+def test_make_result_scrubs_mapping_keys_and_non_primitive_objects() -> None:
+    """make_result scrubs secret-bearing mapping keys and stringified non-primitives."""
+    from pathlib import Path
+
+    from essay_writer.mcp.common import make_result
+
+    class _LeakyObj:
+        def __init__(self, text: str) -> None:
+            self._text = text
+
+        def __str__(self) -> str:
+            return self._text
+
+    secret_val = "value-custom-secret-999"
+    key_secret = "value-key-secret-888"
+    res = make_result(
+        tool="essay_project",
+        action="status",
+        ok=True,
+        summary="Checked.",
+        data={
+            f"api_key={key_secret}": "ok",
+            "previewFingerprint": "drop-me",
+            "internal_preview_fp": "drop-me-too",
+            "custom": _LeakyObj(f"/Users/alice/Documents/essay.docx token={secret_val}"),
+            "custom_path": Path("/Users/alice/Documents/essay.docx"),
+            "count": 3,
+            "flag": True,
+            "ratio": 1.5,
+            "empty": None,
+        },
+    )
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    assert "previewFingerprint" not in data
+    assert "internal_preview_fp" not in data
+    assert key_secret not in str(data)
+    assert secret_val not in str(data)
+    assert data["custom_path"] == "/Users/alice/Documents/essay.docx"
+    assert "/Users/alice/Documents/essay.docx" in data["custom"]
+    assert "[redacted]" in data["custom"]
+    assert data["count"] == 3
+    assert data["flag"] is True
+    assert data["ratio"] == 1.5
+    assert data["empty"] is None

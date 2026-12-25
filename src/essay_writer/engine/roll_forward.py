@@ -900,8 +900,8 @@ def roll_forward_sequence(
     warnings: list[str] = []
     try:
         write_last_saved(module, child_num)
-    except (OSError, ValueError, RuntimeError) as exc:
-        warnings.append(f"Could not update last-saved version pointer: {exc}")
+    except (OSError, ValueError, RuntimeError):
+        warnings.append("Could not update last-saved version pointer.")
 
     child_phase = "unknown"
     persisted_tutor_comments: list[dict[str, Any]] = list(imported_tutor_comments)
@@ -909,21 +909,21 @@ def roll_forward_sequence(
         ro_child = SequenceStore.open_readonly(child_id)
         try:
             child_phase = run_readonly_safe(lambda: compute_phase(ro_child).value)
-        except (OSError, ValueError, RuntimeError) as exc:
-            warnings.append(f"Could not compute phase for {child_id}: {exc}")
+        except (OSError, ValueError, RuntimeError):
+            warnings.append(f"Could not compute phase for {child_id}.")
         try:
             persisted_tutor_comments = run_readonly_safe(ro_child.load_tutor_comments)
-        except (OSError, ValueError, RuntimeError) as exc:
-            warnings.append(f"Could not read tutor comments for {child_id}: {exc}")
-    except (OSError, ValueError, RuntimeError) as exc:
-        warnings.append(f"Could not reopen {child_id} read-only: {exc}")
+        except (OSError, ValueError, RuntimeError):
+            warnings.append(f"Could not read tutor comments for {child_id}.")
+    except (OSError, ValueError, RuntimeError):
+        warnings.append(f"Could not reopen {child_id} read-only.")
 
     parent_archived = False
     try:
         ro_parent = SequenceStore.open_readonly(parent_id)
         parent_archived = run_readonly_safe(ro_parent.is_version_archived)
-    except (OSError, ValueError, RuntimeError) as exc:
-        warnings.append(f"Could not read archive status for {parent_id}: {exc}")
+    except (OSError, ValueError, RuntimeError):
+        warnings.append(f"Could not read archive status for {parent_id}.")
 
     result: dict[str, Any] = {
         "parent_id": parent_id,
