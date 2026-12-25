@@ -1549,6 +1549,158 @@ confirmBtn.click();
 assert.equal(confirmed, true);
 cancelBtn.click();
 assert.equal(toggled, false);
+
+// Forbidden Unicode chars (Plane-14 Tag, U+2061, U+180E, BiDi RLO) are stripped
+// both in parseWritingSheetPayload and when rendering Writing Sheet directly.
+const badChars = [
+  String.fromCodePoint(0x202e),
+  String.fromCodePoint(0x2061),
+  String.fromCodePoint(0x180e),
+  String.fromCodePoint(0xe0020),
+];
+const dirty = badChars.join("");
+const dirtyPayload = {{
+  ...payload,
+  essay_title: `Title${{dirty}}Safe`,
+  empty_reason: `Empty${{dirty}}Reason`,
+  points: [{{
+    section_id: "sec-1",
+    heading: `Head${{dirty}}One`,
+    heading_subtitle: `Sub${{dirty}}One`,
+    target_words: 200,
+    goal: `Goal${{dirty}}Line`,
+    sources: [{{
+      source_id: "S1",
+      short_citation: `Doe${{dirty}}(2024)`,
+      title: `Source${{dirty}}Title`,
+      page: `12${{dirty}}a`,
+      excerpt: `Excerpt${{dirty}}Text`,
+      summary: `Summary${{dirty}}Text`,
+    }}],
+    note_text: `Note${{dirty}}Text`,
+    word_count: 2,
+  }}],
+}};
+const parsedDirty = ws.parseWritingSheetPayload(dirtyPayload);
+assert.ok(parsedDirty);
+const parsedJson = JSON.stringify(parsedDirty);
+for (const bad of badChars) {{
+  assert.ok(!parsedJson.includes(bad), `parsed payload leaked ${{JSON.stringify(bad)}}`);
+}}
+assert.equal(parsedDirty.points[0].heading, "HeadOne");
+assert.equal(parsedDirty.points[0].sources[0].summary, "SummaryText");
+assert.equal(parsedDirty.points[0].sources[0].excerpt, "ExcerptText");
+assert.equal(parsedDirty.points[0].note_text, "NoteText");
+
+const renderedDirty = ws.renderWritingSheetTab({{
+  lang: "en",
+  payload: dirtyPayload,
+  draftNotes: new Map(),
+  openExcerptByPoint: new Map([["sec-1", "S1"]]),
+  saveState: "idle",
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: false,
+  skipConfirmOpen: false,
+  onNoteInput: () => {{}},
+  onToggleSkipConfirm: () => {{}},
+  onConfirmSkip: () => {{}},
+  onSaveAndDraft: () => {{}},
+}});
+const collected = [];
+renderedDirty.root.findAll((n) => {{
+  if (n.textContent) collected.push(n.textContent);
+  if (n.value) collected.push(n.value);
+  if (n.title) collected.push(n.title);
+  for (const v of n.attrs.values()) collected.push(v);
+  return false;
+}});
+const renderedText = collected.join("\\n");
+for (const bad of badChars) {{
+  assert.ok(!renderedText.includes(bad), `rendered DOM leaked ${{JSON.stringify(bad)}}`);
+}}
 """
     proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
     assert proc.returncode == 0, f"Node WS runtime check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_writing_sheet_projection_strips_forbidden_unicode_and_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    setup_workspace(tmp_path, monkeypatch, isolate_home=True)
+    store, _seq_folder = _seed_project("URB7088-1", approve_plan=False)
+    dirty = "\u202e\u2061\u180e\U000e0020"
+    leak_path = "/Users/alice/secret/notes.pdf"
+    poison_path = "/Users/\u200balice/secret/notes.pdf"
+    from essay_writer.engine.ui_writing_sheet import _scrub_opt
+
+    cleaned_opt = _scrub_opt(f"See {poison_path} {dirty}done")
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in cleaned_opt, f"Leaked {bad!r} in _scrub_opt"
+
+    store.save_contract(
+        AssignmentContract(
+            brief_sha256="a" * 64,
+            rubric_sha256=None,
+            genre="essay",
+            question=f"Evaluate {poison_path} {dirty}transit.",
+            word_band=WordBand(target_words=1000, min_words=900, max_words=1100),
+            cover_spec=CoverSpec(required_fields=(), anonymous_marking=True),
+            required_headings=(f"Intro {dirty}Section",),
+            rubric_criteria=(),
+            gather_floor=1,
+        ),
+        actor="student",
+    )
+    store.save_evidence(
+        EvidenceCatalog(
+            records=(
+                EvidenceRecord(
+                    source_id="S1",
+                    title=f"Report {poison_path} {dirty}Title",
+                    authors=(f"Alice Smith {dirty}",),
+                    year="2024",
+                    printed_pages=(f"12{dirty}",),
+                    quotes=(f"Quote {poison_path} {dirty}Body",),
+                    summary_localized=f"摘要 {dirty}內容",
+                    translated_title=f"譯名 {dirty}標題",
+                ),
+            )
+        ),
+        actor="assistant",
+    )
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose=f"Thesis {dirty}",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text=f"Claim {leak_path} {dirty}Goal",
+                    claim_text_localized=f"論點 {dirty}目標",
+                    heading_localized=f"引言 {dirty}標題",
+                    rhetorical_move="argument",
+                    evidence_refs=(
+                        EvidenceSpanRef(
+                            source_id="S1",
+                            page=f"12{dirty}",
+                            quote_or_fact=f"Fact {poison_path} {dirty}Excerpt",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    save_ui_language("zh-HK")
+
+    state = load_writing_sheet_state(essay_id="URB7088-1")
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in Writing Sheet payload"
+    pt = state.payload.points[0]
+    assert pt.heading == "引言 標題"
+    assert pt.sources[0].summary == "摘要 內容"
+    assert pt.sources[0].excerpt.endswith("Excerpt")

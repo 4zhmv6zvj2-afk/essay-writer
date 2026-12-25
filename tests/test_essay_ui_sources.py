@@ -3234,3 +3234,32 @@ def test_load_sources_view_state_scrubs_local_paths_and_cf_chars(
         assert bad not in raw_json, f"Leaked {bad!r} in sources payload"
     assert state.payload.review_is_current is True
     assert state.payload.manuscript_sha_short == ms.ir_sha256[:8]
+
+
+def test_sources_empty_state_scrubs_project_options(tmp_path: Path) -> None:
+    from essay_ui import EssayProjectOption
+    from essay_writer.engine.ui_access import DiscoveredProject
+    from essay_writer.engine.ui_sources import _empty_state
+
+    leak_path = "/Users/alice/secret/project.pdf"
+    cf = "\u200b\u202e\u2061\u180e\U000e0020"
+    dirty_project = DiscoveredProject(
+        option=EssayProjectOption(
+            essay_id="URB7099-1",
+            module="URB7099",
+            title=f"Essay {leak_path} {cf}Title",
+            phase="INTAKE",
+            version_archived=False,
+            read_only=False,
+            status_label=f"Ready {leak_path} {cf}",
+        ),
+        is_current=True,
+        is_effectively_archived=False,
+        mtime_ns=0,
+        db_file=tmp_path / "sequence.db",
+    )
+    state = _empty_state(projects=[dirty_project], empty_reason="No readable essay.")
+    raw_json = json.dumps(state.payload_dict, ensure_ascii=False)
+    for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
+        assert bad not in raw_json, f"Leaked {bad!r} in _empty_state payload"
+    assert state.payload.projects[0].title.endswith("Title")

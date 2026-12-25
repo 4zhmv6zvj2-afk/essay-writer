@@ -555,7 +555,7 @@ def _empty_state(
     empty_reason: str | None = None,
     summary: str | None = None,
 ) -> SourcesViewState:
-    project_options = tuple(p.option for p in projects)
+    project_options = scrub_project_options(tuple(p.option for p in projects))
     ui_lang = load_ui_language()
     empty_activity = build_activity_view(ui_language=ui_lang)
     base_payload = build_sources_view(

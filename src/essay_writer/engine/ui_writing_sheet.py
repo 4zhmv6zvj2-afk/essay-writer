@@ -53,6 +53,7 @@ from essay_writer.engine.ui_access import (
     pick_default_project,
     project_title,
     read_readonly_sequence,
+    strip_forbidden_unicode_chars,
     validate_explicit_essay_id,
     validate_writable_essay,
 )
@@ -70,17 +71,7 @@ _MAX_EXCERPT_CHARS: Final[int] = 500
 _MAX_SOURCES_PER_POINT: Final[int] = 8
 
 _INTRO_CONCLUSION_SLUGS: Final[frozenset[str]] = frozenset(
-    {
-        "intro",
-        "introduction",
-        "abstract",
-        "conclusion",
-        "conclusions",
-        "summary",
-        "references",
-        "bibliography",
-        "appendix",
-    }
+    "intro introduction abstract conclusion conclusions summary references bibliography appendix".split()
 )
 
 
@@ -112,7 +103,7 @@ class _WritingSheetSnapshot:
 
 
 def _scrub_opt(text: str) -> str:
-    return scrub(text) if text else ""
+    return scrub(strip_forbidden_unicode_chars(text, allow_multiline_ws=True)) if text else ""
 
 
 def _is_intro_or_conclusion(section_id: str, heading: str) -> bool:

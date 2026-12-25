@@ -148,11 +148,9 @@ def _contains_forged_marker(text: str) -> bool:
     no_cf = strip_invisible_format_chars(text)
     nfkc = unicodedata.normalize("NFKC", no_cf)
     for candidate in (text, no_cf, nfkc):
-        if has_markers(candidate):
+        if has_markers(candidate) or parse_markers(candidate).broken:
             return True
-        if parse_markers(candidate).broken:
-            return True
-        if _INJECTED_MARKER_RE.search(candidate) is not None:
+        if _INJECTED_MARKER_RE.search(candidate) or extract_citation_anchors(candidate):
             return True
     return False
 

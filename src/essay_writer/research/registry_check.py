@@ -391,7 +391,7 @@ def check_two_registry_existence(
     timeout_seconds: float = TWO_REGISTRY_DEFAULT_TIMEOUT,
 ) -> dict[str, Any]:
     """Check Crossref, OpenAlex, and Semantic Scholar via single-host pinned HTTPS calls."""
-    if safe_url.resolver_mode() in {"fixture", "off"}:
+    if safe_url.resolver_mode() != "live":
         return _empty_result(offline_skipped=True, badge="Registry check skipped offline")
     raw_doi = doi.strip() if isinstance(doi, str) else ""
     cleaned_doi = valid_doi(raw_doi) if raw_doi else ""

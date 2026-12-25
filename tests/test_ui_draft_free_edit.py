@@ -906,3 +906,85 @@ def test_free_edit_mcp_visibility_schema_dispatch_and_reviewer_isolation(
     assert reloaded.payload.ir_sha256 == data["draft_version"]
     assert "Street canopy lowers afternoon heat" in json.dumps(reloaded.payload_dict)
     assert len(WRITER_APP_TOOL_SPECS) == 6
+
+
+def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.domain.manuscript_codec import (
+        collect_manuscript_cited_source_ids,
+        strip_citation_markers,
+    )
+    from essay_writer.engine.ui_draft import _contains_forged_marker
+
+    fake_tokens = ("a@S2", "(foo@S99)", "user@S2.com")
+    for token in fake_tokens:
+        prose = f"Reach out via {token} for dataset access."
+        assert extract_citation_anchors(prose) == (), f"{token!r} parsed as citation anchor"
+        assert strip_citation_markers(prose) == prose
+        assert _contains_forged_marker(prose) is False
+
+    # Valid CJK, whitespace, and punctuation-preceded narrative anchors still parse.
+    for valid_prose, expected_sid in (
+        ("研究指出@S1支持此觀點。", "S1"),
+        ("Claim follows @S1 directly.", "S1"),
+        ("(@S2) confirmed the effect.", "S2"),
+    ):
+        anchors = extract_citation_anchors(valid_prose)
+        assert [a.source_id for a in anchors] == [expected_sid]
+        assert _contains_forged_marker(valid_prose) is True
+
+    # Manuscript-level cited source collector ignores email-like tokens.
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    edited_ms = ManuscriptIR(
+        sequence_id=saved.sequence_id,
+        revision=saved.revision + 1,
+        contract_sha256=saved.contract_sha256,
+        evidence_sha256=saved.evidence_sha256,
+        title=saved.title,
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Introduction",
+                heading_locked_by_outline=False,
+                paragraphs=(
+                    (
+                        SentenceUnit(
+                            sentence_id="s-email",
+                            text="Contact user@S2.com or a@S2 or (foo@S99) for details.",
+                            origin="student_repaired",
+                        ),
+                        SentenceUnit(
+                            sentence_id="s-valid",
+                            text="Urban canopy cools streets (@S1).",
+                            origin="assistant",
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+    assert collect_manuscript_cited_source_ids(edited_ms) == ("S1",)
+    # Keep legitimate email editable through free-edit while preserving real locked citation.
+    state = save_draft_section_free_edit(
+        essay_id="URB7010-1",
+        section_id="sec-1",
+        expected_ir_sha256=saved.ir_sha256,
+        markdown=(
+            "Urban canopy cools streets [@S1, p. 14]. Contact user@S2.com for supplementary data."
+        ),
+    )
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    sec1_only = ManuscriptIR(
+        sequence_id=latest.sequence_id,
+        revision=latest.revision,
+        contract_sha256=latest.contract_sha256,
+        evidence_sha256=latest.evidence_sha256,
+        title=latest.title,
+        sections=(latest.sections[0],),
+    )
+    assert collect_manuscript_cited_source_ids(sec1_only) == ("S1",)
+    assert "user@S2.com" in " ".join(u.text for p in latest.sections[0].paragraphs for u in p)
+    assert state.payload.ir_sha256 == latest.ir_sha256

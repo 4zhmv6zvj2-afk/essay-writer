@@ -213,7 +213,7 @@ _SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
 _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
     "and & of for the in on to at by with de del della da di du dos das la le les des los las van von der den 't wa bin".split()
 )
-_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(r"@S([1-9][0-9]*+)(?![0-9０-９])")
+_NARRATIVE_CITE_RE: Final = re.compile(r"(?<![A-Za-z0-9._%+-])@S([1-9][0-9]*+)(?![0-9０-９])")
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")

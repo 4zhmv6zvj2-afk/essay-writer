@@ -1,3 +1,4 @@
+import { sanitizeUiText } from "./draft";
 import {
   type UiLang,
   fmtWsMetaSummary,
@@ -134,22 +135,22 @@ export function parseWritingSheetPayload(raw: unknown): WritingSheetViewPayload 
       }
       sources.push({
         source_id: sid,
-        short_citation: strVal(rawSrc.short_citation, sid),
-        title: strVal(rawSrc.title),
-        page: optStr(rawSrc.page),
-        excerpt: strVal(rawSrc.excerpt),
-        summary: strVal(rawSrc.summary),
+        short_citation: sanitizeUiText(strVal(rawSrc.short_citation, sid)),
+        title: sanitizeUiText(strVal(rawSrc.title)),
+        page: optStr(sanitizeUiText(strVal(rawSrc.page))),
+        excerpt: sanitizeUiText(strVal(rawSrc.excerpt), { multiline: true }),
+        summary: sanitizeUiText(strVal(rawSrc.summary), { multiline: true }),
       });
     }
-    const noteText = strVal(rawPt.note_text);
-    const heading = strVal(rawPt.heading, sectionId);
-    const rawSub = strVal(rawPt.heading_subtitle).trim();
+    const noteText = sanitizeUiText(strVal(rawPt.note_text), { multiline: true });
+    const heading = sanitizeUiText(strVal(rawPt.heading, sectionId));
+    const rawSub = sanitizeUiText(strVal(rawPt.heading_subtitle)).trim();
     points.push({
       section_id: sectionId,
       heading,
       heading_subtitle: rawSub && rawSub !== heading ? rawSub : "",
       target_words: nonNegInt(rawPt.target_words),
-      goal: strVal(rawPt.goal),
+      goal: sanitizeUiText(strVal(rawPt.goal), { multiline: true }),
       sources,
       note_text: noteText,
       word_count:
@@ -167,7 +168,7 @@ export function parseWritingSheetPayload(raw: unknown): WritingSheetViewPayload 
     schema_version: nonNegInt(candidate.schema_version) || 1,
     ui_language: normalizeUiLang(candidate.ui_language),
     active_essay_id: optStr(candidate.active_essay_id),
-    essay_title: strVal(candidate.essay_title),
+    essay_title: sanitizeUiText(strVal(candidate.essay_title)),
     phase: strVal(candidate.phase),
     read_only: Boolean(candidate.read_only),
     plan_approved: Boolean(candidate.plan_approved),
@@ -179,7 +180,7 @@ export function parseWritingSheetPayload(raw: unknown): WritingSheetViewPayload 
     saved_note_count: nonNegInt(candidate.saved_note_count),
     total_note_words: nonNegInt(candidate.total_note_words),
     points,
-    empty_reason: optStr(candidate.empty_reason),
+    empty_reason: optStr(sanitizeUiText(strVal(candidate.empty_reason))),
   };
 }
 
@@ -256,35 +257,40 @@ export function applyStatusChip(
 }
 
 export function renderExcerptPeek(lang: UiLang, src: WritingSheetSourceRef): HTMLElement {
+  const safeCite = sanitizeUiText(src.short_citation);
+  const safePage = src.page ? sanitizeUiText(src.page) : "";
+  const safeTitle = sanitizeUiText(src.title);
+  const safeSummary = sanitizeUiText(src.summary, { multiline: true }).trim();
+  const safeExcerpt = sanitizeUiText(src.excerpt, { multiline: true }).trim();
+
   const box = wsEl("div", "ws-excerpt-peek");
   box.setAttribute("role", "region");
-  box.setAttribute("aria-label", `${t(lang, "ws.excerptLabel")}: ${src.short_citation}`);
+  box.setAttribute("aria-label", `${t(lang, "ws.excerptLabel")}: ${safeCite}`);
 
   const head = wsEl("div", "ws-excerpt-head");
-  head.appendChild(wsEl("strong", "ws-excerpt-cite", src.short_citation));
-  if (src.page) {
+  head.appendChild(wsEl("strong", "ws-excerpt-cite", safeCite));
+  if (safePage) {
     const pageText =
-      lang === "zh-HK" ? `第 ${src.page} 頁` : lang === "zh-CN" ? `第 ${src.page} 页` : `p. ${src.page}`;
+      lang === "zh-HK" ? `第 ${safePage} 頁` : lang === "zh-CN" ? `第 ${safePage} 页` : `p. ${safePage}`;
     head.appendChild(wsEl("span", "ws-excerpt-page", pageText));
   }
   box.appendChild(head);
 
-  if (src.title) {
-    box.appendChild(wsEl("div", "ws-excerpt-title", src.title));
+  if (safeTitle) {
+    box.appendChild(wsEl("div", "ws-excerpt-title", safeTitle));
   }
-  const hasSummary = src.summary.trim().length > 0;
-  if (hasSummary) {
-    box.appendChild(wsEl("p", "ws-peek-summary", src.summary.trim()));
-    if (src.excerpt.trim()) {
+  if (safeSummary.length > 0) {
+    box.appendChild(wsEl("p", "ws-peek-summary", safeSummary));
+    if (safeExcerpt) {
       const orig = wsEl("p", "ws-peek-original-quote");
       if (lang !== "en") {
         orig.appendChild(wsEl("strong", undefined, `${t(lang, "ws.originalQuoteLabel")} `));
       }
-      orig.appendChild(document.createTextNode(`“${src.excerpt.trim()}”`));
+      orig.appendChild(document.createTextNode(`“${safeExcerpt}”`));
       box.appendChild(orig);
     }
   } else {
-    const bodyText = src.excerpt.trim() ? `“${src.excerpt.trim()}”` : t(lang, "ws.noExcerpt");
+    const bodyText = safeExcerpt ? `“${safeExcerpt}”` : t(lang, "ws.noExcerpt");
     box.appendChild(wsEl("p", "ws-excerpt-body", bodyText));
   }
   return box;
@@ -320,7 +326,7 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
 
   if (!payload.plan_approved || payload.points.length === 0) {
     const message = payload.empty_reason
-      ? localizeKnownText(lang, payload.empty_reason)
+      ? localizeKnownText(lang, sanitizeUiText(payload.empty_reason))
       : !payload.plan_approved
         ? t(lang, "ws.beforePlan")
         : t(lang, "ws.noPoints");
@@ -349,11 +355,15 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
     const card = wsEl("section", "ws-card");
     card.dataset.sectionId = pt.section_id;
 
+    const safeHeading = sanitizeUiText(pt.heading);
+    const safeSubtitle = sanitizeUiText(pt.heading_subtitle);
+    const safeGoal = sanitizeUiText(pt.goal, { multiline: true });
+
     const header = wsEl("div", "ws-card-header");
     const titleWrap = wsEl("div", "ws-card-title-wrap");
-    titleWrap.appendChild(wsEl("h2", "ws-card-heading", pt.heading));
-    if (pt.heading_subtitle && pt.heading_subtitle !== pt.heading) {
-      titleWrap.appendChild(wsEl("div", "ws-card-subtitle", pt.heading_subtitle));
+    titleWrap.appendChild(wsEl("h2", "ws-card-heading", safeHeading));
+    if (safeSubtitle && safeSubtitle !== safeHeading) {
+      titleWrap.appendChild(wsEl("div", "ws-card-subtitle", safeSubtitle));
     }
     header.appendChild(titleWrap);
     if (pt.target_words > 0) {
@@ -363,8 +373,8 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
     }
     card.appendChild(header);
 
-    if (pt.goal) {
-      card.appendChild(wsEl("p", "ws-card-goal", pt.goal));
+    if (safeGoal) {
+      card.appendChild(wsEl("p", "ws-card-goal", safeGoal));
     }
 
     if (pt.sources.length > 0) {
@@ -386,9 +396,10 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
       const buttons: Array<{ sid: string; btn: HTMLButtonElement }> = [];
       for (const src of pt.sources) {
         const isOpen = activeSid === src.source_id;
-        const btn = wsEl("button", "ws-source-chip", src.short_citation);
+        const safeCite = sanitizeUiText(src.short_citation);
+        const btn = wsEl("button", "ws-source-chip", safeCite);
         btn.type = "button";
-        btn.title = src.short_citation;
+        btn.title = safeCite;
         btn.setAttribute("aria-pressed", String(isOpen));
         btn.setAttribute("aria-expanded", String(isOpen));
         btn.addEventListener("click", () => {
@@ -413,14 +424,14 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
 
     const currentText = draftNotes.has(pt.section_id)
       ? (draftNotes.get(pt.section_id) ?? "")
-      : pt.note_text;
+      : sanitizeUiText(pt.note_text, { multiline: true });
 
     const textarea = wsEl("textarea", "ws-textarea");
     textarea.rows = 3;
     textarea.value = currentText;
     textarea.dataset.sectionId = pt.section_id;
     textarea.placeholder = t(lang, "ws.placeholder");
-    textarea.setAttribute("aria-label", fmtWsNoteAria(lang, pt.heading));
+    textarea.setAttribute("aria-label", fmtWsNoteAria(lang, safeHeading));
     textarea.disabled = payload.read_only || !payload.can_edit;
 
     const countEl = wsEl(
