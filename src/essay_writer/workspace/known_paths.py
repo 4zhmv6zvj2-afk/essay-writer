@@ -24,11 +24,15 @@ from essay_writer.workspace.paths import (
     module_code,
     refuse_internal_volume,
     sequence_number,
+    validate_windows_safe_segment,
     workspace_root,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_NAMES
 from essay_writer.workspace.state import read_folder_state
-from essay_writer.workspace.system_paths import refuse_system_source_path
+from essay_writer.workspace.system_paths import (
+    is_windows_drive_prefix,
+    refuse_system_source_path,
+)
 
 __all__ = [
     "KNOWN_PATHS_LINE",
@@ -147,17 +151,33 @@ def _is_cross_essay_product_path(
     return False
 
 
-def _resolve(raw: str, *, ws: Path | None = None) -> Path | None:
-    text = raw.strip().replace("\\", "/")
-    if not text:
+def _normalize_and_validate_raw(raw_text: str) -> tuple[str, Path] | None:
+    """Normalize separators once and reject backslash-rooted, drive-relative, ADS, and DOS-device inputs."""
+    if not raw_text or "\x00" in raw_text or raw_text.startswith("\\"):
         return None
+    norm = raw_text.replace("\\", "/")
+    if norm.startswith("//"):
+        return None
+    if is_windows_drive_prefix(norm):
+        if len(norm) < 3 or norm[2] != "/" or not Path(norm).is_absolute():
+            return None
+        tail = norm[3:]
+    else:
+        tail = norm[1:] if norm.startswith("/") else norm
+    for seg in tail.split("/"):
+        if seg in ("", "."):
+            continue
+        if seg == "..":
+            return None
+        try:
+            validate_windows_safe_segment(seg)
+        except ValueError:
+            return None
     try:
-        path = Path(text).expanduser()
-    except OSError:
+        expanded = Path(norm).expanduser()
+    except (OSError, RuntimeError, ValueError):
         return None
-    if not path.is_absolute():
-        path = (ws if ws is not None else workspace_root()) / path
-    return _resolve_safe(path)
+    return norm, expanded
 
 
 _MAC_ROOT_SYMLINKS = frozenset({Path("/", "var"), Path("/", "tmp"), Path("/", "etc")})
@@ -196,23 +216,22 @@ def _collect_paths(value: object, found: set[Path], essay_id: str, roots: _Essay
         for key, item in value.items():
             if key in _PATH_KEYS and isinstance(item, str):
                 raw_text = item.strip()
-                if not raw_text or "\x00" in raw_text:
+                parsed = _normalize_and_validate_raw(raw_text)
+                if parsed is None:
                     continue
-                if any(part == ".." for part in raw_text.replace("\\", "/").split("/")):
-                    continue
-                raw_path = Path(raw_text).expanduser()
+                norm_text, raw_path = parsed
                 rel_root: Path | None = None
                 if not raw_path.is_absolute():
                     rel_root = roots.ws
-                    raw_path = rel_root / raw_text.replace("\\", "/")
+                    raw_path = rel_root / norm_text
                 try:
                     refuse_system_source_path(raw_path)
                 except ValueError:
                     continue
                 if _has_symlink_component(raw_path, relative_root=rel_root):
                     continue
-                resolved = _resolve(raw_text, ws=roots.ws)
-                if resolved is None or _is_sensitive_or_hidden(resolved, raw_text):
+                resolved = _resolve_safe(raw_path)
+                if _is_sensitive_or_hidden(resolved, norm_text):
                     continue
                 try:
                     refuse_system_source_path(resolved)
@@ -310,15 +329,16 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
     if not isinstance(raw, str) or not raw.strip():
         return {"allowed": False, "kind": "missing", "reason": "No path was named.", "path": ""}
     raw_text = raw.strip()
-    if "\x00" in raw_text:
+    parsed = _normalize_and_validate_raw(raw_text)
+    if parsed is None:
         return {"allowed": False, "kind": "invented", "reason": "Invalid path.", "path": ""}
-    raw_path = Path(raw_text).expanduser()
+    norm_text, raw_path = parsed
     ws: Path | None = None
     rel_root: Path | None = None
     if not raw_path.is_absolute():
         ws = workspace_root()
         rel_root = ws
-        raw_path = rel_root / raw_text.replace("\\", "/")
+        raw_path = rel_root / norm_text
     try:
         refuse_system_source_path(raw_path)
     except ValueError as exc:
@@ -326,18 +346,16 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
             "allowed": False,
             "kind": "invented",
             "reason": str(exc) or "System paths are not research files.",
-            "path": raw_text,
+            "path": norm_text,
         }
     if _has_symlink_component(raw_path, relative_root=rel_root):
         return {
             "allowed": False,
             "kind": "invented",
             "reason": "Symbolic links are not allowed.",
-            "path": raw_text,
+            "path": norm_text,
         }
-    path = _resolve(raw_text, ws=ws)
-    if path is None:
-        return {"allowed": False, "kind": "missing", "reason": "No path was named.", "path": ""}
+    path = _resolve_safe(raw_path)
     try:
         refuse_system_source_path(path)
     except ValueError as exc:
@@ -361,7 +379,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
             "reason": "Internal volumes are not research folders.",
             "path": path.as_posix(),
         }
-    if is_roam_root(Path(raw_text)) or is_roam_root(path):
+    if is_roam_root(Path(norm_text)) or is_roam_root(path):
         return {
             "allowed": False,
             "kind": "roam",

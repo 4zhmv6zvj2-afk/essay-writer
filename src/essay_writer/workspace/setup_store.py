@@ -32,6 +32,7 @@ from essay_writer.workspace.system_paths import (
     is_in_shared_temp_dir,
     is_unc_or_non_drive_device_path,
     is_windows_drive_prefix,
+    is_world_writable_dir,
     strip_win_device_prefix,
 )
 
@@ -353,6 +354,7 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         _durable.repo_save_refused(resolved / "setup.secrets.json")
         or _paths.is_roam_root(resolved)
         or _paths.refuse_internal_volume(resolved)
+        or is_world_writable_dir(resolved)
     ):
         return False
     active_platform = sys.platform
