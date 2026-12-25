@@ -123,25 +123,19 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 
-_abstract_hits = search_helpers.abstract_hits
 _biblio_text = search_helpers.biblio_text
-_compact_slot_hit = search_helpers.compact_slot_hit
 _fill_blank_details = search_helpers.fill_blank_details
 _fold_lookup = search_helpers.fold_lookup
 _lookup_author = search_helpers.lookup_author
 _merge_pdf_files = search_helpers.merge_pdf_files
-_merge_pdf_record = search_helpers.merge_pdf_record
 _provided_details = search_helpers.provided_details
 _save_lookup_abstracts = search_helpers.save_lookup_abstracts
 _build_floor_card = search_cards.build_floor_card
 _card_hits_for_summary = search_cards.card_hits_for_summary
 _card_markdown = search_cards.card_markdown
-_compact_question_slot = search_cards.compact_question_slot
 _dig_reply = search_cards.dig_reply
-_hit_lines = search_cards.hit_lines
 _http_url = search_cards.http_url
 _same_question = search_cards.same_question
-_save_reply_card = search_cards.save_reply_card
 _slot_hits = search_cards.slot_hits
 
 TOOL = "essay_search"

@@ -37,7 +37,6 @@ from essay_writer.research.sources import (
 _exact_crossref_title = registry_parse.exact_crossref_title
 _normalize_registry_title = registry_parse.normalize_registry_title
 _record_from_crossref_message = registry_parse.record_from_crossref_message
-_registry_title_matches = registry_parse.registry_title_matches
 _title_matches = registry_parse.title_matches
 _year_int = registry_parse.year_int
 

@@ -1000,7 +1000,6 @@ def test_search_cards_reexports_and_card_formatting_invariants(
 
     del workspace
     assert search._card_markdown is search_cards.card_markdown
-    assert search._compact_question_slot is search_cards.compact_question_slot
     assert search._build_floor_card is search_cards.build_floor_card
     assert search._dig_reply is search_cards.dig_reply
     assert search._card_hits_for_summary is search_cards.card_hits_for_summary
