@@ -19,6 +19,7 @@ DRAFT_APPROVED_META_KEY: Final[str] = "draft_approved_ir_sha256"
 COMPILED_IR_META_KEY: Final[str] = "compiled_ir_sha256"
 COMPILED_DELIVERABLES_META_KEY: Final[str] = "compiled_deliverables_json"
 WORD_COUNT_ACK_META_KEY: Final[str] = "word_count_acknowledged_ir_sha256"
+WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
 VERSION_ARCHIVED_META_KEY: Final[str] = "version_archived"
 VERSION_ARCHIVED_AT_META_KEY: Final[str] = "version_archived_at"
 VERSION_ARCHIVED_IR_META_KEY: Final[str] = "version_archived_ir_sha256"
@@ -40,6 +41,7 @@ FORGED_IMPORT_META_KEYS: Final[tuple[str, ...]] = (
     VERSION_ARCHIVED_AT_META_KEY,
     VERSION_ARCHIVED_IR_META_KEY,
     PRE_DRAFT_AUTOSAVE_SHA_KEY,
+    WRITING_SHEET_STATUS_META_KEY,
 )
 
 

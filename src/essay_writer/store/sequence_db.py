@@ -61,7 +61,6 @@ from essay_writer.store.sequence_db_recovery import (
     recover_hot_journal,
     sanitize_imported_db_conn,
     snapshot_consistent_db_bytes,
-    unlink_sqlite_sidecars,
     validate_sqlite_bytes,
     validate_sqlite_schema,
 )
@@ -74,6 +73,7 @@ from essay_writer.store.sequence_db_recovery import (
 from essay_writer.store.sequence_db_recovery import (
     validate_db_path as _validate_db_path,
 )
+from essay_writer.store.sequence_db_restore import install_restored_db_bytes
 from essay_writer.workspace.durable import file_lock, replace_bytes
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
@@ -85,7 +85,7 @@ SOURCES_NAME: Final[str] = "sources.json"
 DRAFT_JSON_NAME: Final[str] = "draft.json"
 WritingSheetStatus = Literal["pending", "imported", "skipped"]
 _VALID_WRITING_SHEET_STATUSES: Final[frozenset[str]] = frozenset({"pending", "imported", "skipped"})
-_WRITING_SHEET_STATUS_META_KEY: Final[str] = "writing_sheet_status"
+_WRITING_SHEET_STATUS_META_KEY = _codecs.WRITING_SHEET_STATUS_META_KEY
 _CONTRACT_REOPEN_REQUIRED_META_KEY: Final[str] = "contract_reopen_required"
 _DRAFTING_REOPEN_REQUIRED_META_KEY: Final[str] = "drafting_reopen_required"
 _TUTOR_COMMENTS_META_KEY: Final[str] = "tutor_comments"
@@ -564,7 +564,7 @@ class SequenceStore:
             )
 
     def restore_db_bytes(self, data: bytes | bytearray) -> None:
-        """Atomically restore ``sequence.db`` bytes under the sequence lock with zero sidecars."""
+        """Atomically restore sanitized ``sequence.db`` bytes under the lock with zero sidecars."""
         self._require_writable()
         raw = bytes(data)
         if not is_sqlite_database_bytes(raw):
@@ -575,18 +575,14 @@ class SequenceStore:
         with file_lock(self._lock_path):
             _validate_db_path(self._db_path, write=True)
             self._refuse_readonly_target(ignore_corrupt=True)
-            unlink_sqlite_sidecars(self._db_path)
-            try:
-                replace_bytes(self._db_path, raw)
-            except PermissionError as exc:
-                raise OSError(
-                    exc.errno,
-                    "Cannot restore sequence.db because the essay database is currently open "
-                    "in another reader or window. Close any other window using this essay and "
-                    "try again.",
-                    str(self._db_path),
-                ) from exc
-            unlink_sqlite_sidecars(self._db_path)
+            install_restored_db_bytes(
+                self._db_path,
+                raw,
+                forged_meta_keys=_FORGED_IMPORT_META_KEYS,
+                sqlite_mod=sqlite3,
+                configure_write=_configure_write_pragmas,
+                replace_bytes_fn=replace_bytes,
+            )
 
     def _sync_latest_manuscript_binding(
         self,

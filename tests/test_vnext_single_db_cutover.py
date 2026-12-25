@@ -481,7 +481,36 @@ def test_full_vnext_lifecycle_produces_zero_legacy_files_and_supports_native_bac
     assert res_corrupt.is_error is True
     assert SequenceStore(seq_id).load_latest_manuscript().ir_sha256 == rev1_sha  # type: ignore[union-attr]
 
-    # 7. Compile final deliverables -> automatically archives Version 1 read-only!
+    # 7. Restore clears prior approvals and verdicts, so compile refuses until re-approved.
+    res_compile_blocked = dispatch_writer_tool(
+        "essay_compile", {"action": "compile", "essay_id": seq_id}
+    )
+    assert res_compile_blocked.is_error is True
+    assert res_compile_blocked.structured_content is not None
+    assert res_compile_blocked.structured_content["error_code"] == "plan-approval-required"
+
+    restored_store = SequenceStore(seq_id)
+    restored_store.approve_plan(actor="student")
+    restored_store.set_writing_sheet_status("skipped", actor="student")
+    res_re_inspect = dispatch_reviewer_tool(
+        "essay_review", {"action": "inspect", "essay_id": seq_id}
+    )
+    assert res_re_inspect.is_error is False, res_re_inspect
+    res_re_verdict = dispatch_reviewer_tool(
+        "essay_review",
+        {
+            "action": "record_verdict",
+            "essay_id": seq_id,
+            "ir_sha256": res_re_inspect.structured_content["data"]["ir_sha256"],
+            "passed": True,
+        },
+    )
+    assert res_re_verdict.is_error is False, res_re_verdict
+    res_re_approve_draft = dispatch_writer_tool(
+        "essay_compile", {"action": "approve_draft", "essay_id": seq_id}
+    )
+    assert res_re_approve_draft.is_error is False, res_re_approve_draft
+
     res_compile = dispatch_writer_tool("essay_compile", {"action": "compile", "essay_id": seq_id})
     assert res_compile.is_error is False, res_compile
     assert (folder / "URB8010-final.docx").is_file()
