@@ -64,7 +64,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/citations/textutil.py": 788,
     "src/essay_writer/citations/writer_markers.py": 1284,
     "src/essay_writer/decisions/adapter.py": 837,
-    "src/essay_writer/decisions/audit_cache.py": 941,
+    "src/essay_writer/decisions/audit_cache.py": 934,
     "src/essay_writer/decisions/claim_audit.py": 2110,
     "src/essay_writer/decisions/plan_audit.py": 723,
     "src/essay_writer/diagnostics/debug_log.py": 530,
