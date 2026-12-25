@@ -572,15 +572,15 @@ def test_opened_source_reader_and_research_index_boundaries() -> None:
 
 
 def test_durable_storage_is_a_pure_leaf_and_records_is_retired() -> None:
-    """workspace/records.py is folded into workspace/durable.py, which imports no internal module."""
+    """workspace/records.py is folded into workspace/durable.py; only pure-stdlib leaves sit below it."""
     assert not (PACKAGE / "workspace" / "records.py").exists()
     graph = import_graph()
-    durable_edges = {
-        target
-        for source, target in (graph.load_edges | graph.deferred_edges)
-        if source == "workspace.durable"
-    }
-    assert durable_edges == set()
+    all_edges = graph.load_edges | graph.deferred_edges
+    durable_edges = {target for source, target in all_edges if source == "workspace.durable"}
+    assert durable_edges == {"workspace.path_case", "workspace.windows_acl"}
+    for leaf in sorted(durable_edges):
+        leaf_edges = {target for source, target in all_edges if source == leaf}
+        assert leaf_edges == set(), f"{leaf} must remain a pure stdlib leaf: {sorted(leaf_edges)}"
 
 
 def test_diagnostics_redaction_leaf_and_ml_events_retired() -> None:
@@ -686,7 +686,7 @@ def test_fcntl_is_owned_by_durable() -> None:
         if found_msvcrt:
             msvcrt_importers.append(module_id)
     assert fcntl_importers == ["workspace.durable"]
-    assert msvcrt_importers == ["workspace.durable"]
+    assert msvcrt_importers == ["workspace.durable", "workspace.windows_acl"]
 
 
 def test_no_cross_module_private_symbol_imports() -> None:
@@ -740,7 +740,14 @@ def test_no_cross_module_private_symbol_imports() -> None:
 _PERSISTED_STORE_OWNERS: dict[str, tuple[str, frozenset[str]]] = {
     "setup.secrets.json": (
         "workspace.setup_store",
-        frozenset({"workspace.setup_store", "workspace.paths"}),
+        frozenset(
+            {
+                "workspace.setup_store",
+                "workspace.paths",
+                # Read-only filename exclusion constant (SENSITIVE_DIAGNOSTIC_AND_STATE_FILES), not a store writer.
+                "workspace.system_paths",
+            }
+        ),
     ),
     "sources.json": (
         "research.saved_sources",
@@ -763,11 +770,26 @@ _PERSISTED_STORE_OWNERS: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "state.json": (
         "workspace.state",
-        frozenset({"workspace.state", "workspace.paths", "workspace.sequence_handoff"}),
+        frozenset(
+            {
+                "workspace.state",
+                "workspace.paths",
+                "workspace.sequence_handoff",
+                # Read-only filename exclusion constant (SENSITIVE_DIAGNOSTIC_AND_STATE_FILES), not a store writer.
+                "workspace.system_paths",
+            }
+        ),
     ),
     "archived.json": (
         "workspace.paths",
-        frozenset({"workspace.paths", "workspace.sequence_handoff"}),
+        frozenset(
+            {
+                "workspace.paths",
+                "workspace.sequence_handoff",
+                # Read-only filename exclusion constant (SENSITIVE_DIAGNOSTIC_AND_STATE_FILES), not a store writer.
+                "workspace.system_paths",
+            }
+        ),
     ),
 }
 
@@ -1841,6 +1863,7 @@ _ALLOWED_CTYPES_OWNERS: dict[str, frozenset[str]] = {
             "citations.pdf_slice",
             "install.quarantine",
             "workspace.durable",
+            "workspace.windows_acl",
         }
     ),
     "decision_model": frozenset({"cache"}),

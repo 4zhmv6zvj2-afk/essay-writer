@@ -26,6 +26,7 @@ def _isolated_home(tmp_path_factory):
     from essay_writer.decisions.adapter import clear_decision_token_cache
     from essay_writer.decisions.audit_cache import reset_audit_cache_for_tests
     from essay_writer.workspace import paths as essay_paths
+    from essay_writer.workspace.setup_adoption import folder_from_setup
 
     isolated_home = tmp_path_factory.mktemp("home")
     isolated_root = tmp_path_factory.mktemp("workspace")
@@ -35,7 +36,7 @@ def _isolated_home(tmp_path_factory):
         if os.environ.get("ESSAY_WRITER_ROOT"):
             return real_live_workspace_root()
         saved = essay_paths.load_saved_setup()
-        app = essay_paths._folder_from_setup(saved) if saved else None
+        app = folder_from_setup(saved) if saved else None
         if app:
             return Path(app).expanduser().resolve()
         return isolated_root.resolve()
