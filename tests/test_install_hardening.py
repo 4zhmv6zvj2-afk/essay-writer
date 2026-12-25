@@ -1664,7 +1664,7 @@ def test_upload_zip_rejects_compression_ratio_bombs_across_all_entry_points(
         assert not dest.exists()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+@pytest.mark.skipif(os.name == "nt" or sys.platform == "win32", reason="POSIX mode bits")
 def test_safe_beside_mirror_dir_rejects_world_writable_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1678,3 +1678,22 @@ def test_safe_beside_mirror_dir_rejects_world_writable_dir(
         assert setup_store.safe_beside_mirror_dir(candidate) is False
     finally:
         os.chmod(candidate, 0o700)
+
+
+def test_is_world_writable_dir_returns_false_on_nt_with_linux_sys_platform(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace.system_paths import is_world_writable_dir
+
+    candidate = tmp_path / "nt-dir"
+    candidate.mkdir()
+    was_nt = os.name == "nt"
+    if not was_nt:
+        os.chmod(candidate, 0o777)  # noqa: S103
+    try:
+        monkeypatch.setattr(os, "name", "nt")
+        monkeypatch.setattr(sys, "platform", "linux")
+        assert is_world_writable_dir(candidate) is False
+    finally:
+        if not was_nt:
+            os.chmod(candidate, 0o700)

@@ -1,6 +1,7 @@
 """Known paths — ResearchDrive research stays on the allowlist."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -110,12 +111,15 @@ def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path)
     invented.write_bytes(PDF)
     assert allow_research_path(seq, str(invented))["kind"] == "invented"
 
-    for raw in (
-        Path.home(),
-        Path.home() / "Documents",
-        Path("/Volumes"),
-        Path("/Volumes/ResearchDrive"),
-    ):
+    roam_cases = [Path.home(), Path.home() / "Documents"]
+    if os.name != "nt":
+        roam_cases.extend([Path("/Volumes"), Path("/Volumes/ResearchDrive")])
+    else:
+        roam_cases.append(Path(Path.home().anchor))
+        win_bs_refused = allow_research_path(seq, str(Path("/Volumes")))
+        assert win_bs_refused["allowed"] is False
+        assert win_bs_refused["kind"] == "invented"
+    for raw in roam_cases:
         assert is_roam_root(raw) is True
         refused = allow_research_path(seq, str(raw))
         assert refused["allowed"] is False
