@@ -65,7 +65,7 @@ in `docs/gates.md`. A documentation-only pull request also skips the full suite 
 | `tests/test_*.py` | One behaviour area per file, named for what it covers. Acceptance-criterion tests label the cases `AC1`, `AC2`, … in the function name and docstring; the label is a stable local id, not a tracker reference. |
 | `tests/helpers.py` | Shared builders (`setup_workspace`, `write_standard_pdf`, `json_url_response`, tool calls, result readers). |
 | `tests/pty_support.py` | Terminal-backed tests; skipped when no pty is available. |
-| `tests/fixtures/` | Synthetic assignments, answer keys, and logs. No student work. |
+| `tests/fixtures/` | Synthetic assignments, recorded runs, and logs. No student work. |
 | `tests/camp_cite/` | Standalone `camp_cite` referencing tests (alongside `tests/test_mcp_camp_cite.py` for the MCP tool handler). |
 | `tests/snapshots/prompts.json` | Frozen composed prompt text. Do not hand-edit; regenerate with `tools/update_prompt_snapshot.py`. |
 | `tests/snapshots/mcp_schemas.json` | Frozen MCP tool schema snapshot. Do not hand-edit; regenerate with `tools/update_schema_snapshot.py --write`. |

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
 
 import pytest
+from helpers import json_url_response
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -44,10 +44,6 @@ def _seed_sequence(workspace: Path, module: str = "TRN4010") -> tuple[str, Seque
     store.initialize()
     store.save_contract(_make_contract(), actor="student")
     return seq_id, store
-
-
-def _fake_response(payload: dict[str, Any], status: int = 200) -> safe_url.Response:
-    return safe_url.Response(status, {}, json.dumps(payload).encode("utf-8"))
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +250,8 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
         qs = urllib.parse.parse_qs(parsed.query)
 
         if parsed.path.endswith("/10.1000/seed-a"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W100",
                     "doi": "https://doi.org/10.1000/seed-a",
@@ -270,10 +267,11 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
                     ],
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W100",
                     "is_retracted": False,
-                }
+                },
             )
         if parsed.path.endswith("/10.1000/seed-b"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W200",
                     "doi": "https://doi.org/10.1000/seed-b",
@@ -286,11 +284,12 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
                     ],
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W200",
                     "is_retracted": False,
-                }
+                },
             )
         filt = (qs.get("filter") or [""])[0]
         if filt.startswith("openalex:"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -351,10 +350,11 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
                             "is_retracted": False,
                         },
                     ]
-                }
+                },
             )
         if filt == "cites:W100":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -390,10 +390,11 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
                             "is_retracted": True,
                         },
                     ]
-                }
+                },
             )
         if filt == "cites:W200":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -416,7 +417,7 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
                             "is_retracted": False,
                         },
                     ]
-                }
+                },
             )
         raise AssertionError(f"Unexpected URL: {url}")
 
@@ -489,7 +490,8 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
         seen_fetch_opts.append((kwargs.get("deadline_seconds"), kwargs.get("max_attempts")))
         parsed = urllib.parse.urlsplit(url)
         if parsed.path.endswith("/10.1000/s1"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W1",
                     "doi": "https://doi.org/10.1000/s1",
@@ -499,14 +501,15 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
                     "referenced_works": ["https://openalex.org/W9"],
                     "cited_by_api_url": "https://evil.example.invalid/steal?filter=cites:W1",
                     "is_retracted": False,
-                }
+                },
             )
         if parsed.path.endswith("/10.1000/s2"):
             raise safe_url.GaveUp(
                 "failed for api_key=oa-super-secret-token-7777 and student-secret@example.org"
             )
         if parsed.path.endswith("/10.1000/s3"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W3",
                     "doi": "https://doi.org/10.1000/s3",
@@ -516,9 +519,9 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
                     "referenced_works": ["https://openalex.org/W8"],
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W3&api_key=injected",
                     "is_retracted": False,
-                }
+                },
             )
-        return _fake_response({"results": []})
+        return json_url_response(url, {"results": []})
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
