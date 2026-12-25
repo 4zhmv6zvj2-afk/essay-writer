@@ -20,7 +20,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.mcp.schemas import WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
-from essay_writer.research import openalex_parse, resolvers, safe_url
+from essay_writer.research import openalex_parse, safe_url, snowball
 from essay_writer.store.sequence_db import SequenceStore
 
 
@@ -209,7 +209,7 @@ def test_openalex_snowball_fixture_mode_and_invalid_dois_make_zero_requests(
     monkeypatch.setattr(safe_url, "open_url", _forbid_network)
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "fixture")
-    res_fixture = resolvers.openalex_snowball(["10.1000/seed-1"])
+    res_fixture = snowball.openalex_snowball(["10.1000/seed-1"])
     assert res_fixture["mode"] == "fixture"
     assert res_fixture["prior_classics"] == []
     assert res_fixture["later_responses"] == []
@@ -217,7 +217,7 @@ def test_openalex_snowball_fixture_mode_and_invalid_dois_make_zero_requests(
     assert calls == []
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
-    res_bad = resolvers.openalex_snowball(
+    res_bad = snowball.openalex_snowball(
         [
             "../../10.1000/evil",
             "10.1000/abc?foo=1",
@@ -414,7 +414,7 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["https://doi.org/10.1000/seed-a", "10.1000/seed-b", "10.1000/seed-a"],
         max_prior=5,
         max_later=5,
@@ -513,7 +513,7 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
     # Pass 5 DOIs -> capped to 3 seeds, total requests strictly <= 6
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["10.1000/s1", "10.1000/s2", "10.1000/s3", "10.1000/s4", "10.1000/s5"]
     )
     assert len(res["seed_dois"]) == 3

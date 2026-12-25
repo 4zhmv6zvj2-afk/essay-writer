@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Final
 
+from essay_writer.domain.source_identity import sanitize_remote_text
 from essay_writer.domain.source_relevance import (
     is_placeholder_abstract,
     sanitize_evidence_text,
@@ -31,7 +32,7 @@ from essay_writer.research.registry_check import (
 from essay_writer.research.registry_parse import scrub_registry_text
 from essay_writer.research.search_helpers import MAX_ABSTRACT_CHARS as MAX_ABSTRACT_CHARS
 from essay_writer.research.search_state import is_retracted_in_index, retracted_sets_from_hits
-from essay_writer.research.sources import valid_doi
+from essay_writer.research.sources import canonical_doi, valid_doi
 
 _BACKFILL_TIMEOUT_SECONDS: Final[float] = 5.0
 _BACKFILL_DEFAULT_DEADLINE_SECONDS: Final[float] = 10.0
@@ -41,12 +42,12 @@ _BACKFILL_MAX_WORKERS: Final[int] = 4
 def _clean_backfilled_abstract(raw: object, *, extra_secrets: Sequence[str] = ()) -> str:
     if not isinstance(raw, str) or not raw.strip():
         return ""
-    sanitized = sanitize_evidence_text(raw, max_chars=MAX_ABSTRACT_CHARS + 256)
+    sanitized = sanitize_remote_text(raw)
     if not sanitized or is_placeholder_abstract(sanitized):
         return ""
     scrubbed = scrub_registry_text(sanitized, extra_secrets=extra_secrets)
     final = sanitize_evidence_text(scrubbed, max_chars=MAX_ABSTRACT_CHARS)
-    return "" if is_placeholder_abstract(final) else final
+    return "" if (not final or is_placeholder_abstract(final)) else final
 
 
 def _is_rate_limit_signal(err: object, exc: BaseException | None = None) -> bool:
@@ -119,12 +120,18 @@ def _extract_crossref_backfill_abstract(
     payload: Mapping[str, Any] | None,
     *,
     extra_secrets: Sequence[str],
+    expected_doi: str = "",
 ) -> str:
     if not isinstance(payload, Mapping):
         return ""
     message = payload.get("message")
     if not isinstance(message, Mapping):
         return ""
+    if expected_doi:
+        expected_key = canonical_doi(expected_doi)
+        returned_doi = canonical_doi(message.get("DOI"))
+        if expected_key and returned_doi and returned_doi != expected_key:
+            return ""
     return _clean_backfilled_abstract(message.get("abstract"), extra_secrets=extra_secrets)
 
 
@@ -132,9 +139,16 @@ def _extract_s2_backfill_abstract(
     payload: Mapping[str, Any] | None,
     *,
     extra_secrets: Sequence[str],
+    expected_doi: str = "",
 ) -> tuple[str, str | None]:
     if not isinstance(payload, Mapping):
         return "", None
+    if expected_doi:
+        expected_key = canonical_doi(expected_doi)
+        ext_ids = payload.get("externalIds")
+        returned_doi = canonical_doi(ext_ids.get("DOI")) if isinstance(ext_ids, Mapping) else ""
+        if expected_key and returned_doi and returned_doi != expected_key:
+            return "", None
     found_abs = _clean_backfilled_abstract(payload.get("abstract"), extra_secrets=extra_secrets)
     if found_abs:
         return found_abs, None
@@ -213,7 +227,7 @@ def backfill_missing_abstracts(
             "https://api.semanticscholar.org/graph/v1/paper/DOI:"
             + urllib.parse.quote(doi, safe="/")
             + "?"
-            + urllib.parse.urlencode({"fields": "abstract,tldr"})
+            + urllib.parse.urlencode({"fields": "abstract,tldr,externalIds"})
         )
 
     lookups_used = 0
@@ -335,12 +349,14 @@ def backfill_missing_abstracts(
                     resolved_by_doi[s2_doi] = _extract_s2_backfill_abstract(
                         s2_payload,
                         extra_secrets=extra_secrets,
+                        expected_doi=s2_doi,
                     )
 
             for doi, (cr_payload, _cr_rl) in cr_results:
                 found_abs = _extract_crossref_backfill_abstract(
                     cr_payload,
                     extra_secrets=extra_secrets,
+                    expected_doi=doi,
                 )
                 if found_abs:
                     resolved_by_doi[doi] = (found_abs, None)

@@ -423,7 +423,7 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
 def test_lookup_json_and_snowball_fetch_handle_recursion_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.research import resolvers
+    from essay_writer.research import resolvers, snowball
 
     class _DeepJsonResp:
         status = 200
@@ -439,7 +439,7 @@ def test_lookup_json_and_snowball_fetch_handle_recursion_error(
 
     monkeypatch.setattr(resolvers.safe_url, "open_url", lambda *_a, **_k: _DeepJsonResp())
     assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
-    payload, err = resolvers._snowball_fetch_json("https://api.openalex.org/works/W1")
+    payload, err = snowball._snowball_fetch_json("https://api.openalex.org/works/W1")
     assert payload is None
     assert isinstance(err, str) and err
 
@@ -449,7 +449,7 @@ def test_lookup_json_and_snowball_fetch_handle_recursion_error(
 
     monkeypatch.setattr(resolvers.json, "loads", _raise_recursion)
     assert resolvers._lookup_json("https://api.openalex.org/works/W1") is None
-    payload2, err2 = resolvers._snowball_fetch_json("https://api.openalex.org/works/W1")
+    payload2, err2 = snowball._snowball_fetch_json("https://api.openalex.org/works/W1")
     assert payload2 is None
     assert isinstance(err2, str) and "recursion" in err2.casefold()
 
@@ -628,14 +628,14 @@ def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_
 
 
 def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch):
-    from essay_writer.research import openalex_parse, resolvers, search
+    from essay_writer.research import openalex_parse, resolvers, search, snowball
     from essay_writer.research.oa_links import (
         extract_openalex_oa_urls,
         extract_unpaywall_oa_urls,
     )
 
-    assert "locations" in resolvers._SNOWBALL_SEED_SELECT.split(",")
-    assert "locations" in resolvers._SNOWBALL_WORK_SELECT.split(",")
+    assert "locations" in snowball._SNOWBALL_SEED_SELECT.split(",")
+    assert "locations" in snowball._SNOWBALL_WORK_SELECT.split(",")
 
     work = {
         "best_oa_location": {
@@ -876,3 +876,143 @@ def test_openalex_parse_canonical_helpers_and_security_guards() -> None:
         "Ada Lovelace",
         "Alan Turing",
     ]
+
+
+def test_openalex_parse_carryover_security_hardening_and_bounds() -> None:
+    from essay_writer.research import openalex_parse
+
+    # 1. openalex_oa_url & record_from_openalex_work validate landing_page_url and extra_secrets.
+    secret = "oa-landing-secret-8888"
+    for bad_landing in (
+        "javascript:alert(1)",
+        "https://user:pass@example.org/landing",
+        "https://example.org/landing\nheader",
+        f"https://example.org/landing?api_key={secret}",
+        "https://example.org/landing?contact=alice@example.org",
+    ):
+        work = {"primary_location": {"landing_page_url": bad_landing}}
+        assert openalex_parse.openalex_oa_url(work, extra_secrets=(secret,)) is None, bad_landing
+        rec = openalex_parse.record_from_openalex_work(work, extra_secrets=(secret,))
+        assert "url" not in rec, bad_landing
+
+    # Safe fallback landing page still returned, and unsafe primary OA candidate falls through.
+    fallback_work = {
+        "best_oa_location": {
+            "pdf_url": f"https://example.org/leak.pdf?k={secret}",
+            "is_oa": True,
+        },
+        "primary_location": {"landing_page_url": "https://example.org/clean-landing"},
+    }
+    assert (
+        openalex_parse.openalex_oa_url(fallback_work, extra_secrets=(secret,))
+        == "https://example.org/clean-landing"
+    )
+    assert (
+        openalex_parse.record_from_openalex_work(fallback_work, extra_secrets=(secret,))["url"]
+        == "https://example.org/clean-landing"
+    )
+
+    # 2. openalex_abstract_from_index early returns for non-positive limits.
+    sample_idx = {"Hello": [0], "world": [1]}
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_words=0) == ""
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_words=-1) == ""
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_word_len=0) == ""
+    assert openalex_parse.openalex_abstract_from_index(sample_idx, max_chars=0) == ""
+
+    # 3. openalex_abstract_from_index strips C1 controls, bidi, zero-width, and Unicode Tag chars.
+    dirty_idx = {"Alpha\x85\u200b\u202e\U000e0001beta": [0], "gamma\x7f": [1]}
+    cleaned = openalex_parse.openalex_abstract_from_index(dirty_idx)
+    assert cleaned == "Alpha beta gamma"
+    assert all(ch not in cleaned for ch in ("\x85", "\u200b", "\u202e", "\U000e0001", "\x7f"))
+
+    # 4. Scrub-before-truncate across max_chars, max_word_len, author, journal, and biblio.
+    straddle_secret = "tokSECRETvalue999"
+    idx_straddle = {"a": [0], "b": [1], "c": [2], f"zz{straddle_secret}": [3]}
+    res_abs = openalex_parse.openalex_abstract_from_index(
+        idx_straddle, max_chars=14, extra_secrets=(straddle_secret,)
+    )
+    assert "tokSEC" not in res_abs and straddle_secret not in res_abs
+
+    res_word = openalex_parse.openalex_abstract_from_index(
+        {f"xx{straddle_secret}": [0]}, max_word_len=8, extra_secrets=(straddle_secret,)
+    )
+    assert "tokSEC" not in res_word and straddle_secret not in res_word
+
+    long_author = "A" * 195 + straddle_secret
+    res_author = openalex_parse.openalex_author_entry(
+        {"author": {"display_name": long_author}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert "tokSEC" not in res_author and straddle_secret not in res_author
+    assert len(res_author) <= 200
+
+    res_given_family = openalex_parse.openalex_author_entry(
+        {"author": {"given": "G" * 195, "family": straddle_secret}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert "tokSEC" not in res_given_family and straddle_secret not in res_given_family
+
+    long_journal = "J" * 495 + straddle_secret
+    res_journal = openalex_parse.openalex_journal(
+        {"primary_location": {"source": {"display_name": long_journal}}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert res_journal is not None
+    assert "tokSEC" not in res_journal and straddle_secret not in res_journal
+    assert len(res_journal) <= 500
+
+    long_biblio = "V" * 195 + straddle_secret
+    res_biblio = openalex_parse.openalex_biblio_fields(
+        {"biblio": {"volume": long_biblio}},
+        extra_secrets=(straddle_secret,),
+    )
+    assert "tokSEC" not in res_biblio["volume"] and straddle_secret not in res_biblio["volume"]
+    assert len(res_biblio["volume"]) <= 200
+
+    # 5. validated_openalex_cited_by_url enforces OpenAlex cites:W... syntax.
+    multi_valid = openalex_parse.validated_openalex_cited_by_url(
+        "https://api.openalex.org/works?filter=cites:W1|W23",
+        per_page=10,
+        api_key=None,
+    )
+    assert multi_valid is not None and "cites%3AW1%7CW23" in multi_valid
+    for bad_filter_url in (
+        "https://api.openalex.org/works?filter=cites:W1,is_retracted:false",
+        "https://api.openalex.org/works?filter=doi:10.1000/abc",
+        "https://api.openalex.org/works?filter=cites:w1",
+        "https://api.openalex.org/works?filter=cites:W1234567890123456",
+        "https://api.openalex.org/works?filter=cites:W1|bad",
+    ):
+        assert (
+            openalex_parse.validated_openalex_cited_by_url(
+                bad_filter_url, per_page=10, api_key=None
+            )
+            is None
+        ), bad_filter_url
+
+
+def test_no_inspect_signature_reflection_in_research_or_research_ops() -> None:
+    import ast
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    targets = [
+        *sorted((repo / "src" / "essay_writer" / "research").glob("*.py")),
+        repo / "src" / "essay_writer" / "engine" / "research_ops.py",
+    ]
+    offenders: list[str] = []
+    for path in targets:
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        rel = path.relative_to(repo).as_posix()
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Attribute)
+                and node.attr == "signature"
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "inspect"
+            ):
+                offenders.append(f"{rel}:{node.lineno}")
+            elif isinstance(node, ast.ImportFrom) and node.module == "inspect":
+                if any(alias.name == "signature" for alias in node.names):
+                    offenders.append(f"{rel}:{node.lineno}")
+    assert offenders == [], f"Found forbidden inspect.signature reflection: {offenders}"

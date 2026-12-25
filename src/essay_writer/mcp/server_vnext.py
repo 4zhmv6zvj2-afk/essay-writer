@@ -88,11 +88,9 @@ from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.research.resolvers import (
-    check_two_registry_existence,
-    openalex_snowball,
-)
+from essay_writer.research.resolvers import check_two_registry_existence
 from essay_writer.research.search import essay_dig
+from essay_writer.research.snowball import openalex_snowball
 from essay_writer.workspace.paths import sequence_number
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (

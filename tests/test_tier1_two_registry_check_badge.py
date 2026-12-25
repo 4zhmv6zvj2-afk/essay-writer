@@ -1226,6 +1226,54 @@ def test_registry_check_reexport_identity() -> None:
             "/works/",
             False,
         ),
+        (
+            "https://api.openalex.org/works",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            True,
+        ),
+        (
+            "https://api.openalex.org/works/W1",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            True,
+        ),
+        (
+            "https://api.openalex.org/works_other?filter=cites:W1",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            False,
+        ),
+        (
+            "https://api.semanticscholar.org/graph/v1/paper/search_evil?query=x",
+            frozenset({"api.semanticscholar.org"}),
+            "/graph/v1/paper/search",
+            False,
+        ),
+        (
+            "https://api.crossref.org/works/%252e%252e/admin",
+            frozenset({"api.crossref.org"}),
+            "/works/",
+            False,
+        ),
+        (
+            "https://api.openalex.org/works\n",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            False,
+        ),
+        (
+            "https://api.openalex.org/works\x00?filter=cites:W1",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            False,
+        ),
+        (
+            "https://api.openalex.org/works?q=bad space",
+            frozenset({"api.openalex.org"}),
+            "/works",
+            False,
+        ),
     ],
 )
 def test_is_pinned_registry_url_guards(
@@ -1277,9 +1325,11 @@ def test_registry_fetch_json_handles_extreme_timeout_and_recursion_error(
     from essay_writer.research import registry_check, search
 
     seen_timeouts: list[float] = []
+    seen_deadlines: list[float | None] = []
 
     def _capture_open(url: str, **kwargs: Any) -> safe_url.Response:
         seen_timeouts.append(kwargs["timeout"])
+        seen_deadlines.append(kwargs.get("deadline_seconds"))
         return _fake_response({"message": {"title": ["Ok"]}})
 
     monkeypatch.setattr(safe_url, "open_url", _capture_open)
@@ -1292,6 +1342,7 @@ def test_registry_fetch_json_handles_extreme_timeout_and_recursion_error(
     )
     assert err is None and payload == {"message": {"title": ["Ok"]}}
     assert seen_timeouts == [5.0]
+    assert seen_deadlines == [5.0]
 
     deep = ("[" * 2000 + "]" * 2000).encode("utf-8")
     monkeypatch.setattr(
