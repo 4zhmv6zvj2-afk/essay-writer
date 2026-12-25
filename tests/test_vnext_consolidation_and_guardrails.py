@@ -289,6 +289,50 @@ def test_vnext_writing_sheet_import_persists_seed_notes_and_blends_saved_voice_p
         },
     )
 
+    # Approve Stop 1 plan before importing the filled Micro Writing Sheet.
+    assert (
+        dispatch_writer_tool(
+            "essay_intake",
+            {
+                "action": "save_contract",
+                "essay_id": seq_id,
+                "question": "Evaluate urban congestion pricing.",
+                "min_words": 1500,
+                "max_words": 2500,
+                "target_words": 2000,
+                "gather_floor": 1,
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_claim_graph",
+                "essay_id": seq_id,
+                "thesis_or_purpose": "Congestion pricing works best with equity rebates.",
+                "nodes": [
+                    {
+                        "claim_id": "c1",
+                        "section_id": "sec-1",
+                        "claim_text": "Peak charges reduce inner congestion.",
+                        "rhetorical_move": "argument",
+                        "evidence_refs": [{"source_id": "S1"}],
+                    }
+                ],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {"action": "approve_plan", "essay_id": seq_id},
+        ).is_error
+        is False
+    )
+
     save_res = dispatch_writer_tool(
         "essay_draft",
         {"action": "writing_sheet_import", "essay_id": seq_id},
