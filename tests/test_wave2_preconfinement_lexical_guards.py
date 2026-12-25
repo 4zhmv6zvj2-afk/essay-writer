@@ -630,22 +630,29 @@ def test_read_upload_source_bytes_bounded_single_fd_flags_samestat_privacy_and_s
         upload_io.read_upload_source_bytes_bounded(src, max_bytes=1024)
     assert closed_fds == [fake_fd]
 
-    # 4. Privacy is derived from fstat mode (not a second lstat).
+    # 4. Privacy is derived from fstat mode (no Path.lstat after os.open; works on Python 3.12+ where is_symlink calls lstat).
     if os.name != "nt":
         real_lstat = src.lstat()
         os.chmod(src, 0o644)
         closed_fds.clear()
-        lstat_calls = 0
+        opened = False
+        lstat_calls_after_open = 0
         orig_path_lstat = Path.lstat
 
+        def _spy_open_after(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+            nonlocal opened
+            if Path(path) == src:
+                opened = True
+            return orig_open(path, flags, *args, **kwargs)
+
         def _spy_lstat(self: Path, *args: Any, **kwargs: Any) -> os.stat_result:
-            nonlocal lstat_calls
-            if self == src:
-                lstat_calls += 1
+            nonlocal lstat_calls_after_open
+            if opened and self == src:
+                lstat_calls_after_open += 1
             return orig_path_lstat(self, *args, **kwargs)
 
         monkeypatch.setattr(Path, "lstat", _spy_lstat)
-        monkeypatch.setattr(upload_io.os, "open", orig_open)
+        monkeypatch.setattr(upload_io.os, "open", _spy_open_after)
         monkeypatch.setattr(upload_io.os, "close", os.close)
         monkeypatch.setattr(
             upload_io.os,
@@ -658,9 +665,10 @@ def test_read_upload_source_bytes_bounded_single_fd_flags_samestat_privacy_and_s
             ),
         )
         data2, is_priv2 = upload_io.read_upload_source_bytes_bounded(src, max_bytes=1024)
+        assert opened is True
         assert data2 == b"hello world"
         assert is_priv2 is True
-        assert lstat_calls == 1
+        assert lstat_calls_after_open == 0
         monkeypatch.setattr(Path, "lstat", orig_path_lstat)
 
     # 5. Oversized stream exceeding max_bytes raises ValueError without full read.
