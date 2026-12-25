@@ -48,6 +48,9 @@ ALLOWED_TABLES: Final[frozenset[str]] = frozenset(
     }
 )
 ALLOWED_INDEXES: Final[frozenset[str]] = frozenset({"idx_review_verdicts_ir_passed"})
+SQLITE_USER_OBJECTS_SQL: Final[str] = (
+    r"SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite\_%' ESCAPE '\'"
+)
 
 
 def is_sqlite_database_bytes(data: bytes | bytearray) -> bool:
@@ -105,9 +108,7 @@ def validate_sqlite_schema(
     allow_droppable: bool = False,
 ) -> None:
     """Refuse any SQLite database containing triggers, views, virtual tables, or foreign objects."""
-    rows = conn.execute(
-        "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-    ).fetchall()
+    rows = conn.execute(SQLITE_USER_OBJECTS_SQL).fetchall()
     for obj_type, obj_name, obj_sql in rows:
         kind = str(obj_type or "").casefold()
         name = str(obj_name or "")
@@ -417,9 +418,7 @@ def sanitize_imported_db_conn(
         configure_write(conn)
         conn.execute("BEGIN IMMEDIATE")
         try:
-            rows = conn.execute(
-                "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
-            ).fetchall()
+            rows = conn.execute(SQLITE_USER_OBJECTS_SQL).fetchall()
             existing_tables: set[str] = set()
             for obj_type, obj_name, obj_sql in rows:
                 kind = str(obj_type or "").casefold()
@@ -451,7 +450,7 @@ def sanitize_imported_db_conn(
                     "DELETE FROM meta WHERE key = ?",
                     [(k,) for k in forged_meta_keys],
                 )
-                conn.execute("DELETE FROM meta WHERE key LIKE 'plan_approved_%'")
+                conn.execute(r"DELETE FROM meta WHERE key LIKE 'plan\_approved\_%' ESCAPE '\'")
                 if remapped:
                     conn.execute(
                         "INSERT OR REPLACE INTO meta (key, value) VALUES ('sequence_id', ?)",

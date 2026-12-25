@@ -37,6 +37,7 @@ from essay_writer.store.sequence_codecs import (
     VERSION_ARCHIVED_IR_META_KEY,
     VERSION_ARCHIVED_META_KEY,
     WORD_COUNT_ACK_META_KEY,
+    WRITING_SHEET_STATUS_META_KEY,
     ArchivedSequenceError,
     ManuscriptHashMismatchError,
     compute_plan_sha256,
@@ -321,6 +322,7 @@ def test_schema_sql_and_forged_meta_keys_constants() -> None:
         VERSION_ARCHIVED_AT_META_KEY,
         VERSION_ARCHIVED_IR_META_KEY,
         PRE_DRAFT_AUTOSAVE_SHA_KEY,
+        WRITING_SHEET_STATUS_META_KEY,
     )
 
 
