@@ -11,13 +11,28 @@ import stat
 import sys
 import tempfile
 import threading
-import time
 from collections import OrderedDict
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar, Final
 
+from decision_model.cache_fs import (
+    atomic_replace as _atomic_replace,
+)
+from decision_model.cache_fs import (
+    is_link as _is_link,
+)
+from decision_model.cache_fs import (
+    is_safe_regular_dir as _is_safe_regular_dir,
+)
+from decision_model.cache_fs import (
+    open_dir_fd_nofollow as _open_dir_fd_nofollow,
+)
+from decision_model.cache_fs import (
+    open_lock_regular_fd,
+    read_regular_file_bytes,
+)
 from decision_model.scrubber import ChainedTextScrubber, DefaultTextScrubber
 from decision_model.types import TextScrubber
 
@@ -283,27 +298,6 @@ else:
         del fd
 
 
-_REPLACE_BACKOFF_SECONDS: Final[tuple[float, ...]] = (0.02, 0.04, 0.08, 0.12, 0.16)
-_RETRYABLE_REPLACE_WINERRORS: Final[frozenset[int]] = frozenset({5, 32, 33})
-
-
-def _atomic_replace(src: Path, dst: Path) -> None:
-    attempt = 0
-    while True:
-        try:
-            os.replace(src, dst)
-            return
-        except OSError as exc:
-            is_retryable_win = sys.platform == "win32" and (
-                isinstance(exc, PermissionError)
-                or getattr(exc, "winerror", None) in _RETRYABLE_REPLACE_WINERRORS
-            )
-            if not is_retryable_win or attempt >= len(_REPLACE_BACKOFF_SECONDS):
-                raise
-            time.sleep(_REPLACE_BACKOFF_SECONDS[attempt])
-            attempt += 1
-
-
 def has_any_float(obj: Any, *, max_depth: int = 32) -> bool:
     """True when ``obj`` contains any Python ``float`` or exceeds ``max_depth``."""
     stack: list[tuple[Any, int]] = [(obj, 0)]
@@ -478,14 +472,6 @@ _ONEDRIVE_ENV_VARS: Final[tuple[str, ...]] = (
 )
 
 
-def _is_link(path: Path) -> bool:
-    """Return True when ``path`` is a POSIX symlink or a Windows NTFS junction."""
-    if path.is_symlink():
-        return True
-    is_junction = getattr(path, "is_junction", None)
-    return bool(is_junction()) if callable(is_junction) else False
-
-
 def _win32_norm_str(raw: str) -> str:
     return os.path.normcase(os.path.normpath(raw.replace("/", "\\")))
 
@@ -532,16 +518,6 @@ def _is_allowed_os_link(path: Path) -> bool:
     return False
 
 
-def _is_safe_regular_dir(directory: Path) -> bool:
-    if _is_link(directory):
-        return False
-    try:
-        st = directory.lstat()
-    except OSError:
-        return False
-    return stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
-
-
 def _has_symlink_ancestor(path: Path) -> bool:
     leaf = Path(path)
     current = leaf
@@ -566,35 +542,12 @@ def _has_symlink_ancestor(path: Path) -> bool:
         current = current.parent
 
 
-def _open_dir_fd_nofollow(directory: Path) -> int | None:
-    if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
-        return None
-    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    try:
-        return os.open(directory, flags)
-    except OSError:
-        return None
-
-
 @contextmanager
 def _cross_process_lock(lock_path: Path) -> Iterator[None]:
     if _has_symlink_ancestor(lock_path):
         raise OSError("Cache lock path cannot traverse symlinks")
-    flags = (
-        os.O_CREAT
-        | os.O_RDWR
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NOINHERIT", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    if hasattr(os, "O_CLOEXEC"):
-        flags |= os.O_CLOEXEC
-    fd = os.open(lock_path, flags, 0o600)
+    fd = open_lock_regular_fd(lock_path)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise OSError("Cache lock path is not a regular file")
         fcntl_mod: Any = _fcntl
         if fcntl_mod is not None:
             fcntl_mod.flock(fd, fcntl_mod.LOCK_EX)
@@ -689,68 +642,23 @@ class HardenedFileCacheStore:
         if not _is_safe_regular_dir(self._root_dir) or _has_symlink_ancestor(self._root_dir):
             return None
         dir_fd = _open_dir_fd_nofollow(self._root_dir)
-        fd: int | None = None
-        lstat_st: os.stat_result | None = None
-        try:
-            if dir_fd is not None:
-                try:
-                    fd = os.open(
-                        self._filename,
-                        os.O_RDONLY
-                        | os.O_NOFOLLOW
-                        | getattr(os, "O_CLOEXEC", 0)
-                        | getattr(os, "O_BINARY", 0)
-                        | getattr(os, "O_NOINHERIT", 0),
-                        dir_fd=dir_fd,
-                    )
-                except OSError:
-                    return None
-            else:
-                path = self.cache_path
-                if _is_link(path):
-                    return None
-                try:
-                    lstat_st = path.lstat()
-                except OSError:
-                    return None
-                if stat.S_ISLNK(lstat_st.st_mode) or not stat.S_ISREG(lstat_st.st_mode):
-                    return None
-                flags = (
-                    os.O_RDONLY
-                    | getattr(os, "O_NOFOLLOW", 0)
-                    | getattr(os, "O_BINARY", 0)
-                    | getattr(os, "O_NOINHERIT", 0)
-                )
-                try:
-                    fd = os.open(path, flags)
-                except OSError:
-                    return None
-            fst = os.fstat(fd)
-            if not stat.S_ISREG(fst.st_mode) or fst.st_size <= 0 or fst.st_size > self._max_bytes:
-                return None
-            if lstat_st is not None and not os.path.samestat(lstat_st, fst):
-                return None
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                chunk = os.read(fd, 8192)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > self._max_bytes:
-                    return None
-                chunks.append(chunk)
-            raw_bytes = b"".join(chunks)
-        except OSError:
+        if dir_fd is None and hasattr(os, "O_DIRECTORY") and hasattr(os, "O_NOFOLLOW"):
             return None
+        try:
+            raw_bytes = read_regular_file_bytes(
+                filename=self._filename,
+                full_path=self.cache_path,
+                dir_fd=dir_fd,
+                max_bytes=self._max_bytes,
+            )
         finally:
-            if fd is not None:
-                os.close(fd)
             if dir_fd is not None:
                 os.close(dir_fd)
+        if raw_bytes is None:
+            return None
         try:
             payload = json.loads(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
             return None
         if (
             not isinstance(payload, dict)
@@ -866,8 +774,6 @@ class HardenedFileCacheStore:
             except FileNotFoundError:
                 pass
             _atomic_replace(tmp_path, self.cache_path)
-            with contextlib.suppress(AttributeError, OSError):
-                os.chmod(self.cache_path, 0o600)
         except Exception:
             if fd >= 0:
                 with contextlib.suppress(OSError):

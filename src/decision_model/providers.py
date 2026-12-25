@@ -4,23 +4,24 @@ from __future__ import annotations
 
 import base64
 import json
-import math
-import os
-import stat
-import threading
-import urllib.parse
-from collections.abc import Callable, Collection, Mapping, Sequence
-from pathlib import Path
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Final
 
+from decision_model.oauth import (
+    GoogleOAuthTokenCache as GoogleOAuthTokenCache,
+)
+from decision_model.oauth import (
+    finite_float as finite_float,
+)
+from decision_model.oauth import (
+    read_adc_authorized_user_file as read_adc_authorized_user_file,
+)
 from decision_model.types import (
-    DEFAULT_DEADLINE_SECONDS,
     DEFAULT_GOOGLE_MODEL,
     DEFAULT_OPENROUTER_MODEL,
     DEFAULT_PROVIDER_MODELS,
     DEFAULT_TYPESAFE_MODEL,
     GEMINI_PROVIDERS,
-    MAX_ADC_FILE_BYTES,
     MAX_MULTIMODAL_PAGES,
     MAX_MULTIMODAL_PART_BYTES,
     MAX_MULTIMODAL_POST_BODY_BYTES,
@@ -28,22 +29,16 @@ from decision_model.types import (
     MAX_POST_BODY_BYTES,
     MAX_RESPONSE_BYTES,
     NOUL_CRITERIA_PROVIDERS,
-    OAUTH_ALLOWED_HOSTS,
-    OAUTH_TOKEN_URL,
     PDF_MAGIC,
     PNG_MAGIC,
-    AdcAuthorizedUser,
-    Clock,
     CredentialBroker,
     DecisionAnswer,
     DecisionQuestion,
     HttpErrorOutcome,
-    SystemClock,
     Transport,
     TransportError,
     TransportRequest,
     classify_http_status_detailed,
-    valid_header_secret,
 )
 
 _PROVIDER_PRIORITY_ORDER: Final[tuple[str, ...]] = (
@@ -52,69 +47,6 @@ _PROVIDER_PRIORITY_ORDER: Final[tuple[str, ...]] = (
     "openrouter",
     "google_cloud",
 )
-
-
-def read_adc_authorized_user_file(
-    adc_path: Path,
-    *,
-    max_bytes: int = MAX_ADC_FILE_BYTES,
-) -> AdcAuthorizedUser | None:
-    """Read and validate local gcloud ``authorized_user`` ADC JSON without following symlinks."""
-    try:
-        st = adc_path.lstat()
-    except OSError:
-        return None
-    if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > max_bytes:
-        return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-    try:
-        fd = os.open(adc_path, flags)
-    except OSError:
-        return None
-    try:
-        fstat = os.fstat(fd)
-        if not stat.S_ISREG(fstat.st_mode) or fstat.st_size <= 0 or fstat.st_size > max_bytes:
-            return None
-        chunks: list[bytes] = []
-        total = 0
-        while True:
-            chunk = os.read(fd, 8192)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                return None
-            chunks.append(chunk)
-        raw_bytes = b"".join(chunks)
-    except OSError:
-        return None
-    finally:
-        os.close(fd)
-    try:
-        payload = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(payload, dict) or payload.get("type") != "authorized_user":
-        return None
-    client_id = payload.get("client_id")
-    client_secret = payload.get("client_secret")
-    refresh_token = payload.get("refresh_token")
-    if not (
-        isinstance(client_id, str)
-        and client_id.strip()
-        and isinstance(client_secret, str)
-        and client_secret.strip()
-        and isinstance(refresh_token, str)
-        and refresh_token.strip()
-    ):
-        return None
-    return AdcAuthorizedUser(
-        client_id=client_id.strip(),
-        client_secret=client_secret.strip(),
-        refresh_token=refresh_token.strip(),
-        source_id=str(adc_path),
-        mtime_ns=fstat.st_mtime_ns,
-    )
 
 
 def normalize_criteria(raw: Mapping[str, str] | Sequence[str] | None) -> dict[str, str]:
@@ -340,25 +272,6 @@ def build_multimodal_request_body(
     if len(encoded) > max_post_bytes:
         return None
     return encoded
-
-
-def finite_float(
-    value: object, *, lo: float | None = None, hi: float | None = None
-) -> float | None:
-    """Return ``float(value)`` when finite and inside ``[lo, hi]``, else None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        num = float(value)
-    except (OverflowError, ValueError):
-        return None
-    if not math.isfinite(num):
-        return None
-    if lo is not None and num < lo:
-        return None
-    if hi is not None and num > hi:
-        return None
-    return num
 
 
 def extract_raw_answers_map(payload: object) -> dict[str, Any] | None:
@@ -686,160 +599,6 @@ def provider_priority_order() -> tuple[str, ...]:
     return _PROVIDER_PRIORITY_ORDER
 
 
-class GoogleOAuthTokenCache:
-    """Thread-safe Google Cloud OAuth access-token cache routed strictly through ``Transport``."""
-
-    def __init__(self, *, clock: Clock | None = None) -> None:
-        self._lock = threading.Lock()
-        self._clock: Clock = clock or SystemClock()
-        # Keyed by (tenant, source_id, mtime_ns, project) -> (access_token, expires_monotonic)
-        self._cache: dict[tuple[str, str, int, str], tuple[str, float]] = {}
-        self._refresh_locks: dict[tuple[str, str, int, str], threading.Lock] = {}
-
-    def _get_refresh_lock(self, cache_key: tuple[str, str, int, str]) -> threading.Lock:
-        with self._lock:
-            lock = self._refresh_locks.get(cache_key)
-            if lock is None:
-                lock = threading.Lock()
-                self._refresh_locks[cache_key] = lock
-            return lock
-
-    def clear(self) -> None:
-        with self._lock:
-            self._cache.clear()
-
-    def invalidate(
-        self,
-        cache_key: tuple[str, str, int, str],
-        *,
-        token: str | None = None,
-    ) -> None:
-        with self._lock:
-            if token is None:
-                self._cache.pop(cache_key, None)
-                return
-            cached = self._cache.get(cache_key)
-            if cached is not None and cached[0] == token:
-                self._cache.pop(cache_key, None)
-
-    def get_access_token(
-        self,
-        *,
-        adc: AdcAuthorizedUser,
-        project: str,
-        tenant: str,
-        transport: Transport,
-        force_refresh: bool = False,
-        stale_token: str | None = None,
-        deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
-        on_auth_failed: Callable[[], None] | None = None,
-    ) -> tuple[str, tuple[str, str, int, str], bool] | None:
-        cache_key = (tenant or "default", adc.source_id, adc.mtime_ns, project)
-        now = self._clock.monotonic()
-
-        if not force_refresh:
-            with self._lock:
-                cached = self._cache.get(cache_key)
-                if cached is not None and cached[1] > now:
-                    return cached[0], cache_key, True
-                if cached is not None:
-                    self._cache.pop(cache_key, None)
-
-        if not (deadline_seconds > 0.0):
-            return None
-
-        finite_deadline = math.isfinite(deadline_seconds)
-        deadline_at = now + deadline_seconds if finite_deadline else math.inf
-        refresh_lock = self._get_refresh_lock(cache_key)
-        if finite_deadline:
-            wait_seconds = deadline_at - self._clock.monotonic()
-            if not (wait_seconds > 0.0):
-                return None
-            wait_seconds = min(wait_seconds, threading.TIMEOUT_MAX)
-            try:
-                acquired = refresh_lock.acquire(timeout=wait_seconds)
-            except (OverflowError, ValueError):
-                return None
-            if not acquired:
-                return None
-        else:
-            refresh_lock.acquire()
-
-        try:
-            now_locked = self._clock.monotonic()
-            with self._lock:
-                cached = self._cache.get(cache_key)
-                if cached is not None and cached[1] > now_locked:
-                    if not force_refresh or (stale_token is not None and cached[0] != stale_token):
-                        return cached[0], cache_key, True
-                elif cached is not None:
-                    self._cache.pop(cache_key, None)
-
-            remaining = (deadline_at - now_locked) if finite_deadline else deadline_seconds
-            if not (remaining > 0.0):
-                return None
-
-            form = urllib.parse.urlencode(
-                {
-                    "client_id": adc.client_id,
-                    "client_secret": adc.client_secret,
-                    "refresh_token": adc.refresh_token,
-                    "grant_type": "refresh_token",
-                }
-            ).encode("utf-8")
-
-            req = TransportRequest(
-                url=OAUTH_TOKEN_URL,
-                method="POST",
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
-                body=form,
-                allowed_hosts=OAUTH_ALLOWED_HOSTS,
-                deadline_seconds=remaining,
-                max_request_bytes=MAX_ADC_FILE_BYTES,
-                max_response_bytes=MAX_ADC_FILE_BYTES,
-                allow_redirects=False,
-            )
-            try:
-                resp = transport.send(req)
-            except TransportError as exc:
-                if exc.status in {400, 401, 403} and on_auth_failed is not None:
-                    on_auth_failed()
-                return None
-            except (OSError, ValueError, RuntimeError):
-                return None
-
-            status = int(resp.status)
-            if status < 200 or status >= 300:
-                if status in {400, 401, 403} and on_auth_failed is not None:
-                    on_auth_failed()
-                return None
-            try:
-                token_payload = json.loads(resp.body.decode("utf-8"))
-            except (UnicodeDecodeError, json.JSONDecodeError):
-                return None
-            if not isinstance(token_payload, dict):
-                return None
-            access_token = valid_header_secret(token_payload.get("access_token"))
-            if access_token is None:
-                return None
-            raw_expires = token_payload.get("expires_in", 3600)
-            if raw_expires is None:
-                raw_expires = 3600
-            ttl: float | None = None
-            expires_num = finite_float(raw_expires)
-            if expires_num is not None and expires_num > 60.0:
-                ttl = min(expires_num, 7200.0) - 60.0
-
-            with self._lock:
-                if ttl is not None and ttl > 0.0:
-                    self._cache[cache_key] = (access_token, self._clock.monotonic() + ttl)
-                else:
-                    self._cache.pop(cache_key, None)
-            return access_token, cache_key, False
-        finally:
-            refresh_lock.release()
-
-
 def post_decision_json(
     transport: Transport,
     url: str,
@@ -917,7 +676,7 @@ def post_decision_json(
         )
     try:
         parsed = json.loads(resp.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         parsed = None
     if not isinstance(parsed, dict):
         return (
