@@ -19,6 +19,7 @@ from essay_writer.workspace.paths import (
     kb1_root,
     module_code,
     refuse_internal_volume,
+    refuse_system_source_path,
     sequence_number,
     workspace_root,
 )
@@ -197,10 +198,18 @@ def _collect_paths(value: object, found: set[Path], essay_id: str, roots: _Essay
                 if not raw_path.is_absolute():
                     rel_root = roots.ws
                     raw_path = rel_root / raw_text.replace("\\", "/")
+                try:
+                    refuse_system_source_path(raw_path)
+                except ValueError:
+                    continue
                 if _has_symlink_component(raw_path, relative_root=rel_root):
                     continue
                 resolved = _resolve(raw_text, ws=roots.ws)
                 if resolved is None or _is_sensitive_or_hidden(resolved, raw_text):
+                    continue
+                try:
+                    refuse_system_source_path(resolved)
+                except ValueError:
                     continue
                 if refuse_internal_volume(raw_path) or refuse_internal_volume(resolved):
                     continue
@@ -211,8 +220,7 @@ def _collect_paths(value: object, found: set[Path], essay_id: str, roots: _Essay
                 ):
                     continue
                 if (
-                    rel_root is not None
-                    and _product_kind(
+                    _product_kind(
                         essay_id,
                         resolved,
                         _resolved_path=resolved,
@@ -305,6 +313,15 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
         ws = workspace_root()
         rel_root = ws
         raw_path = rel_root / raw_text.replace("\\", "/")
+    try:
+        refuse_system_source_path(raw_path)
+    except ValueError as exc:
+        return {
+            "allowed": False,
+            "kind": "invented",
+            "reason": str(exc) or "System paths are not research files.",
+            "path": raw_text,
+        }
     if _has_symlink_component(raw_path, relative_root=rel_root):
         return {
             "allowed": False,
@@ -315,6 +332,15 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
     path = _resolve(raw_text, ws=ws)
     if path is None:
         return {"allowed": False, "kind": "missing", "reason": "No path was named.", "path": ""}
+    try:
+        refuse_system_source_path(path)
+    except ValueError as exc:
+        return {
+            "allowed": False,
+            "kind": "invented",
+            "reason": str(exc) or "System paths are not research files.",
+            "path": path.as_posix(),
+        }
     if path.name.casefold() in _SENSITIVE_NAMES:
         return {
             "allowed": False,

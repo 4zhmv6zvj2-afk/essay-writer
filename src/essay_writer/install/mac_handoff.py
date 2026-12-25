@@ -463,14 +463,7 @@ def _validate_mac_handoff_dir(
             if resolved == sub_resolved or resolved.is_relative_to(sub_resolved):
                 return "Choose a Mac handoff folder outside the essay workspace."
     if confine_to_handoff_root:
-        allowed_roots: list[Path] = []
-        for cand_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
-            if cand_root is None:
-                continue
-            try:
-                allowed_roots.append(cand_root.expanduser().resolve())
-            except OSError:
-                continue
+        allowed_roots = _allowed_mac_handoff_roots()
         if not allowed_roots or not any(
             resolved == root or resolved.is_relative_to(root) for root in allowed_roots
         ):
@@ -597,9 +590,7 @@ def module_mac_deliverables_dir(
     if not isinstance(module, str) or not module.strip():
         return None
     base = (mac_dir_fn or mac_deliverables_dir)()
-    if base is None:
-        return None
-    return base / module.strip()
+    return base / module.strip() if base is not None else None
 
 
 def module_shared_mac_deliverables_dir(
@@ -612,9 +603,7 @@ def module_shared_mac_deliverables_dir(
         return None
     module = essay_paths.module_code(essay_id.strip())
     parent = module_mac_deliverables_dir(module, mac_dir_fn=mac_dir_fn)
-    if parent is None:
-        return None
-    return parent / "shared"
+    return parent / "shared" if parent is not None else None
 
 
 def sequence_mac_deliverables_dir(
@@ -627,9 +616,7 @@ def sequence_mac_deliverables_dir(
         return None
     module = essay_paths.module_code(essay_id.strip())
     parent = module_mac_deliverables_dir(module, mac_dir_fn=mac_dir_fn)
-    if parent is None:
-        return None
-    return parent / essay_id.strip()
+    return parent / essay_id.strip() if parent is not None else None
 
 
 def sequence_mac_handoff_place(essay_id: str, leaf: str) -> str:
@@ -719,6 +706,17 @@ def mac_deliverables_record(essay_id: str) -> Path:
     return work_dir(essay_id) / MAC_DELIVERABLES_NAME
 
 
+def _under_ws_or_kb1(resolved: Path) -> bool:
+    for root in (workspace_root(), kb1_root()):
+        try:
+            base = root.resolve()
+        except OSError:
+            base = root
+        if resolved == base or resolved.is_relative_to(base):
+            return True
+    return False
+
+
 def remember_mac_deliverable(source: Path, target: Path) -> None:
     """Store one copied Word or zip path on the sequence it came from."""
     essay_id = essay_id_from_deliverable_path(source)
@@ -726,23 +724,13 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         return
     try:
         expanded = target.expanduser()
-    except OSError:
-        return
-    if is_link(expanded) or not expanded.is_file():
-        return
-    try:
+        if is_link(expanded) or not expanded.is_file():
+            return
         resolved = expanded.resolve()
     except OSError:
         return
-    if internal_volume(resolved):
+    if internal_volume(resolved) or _under_ws_or_kb1(resolved):
         return
-    for root in (workspace_root(), kb1_root()):
-        try:
-            base = root.resolve()
-        except OSError:
-            base = root
-        if resolved == base or resolved.is_relative_to(base):
-            return
     path = mac_deliverables_record(essay_id)
     try:
         refuse_repo_write(path)
@@ -757,8 +745,7 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         raw = data.get("paths") if isinstance(data, dict) else None
         if isinstance(raw, list):
             existing = [item for item in raw if isinstance(item, str) and item.strip()]
-    stored = str(resolved)
-    if stored not in existing:
+    if (stored := str(resolved)) not in existing:
         existing.append(stored)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -767,27 +754,41 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         return
 
 
-def _safe_mac_candidate(raw: str) -> str | None:
+def _allowed_mac_handoff_roots(
+    *, mac_dir_fn: Callable[[], Path | None] | None = None
+) -> list[Path]:
+    roots: list[Path] = []
+    for cand in ((mac_dir_fn or mac_deliverables_dir)(), recommended_mac_handoff_dir()):
+        if cand is not None:
+            with contextlib.suppress(OSError):
+                roots.append(cand.expanduser().resolve())
+    return roots
+
+
+def _safe_mac_candidate(
+    raw: str, *, mac_dir_fn: Callable[[], Path | None] | None = None
+) -> str | None:
     raw_text = raw.strip()
     if not raw_text or "\x00" in raw_text:
         return None
     expanded = Path(raw_text).expanduser()
-    if ".." in expanded.parts or not expanded.is_absolute():
-        return None
-    if expanded.suffix.lower() not in DELIVERABLE_SUFFIXES:
-        return None
-    if internal_volume(expanded) or repo_save_refused(expanded):
-        return None
-    if _has_symlink_ancestor(expanded):
+    if (
+        ".." in expanded.parts
+        or not expanded.is_absolute()
+        or expanded.suffix.lower() not in DELIVERABLE_SUFFIXES
+        or internal_volume(expanded)
+        or repo_save_refused(expanded)
+        or _has_symlink_ancestor(expanded)
+    ):
         return None
     try:
         resolved = expanded.resolve()
-        for root in (workspace_root(), kb1_root()):
-            if resolved == root.resolve() or resolved.is_relative_to(root.resolve()):
-                return None
     except OSError:
         return None
-    return raw_text
+    if _under_ws_or_kb1(resolved):
+        return None
+    allowed = _allowed_mac_handoff_roots(mac_dir_fn=mac_dir_fn)
+    return raw_text if any(resolved != r and resolved.is_relative_to(r) for r in allowed) else None
 
 
 def sequence_mac_candidates(
@@ -816,17 +817,16 @@ def sequence_mac_candidates(
         if isinstance(paths, list):
             for item in paths:
                 if isinstance(item, str):
-                    safe = _safe_mac_candidate(item)
+                    safe = _safe_mac_candidate(item, mac_dir_fn=mac_dir_fn)
                     if safe is not None:
                         add(safe)
     folder = sequence_mac_deliverables_dir(essay_id, mac_dir_fn=mac_dir_fn)
     if folder is not None:
         try:
-            base = folder.expanduser()
+            exp = folder.expanduser()
+            base = exp.resolve() if not exp.is_absolute() else exp
         except OSError:
             base = folder
-        if not base.is_absolute():
-            base = base.resolve()
         for name in (f"{essay_id}.docx", *KNOWN_MAC_DELIVERABLE_NAMES):
             add(str(base / name))
     return found

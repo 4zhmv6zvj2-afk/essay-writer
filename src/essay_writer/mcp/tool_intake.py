@@ -47,12 +47,13 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research.min_sources import rate_for_words
-from essay_writer.store.sequence_db import SEQUENCE_DB_NAME
+from essay_writer.store.sequence_db import DRAFT_JSON_NAME, SEQUENCE_DB_NAME, SOURCES_NAME
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
 from essay_writer.workspace.files import essay_originals
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
+    STAGE_POINTER_REL,
     STATE_FILENAME,
     confine,
     is_link,
@@ -84,6 +85,13 @@ _INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
         "pdf-read-gaps.json",
         "last-saved.json",
         "marking-table.md",
+        "mac-deliverables.json",
+        "download-run.json",
+        "roll-forward.json",
+        "search-results.json",
+        SOURCES_NAME.casefold(),
+        DRAFT_JSON_NAME.casefold(),
+        Path(STAGE_POINTER_REL).name.casefold(),
         *(name.casefold() for name in SETUP_SENSITIVE_FILES),
     }
 )
@@ -136,14 +144,10 @@ def _upload_file_to_vnext_folder(
         for part in target_parts
     ):
         raise ValueError("Target filenames cannot be hidden or have leading/trailing whitespace.")
-    if any(part.strip().casefold() in {"output", "versions"} for part in target_parts):
+    if any(part.strip().casefold() in {"output", "versions", "tracking"} for part in target_parts):
         raise ValueError("Cannot upload directly into reserved output or version archive folders.")
-    for part in target_parts:
-        if (
-            len(part) > _MAX_UPLOAD_FILENAME_CHARS
-            or len(part.encode("utf-8")) > _MAX_UPLOAD_FILENAME_CHARS
-        ):
-            raise ValueError("Target filename is too long (maximum 200 characters).")
+    if any(len(part.encode("utf-8")) > _MAX_UPLOAD_FILENAME_CHARS for part in target_parts):
+        raise ValueError("Target filename is too long (maximum 200 characters).")
     validate_windows_safe_relative_path(target_rel)
     dest_root.mkdir(parents=True, exist_ok=True)
     target = confine(dest_root, target_rel.strip())
@@ -188,14 +192,14 @@ def _list_ordinary_folder_files(folder: Path) -> list[str]:
     """List visible student files inside a vNext essay folder (excluding sequence.db and hidden files)."""
     if is_link(folder) or not folder.is_dir():
         return []
-    found: list[str] = []
-    for item in sorted(folder.iterdir(), key=lambda p: p.name):
-        if is_link(item) or not item.is_file():
-            continue
-        if item.name.startswith(".") or item.name == SEQUENCE_DB_NAME:
-            continue
-        found.append(item.name)
-    return found
+    return sorted(
+        item.name
+        for item in folder.iterdir()
+        if not is_link(item)
+        and item.is_file()
+        and not item.name.startswith(".")
+        and item.name != SEQUENCE_DB_NAME
+    )
 
 
 def _extract_field_values_dict(
@@ -425,9 +429,7 @@ def _enrich_roll_forward_tutor_comments(
     )
     count = len(tutor_comments)
 
-    updated_data = dict(data_raw)
-    updated_data["tutor_comments"] = tutor_comments
-    updated_data["tutor_comment_count"] = count
+    updated_data = {**data_raw, "tutor_comments": tutor_comments, "tutor_comment_count": count}
 
     summary = str(structured.get("summary") or "")
     if count > 0:
@@ -491,17 +493,12 @@ def _action_read_brief(ctx: _IntakeContext) -> types.CallToolResult:
                 for opt in raw_options
                 if isinstance(opt, Mapping) and str(opt.get("display_name") or "").strip()
             ]
-            if len(option_labels) == 2:
-                choices_text = f"{option_labels[0]} and {option_labels[1]}"
-            elif len(option_labels) > 2:
-                choices_text = ", ".join(option_labels[:-1]) + f", and {option_labels[-1]}"
+            if len(option_labels) > 2:
+                choices_text = f"{', '.join(option_labels[:-1])}, and {option_labels[-1]}"
             elif option_labels:
-                choices_text = option_labels[0]
+                choices_text = " and ".join(option_labels)
             else:
-                choices_text = (
-                    f"{style_display_name('harvard_ctr')}, "
-                    f"{style_display_name('harvard_au')}, and {style_display_name('apa7')}"
-                )
+                choices_text = f"{style_display_name('harvard_ctr')}, {style_display_name('harvard_au')}, and {style_display_name('apa7')}"
             if style_detection.get("style_conflict"):
                 style_note = (
                     f" The brief contains conflicting referencing instructions ({choices_text}); "

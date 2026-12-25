@@ -1339,11 +1339,7 @@ def path_has_symlink_from(path: Path, root: Path) -> bool:
     if ".." in rel.parts:
         return True
     cur = root
-    for part in rel.parts:
-        cur = cur / part
-        if is_link(cur):
-            return True
-    return False
+    return any(is_link(cur := cur / part) for part in rel.parts)
 
 
 def validate_upload_source_path(
@@ -1356,6 +1352,7 @@ def validate_upload_source_path(
     """Validate an uploaded or roll-forward source path against secrets, dotfiles, volumes, cross-essay reads, and size."""
     if refuse_internal_volume(src):
         raise ValueError("Files on protected volumes cannot be read here.")
+    refuse_system_source_path(src)
     if is_link(src):
         raise OSError("Uploaded files cannot be symlinks.")
     refuse_absolute_symlink_chain(src)
@@ -1372,6 +1369,7 @@ def validate_upload_source_path(
         raise
     except OSError as exc:
         raise ValueError("That file path is not valid.") from exc
+    _check_system_or_unc_candidate(resolved)
 
     leaf_folded = resolved.name.strip().casefold()
     if (

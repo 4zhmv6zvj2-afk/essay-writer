@@ -414,6 +414,8 @@ _EXCLUDED_COPY_ALL_DEPTH_FILES: Final[frozenset[str]] = frozenset(
         "ml-events.jsonl.1",
         ".decision-audit-cache.json",
         ".decision-audit-provenance.json",
+        "mac-deliverables.json",
+        "download-run.json",
     }
 )
 _EXCLUDED_COPY_ROOT_FILES: Final[frozenset[str]] = frozenset(
@@ -745,9 +747,7 @@ def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False)
                 return True
             if "-track-changes-" in lowered and lowered.endswith(".docx"):
                 return True
-    if (rel_dir / name).as_posix().casefold() == STAGE_POINTER_REL.casefold():
-        return True
-    return False
+    return (rel_dir / name).as_posix().casefold() == STAGE_POINTER_REL.casefold()
 
 
 def _read_regular_file_nofollow(path: Path) -> bytes | None:
