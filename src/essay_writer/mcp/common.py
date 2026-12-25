@@ -82,7 +82,7 @@ _LEGACY_FINGERPRINT_SENTENCE_RE: Final[re.Pattern[str]] = re.compile(
     re.IGNORECASE,
 )
 _STUDENT_TEXT_DATA_KEYS: Final[frozenset[str]] = frozenset(
-    {"notice", "local_notice", "reason", "message", "summary", "next", "error"}
+    {"notice", "local_notice", "reason", "message", "summary", "next", "error", "warnings"}
 )
 
 
@@ -267,19 +267,18 @@ def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
     """Recursively scrub secrets from MCP data payloads and scrub paths from student text fields."""
     if isinstance(value, Mapping):
         return {
-            str(k): _scrub_mcp_data_value(v, key=str(k))
+            diagnostics_redaction.scrub_preserving_paths(raw_k): _scrub_mcp_data_value(v, key=raw_k)
             for k, v in value.items()
-            if str(k) not in {"previewFingerprint", "internal_preview_fp"}
+            if (raw_k := str(k)) not in {"previewFingerprint", "internal_preview_fp"}
         }
-    if isinstance(value, list):
+    if isinstance(value, list | tuple):
         return [_scrub_mcp_data_value(item, key=key) for item in value]
-    if isinstance(value, tuple):
-        return [_scrub_mcp_data_value(item, key=key) for item in value]
-    if isinstance(value, str):
-        if key in _STUDENT_TEXT_DATA_KEYS:
-            return diagnostics_redaction.scrub(value)
-        return diagnostics_redaction.scrub_preserving_paths(value)
-    return value
+    if value is None or isinstance(value, bool | int | float):
+        return value
+    text = value if isinstance(value, str) else str(value)
+    if key in _STUDENT_TEXT_DATA_KEYS:
+        return diagnostics_redaction.scrub(text)
+    return diagnostics_redaction.scrub_preserving_paths(text)
 
 
 def make_result(

@@ -2129,3 +2129,40 @@ def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
         props = tool.input_schema.get("properties") or {}
         assert "previewFingerprint" not in props, tool.name
     assert not hasattr(mcp_common, "strip_legacy_fingerprint_keys")
+
+
+def test_make_result_scrubs_warnings_paths_and_preserves_structured_paths() -> None:
+    """warnings scrub paths (including PurePosixPath items) while structured path keys remain intact."""
+    from pathlib import PurePosixPath
+
+    from essay_writer.mcp.common import make_result
+
+    docx_path = "/Users/alice/Documents/URB9001/1/final.docx"
+    folder_path = "/Users/alice/Documents/URB9001/1"
+    res = make_result(
+        tool="essay_project",
+        action="status",
+        ok=True,
+        summary="Done.",
+        data={
+            "warnings": [
+                "Could not open /Users/alice/private/secret.docx",
+                PurePosixPath("/Users/alice/private/other.docx"),
+            ],
+            "folder_path": folder_path,
+            "deliverables": {"docx_path": docx_path},
+            "compiled_deliverables": {"docx_path": docx_path},
+            "previewFingerprint": "should-be-dropped",
+        },
+    )
+    assert res.structured_content is not None
+    data = res.structured_content["data"]
+    assert len(data["warnings"]) == 2
+    for warning in data["warnings"]:
+        assert isinstance(warning, str)
+        assert "/Users/alice" not in warning
+        assert "<home>" in warning
+    assert data["folder_path"] == folder_path
+    assert data["deliverables"]["docx_path"] == docx_path
+    assert data["compiled_deliverables"]["docx_path"] == docx_path
+    assert "previewFingerprint" not in data
