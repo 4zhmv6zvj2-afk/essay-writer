@@ -53,6 +53,7 @@ def validate_lexical_path_text(
     label: str = "path",
     reject_traversal: bool = True,
     reject_backslash_root: bool = False,
+    reject_tilde: bool = False,
 ) -> Path:
     """Validate raw path text lexically without touching the filesystem."""
     if has_control_chars(raw):
@@ -61,10 +62,30 @@ def validate_lexical_path_text(
         raise ValueError(f"{label.capitalize()} cannot contain parent-directory traversal.")
     if reject_backslash_root and is_backslash_rooted(raw):
         raise ValueError(f"That {label} is not valid.")
+    if reject_tilde and raw.startswith("~"):
+        raise ValueError(f"That {label} is not valid.")
     check_system_or_unc_candidate(Path(raw))
     expanded = Path(raw).expanduser()
     check_system_or_unc_candidate(expanded)
     return expanded
+
+
+def validate_optional_lexical_dir(
+    raw: str | None,
+    label: str,
+    *,
+    reject_tilde: bool = False,
+) -> Path | None:
+    """Validate an optional caller-supplied directory path lexically before any FS I/O."""
+    if raw is None:
+        return None
+    return validate_lexical_path_text(
+        raw,
+        label=label,
+        reject_traversal=True,
+        reject_backslash_root=True,
+        reject_tilde=reject_tilde,
+    )
 
 
 def _lexical_posix_norm(path: Path) -> PurePosixPath:

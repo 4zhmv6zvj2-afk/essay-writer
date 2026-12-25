@@ -39,7 +39,7 @@ from essay_writer.mcp.elicitation import (
     supports_elicitation,
 )
 from essay_writer.mcp.popup_copy import approve_draft_popup_body
-from essay_writer.workspace.lexical_guards import validate_lexical_path_text
+from essay_writer.workspace.lexical_guards import validate_optional_lexical_dir
 from essay_writer.workspace.paths import workspace_root
 from essay_writer.workspace.ui_language import load_ui_language
 
@@ -278,17 +278,13 @@ def _action_approve_draft(ctx: _CompileContext) -> types.CallToolResult:
     )
 
 
-def _lexical_optional_dir(raw: str | None, label: str) -> Path | None:
-    if raw is None:
-        return None
-    return validate_lexical_path_text(
-        raw, label=label, reject_traversal=True, reject_backslash_root=True
-    )
-
-
 def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
-    output_dir = _lexical_optional_dir(optional_str(ctx.args, "output_dir"), "output directory")
-    mac_dir = _lexical_optional_dir(optional_str(ctx.args, "documents_dir"), "Documents folder")
+    output_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "output_dir"), "output directory", reject_tilde=True
+    )
+    mac_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "documents_dir"), "Documents folder"
+    )
     store = store_for(ctx.seq_id, ctx.args)
     result = ctx.compile_deliverables_fn(
         ctx.seq_id,
@@ -389,9 +385,13 @@ def _action_compile(ctx: _CompileContext) -> types.CallToolResult:
 
 
 def _action_track_changes(ctx: _CompileContext) -> types.CallToolResult:
-    output_dir = _lexical_optional_dir(optional_str(ctx.args, "output_dir"), "output directory")
+    output_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "output_dir"), "output directory", reject_tilde=True
+    )
     copy_to_docs = coerce_bool(ctx.args.get("copy_to_documents"), default=False)
-    mac_dir = _lexical_optional_dir(optional_str(ctx.args, "documents_dir"), "Documents folder")
+    mac_dir = validate_optional_lexical_dir(
+        optional_str(ctx.args, "documents_dir"), "Documents folder"
+    )
     try:
         comparison = generate_version_track_changes(
             workspace_root(),

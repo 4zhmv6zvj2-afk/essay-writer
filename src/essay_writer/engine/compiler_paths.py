@@ -28,18 +28,19 @@ def resolve_confined_output_dir(
         refuse_repo_write(default_dir)
         return default_dir
     raw_out = str(output_dir)
+    if raw_out.startswith("~"):
+        raise error_cls("invalid-output-dir", outside_message, details=details)
     try:
         dest_dir = validate_lexical_path_text(
             raw_out,
             label="output directory",
             reject_traversal=True,
             reject_backslash_root=True,
+            reject_tilde=True,
         )
     except ValueError as exc:
         msg = traversal_message if "traversal" in str(exc) else str(exc)
         raise error_cls("invalid-output-dir", msg, details=details) from exc
-    if raw_out.startswith("~"):
-        raise error_cls("invalid-output-dir", outside_message, details=details)
     refuse_repo_write(dest_dir)
     if has_symlink_ancestor(dest_dir):
         raise error_cls("invalid-output-dir", symlink_message, details=details)

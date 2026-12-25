@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from helpers import ESSAY, open_sequence, write_standard_pdf
 
-from essay_writer.engine import compiler, roll_forward
+from essay_writer.engine import compiler, compiler_paths, roll_forward
 from essay_writer.install import mac_handoff, setup
 from essay_writer.mcp import intake_upload
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
@@ -151,6 +151,53 @@ def test_setup_and_system_tools_refuse_lexical_bad_paths_without_io(
 
     # direct mac_handoff._validate_mac_handoff_dir
     assert mac_handoff._validate_mac_handoff_dir(Path(bad_path), raw=bad_path) is not None
+
+    assert hits == []
+
+
+@pytest.mark.parametrize("tilde_path", ["~/something", "~user/something"])
+def test_compile_and_track_changes_reject_tilde_output_dir_without_expansion_or_io(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, tilde_path: str
+) -> None:
+    seq = open_sequence()
+    hits = _trap_fs_io(monkeypatch, "something")
+
+    def _fail_expanduser(self: Path) -> Path:
+        if str(self).startswith("~"):
+            hits.append(f"expanduser:{self}")
+            raise AssertionError(f"Unexpected expanduser before tilde refusal: {self}")
+        return self
+
+    def _fail_symlink_ancestor(path: Path) -> bool:
+        hits.append(f"has_symlink_ancestor:{path}")
+        raise AssertionError(f"Unexpected has_symlink_ancestor before tilde refusal: {path}")
+
+    monkeypatch.setattr(Path, "expanduser", _fail_expanduser)
+    monkeypatch.setattr(compiler_paths, "has_symlink_ancestor", _fail_symlink_ancestor)
+
+    res_comp = dispatch_writer_tool(
+        "essay_compile",
+        {"action": "compile", "essay_id": seq, "output_dir": tilde_path},
+    )
+    assert res_comp.structured_content["ok"] is False
+
+    res_tc = dispatch_writer_tool(
+        "essay_compile",
+        {
+            "action": "track_changes",
+            "essay_id": seq,
+            "from_version": 1,
+            "to_version": 2,
+            "output_dir": tilde_path,
+        },
+    )
+    assert res_tc.structured_content["ok"] is False
+
+    with pytest.raises(compiler.CompileError):
+        compiler.compile_deliverables(seq, output_dir=Path(tilde_path))
+
+    with pytest.raises(compiler.CompileError):
+        compiler.generate_version_track_changes(workspace, seq, 1, 2, output_dir=Path(tilde_path))
 
     assert hits == []
 
