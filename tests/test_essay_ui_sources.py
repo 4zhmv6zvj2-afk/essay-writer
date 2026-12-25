@@ -2726,24 +2726,40 @@ const sandbox = {
   URL, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
   ResizeObserver: class { observe() {} disconnect() {} },
 };
-const flush = () => new Promise((r) => setTimeout(r, 30));
+const waitFor = async (predicate, label, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`Timed out after ${timeoutMs}ms waiting for: ${label}`);
+};
 (async () => {
   // Item 6: Pre-hydration locale from ui/initialize (zh-HK).
   vm.runInNewContext(scriptSrc, sandbox);
-  await flush();
+  await waitFor(
+    () => rootEl.lang === "zh-HK" && tabProgress.textContent === "進度與審閱" && !noticeBar.hidden,
+    "zh-HK pre-hydration locale and noticeBar visible after failed initial fetch",
+  );
   assert.equal(rootEl.lang, "zh-HK");
   assert.equal(tabProgress.textContent, "進度與審閱");
   assert.equal(noticeBar.hidden, false);
 
   // Item 6: Pre-hydration host-context-changed locale (zh-CN).
   deliverMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { locale: "zh-CN" } });
-  await flush();
+  await waitFor(
+    () => rootEl.lang === "zh-CN" && tabProgress.textContent === "进度与审阅",
+    "zh-CN pre-hydration locale from host-context-changed",
+  );
   assert.equal(rootEl.lang, "zh-CN");
   assert.equal(tabProgress.textContent, "进度与审阅");
 
   // Item 3: switchTab clears tab-scoped notice-bar.
   tabSources.click();
-  await flush();
+  await waitFor(
+    () => noticeBar.hidden && noticeBar.textContent === "",
+    "noticeBar cleared on tab switch",
+  );
   assert.equal(noticeBar.hidden, true);
   assert.equal(noticeBar.textContent, "");
 
@@ -2792,7 +2808,10 @@ const flush = () => new Promise((r) => setTimeout(r, 30));
       },
     },
   });
-  await flush();
+  await waitFor(
+    () => rootEl.lang === "en" && content.querySelector(".verify-proof-wrap") !== null,
+    "hydrated English sources view with verify-proof-wrap",
+  );
   assert.equal(rootEl.lang, "en");
 
   // Item 1: Hovered proof popover Escape dismissal with focus on body.
@@ -2811,9 +2830,15 @@ const flush = () => new Promise((r) => setTimeout(r, 30));
 
   // Item 5a: Decision check disclosure toggles Show / Hide summary text with no aria-expanded.
   tabProgress.click();
-  await flush();
+  await waitFor(
+    () => content.querySelector('[data-node-id="fact_check"]') !== null,
+    "fact_check node rendered on Progress tab",
+  );
   content.querySelector('[data-node-id="fact_check"]').click();
-  await flush();
+  await waitFor(
+    () => content.querySelector("details") !== null,
+    "decision check details rendered for fact_check",
+  );
   const details = content.querySelector("details");
   const summary = details.querySelector("summary");
   assert.equal(details.open, true);
@@ -2825,23 +2850,41 @@ const flush = () => new Promise((r) => setTimeout(r, 30));
 
   // Item 2 & Item 4: Global Save Notes label, Skip confirm strip, Escape focus restore, tab reset.
   tabWritingSheet.click();
-  await flush();
+  await waitFor(
+    () => content.querySelectorAll("button").some((b) => b.textContent === "Save Notes"),
+    "Writing Sheet Save Notes button rendered",
+  );
   const allBtns = content.querySelectorAll("button");
   assert.ok(allBtns.some((b) => b.textContent === "Save Notes"));
   allBtns.find((b) => b.dataset.focusKey === "ws-skip-btn").click();
-  await flush();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip opened",
+  );
   assert.ok(content.querySelector("#ws-skip-confirm"));
   doc.dispatch("keydown", { key: "Escape" });
-  await flush();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") === null && doc.activeElement.dataset.focusKey === "ws-skip-btn",
+    "ws-skip-confirm closed on Escape and focus restored to ws-skip-btn",
+  );
   assert.equal(content.querySelector("#ws-skip-confirm"), null);
   assert.equal(doc.activeElement.dataset.focusKey, "ws-skip-btn");
   content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").click();
-  await flush();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip reopened",
+  );
   assert.ok(content.querySelector("#ws-skip-confirm"));
   tabSources.click();
-  await flush();
+  await waitFor(
+    () => content.querySelector(".verify-proof-wrap") !== null,
+    "switched to Sources tab",
+  );
   tabWritingSheet.click();
-  await flush();
+  await waitFor(
+    () => content.querySelectorAll("button").some((b) => b.dataset.focusKey === "ws-skip-btn"),
+    "returned to Writing Sheet tab",
+  );
   assert.equal(content.querySelector("#ws-skip-confirm"), null);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
