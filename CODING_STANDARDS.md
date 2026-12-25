@@ -28,7 +28,7 @@ Add new tests to the feature's existing test module rather than creating chronol
 
 ## 7. Keep large modules from growing (Boy Scout Rule)
 
-Avoid growing files already over ~1,500 lines or functions over ~150 lines. When modifying one, extract the piece you touch into a focused helper or sibling module rather than rewriting untouched working code purely to shrink line counts. For a rare new file that genuinely belongs above 500 lines as a single cohesive unit (such as a flat translation/data table or tightly coupled engine where splitting hurts readability), stop and ask for explicit maintainer approval before exceeding the cap or adding an exemption rather than forcing an awkward split.
+Avoid growing files already over ~1,500 lines or functions over ~150 lines. When modifying one, extract the piece you touch into a focused helper or sibling module rather than rewriting untouched working code purely to shrink line counts. Never compress statements, drop type annotations, or shorten names purely to clear a file-size or total LOC cap; extract a cohesive helper or module, or ask for explicit maintainer approval instead. For a rare new file that genuinely belongs above 500 lines as a single cohesive unit (such as a flat translation/data table or tightly coupled engine where splitting hurts readability), stop and ask for explicit maintainer approval before exceeding the cap or adding an exemption rather than forcing an awkward split.
 
 ## 8. Compartment border ratchets
 
