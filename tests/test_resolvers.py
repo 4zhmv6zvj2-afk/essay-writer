@@ -990,6 +990,23 @@ def test_openalex_parse_carryover_security_hardening_and_bounds() -> None:
             is None
         ), bad_filter_url
 
+    # 6. openalex_primary_topic and oversized openalex_abstract_from_index words sanitize before scrubbing.
+    split_tag_secret = "oa-<jats:i>SPLIT</jats:i>\u200b-9999"
+    topic_res = openalex_parse.openalex_primary_topic(
+        {"primary_topic": {"display_name": f"Transit {split_tag_secret}"}},
+        extra_secrets=("oa-SPLIT-9999",),
+    )
+    assert "oa-SPLIT-9999" not in topic_res and "SPLIT" not in topic_res
+
+    oversized_word = "pp" + split_tag_secret
+    abs_split = openalex_parse.openalex_abstract_from_index(
+        {oversized_word: [0]},
+        max_word_len=24,
+        extra_secrets=("oa-SPLIT-9999",),
+    )
+    assert "oa-SPLIT-9999" not in abs_split and "SPLIT" not in abs_split
+    assert "oa-" not in abs_split and "<jats:" not in abs_split
+
 
 def test_no_inspect_signature_reflection_in_research_or_research_ops() -> None:
     import ast

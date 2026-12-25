@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import html
 import http.client
 import json
-import re
 import urllib.error
 import urllib.parse
 from collections.abc import Callable, Collection, Mapping, Sequence
@@ -42,6 +40,7 @@ from essay_writer.research.registry_parse import (
 from essay_writer.research.snowball_rank import (
     SNOWBALL_MAX_BATCH_REFS,
     clamp_snowball_limit,
+    clean_snowball_title,
     merge_bucket_provenance,
     normalize_snowball_seeds,
     select_cocited_batch_ids,
@@ -89,8 +88,10 @@ def _snowball_fetch_json(
         with safe_url.open_url(
             url,
             timeout=_SNOWBALL_LOOKUP_TIMEOUT,
+            deadline_seconds=_SNOWBALL_LOOKUP_TIMEOUT,
             max_bytes=MAX_LOOKUP_BYTES,
             headers={"User-Agent": USER_AGENT},
+            max_attempts=1,
             allowed_hosts=OPENALEX_ALLOWED_HOSTS,
         ) as response:
             status = int(getattr(response, "status", 200) or 200)
@@ -263,13 +264,9 @@ def openalex_snowball(
             seed_work_ids.add(work_id)
         if returned_doi:
             seed_doi_keys.add(returned_doi)
-        raw_title = payload.get("title")
         seed_title = (
-            scrub_registry_text(
-                re.sub(r"\s+", " ", html.unescape(raw_title)).strip(), extra_secrets=extra_secrets
-            )
-            if isinstance(raw_title, str) and raw_title.strip()
-            else fallback_title
+            clean_snowball_title(payload.get("title"), extra_secrets=extra_secrets)
+            or fallback_title
         )
         if norm_seed_title := normalized_title_key(seed_title):
             seed_title_keys.add(norm_seed_title)

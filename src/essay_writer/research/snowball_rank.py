@@ -25,7 +25,11 @@ from essay_writer.research.registry_check import (
     TWO_REGISTRY_MAX_TITLE_CHARS,
     openalex_work_id,
 )
-from essay_writer.research.registry_parse import scrub_registry_text, year_int
+from essay_writer.research.registry_parse import (
+    MAX_REGISTRY_TITLE_CHARS,
+    scrub_registry_text,
+    year_int,
+)
 from essay_writer.research.sources import canonical_doi, is_retracted_source, valid_doi
 
 SNOWBALL_MAX_SEEDS: Final[int] = 3
@@ -45,6 +49,18 @@ def clamp_snowball_limit(value: int, default: int = 8) -> int:
     return max(0, min(value, SNOWBALL_MAX_RESULTS))
 
 
+def clean_snowball_title(raw_title: object, *, extra_secrets: Sequence[str] = ()) -> str:
+    """Sanitize, scrub, and cap an OpenAlex seed or candidate title."""
+    if not isinstance(raw_title, str) or not raw_title.strip():
+        return ""
+    sanitized = sanitize_remote_text(raw_title)
+    if not sanitized:
+        return ""
+    return scrub_registry_text(sanitized, extra_secrets=extra_secrets)[
+        :MAX_REGISTRY_TITLE_CHARS
+    ].rstrip()
+
+
 def snowball_work_record_with_abstract(
     work: Mapping[str, Any],
     *,
@@ -54,10 +70,7 @@ def snowball_work_record_with_abstract(
     """Build a sanitized snowball candidate record and its full scrubbed abstract."""
     if is_retracted_source(work):
         return None
-    raw_title = work.get("title")
-    if not isinstance(raw_title, str) or not raw_title.strip():
-        return None
-    title = scrub_registry_text(sanitize_remote_text(raw_title), extra_secrets=extra_secrets)
+    title = clean_snowball_title(work.get("title"), extra_secrets=extra_secrets)
     if not title:
         return None
     year = year_int(work.get("publication_year"))

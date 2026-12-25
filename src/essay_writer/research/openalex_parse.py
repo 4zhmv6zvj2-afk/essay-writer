@@ -200,7 +200,10 @@ def openalex_abstract_from_index(
             continue
         raw_word = html.unescape(word.strip())
         if len(raw_word) > max_word_len:
-            raw_word = scrub_registry_text(raw_word, extra_secrets=extra_secrets)[:max_word_len]
+            sanitized_word = sanitize_remote_text(raw_word)
+            raw_word = scrub_registry_text(sanitized_word, extra_secrets=extra_secrets)[
+                :max_word_len
+            ]
         clean_word = raw_word.strip()
         if not clean_word:
             continue
@@ -370,8 +373,11 @@ def openalex_primary_topic(
     topic_name: object = raw.get("display_name") if isinstance(raw, Mapping) else raw
     if not isinstance(topic_name, str) or not topic_name.strip():
         return ""
+    sanitized = sanitize_remote_text(topic_name)
+    if not sanitized:
+        return ""
     return sanitize_evidence_text(
-        scrub_registry_text(topic_name, extra_secrets=extra_secrets), max_chars=max_chars
+        scrub_registry_text(sanitized, extra_secrets=extra_secrets), max_chars=max_chars
     )
 
 
