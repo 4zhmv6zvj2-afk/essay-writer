@@ -26,6 +26,7 @@ from essay_writer.research import (
     download_state,
     downloads,
     min_sources,
+    openalex_parse,
     resolvers,
     safe_url,
     saved_sources,
@@ -389,8 +390,8 @@ def test_doi_normalization_unified_across_resolvers_sources_search_and_saved_sou
     assert seen_urls[0] == "https://api.crossref.org/works/10.1000%2Fabc-123"
     assert seen_urls[1] == "https://doi.org/api/handles/10.1000/abc-123"
 
-    # resolvers._record_from_openalex_work accepts bare/http/dx/https forms.
-    oa_rec = resolvers._record_from_openalex_work({"doi": raw_doi})
+    # openalex_parse.record_from_openalex_work accepts bare/http/dx/https forms.
+    oa_rec = openalex_parse.record_from_openalex_work({"doi": raw_doi})
     assert oa_rec["doi"] == canonical
 
     # sources.canonical_doi and stable_source_id normalize URL DOIs consistently.

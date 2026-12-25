@@ -20,7 +20,7 @@ from helpers import (
     plant_gathered_source,
 )
 
-from essay_writer.research import downloads, safe_url, search
+from essay_writer.research import downloads, openalex_parse, safe_url, search
 from essay_writer.research.downloads import leftover_addresses, run_downloads
 from essay_writer.research.search import essay_dig
 from essay_writer.workspace.confirm import card_digest
@@ -914,7 +914,10 @@ def test_dirty_registry_payloads_unicode_cjk_dedup_and_record_path_isolation(
     bad_yr = search._hit("Bad Year", "²⁰²³", None, "Alice Smith", "consensus")
     assert bad_yr is not None and "year" not in bad_yr and bad_yr["authors"] == ["Alice Smith"]
     assert "year" not in (search._hit("Zero Year", 0, None, "Alice Smith", "consensus") or {})
-    assert search._abstract_from_index({"bad": [-1], "Alpha": [0], "beta": [1]}) == "Alpha beta"
+    assert (
+        openalex_parse.openalex_abstract_from_index({"bad": [-1], "Alpha": [0], "beta": [1]})
+        == "Alpha beta"
+    )
 
     cr_prefixed = resolvers._record_from_crossref_message(
         {"DOI": "https://doi.org/10.1038/ABC.", "title": [None, "JATS <scp>RNA</scp> &amp; Study"]}

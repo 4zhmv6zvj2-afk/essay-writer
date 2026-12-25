@@ -490,7 +490,9 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
             {"raw_author_name": "Grace Hopper"},
         ],
     }
-    oa_rec = resolvers._record_from_openalex_work(oa_work)
+    from essay_writer.research import openalex_parse
+
+    oa_rec = openalex_parse.record_from_openalex_work(oa_work)
     assert oa_rec["title"] == "Deep Learning in Practice"
     assert oa_rec["authors"] == ["Ada Lovelace", "Grace Hopper"]
     assert oa_rec["year"] == "2022"
@@ -500,9 +502,9 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
     assert "title" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
     assert "authors" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
     assert "edition" not in resolvers._record_from_crossref_message({"DOI": "10.1000/empty"})
-    assert "title" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
-    assert "authors" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
-    assert "year" not in resolvers._record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "title" not in openalex_parse.record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "authors" not in openalex_parse.record_from_openalex_work({"doi": "10.1000/empty"})
+    assert "year" not in openalex_parse.record_from_openalex_work({"doi": "10.1000/empty"})
 
     # apply_lookup_fields still never injects title/authors/year onto Essay Writer gathered sources
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -528,7 +530,7 @@ def test_crossref_and_openalex_records_include_title_and_authors_without_overwri
 
 
 def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
-    from essay_writer.research import resolvers
+    from essay_writer.research import openalex_parse, resolvers
 
     for bad_year in ("9" * 10000, "\u00b2", "\u0662\u0660\u0662\u0660", "12345", True, False):
         assert resolvers._year_int(bad_year) is None, repr(bad_year)
@@ -537,9 +539,9 @@ def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
     assert resolvers._year_int(" 6 ") == 6
     assert resolvers._year_int(2020) == 2020
 
-    oa_huge = resolvers._record_from_openalex_work({"publication_year": "9" * 10000})
+    oa_huge = openalex_parse.record_from_openalex_work({"publication_year": "9" * 10000})
     assert "year" not in oa_huge
-    oa_unicode = resolvers._record_from_openalex_work({"publication_year": "\u00b2"})
+    oa_unicode = openalex_parse.record_from_openalex_work({"publication_year": "\u00b2"})
     assert "year" not in oa_unicode
     cr_huge = resolvers._record_from_crossref_message({"issued": {"date-parts": [["9" * 10000]]}})
     assert "published_date" not in cr_huge
@@ -548,7 +550,7 @@ def test_year_int_and_records_reject_huge_and_non_ascii_digit_strings() -> None:
 
 
 def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_lengths() -> None:
-    from essay_writer.research import resolvers
+    from essay_writer.research import openalex_parse, resolvers
 
     cr_dirty = {
         "DOI": "10.1000/clean\x00doi\u202e",
@@ -614,7 +616,7 @@ def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_
             }
         },
     }
-    oa_rec = resolvers._record_from_openalex_work(oa_dirty)
+    oa_rec = openalex_parse.record_from_openalex_work(oa_dirty)
     assert len(oa_rec["title"]) == 2000
     assert oa_rec["title"].startswith("OATitle")
     assert "\x00" not in oa_rec["title"] and "\u202e" not in oa_rec["title"]
@@ -626,7 +628,7 @@ def test_crossref_and_openalex_strip_control_bidi_guard_types_and_cap_lists_and_
 
 
 def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch):
-    from essay_writer.research import resolvers, search
+    from essay_writer.research import openalex_parse, resolvers, search
     from essay_writer.research.oa_links import (
         extract_openalex_oa_urls,
         extract_unpaywall_oa_urls,
@@ -698,7 +700,7 @@ def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch)
     ]
 
     hit: dict[str, Any] = {}
-    search._copy_openalex_urls(hit, work)
+    hit.update(openalex_parse.openalex_oa_urls(work, limit=5))
     assert hit["oa_url"] == "https://publisher.example/oa-entry"
     assert hit["pdf_url"] == "https://publisher.example/article.pdf"
     assert hit["oa_urls"][0] == "https://pmc.ncbi.nlm.nih.gov/articles/PMC12345/pdf/main.pdf"
@@ -737,3 +739,140 @@ def test_openalex_and_unpaywall_oa_mirror_priority_and_preservation(monkeypatch)
     assert rec is not None
     assert rec["url"] == "https://publisher.example/up"
     assert rec["oa_urls"][0] == "https://europepmc.org/articles/PMC99/pdf/x.pdf"
+
+
+def test_openalex_parse_canonical_helpers_and_security_guards() -> None:
+    from essay_writer.research import openalex_parse
+
+    index = {
+        "bad": [-1, True],
+        "Hello": [0],
+        "<jats:italic>world</jats:italic>": [1],
+        "oa-tok-12345": [2],
+        "&amp;": [3],
+        "friends": [4],
+    }
+    rebuilt = openalex_parse.openalex_abstract_from_index(
+        index,
+        extra_secrets=("oa-tok-12345",),
+    )
+    assert "<jats:" not in rebuilt
+    assert "oa-tok-12345" not in rebuilt
+    assert "Hello world" in rebuilt and "& friends" in rebuilt
+
+    entity_secret = {"&#111;a-tok-99999": [0], "summary": [1]}
+    assert "oa-tok-99999" not in openalex_parse.openalex_abstract_from_index(
+        entity_secret,
+        extra_secrets=("oa-tok-99999",),
+    )
+
+    placeholder_idx = {"No": [0], "abstract": [1], "available.": [2]}
+    assert openalex_parse.openalex_abstract_from_index(placeholder_idx, drop_placeholder=True) == ""
+
+    assert (
+        len(
+            openalex_parse.openalex_abstract_from_index(
+                {"word": list(range(10))},
+                max_words=3,
+                max_chars=12,
+            )
+        )
+        <= 12
+    )
+
+    secret = "oa+key/secret=99"
+    encoded_secret = "oa%2Bkey%2Fsecret%3D99"
+    oa_work: dict[str, Any] = {
+        "best_oa_location": {
+            "pdf_url": f"https://publisher.example/p.pdf?api_key={encoded_secret}",
+            "is_oa": True,
+        },
+        "locations": [
+            {
+                "pdf_url": "https://arxiv.org/pdf/2501.00001.pdf",
+                "is_oa": True,
+            },
+            {
+                "pdf_url": "https://evil.example/u.pdf?contact=alice@example.org",
+                "is_oa": True,
+            },
+        ],
+        "open_access": {
+            "is_oa": True,
+            "oa_url": "https://example.org/clean-oa",
+        },
+    }
+    assert (
+        openalex_parse.openalex_oa_pdf_url(oa_work, extra_secrets=(secret,))
+        == "https://arxiv.org/pdf/2501.00001.pdf"
+    )
+    oa_links = openalex_parse.openalex_oa_urls(oa_work, extra_secrets=(secret,))
+    assert "pdf_url" not in oa_links
+    assert oa_links["oa_url"] == "https://example.org/clean-oa"
+    assert oa_links["oa_urls"] == [
+        "https://arxiv.org/pdf/2501.00001.pdf",
+        "https://example.org/clean-oa",
+    ]
+
+    assert openalex_parse.is_pinned_openalex_url("https://api.openalex.org/works?filter=cites:W1")
+    for hostile in (
+        "http://api.openalex.org/works?filter=cites:W1",
+        "https://api.openalex.org:8443/works?filter=cites:W1",
+        "https://api.openalex.org.evil.example/works?filter=cites:W1",
+        "https://:@api.openalex.org/works?filter=cites:W1",
+        "https://api.openalex.org@example.invalid/works?filter=cites:W1",
+        "https://api.openalex.org/works/..%2fsecret?filter=cites:W1",
+        "https://api.openalex.org/works\\bad?filter=cites:W1",
+        "https://api.openalex.org/works?filter=cites:W1#frag",
+        "https://api.openalex.org/authors?filter=cites:W1",
+    ):
+        assert not openalex_parse.is_pinned_openalex_url(hostile), hostile
+        assert (
+            openalex_parse.validated_openalex_cited_by_url(hostile, per_page=5, api_key=None)
+            is None
+        ), hostile
+    rebuilt_url = openalex_parse.validated_openalex_cited_by_url(
+        "https://api.openalex.org/works?filter=cites:W42&api_key=attacker",
+        per_page=10,
+        api_key="real-key",
+    )
+    assert rebuilt_url is not None
+    assert "attacker" not in rebuilt_url
+    assert "api_key=real-key" in rebuilt_url
+    assert "per-page=10" in rebuilt_url
+
+    meta_work: dict[str, Any] = {
+        "cited_by_count": 42,
+        "primary_topic": {"display_name": "<jats:b>Transit Equity</jats:b>\x00"},
+        "primary_location": {"source": {"display_name": "<i>Journal of Policy</i>"}},
+        "biblio": {"volume": 12, "issue": "3", "first_page": "10", "last_page": "25"},
+        "authorships": [
+            {"author": {"display_name": "Ada Lovelace"}},
+            {"author": {"display_name": "Grace Hopper"}},
+            {"author": {"display_name": "Alan Turing"}},
+        ],
+    }
+    assert openalex_parse.openalex_cited_by_count(meta_work) == 42
+    assert openalex_parse.openalex_cited_by_count({"cited_by_count": True}) is None
+    assert openalex_parse.openalex_cited_by_count({"cited_by_count": -1}) is None
+    assert openalex_parse.openalex_primary_topic(meta_work) == "Transit Equity"
+    assert (
+        openalex_parse.openalex_primary_topic({"primary_topic": "Policy <jats:i>Design</jats:i>"})
+        == "Policy Design"
+    )
+    assert openalex_parse.openalex_journal(meta_work) == "Journal of Policy"
+    assert openalex_parse.openalex_biblio_fields(meta_work) == {
+        "journal": "Journal of Policy",
+        "volume": "12",
+        "issue": "3",
+        "pages": "10-25",
+    }
+    assert openalex_parse.openalex_biblio_fields({"biblio": {"last_page": "7"}}) == {"pages": "7"}
+    assert openalex_parse.openalex_authors(meta_work, limit=2, preserve_last=False) == [
+        "Ada Lovelace",
+        "Grace Hopper",
+    ]
+    assert openalex_parse.openalex_authors(meta_work, limit=2, preserve_last=True) == [
+        "Ada Lovelace",
+        "Alan Turing",
+    ]
