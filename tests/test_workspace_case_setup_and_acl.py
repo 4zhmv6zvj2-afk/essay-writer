@@ -165,7 +165,6 @@ def test_extended_drive_prefixes_blocked_in_durable_setup_roam_and_upload(
 
     # 3. setup_paths.check_setup_folder_path catches extended-length resolved paths
     win_ws = Path(r"C:\ws")
-    monkeypatch.setattr(paths, "workspace_root", lambda: win_ws)
     probe_uploads = tmp_path / "probe-ext-uploads"
     probe_module = tmp_path / "probe-ext-module"
 
@@ -181,37 +180,44 @@ def test_extended_drive_prefixes_blocked_in_durable_setup_roam_and_upload(
             return self
         return orig_resolve(self, strict=strict)
 
-    monkeypatch.setattr(Path, "resolve", _ext_resolve)
-    assert "outside uploads" in (setup_paths.check_setup_folder_path(probe_uploads) or "")
-    assert "outside an essay module folder" in (
-        setup_paths.check_setup_folder_path(probe_module) or ""
-    )
-    monkeypatch.setattr(Path, "resolve", orig_resolve)
+    with monkeypatch.context() as mp:
+        mp.setattr(paths, "workspace_root", lambda: win_ws)
+        mp.setattr(Path, "resolve", _ext_resolve)
+        assert "outside uploads" in (setup_paths.check_setup_folder_path(probe_uploads) or "")
+        assert "outside an essay module folder" in (
+            setup_paths.check_setup_folder_path(probe_module) or ""
+        )
 
     # 4. validate_upload_source_path blocks extended-length cross-essay paths in Essay-writer, uploads, and KB1
     seq = open_sequence()
-    monkeypatch.setattr(paths, "workspace_root", lambda: win_ws)
-    monkeypatch.setattr(paths, "kb1_root", lambda: win_ws / "KB1")
     dummy_file = tmp_path / "dummy.txt"
     dummy_file.write_text("content\n", encoding="utf-8")
 
-    for target_resolved, pattern in (
-        (Path(r"\\?\C:\ws\Essay-writer") / OTHER / "brief.txt", "another essay project"),
-        (Path("//?/C:/ws/uploads") / OTHER / "paper.pdf", "another module's uploads"),
-        (Path(r"\\.\C:\ws\KB1") / OTHER / "notes.md", "another essay project"),
-        (Path(r"\\?\C:\ws\KB1") / ESSAY / "versions" / "2" / "notes.md", "another essay version"),
-    ):
+    with monkeypatch.context() as mp:
+        mp.setattr(paths, "workspace_root", lambda: win_ws)
+        mp.setattr(paths, "kb1_root", lambda: win_ws / "KB1")
+        for target_resolved, pattern in (
+            (Path(r"\\?\C:\ws\Essay-writer") / OTHER / "brief.txt", "another essay project"),
+            (Path("//?/C:/ws/uploads") / OTHER / "paper.pdf", "another module's uploads"),
+            (Path(r"\\.\C:\ws\KB1") / OTHER / "notes.md", "another essay project"),
+            (
+                Path(r"\\?\C:\ws\KB1") / ESSAY / "versions" / "2" / "notes.md",
+                "another essay version",
+            ),
+        ):
 
-        def _resolve_target(self: Path, strict: bool = False, _t: Path = target_resolved) -> Path:
-            if self == dummy_file:
-                return _t
-            if _is_synthetic_win(self):
-                return self
-            return orig_resolve(self, strict=strict)
+            def _resolve_target(
+                self: Path, strict: bool = False, _t: Path = target_resolved
+            ) -> Path:
+                if self == dummy_file:
+                    return _t
+                if _is_synthetic_win(self):
+                    return self
+                return orig_resolve(self, strict=strict)
 
-        monkeypatch.setattr(Path, "resolve", _resolve_target)
-        with pytest.raises(ValueError, match=pattern):
-            paths.validate_upload_source_path(dummy_file, active_essay_id=seq)
+            mp.setattr(Path, "resolve", _resolve_target)
+            with pytest.raises(ValueError, match=pattern):
+                paths.validate_upload_source_path(dummy_file, active_essay_id=seq)
 
 
 def test_validate_upload_source_path_enforces_kb1_cross_essay_and_version_guards(
