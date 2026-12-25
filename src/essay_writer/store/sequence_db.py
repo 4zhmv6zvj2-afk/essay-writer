@@ -192,8 +192,7 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
             configure_write=_configure_write_pragmas,
         ) as conn:
             compiled_row = conn.execute(
-                "SELECT value FROM meta WHERE key = ?",
-                (_COMPILED_IR_META_KEY,),
+                "SELECT value FROM meta WHERE key = ?", (_COMPILED_IR_META_KEY,)
             ).fetchone()
             ms_row = conn.execute(
                 "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
@@ -201,8 +200,10 @@ def is_recorded_compiled_deliverable(seq_folder: Path, filename: str, file_path:
             compiled_ir = (
                 compiled_row[0].strip() if compiled_row and isinstance(compiled_row[0], str) else ""
             )
-            latest_ir = ms_row[0].strip() if ms_row and isinstance(ms_row[0], str) else ""
-            if not compiled_ir or (latest_ir and compiled_ir != latest_ir):
+            if not compiled_ir or (
+                ms_row is not None
+                and compiled_ir != (ms_row[0].strip() if isinstance(ms_row[0], str) else "")
+            ):
                 return False
             row = conn.execute(
                 "SELECT value FROM meta WHERE key = ?",

@@ -1386,3 +1386,21 @@ def test_import_refuses_deep_and_oversized_int_json(
     )
     res_extreme = essay_handoff("import", step="preview", archive_path=str(extreme_zip))
     assert res_extreme["ok"] is False
+
+    # 5. Non-strict .json member with depth >= 1100 fails closed (never skips inspection)
+    deep_extra = (b"[" * 1100) + b'"/Users/alice/secret"' + (b"]" * 1100)
+    deep_extra_zip = _build_handoff_zip(
+        tmp_path / "deep-extra.zip",
+        {"sequence/state.json": b"{}", "sequence/extra.json": deep_extra},
+    )
+    res_deep_extra = essay_handoff("import", step="preview", archive_path=str(deep_extra_zip))
+    assert res_deep_extra["ok"] is False
+
+    # 6. Non-strict .json member with >4,300-digit int + local path fails closed
+    huge_extra = b'{"n":' + (b"9" * 5000) + b',"p":"/Users/alice/secret"}'
+    huge_extra_zip = _build_handoff_zip(
+        tmp_path / "huge-extra.zip",
+        {"sequence/state.json": b"{}", "sequence/extra.json": huge_extra},
+    )
+    res_huge_extra = essay_handoff("import", step="preview", archive_path=str(huge_extra_zip))
+    assert res_huge_extra["ok"] is False

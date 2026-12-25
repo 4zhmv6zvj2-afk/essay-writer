@@ -1231,6 +1231,14 @@ def test_is_recorded_compiled_deliverable_rejects_sidecar_oversized_and_stale_ir
         )
     assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
 
+    # 6. Empty ir_sha256 row in manuscript_revisions fails closed
+    with store._write_tx() as conn:
+        conn.execute(
+            "INSERT INTO manuscript_revisions (revision, ir_sha256, payload_json, created_at) "
+            "VALUES (3, '', '{}', '2026-01-01T00:00:00+00:00')"
+        )
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+
 
 def test_load_compiled_deliverables_rejects_traversal_hidden_and_escape(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

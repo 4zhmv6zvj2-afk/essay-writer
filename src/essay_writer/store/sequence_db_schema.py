@@ -36,17 +36,32 @@ ALLOWED_TABLES: Final[frozenset[str]] = frozenset(
 ALLOWED_INDEXES: Final[frozenset[str]] = frozenset({"idx_review_verdicts_ir_passed"})
 SQLITE_USER_OBJECTS_SQL: Final[str] = "SELECT type, name, tbl_name, sql FROM sqlite_master"
 
-_SQL_BLOCK_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r"/\*.*?\*/", re.DOTALL)
-_SQL_LINE_COMMENT_RE: Final[re.Pattern[str]] = re.compile(r"--[^\n]*")
+_SQL_LEX_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?P<quoted>'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|\[[^\]]*\])"
+    r"|(?P<line>--[^\n]*)"
+    r"|(?P<block>/\*.*?\*/)"
+    r"|(?P<unclosed>/\*)",
+    re.DOTALL,
+)
 _SQL_WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")
 _CREATE_TABLE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(r"^CREATE TABLE(?:[\s\"'`\[])")
 
 
-def normalize_sqlite_ddl(obj_sql: object) -> str:
-    """Strip SQL block/line comments and collapse whitespace for safe DDL inspection."""
-    text = str(obj_sql or "")
-    text = _SQL_BLOCK_COMMENT_RE.sub(" ", text)
-    text = _SQL_LINE_COMMENT_RE.sub(" ", text)
+def normalize_sqlite_ddl(obj_sql: object) -> str | None:
+    """Strip SQL comments in one left-to-right lexical pass; return ``None`` on unclosed ``/*``."""
+    unclosed = False
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal unclosed
+        if match.group("quoted") is not None:
+            return match.group(0)
+        if match.group("unclosed") is not None:
+            unclosed = True
+        return " "
+
+    text = _SQL_LEX_RE.sub(_replace, str(obj_sql or ""))
+    if unclosed:
+        return None
     return _SQL_WHITESPACE_RE.sub(" ", text).strip().upper()
 
 
@@ -54,7 +69,9 @@ def is_valid_table_ddl(obj_sql: object) -> bool:
     """Return True iff normalized DDL starts with ``CREATE TABLE`` and omits ``VIRTUAL TABLE``."""
     normalized = normalize_sqlite_ddl(obj_sql)
     return (
-        _CREATE_TABLE_PREFIX_RE.match(normalized) is not None and "VIRTUAL TABLE" not in normalized
+        normalized is not None
+        and _CREATE_TABLE_PREFIX_RE.match(normalized) is not None
+        and "VIRTUAL TABLE" not in normalized
     )
 
 

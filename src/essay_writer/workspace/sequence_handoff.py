@@ -157,26 +157,18 @@ _CHUNK_BYTES = 65_536
 
 def _sequence_stage(essay_id: str, module: str, seq_num: int) -> str:
     root = work_dir(essay_id)
-    pointer_file = root / STAGE_POINTER_REL
-    commit_file = root / STAGE_COMMIT
+    pointer_file, commit_file = root / STAGE_POINTER_REL, root / STAGE_COMMIT
     if pointer_file.is_file() or commit_file.is_file():
         raise_if_journal_damaged(root)
-        current: object = None
-        if commit_file.is_file():
-            try:
-                commit_data = json.loads(commit_file.read_text(encoding="utf-8"))
-                ptr = commit_data.get("pointer") if isinstance(commit_data, dict) else None
-                if isinstance(ptr, dict):
-                    current = ptr.get("current")
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
-        elif pointer_file.is_file():
-            try:
-                ptr_data = json.loads(pointer_file.read_text(encoding="utf-8"))
-                if isinstance(ptr_data, dict):
-                    current = ptr_data.get("current")
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                current = None
+        src = commit_file if commit_file.is_file() else pointer_file
+        try:
+            loaded = json.loads(src.read_text(encoding="utf-8"))
+            ptr = (
+                loaded.get("pointer") if src is commit_file and isinstance(loaded, dict) else loaded
+            )
+            current = ptr.get("current") if isinstance(ptr, dict) else None
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            current = None
         if isinstance(current, str) and current.strip():
             return current.strip()
     return stage_name(load_state(essay_id))
@@ -680,10 +672,14 @@ def _validate_embedded_json_paths(
             if folded == "sequence/state.json"
             else json.loads(data.decode("utf-8"))
         )
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
+    except RecursionError:
+        return f"The handoff archive contains an excessively nested JSON file ({arcname})."
+    except (UnicodeDecodeError, json.JSONDecodeError):
         if strict_entry:
             return f"The handoff archive contains an unreadable JSON file ({arcname})."
         return None
+    except ValueError:
+        return f"The handoff archive contains an unreadable JSON file ({arcname})."
     stack: list[tuple[object, int]] = [(parsed, 0)]
     while stack:
         value, depth = stack.pop()

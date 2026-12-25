@@ -301,6 +301,18 @@ def test_sqlite_schema_rejects_sqlite_prefix_smuggling_and_virtual_table_bypasse
             "meta",
             "CREATE -- line\nVIRTUAL TABLE meta USING fts5(x)",
         ),
+        (
+            "table",
+            "contracts",
+            "contracts",
+            "CREATE -- /*\nVIRTUAL -- */\nTABLE contracts USING fts3tokenize()",
+        ),
+        (
+            "table",
+            "meta",
+            "meta",
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) /* unclosed",
+        ),
     ]
 
     class _FakeCursor:
@@ -322,14 +334,14 @@ def test_sqlite_schema_rejects_sqlite_prefix_smuggling_and_virtual_table_bypasse
         with pytest.raises(sqlite3.DatabaseError):
             validate_sqlite_schema(fake, db_error_cls=sqlite3.DatabaseError)
 
-    # Legitimate sqlite_autoindex_* with sql=NULL on an allowed table passes.
+    # Legitimate sqlite_autoindex_* with sql=NULL on an allowed table and quoted comment markers pass.
     ok_fake = _FakeConn(
         [
             (
                 "table",
                 "meta",
                 "meta",
-                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+                "CREATE TABLE meta (key TEXT PRIMARY KEY DEFAULT '-- /*', \"/*\" TEXT NOT NULL)",
             ),
             ("index", "sqlite_autoindex_meta_1", "meta", None),
             (
