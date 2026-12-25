@@ -1281,3 +1281,144 @@ def test_load_compiled_deliverables_rejects_traversal_hidden_and_escape(
         "docx_path": str(valid_bare),
         "findings_path": str(valid_rel),
     }
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX fd hardening check")
+def test_harden_private_dir_rejects_links_and_uses_nofollow_fchmod(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace import durable
+
+    real_dir = tmp_path / "real"
+    real_dir.mkdir(mode=0o755)
+    sym_dir = tmp_path / "sym"
+    sym_dir.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(OSError):
+        durable.harden_private_dir(sym_dir, 0o700)
+    assert (real_dir.stat().st_mode & 0o777) == 0o755
+
+    junc_dir = tmp_path / "junc"
+    junc_dir.mkdir(mode=0o755)
+    real_is_junction = getattr(Path, "is_junction", None)
+    monkeypatch.setattr(
+        Path,
+        "is_junction",
+        lambda self: (
+            True
+            if self == junc_dir
+            else (bool(real_is_junction(self)) if callable(real_is_junction) else False)
+        ),
+        raising=False,
+    )
+    with pytest.raises(OSError):
+        durable.harden_private_dir(junc_dir, 0o700)
+
+    monkeypatch.setattr(durable, "_win32_locking_available", lambda: False)
+    seen_flags: list[int] = []
+    real_open = os.open
+
+    def _spy_open(path: os.PathLike[str] | str, flags: int, *args: int) -> int:
+        if Path(path) == real_dir:
+            seen_flags.append(flags)
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(os, "open", _spy_open)
+    durable.harden_private_dir(real_dir, 0o700)
+    expected_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    assert seen_flags == [expected_flags]
+    assert (real_dir.stat().st_mode & 0o777) == 0o700
+
+    # Fail closed on OSError from fchmod rather than silently swallowing it.
+    def _boom_fchmod(_fd: int, _mode: int) -> None:
+        raise OSError("fchmod failed")
+
+    monkeypatch.setattr(os, "fchmod", _boom_fchmod)
+    with pytest.raises(OSError, match="fchmod failed"):
+        durable.harden_private_dir(real_dir, 0o700)
+
+
+def test_win32_set_dir_dacl_opens_reparse_point_and_fails_closed(tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from essay_writer.workspace import windows_acl
+
+    target = tmp_path / "private"
+    target.mkdir()
+    calls: dict[str, object] = {"closed": 0, "set_calls": []}
+
+    class _FakeK32:
+        def CreateFileW(self, name, access, share, sa, disp, flags, template):
+            calls["create"] = (name, access, share, disp, flags)
+            return 42
+
+        def GetFileInformationByHandle(self, handle, info_ptr):
+            calls["info_handle"] = handle
+            return 1
+
+        def CloseHandle(self, handle):
+            calls["closed"] = int(calls["closed"]) + 1  # type: ignore[arg-type]
+            return 1
+
+    class _FakeA32:
+        def SetSecurityInfo(self, handle, obj_type, sec_info, owner, group, dacl, sacl):
+            calls["set_calls"].append((handle, obj_type, sec_info, dacl))  # type: ignore[attr-defined]
+            return 0
+
+    k32 = _FakeK32()
+    a32 = _FakeA32()
+    info = SimpleNamespace(dwFileAttributes=windows_acl._FILE_ATTRIBUTE_DIRECTORY)
+    windows_acl.win32_set_dir_dacl(
+        k32,
+        a32,
+        target,
+        dacl_ptr=object(),
+        dacl_ptr_value=123,
+        invalid_handle=-1,
+        get_last_error=lambda: 0,
+        get_file_attributes=lambda _k32, _h: info.dwFileAttributes,
+    )
+    assert calls["closed"] == 1
+    assert len(calls["set_calls"]) == 1  # type: ignore[arg-type]
+    create_flags = calls["create"][4]  # type: ignore[index]
+    assert create_flags & windows_acl._FILE_FLAG_BACKUP_SEMANTICS
+    assert create_flags & windows_acl._FILE_FLAG_OPEN_REPARSE_POINT
+
+    # Reparse point fails closed without calling SetSecurityInfo.
+    calls["set_calls"] = []
+    calls["closed"] = 0
+    with pytest.raises(OSError):
+        windows_acl.win32_set_dir_dacl(
+            k32,
+            a32,
+            target,
+            dacl_ptr=object(),
+            dacl_ptr_value=123,
+            invalid_handle=-1,
+            get_last_error=lambda: 0,
+            get_file_attributes=lambda _k32, _h: (
+                windows_acl._FILE_ATTRIBUTE_DIRECTORY | windows_acl._FILE_ATTRIBUTE_REPARSE_POINT
+            ),
+        )
+    assert calls["set_calls"] == []
+    assert calls["closed"] == 1
+
+    # Non-directory fails closed without calling SetSecurityInfo.
+    calls["closed"] = 0
+    with pytest.raises(OSError):
+        windows_acl.win32_set_dir_dacl(
+            k32,
+            a32,
+            target,
+            dacl_ptr=object(),
+            dacl_ptr_value=123,
+            invalid_handle=-1,
+            get_last_error=lambda: 0,
+            get_file_attributes=lambda _k32, _h: 0,
+        )
+    assert calls["set_calls"] == []
+    assert calls["closed"] == 1

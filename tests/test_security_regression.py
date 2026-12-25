@@ -563,3 +563,113 @@ def test_make_result_scrubs_mapping_keys_and_non_primitive_objects() -> None:
     assert data["flag"] is True
     assert data["ratio"] == 1.5
     assert data["empty"] is None
+
+
+def test_render_pdf_page_image_bounds_page_and_validates_pdf_bytes(
+    workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from helpers import ESSAY, open_sequence
+
+    from essay_writer.workspace import files
+
+    seq = open_sequence(ESSAY)
+    up_dir = workspace / "uploads" / ESSAY
+    up_dir.mkdir(parents=True, exist_ok=True)
+    bad_pdf = up_dir / "not-a-pdf.pdf"
+    bad_pdf.write_bytes(b"definitely not pdf content")
+
+    resolve_calls = 0
+    real_resolve = files._resolve_page_image_locator
+
+    def _spy_resolve(essay_id: str, locator: object):
+        nonlocal resolve_calls
+        resolve_calls += 1
+        return real_resolve(essay_id, locator)
+
+    monkeypatch.setattr(files, "_resolve_page_image_locator", _spy_resolve)
+    for bad_page in (None, True, False, 0, -5, 100_001):
+        res = files._render_pdf_page_image(seq, f"uploads/{ESSAY}/not-a-pdf.pdf", bad_page, 150)
+        assert res["ok"] is False
+        assert res["refused"] == "files"
+    assert resolve_calls == 0
+
+    called_pdf_io = False
+    real_read_pdf = files.read_regular_pdf
+
+    def _spy_read_pdf(*args, **kwargs):
+        nonlocal called_pdf_io
+        called_pdf_io = True
+        return real_read_pdf(*args, **kwargs)
+
+    monkeypatch.setattr(files, "read_regular_pdf", _spy_read_pdf)
+    res_bad_magic = files._render_pdf_page_image(seq, f"uploads/{ESSAY}/not-a-pdf.pdf", 1, 150)
+    assert res_bad_magic["ok"] is False
+    assert called_pdf_io is True
+
+
+def test_read_sequence_artifact_uses_bounded_single_fd_reader(
+    workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from helpers import ESSAY, open_sequence
+
+    from essay_writer.workspace import files
+    from essay_writer.workspace.paths import work_dir
+
+    seq = open_sequence(ESSAY)
+    sources_path = work_dir(seq) / "sources.json"
+    sources_path.write_text('{"ok": true}\n', encoding="utf-8")
+
+    called = False
+    real_reader = files.read_upload_source_bytes_bounded
+
+    def _spy_reader(path, **kwargs):
+        nonlocal called
+        called = True
+        return real_reader(path, **kwargs)
+
+    monkeypatch.setattr(files, "read_upload_source_bytes_bounded", _spy_reader)
+    res = files._read_sequence_artifact(seq, "sources.json")
+    assert res["ok"] is True
+    assert called is True
+    assert '"ok": true' in str(res["text"])
+
+    monkeypatch.setattr(files, "_SEQUENCE_READ_MAX_BYTES", 4)
+    too_big = files._read_sequence_artifact(seq, "sources.json")
+    assert too_big["ok"] is True
+    assert too_big["text"] is None
+    assert (
+        "too large" in str(too_big["reason"]).lower() or "maximum" in str(too_big["reason"]).lower()
+    )
+
+
+def test_project_discovery_skips_ntfs_junctions(workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pathlib import Path
+
+    from helpers import ESSAY, open_sequence
+
+    from essay_writer.mcp import project_discovery
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+    from essay_writer.workspace.paths import SETUP_DIRNAME, sequence_dir
+
+    seq = open_sequence(ESSAY)
+    SequenceStore(seq).initialize()
+    essay_root = workspace / SETUP_DIRNAME
+    mod_dir = essay_root / ESSAY
+    versions_dir = mod_dir / "versions"
+    seq_dir = sequence_dir(ESSAY, 1)
+    db_file = seq_dir / SEQUENCE_DB_NAME
+    assert len(project_discovery.discover_projects(view="all")) == 1
+
+    real_is_junction = getattr(Path, "is_junction", None)
+    for blocked in (essay_root, mod_dir, versions_dir, seq_dir, db_file):
+        monkeypatch.setattr(
+            Path,
+            "is_junction",
+            lambda self, target=blocked: (
+                True
+                if self == target
+                else (bool(real_is_junction(self)) if callable(real_is_junction) else False)
+            ),
+            raising=False,
+        )
+        assert project_discovery.discover_projects(view="all") == [], f"missed {blocked}"

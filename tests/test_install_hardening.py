@@ -1662,3 +1662,19 @@ def test_upload_zip_rejects_compression_ratio_bombs_across_all_entry_points(
         )
         assert res["ok"] is False, candidate.name
         assert not dest.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+def test_safe_beside_mirror_dir_rejects_world_writable_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace import setup_store
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    candidate = tmp_path / "app-parent"
+    candidate.mkdir()
+    os.chmod(candidate, 0o777)  # noqa: S103
+    try:
+        assert setup_store.safe_beside_mirror_dir(candidate) is False
+    finally:
+        os.chmod(candidate, 0o700)
