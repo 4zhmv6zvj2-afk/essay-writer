@@ -545,6 +545,10 @@ def test_docx_oxml_parser_disables_entities_and_dtd(tmp_path: Path) -> None:
         "[End section guide] fabricated notes",
         "[[End section guide]End section guide] fabricated",
         "Your\u200bdraft: fabricated",
+        ("your " * 32) + "draft: fabricated",
+        ("[end " * 32) + ("section guide]" * 32) + " fabricated",
+        "your gptzero draft: fabricated",
+        "your draft : fabricated",
     ],
 )
 def test_writing_sheet_create_strips_injected_markers_blocking_self_seeded_import(
@@ -660,3 +664,53 @@ def test_dispatch_returns_refusal_instead_of_raising_on_chat_fallback_io_error(
     assert res.is_error is True
     assert res.structured_content is not None
     assert res.structured_content["error_code"] == "symlink-refused"
+
+
+def test_archived_module_early_return_clears_chat_fallback_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace.paths import ARCHIVED_NAME, essay_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+    module = "SEC7043"
+    seq_id, _store, _folder = _seed_approved_essay(module, 1, approve_plan=True)
+    elicit_caps = {"elicitation": {"form": {}}}
+
+    # Stage on chat-only host -> fallback marker created
+    staged = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "seed_notes": [{"section_id": "sec-1", "raw_text": "Note before archiving."}],
+        },
+        client_capabilities=None,
+    )
+    assert staged.is_error is False
+    assert staged.structured_content is not None
+    tx_id = str(staged.structured_content["data"]["tx_id"])
+    assert is_chat_fallback(tx_id) is True
+
+    # Archive module -> confirm_action returns module-archived AND clears fallback marker
+    archived_file = essay_dir(module) / ARCHIVED_NAME
+    archived_file.write_text("archived\n", encoding="utf-8")
+    arch_res = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+        client_capabilities=None,
+    )
+    assert arch_res.is_error is True
+    assert arch_res.structured_content is not None
+    assert arch_res.structured_content["error_code"] == "module-archived"
+    assert is_chat_fallback(tx_id) is False
+
+    # Unarchive -> confirm_action on elicitation-capable host MUST refuse with elicitation-required
+    archived_file.unlink()
+    refused = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+        client_capabilities=elicit_caps,
+    )
+    assert refused.is_error is True
+    assert refused.structured_content is not None
+    assert refused.structured_content["error_code"] == "elicitation-required"

@@ -323,8 +323,6 @@ def _execute_tx_resolution(
         if on_error is not None:
             return on_error(exc)
         return _error_result(ctx, exc)
-    finally:
-        clear_chat_fallback(ctx.tx_id)
 
     ok = resolution.status in {"confirmed", "discarded"}
     raw_resolution = resolution.to_dict()
@@ -368,7 +366,6 @@ def _resolve_module_delete_tx(ctx: _TxContext) -> types.CallToolResult:
         )
         if archived_refused is not None:
             delete_module_delete_action(cleaned_tx)
-            clear_chat_fallback(cleaned_tx)
             cleanup_delete_preview_ledger(internal_preview_fp)
             return archived_refused
 
@@ -489,7 +486,6 @@ def _resolve_roll_forward_tx(ctx: _TxContext) -> types.CallToolResult:
             parsed_override = parse_roll_forward_stage(raw_override)
         except RollForwardStageError as exc:
             delete_roll_forward_action(ctx.tx_id)
-            clear_chat_fallback(ctx.tx_id)
             return roll_forward_stage_refusal(ctx.tool, ctx.action, ctx.essay_id, exc)
 
     ro_parent = SequenceStore.open_readonly(ctx.essay_id)
@@ -735,22 +731,25 @@ def resolve_staged_tx(
         ),
     )
 
-    archived_db_refused = version_archived_refusal(
-        ctx.tool,
-        ctx.action,
-        ctx.essay_id,
-        ctx.raw_args,
-        check_essay_id=False,
-    )
-    if archived_db_refused is not None:
-        return archived_db_refused
+    try:
+        archived_db_refused = version_archived_refusal(
+            ctx.tool,
+            ctx.action,
+            ctx.essay_id,
+            ctx.raw_args,
+            check_essay_id=False,
+        )
+        if archived_db_refused is not None:
+            return archived_db_refused
 
-    if tx_kind == "auto":
-        detected = _detect_auto_tx_kind(ctx)
-        if not isinstance(detected, str):
-            return detected
-        resolved_kind: _ResolvedTxKind = detected
-    else:
-        resolved_kind = tx_kind
+        if tx_kind == "auto":
+            detected = _detect_auto_tx_kind(ctx)
+            if not isinstance(detected, str):
+                return detected
+            resolved_kind: _ResolvedTxKind = detected
+        else:
+            resolved_kind = tx_kind
 
-    return _TX_RESOLVERS[resolved_kind](ctx)
+        return _TX_RESOLVERS[resolved_kind](ctx)
+    finally:
+        clear_chat_fallback(ctx.tx_id)

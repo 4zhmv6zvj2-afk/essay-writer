@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 from mcp import types
 
@@ -148,22 +148,3 @@ def safe_record_dispatch_chat_fallback(
     except (OSError, RepoSaveRefused) as exc:
         return _fallback_error_result(tool, action, essay_id, exc)
     return result
-
-
-def reject_wire_db_path(
-    tool_name: str,
-    arguments: Mapping[str, Any] | None,
-) -> types.CallToolResult | None:
-    """Refuse any caller-supplied ``db_path`` argument over the MCP wire boundary."""
-    if not isinstance(arguments, Mapping) or "db_path" not in arguments:
-        return None
-    raw_eid = arguments.get("essay_id")
-    essay_id = raw_eid.strip() if isinstance(raw_eid, str) and raw_eid.strip() else None
-    return make_result(
-        tool=tool_name,
-        action=str(arguments.get("action") or "") or "unknown",
-        ok=False,
-        error_code="invalid-input",
-        summary="Custom database paths are not allowed.",
-        essay_id=essay_id,
-    )

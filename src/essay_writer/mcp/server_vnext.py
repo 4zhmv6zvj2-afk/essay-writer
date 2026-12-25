@@ -91,12 +91,10 @@ from essay_writer.mcp.tool_ui_sources import handle_ui_sources_state
 from essay_writer.mcp.tool_ui_writing_sheet import handle_ui_writing_sheet
 from essay_writer.mcp.transactions import StagedTxKind, resolve_staged_tx
 from essay_writer.mcp.tx_fallback import (
-    reject_wire_db_path as _reject_wire_db_path,
-)
-from essay_writer.mcp.tx_fallback import (
     safe_mark_chat_fallback,
     safe_record_dispatch_chat_fallback,
 )
+from essay_writer.mcp.wire_guards import reject_wire_db_path as _reject_wire_db_path
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.research import essay_research_full, essay_research_summary
 from essay_writer.research.resolvers import check_two_registry_existence
