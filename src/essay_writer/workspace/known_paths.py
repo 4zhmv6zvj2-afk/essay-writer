@@ -26,6 +26,14 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_NAMES
 from essay_writer.workspace.state import read_folder_state
 
+__all__ = [
+    "KNOWN_PATHS_LINE",
+    "allow_research_path",
+    "is_roam_root",
+    "known_recorded_paths",
+    "research_file",
+]
+
 KNOWN_PATHS_LINE = "\n".join(
     (
         "Research file work on this computer opens only a path already allowed for this sequence.",
@@ -376,8 +384,6 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
     )
     if kind:
         return {"allowed": True, "kind": kind, "reason": "", "path": path.as_posix()}
-    if not save and path in known_recorded_paths(essay_id, _roots=roots):
-        return {"allowed": True, "kind": "listed", "reason": "", "path": path.as_posix()}
     repo_resolved = roots.resolve(_durable.repo_root())
     if _is_under_resolved(path, repo_resolved):
         if save:

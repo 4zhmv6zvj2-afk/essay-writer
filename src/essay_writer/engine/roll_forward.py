@@ -16,7 +16,6 @@ import hashlib
 import os
 import re
 import shutil
-import stat
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -25,20 +24,25 @@ from typing import Any, Final
 
 from essay_writer.domain.ir import EvidenceCatalog
 from essay_writer.engine.fsm import compute_phase
+from essay_writer.engine.roll_forward_copy import (
+    EXCLUDED_COPY_DIRS as _EXCLUDED_COPY_DIRS,
+)
+from essay_writer.engine.roll_forward_copy import (
+    read_regular_file_nofollow,
+)
+from essay_writer.engine.roll_forward_copy import (
+    should_exclude_file as _should_exclude_file,
+)
 from essay_writer.engine.word_import import WordImportResult, import_edited_word_manuscript
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.store.sequence_db import (
-    DRAFT_JSON_NAME,
     SEQUENCE_DB_NAME,
-    SOURCES_NAME,
     SequenceStore,
     run_readonly_safe,
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
 from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
 from essay_writer.workspace.paths import (
-    STAGE_POINTER_REL,
-    STATE_FILENAME,
     archived_path,
     essay_dir,
     essay_id_error,
@@ -401,41 +405,6 @@ _FRESH_START_STAGE_NEXT_STEP: Final[str] = (
     "or omit fresh_start for Stage 3 or Stage 4."
 )
 
-_EXCLUDED_COPY_DIRS: Final[frozenset[str]] = frozenset({".drafts", "backups"})
-_EXCLUDED_COPY_ALL_DEPTH_FILES: Final[frozenset[str]] = frozenset(
-    {
-        SEQUENCE_DB_NAME,
-        f"{SEQUENCE_DB_NAME}-journal",
-        f"{SEQUENCE_DB_NAME}-wal",
-        f"{SEQUENCE_DB_NAME}-shm",
-        "debug.log",
-        "debug.log.1",
-        "ml-events.jsonl",
-        "ml-events.jsonl.1",
-        ".decision-audit-cache.json",
-        ".decision-audit-provenance.json",
-        "mac-deliverables.json",
-        "download-run.json",
-    }
-)
-_EXCLUDED_COPY_ROOT_FILES: Final[frozenset[str]] = frozenset(
-    {
-        "writing-sheet.docx",
-        "imported-edits.docx",
-        STATE_FILENAME,
-        DRAFT_JSON_NAME,
-        SOURCES_NAME,
-        Path(STAGE_POINTER_REL).name,
-    }
-)
-_EXCLUDED_DELIVERABLE_SUFFIXES: Final[tuple[str, ...]] = (
-    "-final.docx",
-    "-findings.docx",
-    "-comments.docx",
-    "-provenance.json",
-    "-evidence-map.html",
-)
-
 
 class RollForwardStageError(ValueError):
     """Plain-English refusal raised when a roll-forward stage choice is invalid or blocked."""
@@ -731,52 +700,8 @@ def _coerce_bool_arg(raw: object) -> bool:
     raise ValueError("fresh_start must be a boolean.")
 
 
-def _should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False) -> bool:
-    lowered = name.casefold()
-    if lowered.endswith((".lock", ".tmp")) or lowered.startswith(".tmp-"):
-        return True
-    if lowered in _EXCLUDED_COPY_ALL_DEPTH_FILES:
-        return True
-    if rel_dir == Path("."):
-        if lowered in _EXCLUDED_COPY_ROOT_FILES:
-            return True
-        if any(lowered.endswith(suffix) for suffix in _EXCLUDED_DELIVERABLE_SUFFIXES):
-            return True
-        if fresh_start:
-            if lowered == "first-draft.md":
-                return True
-            if "-track-changes-" in lowered and lowered.endswith(".docx"):
-                return True
-    return (rel_dir / name).as_posix().casefold() == STAGE_POINTER_REL.casefold()
-
-
 def _read_regular_file_nofollow(path: Path) -> bytes | None:
-    """Read a regular file without following symlinks, returning ``None`` on errors or non-regular files."""
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    fd = -1
-    try:
-        if is_link(path):
-            return None
-        lstat_res = path.lstat()
-        if stat.S_ISLNK(lstat_res.st_mode) or not stat.S_ISREG(lstat_res.st_mode):
-            return None
-        fd = os.open(path, flags)
-        fstat_res = os.fstat(fd)
-        if not stat.S_ISREG(fstat_res.st_mode) or not os.path.samestat(lstat_res, fstat_res):
-            return None
-        with os.fdopen(fd, "rb") as handle:
-            fd = -1
-            return handle.read()
-    except OSError:
-        return None
-    finally:
-        if fd >= 0:
-            os.close(fd)
+    return read_regular_file_nofollow(path, is_link_fn=is_link)
 
 
 def _copy_parent_for_roll_forward(

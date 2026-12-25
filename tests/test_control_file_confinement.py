@@ -64,7 +64,7 @@ def test_intake_upload_refuses_tracking_directory(
     src = tmp_path / "payload.json"
     src.write_text('{"stage": 1}\n', encoding="utf-8")
 
-    with pytest.raises(ValueError, match="reserved"):
+    with pytest.raises(ValueError, match=r"reserved.*tracking"):
         tool_intake._upload_file_to_vnext_folder(
             seq,
             {"source_path": str(src), "name": rel_target},
@@ -178,6 +178,13 @@ def test_safe_mac_candidate_confines_to_handoff_roots_and_rejects_symlinks(
     monkeypatch.delenv(mac_handoff.MAC_HANDOFF_SECRET, raising=False)
     monkeypatch.setattr(mac_handoff, "mac_deliverables_dir", lambda **_k: None)
     assert mac_handoff._safe_mac_candidate(str(inside_file)) is None
+
+    # Fallback default candidates inside ESSAY_WRITER_ROOT must also be rejected.
+    inside_ws_handoff = ws / "Essay Bot"
+    inside_ws_handoff.mkdir()
+    monkeypatch.setenv(mac_handoff.MAC_HANDOFF_SECRET, str(inside_ws_handoff))
+    monkeypatch.setattr(mac_handoff, "mac_deliverables_dir", lambda **_k: inside_ws_handoff)
+    assert mac_handoff.sequence_mac_candidates("MOD101AA-1") == []
 
 
 def test_write_papers_zip_sets_private_mode(tmp_path: Path) -> None:
