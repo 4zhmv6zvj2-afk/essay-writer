@@ -550,13 +550,13 @@ def _as_seq(value: object) -> Sequence[Any]:
 
 
 def _str(value: object, default: str = "") -> str:
-    return value if isinstance(value, str) else default
+    return _strip_control_and_bidi(value) if isinstance(value, str) else default
 
 
 def _opt_str(value: object) -> str | None:
     if not isinstance(value, str):
         return None
-    stripped = value.strip()
+    stripped = _strip_control_and_bidi(value).strip()
     return stripped if stripped else None
 
 
@@ -564,7 +564,7 @@ def _str_tuple(value: object) -> tuple[str, ...]:
     out: list[str] = []
     for item in _as_seq(value):
         if isinstance(item, str):
-            text = item.strip()
+            text = _strip_control_and_bidi(item).strip()
             if text:
                 out.append(text)
     return tuple(out)
@@ -627,7 +627,15 @@ def _coerce_project(
     item: EssayProjectOption | SupportsToDict | Mapping[str, Any],
 ) -> EssayProjectOption | None:
     if isinstance(item, EssayProjectOption):
-        return item
+        return EssayProjectOption(
+            essay_id=_strip_control_and_bidi(item.essay_id).strip(),
+            module=_strip_control_and_bidi(item.module).strip(),
+            title=_strip_control_and_bidi(item.title).strip(),
+            phase=_strip_control_and_bidi(item.phase).strip(),
+            version_archived=item.version_archived,
+            status_label=_strip_control_and_bidi(item.status_label).strip(),
+            read_only=item.read_only,
+        )
     m = _as_mapping(item)
     if m is None:
         return None
@@ -841,18 +849,10 @@ def _collect_planned_claims(
             continue
         claim_id = _str(node.get("claim_id")).strip()
         sec_id = _str(node.get("section_id")).strip()
-        loc_heading = (
-            _strip_control_and_bidi(_str(node.get("heading_localized"))).strip()
-            if use_localized
-            else ""
-        )
+        loc_heading = _str(node.get("heading_localized")).strip() if use_localized else ""
         heading = loc_heading or section_headings.get(sec_id, "")
         move = _str(node.get("rhetorical_move")).strip()
-        loc_claim = (
-            _strip_control_and_bidi(_str(node.get("claim_text_localized"))).strip()
-            if use_localized
-            else ""
-        )
+        loc_claim = _str(node.get("claim_text_localized")).strip() if use_localized else ""
         claim_text = loc_claim or _str(node.get("claim_text")).strip()
         for raw_ref in _as_seq(node.get("evidence_refs")):
             ref = _as_mapping(raw_ref)
@@ -1297,12 +1297,12 @@ def build_sources_view(
     use_localized = norm_lang != "en"
     active_project = next((p for p in project_options if p.essay_id == active_id), None)
     loc_title = (
-        _strip_control_and_bidi(_str(contract_map.get("title_localized"))).strip()
+        _str(contract_map.get("title_localized")).strip()
         if use_localized and contract_map is not None
         else ""
     )
     loc_question = (
-        _strip_control_and_bidi(_str(contract_map.get("question_localized"))).strip()
+        _str(contract_map.get("question_localized")).strip()
         if use_localized and contract_map is not None
         else ""
     )
@@ -1314,29 +1314,22 @@ def build_sources_view(
     essay_question = loc_question or (
         _str(contract_map.get("question")).strip() if contract_map is not None else ""
     )
-
     resolved_style = (
-        referencing_style.strip()
-        if isinstance(referencing_style, str) and referencing_style.strip()
-        else (
-            _str(contract_map.get("referencing_style")).strip() if contract_map is not None else ""
-        )
+        _str(referencing_style).strip()
+        or (_str(contract_map.get("referencing_style")).strip() if contract_map is not None else "")
         or "harvard_ctr"
     )
-    resolved_style_label = (
-        referencing_style_label.strip()
-        if isinstance(referencing_style_label, str) and referencing_style_label.strip()
-        else _STYLE_LABELS.get(resolved_style, resolved_style)
+    resolved_style_label = _str(referencing_style_label).strip() or _STYLE_LABELS.get(
+        resolved_style, resolved_style
     )
-
     verdict_passed_raw = verdict_map.get("passed") if verdict_map is not None else None
     review_passed: bool | None = (
         verdict_passed_raw if isinstance(verdict_passed_raw, bool) else None
     )
-    verdict_sha = _str(verdict_map.get("ir_sha256")).strip() if verdict_map is not None else ""
-    manuscript_sha = (
-        _str(manuscript_map.get("ir_sha256")).strip() if manuscript_map is not None else ""
-    )
+    raw_vsha = verdict_map.get("ir_sha256") if verdict_map is not None else None
+    raw_msha = manuscript_map.get("ir_sha256") if manuscript_map is not None else None
+    verdict_sha = raw_vsha.strip() if isinstance(raw_vsha, str) else ""
+    manuscript_sha = raw_msha.strip() if isinstance(raw_msha, str) else ""
     review_is_current = bool(verdict_sha and manuscript_sha and verdict_sha == manuscript_sha)
 
     draft_by_id, section_headings, draft_citations_by_id = _collect_draft_usage(manuscript_map)
@@ -1422,10 +1415,8 @@ def build_sources_view(
                 title=_str(rec.get("title")).strip(),
                 authors=authors,
                 year=year,
-                short_citation=(
-                    _strip_control_and_bidi(_str(short_map.get(sid))).strip()
-                    or _short_citation(sid, authors, year)
-                ),
+                short_citation=_str(short_map.get(sid)).strip()
+                or _short_citation(sid, authors, year),
                 doi=_opt_str(rec.get("doi")),
                 journal=_opt_str(rec.get("journal")),
                 locator=_str(rec.get("locator")).strip(),
@@ -1439,16 +1430,10 @@ def build_sources_view(
                 draft_citations=draft_citations,
                 verification_status=verification_status,
                 decision_verdicts=decision_verdicts,
-                translated_title=(
-                    _strip_control_and_bidi(_str(rec.get("translated_title"))).strip()
-                    if use_localized
-                    else ""
-                ),
-                summary_localized=(
-                    _strip_control_and_bidi(_str(rec.get("summary_localized"))).strip()
-                    if use_localized
-                    else ""
-                ),
+                translated_title=_str(rec.get("translated_title")).strip() if use_localized else "",
+                summary_localized=_str(rec.get("summary_localized")).strip()
+                if use_localized
+                else "",
                 pdf_page_index_map=pdf_page_index_map,
                 pdf_total_pages=pdf_total_pages,
             )
@@ -1486,7 +1471,7 @@ def build_sources_view(
         active_essay_id=active_id,
         essay_title=essay_title,
         essay_question=essay_question,
-        phase=phase.strip(),
+        phase=_str(phase).strip(),
         referencing_style=resolved_style,
         referencing_style_label=resolved_style_label,
         read_only=bool(read_only),

@@ -1539,38 +1539,37 @@ export function fmtDraftAskPrompt(
   lang: UiLang,
   essayId: string,
   sectionIndex: number,
-  sectionHeading: string,
+  _sectionHeading: string,
   paragraphIndex: number,
   sentenceIndex: number,
   scope: "sentence" | "paragraph" | "section",
   instruction: string,
 ): string {
-  const cleanHeading = sectionHeading.replace(/[\r\n\t]+/g, " ").trim();
   const clean = instruction.replace(/[\r\n\t]+/g, " ").trim();
   if (lang === "zh-HK") {
     const target =
       scope === "sentence"
-        ? `第 ${sectionIndex} 節（${cleanHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        ? `第 ${sectionIndex} 節第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
         : scope === "paragraph"
-          ? `第 ${sectionIndex} 節（${cleanHeading}）第 ${paragraphIndex} 段`
-          : `第 ${sectionIndex} 節（${cleanHeading}）整節`;
+          ? `第 ${sectionIndex} 節第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 節整節`;
     return `請更新論文 ${essayId} 的${target}：${clean}（請保留原有引用）。`;
   }
   if (lang === "zh-CN") {
     const target =
       scope === "sentence"
-        ? `第 ${sectionIndex} 节（${cleanHeading}）第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
+        ? `第 ${sectionIndex} 节第 ${paragraphIndex} 段第 ${sentenceIndex} 句`
         : scope === "paragraph"
-          ? `第 ${sectionIndex} 节（${cleanHeading}）第 ${paragraphIndex} 段`
-          : `第 ${sectionIndex} 节（${cleanHeading}）整节`;
+          ? `第 ${sectionIndex} 节第 ${paragraphIndex} 段`
+          : `第 ${sectionIndex} 节整节`;
     return `请更新论文 ${essayId} 的${target}：${clean}（请保留原有引用）。`;
   }
   const target =
     scope === "sentence"
-      ? `Section ${sectionIndex} (${cleanHeading}), Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
+      ? `Section ${sectionIndex}, Paragraph ${paragraphIndex}, Sentence ${sentenceIndex}`
       : scope === "paragraph"
-        ? `Section ${sectionIndex} (${cleanHeading}), Paragraph ${paragraphIndex}`
-        : `Section ${sectionIndex} (${cleanHeading})`;
+        ? `Section ${sectionIndex}, Paragraph ${paragraphIndex}`
+        : `Section ${sectionIndex}`;
   const punctuated = /[.!?]$/.test(clean) ? clean : `${clean}.`;
   return `In essay ${essayId}, please update ${target}: ${punctuated} Keep the existing citations intact.`;
 }

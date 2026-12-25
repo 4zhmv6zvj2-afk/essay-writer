@@ -7,16 +7,18 @@ English strings stay byte-for-byte identical to the original prompt wording.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Final, Literal
 
 PopupLanguage = Literal["en", "zh-HK", "yue", "zh-CN"]
 
-_PREVIEW_WHITESPACE_CTRL_RE: Final[re.Pattern[str]] = re.compile(r"[\t\n\r]+")
+_ANSI_ESCAPE_RE: Final[re.Pattern[str]] = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))"
+)
 _PREVIEW_UNSAFE_CHARS_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069"
-    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
+    r"[\x00-\x1f\x7f-\x9f\u061c\u180e\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
 )
 _WORD_BAND_EN_RE: Final[re.Pattern[str]] = re.compile(
     r"^(\d+)\s*[-–]\s*(\d+)\s*words\s*\(target\s*(\d+)\)$"
@@ -33,8 +35,9 @@ def sanitize_popup_line(text: str, *, max_chars: int = 80) -> str:
     """Sanitize untrusted text into a single bounded line safe for confirmation popups."""
     if not isinstance(text, str) or not text:
         return ""
-    spaced = _PREVIEW_WHITESPACE_CTRL_RE.sub(" ", text)
-    cleaned = _PREVIEW_UNSAFE_CHARS_RE.sub("", spaced)
+    spaced = re.sub(r"[\t\n\r]+", " ", _ANSI_ESCAPE_RE.sub("", text))
+    stripped = _PREVIEW_UNSAFE_CHARS_RE.sub("", spaced)
+    cleaned = "".join(ch for ch in stripped if unicodedata.category(ch) != "Cf" and ch != "\u180e")
     collapsed = " ".join(cleaned.split()).strip()
     if max_chars > 3 and len(collapsed) > max_chars:
         return collapsed[: max_chars - 3].rstrip() + "..."
@@ -1165,49 +1168,28 @@ def delete_popup_body(
         clean_mod = default_module_label(lang)
     target = _format_delete_target(clean_mod, version, is_module=is_module)
     scope_lines = [
-        cleaned
-        for raw_ln in scope_preview.splitlines()[:6]
-        if (cleaned := sanitize_popup_line(raw_ln, max_chars=160))
+        c
+        for raw_ln in (scope_preview.splitlines()[:6] if isinstance(scope_preview, str) else ())
+        if (c := sanitize_popup_line(raw_ln, max_chars=160))
     ]
     if lang == "zh-HK":
-        if is_module:
-            summary = f"刪除科目 {clean_mod}"
-            base = f"永久刪除科目 {clean_mod} 及其所有未封存的版本。"
-        else:
-            summary = f"刪除 {target}"
-            base = f"永久刪除文章版本 {target}。"
-        if scope_lines:
-            return summary, "\n".join([base, "刪除範圍：", *scope_lines])
-        return summary, base
-    if lang == "yue":
-        if is_module:
-            summary = f"刪走成科 {clean_mod}"
-            base = f"永久刪走 {clean_mod} 成科同入面所有未封存嘅版本。"
-        else:
-            summary = f"刪走 {target}"
-            base = f"永久刪走呢份文（{target}）。"
-        if scope_lines:
-            return summary, "\n".join([base, "刪除範圍：", *scope_lines])
-        return summary, base
-    if lang == "zh-CN":
-        if is_module:
-            summary = f"删除课程 {clean_mod}"
-            base = f"永久删除课程 {clean_mod} 及其所有未归档的版本。"
-        else:
-            summary = f"删除 {target}"
-            base = f"永久删除论文版本 {target}。"
-        if scope_lines:
-            return summary, "\n".join([base, "删除范围：", *scope_lines])
-        return summary, base
-    if is_module:
-        summary = f"Delete module {clean_mod}"
-        base = f"Permanently delete module {clean_mod}."
+        mod_pair = (f"刪除科目 {clean_mod}", f"永久刪除科目 {clean_mod} 及其所有未封存的版本。")
+        ver_pair = (f"刪除 {target}", f"永久刪除文章版本 {target}。")
+        scope_hdr = "刪除範圍："
+    elif lang == "yue":
+        mod_pair = (f"刪走成科 {clean_mod}", f"永久刪走 {clean_mod} 成科同入面所有未封存嘅版本。")
+        ver_pair = (f"刪走 {target}", f"永久刪走呢份文（{target}）。")
+        scope_hdr = "刪除範圍："
+    elif lang == "zh-CN":
+        mod_pair = (f"删除课程 {clean_mod}", f"永久删除课程 {clean_mod} 及其所有未归档的版本。")
+        ver_pair = (f"删除 {target}", f"永久删除论文版本 {target}。")
+        scope_hdr = "删除范围："
     else:
-        summary = f"Delete {target}"
-        base = f"Permanently delete {target}."
-    if scope_lines:
-        return summary, "\n".join([base, "Scope:", *scope_lines])
-    return summary, base
+        mod_pair = (f"Delete module {clean_mod}", f"Permanently delete module {clean_mod}.")
+        ver_pair = (f"Delete {target}", f"Permanently delete {target}.")
+        scope_hdr = "Scope:"
+    summary, base = mod_pair if is_module else ver_pair
+    return (summary, "\n".join([base, scope_hdr, *scope_lines])) if scope_lines else (summary, base)
 
 
 _PLAN_SUMMARY_RE: Final[re.Pattern[str]] = re.compile(
