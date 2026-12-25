@@ -9,10 +9,6 @@ from typing import Any, Final
 from mcp import types
 
 from essay_writer.engine.fsm import compute_phase, resume_status
-from essay_writer.install.mac_handoff import (
-    mac_deliverables_dir,
-    recommended_mac_handoff_dir,
-)
 from essay_writer.mcp.common import (
     handle_roll_forward_request,
     legacy_next_step,
@@ -44,6 +40,7 @@ from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
     LOCAL_SUFFIXES,
     archive_module_direct,
+    lexical_allowed_local_delete_roots,
     normalize_version_target,
     parse_sequence_id,
     unarchive_module_direct,
@@ -263,14 +260,9 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
             else [item for item in local_paths_arg if isinstance(item, str)]
         )
         parsed_target = parse_sequence_id(target_seq_id) if target_seq_id else None
-        lexical_roots = [
-            sequence_dir(delete_module, parsed_target[1])
-            if parsed_target is not None
-            else essay_dir(delete_module)
-        ]
-        for mac_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
-            if mac_root is not None:
-                lexical_roots.append(mac_root)
+        lexical_roots = lexical_allowed_local_delete_roots(
+            delete_module, parsed_target[1] if parsed_target is not None else None
+        )
         for item in raw_items:
             _lp, lp_err = validate_lexical_local_delete_path(
                 item.strip(),

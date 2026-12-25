@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import posixpath
 import stat
 import sys
 from collections.abc import Sequence
@@ -89,7 +90,10 @@ def validate_optional_lexical_dir(
 
 
 def _lexical_posix_norm(path: Path) -> PurePosixPath:
-    text = os.path.normpath(str(path).replace("\\", "/"))
+    text = posixpath.normpath(str(path).replace("\\", "/"))
+    active_platform: str = sys.platform
+    if active_platform in {"win32", "darwin"}:
+        text = text.casefold()
     return PurePosixPath(text)
 
 

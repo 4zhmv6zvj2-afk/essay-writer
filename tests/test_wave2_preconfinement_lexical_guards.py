@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -16,7 +17,7 @@ from essay_writer.install import mac_handoff, setup
 from essay_writer.mcp import intake_upload
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace import sequence_handoff, vnext_projects
+from essay_writer.workspace import lexical_guards, sequence_handoff, vnext_projects
 
 BAD_LEXICAL_PATHS = (
     r"\\example\share\a.docx",
@@ -538,3 +539,32 @@ def test_sequence_handoff_export_excludes_private_diagnostics(
         assert not any(entry.casefold().endswith(f"/{name.casefold()}") for entry in names), (
             f"{name} leaked into handoff zip: {sorted(names)}"
         )
+
+
+def test_is_lexically_under_any_windows_backslashes_and_case(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    class _FakeNtPath:
+        @staticmethod
+        def normpath(p: str) -> str:
+            return str(p).replace("/", "\\")
+
+    class _FakeOs:
+        path = _FakeNtPath()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(os, name)
+
+    monkeypatch.setattr(lexical_guards, "os", _FakeOs())
+
+    root = Path(r"C:\Users\alice\Documents\Essay Bot")
+    inside = Path(r"C:\Users\alice\Documents\Essay Bot\MOD\draft.docx")
+    mixed_case = Path(r"c:\USERS\alice\DOCUMENTS\essay bot\mod\DRAFT.docx")
+    sibling = Path(r"C:\Users\alice\Documents\Essay Bot-example\draft.docx")
+
+    assert lexical_guards.is_lexically_under_any(inside, [root]) is True
+    assert lexical_guards.is_lexically_under_any(mixed_case, [root]) is True
+    assert lexical_guards.is_lexically_under_any(sibling, [root]) is False
+    assert lexical_guards.is_lexically_under_any(root, [root]) is False

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 from essay_writer.workspace.confirm import now
@@ -87,3 +88,45 @@ def verify_and_consume_delete_preview_ledger(
     except OSError:
         pass
     return True
+
+
+def chain_has_symlink(path: Path, root: Path) -> bool:
+    """True when root, any component from root to path, or path itself is a symlink or escapes root."""
+    if root.is_symlink() or path.is_symlink():
+        return True
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return True
+    if ".." in rel.parts:
+        return True
+    current = root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
+def owned_tree(path: Path, root: Path) -> Path | None:
+    """Return resolved path strictly inside root with zero symlink components, or None."""
+    if chain_has_symlink(path, root):
+        return None
+    try:
+        rel = path.relative_to(root)
+    except ValueError:
+        return None
+    if not rel.parts or not path.exists():
+        return None
+    resolved = path.resolve()
+    base = root.resolve()
+    if resolved == base or not resolved.is_relative_to(base):
+        return None
+    return resolved
+
+
+def remove_owned_tree(path: Path, root: Path) -> None:
+    """Delete a directory tree only when strictly confined inside root with zero symlinks."""
+    target = owned_tree(path, root)
+    if target is not None and target.is_dir():
+        shutil.rmtree(target)
