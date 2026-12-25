@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
@@ -487,28 +486,48 @@ def test_ui_writing_sheet_checks_store_is_plan_approved_directly(
 
 
 @pytest.mark.contract
-def test_docx_oxml_parser_disables_entities_and_dtd() -> None:
+def test_docx_oxml_parser_disables_entities_and_dtd(tmp_path: Path) -> None:
     import docx.oxml.parser as oxml_mod
+    from lxml import etree
 
-    src = inspect.getsource(oxml_mod)
-    assert "resolve_entities=False" in src
-    # lxml defaults load_dtd to False when not enabled; confirm it is never set True.
-    assert "load_dtd=True" not in src
-
-    # Behavioral check: internal and external entities must not expand.
+    # Behavioral check 1: internal entity must not expand.
     evil_internal = (
-        b'<!DOCTYPE r [<!ENTITY secret "EXPANDED">]>'
+        b'<!DOCTYPE r [<!ENTITY secret "EXPANDED_SENTINEL">]>'
         b'<w:t xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">&secret;</w:t>'
     )
     el = oxml_mod.parse_xml(evil_internal)
-    assert el.text != "EXPANDED"
+    assert "EXPANDED_SENTINEL" not in (el.text or "")
 
+    # Behavioral check 2: external SYSTEM entity pointing at a local file must not resolve.
+    secret_file = tmp_path / "xxe-secret.txt"
+    secret_token = "EXTERNAL_XXE_SENTINEL"
+    secret_file.write_text(secret_token, encoding="utf-8")
     evil_external = (
-        b'<!DOCTYPE r [<!ENTITY xxe SYSTEM "file:///etc/hosts">]>'
-        b'<w:t xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">&xxe;</w:t>'
-    )
+        f'<!DOCTYPE r [<!ENTITY xxe SYSTEM "{secret_file.as_uri()}">]>'
+        f'<w:t xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">&xxe;</w:t>'
+    ).encode()
     el_ext = oxml_mod.parse_xml(evil_external)
-    assert "localhost" not in (el_ext.text or "")
+    assert secret_token not in etree.tostring(el_ext, encoding="unicode")
+
+    # Behavioral check 3: external DTD must not load or supply default attributes/entities.
+    dtd_file = tmp_path / "evil.dtd"
+    dtd_token = "DTD_LOADED_SENTINEL"
+    dtd_file.write_text(
+        f'<!ATTLIST w:t injected CDATA "{dtd_token}">\n<!ENTITY dtdent "{dtd_token}">\n',
+        encoding="utf-8",
+    )
+    evil_dtd = (
+        f'<!DOCTYPE w:t SYSTEM "{dtd_file.as_uri()}">'
+        f'<w:t xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">&dtdent;</w:t>'
+    ).encode()
+    el_dtd = oxml_mod.parse_xml(evil_dtd)
+    serialized_dtd = etree.tostring(el_dtd, encoding="unicode")
+    assert dtd_token not in serialized_dtd
+    assert el_dtd.get("injected") is None
+
+    # Behavioral check 4: parser copy remains isolated from entity expansion too.
+    el_copy = etree.fromstring(evil_internal, oxml_mod.oxml_parser.copy())
+    assert "EXPANDED_SENTINEL" not in (el_copy.text or "")
 
     threat_model = (Path(__file__).resolve().parents[1] / "THREAT-MODEL.md").read_text(
         encoding="utf-8"
