@@ -33,8 +33,8 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.research import abstract_backfill, resolvers, safe_url
 from essay_writer.research import downloads as downloads_mod
-from essay_writer.research import resolvers, safe_url
 from essay_writer.research import search as search_mod
 from essay_writer.research.download_state import empty_download_state, save_download_state
 from essay_writer.research.search import essay_dig
@@ -515,7 +515,7 @@ def test_backfill_missing_abstracts_skips_off_and_fixture_modes(
     hits = [{"title": "Classic Paper", "doi": "10.1000/classic-1", "cited_by_count": 500}]
     for mode in ("off", "fixture"):
         monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
-        assert resolvers.backfill_missing_abstracts(hits) == 0
+        assert abstract_backfill.backfill_missing_abstracts(hits) == 0
         assert "abstract" not in hits[0]
         assert calls == []
 
@@ -593,7 +593,7 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
     # Budget = 5: Crossref(1) + Crossref(2)+S2(3) + Crossref(4)+S2(5) = 5 total! Over-cap untouched!
-    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5)
+    filled = abstract_backfill.backfill_missing_abstracts(hits, max_lookups=5)
     assert filled == 3
     assert len(seen_hosts) == 5
     for url, hosts in seen_hosts:
@@ -637,7 +637,9 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
             raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
         raise AssertionError(url)
 
-    filled_429 = resolvers.backfill_missing_abstracts(s2_hits, max_lookups=5, fetch_json=_fetch_429)
+    filled_429 = abstract_backfill.backfill_missing_abstracts(
+        s2_hits, max_lookups=5, fetch_json=_fetch_429
+    )
     assert filled_429 == 1
     assert s2_hits[1]["abstract"] == "Recovered from Crossref."
     # S2 was called ONCE (for p1 -> 429) and NEVER called again for p3!
@@ -980,10 +982,10 @@ def test_backfill_handles_errors_duplicate_dois_and_long_abstract_cap(
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
-    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5)
+    filled = abstract_backfill.backfill_missing_abstracts(hits, max_lookups=5)
     assert filled == 2  # Both duplicate-DOI copies populated from ONE Crossref fetch!
     assert "abstract" not in hits[0]
-    assert len(hits[1]["abstract"]) <= resolvers.MAX_ABSTRACT_CHARS
+    assert len(hits[1]["abstract"]) <= abstract_backfill.MAX_ABSTRACT_CHARS
     assert hits[1]["abstract"] == hits[2]["abstract"]
     assert "abstract" not in hits[3]
     # Calls: CR(timeout), S2(timeout -> RATE_COPY stops S2), CR(shared-classic), CR(bad-json; S2 skipped)
@@ -1061,7 +1063,9 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
                 return {"message": {"abstract": f"Abstract for paper {idx}."}}
         raise AssertionError(url)
 
-    filled = resolvers.backfill_missing_abstracts(hits, max_lookups=5, fetch_json=_parallel_cr)
+    filled = abstract_backfill.backfill_missing_abstracts(
+        hits, max_lookups=5, fetch_json=_parallel_cr
+    )
     assert filled == 5
     assert len(calls) == 5
     for idx in range(5):
@@ -1089,7 +1093,7 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
                 return {"abstract": "S2 abstract 2."}
         raise AssertionError(url)
 
-    prio_filled = resolvers.backfill_missing_abstracts(
+    prio_filled = abstract_backfill.backfill_missing_abstracts(
         prio_hits, max_lookups=4, fetch_json=_prio_fetch
     )
     assert prio_filled == 2
@@ -1101,7 +1105,7 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
     # 3. Wall-clock deadline_seconds caps slow waves cleanly and preserves already-fetched results.
     zero_hits = [{"title": "Skipped", "doi": "10.1000/zero-deadline", "cited_by_count": 100}]
     assert (
-        resolvers.backfill_missing_abstracts(
+        abstract_backfill.backfill_missing_abstracts(
             zero_hits,
             max_lookups=5,
             deadline_seconds=0.0,
@@ -1124,7 +1128,7 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
                 return {"message": {"abstract": f"Slow abstract {idx}."}}
         raise AssertionError(url)
 
-    slow_filled = resolvers.backfill_missing_abstracts(
+    slow_filled = abstract_backfill.backfill_missing_abstracts(
         slow_hits,
         max_lookups=5,
         deadline_seconds=0.08,
@@ -1136,3 +1140,24 @@ def test_backfill_missing_abstracts_wave_parallel_speedup_deadline_and_priority_
     for idx in range(slow_filled):
         assert slow_hits[idx]["abstract"] == f"Slow abstract {idx + 1}."
     assert "abstract" not in slow_hits[4]
+
+
+def test_abstract_backfill_fetch_one_refuses_unpinned_urls() -> None:
+    def _must_not_call(_url: str, _hosts: frozenset[str]) -> Any:
+        raise AssertionError("unpinned URL must not invoke fetch_json")
+
+    for bad_url in (
+        "https://evil.example.invalid/works/10.1000/x",
+        "https://api.crossref.org/other/10.1000/x",
+        "https://api.crossref.org/works/..%2fsecret",
+    ):
+        payload, rate_limited = abstract_backfill._backfill_fetch_one(
+            bad_url,
+            allowed_hosts=frozenset({"api.crossref.org"}),
+            path_prefix="/works/",
+            registry_name="Crossref",
+            extra_secrets=(),
+            fetch_json=_must_not_call,
+        )
+        assert payload is None
+        assert rate_limited is False

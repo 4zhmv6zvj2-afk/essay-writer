@@ -20,7 +20,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.mcp.schemas import WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
-from essay_writer.research import resolvers, safe_url
+from essay_writer.research import openalex_parse, resolvers, safe_url
 from essay_writer.store.sequence_db import SequenceStore
 
 
@@ -464,7 +464,7 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
     ]
     for hostile in hostile_cited_by_urls:
         assert (
-            resolvers._validated_openalex_cited_by_url(
+            openalex_parse.validated_openalex_cited_by_url(
                 hostile,
                 per_page=10,
                 api_key="oa-super-secret-token-7777",

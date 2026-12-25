@@ -18,8 +18,8 @@ from essay_writer.install import update
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.research import (
     min_sources,
+    openalex_parse,
     papers_to_download,
-    registry_parse,
     research,
     resolvers,
     saved_sources,
@@ -358,26 +358,26 @@ def test_papers_to_download_plan_text_titles_and_argument_overlap(workspace: Pat
 
 
 def test_resolvers_oa_url_unpaywall_and_merge_retraction(monkeypatch: pytest.MonkeyPatch) -> None:
-    """registry_parse.openalex_oa_url, unpaywall_lookup, and _merge_record preserve OA links and retractions."""
+    """openalex_parse.openalex_oa_url, unpaywall_lookup, and _merge_record preserve OA links and retractions."""
     assert (
-        registry_parse.openalex_oa_url(
+        openalex_parse.openalex_oa_url(
             {"best_oa_location": {"pdf_url": " https://example.org/a.pdf "}}
         )
         == "https://example.org/a.pdf"
     )
     assert (
-        registry_parse.openalex_oa_url(
+        openalex_parse.openalex_oa_url(
             {"best_oa_location": {"landing_page_url": "https://example.org/landing"}}
         )
         == "https://example.org/landing"
     )
     assert (
-        registry_parse.openalex_oa_url(
+        openalex_parse.openalex_oa_url(
             {"primary_location": {"landing_page_url": "https://example.org/primary"}}
         )
         == "https://example.org/primary"
     )
-    assert registry_parse.openalex_oa_url({}) is None
+    assert openalex_parse.openalex_oa_url({}) is None
 
     assert resolvers.unpaywall_lookup("", "student@example.org") is None
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "fixture")

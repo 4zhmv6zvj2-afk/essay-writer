@@ -10,7 +10,7 @@ import pytest
 from essay_writer.domain.ir import EvidenceCatalog, EvidenceRecord, ManuscriptIR
 from essay_writer.domain.manuscript_codec import parse_section_markdown
 from essay_writer.engine.gates import run_unified_gates
-from essay_writer.research import resolvers, search
+from essay_writer.research import abstract_backfill, resolvers, search
 from essay_writer.research.saved_sources import _present_entry
 from essay_writer.research.sources import is_retracted_source
 from essay_writer.word.render import render_word
@@ -416,7 +416,9 @@ def test_cross_registry_retraction_and_fail_safe_or_invariants(
             backfill_calls.append(url)
             return {"message": {"abstract": "Should never be fetched."}}
 
-        filled = resolvers.backfill_missing_abstracts(backfill_hits, fetch_json=record_backfill)
+        filled = abstract_backfill.backfill_missing_abstracts(
+            backfill_hits, fetch_json=record_backfill
+        )
         assert filled == 0
         assert backfill_calls == []
     finally:

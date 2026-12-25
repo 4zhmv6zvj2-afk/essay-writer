@@ -46,6 +46,7 @@ from essay_writer.model_contract import (
 )
 from essay_writer.research import min_sources as _min_sources
 from essay_writer.research import safe_url, search_cards, search_helpers
+from essay_writer.research.abstract_backfill import backfill_missing_abstracts
 from essay_writer.research.downloads import call_in_context, run_downloads
 from essay_writer.research.min_sources import (
     ASK_QUESTION,
@@ -58,9 +59,15 @@ from essay_writer.research.min_sources import (
     saved_upload_records,
     work_key,
 )
-from essay_writer.research.oa_links import (
-    extract_openalex_oa_urls,
-    extract_unpaywall_oa_urls,
+from essay_writer.research.oa_links import extract_unpaywall_oa_urls
+from essay_writer.research.openalex_parse import (
+    OPENALEX_MAX_TOPIC_CHARS,
+    openalex_abstract_from_index,
+    openalex_authors,
+    openalex_biblio_fields,
+    openalex_cited_by_count,
+    openalex_oa_urls,
+    openalex_primary_topic,
 )
 from essay_writer.research.registry_parse import (
     NON_PUBLIC_ADDRESS_RE,
@@ -68,7 +75,6 @@ from essay_writer.research.registry_parse import (
     pinned_hosts_for_url,
 )
 from essay_writer.research.resolvers import (
-    backfill_missing_abstracts,
     openalex_api_key,
     resolver_mode,
     unpaywall_doi_url,
@@ -115,7 +121,6 @@ from essay_writer.workspace.paths import (
     work_dir,
 )
 
-_abstract_from_index = search_helpers.abstract_from_index
 _abstract_hits = search_helpers.abstract_hits
 _biblio_text = search_helpers.biblio_text
 _compact_slot_hit = search_helpers.compact_slot_hit
@@ -341,52 +346,6 @@ def _hit(
     )
 
 
-def _copy_openalex_biblio(hit: dict[str, Any], work: dict[str, Any]) -> None:
-    """Keep official OpenAlex journal, volume, issue, and pages. Missing fields stay off."""
-    primary = work.get("primary_location")
-    if isinstance(primary, dict):
-        source_info = primary.get("source")
-        if isinstance(source_info, dict):
-            journal = _biblio_text(source_info.get("display_name"))
-            if journal:
-                hit["journal"] = journal
-    biblio = work.get("biblio")
-    if isinstance(biblio, dict):
-        volume = _biblio_text(biblio.get("volume"))
-        if volume:
-            hit["volume"] = volume
-        issue = _biblio_text(biblio.get("issue"))
-        if issue:
-            hit["issue"] = issue
-        first = _biblio_text(biblio.get("first_page"))
-        last = _biblio_text(biblio.get("last_page"))
-        if first and last and first != last:
-            hit["pages"] = f"{first}-{last}"
-        elif first:
-            hit["pages"] = first
-
-
-def _copy_openalex_urls(hit: dict[str, Any], work: dict[str, Any]) -> None:
-    """Keep official open-access and PDF URLs plus ordered OA mirror fallbacks."""
-    access = work.get("open_access")
-    if isinstance(access, dict):
-        oa_url = _clean_remote_url(access.get("oa_url"))
-        if oa_url:
-            hit["oa_url"] = oa_url
-    best = work.get("best_oa_location")
-    if isinstance(best, dict):
-        pdf_url = _clean_remote_url(best.get("pdf_url"))
-        if pdf_url:
-            hit["pdf_url"] = pdf_url
-    mirrors = [
-        cleaned
-        for raw_url in extract_openalex_oa_urls(work, limit=5)
-        if (cleaned := _clean_remote_url(raw_url))
-    ]
-    if mirrors:
-        hit["oa_urls"] = mirrors
-
-
 def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
     if resolver_mode() == "off":
         return {"called": False, "skipped": "resolvers-off", "hits": []}
@@ -414,37 +373,38 @@ def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
         return {"called": True, "hits": [], "miss": "openalex"}
     results = payload.get("results") or []
     row_count = len(results) if isinstance(results, list) else 0
+    active_secrets = [secret for secret in _active_lookup_secrets() if len(secret) >= 4]
     hits: list[dict[str, Any]] = []
     for work in results[:MAX_SEARCH_RESULTS] if isinstance(results, list) else []:
         if not isinstance(work, dict):
             continue
-        authorships = work.get("authorships") or []
-        authors = []
-        if isinstance(authorships, list):
-            for item in authorships:
-                if isinstance(item, dict):
-                    authors.append(item.get("author") or {})
+        authors = openalex_authors(work, extra_secrets=active_secrets)
         hit = _hit(
             work.get("title"), work.get("publication_year"), work.get("doi"), authors, "openalex"
         )
         if hit:
             if is_retracted_source(work):
                 hit["retracted"] = True
-            raw_cited = work.get("cited_by_count")
-            if isinstance(raw_cited, int) and not isinstance(raw_cited, bool) and raw_cited >= 0:
+            raw_cited = openalex_cited_by_count(work)
+            if raw_cited is not None:
                 hit["cited_by_count"] = raw_cited
-            raw_topic = work.get("primary_topic")
-            if isinstance(raw_topic, dict):
-                topic_name = raw_topic.get("display_name")
-                if isinstance(topic_name, str):
-                    cleaned_topic = _redact_remote_detail(strip_jats_html(topic_name))[:120].strip()
-                    if cleaned_topic:
-                        hit["primary_topic"] = cleaned_topic
-            abstract = _abstract_from_index(work.get("abstract_inverted_index"))
-            if abstract and not is_placeholder_abstract(abstract):
-                hit["abstract"] = _redact_remote_detail(abstract)[:MAX_ABSTRACT_CHARS]
-            _copy_openalex_urls(hit, work)
-            _copy_openalex_biblio(hit, work)
+            cleaned_topic = openalex_primary_topic(
+                work,
+                max_chars=OPENALEX_MAX_TOPIC_CHARS,
+                extra_secrets=active_secrets,
+            )
+            if cleaned_topic:
+                hit["primary_topic"] = cleaned_topic
+            abstract = openalex_abstract_from_index(
+                work.get("abstract_inverted_index"),
+                max_chars=MAX_ABSTRACT_CHARS,
+                extra_secrets=active_secrets,
+                drop_placeholder=True,
+            )
+            if abstract:
+                hit["abstract"] = abstract
+            hit.update(openalex_oa_urls(work, limit=5, extra_secrets=active_secrets))
+            hit.update(openalex_biblio_fields(work, extra_secrets=active_secrets))
             hits.append(hit)
     body: dict[str, Any] = {"called": True, "hits": hits, "row_count": row_count}
     meta_value = payload.get("meta")

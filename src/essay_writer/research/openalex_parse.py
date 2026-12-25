@@ -1,0 +1,374 @@
+"""Canonical OpenAlex work parsing, OA link extraction, and pinned-URL validation."""
+
+from __future__ import annotations
+
+import html
+import re
+import urllib.parse
+from collections.abc import Mapping, Sequence
+from typing import Any, Final
+
+from camp_cite import page_value_kind
+from essay_writer.diagnostics import redaction
+from essay_writer.domain.source_relevance import (
+    is_placeholder_abstract,
+    sanitize_evidence_text,
+    strip_jats_html,
+)
+from essay_writer.research import safe_url
+from essay_writer.research.oa_links import extract_openalex_oa_urls
+from essay_writer.research.registry_check import (
+    OPENALEX_ALLOWED_HOSTS,
+    is_pinned_registry_url,
+)
+from essay_writer.research.registry_parse import (
+    MAX_REGISTRY_CONTRIBUTORS,
+    MAX_REGISTRY_FIELD_CHARS,
+    MAX_REGISTRY_NAME_CHARS,
+    MAX_REGISTRY_TITLE_CHARS,
+    clean_registry_str,
+    extract_capped_contributors,
+    first_clean_str,
+    scrub_registry_text,
+    year_int,
+)
+from essay_writer.research.search_helpers import MAX_ABSTRACT_CHARS
+from essay_writer.research.sources import canonical_doi, is_retracted_source
+
+OPENALEX_MAX_ABSTRACT_WORDS: Final[int] = 2_000
+OPENALEX_MAX_ABSTRACT_WORD_LEN: Final[int] = 200
+OPENALEX_MAX_TOPIC_CHARS: Final[int] = 120
+DEFAULT_OPENALEX_WORK_SELECT: Final[str] = (
+    "id,doi,title,publication_year,cited_by_count,authorships,"
+    "primary_location,locations,primary_topic,open_access,best_oa_location,"
+    "is_retracted,abstract_inverted_index"
+)
+_HTTP_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https"})
+
+
+def is_pinned_openalex_url(url: str) -> bool:
+    """Return True when ``url`` is pinned strictly to HTTPS ``api.openalex.org/works``."""
+    return is_pinned_registry_url(url, allowed_hosts=OPENALEX_ALLOWED_HOSTS, path_prefix="/works")
+
+
+def validated_openalex_cited_by_url(
+    raw_url: object,
+    *,
+    per_page: int,
+    api_key: str | None,
+    select: str = DEFAULT_OPENALEX_WORK_SELECT,
+) -> str | None:
+    """Validate and rebuild an OpenAlex ``cited_by_api_url`` pinned to ``api.openalex.org``."""
+    if not isinstance(raw_url, str) or not is_pinned_openalex_url(raw_url):
+        return None
+    parsed = urllib.parse.urlsplit(raw_url.strip())
+    cites_filter = ""
+    for key, value in urllib.parse.parse_qsl(parsed.query, keep_blank_values=False):
+        if key == "filter" and value.strip():
+            cites_filter = value.strip()
+            break
+    if not cites_filter:
+        return None
+    params: dict[str, Any] = {
+        "filter": cites_filter,
+        "sort": "cited_by_count:desc",
+        "per-page": per_page,
+        "select": select,
+    }
+    if api_key:
+        params["api_key"] = api_key
+    rebuilt = f"https://api.openalex.org{parsed.path}?" + urllib.parse.urlencode(params)
+    if len(rebuilt) > safe_url.MAX_URL_LENGTH:
+        return None
+    return rebuilt
+
+
+def _is_safe_oa_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> bool:
+    if not isinstance(raw, str):
+        return False
+    cleaned = raw.strip()
+    if not cleaned or len(cleaned) > safe_url.MAX_URL_LENGTH:
+        return False
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        return False
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+        _ = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme.casefold() not in _HTTP_SCHEMES:
+        return False
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return False
+    secrets = [item for item in extra_secrets if item]
+    folded = cleaned.casefold()
+    for secret in secrets:
+        if secret in cleaned:
+            return False
+        if len(secret) >= 4:
+            encoded = (
+                secret,
+                urllib.parse.quote(secret, safe=""),
+                urllib.parse.quote_plus(secret),
+            )
+            if any(variant in cleaned or variant.casefold() in folded for variant in encoded):
+                return False
+    return redaction.scrub_preserving_paths(cleaned, secrets) == cleaned
+
+
+def openalex_oa_pdf_url(
+    work: Mapping[str, Any],
+    *,
+    extra_secrets: Sequence[str] = (),
+    limit: int = 5,
+) -> str | None:
+    """Return the highest-priority safe OpenAlex OA URL, delegating to ``oa_links``."""
+    return next(
+        (
+            candidate
+            for candidate in extract_openalex_oa_urls(work, limit=limit)
+            if _is_safe_oa_url(candidate, extra_secrets=extra_secrets)
+        ),
+        None,
+    )
+
+
+def openalex_oa_urls(
+    work: Mapping[str, Any],
+    *,
+    limit: int = 5,
+    extra_secrets: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Extract ``oa_url``, ``pdf_url``, and ranked ``oa_urls`` mirrors from an OpenAlex work."""
+    out: dict[str, Any] = {}
+    for container, src_key, dst_key in (
+        (work.get("open_access"), "oa_url", "oa_url"),
+        (work.get("best_oa_location"), "pdf_url", "pdf_url"),
+    ):
+        if isinstance(container, Mapping) and _is_safe_oa_url(
+            raw_url := container.get(src_key), extra_secrets=extra_secrets
+        ):
+            out[dst_key] = str(raw_url).strip()
+    mirrors = [
+        candidate
+        for candidate in extract_openalex_oa_urls(work, limit=limit)
+        if _is_safe_oa_url(candidate, extra_secrets=extra_secrets)
+    ]
+    if mirrors:
+        out["oa_urls"] = mirrors
+    return out
+
+
+def openalex_oa_url(work: Mapping[str, Any]) -> str | None:
+    """Free-PDF address via ``oa_links``, falling back to ``primary_location.landing_page_url``."""
+    oa_candidates = extract_openalex_oa_urls(work, limit=1)
+    if oa_candidates:
+        return oa_candidates[0]
+    primary = work.get("primary_location")
+    if isinstance(primary, Mapping):
+        landing = primary.get("landing_page_url")
+        if isinstance(landing, str) and landing.strip():
+            return landing.strip()
+    return None
+
+
+def openalex_abstract_from_index(
+    index: object,
+    *,
+    max_words: int = OPENALEX_MAX_ABSTRACT_WORDS,
+    max_word_len: int = OPENALEX_MAX_ABSTRACT_WORD_LEN,
+    max_chars: int = MAX_ABSTRACT_CHARS,
+    extra_secrets: Sequence[str] = (),
+    drop_placeholder: bool = False,
+) -> str:
+    """Rebuild an OpenAlex abstract from its inverted index with markup and secret scrubbing."""
+    if not isinstance(index, Mapping) or not index:
+        return ""
+    placed: list[tuple[int, str]] = []
+    for word, positions in index.items():
+        if not isinstance(word, str) or not word.strip() or not isinstance(positions, list):
+            continue
+        clean_word = html.unescape(word.strip())[:max_word_len].strip()
+        if not clean_word:
+            continue
+        for pos in positions:
+            if isinstance(pos, bool) or not isinstance(pos, int) or pos < 0:
+                continue
+            placed.append((pos, clean_word))
+            if len(placed) >= max_words:
+                break
+        if len(placed) >= max_words:
+            break
+    if not placed:
+        return ""
+    placed.sort(key=lambda item: item[0])
+    rebuilt = strip_jats_html(" ".join(word for _pos, word in placed))
+    rebuilt = re.sub(r"\s+", " ", rebuilt)[:max_chars].strip()
+    if not rebuilt:
+        return ""
+    scrubbed = scrub_registry_text(rebuilt, extra_secrets=extra_secrets)[:max_chars].strip()
+    if drop_placeholder and is_placeholder_abstract(scrubbed):
+        return ""
+    return scrubbed
+
+
+def _clean_text(
+    raw: object, max_chars: int = MAX_REGISTRY_NAME_CHARS, *, strip: bool = False
+) -> str:
+    return clean_registry_str(raw, max_chars=max_chars, strip_markup=strip)
+
+
+def openalex_author_entry(item: Mapping[str, Any], *, extra_secrets: Sequence[str] = ()) -> str:
+    """Extract and sanitize one author display name from an OpenAlex authorship entry."""
+    author = item.get("author")
+    name = ""
+    if isinstance(author, Mapping):
+        name = _clean_text(author.get("display_name") or author.get("name"), strip=True)
+        if not name:
+            given = _clean_text(author.get("given"), strip=True)
+            family = _clean_text(author.get("family"), strip=True)
+            name = (f"{given} {family}" if given and family else (family or given))[
+                :MAX_REGISTRY_NAME_CHARS
+            ].rstrip()
+    elif isinstance(author, str):
+        name = _clean_text(author, strip=True)
+    if not name:
+        name = _clean_text(item.get("raw_author_name"), strip=True)
+    return scrub_registry_text(name, extra_secrets=extra_secrets) if name else ""
+
+
+def openalex_authors(
+    work: Mapping[str, Any],
+    *,
+    limit: int = MAX_REGISTRY_CONTRIBUTORS,
+    preserve_last: bool = True,
+    extra_secrets: Sequence[str] = (),
+) -> list[str]:
+    """Extract sanitized author names from an OpenAlex work payload."""
+    if preserve_last:
+        return extract_capped_contributors(
+            work.get("authorships"),
+            lambda item: openalex_author_entry(item, extra_secrets=extra_secrets),
+            limit=limit,
+        )
+    raw = work.get("authorships")
+    if not isinstance(raw, list) or limit <= 0:
+        return []
+    names: list[str] = []
+    for item in raw:
+        if isinstance(item, Mapping) and (
+            cleaned := openalex_author_entry(item, extra_secrets=extra_secrets)
+        ):
+            names.append(cleaned)
+            if len(names) >= limit:
+                break
+    return names
+
+
+def openalex_journal(work: Mapping[str, Any], *, extra_secrets: Sequence[str] = ()) -> str | None:
+    """Extract the sanitized primary journal/venue name from an OpenAlex work payload."""
+    primary = work.get("primary_location")
+    source_info = primary.get("source") if isinstance(primary, Mapping) else None
+    if not isinstance(source_info, Mapping):
+        return None
+    cleaned = _clean_text(source_info.get("display_name"), MAX_REGISTRY_FIELD_CHARS, strip=True)
+    return (scrub_registry_text(cleaned, extra_secrets=extra_secrets) or None) if cleaned else None
+
+
+def _biblio_value(raw: object, *, extra_secrets: Sequence[str] = ()) -> str:
+    if isinstance(raw, bool) or raw is None:
+        return ""
+    cleaned = _clean_text(str(raw) if isinstance(raw, int) else raw, strip=True)
+    return scrub_registry_text(cleaned, extra_secrets=extra_secrets) if cleaned else ""
+
+
+def openalex_biblio_fields(
+    work: Mapping[str, Any], *, extra_secrets: Sequence[str] = ()
+) -> dict[str, str]:
+    """Extract sanitized ``journal``, ``volume``, ``issue``, and ``pages`` from an OpenAlex work."""
+    out: dict[str, str] = {}
+    if journal := openalex_journal(work, extra_secrets=extra_secrets):
+        out["journal"] = journal
+    biblio = work.get("biblio")
+    if isinstance(biblio, Mapping):
+        for key in ("volume", "issue"):
+            if val := _biblio_value(biblio.get(key), extra_secrets=extra_secrets):
+                out[key] = val
+        first_s = _biblio_value(biblio.get("first_page"), extra_secrets=extra_secrets)
+        last_s = _biblio_value(biblio.get("last_page"), extra_secrets=extra_secrets)
+        page_val = (
+            f"{first_s}-{last_s}"
+            if (first_s and last_s and first_s != last_s)
+            else (first_s or last_s)
+        )
+        if page_val:
+            out["pages"] = page_val
+    return out
+
+
+def openalex_cited_by_count(work: Mapping[str, Any]) -> int | None:
+    """Return a non-negative integer citation count, or ``None`` when absent or invalid."""
+    raw = work.get("cited_by_count")
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0 else None
+
+
+def openalex_primary_topic(
+    work: Mapping[str, Any],
+    *,
+    max_chars: int = OPENALEX_MAX_TOPIC_CHARS,
+    extra_secrets: Sequence[str] = (),
+) -> str:
+    """Extract and sanitize ``primary_topic`` (dict ``display_name`` or plain string)."""
+    raw = work.get("primary_topic")
+    topic_name: object = raw.get("display_name") if isinstance(raw, Mapping) else raw
+    if not isinstance(topic_name, str) or not topic_name.strip():
+        return ""
+    return sanitize_evidence_text(
+        scrub_registry_text(topic_name, extra_secrets=extra_secrets), max_chars=max_chars
+    )
+
+
+def record_from_openalex_work(work: Mapping[str, Any]) -> dict[str, Any]:
+    """Convert an OpenAlex work payload into a normalized lookup record."""
+    record: dict[str, Any] = {}
+    if doi := canonical_doi(_clean_text(work.get("doi"), MAX_REGISTRY_FIELD_CHARS)):
+        record["doi"] = doi
+    if title := (
+        _clean_text(work.get("title"), MAX_REGISTRY_TITLE_CHARS, strip=True)
+        or _clean_text(work.get("display_name"), MAX_REGISTRY_TITLE_CHARS, strip=True)
+    ):
+        record["title"] = title
+    if authors := openalex_authors(work):
+        record["authors"] = authors
+    if raw_type := (_clean_text(work.get("type_crossref")) or _clean_text(work.get("type"))):
+        record["source_type"] = raw_type
+    if pub_date := _clean_text(work.get("publication_date")):
+        record["published_date"] = pub_date
+    pub_year = year_int(work.get("publication_year"))
+    if pub_year is not None and 1000 <= pub_year <= 2100:
+        record["year"] = str(pub_year)
+    biblio = openalex_biblio_fields(work)
+    if biblio.get("journal"):
+        record["container"] = biblio["journal"]
+    for key in ("volume", "issue"):
+        if biblio.get(key):
+            record[key] = biblio[key]
+    if page_val := biblio.get("pages"):
+        record["article_number" if page_value_kind(page_val) == "article" else "pages"] = page_val
+    primary = work.get("primary_location")
+    source = primary.get("source") if isinstance(primary, Mapping) else None
+    if isinstance(source, Mapping):
+        if short_name := _clean_text(source.get("abbreviated_title"), strip=True):
+            record["container_title_short"] = short_name
+        issn_val = _clean_text(source.get("issn_l")) or first_clean_str(
+            source.get("issn"), max_chars=MAX_REGISTRY_NAME_CHARS
+        )
+        if issn_val:
+            record["issn"] = issn_val
+        if host_org := _clean_text(source.get("host_organization_name"), strip=True):
+            record["publisher"] = host_org
+    if oa_url := _clean_text(openalex_oa_url(work), MAX_REGISTRY_TITLE_CHARS):
+        record["url"] = oa_url
+    if is_retracted_source(work):
+        record["retracted"] = "true"
+    return record

@@ -24,7 +24,7 @@ from essay_writer.engine import evidence_verify
 from essay_writer.engine.gates import run_unified_gates
 from essay_writer.engine.research_ops import ResearchProviders, save_verified_evidence
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
-from essay_writer.research import resolvers, safe_url
+from essay_writer.research import openalex_parse, resolvers, safe_url
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
 
@@ -380,14 +380,14 @@ def test_two_registry_scrubs_secrets_and_snowball_oa_pdf_rejects_embedded_email(
     assert fake_bearer not in joined
     assert "[redacted]" in joined
 
-    # _snowball_oa_pdf_url rejects URLs carrying embedded emails or secret query params
+    # openalex_oa_pdf_url rejects URLs carrying embedded emails or secret query params
     clean_work = {"best_oa_location": {"pdf_url": "https://example.org/clean-paper.pdf"}}
-    assert resolvers._snowball_oa_pdf_url(clean_work) == "https://example.org/clean-paper.pdf"
+    assert openalex_parse.openalex_oa_pdf_url(clean_work) == "https://example.org/clean-paper.pdf"
 
     email_work = {
         "best_oa_location": {"pdf_url": "https://example.org/paper.pdf?contact=alice@example.org"}
     }
-    assert resolvers._snowball_oa_pdf_url(email_work) is None
+    assert openalex_parse.openalex_oa_pdf_url(email_work) is None
 
     token_work = {
         "best_oa_location": {
@@ -395,7 +395,8 @@ def test_two_registry_scrubs_secrets_and_snowball_oa_pdf_rejects_embedded_email(
         }
     }
     assert (
-        resolvers._snowball_oa_pdf_url(token_work, extra_secrets=("oa-secret-token-9999",)) is None
+        openalex_parse.openalex_oa_pdf_url(token_work, extra_secrets=("oa-secret-token-9999",))
+        is None
     )
 
 

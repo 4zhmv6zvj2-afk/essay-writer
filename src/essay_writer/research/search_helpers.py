@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
@@ -31,8 +30,6 @@ from essay_writer.research.sources import (
 from essay_writer.workspace.durable import replace_text
 from essay_writer.workspace.paths import module_code, uploads_dir
 
-MAX_ABSTRACT_WORDS: Final[int] = 2000
-MAX_ABSTRACT_WORD_LEN: Final[int] = 200
 MAX_ABSTRACT_CHARS: Final[int] = 20_000
 MAX_SAVED_ABSTRACTS: Final[int] = 20
 HIT_TEXT_FIELDS: Final[tuple[str, ...]] = (
@@ -65,35 +62,6 @@ def biblio_text(value: object) -> str:
     if isinstance(value, str):
         return debug_log.scrub(strip_jats_html(value))
     return ""
-
-
-def abstract_from_index(index: object) -> str:
-    """Rebuild an OpenAlex abstract from its inverted index, stripping markup and negative spots."""
-    if not isinstance(index, dict) or not index:
-        return ""
-    placed: list[tuple[int, str]] = []
-    for word, spots in index.items():
-        if not isinstance(word, str) or not word.strip() or not isinstance(spots, list):
-            continue
-        clean_word = word.strip()[:MAX_ABSTRACT_WORD_LEN].strip()
-        if not clean_word:
-            continue
-        for spot in spots:
-            if isinstance(spot, bool) or not isinstance(spot, int) or spot < 0:
-                continue
-            placed.append((spot, clean_word))
-            if len(placed) >= MAX_ABSTRACT_WORDS:
-                break
-        if len(placed) >= MAX_ABSTRACT_WORDS:
-            break
-    if not placed:
-        return ""
-    placed.sort(key=lambda item: item[0])
-    rebuilt = strip_jats_html(" ".join(word for _spot, word in placed))
-    rebuilt = re.sub(r"\s+", " ", rebuilt)[:MAX_ABSTRACT_CHARS].strip()
-    if is_placeholder_abstract(rebuilt):
-        return ""
-    return rebuilt
 
 
 def _extract_author_entry(author: object) -> str:
