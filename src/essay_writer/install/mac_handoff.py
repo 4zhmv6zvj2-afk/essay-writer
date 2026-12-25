@@ -20,6 +20,18 @@ from typing import Any
 from essay_writer.install import host_env
 from essay_writer.install import quarantine as _quarantine
 from essay_writer.install.host_env import internal_volume, under
+from essay_writer.install.mac_handoff_paths import (
+    SYSTEM_EXACT_ROOTS as _SYSTEM_EXACT_ROOTS,
+)
+from essay_writer.install.mac_handoff_paths import (
+    SYSTEM_TREE_ROOTS as _SYSTEM_TREE_ROOTS,
+)
+from essay_writer.install.mac_handoff_paths import (
+    resolve_allowed_roots,
+)
+from essay_writer.install.mac_handoff_paths import (
+    under_ws_or_kb1 as _under_ws_or_kb1,
+)
 from essay_writer.prompt_loader import text
 from essay_writer.store.sequence_db import is_recorded_compiled_deliverable
 from essay_writer.student_voice import say
@@ -27,7 +39,6 @@ from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace import setup_store
 from essay_writer.workspace.durable import (
     RepoSaveRefused,
-    is_allowed_os_link,
     is_link,
     refuse_repo_write,
     replace_bytes,
@@ -42,6 +53,7 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
+from essay_writer.workspace.paths import has_symlink_ancestor as _has_symlink_ancestor
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"
@@ -62,30 +74,6 @@ KNOWN_MAC_DELIVERABLE_NAMES = (
 DELIVERABLE_SUFFIXES = frozenset({".docx", ".zip"})
 MAX_DELIVERABLE_BYTES = 200 * 1024 * 1024
 _READ_CHUNK_BYTES = 64 * 1024
-_SYSTEM_EXACT_ROOTS = (
-    Path("/"),
-    Path("/", "tmp"),
-    Path("/", "var"),
-    Path("/", "var", "tmp"),
-    Path("/", "Applications"),
-    Path("/", "Library"),
-    Path("/", "opt"),
-    Path("/", "root"),
-    Path("/", "Users"),
-    Path("/", "home"),
-)
-_SYSTEM_TREE_ROOTS = (
-    Path("/", "etc"),
-    Path("/", "private", "etc"),
-    Path("/", "System"),
-    Path("/", "usr"),
-    Path("/", "bin"),
-    Path("/", "sbin"),
-    Path("/", "dev"),
-    Path("/", "proc"),
-    Path("/", "sys"),
-    Path("/", "boot"),
-)
 
 MAC_RESIDUAL = (
     "No Mac folder is available. Set ESSAY_WRITER_MAC_DIR to a folder on the Mac. "
@@ -351,23 +339,6 @@ def choose_mac_handoff(
     return result
 
 
-def _has_symlink_ancestor(path: Path) -> bool:
-    """True if ``path`` or any ancestor (ignoring OS ancestor links) is a symlink or junction."""
-    leaf = path
-    cur = leaf
-    while True:
-        is_ancestor = cur != leaf
-        try:
-            if is_link(cur) and not (is_ancestor and is_allowed_os_link(cur)):
-                return True
-        except OSError:
-            return True
-        if cur.parent == cur:
-            break
-        cur = cur.parent
-    return False
-
-
 def _validate_mac_handoff_dir(
     folder: Path,
     *,
@@ -463,14 +434,7 @@ def _validate_mac_handoff_dir(
             if resolved == sub_resolved or resolved.is_relative_to(sub_resolved):
                 return "Choose a Mac handoff folder outside the essay workspace."
     if confine_to_handoff_root:
-        allowed_roots: list[Path] = []
-        for cand_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
-            if cand_root is None:
-                continue
-            try:
-                allowed_roots.append(cand_root.expanduser().resolve())
-            except OSError:
-                continue
+        allowed_roots = _allowed_mac_handoff_roots()
         if not allowed_roots or not any(
             resolved == root or resolved.is_relative_to(root) for root in allowed_roots
         ):
@@ -736,13 +700,8 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         return
     if internal_volume(resolved):
         return
-    for root in (workspace_root(), kb1_root()):
-        try:
-            base = root.resolve()
-        except OSError:
-            base = root
-        if resolved == base or resolved.is_relative_to(base):
-            return
+    if _under_ws_or_kb1(resolved):
+        return
     path = mac_deliverables_record(essay_id)
     try:
         refuse_repo_write(path)
@@ -767,7 +726,17 @@ def remember_mac_deliverable(source: Path, target: Path) -> None:
         return
 
 
-def _safe_mac_candidate(raw: str) -> str | None:
+def _allowed_mac_handoff_roots(
+    *, mac_dir_fn: Callable[[], Path | None] | None = None
+) -> list[Path]:
+    return resolve_allowed_roots(
+        ((mac_dir_fn or mac_deliverables_dir)(), recommended_mac_handoff_dir())
+    )
+
+
+def _safe_mac_candidate(
+    raw: str, *, mac_dir_fn: Callable[[], Path | None] | None = None
+) -> str | None:
     raw_text = raw.strip()
     if not raw_text or "\x00" in raw_text:
         return None
@@ -782,10 +751,14 @@ def _safe_mac_candidate(raw: str) -> str | None:
         return None
     try:
         resolved = expanded.resolve()
-        for root in (workspace_root(), kb1_root()):
-            if resolved == root.resolve() or resolved.is_relative_to(root.resolve()):
-                return None
     except OSError:
+        return None
+    if _under_ws_or_kb1(resolved):
+        return None
+    allowed_roots = _allowed_mac_handoff_roots(mac_dir_fn=mac_dir_fn)
+    if not allowed_roots or not any(
+        resolved != root and resolved.is_relative_to(root) for root in allowed_roots
+    ):
         return None
     return raw_text
 
@@ -816,7 +789,7 @@ def sequence_mac_candidates(
         if isinstance(paths, list):
             for item in paths:
                 if isinstance(item, str):
-                    safe = _safe_mac_candidate(item)
+                    safe = _safe_mac_candidate(item, mac_dir_fn=mac_dir_fn)
                     if safe is not None:
                         add(safe)
     folder = sequence_mac_deliverables_dir(essay_id, mac_dir_fn=mac_dir_fn)
@@ -828,7 +801,9 @@ def sequence_mac_candidates(
         if not base.is_absolute():
             base = base.resolve()
         for name in (f"{essay_id}.docx", *KNOWN_MAC_DELIVERABLE_NAMES):
-            add(str(base / name))
+            safe = _safe_mac_candidate(str(base / name), mac_dir_fn=mac_dir_fn)
+            if safe is not None:
+                add(safe)
     return found
 
 

@@ -61,10 +61,10 @@ from essay_writer.workspace.paths import (
     is_archived,
     module_code,
     refuse_absolute_symlink_chain,
-    refuse_system_source_path,
     resolve_upload_source_path,
     validate_windows_safe_segment,
 )
+from essay_writer.workspace.system_paths import refuse_system_source_path
 
 _UNSAFE_STEM_RE: Final[re.Pattern[str]] = re.compile(r"[^A-Za-z0-9._-]+")
 _MULTI_HYPHEN_RE: Final[re.Pattern[str]] = re.compile(r"-{2,}")

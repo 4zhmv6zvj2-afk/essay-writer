@@ -21,6 +21,7 @@ from typing import Any, Final
 
 from essay_writer.workspace import durable as _durable
 from essay_writer.workspace import paths as _paths
+from essay_writer.workspace.system_paths import is_windows_drive_prefix, strip_win_device_prefix
 
 SETUP_SENSITIVE_FILES = frozenset({"setup.json", "setup.secrets.json"})
 IGNORE_SETUP_SECRETS_ENV: Final[str] = "ESSAY_WRITER_IGNORE_SETUP_SECRETS"
@@ -434,26 +435,23 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
         parent_name = user_docs_raw.parent.name.casefold()
         if parent_name == "onedrive" or parent_name.startswith("onedrive - "):
             blocked_roots.append(user_docs_raw.parent)
-        cand_stripped, cand_unc = _paths._strip_win_device_prefix(str(app_parent.expanduser()))
+
+        def _is_win(wp: PureWindowsPath, unc: bool) -> bool:
+            return unc or wp.drive.startswith("\\\\") or is_windows_drive_prefix(wp.drive)
+
+        cand_stripped, cand_unc = strip_win_device_prefix(str(app_parent.expanduser()))
         cand_win = PureWindowsPath(ntpath.normpath(cand_stripped))
-        cand_is_win = (
-            cand_unc
-            or cand_win.drive.startswith("\\\\")
-            or (len(cand_win.drive) == 2 and cand_win.drive[1] == ":")
-        )
+        cand_is_win = _is_win(cand_win, cand_unc)
         for blocked_raw in blocked_roots:
             blocked_resolved = blocked_raw.resolve()
             if resolved == blocked_resolved or resolved.is_relative_to(blocked_resolved):
                 return False
             if sys.platform == "win32" and cand_is_win:
-                root_stripped, root_unc = _paths._strip_win_device_prefix(str(blocked_raw))
+                root_stripped, root_unc = strip_win_device_prefix(str(blocked_raw))
                 root_win = PureWindowsPath(ntpath.normpath(root_stripped))
-                root_is_win = (
-                    root_unc
-                    or root_win.drive.startswith("\\\\")
-                    or (len(root_win.drive) == 2 and root_win.drive[1] == ":")
-                )
-                if root_is_win and (cand_win == root_win or cand_win.is_relative_to(root_win)):
+                if _is_win(root_win, root_unc) and (
+                    cand_win == root_win or cand_win.is_relative_to(root_win)
+                ):
                     return False
     except OSError:
         return False

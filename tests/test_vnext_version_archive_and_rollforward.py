@@ -1520,9 +1520,9 @@ def test_fresh_start_from_compiled_v1_stage2_and_stage1_and_store_validation(
         "common-notes.md": b"Common module guidance",
         "extracted-text/gonzalez-2023.txt": b"Extracted source text",
         "search-results.json": b'{"hits": []}',
-        "download-run.json": b'{"downloaded": 1}',
         "output/research-summary.md": b"Saved research summary",
     }
+    (v1_folder / "download-run.json").write_bytes(b'{"downloaded": 1}')
     for rel, content in kept_files.items():
         p = v1_folder / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -1555,6 +1555,7 @@ def test_fresh_start_from_compiled_v1_stage2_and_stage1_and_store_validation(
     for excluded in (
         "writing-sheet.docx",
         "first-draft.md",
+        "download-run.json",
         f"{module}-final.docx",
         f"{module}-findings.docx",
         f"{module}-comments.docx",

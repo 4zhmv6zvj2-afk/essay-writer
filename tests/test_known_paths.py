@@ -100,10 +100,10 @@ def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path)
         encoding="utf-8",
     )
     listed = allow_research_path(seq, str(named))
-    assert listed["allowed"] is True
-    assert listed["kind"] == "listed"
+    assert listed["allowed"] is False
+    assert listed["kind"] == "invented"
     assert allow_research_path(seq, str(stray))["kind"] == "invented"
-    assert gathered_pdfs(seq, [{"locator": str(stray)}]) == []
+    assert gathered_pdfs(seq, [{"locator": str(named)}, {"locator": str(stray)}]) == []
 
     invented = tmp_path / "StudentEssays" / "paper.pdf"
     invented.parent.mkdir()
@@ -210,7 +210,9 @@ def test_known_paths_blocks_poisoned_fields_and_save_bypass(workspace, tmp_path)
     recorded = known_recorded_paths(seq)
     assert other_pdf.resolve() not in recorded
     assert secret_file.resolve() not in recorded
-    # Even a valid listed path cannot be used with save=True
+    assert outside_doc.resolve() not in recorded
+    # External recorded paths and secret files cannot be read or saved.
+    assert allow_research_path(seq, str(outside_doc), save=False)["allowed"] is False
     assert allow_research_path(seq, str(outside_doc), save=True)["allowed"] is False
     assert allow_research_path(seq, str(secret_file), save=False)["allowed"] is False
 

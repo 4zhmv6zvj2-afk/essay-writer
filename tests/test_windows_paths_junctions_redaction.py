@@ -34,9 +34,8 @@ from essay_writer.install import (
 from essay_writer.install import (
     update as install_update,
 )
-from essay_writer.mcp import tool_intake
 from essay_writer.student_voice import scrub_paths_in_text
-from essay_writer.workspace import durable, paths, sequence_handoff, setup_store
+from essay_writer.workspace import durable, paths, sequence_handoff, setup_store, system_paths
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -549,7 +548,7 @@ def test_is_roam_root_rejects_onedrive_env_root(
 )
 def test_tool_intake_refuses_windows_system_roots(sys_candidate: str) -> None:
     with pytest.raises(ValueError):
-        tool_intake._refuse_system_source_path(Path(sys_candidate))
+        system_paths.refuse_system_source_path(Path(sys_candidate))
 
 
 def test_redaction_and_student_voice_scrub_windows_and_unc_paths() -> None:
@@ -795,7 +794,7 @@ def test_posix_style_paths_scrubbed_and_refused_cross_platform() -> None:
         Path(r"\\?\/etc/hosts"),
     ):
         with pytest.raises(ValueError):
-            paths.refuse_system_source_path(sys_path)
+            system_paths.refuse_system_source_path(sys_path)
 
     for roam_path in (Path("/"), Path("/Volumes"), Path("/Volumes/ResearchDrive")):
         assert paths.is_roam_root(roam_path) is True

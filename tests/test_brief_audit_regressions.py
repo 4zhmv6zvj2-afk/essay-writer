@@ -804,7 +804,7 @@ class TestPhase1BriefIntakeHardening:
             )
 
         # OS system directory source path is refused (including mixed-case APFS variants).
-        from essay_writer.mcp.tool_intake import _refuse_system_source_path
+        from essay_writer.workspace.system_paths import refuse_system_source_path
 
         for sys_path in (
             Path("/private/ETC/hosts"),
@@ -812,8 +812,8 @@ class TestPhase1BriefIntakeHardening:
             Path("/USR/bin/env"),
         ):
             with pytest.raises(ValueError):
-                _refuse_system_source_path(sys_path)
-        _refuse_system_source_path(payload)
+                refuse_system_source_path(sys_path)
+        refuse_system_source_path(payload)
 
         etc_hosts = Path("/etc/hosts")
         if etc_hosts.is_file():
