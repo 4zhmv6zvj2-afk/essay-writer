@@ -34,7 +34,7 @@ from essay_writer.citations.camp_cite_adapter import (
     get_essay_style,
     style_display_name,
 )
-from essay_writer.decisions.provenance_store import summarize_decision_audit_provenance
+from essay_writer.decisions.provenance_summary import summarize_decision_audit_provenance
 from essay_writer.domain.ai_declaration import build_ai_use_declaration
 from essay_writer.domain.claim_audit import short_citation_for_record
 from essay_writer.domain.ir import (

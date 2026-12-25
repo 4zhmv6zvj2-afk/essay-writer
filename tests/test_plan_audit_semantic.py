@@ -9,7 +9,13 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import (
+    audit_cache,
+    claim_audit,
+    plan_audit,
+    provenance_store,
+    provenance_summary,
+)
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_four_criteria_contract,
@@ -1650,7 +1656,7 @@ def test_plan_audit_records_provenance_run_and_fallback_hops(
         is_live=lambda: True,
     )
     assert verdicts is not None
-    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["plan_audit"] == [
         {

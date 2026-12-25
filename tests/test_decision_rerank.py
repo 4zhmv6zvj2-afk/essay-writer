@@ -2123,7 +2123,7 @@ def test_rerank_provenance_out_and_search_card_recording(
 ) -> None:
     import urllib.parse
 
-    from essay_writer.decisions import provenance_store, rerank
+    from essay_writer.decisions import provenance_summary, rerank
     from essay_writer.research import search as search_mod
     from essay_writer.workspace.paths import work_dir
     from tests._decision_audit_helpers import _fake_gem_key
@@ -2182,7 +2182,7 @@ def test_rerank_provenance_out_and_search_card_recording(
     monkeypatch.setattr(search_mod, "resolver_mode", lambda: "live")
     search_mod._apply_decision_rerank_to_card(card, ctx, essay_id=seq_id)
 
-    summary = provenance_store.summarize_decision_audit_provenance(seq_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(seq_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}
@@ -2196,7 +2196,7 @@ def test_rerank_provenance_out_and_search_card_recording(
             "fallback_to_local": False,
         }
     ]
-    details = provenance_store.summarize_decision_check_details(seq_dir)
+    details = provenance_summary.summarize_decision_check_details(seq_dir)
     assert details is not None
     assert details["papers_ranked"] == 1
 
@@ -2207,7 +2207,7 @@ def test_snowball_records_discovery_rerank_provenance(
 ) -> None:
     import urllib.parse
 
-    from essay_writer.decisions import provenance_store, rerank
+    from essay_writer.decisions import provenance_summary, rerank
     from essay_writer.engine.research_ops import run_snowball_for_sequence
     from essay_writer.store.sequence_db import SequenceStore
     from essay_writer.workspace.paths import work_dir
@@ -2287,7 +2287,7 @@ def test_snowball_records_discovery_rerank_provenance(
     sb_res = run_snowball_for_sequence(store, seed_dois=["10.1000/seed-snow"])
     assert sb_res.idle is False
     assert "provenance_out" not in sb_res.data
-    summary = provenance_store.summarize_decision_audit_provenance(seq_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(seq_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "typesafe", "model": rerank.adapter.DEFAULT_TYPESAFE_MODEL}
@@ -2301,7 +2301,7 @@ def test_snowball_records_discovery_rerank_provenance(
             "fallback_to_local": False,
         }
     ]
-    sb_details = provenance_store.summarize_decision_check_details(seq_dir)
+    sb_details = provenance_summary.summarize_decision_check_details(seq_dir)
     assert sb_details is not None
     assert sb_details["papers_ranked"] == 1
 

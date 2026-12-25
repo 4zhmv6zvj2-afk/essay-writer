@@ -12,7 +12,14 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, cache_io, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import (
+    audit_cache,
+    cache_io,
+    claim_audit,
+    plan_audit,
+    provenance_store,
+    provenance_summary,
+)
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_bulk_grounding_fixture,
@@ -2072,8 +2079,8 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
 
     cache_dir = tmp_path / "prov_cache"
     cache_dir.mkdir(mode=0o700)
-    assert provenance_store.summarize_decision_audit_provenance(cache_dir) is None
-    assert provenance_store.summarize_decision_audit_provenance(None) is None
+    assert provenance_summary.summarize_decision_audit_provenance(cache_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(None) is None
 
     legacy_doc = {
         "schema_version": audit_cache.AUDIT_CACHE_SCHEMA_VERSION,
@@ -2119,7 +2126,7 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
     cache_file = cache_dir / audit_cache.AUDIT_CACHE_FILENAME
     cache_file.write_text(json.dumps(legacy_doc), encoding="utf-8")
 
-    legacy_summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    legacy_summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert legacy_summary == {
         "lanes": {
             "plan_audit": [
@@ -2191,7 +2198,7 @@ def test_provenance_runs_round_trip_dedup_eviction_and_legacy_v2_compat(
     if sys.platform != "win32":
         assert (prov_file.stat().st_mode & 0o777) == 0o600
     assert "provenance_runs" not in json.loads(cache_file.read_text(encoding="utf-8"))
-    summary = provenance_store.summarize_decision_audit_provenance(cache_dir)
+    summary = provenance_summary.summarize_decision_audit_provenance(cache_dir)
     assert summary is not None
     assert summary["lanes"]["discovery_rerank"] == [
         {"provider": "gemini", "model": "gemini-decision-2"}
@@ -2261,7 +2268,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         stage="claim_audit_text",
         providers_used=[{"provider": "typesafe", "model": "jev-1.16.0"}],
     )
-    assert provenance_store.summarize_decision_audit_provenance(sym_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(sym_dir) is None
     assert outside.read_text(encoding="utf-8") == "{}"
 
     sec_dir = tmp_path / "sec"
@@ -2325,7 +2332,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
         provider_preference="typesafe",
         expected_primary_provider="typesafe",
     )
-    joint_summary = provenance_store.summarize_decision_audit_provenance(sec_dir)
+    joint_summary = provenance_summary.summarize_decision_audit_provenance(sec_dir)
     assert joint_summary is not None
     assert {
         "provider": "openrouter",
@@ -2381,7 +2388,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (bad_item_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bad_prov_doc), encoding="utf-8"
     )
-    bad_summary = provenance_store.summarize_decision_audit_provenance(bad_item_dir)
+    bad_summary = provenance_summary.summarize_decision_audit_provenance(bad_item_dir)
     assert bad_summary == {
         "lanes": {
             "plan_audit": [{"provider": "openrouter", "model": "liquid/d1.3-ultra"}],
@@ -2396,7 +2403,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (bool_ver_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bool_prov_doc), encoding="utf-8"
     )
-    assert provenance_store.summarize_decision_audit_provenance(bool_ver_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(bool_ver_dir) is None
 
     float_dir = tmp_path / "float_top"
     float_dir.mkdir(mode=0o700)
@@ -2405,7 +2412,7 @@ def test_provenance_runs_symlink_float_redaction_archived_and_joint_state(
     (float_dir / provenance_store.PROVENANCE_RUNS_FILENAME).write_text(
         json.dumps(bad_prov_float), encoding="utf-8"
     )
-    assert provenance_store.summarize_decision_audit_provenance(float_dir) is None
+    assert provenance_summary.summarize_decision_audit_provenance(float_dir) is None
 
     # Module-level archived.json and version-level archived state both block provenance writes on inspect.
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
@@ -2481,21 +2488,21 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
             "S0": {"supported": 1},
         },
     )
-    assert provenance_store.summarize_decision_audit_provenance(d) is None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+    assert provenance_summary.summarize_decision_audit_provenance(d) is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a.upper()) == {
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a.upper()) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_b) is None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256="not-a-sha") is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_b) is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256="not-a-sha") is None
 
     # Returns a fresh dict copy (caller mutation does not leak).
-    got = provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a)
+    got = provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a)
     assert got is not None
     got["S1"]["supported"] = 999
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
 
@@ -2505,8 +2512,8 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         stage="claim_audit_text",
         providers_used=[{"provider": "gemini", "model": "gemini-test"}],
     )
-    assert provenance_store.summarize_decision_audit_provenance(d) is not None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
+    assert provenance_summary.summarize_decision_audit_provenance(d) is not None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) == {
         "S1": {"supported": 2, "overclaims": 1}
     }
 
@@ -2516,9 +2523,9 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ir_sha256=sha_b,
         verdicts_by_source={"S3": {"not_addressed": 1}},
     )
-    assert provenance_store.summarize_decision_audit_provenance(d) is not None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_a) is None
-    assert provenance_store.summarize_decision_source_verdicts(d, ir_sha256=sha_b) == {
+    assert provenance_summary.summarize_decision_audit_provenance(d) is not None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_source_verdicts(d, ir_sha256=sha_b) == {
         "S3": {"not_addressed": 1}
     }
 
@@ -2545,7 +2552,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ),
         encoding="utf-8",
     )
-    assert provenance_store.summarize_decision_source_verdicts(float_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_source_verdicts(float_d, ir_sha256=sha_a) is None
 
     # Archived directory and symlinked sidecar are both rejected without touching target.
     arch_d = tmp_path / "verdicts_arch"
@@ -2568,7 +2575,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ir_sha256=sha_a,
         verdicts_by_source={"S1": {"supported": 1}},
     )
-    assert provenance_store.summarize_decision_source_verdicts(sym_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_source_verdicts(sym_d, ir_sha256=sha_a) is None
     assert outside.read_text(encoding="utf-8") == "{}"
 
     # Cap enforcement: 510 valid source IDs -> capped at 500.
@@ -2580,7 +2587,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         ir_sha256=sha_a,
         verdicts_by_source=many,
     )
-    capped = provenance_store.summarize_decision_source_verdicts(cap_d, ir_sha256=sha_a)
+    capped = provenance_summary.summarize_decision_source_verdicts(cap_d, ir_sha256=sha_a)
     assert capped is not None
     assert len(capped) == provenance_store.MAX_DRAFT_SOURCE_VERDICTS
 
@@ -2633,10 +2640,10 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
         cache_dir=folder,
         is_archived=False,
     )
-    assert provenance_store.summarize_decision_source_verdicts(folder, ir_sha256=ms.ir_sha256) == {
-        "S1": {"supported": 1}
-    }
-    check_details = provenance_store.summarize_decision_check_details(
+    assert provenance_summary.summarize_decision_source_verdicts(
+        folder, ir_sha256=ms.ir_sha256
+    ) == {"S1": {"supported": 1}}
+    check_details = provenance_summary.summarize_decision_check_details(
         folder, ir_sha256=ms.ir_sha256
     )
     assert check_details is not None
@@ -2654,7 +2661,7 @@ def test_draft_source_verdicts_round_trip_guards_cap_and_compat(
 def test_provenance_store_check_details_validation_bounds_and_readonly(
     tmp_path: Path,
 ) -> None:
-    from essay_writer.decisions import audit_cache, provenance_store
+    from essay_writer.decisions import audit_cache, provenance_store, provenance_summary
 
     sha_a = "a" * 64
     sha_b = "b" * 64
@@ -2676,10 +2683,10 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
             items_checked=bad_items,  # type: ignore[arg-type]
         )
     # Latest valid items_checked (18) still returned; summarize_decision_audit_provenance unchanged.
-    details = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_a)
+    details = provenance_summary.summarize_decision_check_details(d, ir_sha256=sha_a)
     assert details is not None
     assert details["papers_ranked"] == 18
-    legacy = provenance_store.summarize_decision_audit_provenance(d)
+    legacy = provenance_summary.summarize_decision_audit_provenance(d)
     assert legacy is not None
     assert set(legacy.keys()) == {"lanes"}
 
@@ -2725,10 +2732,10 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         providers_used=[{"provider": "typesafe", "model": "typesafe-test"}],
     )
     # Mismatched ir_sha256 hides draft_items; matching sha returns capped 40 items.
-    mismatched = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_b)
+    mismatched = provenance_summary.summarize_decision_check_details(d, ir_sha256=sha_b)
     assert mismatched is not None
     assert mismatched["draft_items"] == []
-    matched = provenance_store.summarize_decision_check_details(d, ir_sha256=sha_a)
+    matched = provenance_summary.summarize_decision_check_details(d, ir_sha256=sha_a)
     assert matched is not None
     assert len(matched["draft_items"]) == provenance_store.MAX_DRAFT_CLAIM_CHECKS
     assert matched["draft_items"][0]["source_ids"] == ["S1"]
@@ -2809,7 +2816,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     assert len(prov_file.read_bytes()) <= provenance_store.MAX_PROVENANCE_BYTES
 
     # _clean_check_id allowlist: accepts sec-1.p1.s1, rejects prose/spaces/paths/BiDi/control.
-    assert provenance_store._clean_check_id("sec-1.p1.s1") == "sec-1.p1.s1"
+    assert provenance_store.clean_check_id("sec-1.p1.s1") == "sec-1.p1.s1"
     for bad_cid in (
         "has space",
         "path/to/file",
@@ -2820,7 +2827,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         "a" * 81,
         "",
     ):
-        assert provenance_store._clean_check_id(bad_cid) is None
+        assert provenance_store.clean_check_id(bad_cid) is None
 
     # Mapping branch of record_decision_source_verdicts rejects mismatched ir_sha256.
     mm_d = tmp_path / "check_mismatch"
@@ -2875,7 +2882,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         },
     }
     (cache_d / audit_cache.AUDIT_CACHE_FILENAME).write_text(json.dumps(cache_doc), encoding="utf-8")
-    from_cache = provenance_store.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    from_cache = provenance_summary.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
     assert from_cache is not None
     assert from_cache["plan_items"] == [
         {"claim_id": "C1", "source_id": "S1", "label": "supports_claim"},
@@ -2904,7 +2911,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
             ],
         },
     )
-    merged = provenance_store.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    merged = provenance_summary.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
     assert merged is not None
     assert merged["cached_text_counts"] == {}
     assert merged["cached_visual_counts"] == {"uncertain": 1}
@@ -2912,12 +2919,12 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     # Symlink, symlinked parent, deep nesting (>1500), float, and corrupt JSON fail closed.
     sym_d = tmp_path / "sym_check_dir"
     sym_d.symlink_to(cache_d)
-    assert provenance_store.summarize_decision_check_details(sym_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_check_details(sym_d, ir_sha256=sha_a) is None
 
     sym_parent = tmp_path / "sym_parent"
     sym_parent.symlink_to(cache_d.parent)
     assert (
-        provenance_store.summarize_decision_check_details(
+        provenance_summary.summarize_decision_check_details(
             sym_parent / cache_d.name, ir_sha256=sha_a
         )
         is None
@@ -2943,7 +2950,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     bad_d.mkdir(mode=0o700)
     (bad_d / provenance_store.PROVENANCE_RUNS_FILENAME).write_text("{corrupt", encoding="utf-8")
     (bad_d / audit_cache.AUDIT_CACHE_FILENAME).write_text('{"x": 0.5}', encoding="utf-8")
-    assert provenance_store.summarize_decision_check_details(bad_d, ir_sha256=sha_a) is None
+    assert provenance_summary.summarize_decision_check_details(bad_d, ir_sha256=sha_a) is None
     assert not (bad_d / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
     assert not (bad_d / audit_cache.AUDIT_CACHE_LOCK_FILENAME).exists()
 
@@ -3204,3 +3211,82 @@ def test_cache_io_symlink_ancestor_oversized_int_and_dangling_archived_symlink(
     dangling_dir.mkdir()
     (dangling_dir / "archived.json").symlink_to(tmp_path / "does_not_exist.json")
     assert cache_io.is_archived_dir(dangling_dir, "URB9902-1") is True
+
+
+@pytest.mark.parametrize("writer", ["run", "verdicts"])
+def test_provenance_store_transactional_helper_refuses_symlinks_archived_and_repo_writes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    writer: str,
+) -> None:
+    """Both provenance writers refuse symlinked sidecars/locks, archived markers, and repo writes."""
+    from essay_writer.workspace import durable
+    from essay_writer.workspace.paths import ARCHIVED_NAME
+
+    sha_a = "a" * 64
+
+    def _invoke(target_dir: Path) -> None:
+        if writer == "run":
+            provenance_store.record_decision_provenance_run(
+                target_dir,
+                stage="plan_audit",
+                providers_used=[{"provider": "gemini", "model": "gemini-test"}],
+            )
+        else:
+            provenance_store.record_decision_source_verdicts(
+                target_dir,
+                ir_sha256=sha_a,
+                verdicts_by_source={"S1": {"supported": 1}},
+            )
+
+    # Symlinked provenance file leaves target untouched.
+    sym_prov = tmp_path / f"{writer}_sym_prov"
+    sym_prov.mkdir(mode=0o700)
+    outside_prov = tmp_path / f"{writer}_outside_prov.json"
+    outside_prov.write_text('{"sentinel":true}', encoding="utf-8")
+    (sym_prov / provenance_store.PROVENANCE_RUNS_FILENAME).symlink_to(outside_prov)
+    _invoke(sym_prov)
+    assert outside_prov.read_text(encoding="utf-8") == '{"sentinel":true}'
+    assert not (sym_prov / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+
+    # Symlinked lock file refuses before opening/writing provenance.
+    sym_lock = tmp_path / f"{writer}_sym_lock"
+    sym_lock.mkdir(mode=0o700)
+    outside_lock = tmp_path / f"{writer}_outside.lock"
+    outside_lock.write_text("locked", encoding="utf-8")
+    (sym_lock / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).symlink_to(outside_lock)
+    _invoke(sym_lock)
+    assert outside_lock.read_text(encoding="utf-8") == "locked"
+    assert not (sym_lock / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Regular archived.json marker blocks writes even when essay_id is omitted.
+    arch_dir = tmp_path / f"{writer}_arch_marker"
+    arch_dir.mkdir(mode=0o700)
+    (arch_dir / ARCHIVED_NAME).write_text("{}", encoding="utf-8")
+    _invoke(arch_dir)
+    assert not (arch_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Dangling symlinked archived.json marker also blocks writes when essay_id is omitted.
+    dangling_arch = tmp_path / f"{writer}_dangling_arch"
+    dangling_arch.mkdir(mode=0o700)
+    (dangling_arch / ARCHIVED_NAME).symlink_to(tmp_path / f"{writer}_missing_arch.json")
+    _invoke(dangling_arch)
+    assert not (dangling_arch / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+
+    # Repo-write refusal (pre-check and lock-time RepoSaveRefused) blocks writes without files.
+    repo_dir = tmp_path / f"{writer}_repo_refused"
+    repo_dir.mkdir(mode=0o700)
+    monkeypatch.setattr(durable, "repo_save_refused", lambda _p: True)
+    _invoke(repo_dir)
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()
+
+    monkeypatch.setattr(durable, "repo_save_refused", lambda _p: False)
+
+    def _raise_refused(_p: Path) -> None:
+        raise durable.RepoSaveRefused("refused")
+
+    monkeypatch.setattr(durable, "refuse_repo_write", _raise_refused)
+    _invoke(repo_dir)
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_FILENAME).exists()
+    assert not (repo_dir / provenance_store.PROVENANCE_RUNS_LOCK_FILENAME).exists()

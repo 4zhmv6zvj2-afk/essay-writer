@@ -25,7 +25,7 @@ from essay_writer.citations.camp_cite_adapter import (
     format_reference_for_style,
     style_display_name,
 )
-from essay_writer.decisions.provenance_store import (
+from essay_writer.decisions.provenance_summary import (
     summarize_decision_audit_provenance,
     summarize_decision_check_details,
     summarize_decision_source_verdicts,

@@ -20,7 +20,7 @@ import pytest
 from decision_model.cache import HardenedFileCacheStore
 from essay_ui import resources as ui_resources
 from essay_writer.decisions import adapter as decisions_adapter
-from essay_writer.decisions import audit_cache, provenance_store
+from essay_writer.decisions import audit_cache, provenance_store, provenance_summary
 from essay_writer.diagnostics import incident, redaction
 from essay_writer.engine import ui_sources
 from essay_writer.install import (
@@ -169,7 +169,7 @@ def test_ui_sources_non_dirfd_fallback_happy_and_refusals(
 def test_provenance_store_non_dirfd_fallback_and_audit_cache_junction_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delattr(provenance_store.os, "O_DIRECTORY", raising=False)
+    monkeypatch.delattr(provenance_summary.os, "O_DIRECTORY", raising=False)
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
     prov_file = cache_dir / provenance_store.PROVENANCE_RUNS_FILENAME
@@ -185,7 +185,7 @@ def test_provenance_store_non_dirfd_fallback_and_audit_cache_junction_guard(
     }
     prov_file.write_text(json.dumps(prov_payload), encoding="utf-8")
 
-    summary = provenance_store.summarize_decision_check_details(cache_dir)
+    summary = provenance_summary.summarize_decision_check_details(cache_dir)
     assert summary is not None
     assert summary["papers_ranked"] == 7
 
@@ -197,11 +197,11 @@ def test_provenance_store_non_dirfd_fallback_and_audit_cache_junction_guard(
         )
         is None
     )
-    assert provenance_store.summarize_decision_check_details(cache_dir) is None
+    assert provenance_summary.summarize_decision_check_details(cache_dir) is None
 
     # Junction on cache_dir itself rejected
     _mock_win32_junction(monkeypatch, cache_dir)
-    assert provenance_store.summarize_decision_check_details(cache_dir) is None
+    assert provenance_summary.summarize_decision_check_details(cache_dir) is None
     assert audit_cache.is_safe_regular_dir(cache_dir) is False
 
 
@@ -288,7 +288,7 @@ def test_real_windows_junctions_refused_and_profile_ancestor_allowed(
             )
             is None
         )
-        assert provenance_store.summarize_decision_check_details(evil_junction) is None
+        assert provenance_summary.summarize_decision_check_details(evil_junction) is None
         dm_cache = HardenedFileCacheStore(evil_junction)
         assert dm_cache._read_doc_unlocked() is None
         assert setup_store.safe_beside_mirror_dir(evil_junction) is False

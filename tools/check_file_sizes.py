@@ -67,7 +67,6 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/decisions/audit_cache.py": 941,
     "src/essay_writer/decisions/claim_audit.py": 2180,
     "src/essay_writer/decisions/plan_audit.py": 723,
-    "src/essay_writer/decisions/provenance_store.py": 876,
     "src/essay_writer/diagnostics/debug_log.py": 530,
     "src/essay_writer/diagnostics/operator_event.py": 701,
     "src/essay_writer/diagnostics/redaction.py": 690,
