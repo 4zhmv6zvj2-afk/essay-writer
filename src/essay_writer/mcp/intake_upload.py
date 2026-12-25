@@ -24,12 +24,12 @@ from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.fingerprint import file_sha256
 from essay_writer.workspace.lexical_guards import (
     PRIVATE_DIAGNOSTIC_FILENAMES,
-    is_private_source_file,
     replace_preserving_privacy,
     validate_lexical_path_text,
 )
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
+    MAX_UPLOAD_FILE_BYTES,
     STAGE_POINTER_REL,
     STATE_FILENAME,
     confine,
@@ -43,6 +43,7 @@ from essay_writer.workspace.paths import (
 from essay_writer.workspace.roll_forward import RECORD as ROLL_FORWARD_RECORD
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 from essay_writer.workspace.system_paths import refuse_system_source_path
+from essay_writer.workspace.upload_io import read_upload_source_bytes_bounded
 
 INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
     {
@@ -136,8 +137,7 @@ def upload_file_to_vnext_folder(
         )
     refuse_repo_write(target)
 
-    is_private = is_private_source_file(src)
-    raw_bytes = src.read_bytes()
+    raw_bytes, is_private = read_upload_source_bytes_bounded(src, max_bytes=MAX_UPLOAD_FILE_BYTES)
     replace_preserving_privacy(target, raw_bytes, is_private=is_private)
 
     store = store_for(seq_id, args)

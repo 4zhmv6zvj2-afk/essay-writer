@@ -10,7 +10,11 @@ import tempfile
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Final
 
-from essay_writer.workspace.path_case import is_relative_to_folded, paths_equal_folded
+from essay_writer.workspace.path_case import (
+    is_relative_to_folded,
+    paths_equal_folded,
+    relative_parts_folded,
+)
 
 SENSITIVE_DIAGNOSTIC_AND_STATE_FILES: Final[frozenset[str]] = frozenset(
     {
@@ -255,3 +259,58 @@ def refuse_system_source_path(src: Path) -> None:
     except OSError:
         return
     check_system_or_unc_candidate(resolved)
+
+
+def _dedup_resolved_roots(raw_roots: tuple[Path, ...]) -> list[Path]:
+    deduped: list[Path] = []
+    for raw in raw_roots:
+        try:
+            resolved = raw.resolve()
+        except OSError:
+            resolved = raw
+        if not any(paths_equal_folded(resolved, existing) for existing in deduped):
+            deduped.append(resolved)
+    return deduped
+
+
+def refuse_cross_essay_upload_source(
+    resolved: Path,
+    *,
+    ws_resolved: Path,
+    kb1_root_path: Path,
+    setup_dirname: str,
+    effective_mod_folded: str | None,
+    active_seq: int | None,
+) -> None:
+    """Reject upload source paths inside another essay's Essay-writer/, uploads/, or KB1/ tree."""
+    setup_folded = setup_dirname.casefold()
+    active_ver_folded = str(active_seq).casefold() if active_seq is not None else None
+    ws_kb1 = ws_resolved / "KB1"
+    checks: list[tuple[Path, str, bool, bool]] = [
+        (ws_resolved / setup_dirname, "another essay project", True, False),
+        (ws_resolved / "uploads", "another module's uploads folder", False, False),
+    ]
+    for root in _dedup_resolved_roots((kb1_root_path / setup_dirname, ws_kb1 / setup_dirname)):
+        checks.append((root, "another essay project", True, False))
+    for root in _dedup_resolved_roots((kb1_root_path, ws_kb1)):
+        checks.append((root, "another essay project", True, True))
+    for raw_root, label, check_versions, skip_setup_dir in checks:
+        try:
+            root_resolved = raw_root.resolve()
+        except OSError:
+            root_resolved = raw_root
+        rel = relative_parts_folded(resolved, root_resolved)
+        if not rel:
+            continue
+        if skip_setup_dir and rel[0] == setup_folded:
+            continue
+        if effective_mod_folded and rel[0] != effective_mod_folded:
+            raise ValueError(f"Files from {label} cannot be uploaded here.")
+        if (
+            check_versions
+            and active_ver_folded is not None
+            and len(rel) >= 3
+            and rel[1] == "versions"
+            and rel[2] != active_ver_folded
+        ):
+            raise ValueError("Files from another essay version cannot be uploaded here.")
