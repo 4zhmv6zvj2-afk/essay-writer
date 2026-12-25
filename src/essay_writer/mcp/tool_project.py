@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Final
 
 from mcp import types
 
 from essay_writer.engine.fsm import compute_phase, resume_status
+from essay_writer.install.mac_handoff import (
+    mac_deliverables_dir,
+    recommended_mac_handoff_dir,
+)
 from essay_writer.mcp.common import (
     handle_roll_forward_request,
     legacy_next_step,
@@ -26,108 +29,28 @@ from essay_writer.mcp.confirm_mw import (
     stage_pending_action,
 )
 from essay_writer.mcp.elicitation import build_confirmation_prompt
+from essay_writer.mcp.project_discovery import discover_projects as _discover_projects
 from essay_writer.mcp.tx_snapshots import module_delete_snapshot_sha256
-from essay_writer.store.sequence_db import (
-    SEQUENCE_DB_NAME,
-    SequenceStore,
-)
 from essay_writer.workspace.durable import refuse_repo_write
+from essay_writer.workspace.lexical_guards import validate_lexical_local_delete_path
 from essay_writer.workspace.paths import (
-    ESSAY_ID,
-    SETUP_DIRNAME,
     essay_dir,
     essay_id_error,
     is_archived,
     sequence_dir,
     sequence_numbers,
-    workspace_root,
 )
 from essay_writer.workspace.sequence_handoff import essay_handoff
 from essay_writer.workspace.vnext_projects import (
+    LOCAL_SUFFIXES,
     archive_module_direct,
-    canonical_version_number,
     normalize_version_target,
+    parse_sequence_id,
     unarchive_module_direct,
 )
 from essay_writer.workspace.vnext_projects import (
     vnext_project_delete as essay_project_delete,
 )
-
-
-def _discover_projects(
-    *,
-    view: str = "continue",
-    module: str | None = None,
-) -> list[dict[str, Any]]:
-    """Discover current single-database essays."""
-    essay_root = workspace_root() / SETUP_DIRNAME
-    if essay_root.is_symlink() or not essay_root.is_dir():
-        return []
-
-    want_archived = view == "unarchive"
-    projects: list[dict[str, Any]] = []
-    seen_ids: set[str] = set()
-    seen_realpaths: set[Path] = set()
-    for mod_dir in sorted(essay_root.iterdir(), key=lambda p: p.name):
-        if mod_dir.is_symlink() or not mod_dir.is_dir() or not ESSAY_ID.fullmatch(mod_dir.name):
-            continue
-        if module and mod_dir.name != module:
-            continue
-        archived = is_archived(mod_dir.name, folder=mod_dir)
-        if view != "all" and archived != want_archived:
-            continue
-
-        versions_dir = mod_dir / "versions"
-        if versions_dir.is_dir() and not versions_dir.is_symlink():
-            numbered: list[tuple[int, Path]] = []
-            for child in versions_dir.iterdir():
-                if child.is_symlink() or not child.is_dir():
-                    continue
-                ver_num = canonical_version_number(child.name)
-                if ver_num is None:
-                    continue
-                numbered.append((ver_num, child))
-            numbered.sort(key=lambda item: (item[0], item[1].name))
-            for ver_num, child in numbered:
-                seq_id = f"{mod_dir.name}-{ver_num}"
-                resolved_child = child.resolve()
-                if seq_id in seen_ids or resolved_child in seen_realpaths:
-                    continue
-                db_file = child / SEQUENCE_DB_NAME
-                if db_file.is_file() and not db_file.is_symlink():
-                    ro_store = SequenceStore.open_readonly(seq_id, db_path=db_file)
-                    version_archived = ro_store.is_version_archived()
-                    phase = compute_phase(ro_store).value
-                    contract = ro_store.load_contract()
-                    ms = ro_store.load_latest_manuscript()
-                    title = ""
-                    if ms is not None and ms.title.strip():
-                        title = ms.title.strip()
-                    elif contract is not None and contract.question.strip():
-                        title = contract.question.strip()
-                    compiled_deliverables = (
-                        ro_store.load_compiled_deliverables(ms.ir_sha256)
-                        if ms is not None
-                        and (version_archived or ro_store.is_compiled_for(ms.ir_sha256))
-                        else {}
-                    )
-                    entry: dict[str, Any] = {
-                        "essay_id": seq_id,
-                        "module": mod_dir.name,
-                        "format": "current",
-                        "version_archived": version_archived,
-                        "status_label": "Completed (archived)" if version_archived else "Current",
-                        "read_only": version_archived,
-                        "phase": phase,
-                        "title": title,
-                    }
-                    if compiled_deliverables:
-                        entry["compiled_deliverables"] = compiled_deliverables
-                    projects.append(entry)
-                    seen_ids.add(seq_id)
-                    seen_realpaths.add(resolved_child)
-
-    return projects
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +256,38 @@ def _action_delete(ctx: _ProjectContext) -> types.CallToolResult:
         )
     target_seq_id = norm_version or norm_essay_id
     effective_version = target_seq_id
+    if local_paths_arg is not None:
+        raw_items = (
+            [local_paths_arg]
+            if isinstance(local_paths_arg, str)
+            else [item for item in local_paths_arg if isinstance(item, str)]
+        )
+        parsed_target = parse_sequence_id(target_seq_id) if target_seq_id else None
+        lexical_roots = [
+            sequence_dir(delete_module, parsed_target[1])
+            if parsed_target is not None
+            else essay_dir(delete_module)
+        ]
+        for mac_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
+            if mac_root is not None:
+                lexical_roots.append(mac_root)
+        for item in raw_items:
+            _lp, lp_err = validate_lexical_local_delete_path(
+                item.strip(),
+                allowed_roots=lexical_roots,
+                suffixes=LOCAL_SUFFIXES,
+            )
+            if lp_err is not None:
+                return make_result(
+                    tool="essay_project",
+                    action=ctx.action,
+                    ok=False,
+                    error_code="delete-preview-failed",
+                    summary=lp_err,
+                    next_step="Check the path and try again.",
+                    essay_id=target_seq_id,
+                    data={"result": {"ok": False, "refused": "local-paths", "reason": lp_err}},
+                )
     archived_refused = version_archived_refusal(
         "essay_project",
         ctx.action,

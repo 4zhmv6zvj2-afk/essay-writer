@@ -56,6 +56,7 @@ from essay_writer.domain.manuscript_codec import (
     manuscript_to_pack,
 )
 from essay_writer.domain.progress import report_progress
+from essay_writer.engine.compiler_paths import resolve_confined_output_dir
 from essay_writer.engine.evidence_verify import (
     load_verified_pdf_page_index_maps,
     resolve_verified_pdf_uri,
@@ -87,6 +88,7 @@ from essay_writer.word.render import render_word
 from essay_writer.word.track_changes import TrackChangesSection, write_track_changes_docx
 from essay_writer.workspace.durable import refuse_repo_write, replace_bytes, replace_text
 from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.lexical_guards import validate_lexical_path_text
 from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     essay_dir,
@@ -901,38 +903,15 @@ def compile_deliverables(
     """
     active_store = store if store is not None else SequenceStore(essay_id)
     expected_work_dir = work_dir(essay_id)
-    dest_dir = Path(output_dir) if output_dir is not None else expected_work_dir
-    refuse_repo_write(dest_dir)
-    if output_dir is not None:
-        raw_out = str(output_dir)
-        if "\x00" in raw_out or "\n" in raw_out or "\r" in raw_out or raw_out.startswith("~"):
-            raise CompileError(
-                "invalid-output-dir",
-                "Compiled deliverables can only be written inside the active essay folder.",
-            )
-        if ".." in dest_dir.parts:
-            raise CompileError(
-                "invalid-output-dir",
-                "Compiled deliverables cannot use parent-directory traversal.",
-            )
-        if has_symlink_ancestor(dest_dir):
-            raise CompileError(
-                "invalid-output-dir",
-                "Compiled deliverables cannot be written through a symbolic link.",
-            )
-        try:
-            dest_resolved = dest_dir.resolve()
-            work_resolved = expected_work_dir.resolve()
-        except OSError as exc:
-            raise CompileError(
-                "invalid-output-dir",
-                "Compiled deliverables can only be written inside the active essay folder.",
-            ) from exc
-        if not dest_resolved.is_relative_to(work_resolved):
-            raise CompileError(
-                "invalid-output-dir",
-                "Compiled deliverables can only be written inside the active essay folder.",
-            )
+    dest_dir = resolve_confined_output_dir(
+        output_dir,
+        expected_work_dir,
+        allowed_root=expected_work_dir,
+        error_cls=CompileError,
+        outside_message="Compiled deliverables can only be written inside the active essay folder.",
+        traversal_message="Compiled deliverables cannot use parent-directory traversal.",
+        symlink_message="Compiled deliverables cannot be written through a symbolic link.",
+    )
 
     report_progress(1, 4, "Checking draft readiness")
     readiness = verify_ready_for_compile(
@@ -1404,51 +1383,33 @@ def generate_version_track_changes(
         )
 
     default_comp_dir = module_dir / "comparisons"
-    dest_dir = Path(output_dir) if output_dir is not None else default_comp_dir
-    refuse_repo_write(dest_dir)
-    if output_dir is not None:
-        raw_out = str(output_dir)
-        if "\x00" in raw_out or "\n" in raw_out or "\r" in raw_out or raw_out.startswith("~"):
-            raise CompileError(
-                "invalid-output-dir",
-                "Comparison files can only be written inside the module folder (outside archived versions).",
-                details={"module": mod, "available_versions": available},
-            )
-        if ".." in dest_dir.parts:
-            raise CompileError(
-                "invalid-output-dir",
-                "Comparison files cannot use parent-directory traversal.",
-                details={"module": mod, "available_versions": available},
-            )
-        if has_symlink_ancestor(dest_dir):
-            raise CompileError(
-                "invalid-output-dir",
-                "Comparison files cannot be written through a symbolic link.",
-                details={"module": mod, "available_versions": available},
-            )
+    tc_details = {"module": mod, "available_versions": available}
+    if documents_dir is not None:
         try:
-            dest_resolved = dest_dir.resolve()
-            mod_resolved = module_dir.resolve()
-            vers_resolved = versions_dir.resolve()
-        except OSError as exc:
-            raise CompileError(
-                "invalid-output-dir",
-                "Comparison files can only be written inside the module folder (outside archived versions).",
-                details={"module": mod, "available_versions": available},
-            ) from exc
-        if not dest_resolved.is_relative_to(mod_resolved) or dest_resolved.is_relative_to(
-            vers_resolved
-        ):
-            raise CompileError(
-                "invalid-output-dir",
-                "Comparison files can only be written inside the module folder (never inside archived versions).",
-                details={"module": mod, "available_versions": available},
+            documents_dir = validate_lexical_path_text(
+                str(documents_dir),
+                label="Documents folder",
+                reject_traversal=True,
+                reject_backslash_root=True,
             )
-    elif has_symlink_ancestor(dest_dir):
+        except ValueError as exc:
+            raise CompileError("invalid-output-dir", str(exc), details=tc_details) from exc
+    dest_dir = resolve_confined_output_dir(
+        output_dir,
+        default_comp_dir,
+        allowed_root=module_dir,
+        error_cls=CompileError,
+        forbidden_root=versions_dir,
+        outside_message="Comparison files can only be written inside the module folder (never inside archived versions).",
+        traversal_message="Comparison files cannot use parent-directory traversal.",
+        symlink_message="Comparison files cannot be written through a symbolic link.",
+        details=tc_details,
+    )
+    if output_dir is None and has_symlink_ancestor(dest_dir):
         raise CompileError(
             "symlink-refused",
             "Comparison files cannot be written through a symbolic link.",
-            details={"module": mod, "available_versions": available},
+            details=tc_details,
         )
 
     out_path = dest_dir / f"{mod}-track-changes-v{from_num}-to-v{to_num}.docx"

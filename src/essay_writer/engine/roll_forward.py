@@ -25,13 +25,9 @@ from typing import Any, Final
 from essay_writer.domain.ir import EvidenceCatalog
 from essay_writer.engine.fsm import compute_phase
 from essay_writer.engine.roll_forward_copy import (
-    EXCLUDED_COPY_DIRS as _EXCLUDED_COPY_DIRS,
-)
-from essay_writer.engine.roll_forward_copy import (
+    copy_parent_for_roll_forward,
     read_regular_file_nofollow,
-)
-from essay_writer.engine.roll_forward_copy import (
-    should_exclude_file as _should_exclude_file,
+    refuse_lexical_roll_forward_source,
 )
 from essay_writer.engine.word_import import WordImportResult, import_edited_word_manuscript
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -42,6 +38,7 @@ from essay_writer.store.sequence_db import (
 )
 from essay_writer.word.docx_primitives import read_docx_bytes_bounded
 from essay_writer.workspace.durable import file_lock, is_link, refuse_repo_write, replace_bytes
+from essay_writer.workspace.lexical_guards import is_private_source_file, replace_preserving_privacy
 from essay_writer.workspace.paths import (
     archived_path,
     essay_dir,
@@ -711,25 +708,9 @@ def _copy_parent_for_roll_forward(
     fresh_start: bool = False,
 ) -> None:
     """Symlink-safe copy of a parent version folder excluding compiled deliverables and legacy files."""
-    staging_dir.mkdir(parents=True, exist_ok=True)
-    for dirpath, dirnames, filenames in os.walk(src_dir, followlinks=False):
-        current = Path(dirpath)
-        rel = current.relative_to(src_dir)
-        dirnames[:] = [
-            name
-            for name in sorted(dirnames)
-            if name.casefold() not in _EXCLUDED_COPY_DIRS and not is_link(current / name)
-        ]
-        target_dir = staging_dir / rel
-        target_dir.mkdir(parents=True, exist_ok=True)
-        for name in sorted(filenames):
-            if _should_exclude_file(name, rel, fresh_start=fresh_start):
-                continue
-            src_file = current / name
-            data = _read_regular_file_nofollow(src_file)
-            if data is None:
-                continue
-            replace_bytes(target_dir / name, data)
+    copy_parent_for_roll_forward(
+        src_dir, staging_dir, fresh_start=fresh_start, read_fn=_read_regular_file_nofollow
+    )
 
 
 def roll_forward_sequence(
@@ -885,7 +866,11 @@ def roll_forward_sequence(
                     parent_manuscript=parent_ms,
                     docx_bytes=edited_bytes,
                 )
-                replace_bytes(staging / "imported-edits.docx", edited_bytes)
+                replace_preserving_privacy(
+                    staging / "imported-edits.docx",
+                    edited_bytes,
+                    is_private=is_private_source_file(edited_path_obj),
+                )
 
             imported_tutor_comments = (
                 [comment.to_dict() for comment in word_result.tutor_comments]
@@ -995,6 +980,9 @@ def resolve_roll_forward_source_docx(
 
     if name is not None and Path(name).suffix.lower() != ".docx":
         raise ValueError("Only an edited Word (.docx) file can be used to start a new version.")
+
+    if source_raw is not None:
+        refuse_lexical_roll_forward_source(source_raw)
 
     src = resolve_upload_source_path(
         source_path=source_raw,
@@ -1274,7 +1262,7 @@ def execute_roll_forward_payload(
     ):
         raise ValueError(_FRESH_START_DOCX_REFUSAL_MSG)
     if isinstance(raw_edited, str) and raw_edited.strip():
-        edited_path = Path(raw_edited)
+        edited_path = refuse_lexical_roll_forward_source(raw_edited.strip())
         refuse_absolute_symlink_chain(edited_path)
         if edited_path.suffix.lower() != ".docx":
             raise ValueError("Edited draft must be a Word (.docx) file.")

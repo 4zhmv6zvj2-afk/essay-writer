@@ -7,7 +7,6 @@ zero imports from ``stages.*``, ``tools``, ``tool_reply``, ``word.review_state``
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -33,7 +32,17 @@ from essay_writer.workspace.confirm import (
     guard_write_door,
     now,
 )
+from essay_writer.workspace.delete_ledger import (
+    delete_preview_fingerprint as _delete_preview_fingerprint,
+)
+from essay_writer.workspace.delete_ledger import (
+    save_delete_preview_ledger as _save_delete_preview_ledger,
+)
+from essay_writer.workspace.delete_ledger import (
+    verify_and_consume_delete_preview_ledger as _verify_and_consume_delete_preview_ledger,
+)
 from essay_writer.workspace.durable import replace_bytes, replace_text, repo_save_refused
+from essay_writer.workspace.lexical_guards import validate_lexical_local_delete_path
 from essay_writer.workspace.paths import (
     ESSAY_ID,
     archived_path,
@@ -394,95 +403,21 @@ def _normalize_local_paths(local_paths: list[str] | str | None) -> list[str]:
     return [item.strip() for item in local_paths if isinstance(item, str) and item.strip()]
 
 
-_DELETE_PREVIEW_DIRNAME = ".pending-delete"
 _MAC_OS_ROOT_SYMLINKS = frozenset({"var", "tmp", "etc"})
 
 
-def _delete_preview_fingerprint(
-    module: str,
-    seq_num: int | None,
-    where: str,
-    local_paths: list[Path],
-) -> str:
-    payload = {
-        "module": module,
-        "seq_num": seq_num,
-        "where": where,
-        "local_paths": sorted(str(p.resolve()) for p in local_paths),
-    }
-    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:32]
-
-
-def _delete_ledger_path(fp: str) -> Path:
-    return workspace_root() / _DELETE_PREVIEW_DIRNAME / f"{fp}.json"
-
-
-def _save_delete_preview_ledger(
-    fp: str,
-    module: str,
-    seq_num: int | None,
-    where: str,
-    local_paths: list[Path],
-) -> None:
-    ledger = _delete_ledger_path(fp)
-    if ledger.parent.is_symlink() or ledger.is_symlink():
-        raise OSError("Delete preview ledger cannot be a symlink.")
-    ledger.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "fingerprint": fp,
-        "module": module,
-        "seq_num": seq_num,
-        "where": where,
-        "local_paths": sorted(str(p.resolve()) for p in local_paths),
-        "created_at": now(),
-    }
-    replace_text(ledger, json.dumps(record, sort_keys=True) + "\n")
-
-
-def _verify_and_consume_delete_preview_ledger(
-    expected_fp: str,
-    supplied_fp: str | None,
-    module: str,
-    seq_num: int | None,
-    where: str,
-    local_paths: list[Path],
-) -> bool:
-    if supplied_fp is not None and supplied_fp.strip() != expected_fp:
-        return False
-    ledger = _delete_ledger_path(expected_fp)
-    if ledger.is_symlink() or not ledger.is_file():
-        return False
-    try:
-        data = json.loads(ledger.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    if not isinstance(data, dict):
-        return False
-    expected_paths = sorted(str(p.resolve()) for p in local_paths)
-    if (
-        data.get("fingerprint") != expected_fp
-        or data.get("module") != module
-        or data.get("seq_num") != seq_num
-        or data.get("where") != where
-        or data.get("local_paths") != expected_paths
-    ):
-        return False
-    try:
-        ledger.unlink(missing_ok=True)
-    except OSError:
-        pass
-    return True
-
-
-def _allowed_local_delete_roots(module: str, seq_num: int | None) -> tuple[list[Path], set[Path]]:
-    roots: list[Path] = []
-    if seq_num is not None:
-        roots.append(sequence_dir(module, seq_num))
-    else:
-        roots.append(essay_dir(module))
+def _lexical_allowed_local_delete_roots(module: str, seq_num: int | None) -> list[Path]:
+    roots: list[Path] = [
+        sequence_dir(module, seq_num) if seq_num is not None else essay_dir(module)
+    ]
     for mac_root in (mac_deliverables_dir(), recommended_mac_handoff_dir()):
         if mac_root is not None:
             roots.append(mac_root)
+    return roots
+
+
+def _allowed_local_delete_roots(module: str, seq_num: int | None) -> tuple[list[Path], set[Path]]:
+    roots = _lexical_allowed_local_delete_roots(module, seq_num)
     resolved_roots: list[Path] = []
     for r in roots:
         try:
@@ -508,15 +443,16 @@ def _validate_local_file(
     raw: str,
     *,
     allowed_roots: list[Path] | None = None,
+    lexical_allowed_roots: list[Path] | None = None,
     allowed_exact: set[Path] | None = None,
 ) -> tuple[Path | None, str | None]:
-    if "\x00" in raw or "\n" in raw or "\r" in raw:
-        return None, "That local file path is not valid."
-    path = Path(raw).expanduser()
-    if ".." in path.parts or not path.is_absolute():
-        return None, "Give a full absolute path for each local file."
-    if path.suffix.lower() not in LOCAL_SUFFIXES:
-        return None, "Only .docx and .zip files on your computer can be removed."
+    path, lex_err = validate_lexical_local_delete_path(
+        raw,
+        allowed_roots=lexical_allowed_roots,
+        suffixes=LOCAL_SUFFIXES,
+    )
+    if lex_err is not None or path is None:
+        return None, lex_err or "That local file path is not valid."
     if refuse_internal_volume(path):
         return None, "That path is on a protected volume and cannot be removed."
     if repo_save_refused(path):
@@ -682,11 +618,21 @@ def vnext_project_delete(
                 "Name each Word or zip file on your computer to remove.",
                 next="Provide the full file path(s) to remove.",
             )
+        lexical_roots = _lexical_allowed_local_delete_roots(module, seq_num)
+        for raw in candidates:
+            _lp, lex_err = validate_lexical_local_delete_path(
+                raw,
+                allowed_roots=lexical_roots,
+                suffixes=LOCAL_SUFFIXES,
+            )
+            if lex_err is not None:
+                return _decline("local-paths", lex_err, next="Check the path.")
         allowed_roots, allowed_exact = _allowed_local_delete_roots(module, seq_num)
         for raw in candidates:
             path, err = _validate_local_file(
                 raw,
                 allowed_roots=allowed_roots,
+                lexical_allowed_roots=lexical_roots,
                 allowed_exact=allowed_exact,
             )
             if err is not None or path is None:

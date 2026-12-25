@@ -20,8 +20,14 @@ from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SOURCES_NAME,
 )
-from essay_writer.workspace.durable import refuse_repo_write, replace_bytes
+from essay_writer.workspace.durable import refuse_repo_write
 from essay_writer.workspace.fingerprint import file_sha256
+from essay_writer.workspace.lexical_guards import (
+    PRIVATE_DIAGNOSTIC_FILENAMES,
+    is_private_source_file,
+    replace_preserving_privacy,
+    validate_lexical_path_text,
+)
 from essay_writer.workspace.paths import (
     ARCHIVED_NAME,
     STAGE_POINTER_REL,
@@ -56,6 +62,7 @@ INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
         DRAFT_JSON_NAME.casefold(),
         Path(STAGE_POINTER_REL).name.casefold(),
         *(name.casefold() for name in SETUP_SENSITIVE_FILES),
+        *PRIVATE_DIAGNOSTIC_FILENAMES,
     }
 )
 _MAX_UPLOAD_FILENAME_CHARS: Final[int] = 200
@@ -76,6 +83,14 @@ def upload_file_to_vnext_folder(
 
     source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
     name = optional_str(args, "name")
+    if source_raw is not None:
+        raw_src_path = validate_lexical_path_text(
+            source_raw,
+            label="file path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+        refuse_system_source_path(raw_src_path)
     src = resolve_upload_source_path(
         source_path=source_raw,
         name=name,
@@ -121,8 +136,9 @@ def upload_file_to_vnext_folder(
         )
     refuse_repo_write(target)
 
+    is_private = is_private_source_file(src)
     raw_bytes = src.read_bytes()
-    replace_bytes(target, raw_bytes)
+    replace_preserving_privacy(target, raw_bytes, is_private=is_private)
 
     store = store_for(seq_id, args)
     if store.exists():
