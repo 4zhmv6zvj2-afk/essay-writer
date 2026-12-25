@@ -341,6 +341,17 @@ def test_stop3_micro_writing_sheet_gate_skip_and_always_on_stylometry(
         },
     )
     assert res_imp.is_error is False
+    assert res_imp.structured_content is not None
+    assert res_imp.structured_content["data"]["staged"] is True
+    res_imp_ok = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "confirm_action",
+            "essay_id": seq_id2,
+            "tx_id": res_imp.structured_content["data"]["tx_id"],
+        },
+    )
+    assert res_imp_ok.is_error is False
     assert store2.get_writing_sheet_status() == "imported"
     assert store2.is_plan_approved() is True
     assert next_section_slice(store2).section_id == "sec-1"

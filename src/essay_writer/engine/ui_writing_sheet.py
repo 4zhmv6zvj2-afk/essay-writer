@@ -12,7 +12,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, NoReturn
 
 from essay_ui import (
     WritingSheetPoint,
@@ -477,6 +477,16 @@ def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetStat
     )
 
 
+def _raise_plan_approval_required(essay_id: str, phase: str) -> NoReturn:
+    raise WritingSheetActionError(
+        "plan-approval-required",
+        "Approve your essay plan first to unlock your guided writing sheet.",
+        "Review and approve your essay plan in chat, then return to this tab.",
+        essay_id=essay_id,
+        phase=phase,
+    )
+
+
 def _validate_writable_essay(essay_id: object) -> WritableEssay:
     writable = validate_writable_essay(
         essay_id,
@@ -490,13 +500,7 @@ def _validate_writable_essay(essay_id: object) -> WritableEssay:
         or snapshot.claim_graph is None
         or not snapshot.claim_graph.nodes
     ):
-        raise WritingSheetActionError(
-            "plan-approval-required",
-            "Approve your essay plan first to unlock your guided writing sheet.",
-            "Review and approve your essay plan in chat, then return to this tab.",
-            essay_id=writable.essay_id,
-            phase=writable.phase,
-        )
+        _raise_plan_approval_required(writable.essay_id, writable.phase)
 
     return writable
 
@@ -628,14 +632,8 @@ def save_writing_sheet_notes(
     store = writable.store
     snapshot = writable.snapshot
     phase = writable.phase
-    if snapshot.claim_graph is None:
-        raise WritingSheetActionError(
-            "plan-approval-required",
-            "Approve your essay plan first to unlock your guided writing sheet.",
-            "Review and approve your essay plan in chat, then return to this tab.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
+    if snapshot.claim_graph is None or not store.is_plan_approved():
+        _raise_plan_approval_required(cleaned_id, phase)
     allowed_sections = {node.section_id for node in snapshot.claim_graph.nodes if node.section_id}
     if snapshot.manuscript is not None:
         allowed_sections.update(
@@ -701,9 +699,9 @@ def validate_skip_writing_sheet(
 ) -> tuple[str, SequenceStore, str, str]:
     """Validate essay state and reason for skipping the Writing Sheet without writing."""
     writable = _validate_writable_essay(essay_id)
-    cleaned_id = writable.essay_id
-    store = writable.store
-    phase = writable.phase
+    cleaned_id, store, phase = writable.essay_id, writable.store, writable.phase
+    if not store.is_plan_approved():
+        _raise_plan_approval_required(cleaned_id, phase)
     if (
         not isinstance(reason, str)
         or len(reason) > MAX_UI_REASON_CHARS

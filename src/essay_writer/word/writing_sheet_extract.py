@@ -14,6 +14,7 @@ from essay_writer.domain.ir import StudentSeedNote
 from essay_writer.domain.manuscript_codec import extract_citation_anchors
 from essay_writer.domain.stylometry import classify_student_seed
 from essay_writer.domain.stylometry_cleaning import BULLET_PREFIX_RE
+from essay_writer.word import writing_sheet_sanitize as _ws_san
 from essay_writer.word.docx_ooxml import iter_body_blocks, iter_table_row_paragraphs
 from essay_writer.word.docx_primitives import (
     DOCX_OPEN_ERRORS,
@@ -46,7 +47,6 @@ _INSTRUCTIONS_BORDER_RGB: Final[tuple[int, int, int]] = (0x4A, 0x6F, 0xA5)
 MUTED_RGB_TUPLE: Final[tuple[int, int, int]] = (0x4A, 0x55, 0x68)
 _COLORSYNC_TOLERANCE: Final[int] = 4
 
-_ZERO_WIDTH_RE: Final[re.Pattern[str]] = re.compile(r"[\u200b\u200c\u200d\ufeff]")
 _FULLWIDTH_SOURCE_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z\u00C0-\u024F\u1E00-\u1EFFＡ-Ｚａ-ｚ0-9０-９._%+\-＿＋－％﹒﹢﹣﹪])"
     r"[@＠][SＳｓ]([1-9１-９][0-9０-９]*)"
@@ -72,21 +72,13 @@ LEADING_HASHES_RE: Final[re.Pattern[str]] = re.compile(r"^#{1,6}\s+")
 _ESCAPED_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^\\(#{1,6}\s+)")
 _RAW_LEADING_HASHES: Final[re.Pattern[str]] = re.compile(r"^(#{1,6})(\s+)")
 
-_INSTRUCTIONS_START_RE: Final[re.Pattern[str]] = re.compile(r"^\[instructions\]$", re.IGNORECASE)
-_INSTRUCTIONS_END_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\[end\s*instructions\]\s*(.*)$", re.IGNORECASE
-)
-_GUIDE_START_RE: Final[re.Pattern[str]] = re.compile(r"^\[section\s*guide\]$", re.IGNORECASE)
-_GUIDE_END_RE: Final[re.Pattern[str]] = re.compile(
-    r"^\[end\s*section\s*guide\]\s*(.*)$", re.IGNORECASE
-)
-_DRAFT_LABEL_RE: Final[re.Pattern[str]] = re.compile(
-    r"^your\s*draft\s*[:：\ufe55]\s*(.*)$", re.IGNORECASE
-)
-_DRAFT_PLACEHOLDER_RE: Final[re.Pattern[str]] = re.compile(
-    r"\[type\s+or\s+click\s+dictate\s+here\s+to\s+write\s+this\s+section\.?\]",
-    re.IGNORECASE,
-)
+_ZERO_WIDTH_RE = _ws_san.ZERO_WIDTH_RE
+_INSTRUCTIONS_START_RE = re.compile(rf"^{_ws_san.INSTRUCTIONS_START_PATTERN}$", re.IGNORECASE)
+_INSTRUCTIONS_END_RE = re.compile(rf"^{_ws_san.INSTRUCTIONS_END_PATTERN}\s*(.*)$", re.IGNORECASE)
+_GUIDE_START_RE = re.compile(rf"^{_ws_san.GUIDE_START_PATTERN}$", re.IGNORECASE)
+_GUIDE_END_RE = re.compile(rf"^{_ws_san.GUIDE_END_PATTERN}\s*(.*)$", re.IGNORECASE)
+_DRAFT_LABEL_RE = re.compile(rf"^{_ws_san.DRAFT_LABEL_PATTERN}\s*(.*)$", re.IGNORECASE)
+_DRAFT_PLACEHOLDER_RE = re.compile(_ws_san.DRAFT_PLACEHOLDER_PATTERN, re.IGNORECASE)
 
 _WRITING_SHEET_MARKERS: Final[frozenset[str]] = frozenset(
     {

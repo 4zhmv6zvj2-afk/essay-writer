@@ -6,7 +6,7 @@ import hashlib
 import os
 import re
 import stat
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -205,3 +205,18 @@ def module_delete_snapshot_sha256(
             "local_files": _local_files_digest_entries(local_files),
         }
     )
+
+
+def scrub_module_delete_resolution(resolution: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip internal preview fingerprint metadata from module-delete resolution payloads."""
+    out = dict(resolution)
+    action_data = out.get("action")
+    if isinstance(action_data, Mapping):
+        clean_action = dict(action_data)
+        payload = clean_action.get("payload")
+        if isinstance(payload, Mapping):
+            clean_action["payload"] = {
+                k: v for k, v in payload.items() if k != "internal_preview_fp"
+            }
+        out["action"] = clean_action
+    return out
