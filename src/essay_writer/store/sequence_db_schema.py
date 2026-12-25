@@ -40,7 +40,7 @@ _SQL_LEX_RE: Final[re.Pattern[str]] = re.compile(
     r"(?P<quoted>'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|\[[^\]]*\])"
     r"|(?P<line>--[^\n]*)"
     r"|(?P<block>/\*.*?\*/)"
-    r"|(?P<unclosed>/\*)",
+    r"|(?P<unclosed>/\*.*)",
     re.DOTALL,
 )
 _SQL_WHITESPACE_RE: Final[re.Pattern[str]] = re.compile(r"\s+")

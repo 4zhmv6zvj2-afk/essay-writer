@@ -414,9 +414,20 @@ def test_find_safe_zip_member_rejects_duplicate_and_casefold_shadowing() -> None
     with zipfile.ZipFile(io.BytesIO(fold_buf.getvalue()), "r") as zf:
         assert find_safe_zip_member(zf, "word/document.xml") is None
 
-    # 3. Unique case-insensitive match still succeeds
+    # Legitimate unique case-insensitive match still succeeds
     ok_buf = io.BytesIO()
     with zipfile.ZipFile(ok_buf, "w") as zf:
         zf.writestr("word/Document.xml", b"ok")
     with zipfile.ZipFile(io.BytesIO(ok_buf.getvalue()), "r") as zf:
         assert find_safe_zip_member(zf, "word/document.xml") == "word/Document.xml"
+
+
+def test_normalize_sqlite_ddl_repeated_unclosed_comments_is_linear() -> None:
+    import time
+
+    from essay_writer.store.sequence_db_schema import normalize_sqlite_ddl
+
+    payload = "CREATE TABLE x (a INT) " + "/* " * 5000
+    t0 = time.monotonic()
+    assert normalize_sqlite_ddl(payload) is None
+    assert time.monotonic() - t0 < 0.5
