@@ -45,11 +45,13 @@ from essay_writer.engine.reviewer import (
     record_review_verdict,
 )
 from essay_writer.mcp.confirm_mw import (
+    resolve_pending_action,
+    stage_pending_action,
+)
+from essay_writer.mcp.elicitation import (
     SUPPORTED_PROTOCOL_VERSIONS,
     build_confirmation_prompt,
     build_elicitation_request,
-    resolve_pending_action,
-    stage_pending_action,
     supports_elicitation,
 )
 from essay_writer.store.sequence_db import SequenceStore

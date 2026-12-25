@@ -24,7 +24,8 @@ from essay_writer.domain.ir import (
 )
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
 from essay_writer.engine.fsm import Phase, compute_phase, resume_status, skip_micro_writing_sheet
-from essay_writer.mcp.confirm_mw import build_elicitation_request, stage_pending_action
+from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.elicitation import build_elicitation_request
 from essay_writer.mcp.server_vnext import (
     WRITER_TOOL_SPECS,
     dispatch_reviewer_tool,
@@ -1077,7 +1078,7 @@ def test_mrtr_2026_07_28_live_server_round_trips_and_guards(
     from mcp.shared.message import SessionMessage
     from mcp.types import JSONRPCRequest, JSONRPCResponse
 
-    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.elicitation import MRTR_CONFIRM_INPUT_KEY
     from essay_writer.mcp.server_vnext import build_vnext_writer_server
 
     root = setup_workspace(tmp_path, monkeypatch)
@@ -1424,7 +1425,7 @@ def test_mrtr_2026_07_28_roll_forward_with_other_stage(
     from mcp.shared.message import SessionMessage
     from mcp.types import JSONRPCRequest, JSONRPCResponse
 
-    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY
+    from essay_writer.mcp.elicitation import MRTR_CONFIRM_INPUT_KEY
     from essay_writer.mcp.server_vnext import build_vnext_writer_server
 
     root = setup_workspace(tmp_path, monkeypatch)

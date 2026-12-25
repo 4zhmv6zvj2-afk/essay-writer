@@ -38,7 +38,7 @@ from essay_writer.engine import roll_forward as rf_mod
 from essay_writer.engine.fsm import STUDENT_NOTE_INSTRUCTIONS, apply_micro_writing_sheet
 from essay_writer.engine.roll_forward import RollForwardStageError, parse_roll_forward_stage
 from essay_writer.install.setup import essay_setup
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
     build_elicitation_form_params,
     build_elicitation_request,

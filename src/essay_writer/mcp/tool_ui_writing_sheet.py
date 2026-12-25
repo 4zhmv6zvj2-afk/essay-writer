@@ -15,9 +15,9 @@ from essay_writer.engine.ui_writing_sheet import (
     validate_skip_writing_sheet,
 )
 from essay_writer.mcp.common import make_result
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
-    stage_pending_action,
     supports_elicitation,
 )
 from essay_writer.mcp.tool_ui_common import (

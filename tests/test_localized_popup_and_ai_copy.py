@@ -24,7 +24,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.stylometry_cleaning import contains_cjk
 from essay_writer.engine.evidence_verify import verify_and_open_evidence
 from essay_writer.mcp.common import summarize_manuscript_visuals
-from essay_writer.mcp.confirm_mw import build_confirmation_prompt, build_elicitation_request
+from essay_writer.mcp.elicitation import build_confirmation_prompt, build_elicitation_request
 from essay_writer.mcp.popup_copy import (
     PopupLanguage,
     checkpoint_popup_copy,
