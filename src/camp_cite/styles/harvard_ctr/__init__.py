@@ -116,7 +116,6 @@ __all__ = [
     "cite_name",
     "clean_str",
     "clean_text",
-    "compute_year_letters",
     "doi_label",
     "edition_label",
     "format_harvard_author",
@@ -203,31 +202,6 @@ def year_sort_key(year: str) -> tuple[int, str]:
     if match:
         return (int(match.group(1)), year)
     return (10**9, year.casefold())
-
-
-def compute_year_letters(
-    sources: Sequence[tuple[str, Mapping[str, Any]]],
-    style: Mapping[str, Any],
-) -> dict[str, str]:
-    """Compute ``a``/``b``/... year suffixes for sources sharing author identity and year."""
-    groups: dict[tuple[str, str], list[tuple[str, str]]] = {}
-    for ident, source in sources:
-        if not ident:
-            continue
-        title = fold_sort_text(clean_text(source.get("title")) or "")
-        key = (author_identity_key(source), _base_year(source, style))
-        groups.setdefault(key, []).append((title, ident))
-    letters: dict[str, str] = {}
-    for rows in groups.values():
-        seen: list[str] = []
-        for _title, ident in sorted(rows):
-            if ident not in seen:
-                seen.append(ident)
-        if len(seen) < 2:
-            continue
-        for index, ident in enumerate(seen):
-            letters[ident] = year_suffix_letter(index)
-    return letters
 
 
 def _compute_harvard_disambiguation(
