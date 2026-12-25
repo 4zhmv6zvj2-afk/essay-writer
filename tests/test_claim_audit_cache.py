@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import audit_cache, claim_audit, plan_audit, provenance_store
+from essay_writer.decisions import audit_cache, cache_io, claim_audit, plan_audit, provenance_store
 from essay_writer.research import safe_url
 from tests._decision_audit_helpers import (
     _build_bulk_grounding_fixture,
@@ -580,7 +580,7 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
     assert hosts_called == ["oauth2.googleapis.com", "aiplatform.googleapis.com"]
     assert len(render_calls) == 1
     assert not (cold_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-    assert not audit_cache._MEM_CACHE
+    assert audit_cache.mem_cache_empty()
 
     warm_dir = tmp_path / "warm_primary"
     warm_dir.mkdir()
@@ -845,7 +845,7 @@ def test_cache_store_fails_closed_on_unknown_empty_or_mismatched_provider_prefer
             force_memory_only=mem_only,
         )
         assert not (reject_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
-        assert not audit_cache._MEM_CACHE
+        assert cache_io.mem_cache_empty()
 
 
 def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
@@ -870,7 +870,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
     read_calls = {"n": 0}
     real_lock = durable.file_lock
     real_replace = durable.replace_secret_text
-    real_read_disk = audit_cache._read_disk_cache
+    real_read_disk = cache_io.read_disk_cache
 
     def count_read(d: Path) -> Any:
         read_calls["n"] += 1
@@ -905,7 +905,7 @@ def test_per_claim_cache_revision_edit_one_of_thirty_and_single_disk_write(
         return _resp({"answers": ans})
 
     monkeypatch.setattr(safe_url, "open_url", fake_post)
-    monkeypatch.setattr(audit_cache, "_read_disk_cache", count_read)
+    monkeypatch.setattr(cache_io, "read_disk_cache", count_read)
     monkeypatch.setattr(durable, "file_lock", count_lock)
     monkeypatch.setattr(durable, "replace_secret_text", count_replace)
 
@@ -1393,12 +1393,11 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         + ["true_keep"]
         + [f"false_drop_{i:03d}" for i in range(10, 25)]
     )
-    monkeypatch.setattr(audit_cache, "MAX_AUDIT_CACHE_BYTES", 1500)
-    fit_text = audit_cache._serialize_and_fit_cache_v2(
-        audit_cache._empty_cache_namespaces(),
+    fit_text = cache_io.serialize_and_fit_cache_v2(
+        cache_io.empty_cache_namespaces(),
         (s_entries_fit, s_order_fit),
+        max_bytes=1500,
     )
-    monkeypatch.undo()
     assert fit_text is not None
     fit_doc = json.loads(fit_text)
     assert "true_keep" in fit_doc["sentinel"]["entries"]
@@ -2973,3 +2972,235 @@ def test_scrub_audit_text_redacts_secrets_straddling_pre_limit_boundary(
     assert leaked_prefix not in cleaned
     assert secret not in cleaned
     assert "Bearer [redacted]" in cleaned
+
+
+def test_find_plan_verdicts_for_graph_disk_memory_and_mismatches(tmp_path: Path) -> None:
+    """find_plan_verdicts_for_graph serves disk/memory hits and fails closed on mismatches."""
+    assert not hasattr(audit_cache, "MEM_CACHE")
+    assert not hasattr(audit_cache, "MEM_CACHE_LOCK")
+    assert not hasattr(cache_io, "MEM_CACHE")
+    assert not hasattr(cache_io, "MEM_CACHE_LOCK")
+
+    audit_cache.reset_audit_cache_for_tests()
+    assert cache_io.mem_cache_empty()
+    assert audit_cache.mem_cache_empty()
+
+    graph_sha = "a" * 64
+    other_graph_sha = "b" * 64
+    pv = audit_cache.PLAN_AUDIT_PROMPT_VERSION
+    disk_dir = tmp_path / "disk_hit"
+    disk_dir.mkdir()
+    audit_cache.cache_store(
+        disk_dir,
+        "URB9901-1",
+        "k_disk",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C1::S1": "contradicts_claim"},
+        provider_preference="auto",
+        expected_primary_provider="gemini",
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+    )
+    audit_cache.reset_audit_cache_for_tests()
+    assert cache_io.mem_cache_empty()
+
+    assert audit_cache.find_plan_verdicts_for_graph(
+        disk_dir,
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        provider_preference="auto",
+        expected_primary_provider="gemini",
+    ) == {"C1::S1": "contradicts_claim"}
+    # Prompt-version mismatch.
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version="plan_audit_v0",
+            graph_sha256=graph_sha,
+            provider_preference="auto",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+    # Graph-hash mismatch.
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=other_graph_sha,
+            provider_preference="auto",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+    # Provider-compatibility mismatches (explicit pref and auto primary).
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="auto",
+            expected_primary_provider="google_cloud",
+        )
+        is None
+    )
+
+    # Corrupt disk cache fails closed and never falls back to a valid memory entry.
+    audit_cache.cache_store(
+        disk_dir,
+        "URB9901-1",
+        "k_mem_shadow",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C2::S2": "supports_claim"},
+        provider_preference="gemini",
+        expected_primary_provider="gemini",
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        force_memory_only=True,
+    )
+    (disk_dir / audit_cache.AUDIT_CACHE_FILENAME).write_text("{corrupt", encoding="utf-8")
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            disk_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+
+    # Memory-only hit when no disk cache file exists.
+    mem_dir = tmp_path / "mem_hit"
+    mem_dir.mkdir()
+    audit_cache.cache_store(
+        mem_dir,
+        "URB9901-1",
+        "k_mem",
+        audit_kind="plan",
+        resolved_provider="openrouter",
+        resolved_model="openrouter-test",
+        verdicts={"C3::S3": "partial_or_weak"},
+        provider_preference="openrouter",
+        expected_primary_provider="openrouter",
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        force_memory_only=True,
+    )
+    assert not (mem_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
+    assert not cache_io.mem_cache_empty()
+    assert audit_cache.find_plan_verdicts_for_graph(
+        mem_dir,
+        prompt_version=pv,
+        graph_sha256=graph_sha,
+        provider_preference="openrouter",
+        expected_primary_provider="openrouter",
+    ) == {"C3::S3": "partial_or_weak"}
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            mem_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            mem_dir,
+            prompt_version=pv,
+            graph_sha256=other_graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            mem_dir,
+            prompt_version="plan_audit_v1",
+            graph_sha256=graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+
+    # Symlinked cache dir is rejected even if a valid memory entry exists for the target.
+    link_dir = tmp_path / "mem_hit_link"
+    link_dir.symlink_to(mem_dir)
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            link_dir,
+            prompt_version=pv,
+            graph_sha256=graph_sha,
+            provider_preference="openrouter",
+            expected_primary_provider="openrouter",
+        )
+        is None
+    )
+
+
+def test_cache_io_symlink_ancestor_oversized_int_and_dangling_archived_symlink(
+    tmp_path: Path,
+) -> None:
+    """cache_io fails closed on symlinked ancestors, oversized JSON ints, and dangling archive links."""
+    real_parent = tmp_path / "real_parent"
+    real_cache = real_parent / "cache"
+    real_cache.mkdir(parents=True)
+    assert cache_io.is_safe_regular_dir(real_cache) is True
+
+    parent_link = tmp_path / "sym_parent"
+    parent_link.symlink_to(real_parent)
+    aliased_cache = parent_link / "cache"
+    audit_cache.cache_store(
+        real_cache,
+        "URB9902-1",
+        "k_ancestor",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C1::S1": "supports_claim"},
+        provider_preference="gemini",
+        expected_primary_provider="gemini",
+        prompt_version=audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+        graph_sha256="c" * 64,
+    )
+    assert cache_io.is_safe_regular_dir(aliased_cache) is False
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            aliased_cache,
+            prompt_version=audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+            graph_sha256="c" * 64,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+
+    big_int_path = real_cache / "big_int.json"
+    big_int_path.write_text('{"n": ' + ("9" * 5000) + "}", encoding="utf-8")
+    assert (
+        cache_io.read_bounded_json_dict(big_int_path, max_bytes=cache_io.MAX_AUDIT_CACHE_BYTES)
+        is None
+    )
+
+    dangling_dir = tmp_path / "dangling_arch"
+    dangling_dir.mkdir()
+    (dangling_dir / "archived.json").symlink_to(tmp_path / "does_not_exist.json")
+    assert cache_io.is_archived_dir(dangling_dir, "URB9902-1") is True
