@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import json
 import re
-import stat
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -12,13 +10,12 @@ from typing import Any, Final
 from decision_model import scrub_local_paths
 from decision_model.cache import has_any_float
 from decision_model.runtime import DecisionFallbackTracker
-from decision_model.types import ALLOWED_DIAG_OUTCOMES, ALLOWED_DIAG_PROVIDERS
+from decision_model.types import ALLOWED_DIAG_OUTCOMES
 from essay_writer.decisions import adapter as decision_client
-from essay_writer.decisions import cache_io
+from essay_writer.decisions import cache_io, provenance_io
 from essay_writer.diagnostics import redaction
 from essay_writer.domain.claim_audit import CLAIM_VERDICT_LABELS
 from essay_writer.workspace import durable
-from essay_writer.workspace.paths import ARCHIVED_NAME, is_link
 
 PROVENANCE_RUNS_FILENAME: Final[str] = ".decision-audit-provenance.json"
 PROVENANCE_RUNS_LOCK_FILENAME: Final[str] = ".decision-audit-provenance.lock"
@@ -168,40 +165,11 @@ def _validate_provenance_runs(raw: object) -> list[dict[str, Any]]:
 
 def fallback_hops_from_tracker(tracker: DecisionFallbackTracker) -> list[dict[str, Any]]:
     """Build allowlisted, float-free fallback hop records from a ``DecisionFallbackTracker``."""
-    snap = tracker.snapshot()
-    raw_failures, raw_successes = snap.get("failures"), snap.get("success_providers")
-    fell_back_to_local = snap.get("fell_back_to_local") is True
-    if not isinstance(raw_failures, list) or not raw_failures:
-        return []
-    success_providers = (
-        [p for p in raw_successes if isinstance(p, str) and p in ALLOWED_DIAG_PROVIDERS]
-        if isinstance(raw_successes, list)
-        else []
+    return provenance_io.build_fallback_hops(
+        tracker.snapshot(),
+        canonical_provider=_canonical_provenance_provider,
+        sanitize_hop=_sanitize_provenance_hop_item,
     )
-    hops: list[dict[str, Any]] = []
-    for item in raw_failures:
-        if not isinstance(item, Mapping):
-            continue
-        failed_p, outcome = item.get("provider"), item.get("outcome")
-        if not isinstance(failed_p, str) or failed_p not in ALLOWED_DIAG_PROVIDERS:
-            continue
-        canon_failed = _canonical_provenance_provider(failed_p)
-        backup_used = next((p for p in success_providers if p != failed_p), None)
-        canon_backup = _canonical_provenance_provider(backup_used) if backup_used else None
-        if canon_failed is None or (backup_used is not None and canon_backup is None):
-            continue
-        canon_backup = None if canon_backup == canon_failed else canon_backup
-        hop = _sanitize_provenance_hop_item(
-            {
-                "failed_provider": canon_failed,
-                "outcome": outcome,
-                "backup_used": canon_backup,
-                "fallback_to_local": fell_back_to_local,
-            }
-        )
-        if hop is not None:
-            hops.append(hop)
-    return hops
 
 
 def sanitize_draft_source_verdicts(raw: object) -> dict[str, Any] | None:
@@ -321,8 +289,7 @@ def read_provenance_state(
     if not cache_io.is_safe_regular_dir(cache_dir):
         return [], None, None
     payload = cache_io.read_bounded_json_dict(
-        cache_dir / PROVENANCE_RUNS_FILENAME,
-        max_bytes=MAX_PROVENANCE_BYTES,
+        cache_dir / PROVENANCE_RUNS_FILENAME, max_bytes=MAX_PROVENANCE_BYTES
     )
     return parse_provenance_payload(payload)
 
@@ -332,55 +299,21 @@ def _serialize_and_fit_provenance_runs(
     *,
     draft_source_verdicts: Mapping[str, Any] | None = None,
     draft_claim_checks: Mapping[str, Any] | None = None,
+    allow_empty: bool = False,
 ) -> str | None:
-    clean_runs = _validate_provenance_runs(list(provenance_runs))
-    clean_verdicts = sanitize_draft_source_verdicts(draft_source_verdicts)
-    clean_claim_checks = _sanitize_draft_claim_checks(draft_claim_checks)
-
-    def _encode() -> str:
-        doc: dict[str, Any] = {
-            "schema_version": PROVENANCE_RUNS_SCHEMA_VERSION,
-            "provenance_runs": clean_runs,
-        }
-        if clean_verdicts is not None:
-            doc["draft_source_verdicts"] = clean_verdicts
-        if clean_claim_checks is not None:
-            doc["draft_claim_checks"] = clean_claim_checks
-        return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n"
-
-    while clean_runs or clean_verdicts is not None or clean_claim_checks is not None:
-        payload_text = _encode()
-        if len(payload_text.encode("utf-8")) <= MAX_PROVENANCE_BYTES:
-            return payload_text
-        if clean_runs:
-            clean_runs.pop(0)
-        elif clean_verdicts is not None:
-            clean_verdicts = None
-        else:
-            clean_claim_checks = None
-    return None
+    return provenance_io.fit_provenance_payload(
+        schema_version=PROVENANCE_RUNS_SCHEMA_VERSION,
+        max_bytes=MAX_PROVENANCE_BYTES,
+        clean_runs=_validate_provenance_runs(list(provenance_runs)),
+        clean_verdicts=sanitize_draft_source_verdicts(draft_source_verdicts),
+        clean_claim_checks=_sanitize_draft_claim_checks(draft_claim_checks),
+        allow_empty=allow_empty,
+    )
 
 
-def _target_is_archived(target_dir: Path, essay_id: str | None) -> bool:
-    if essay_id is not None:
-        return cache_io.is_archived_dir(target_dir, essay_id)
-    marker = target_dir / ARCHIVED_NAME
-    try:
-        return is_link(marker) or marker.exists()
-    except OSError:
-        return True
-
-
-def _is_regular_or_missing(path: Path) -> bool:
-    if is_link(path):
-        return False
-    try:
-        st = path.lstat()
-    except FileNotFoundError:
-        return True
-    except OSError:
-        return False
-    return not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode)
+def _norm_clear_sha(raw: str) -> str:
+    sha = raw.strip().lower() if isinstance(raw, str) else ""
+    return sha if IR_SHA256_RE.fullmatch(sha) else ""
 
 
 def _update_provenance_file(
@@ -390,36 +323,59 @@ def _update_provenance_file(
     new_run: dict[str, Any] | None = None,
     new_verdicts: dict[str, Any] | None = None,
     new_claim_checks: dict[str, Any] | None = None,
+    clear_ir_sha256: str = "",
 ) -> None:
     """Atomically read-modify-write the provenance sidecar under a 0600 file lock."""
     prov_path = target_dir / PROVENANCE_RUNS_FILENAME
     lock_path = target_dir / PROVENANCE_RUNS_LOCK_FILENAME
+    clear_sha = _norm_clear_sha(clear_ir_sha256)
     if (
-        _target_is_archived(target_dir, essay_id)
+        provenance_io.target_is_archived(target_dir, essay_id)
         or not cache_io.is_safe_regular_dir(target_dir)
         or durable.repo_save_refused(prov_path)
-        or not _is_regular_or_missing(prov_path)
-        or not _is_regular_or_missing(lock_path)
+        or not provenance_io.is_regular_or_missing(prov_path)
+        or not provenance_io.is_regular_or_missing(lock_path)
     ):
         return
     try:
         durable.refuse_repo_write(prov_path)
         with durable.file_lock(lock_path, file_mode=0o600):
             if (
-                _target_is_archived(target_dir, essay_id)
+                provenance_io.target_is_archived(target_dir, essay_id)
                 or not cache_io.is_safe_regular_dir(target_dir)
-                or not _is_regular_or_missing(prov_path)
+                or not provenance_io.is_regular_or_missing(prov_path)
             ):
                 return
-            runs, existing_verdicts, existing_checks = read_provenance_state(target_dir)
+            runs, ev, ec = read_provenance_state(target_dir)
+            cleared = False
+            if (
+                clear_sha
+                and new_verdicts is None
+                and ev is not None
+                and ev["ir_sha256"] == clear_sha
+            ):
+                ev, cleared = None, True
+            if (
+                clear_sha
+                and new_claim_checks is None
+                and ec is not None
+                and ec["ir_sha256"] == clear_sha
+            ):
+                ec, cleared = None, True
             if new_run is not None:
                 runs.append(new_run)
+            if (
+                new_run is None
+                and new_verdicts is None
+                and new_claim_checks is None
+                and not cleared
+            ):
+                return
             payload_text = _serialize_and_fit_provenance_runs(
                 runs,
-                draft_source_verdicts=(existing_verdicts if new_verdicts is None else new_verdicts),
-                draft_claim_checks=existing_checks
-                if new_claim_checks is None
-                else new_claim_checks,
+                draft_source_verdicts=(ev if new_verdicts is None else new_verdicts),
+                draft_claim_checks=(ec if new_claim_checks is None else new_claim_checks),
+                allow_empty=cleared,
             )
             if payload_text is not None:
                 durable.replace_secret_text(prov_path, payload_text)
@@ -436,22 +392,29 @@ def record_decision_provenance_run(
     items_checked: int | None = None,
     draft_source_verdicts: Mapping[str, Any] | None = None,
     draft_claim_checks: Mapping[str, Any] | None = None,
+    clear_ir_sha256: str = "",
     is_archived: bool = False,
     essay_id: str | None = None,
 ) -> None:
     """Append a bounded, secret-free, float-free Decision AI run to ``.decision-audit-provenance.json``."""
     if cache_dir is None or is_archived:
         return
-    run_payload: dict[str, Any] = {
-        "stage": stage,
-        "providers_used": list(providers_used),
-        "fallback_hops": list(fallback_hops),
-        "items_checked": items_checked,
-    }
-    sanitized_run = _sanitize_provenance_run(run_payload)
+    sanitized_run = _sanitize_provenance_run(
+        {
+            "stage": stage,
+            "providers_used": list(providers_used),
+            "fallback_hops": list(fallback_hops),
+            "items_checked": items_checked,
+        }
+    )
     sanitized_verdicts = sanitize_draft_source_verdicts(draft_source_verdicts)
     sanitized_checks = _sanitize_draft_claim_checks(draft_claim_checks)
-    if sanitized_run is None and sanitized_verdicts is None and sanitized_checks is None:
+    if (
+        sanitized_run is None
+        and sanitized_verdicts is None
+        and sanitized_checks is None
+        and not _norm_clear_sha(clear_ir_sha256)
+    ):
         return
     _update_provenance_file(
         Path(cache_dir),
@@ -459,6 +422,7 @@ def record_decision_provenance_run(
         new_run=sanitized_run,
         new_verdicts=sanitized_verdicts,
         new_claim_checks=sanitized_checks,
+        clear_ir_sha256=clear_ir_sha256,
     )
 
 
@@ -468,6 +432,7 @@ def record_decision_source_verdicts(
     ir_sha256: str,
     verdicts_by_source: Mapping[str, Mapping[str, int]],
     draft_claim_checks: Sequence[Mapping[str, Any]] | Mapping[str, Any] | None = None,
+    clear_ir_sha256: str = "",
     is_archived: bool = False,
     essay_id: str | None = None,
 ) -> None:
@@ -477,7 +442,7 @@ def record_decision_source_verdicts(
     sanitized_verdicts = sanitize_draft_source_verdicts(
         {"ir_sha256": ir_sha256, "by_source": verdicts_by_source}
     )
-    target_sha = ir_sha256.strip().lower() if isinstance(ir_sha256, str) else ""
+    target_sha = _norm_clear_sha(ir_sha256)
     sanitized_checks: dict[str, Any] | None = None
     if isinstance(draft_claim_checks, Mapping):
         candidate_checks = _sanitize_draft_claim_checks(draft_claim_checks)
@@ -487,11 +452,16 @@ def record_decision_source_verdicts(
         sanitized_checks = _sanitize_draft_claim_checks(
             {"ir_sha256": ir_sha256, "items": list(draft_claim_checks)}
         )
-    if sanitized_verdicts is None and sanitized_checks is None:
+    if (
+        sanitized_verdicts is None
+        and sanitized_checks is None
+        and not _norm_clear_sha(clear_ir_sha256)
+    ):
         return
     _update_provenance_file(
         Path(cache_dir),
         essay_id=essay_id,
         new_verdicts=sanitized_verdicts,
         new_claim_checks=sanitized_checks,
+        clear_ir_sha256=clear_ir_sha256,
     )

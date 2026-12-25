@@ -25,13 +25,19 @@ _NAMESPACE_TO_STAGE: Final[dict[cache_io.AuditKind, str]] = {
 
 def _latest_plan_items_from_cache(
     loaded: cache_io.LoadedDiskCache | None,
+    *,
+    graph_sha256: str = "",
 ) -> list[dict[str, str]]:
-    if loaded is None:
+    target_gsha = graph_sha256.strip().lower() if isinstance(graph_sha256, str) else ""
+    if loaded is None or not provenance_store.IR_SHA256_RE.fullmatch(target_gsha):
         return []
     entries, order = loaded["plan"]
     for key in reversed(order):
         entry = entries.get(key)
         if not isinstance(entry, dict) or has_any_float(entry):
+            continue
+        raw_gsha = entry.get("graph_sha256")
+        if not isinstance(raw_gsha, str) or raw_gsha.strip().lower() != target_gsha:
             continue
         raw_verdicts = entry.get("verdicts")
         if not isinstance(raw_verdicts, Mapping) or not raw_verdicts:
@@ -61,6 +67,9 @@ def _cached_lane_counts(
     ns: cache_io.AuditKind,
 ) -> dict[str, int]:
     if loaded is None:
+        return {}
+    s_entries, _s_order = loaded.sentinel
+    if any(not (isinstance(s, dict) and s.get("flagged") is False) for s in s_entries.values()):
         return {}
     entries, _order = loaded[ns]
     counts: dict[str, int] = {}
@@ -149,6 +158,7 @@ def summarize_decision_check_details(
     cache_dir: Path | None,
     *,
     ir_sha256: str = "",
+    graph_sha256: str = "",
 ) -> dict[str, Any] | None:
     """Strictly read-only, float-free summary of Decision AI check details for UI projection."""
     if cache_dir is None:
@@ -179,7 +189,7 @@ def summarize_decision_check_details(
                 papers_ranked = ic
                 break
 
-    plan_items = _latest_plan_items_from_cache(loaded)
+    plan_items = _latest_plan_items_from_cache(loaded, graph_sha256=graph_sha256)
 
     target_sha = ir_sha256.strip().lower() if isinstance(ir_sha256, str) else ""
     draft_items: list[dict[str, Any]] = []
@@ -190,11 +200,10 @@ def summarize_decision_check_details(
     ):
         draft_items = [dict(item) for item in stored_checks["items"]]
 
-    has_text_items = any(item.get("lane") == "text" for item in draft_items)
-    has_visual_items = any(item.get("lane") == "visual" for item in draft_items)
-    cached_text_counts = {} if has_text_items else _cached_lane_counts(loaded, "claim")
+    allow_unbound_counts = not target_sha and stored_checks is None
+    cached_text_counts = _cached_lane_counts(loaded, "claim") if allow_unbound_counts else {}
     cached_visual_counts = (
-        {} if has_visual_items else _cached_lane_counts(loaded, "claim_multimodal")
+        _cached_lane_counts(loaded, "claim_multimodal") if allow_unbound_counts else {}
     )
 
     if (

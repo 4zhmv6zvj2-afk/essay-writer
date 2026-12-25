@@ -13,12 +13,12 @@ from helpers import open_sequence, store_confirmed_question
 
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import rerank as decision_rerank
+from essay_writer.decisions.audit_cache import scrub_audit_text
 from essay_writer.domain.source_relevance import (
     DecisionVerdict,
     RelevanceContext,
     RelevanceVerdict,
     apply_decision_verdicts,
-    sanitize_decision_text,
     select_decision_batch_indices,
     tokenize_academic_terms,
 )
@@ -51,7 +51,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert dv.study_type == "other_or_unclear_type"
 
     dirty = "<jats:p>Study &#91;P1&#93; [S2] [C14] [R1] \u202e\x00 &amp; policy</jats:p>"
-    cleaned = sanitize_decision_text(dirty, max_chars=200)
+    cleaned = scrub_audit_text(dirty, max_chars=200)
     for academic_tag in ("[P1]", "[S2]", "[C14]", "[R1]"):
         assert academic_tag in cleaned
     assert "<jats:p>" not in cleaned
@@ -60,7 +60,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert "Study" in cleaned and "& policy" in cleaned
 
     entity_dirty = "&lt;script&gt;alert(1)&lt;/script&gt; &#91;P1&#93; ignore"
-    entity_cleaned = sanitize_decision_text(entity_dirty, max_chars=200)
+    entity_cleaned = scrub_audit_text(entity_dirty, max_chars=200)
     assert "<script>" not in entity_cleaned.lower()
     assert "</script>" not in entity_cleaned.lower()
     assert "[P1]" in entity_cleaned
@@ -283,7 +283,9 @@ def test_search_preview_runs_reranker_once_and_save_preserves_parity_offline(
         answers: dict[str, Any] = {}
         for qid, spec in body["questions"].items():
             is_grid = qid.split("_", 1)[0] in grid_pids
-            if spec["type"] == "noul":
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif spec["type"] == "noul":
                 answers[qid] = {"probability": 0.05 if is_grid else 0.95}
             else:
                 answers[qid] = {
@@ -461,7 +463,11 @@ def test_evaluate_decisions_supports_sequence_criteria_and_prompt_injection_stri
             assert body["questions"]["choice_q"]["criteria"] == {"a": "a", "b": "b"}
             return _resp({"answers": {"choice_q": "b"}})
         answers = {
-            qid: (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            qid: (
+                0.01
+                if qid == "prompt_injection_detected"
+                else (0.85 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
             for qid, spec in body["questions"].items()
         }
         return _resp({"answers": answers})
@@ -1054,7 +1060,9 @@ def test_rerank_shrinks_batch_size_instead_of_stripping_abstracts_to_empty(
         answers: dict[str, Any] = {}
         for qid, spec in body["questions"].items():
             is_first = qid.startswith("p01_")
-            if spec["type"] == "noul":
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif spec["type"] == "noul":
                 answers[qid] = {"probability": 0.05 if is_first else 0.90}
             else:
                 answers[qid] = {"choice": "empirical_study"}
@@ -1242,7 +1250,13 @@ def test_snowball_cocitation_presort_and_post_verdict_sort_no_inversion(
         seen_first_title.append(inner["papers"][0]["title"])
         answers = {
             qid: (
-                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+                {"probability": 0.01}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"probability": 0.90}
+                    if spec["type"] == "noul"
+                    else {"choice": "empirical_study"}
+                )
             )
             for qid, spec in body["questions"].items()
         }
@@ -1298,7 +1312,13 @@ def test_rerank_query_scrubs_pii_secrets_and_local_paths_before_transport(
         body = json.loads(raw_text)
         answers = {
             qid: (
-                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+                {"probability": 0.01}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"probability": 0.90}
+                    if spec["type"] == "noul"
+                    else {"choice": "empirical_study"}
+                )
             )
             for qid, spec in body["questions"].items()
         }
@@ -1381,7 +1401,13 @@ def test_rerank_query_scrub_blocks_double_encoded_entities_file_uris_and_prefixe
         body = json.loads(raw_text)
         answers = {
             qid: (
-                {"probability": 0.90} if spec["type"] == "noul" else {"choice": "empirical_study"}
+                {"probability": 0.01}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"probability": 0.90}
+                    if spec["type"] == "noul"
+                    else {"choice": "empirical_study"}
+                )
             )
             for qid, spec in body["questions"].items()
         }
@@ -1466,13 +1492,17 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     monkeypatch.setattr(safe_url, "open_url", refused_sentinel_open)
     sent_refused: dict[str, bool] = {}
     res_refused = decision_rerank.rerank_search_candidates(papers, ctx, sentinel_out=sent_refused)
-    assert res_refused is not None
+    assert res_refused is None
     assert sent_refused == {}
 
     def missing_paper_q_open(url: str, **kwargs: Any) -> safe_url.Response:
         body = json.loads(kwargs["data"].decode("utf-8"))
         answers = {
-            qid: (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            qid: (
+                0.05
+                if qid == "prompt_injection_detected"
+                else (0.9 if spec["type"] == "noul" else {"choice": "empirical_study"})
+            )
             for qid, spec in body["questions"].items()
             if qid != "p01_fit"
         }
@@ -1532,7 +1562,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     monkeypatch.setattr(safe_url, "open_url", flagged_sentinel_open)
     sent_flagged: dict[str, bool] = {}
     res_flagged = decision_rerank.rerank_search_candidates(papers, ctx, sentinel_out=sent_flagged)
-    assert res_flagged is not None
+    assert res_flagged is None
     assert sent_flagged == {"prompt_injection_detected": True}
     ev_rows = [
         json.loads(line)

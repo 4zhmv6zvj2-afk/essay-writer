@@ -80,6 +80,7 @@ def test_audit_cache_0600_permissions_qualitative_only_lru_and_export_exclusion(
                             "contradicts_claim": 0.02,
                         },
                     },
+                    "prompt_injection_detected": {"probability": 0.01},
                 }
             }
         )
@@ -220,7 +221,13 @@ def test_audit_cache_symlink_rejection_readonly_fallback_pin_isolation_and_no_42
     def ok_transport(_url: str, **_kwargs: Any) -> safe_url.Response:
         calls["n"] += 1
         return _resp(
-            {"answers": {"p01": {"choice": "supports_claim"}, "p02": {"choice": "supports_claim"}}}
+            {
+                "answers": {
+                    "p01": {"choice": "supports_claim"},
+                    "p02": {"choice": "supports_claim"},
+                    "prompt_injection_detected": {"probability": 0.01},
+                }
+            }
         )
 
     _stub_openrouter_decision_url(monkeypatch, ok_transport)
@@ -517,7 +524,16 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
                     "choice": "contradicts_claim",
                     "probabilities": {"contradicts_claim": 0.88, "supports_claim": 0.12},
                 }
-            return _resp({"answers": {qid: p_ans for qid in q_ids}})
+            return _resp(
+                {
+                    "answers": {
+                        qid: (
+                            {"probability": 0.01} if qid == "prompt_injection_detected" else p_ans
+                        )
+                        for qid in q_ids
+                    }
+                }
+            )
         if host == "generativelanguage.googleapis.com":
             is_mm_req = isinstance(body.get("input"), list)
             lbl_g = "extrapolatory" if is_mm_req else "overclaims"
@@ -534,7 +550,9 @@ def test_auto_cache_primary_guard_exclude_providers_poisoned_entry_and_fail_clos
             }
         answers: dict[str, Any] = {}
         for qid in q_ids:
-            if qid.endswith("_rev"):
+            if qid == "prompt_injection_detected":
+                answers[qid] = {"probability": 0.01}
+            elif qid.endswith("_rev"):
                 answers[qid] = {"probability": 0.05}
             else:
                 answers[qid] = c_ans
@@ -1464,8 +1482,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
     )
     assert len(tri_res.verdicts) == 1
     assert tri_res.untrusted_source_warnings == ()
-    tri_doc = json.loads((tri_dir / audit_cache.AUDIT_CACHE_FILENAME).read_text(encoding="utf-8"))
-    assert "sentinel" not in tri_doc
+    assert not (tri_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
 
     seq_id = "URB9952-2"
     seq_folder = work_dir(seq_id)
@@ -1593,7 +1610,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
 
     audit_cache.reset_audit_cache_for_tests()
     ctx2 = inspect_for_review(seq_id, include_semantic_audit=True)
-    assert rv_calls["n"] == 2
+    assert rv_calls["n"] == 4
     assert ctx2.untrusted_source_warnings == ("S1", "S2")
 
     arch_dir = tmp_path / "arch_mem"
@@ -1634,7 +1651,7 @@ def test_v0152_sentinel_tristate_cache_hygiene_eviction_multisource_and_reviewer
         is_archived=True,
         enable_visual_lane=False,
     )
-    assert arch_calls["n"] == 1
+    assert arch_calls["n"] == 2
     assert a1.untrusted_source_warnings == ("S2",)
     assert a2.untrusted_source_warnings == ("S2",)
     assert not (arch_dir / audit_cache.AUDIT_CACHE_FILENAME).exists()
@@ -2851,6 +2868,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
                     "k-plan": {
                         "audit_kind": "plan",
                         "resolved_provider": "gemini",
+                        "graph_sha256": sha_a,
                         "verdicts": {
                             "C1::S1": "supports_claim",
                             "C2::S2": "weak_or_tangential",
@@ -2882,7 +2900,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
         },
     }
     (cache_d / audit_cache.AUDIT_CACHE_FILENAME).write_text(json.dumps(cache_doc), encoding="utf-8")
-    from_cache = provenance_summary.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
+    from_cache = provenance_summary.summarize_decision_check_details(cache_d, graph_sha256=sha_a)
     assert from_cache is not None
     assert from_cache["plan_items"] == [
         {"claim_id": "C1", "source_id": "S1", "label": "supports_claim"},
@@ -2914,7 +2932,7 @@ def test_provenance_store_check_details_validation_bounds_and_readonly(
     merged = provenance_summary.summarize_decision_check_details(cache_d, ir_sha256=sha_a)
     assert merged is not None
     assert merged["cached_text_counts"] == {}
-    assert merged["cached_visual_counts"] == {"uncertain": 1}
+    assert merged["cached_visual_counts"] == {}
 
     # Symlink, symlinked parent, deep nesting (>1500), float, and corrupt JSON fail closed.
     sym_d = tmp_path / "sym_check_dir"
