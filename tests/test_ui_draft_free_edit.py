@@ -911,6 +911,7 @@ def test_free_edit_mcp_visibility_schema_dispatch_and_reviewer_isolation(
 def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from essay_writer.citations.writer_markers import parse_markers
     from essay_writer.domain.manuscript_codec import (
         collect_manuscript_cited_source_ids,
         strip_citation_markers,
@@ -918,22 +919,45 @@ def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
     from essay_writer.engine.ui_draft import _contains_forged_marker
 
     sample_email = "user@S2" + ".com"
-    fake_tokens = ("a@S2", "(foo@S99)", sample_email)
+    fake_tokens = (
+        "a@S2",
+        "e.g.@S2",
+        "x_y@S2",
+        "x_@S2",
+        "50%@S2",
+        "a+b@S2",
+        "a+@S2",
+        "foo-@S2",
+        "(foo@S99)",
+        sample_email,
+    )
     for token in fake_tokens:
         prose = f"Reach out via {token} for dataset access."
+        scan = parse_markers(prose)
+        assert scan.spans == (), f"{token!r} parsed by writer_markers.parse_markers"
+        assert scan.broken == (), f"{token!r} flagged broken by writer_markers.parse_markers"
         assert extract_citation_anchors(prose) == (), f"{token!r} parsed as citation anchor"
         assert strip_citation_markers(prose) == prose
         assert _contains_forged_marker(prose) is False
 
-    # Valid CJK, whitespace, and punctuation-preceded narrative anchors still parse.
+    # Valid whitespace, opening-paren, and CJK-spaced narrative anchors parse identically in both.
     for valid_prose, expected_sid in (
-        ("研究指出@S1支持此觀點。", "S1"),
         ("Claim follows @S1 directly.", "S1"),
         ("(@S2) confirmed the effect.", "S2"),
+        ("研究指出 @S1 支持此觀點。", "S1"),
+        ("研究（@S1）支持此觀點。", "S1"),
     ):
+        scan = parse_markers(valid_prose)
+        assert list(scan.ids) == [expected_sid]
         anchors = extract_citation_anchors(valid_prose)
         assert [a.source_id for a in anchors] == [expected_sid]
         assert _contains_forged_marker(valid_prose) is True
+
+    # Unspaced CJK-preceded narrative markers remain rejected by writer_markers (isalnum)
+    # while manuscript_codec still extracts ASCII-boundary narrative anchors.
+    cjk_unspaced = "研究指出@S1支持此觀點。"
+    assert [a.source_id for a in extract_citation_anchors(cjk_unspaced)] == ["S1"]
+    assert _contains_forged_marker(cjk_unspaced) is True
 
     # Manuscript-level cited source collector ignores email-like tokens.
     ws = setup_workspace(tmp_path, monkeypatch)

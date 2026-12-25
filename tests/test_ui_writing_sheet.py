@@ -1634,11 +1634,11 @@ def test_writing_sheet_projection_strips_forbidden_unicode_and_paths(
     dirty = "\u202e\u2061\u180e\U000e0020"
     leak_path = "/Users/alice/secret/notes.pdf"
     poison_path = "/Users/\u200balice/secret/notes.pdf"
-    from essay_writer.engine.ui_writing_sheet import _scrub_opt
+    from essay_writer.engine.ui_sources_scrub import scrub_ui_text
 
-    cleaned_opt = _scrub_opt(f"See {poison_path} {dirty}done")
+    cleaned_opt = scrub_ui_text(f"See {poison_path} {dirty}done", allow_multiline_ws=True)
     for bad in ("/Users/alice", "\u200b", "\u202e", "\u2061", "\u180e", "\U000e0020"):
-        assert bad not in cleaned_opt, f"Leaked {bad!r} in _scrub_opt"
+        assert bad not in cleaned_opt, f"Leaked {bad!r} in scrub_ui_text"
 
     store.save_contract(
         AssignmentContract(

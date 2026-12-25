@@ -213,7 +213,10 @@ _SECONDARY_LEADING_PARTICLES: Final[frozenset[str]] = frozenset(
 _SECONDARY_INTERIOR_CONNECTORS: Final[frozenset[str]] = frozenset(
     "and & of for the in on to at by with de del della da di du dos das la le les des los las van von der den 't wa bin".split()
 )
-_NARRATIVE_CITE_RE: Final = re.compile(r"(?<![A-Za-z0-9._%+-])@S([1-9][0-9]*+)(?![0-9０-９])")
+NARRATIVE_CITE_PREFIX_CHARS: Final[str] = "._%+-"
+_NARRATIVE_CITE_RE: Final[re.Pattern[str]] = re.compile(
+    rf"(?<![A-Za-z0-9{NARRATIVE_CITE_PREFIX_CHARS}])@S([1-9][0-9]*+)(?![0-9０-９])"
+)
 _WORD_RE: Final[re.Pattern[str]] = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _STEM_WORD_RE: Final[re.Pattern[str]] = re.compile(r"[a-z]+(?:[-'][a-z]+)+|[a-z]{4,}")
 _BLANK_LINE_RE: Final[re.Pattern[str]] = re.compile(r"\n[ \t]*\n+")
@@ -798,14 +801,10 @@ def parse_cjk_bracket_citation(
     return tuple(anchors)
 
 
-def _is_cjk_bracket_cite_inner(inner: str) -> bool:
-    return parse_cjk_bracket_citation(inner) is not None
-
-
 def _is_cite_bracket_match(match: re.Match[str]) -> bool:
     cjk_inner = match.group(2) or match.group(3) or match.group(4)
     if cjk_inner is not None:
-        return _is_cjk_bracket_cite_inner(cjk_inner)
+        return parse_cjk_bracket_citation(cjk_inner) is not None
     return True
 
 
