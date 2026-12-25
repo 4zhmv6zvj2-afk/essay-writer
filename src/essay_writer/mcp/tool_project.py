@@ -22,11 +22,11 @@ from essay_writer.mcp.common import (
     version_archived_refusal,
 )
 from essay_writer.mcp.confirm_mw import (
-    build_confirmation_prompt,
     module_delete_snapshot_sha256,
     stage_module_delete_action,
     stage_pending_action,
 )
+from essay_writer.mcp.elicitation import build_confirmation_prompt
 from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SequenceStore,

@@ -25,9 +25,9 @@ from essay_writer.engine.roll_forward import (
     prepare_roll_forward_plan,
     resolve_roll_forward_parent,
 )
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.confirm_mw import stage_roll_forward_action
+from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
-    stage_roll_forward_action,
     supports_elicitation,
 )
 from essay_writer.mcp.popup_copy import (

@@ -1131,7 +1131,8 @@ def test_whole_module_delete_elicitation_mrtr_and_chat_fallback(
     from mcp.shared.message import SessionMessage
     from mcp.types import JSONRPCRequest, JSONRPCResponse
 
-    from essay_writer.mcp.confirm_mw import MRTR_CONFIRM_INPUT_KEY, load_module_delete_action
+    from essay_writer.mcp.confirm_mw import load_module_delete_action
+    from essay_writer.mcp.elicitation import MRTR_CONFIRM_INPUT_KEY
     from essay_writer.mcp.server_vnext import build_vnext_writer_server
     from essay_writer.workspace.paths import essay_dir
 

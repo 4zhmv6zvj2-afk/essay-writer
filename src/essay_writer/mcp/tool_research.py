@@ -51,9 +51,9 @@ from essay_writer.mcp.common import (
     store_for,
     version_archived_refusal,
 )
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.confirm_mw import stage_pending_action
+from essay_writer.mcp.elicitation import (
     build_confirmation_prompt,
-    stage_pending_action,
     supports_elicitation,
 )
 from essay_writer.mcp.popup_copy import approve_plan_popup_body

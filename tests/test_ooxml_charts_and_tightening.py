@@ -1054,7 +1054,7 @@ class TestRematchHardeningRegressions:
     def test_popup_preview_sanitizes_forged_lines_caps_at_four_and_preserves_briefing(
         self, workspace: Path
     ) -> None:
-        from essay_writer.mcp.confirm_mw import build_elicitation_request
+        from essay_writer.mcp.elicitation import build_elicitation_request
 
         seq_id = "CHT7021-1"
         essay_folder = work_dir(seq_id)

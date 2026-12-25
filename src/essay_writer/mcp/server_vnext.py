@@ -23,6 +23,7 @@ from mcp.server.lowlevel.server import HandlerResult, ServerRequestContext
 from mcp.server.runner import CallNext
 from mcp.shared.exceptions import MCPError
 
+import essay_writer.mcp.confirm_mw as confirm_mw
 from essay_ui import UI_SOURCES_MIME, UI_SOURCES_URI, load_sources_html
 from essay_writer import __version__
 from essay_writer.domain.ir import PendingAction
@@ -39,17 +40,12 @@ from essay_writer.mcp.common import (
     sanitize_student_text,
     store_for,
 )
-from essay_writer.mcp.confirm_mw import (
+from essay_writer.mcp.elicitation import (
     MIN_PROTOCOL_VERSION,
-    MODULE_DELETE_STAGED_ACTIONS,
     MRTR_CONFIRM_INPUT_KEY,
-    ROLL_FORWARD_STAGED_ACTIONS,
     SUPPORTED_PROTOCOL_VERSIONS,
     attempt_form_elicitation,
     build_mrtr_input_required,
-    is_valid_tx_id,
-    load_module_delete_action,
-    load_roll_forward_action,
     parse_elicitation_response,
     supports_elicitation,
 )
@@ -244,9 +240,9 @@ _MRTR_ALLOWED_STAGED_ACTIONS: Final[dict[tuple[str, str], frozenset[str]]] = {
     ("essay_compile", "approve_draft"): frozenset({"approve_draft"}),
     ("essay_system", "backups"): frozenset({"restore_backup"}),
     ("essay_project", "delete"): frozenset({"delete_project", "delete_module"}),
-    ("essay_project", "create"): ROLL_FORWARD_STAGED_ACTIONS,
-    ("essay_project", "clone"): ROLL_FORWARD_STAGED_ACTIONS,
-    ("essay_intake", "upload_file"): ROLL_FORWARD_STAGED_ACTIONS,
+    ("essay_project", "create"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
+    ("essay_project", "clone"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
+    ("essay_intake", "upload_file"): confirm_mw.ROLL_FORWARD_STAGED_ACTIONS,
 }
 
 
@@ -285,9 +281,9 @@ def _load_staged_pending(
         str(raw_pending_meta.get("action") or "") if isinstance(raw_pending_meta, Mapping) else ""
     )
 
-    if staged_action in MODULE_DELETE_STAGED_ACTIONS:
+    if staged_action in confirm_mw.MODULE_DELETE_STAGED_ACTIONS:
         try:
-            md_pending = load_module_delete_action(tx_id)
+            md_pending = confirm_mw.load_module_delete_action(tx_id)
         except Exception as exc:
             code, message, next_step = format_student_error(exc)
             return (
@@ -307,9 +303,9 @@ def _load_staged_pending(
             return md_pending, "module_delete", None
         return None, None, None
 
-    if staged_action in ROLL_FORWARD_STAGED_ACTIONS:
+    if staged_action in confirm_mw.ROLL_FORWARD_STAGED_ACTIONS:
         try:
-            rf_pending = load_roll_forward_action(tx_id)
+            rf_pending = confirm_mw.load_roll_forward_action(tx_id)
         except Exception as exc:
             code, message, next_step = format_student_error(exc)
             return (
@@ -373,7 +369,7 @@ def _resolve_mrtr_resumption(
         )
 
     cleaned_tx_id = request_state.strip() if isinstance(request_state, str) else ""
-    if not cleaned_tx_id or not is_valid_tx_id(cleaned_tx_id):
+    if not cleaned_tx_id or not confirm_mw.is_valid_tx_id(cleaned_tx_id):
         return make_result(
             tool=tool_name,
             action=action_name,
@@ -407,7 +403,7 @@ def _resolve_mrtr_resumption(
 
         if is_whole_module_delete:
             tx_kind = "module_delete"
-            md_pending = load_module_delete_action(cleaned_tx_id)
+            md_pending = confirm_mw.load_module_delete_action(cleaned_tx_id)
             if md_pending is not None:
                 if md_pending.action not in allowed_actions:
                     return make_result(
@@ -441,9 +437,9 @@ def _resolve_mrtr_resumption(
                 essay_id = md_module
             elif essay_id is None and delete_module:
                 essay_id = delete_module
-        elif allowed_actions == ROLL_FORWARD_STAGED_ACTIONS:
+        elif allowed_actions == confirm_mw.ROLL_FORWARD_STAGED_ACTIONS:
             tx_kind = "roll_forward"
-            rf_pending = load_roll_forward_action(cleaned_tx_id)
+            rf_pending = confirm_mw.load_roll_forward_action(cleaned_tx_id)
             if rf_pending is not None:
                 if rf_pending.action not in allowed_actions:
                     return make_result(
