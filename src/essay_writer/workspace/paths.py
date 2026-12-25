@@ -741,14 +741,11 @@ def student_chat_path(raw: object) -> str:
     part_candidates.append(resolved.parts)
     for parts in part_candidates:
         folded = tuple(part.casefold() for part in parts)
-        if folded[:2] == ("/", "volumes") or folded[:3] == ("/", "private", "volumes"):
+        while folded[:4] == ("/", "system", "volumes", "data") or folded[:2] == ("/", "private"):
+            drop = 4 if folded[:4] == ("/", "system", "volumes", "data") else 2
+            parts, folded = ("/",) + parts[drop:], ("/",) + folded[drop:]
+        if folded[:2] == ("/", "volumes"):
             return "a folder you named on this computer"
-        if folded[:2] == ("/", "private"):
-            parts = ("/",) + parts[2:]
-            folded = ("/",) + folded[2:]
-        elif folded[:4] == ("/", "system", "volumes", "data"):
-            parts = ("/",) + parts[4:]
-            folded = ("/",) + folded[4:]
         if folded[:2] in {("/", "users"), ("/", "home")} and len(parts) >= 3:
             if len(parts) >= 4 and folded[3] == "documents":
                 documents_tail = "/".join(parts[4:])
