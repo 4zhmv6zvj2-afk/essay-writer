@@ -19,9 +19,9 @@ from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace import sequence_handoff, vnext_projects
 
 BAD_LEXICAL_PATHS = (
-    r"\\evil\share\a.docx",
-    "//evil/share/a.docx",
-    r"\\?\UNC\evil\share\a.docx",
+    r"\\example\share\a.docx",
+    "//example/share/a.docx",
+    r"\\?\UNC\example\share\a.docx",
     r"\\.\C:\Windows\foo",
     "/etc/passwd",
     "/System/Library/CoreServices/foo",
@@ -72,9 +72,9 @@ def _trap_fs_io(monkeypatch: pytest.MonkeyPatch, target_substring: str) -> list[
     "bad_path",
     [
         *BAD_LEXICAL_PATHS,
-        r"\\evil\share\a.zip",
-        "//evil/share/a.zip",
-        r"\\?\UNC\evil\share\a.zip",
+        r"\\example\share\a.zip",
+        "//example/share/a.zip",
+        r"\\?\UNC\example\share\a.zip",
         r"\\.\C:\Windows\foo.zip",
         "/etc/passwd.zip",
         "/System/Library/CoreServices/foo.zip",
