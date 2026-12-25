@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Iterable
+import os
+import stat
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from essay_writer.install.host_env import under
+from essay_writer.workspace.lexical_guards import is_private_mode
 from essay_writer.workspace.paths import kb1_root, workspace_root
 
 SYSTEM_EXACT_ROOTS = (
@@ -48,3 +51,43 @@ def resolve_allowed_roots(candidates: Iterable[Path | None]) -> list[Path]:
             with contextlib.suppress(OSError):
                 roots.append(cand.expanduser().resolve())
     return roots
+
+
+def read_deliverable_with_privacy(
+    path: Path,
+    *,
+    max_bytes: int,
+    chunk_bytes: int,
+    open_fn: Callable[..., int] | None = None,
+) -> tuple[bytes, bool]:
+    """Read a regular deliverable file with O_NOFOLLOW, size cap, and POSIX privacy flag."""
+    opener = open_fn or os.open
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    if hasattr(os, "O_NONBLOCK"):
+        flags |= os.O_NONBLOCK
+    fd = opener(path, flags)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError("deliverable is not a regular file")
+        if st.st_size > max_bytes:
+            raise OSError("deliverable exceeds size cap")
+        is_private = is_private_mode(st.st_mode)
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        with handle:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                chunk = handle.read(chunk_bytes)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > max_bytes:
+                    raise OSError("deliverable exceeds size cap")
+                chunks.append(chunk)
+            return b"".join(chunks), is_private
+    finally:
+        if fd >= 0:
+            with contextlib.suppress(OSError):
+                os.close(fd)

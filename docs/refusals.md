@@ -56,6 +56,7 @@ The where column is a file name. The test owns the codes.
 | stage | (built at the tool) | refuse | The reason sentence names the next step. | state.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
 | handoff | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff.py |
+| handoff | (built at the tool) | refuse | The reason sentence names the next step. | sequence_handoff_errors.py |
 | voice-profile | (built at the tool) | refuse | The reason sentence names the next step. | voice_profile.py |
 | essay-id | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |
 | writing-sheet | (built at the tool) | refuse | The reason sentence names the next step. | writing_sheet.py |

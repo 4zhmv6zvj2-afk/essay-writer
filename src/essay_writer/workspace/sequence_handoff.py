@@ -8,7 +8,6 @@ overwriting existing sequences or differing shared module files.
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import io
 import json
@@ -44,7 +43,13 @@ from essay_writer.workspace.confirm import (
 )
 from essay_writer.workspace.durable import replace_bytes
 from essay_writer.workspace.fingerprint import digest, file_sha256
+from essay_writer.workspace.lexical_guards import (
+    PRIVATE_DIAGNOSTIC_FILENAMES,
+    has_hidden_segment,
+    validate_lexical_path_text,
+)
 from essay_writer.workspace.paths import (
+    ARCHIVED_NAME,
     BRIEF_NAMES,
     SCHEME_NAMES,
     SEQUENCE_ID,
@@ -57,6 +62,7 @@ from essay_writer.workspace.paths import (
     kb1_module_dir,
     module_code,
     refuse_absolute_symlink_chain,
+    refuse_internal_volume,
     refuse_symlink_chain,
     relative,
     sequence_dir,
@@ -67,6 +73,18 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
     write_last_saved,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    fresh_export_refusal as _fresh_export_refusal,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    handoff_os_error_refusal as _handoff_os_error_refusal,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    handoff_zip_error_refusal as _handoff_zip_error_refusal,
+)
+from essay_writer.workspace.sequence_handoff_errors import (
+    handoff_zip_policy as _handoff_zip_policy_fn,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _EXCLUDED_BASENAMES
 from essay_writer.workspace.state import (
@@ -79,10 +97,10 @@ from essay_writer.workspace.state import (
     state_file_refusal,
     write_staged_state,
 )
+from essay_writer.workspace.system_paths import refuse_system_source_path
 from essay_writer.workspace.vnext_projects import rewrite_sequence_tree, stage_name
 from essay_writer.workspace.zip_guard import (
     ZipGuardError,
-    ZipPolicy,
     ZipReadBudget,
     open_regular_file_nofollow,
     open_zip_file_bounded,
@@ -102,7 +120,13 @@ MIN_COMPRESSION_RATIO_CHECK_BYTES = 1 * 1024 * 1024
 
 _ALLOWED_PREFIXES = frozenset({"sequence", "module", "uploads", "kb1"})
 
-_EXCLUDED_INTERNAL_FILES = frozenset({"debug.log", "ml-events.jsonl", "incident.jsonl"})
+_EXCLUDED_INTERNAL_FILES = PRIVATE_DIAGNOSTIC_FILENAMES | frozenset(
+    {
+        "mac-deliverables.json",
+        "download-run.json",
+        ARCHIVED_NAME.casefold(),
+    }
+)
 _EMBEDDED_PATH_KEYS = frozenset({"path", "locator", "file", "note"})
 _LOCAL_MACHINE_PATH_RE = re.compile(
     r"(?:^|(?<=[\s\"'(]))(?:"
@@ -383,14 +407,6 @@ def _read_export_payloads(
         payload_files.append((arcname, data))
         manifest_files.append({"arcname": arcname, "sha256": file_hash, "bytes": len(data)})
     return payload_files, manifest_files, total_bytes, None
-
-
-def _fresh_export_refusal(reason: str) -> dict[str, Any]:
-    return refuse(
-        "handoff",
-        reason,
-        next="Export a fresh handoff zip from the source app and try again.",
-    )
 
 
 def _validate_export_preconditions(
@@ -697,90 +713,6 @@ def _validate_embedded_json_paths(
     return walk(parsed)
 
 
-def _handoff_zip_policy() -> ZipPolicy:
-    return ZipPolicy(
-        max_archive_bytes=MAX_ARCHIVE_BYTES,
-        max_entries=MAX_ARCHIVE_FILES + 1,
-        max_total_uncompressed=MAX_ARCHIVE_BYTES,
-        max_compression_ratio=MAX_COMPRESSION_RATIO,
-        min_ratio_check_bytes=MIN_COMPRESSION_RATIO_CHECK_BYTES,
-        allow_directories=True,
-        check_symlink_ancestors=True,
-        enforce_windows_safe_names=True,
-        forbid_hidden_segments=True,
-        verify_declared_size=True,
-        chunk_bytes=_CHUNK_BYTES,
-    )
-
-
-def _handoff_zip_error_refusal(exc: ZipGuardError) -> dict[str, Any]:
-    if exc.code == "symlink":
-        return refuse(
-            "handoff",
-            "That handoff path is a link, not a regular zip file.",
-            next="Choose the regular .zip handoff archive file itself.",
-        )
-    if exc.code == "directory":
-        return refuse(
-            "handoff",
-            "That handoff path is a folder, not a zip file.",
-            next="Choose a .zip handoff archive file, not a folder.",
-        )
-    if exc.code == "not-regular":
-        return refuse(
-            "handoff",
-            "That handoff path is not a regular zip file.",
-            next="Choose a regular .zip handoff archive file.",
-        )
-    if exc.code in {"archive-too-large", "uncompressed-too-large"}:
-        return refuse(
-            "handoff",
-            "The handoff archive exceeds the maximum allowed size.",
-            next="Use a smaller handoff archive.",
-        )
-    if exc.code == "too-many-entries":
-        return refuse(
-            "handoff",
-            f"The handoff archive has more than {MAX_ARCHIVE_FILES} entries.",
-            next="Use a smaller handoff archive with fewer files.",
-        )
-    if exc.code == "mismatched-name":
-        return _fresh_export_refusal("The handoff archive contains a mismatched entry name.")
-    if exc.code == "duplicate-member":
-        return _fresh_export_refusal("The handoff archive contains duplicate entries.")
-    if exc.code == "symlink-member":
-        return _fresh_export_refusal("The handoff archive contains a symbolic link.")
-    if exc.code == "invalid-compression-header":
-        return _fresh_export_refusal("The handoff archive contains an invalid compression header.")
-    if exc.code == "compression-ratio":
-        return _fresh_export_refusal("The handoff archive has an unsafe compression ratio.")
-    if exc.code == "member-too-large":
-        return _fresh_export_refusal("The handoff archive exceeds the maximum allowed size.")
-    if exc.code == "invalid-size":
-        return _fresh_export_refusal("The handoff archive entry size does not match its header.")
-    return _fresh_export_refusal(str(exc))
-
-
-def _handoff_os_error_refusal(exc: OSError) -> dict[str, Any]:
-    if isinstance(exc, FileNotFoundError) or exc.errno in {errno.ENOENT, errno.ENOTDIR}:
-        return refuse(
-            "handoff",
-            "I could not find that handoff zip file.",
-            next="Check the zip file path and try importing again.",
-        )
-    if exc.errno == errno.EISDIR:
-        return refuse(
-            "handoff",
-            "That handoff path is a folder, not a zip file.",
-            next="Choose a .zip handoff archive file, not a folder.",
-        )
-    return refuse(
-        "handoff",
-        "I could not read that handoff zip file.",
-        next="Check permissions on the zip file and try importing again.",
-    )
-
-
 def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     if not isinstance(archive_path, str) or not archive_path.strip():
         return None, refuse(
@@ -788,7 +720,28 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             "Provide the path to the handoff zip file to import.",
             next="Send the path to a handoff .zip file to import.",
         )
-    raw_path = Path(archive_path.strip()).expanduser()
+    try:
+        raw_path = validate_lexical_path_text(
+            archive_path.strip(),
+            label="handoff zip path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+        if has_hidden_segment(raw_path):
+            raise ValueError("Hidden or dot-directory handoff paths are not allowed.")
+        refuse_system_source_path(raw_path)
+    except ValueError as exc:
+        return None, refuse(
+            "handoff",
+            str(exc),
+            next="Choose a regular .zip handoff archive file.",
+        )
+    if refuse_internal_volume(raw_path):
+        return None, refuse(
+            "handoff",
+            "Handoff archives on protected volumes cannot be imported.",
+            next="Copy the handoff zip to a regular folder and try again.",
+        )
     if raw_path.suffix.casefold() != ".zip":
         return None, refuse(
             "handoff",
@@ -796,7 +749,13 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
             next="Choose a .zip handoff archive file.",
         )
 
-    policy = _handoff_zip_policy()
+    policy = _handoff_zip_policy_fn(
+        max_archive_bytes=MAX_ARCHIVE_BYTES,
+        max_archive_files=MAX_ARCHIVE_FILES,
+        max_compression_ratio=MAX_COMPRESSION_RATIO,
+        min_ratio_check_bytes=MIN_COMPRESSION_RATIO_CHECK_BYTES,
+        chunk_bytes=_CHUNK_BYTES,
+    )
     use_inline_sha = file_sha256 is _DEFAULT_FILE_SHA256
     entries: dict[str, tuple[bytes, str, int]] = {}
     manifest_bytes: bytes | None = None
@@ -840,7 +799,7 @@ def _inspect_archive(archive_path: object) -> tuple[dict[str, Any] | None, dict[
                 else:
                     entries[item.name] = (data, hashlib.sha256(data).hexdigest(), len(data))
     except ZipGuardError as exc:
-        return None, _handoff_zip_error_refusal(exc)
+        return None, _handoff_zip_error_refusal(exc, max_archive_files=MAX_ARCHIVE_FILES)
     except (zipfile.BadZipFile, RuntimeError):
         return None, refuse(
             "handoff",

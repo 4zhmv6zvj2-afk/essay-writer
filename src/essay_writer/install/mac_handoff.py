@@ -6,11 +6,9 @@ Quarantine clearing on a copy is scoped to app-generated sequence deliverables.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
-import stat
 import sys
 import tempfile
 from collections.abc import Callable
@@ -27,6 +25,7 @@ from essay_writer.install.mac_handoff_paths import (
     SYSTEM_TREE_ROOTS as _SYSTEM_TREE_ROOTS,
 )
 from essay_writer.install.mac_handoff_paths import (
+    read_deliverable_with_privacy,
     resolve_allowed_roots,
 )
 from essay_writer.install.mac_handoff_paths import (
@@ -41,11 +40,15 @@ from essay_writer.workspace.durable import (
     RepoSaveRefused,
     is_link,
     refuse_repo_write,
-    replace_bytes,
     replace_text,
     repo_save_refused,
 )
 from essay_writer.workspace.known_paths import is_roam_root
+from essay_writer.workspace.lexical_guards import (
+    is_blocked_handoff_filename,
+    replace_preserving_privacy,
+    validate_lexical_path_text,
+)
 from essay_writer.workspace.paths import (
     SETUP_DIRNAME,
     kb1_root,
@@ -54,7 +57,6 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.paths import has_symlink_ancestor as _has_symlink_ancestor
-from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"
 RECOMMENDED_MAC_HANDOFF_NAME = "Essay Bot"
@@ -346,13 +348,22 @@ def _validate_mac_handoff_dir(
     confine_to_handoff_root: bool = False,
 ) -> str | None:
     """Reject traversal, NUL, symlinks, dotfiles, repo, roam roots, internal volumes, and unsafe targets."""
-    if (raw is not None and ("\x00" in raw or "\n" in raw or "\r" in raw)) or any(
-        ch in str(folder) for ch in ("\x00", "\n", "\r")
-    ):
+    try:
+        if raw is not None:
+            validate_lexical_path_text(
+                raw,
+                label="Mac handoff folder path",
+                reject_traversal=True,
+                reject_backslash_root=True,
+            )
+        expanded = validate_lexical_path_text(
+            str(folder),
+            label="Mac handoff folder path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+    except ValueError:
         return "That Mac handoff folder path is not valid."
-    if (raw is not None and ".." in Path(raw.replace("\\", "/")).parts) or ".." in folder.parts:
-        return "That Mac handoff folder path is not valid."
-    expanded = folder.expanduser()
     anchored = expanded if expanded.is_absolute() else (Path.cwd() / expanded)
     if _has_symlink_ancestor(anchored):
         return "The Mac handoff folder cannot be or sit inside a symbolic link."
@@ -443,45 +454,6 @@ def _validate_mac_handoff_dir(
                 "handoff folder."
             )
     return None
-
-
-def _read_deliverable_bytes(
-    path: Path,
-    *,
-    max_bytes: int | None = None,
-    open_fn: Callable[..., int] | None = None,
-) -> bytes:
-    """Read a regular deliverable file with O_NOFOLLOW and a hard byte cap."""
-    cap = MAX_DELIVERABLE_BYTES if max_bytes is None else max_bytes
-    opener = open_fn or os.open
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
-    if hasattr(os, "O_NONBLOCK"):
-        flags |= os.O_NONBLOCK
-    fd = opener(path, flags)
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            raise OSError("deliverable is not a regular file")
-        if st.st_size > cap:
-            raise OSError("deliverable exceeds size cap")
-        handle = os.fdopen(fd, "rb")
-        fd = -1
-        with handle:
-            chunks: list[bytes] = []
-            total = 0
-            while True:
-                chunk = handle.read(_READ_CHUNK_BYTES)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > cap:
-                    raise OSError("deliverable exceeds size cap")
-                chunks.append(chunk)
-            return b"".join(chunks)
-    finally:
-        if fd >= 0:
-            with contextlib.suppress(OSError):
-                os.close(fd)
 
 
 def remember_mac_handoff_dir(
@@ -891,21 +863,27 @@ def copy_deliverable_to_mac(
 ) -> dict[str, Any]:
     """Copy an existing .docx or .zip onto the Mac. Other files stay where they are."""
     raw_source = str(source)
-    if "\x00" in raw_source or "\n" in raw_source or "\r" in raw_source:
+    try:
+        path = validate_lexical_path_text(
+            raw_source,
+            label="deliverable path",
+            reject_traversal=True,
+            reject_backslash_root=True,
+        )
+        if mac_dir is not None:
+            validate_lexical_path_text(
+                str(mac_dir),
+                label="Mac handoff folder path",
+                reject_traversal=True,
+                reject_backslash_root=True,
+            )
+    except ValueError as exc:
         return {
             "ok": False,
             "copied": False,
             "source": raw_source,
-            "reason": "That deliverable path is not valid.",
+            "reason": str(exc),
         }
-    if any(part == ".." for part in raw_source.replace("\\", "/").split("/")):
-        return {
-            "ok": False,
-            "copied": False,
-            "source": raw_source,
-            "reason": "Deliverable paths cannot contain parent-directory traversal.",
-        }
-    path = Path(source).expanduser()
     anchored_source = path if path.is_absolute() else (Path.cwd() / path)
     if _has_symlink_ancestor(anchored_source):
         return {
@@ -921,10 +899,7 @@ def copy_deliverable_to_mac(
             "source": str(path),
             "reason": "Files on protected volumes are not copied.",
         }
-    if path.name.startswith(".") or path.name.casefold() in {
-        *SETUP_SENSITIVE_FILES,
-        "incident.jsonl",
-    }:
+    if is_blocked_handoff_filename(path.name):
         return {
             "ok": False,
             "copied": False,
@@ -1052,10 +1027,11 @@ def copy_deliverable_to_mac(
                 "quarantine": cleared,
             }
         replaced = target.is_file()
-        replace_bytes(
-            target,
-            _read_deliverable_bytes(path, max_bytes=max_bytes, open_fn=open_fn),
+        cap = MAX_DELIVERABLE_BYTES if max_bytes is None else max_bytes
+        payload, is_private = read_deliverable_with_privacy(
+            path, max_bytes=cap, chunk_bytes=_READ_CHUNK_BYTES, open_fn=open_fn
         )
+        replace_preserving_privacy(target, payload, is_private=is_private)
         if not generated or path.suffix.lower() == ".zip":
             _quarantine.copy_mac_quarantine(path, target)
         cleared = _clear_delivered(target, generated=generated)

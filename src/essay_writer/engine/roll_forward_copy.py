@@ -15,8 +15,10 @@ from essay_writer.store.sequence_db import (
     SEQUENCE_DB_NAME,
     SOURCES_NAME,
 )
-from essay_writer.workspace.durable import is_link
+from essay_writer.workspace.durable import is_link, replace_bytes
+from essay_writer.workspace.lexical_guards import validate_lexical_path_text
 from essay_writer.workspace.paths import STAGE_POINTER_REL, STATE_FILENAME
+from essay_writer.workspace.system_paths import refuse_system_source_path
 
 EXCLUDED_COPY_DIRS: Final[frozenset[str]] = frozenset({".drafts", "backups"})
 EXCLUDED_COPY_ALL_DEPTH_FILES: Final[frozenset[str]] = frozenset(
@@ -75,6 +77,18 @@ def should_exclude_file(name: str, rel_dir: Path, *, fresh_start: bool = False) 
     return False
 
 
+def refuse_lexical_roll_forward_source(raw: str) -> Path:
+    """Validate a roll-forward source path lexically and against OS-system/UNC roots."""
+    expanded = validate_lexical_path_text(
+        raw,
+        label="file path",
+        reject_traversal=True,
+        reject_backslash_root=True,
+    )
+    refuse_system_source_path(expanded)
+    return expanded
+
+
 def read_regular_file_nofollow(
     path: Path, *, is_link_fn: Callable[[Path], bool] = is_link
 ) -> bytes | None:
@@ -104,3 +118,32 @@ def read_regular_file_nofollow(
     finally:
         if fd >= 0:
             os.close(fd)
+
+
+def copy_parent_for_roll_forward(
+    src_dir: Path,
+    staging_dir: Path,
+    *,
+    fresh_start: bool = False,
+    read_fn: Callable[[Path], bytes | None] | None = None,
+) -> None:
+    """Symlink-safe copy of a parent version folder excluding compiled deliverables and legacy files."""
+    reader = read_fn or (lambda p: read_regular_file_nofollow(p, is_link_fn=is_link))
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    for dirpath, dirnames, filenames in os.walk(src_dir, followlinks=False):
+        current = Path(dirpath)
+        rel = current.relative_to(src_dir)
+        dirnames[:] = [
+            name
+            for name in sorted(dirnames)
+            if name.casefold() not in EXCLUDED_COPY_DIRS and not is_link(current / name)
+        ]
+        target_dir = staging_dir / rel
+        target_dir.mkdir(parents=True, exist_ok=True)
+        for name in sorted(filenames):
+            if should_exclude_file(name, rel, fresh_start=fresh_start):
+                continue
+            data = reader(current / name)
+            if data is None:
+                continue
+            replace_bytes(target_dir / name, data)
