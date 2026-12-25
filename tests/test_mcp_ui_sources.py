@@ -1439,6 +1439,7 @@ def test_ui_sources_state_decision_checks_end_to_end_readonly_and_fail_closed(
                     "plan-k1": {
                         "audit_kind": "plan",
                         "resolved_provider": "gemini",
+                        "graph_sha256": audit_cache.sha256_canonical(cg.to_dict()),
                         "verdicts": {
                             f"{first_node.claim_id}::S1": "weak_or_tangential",
                         },
