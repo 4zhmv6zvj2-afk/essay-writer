@@ -3873,6 +3873,7 @@ async function runWsSkip(): Promise<void> {
 }
 
 async function runWsSaveAndDraft(): Promise<void> {
+  const hadSkipConfirm = wsSkipConfirmOpen;
   wsSkipConfirmOpen = false;
   return runWsSubmission({
     action: "save",
@@ -3880,6 +3881,9 @@ async function runWsSaveAndDraft(): Promise<void> {
       const notes = collectWsNotesPayload();
       if (!notes.some((n) => n.text.trim().length > 0)) {
         setNotice(t(currentLang, "ws.saveEmptyError"), "warn");
+        if (hadSkipConfirm && activeTab === "writing_sheet") {
+          render();
+        }
         return null;
       }
       return notes;

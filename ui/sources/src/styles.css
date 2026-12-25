@@ -2293,6 +2293,10 @@ body {
   color: var(--ui-text-info);
 }
 
+.draft-sent-inline .draft-cite-inline {
+  pointer-events: none;
+}
+
 .draft-para-sec-tag {
   font-size: 11px;
   font-weight: 600;
@@ -2390,6 +2394,7 @@ body {
   gap: 10px;
   text-align: left;
   min-width: 0;
+  container-type: inline-size;
 }
 
 [data-theme="dark"] .draft-drawer {
@@ -2577,6 +2582,30 @@ body {
   background: var(--ui-bg-primary);
 }
 
+@container (max-width: 520px) {
+  .draft-ask-input {
+    flex: 1 1 100%;
+    order: -1;
+  }
+
+  .draft-ask-body .btn {
+    margin-left: auto;
+  }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 520px) {
+    .draft-ask-input {
+      flex: 1 1 100%;
+      order: -1;
+    }
+
+    .draft-ask-body .btn {
+      margin-left: auto;
+    }
+  }
+}
+
 .draft-edit-body {
   display: flex;
   flex-direction: column;
@@ -2668,7 +2697,6 @@ body {
   }
 
   .draft-ask-input {
-    flex: 1 1 90px;
     padding: 5px 7px;
     font-size: 12px;
   }

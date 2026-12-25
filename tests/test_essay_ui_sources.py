@@ -2886,6 +2886,32 @@ const waitFor = async (predicate, label, timeoutMs = 5000) => {
     "returned to Writing Sheet tab",
   );
   assert.equal(content.querySelector("#ws-skip-confirm"), null);
+
+  // Clicking Save with empty notes while #ws-skip-confirm is open closes the strip immediately
+  // and syncs Skip's aria-expanded to "false" alongside the empty-notes warning notice.
+  const wsSkipBtn = content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn");
+  wsSkipBtn.click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip opened before empty Save",
+  );
+  assert.equal(
+    content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").getAttribute("aria-expanded"),
+    "true",
+  );
+  content.querySelectorAll("button").find((b) => b.textContent === "Save Notes" || b.textContent === "Save & Start Drafting").click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") === null && !noticeBar.hidden,
+    "ws-skip-confirm closed and warning notice shown on empty Save",
+  );
+  assert.equal(content.querySelector("#ws-skip-confirm"), null);
+  assert.equal(
+    content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").getAttribute("aria-expanded"),
+    "false",
+  );
+  assert.equal(noticeBar.hidden, false);
+  assert.equal(noticeBar.dataset.kind, "warn");
+  assert.match(noticeBar.textContent, /Write at least one short note/i);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
     proc = subprocess.run(
@@ -2895,3 +2921,64 @@ const waitFor = async (predicate, label, timeoutMs = 5000) => {
         check=False,
     )
     assert proc.returncode == 0, f"Compiled bundle check failed:\n{proc.stderr}\n{proc.stdout}"
+
+
+def test_compiled_sources_html_narrow_ask_and_cite_pointer_events() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    # Narrow Draft drawer Ask AI container-query layout + @supports fallback.
+    drawer_block = re.search(r"\.draft-drawer\s*\{([^}]*)\}", css)
+    assert drawer_block is not None
+    assert re.search(r"container-type\s*:\s*inline-size", drawer_block.group(1)) is not None
+
+    container_match = re.search(
+        r"@container\s*\(max-width:\s*520px\)\s*\{(.*?\.draft-ask-body\s*\.btn\s*\{[^}]*\}\s*)\}",
+        css,
+        re.S,
+    )
+    assert container_match is not None, "Missing @container (max-width: 520px) draft drawer rule"
+    container_body = container_match.group(1)
+    assert re.search(
+        r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%[^}]*order\s*:\s*-1",
+        container_body,
+    ) or (
+        re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%", container_body) is not None
+        and re.search(r"\.draft-ask-input\s*\{[^}]*order\s*:\s*-1", container_body) is not None
+    )
+    assert (
+        re.search(r"\.draft-ask-body\s*\.btn\s*\{[^}]*margin-left\s*:\s*auto", container_body)
+        is not None
+    )
+
+    supports_match = re.search(
+        r"@supports\s+not\s*\(container-type:\s*inline-size\)\s*\{\s*@media\s*\(max-width:\s*520px\)\s*\{(.*?\.draft-ask-body\s*\.btn\s*\{[^}]*\}\s*)\}\s*\}",
+        css,
+        re.S,
+    )
+    assert supports_match is not None, "Missing @supports not fallback for max-width: 520px"
+    supports_body = supports_match.group(1)
+    assert (
+        re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+100%", supports_body) is not None
+    )
+    assert re.search(r"\.draft-ask-input\s*\{[^}]*order\s*:\s*-1", supports_body) is not None
+    assert (
+        re.search(r"\.draft-ask-body\s*\.btn\s*\{[^}]*margin-left\s*:\s*auto", supports_body)
+        is not None
+    )
+
+    # No cramped flex: 1 1 90px override fighting full-width .draft-ask-input inside @media (max-width: 440px).
+    assert re.search(r"\.draft-ask-input\s*\{[^}]*flex\s*:\s*1\s+1\s+90px", css) is None
+
+    # Inline citation spans inside interactive sentences must pass clicks straight through.
+    assert (
+        re.search(
+            r"\.draft-sent-inline\s+\.draft-cite-inline\s*\{[^}]*pointer-events\s*:\s*none",
+            css,
+        )
+        is not None
+    )
