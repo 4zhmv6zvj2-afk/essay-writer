@@ -16,6 +16,7 @@ from essay_writer.workspace.lexical_guards import (
     has_hidden_segment,
     has_parent_traversal,
 )
+from essay_writer.workspace.paths import validate_windows_safe_segment
 from essay_writer.workspace.system_paths import is_windows_drive_prefix
 
 MAX_DELIVERABLE_BYTES: Final[int] = 200 * 1024 * 1024
@@ -126,6 +127,17 @@ def _has_disallowed_win_colon(ref: str) -> bool:
     return ":" in ref
 
 
+def _has_safe_rel_segments(rel: Path) -> bool:
+    if not rel.parts or has_hidden_segment(rel):
+        return False
+    try:
+        for segment in rel.parts:
+            validate_windows_safe_segment(segment)
+    except ValueError:
+        return False
+    return True
+
+
 def resolve_compiled_deliverable_path(
     ref: str,
     *,
@@ -160,7 +172,7 @@ def resolve_compiled_deliverable_path(
                 rel = target.relative_to(base.resolve())
             except (OSError, ValueError):
                 continue
-            if rel.parts and not has_hidden_segment(rel):
+            if _has_safe_rel_segments(rel):
                 return ref
         return None
     if ref.startswith("/") or has_hidden_segment(candidate):
@@ -171,7 +183,7 @@ def resolve_compiled_deliverable_path(
         rel = raw_target.resolve().relative_to(base.resolve())
     except (OSError, ValueError):
         return None
-    if not rel.parts or has_hidden_segment(rel):
+    if not _has_safe_rel_segments(rel):
         return None
     return str(raw_target)
 

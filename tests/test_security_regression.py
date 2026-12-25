@@ -458,6 +458,13 @@ def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:
         schema_mod.resolve_compiled_deliverable_path(valid_ws, db_dir=db_dir, ws_root=ws_root)
         == valid_ws
     )
+    valid_lower_drive = r"d:\a\ws\MOD1\versions\1\ACT8001-1-final.docx"
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(
+            valid_lower_drive, db_dir=db_dir, ws_root=ws_root
+        )
+        == valid_lower_drive
+    )
 
     for bad in (
         r"\\example\share\x.docx",
@@ -465,11 +472,21 @@ def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:
         r"//example/share/x.docx",
         r"\/example/share/x.docx",
         r"D:\a\ws\..\secret.docx",
+        r"D:/a/ws\..\secret.docx",
         r"D:\a\ws\.hidden\x.docx",
         r"C:\other\x.docx",
         r"D:\a\ws\MOD1\versions\1\x.docx:ads",
+        r"D:\a\ws\MOD1\versions\1\x.docx:",
+        r"D:\a\ws\MOD1\versions\1\x.docx::$DATA",
+        r"D:\a\ws\MOD1\versions\1\NUL",
+        r"D:\a\ws\MOD1\versions\1\CON.docx",
+        r"D:\a\ws\MOD1\versions\1\COM1.txt",
+        r"D:\a\ws\MOD1\versions\1\AUX",
+        r"D:\a\ws\MOD1\versions\1\LPT1",
         r"D:MOD1\versions\1\x.docx",
         r"sub\x.docx",
+        "CON.docx",
+        "NUL",
     ):
         assert (
             schema_mod.resolve_compiled_deliverable_path(bad, db_dir=db_dir, ws_root=ws_root)
