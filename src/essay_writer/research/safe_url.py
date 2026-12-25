@@ -25,7 +25,6 @@ import errno
 import http.client
 import http.cookiejar
 import ipaddress
-import json
 import math
 import os
 import re
@@ -42,6 +41,21 @@ from typing import Any, Literal
 
 from decision_model.types import MAX_POST_BODY_BYTES as MAX_POST_BODY_BYTES
 from essay_writer.diagnostics.incident import note
+from essay_writer.research.safe_url_read import (
+    QUOTA_INSPECT_BYTES as _QUOTA_INSPECT_BYTES,
+)
+from essay_writer.research.safe_url_read import (
+    header_value as _header,
+)
+from essay_writer.research.safe_url_read import (
+    is_quota_cap_body as is_quota_cap_body,
+)
+from essay_writer.research.safe_url_read import (
+    is_quota_cap_text as is_quota_cap_text,
+)
+from essay_writer.research.safe_url_read import (
+    read_capped_stream as _read_capped_stream,
+)
 from essay_writer.workspace import setup_store
 
 HTTP_SCHEMES = frozenset({"http", "https"})
@@ -72,7 +86,6 @@ TOO_LARGE_COPY = "The file is larger than the cap. Use a smaller file."
 TRUSTED_EGRESS_ENV = "ESSAY_WRITER_TRUSTED_EGRESS"
 _FAKE_IP_NETWORK = ipaddress.IPv4Network("198.18.0.0/15")
 _NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
-_READ_CHUNK = 64 * 1024
 _SENSITIVE_HEADERS = frozenset(
     {
         "authorization",
@@ -83,56 +96,6 @@ _SENSITIVE_HEADERS = frozenset(
         "cookie",
     }
 )
-_QUOTA_CAP_PHRASES = (
-    "hard_cap_reached",
-    "hard cap",
-    "usage cap",
-    "usage limit",
-    "monthly cap",
-    "monthly limit",
-    "credit limit",
-    "credits exhausted",
-    "out of credits",
-    "plan limit",
-    "spending limit",
-)
-_QUOTA_QUALIFIERS = ("cap", "limit", "exceed", "reach", "exhaust", "period", "usage")
-
-
-def is_quota_cap_text(text: str) -> bool:
-    """True when error text describes a billing or usage quota cap rather than transient throttling."""
-    if not isinstance(text, str) or not text.strip():
-        return False
-    folded = text.casefold()
-    if any(phrase in folded for phrase in _QUOTA_CAP_PHRASES):
-        return True
-    if "billing" in folded and any(word in folded for word in _QUOTA_QUALIFIERS):
-        return True
-    return "quota" in folded and any(word in folded for word in _QUOTA_QUALIFIERS)
-
-
-def is_quota_cap_body(body: bytes) -> bool:
-    """True when an HTTP 429 body signals a billing or quota cap."""
-    if not body:
-        return False
-    sample = body[:16384].decode("utf-8", errors="ignore")
-    if not sample.strip():
-        return False
-    try:
-        payload = json.loads(sample)
-    except (json.JSONDecodeError, RecursionError):
-        payload = None
-    if isinstance(payload, dict):
-        for key in ("error", "code", "type", "detail", "message"):
-            value = payload.get(key)
-            if isinstance(value, str) and is_quota_cap_text(value):
-                return True
-            if isinstance(value, dict):
-                for nested_key in ("code", "type", "detail", "message"):
-                    nested_val = value.get(nested_key)
-                    if isinstance(nested_val, str) and is_quota_cap_text(nested_val):
-                        return True
-    return is_quota_cap_text(sample)
 
 
 def resolver_mode() -> str:
@@ -516,6 +479,20 @@ def validate_url(url: object) -> str:
     return clean
 
 
+def _cap_timeout(value: Any, remaining: float) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return min(float(value), remaining)
+    return remaining
+
+
+def _redirect_remaining(req: urllib.request.Request) -> float | None:
+    deadline_at = getattr(req, "_safe_url_deadline_at", None)
+    if not isinstance(deadline_at, (int, float)) or isinstance(deadline_at, bool):
+        return None
+    clock = getattr(req, "_safe_url_clock", None) or _CLOCK
+    return float(deadline_at) - clock.now()
+
+
 class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Re-validate every redirect hop. Same scheme only, at most MAX_REDIRECTS."""
 
@@ -535,6 +512,9 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             followed = 0
         if followed >= MAX_REDIRECTS:
             raise BlockedURL(REDIRECT_COPY)
+        remaining = _redirect_remaining(req)
+        if remaining is not None and remaining <= 0.0:
+            raise TimeoutError("redirect deadline exceeded")
         base = urllib.parse.urlsplit(req.full_url)
         try:
             target = urllib.parse.urlsplit(urllib.parse.urljoin(req.full_url, newurl))
@@ -549,6 +529,7 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         clock = getattr(req, "_safe_url_clock", None)
         dns_clock = getattr(req, "_safe_url_dns_clock", None)
         allowed_hosts = getattr(req, "_safe_url_allowed_hosts", None)
+        deadline_at = getattr(req, "_safe_url_deadline_at", None)
         target_url = urllib.parse.urlunsplit(target)
         _check_allowed_host(target_url, allowed_hosts)
         clean, addresses = _checked_url(target_url, dns_clock or clock)
@@ -558,10 +539,18 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
             if allowed_hosts is not None:
                 new._safe_url_allowed_hosts = allowed_hosts  # type: ignore[attr-defined]
             new._safe_url_allow_redirects = getattr(req, "_safe_url_allow_redirects", True)  # type: ignore[attr-defined]
-            if hasattr(req, "_connect_timeout"):
-                new._connect_timeout = req._connect_timeout  # type: ignore[attr-defined]
-            if hasattr(req, "_read_timeout"):
-                new._read_timeout = req._read_timeout  # type: ignore[attr-defined]
+            if isinstance(deadline_at, (int, float)) and not isinstance(deadline_at, bool):
+                new._safe_url_deadline_at = deadline_at  # type: ignore[attr-defined]
+            if remaining is not None:
+                c_timeout = _cap_timeout(getattr(req, "_connect_timeout", None), remaining)
+                r_timeout = _cap_timeout(getattr(req, "_read_timeout", None), remaining)
+                new._connect_timeout = c_timeout  # type: ignore[attr-defined]
+                new._read_timeout = r_timeout  # type: ignore[attr-defined]
+            else:
+                if hasattr(req, "_connect_timeout"):
+                    new._connect_timeout = req._connect_timeout  # type: ignore[attr-defined]
+                if hasattr(req, "_read_timeout"):
+                    new._read_timeout = req._read_timeout  # type: ignore[attr-defined]
             if clock is not None:
                 new._safe_url_clock = clock  # type: ignore[attr-defined]
             if dns_clock is not None:
@@ -635,6 +624,14 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         # Close without reading so an attacker's redirect response cannot bypass max_bytes.
         if fp is not None:
             _close(fp)
+        remaining = _redirect_remaining(new)
+        if remaining is not None:
+            if remaining <= 0.0:
+                raise TimeoutError("redirect deadline exceeded")
+            new._connect_timeout = _cap_timeout(getattr(new, "_connect_timeout", None), remaining)  # type: ignore[attr-defined]
+            new._read_timeout = _cap_timeout(getattr(new, "_read_timeout", None), remaining)  # type: ignore[attr-defined]
+            open_timeout = _cap_timeout(getattr(req, "timeout", None), remaining)
+            return self.parent.open(new, timeout=open_timeout)
         if hasattr(req, "timeout"):
             return self.parent.open(new, timeout=req.timeout)
         return self.parent.open(new)
@@ -991,29 +988,6 @@ def _open(request: urllib.request.Request, timeout: float) -> Any:
     return _opener().open(request, timeout=timeout)
 
 
-def _header(headers: Any, name: str) -> str | None:
-    getter = getattr(headers, "get", None)
-    if not callable(getter):
-        return None
-    value = getter(name)
-    if value is None:
-        value = getter(name.casefold())
-    if value is None:
-        return None
-    return str(value)
-
-
-def _declared_too_large(headers: Any, max_bytes: int) -> bool:
-    declared = _header(headers, "Content-Length")
-    if declared is None:
-        return False
-    try:
-        length = int(declared.strip())
-    except ValueError:
-        return False
-    return length > max_bytes
-
-
 def _read_capped(
     raw: Any,
     headers: Any,
@@ -1022,30 +996,20 @@ def _read_capped(
     clock: Clock | None = None,
     read_budget: float | None = None,
     deadline_at: float | None = None,
+    truncate: bool = False,
 ) -> bytes:
     """Read the whole body. Raise TooLarge rather than return a short read."""
-    if _declared_too_large(headers, max_bytes):
-        raise TooLarge(TOO_LARGE_COPY)
-    deadline: float | None = None
-    if clock is not None and read_budget is not None and read_budget > 0:
-        deadline = clock.now() + float(read_budget)
-    if deadline_at is not None:
-        deadline = deadline_at if deadline is None else min(deadline, deadline_at)
-    chunks: list[bytes] = []
-    total = 0
-    while True:
-        if deadline is not None and clock is not None and clock.now() >= deadline:
-            raise TimeoutError("read deadline exceeded")
-        chunk = raw.read(_READ_CHUNK)
-        if not chunk:
-            break
-        if deadline is not None and clock is not None and clock.now() > deadline:
-            raise TimeoutError("read deadline exceeded")
-        total += len(chunk)
-        if total > max_bytes:
-            raise TooLarge(TOO_LARGE_COPY)
-        chunks.append(chunk)
-    return b"".join(chunks)
+    return _read_capped_stream(
+        raw,
+        headers,
+        max_bytes,
+        too_large_cls=TooLarge,
+        too_large_copy=TOO_LARGE_COPY,
+        clock=clock,
+        read_budget=read_budget,
+        deadline_at=deadline_at,
+        truncate=truncate,
+    )
 
 
 def _read_error_body(
@@ -1055,6 +1019,7 @@ def _read_error_body(
     clock: Clock | None = None,
     read_budget: float | None = None,
     deadline_at: float | None = None,
+    truncate: bool = False,
 ) -> bytes:
     try:
         return _read_capped(
@@ -1064,6 +1029,7 @@ def _read_error_body(
             clock=clock,
             read_budget=read_budget,
             deadline_at=deadline_at,
+            truncate=truncate,
         )
     finally:
         try:
@@ -1332,6 +1298,8 @@ def open_url(
             request._read_timeout = attempt_read  # type: ignore[attr-defined]
             request._safe_url_clock = timer  # type: ignore[attr-defined]
             request._safe_url_dns_clock = dns_clock  # type: ignore[attr-defined]
+            if deadline_at is not None:
+                request._safe_url_deadline_at = deadline_at  # type: ignore[attr-defined]
             try:
                 raw = opener(request, attempt_connect)
             except urllib.error.HTTPError as exc:
@@ -1343,10 +1311,11 @@ def open_url(
                 if status == 429:
                     error_body = _read_error_body(
                         exc,
-                        max_bytes,
+                        min(max_bytes, _QUOTA_INSPECT_BYTES),
                         clock=timer,
                         read_budget=error_budget,
                         deadline_at=deadline_at,
+                        truncate=True,
                     )
                     if is_quota_cap_body(error_body):
                         return Response(
@@ -1408,11 +1377,13 @@ def open_url(
                 body = _read_capped(
                     raw,
                     response_headers,
-                    max_bytes,
+                    min(max_bytes, _QUOTA_INSPECT_BYTES),
                     clock=timer,
                     read_budget=error_budget,
                     deadline_at=deadline_at,
+                    truncate=True,
                 )
+                _close(raw)
                 if is_quota_cap_body(body):
                     return Response(status, response_headers, body, url=_response_url(raw, clean))
                 action = _status_action(

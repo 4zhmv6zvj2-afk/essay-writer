@@ -1478,3 +1478,62 @@ def test_two_registry_doi_mismatch_and_title_search_parity(
     assert title_res["two_of_three_confirmed"] is True
     assert title_res["retracted_registries"] == ["Crossref"]
     assert title_res["retracted_by_registry"] is True
+
+
+def test_registry_and_resolver_parsers_handle_huge_json_integers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import registry_check
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    huge_json = b'{"n": ' + (b"9" * 5000) + b"}"
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda _url, **_kw: safe_url.Response(200, {}, huge_json),
+    )
+
+    payload, err = registry_check.registry_fetch_json(
+        "https://api.crossref.org/works/10.1000/huge",
+        allowed_hosts=registry_check.CROSSREF_ALLOWED_HOSTS,
+        path_prefix="/works/",
+        timeout_seconds=2.0,
+        registry_name="Crossref",
+    )
+    assert payload is None
+    assert err is not None and err.startswith("Crossref:")
+
+    assert resolvers._lookup_json("https://api.crossref.org/works/10.1000/huge") is None
+
+
+def test_openalex_lookup_scrubs_configured_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-secret-key-999999")
+    monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "student@example.org")
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda _url: {
+            "results": [
+                {
+                    "title": "Urban Transit Pricing",
+                    "publication_year": 2024,
+                    "doi": "https://doi.org/10.1000/oa-secret-key-999999",
+                    "type_crossref": "journal-article student@example.org",
+                    "primary_location": {
+                        "source": {
+                            "display_name": "Transit Journal",
+                            "abbreviated_title": "TJ oa-secret-key-999999",
+                            "issn": ["oa-secret-key-999999", "1234-5678"],
+                            "host_organization_name": "Press student@example.org",
+                        }
+                    },
+                }
+            ]
+        },
+    )
+    rec = resolvers.openalex_lookup("Urban Transit Pricing", year=2024)
+    assert rec is not None
+    serialized = json.dumps(rec)
+    assert "oa-secret-key-999999" not in serialized
+    assert "student@example.org" not in serialized
