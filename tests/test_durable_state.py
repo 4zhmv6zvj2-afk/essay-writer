@@ -1103,3 +1103,173 @@ def test_read_snapshot_released_before_disk_and_gates(
         )
         for s in watched_stores:
             assert s._snapshot_active is False
+
+
+def _sample_manuscript_for_store(sequence_id: str, revision: int):
+    from essay_writer.domain.ir import ManuscriptIR, SectionIR, SentenceUnit
+
+    return ManuscriptIR(
+        sequence_id=sequence_id,
+        revision=revision,
+        contract_sha256="a" * 64,
+        evidence_sha256="b" * 64,
+        title="Transit",
+        sections=(
+            SectionIR(
+                section_id="sec-1",
+                heading="Introduction",
+                heading_locked_by_outline=True,
+                paragraphs=(
+                    (SentenceUnit(sentence_id="s1", text=f"Text {revision}.", origin="assistant"),),
+                ),
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize("suffix", ["-journal", "-wal", "-shm"])
+def test_write_tx_and_open_connection_refuse_symlink_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suffix: str
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    db_path = ws / "MOD1001" / "versions" / "1" / "sequence.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore("MOD1001-1", db_path=db_path)
+    store.initialize()
+
+    decoy = tmp_path / f"outside{suffix}"
+    decoy.write_bytes(b"decoy")
+    sidecar = db_path.with_name(f"{db_path.name}{suffix}")
+    sidecar.symlink_to(decoy)
+
+    with pytest.raises(OSError, match="symlink"):
+        with store._write_tx():
+            pass
+    with pytest.raises(OSError, match="symlink"):
+        with store.open_connection():
+            pass
+
+
+def test_is_recorded_compiled_deliverable_rejects_sidecar_oversized_and_stale_ir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import json
+
+    from essay_writer.store import sequence_db as seq_db_mod
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_dir = ws / "MOD1002" / "versions" / "1"
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore("MOD1002-1", db_path=seq_dir / "sequence.db")
+    ms = _sample_manuscript_for_store("MOD1002-1", 1)
+    store.save_manuscript(ms)
+
+    docx_path = seq_dir / "final.docx"
+    payload = b"PK\x03\x04valid-deliverable-bytes"
+    docx_path.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={"docx_path": docx_path.name},
+        deliverable_hashes={docx_path.name: digest},
+    )
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is True
+
+    # 1. Symlinked sidecar on sequence.db fails closed
+    decoy = tmp_path / "sidecar.wal"
+    decoy.write_bytes(b"x")
+    wal = seq_dir / "sequence.db-wal"
+    wal.symlink_to(decoy)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+    wal.unlink()
+
+    # 2. Deliverable exceeding MAX_DELIVERABLE_BYTES fails closed
+    monkeypatch.setattr(seq_db_mod, "MAX_DELIVERABLE_BYTES", len(payload) - 1, raising=False)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+    monkeypatch.setattr(seq_db_mod, "MAX_DELIVERABLE_BYTES", 200 * 1024 * 1024, raising=False)
+
+    # 3. Symlinked deliverable file fails closed
+    sym_docx = seq_dir / "sym.docx"
+    sym_docx.symlink_to(docx_path)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, sym_docx) is False
+
+    # 4. Stale compiled_ir_sha256 (newer manuscript revision) fails closed
+    ms2 = _sample_manuscript_for_store("MOD1002-1", 2)
+    store.save_manuscript(ms2)
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+
+    # 5. Fallback provenance event with mismatched ir_sha256 fails closed
+    with store._write_tx() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            ("compiled_ir_sha256", ms2.ir_sha256),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
+            ("compiled_deliverables_json", json.dumps({"docx_path": docx_path.name})),
+        )
+        conn.execute(
+            "INSERT INTO provenance_events (event_type, actor, summary, details_json, created_at) "
+            "VALUES ('compiled', 'system', 'stale', ?, '2026-01-01T00:00:00+00:00')",
+            (
+                json.dumps(
+                    {
+                        "ir_sha256": ms.ir_sha256,
+                        "docx_file": docx_path.name,
+                        "docx_sha256": digest,
+                    }
+                ),
+            ),
+        )
+    assert seq_db_mod.is_recorded_compiled_deliverable(seq_dir, docx_path.name, docx_path) is False
+
+
+def test_load_compiled_deliverables_rejects_traversal_hidden_and_escape(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.store.sequence_db import SequenceStore
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    seq_dir = ws / "MOD1003" / "versions" / "1"
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore("MOD1003-1", db_path=seq_dir / "sequence.db")
+    ms = _sample_manuscript_for_store("MOD1003-1", 1)
+    store.save_manuscript(ms)
+
+    outside = tmp_path / "outside.docx"
+    outside.write_bytes(b"outside")
+    escaped_link = seq_dir / "escape.docx"
+    escaped_link.symlink_to(outside)
+
+    valid_bare = seq_dir / "ok.docx"
+    valid_bare.write_bytes(b"ok")
+    valid_rel = ws / "output" / "essay.docx"
+    valid_rel.parent.mkdir(parents=True, exist_ok=True)
+    valid_rel.write_bytes(b"rel")
+
+    store.record_compiled(
+        ms.ir_sha256,
+        deliverables={
+            "docx_path": "ok.docx",
+            "findings_path": "output/essay.docx",
+            "traversal_path": "../../outside.docx",
+            "hidden_path": ".hidden/secret.docx",
+            "abs_outside_path": str(outside),
+            "symlink_escape_path": "escape.docx",
+        },
+    )
+    loaded = store.load_compiled_deliverables(ms.ir_sha256)
+    assert loaded == {
+        "docx_path": str(valid_bare),
+        "findings_path": str(valid_rel),
+    }

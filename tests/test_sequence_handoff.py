@@ -1296,3 +1296,93 @@ def test_import_refuses_raw_orig_filename_mismatch(
     res = essay_handoff("import", step="preview", archive_path=str(bad_zip))
     assert res["ok"] is False
     assert "mismatched entry name" in res["reason"].casefold()
+
+
+@pytest.mark.parametrize(
+    "bad_stage",
+    [
+        "stage\ninjected",
+        "../escape",
+        "x" * 41,
+        "has space",
+        123,
+    ],
+)
+def test_import_sanitizes_invalid_manifest_stage_to_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_stage: object
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+    state_bytes = b"{}"
+    manifest = {
+        "format": HANDOFF_FORMAT,
+        "format_version": HANDOFF_VERSION,
+        "essay_id": "MOD1004AA-1",
+        "module": "MOD1004AA",
+        "sequence": 1,
+        "exported_at": "2026-12-10T00:00:00+00:00",
+        "stage": bad_stage,
+        "files": [
+            {
+                "arcname": "sequence/state.json",
+                "sha256": hashlib.sha256(state_bytes).hexdigest(),
+                "bytes": len(state_bytes),
+            }
+        ],
+    }
+    archive = _build_handoff_zip(
+        tmp_path / "bad-stage.zip",
+        {"sequence/state.json": state_bytes},
+        manifest=manifest,
+    )
+    res = essay_handoff("import", step="preview", archive_path=str(archive))
+    assert res["ok"] is True
+    assert res["stage"] == "open"
+
+
+def test_import_refuses_deep_and_oversized_int_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("ESSAY_WRITER_ROOT", str(ws))
+
+    # 1. Manifest with integer exceeding Python's int_max_str_digits fails cleanly
+    huge_int_manifest = (
+        '{"format":"essay-writer-sequence-handoff","format_version":1,'
+        '"essay_id":"MOD1004AA-1","module":"MOD1004AA","sequence":1,'
+        '"extra":' + ("9" * 5000) + ',"files":[]}'
+    ).encode("utf-8")
+    bad_manifest_zip = tmp_path / "huge-int-manifest.zip"
+    with zipfile.ZipFile(bad_manifest_zip, "w") as zf:
+        zf.writestr("manifest.json", huge_int_manifest)
+    res_manifest = essay_handoff("import", step="preview", archive_path=str(bad_manifest_zip))
+    assert res_manifest["ok"] is False
+
+    # 2. Deeply nested embedded JSON (depth > 64) fails cleanly instead of RecursionError
+    deep_json = (b"[" * 120) + b"1" + (b"]" * 120)
+    deep_zip = _build_handoff_zip(
+        tmp_path / "deep.zip",
+        {"sequence/state.json": b"{}", "sequence/sources.json": deep_json},
+    )
+    res_deep = essay_handoff("import", step="preview", archive_path=str(deep_zip))
+    assert res_deep["ok"] is False
+
+    # 3. Embedded strict JSON with oversized integer fails cleanly instead of ValueError
+    huge_int_sources = b'{"x":' + (b"9" * 5000) + b"}"
+    huge_zip = _build_handoff_zip(
+        tmp_path / "huge-int-sources.zip",
+        {"sequence/state.json": b"{}", "sequence/sources.json": huge_int_sources},
+    )
+    res_huge = essay_handoff("import", step="preview", archive_path=str(huge_zip))
+    assert res_huge["ok"] is False
+
+    # 4. Very deep state.json (exceeding parser recursion limit) fails cleanly
+    extreme_state = (b'{"a":' * 1500) + b"1" + (b"}" * 1500)
+    extreme_zip = _build_handoff_zip(
+        tmp_path / "extreme-state.zip",
+        {"sequence/state.json": extreme_state},
+    )
+    res_extreme = essay_handoff("import", step="preview", archive_path=str(extreme_zip))
+    assert res_extreme["ok"] is False

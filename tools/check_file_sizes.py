@@ -118,7 +118,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/research/saved_sources.py": 1209,
     "src/essay_writer/research/search.py": 1841,
     "src/essay_writer/research/sources.py": 1211,
-    "src/essay_writer/store/sequence_db.py": 2810,
+    "src/essay_writer/store/sequence_db.py": 2781,
     "src/essay_writer/word/docx_primitives.py": 1377,
     "src/essay_writer/word/essay_draft.py": 1005,
     "src/essay_writer/word/render.py": 1617,
