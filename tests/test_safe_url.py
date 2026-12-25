@@ -2377,3 +2377,35 @@ def test_read_capped_prefers_read1_shrinks_socket_timeout_and_falls_back_to_read
     assert data3 == b"xy"
     assert s3.reads == 2
     assert sock3.timeouts == [pytest.approx(1.0), pytest.approx(0.001)]
+
+    # 4. Never widens an existing shorter socket timeout under a longer deadline, then shrinks when remaining < initial.
+    clock4 = _ManualClock()
+
+    class _BoundedSock:
+        def __init__(self, initial: float) -> None:
+            self._timeout = initial
+            self.timeouts: list[float] = []
+
+        def gettimeout(self) -> float:
+            return self._timeout
+
+        def settimeout(self, timeout: float) -> None:
+            self._timeout = timeout
+            self.timeouts.append(timeout)
+
+    sock4 = _BoundedSock(5.0)
+
+    class _LongBudgetStream:
+        def __init__(self) -> None:
+            self.sock = sock4
+            self._steps = [(b"a", 1.0), (b"b", 56.5), (b"", 0.0)]
+
+        def read1(self, _size: int = -1) -> bytes:
+            chunk, dt = self._steps.pop(0)
+            clock4.t += dt
+            return chunk
+
+    data4 = safe_url._read_capped(_LongBudgetStream(), {}, 1024, clock=clock4, deadline_at=60.0)
+    assert data4 == b"ab"
+    assert sock4.timeouts == [pytest.approx(5.0), pytest.approx(5.0), pytest.approx(2.5)]
+    assert all(t <= 5.0 for t in sock4.timeouts)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from typing import Any
 
@@ -140,6 +141,21 @@ def read_capped_stream(
     if deadline_at is not None:
         deadline = deadline_at if deadline is None else min(deadline, deadline_at)
     sock = find_socket(raw) if deadline is not None else None
+    initial_timeout: float | None = None
+    if sock is not None:
+        get_timeout = getattr(sock, "gettimeout", None)
+        if callable(get_timeout):
+            try:
+                raw_timeout = get_timeout()
+            except OSError:
+                raw_timeout = None
+            if (
+                isinstance(raw_timeout, (int, float))
+                and not isinstance(raw_timeout, bool)
+                and math.isfinite(raw_timeout)
+                and raw_timeout > 0
+            ):
+                initial_timeout = float(raw_timeout)
     chunks: list[bytes] = []
     total = 0
     while True:
@@ -148,8 +164,11 @@ def read_capped_stream(
             if remaining <= 0:
                 raise TimeoutError("read deadline exceeded")
             if sock is not None:
+                bounded = (
+                    min(initial_timeout, remaining) if initial_timeout is not None else remaining
+                )
                 try:
-                    sock.settimeout(max(0.001, remaining))
+                    sock.settimeout(max(0.001, bounded))
                 except OSError:
                     pass
         ask = min(READ_CHUNK, max_bytes - total) if truncate else READ_CHUNK
