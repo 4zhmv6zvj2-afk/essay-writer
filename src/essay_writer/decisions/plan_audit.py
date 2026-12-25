@@ -12,7 +12,6 @@ from typing import Any, Final
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import audit_cache, provenance_store
 from essay_writer.decisions.audit_cache import (
-    AUDIT_CACHE_FILENAME,
     LEGACY_PLAN_LABEL_ALIASES,
     MAX_AUDIT_ITEMS,
     MAX_RANGE_PAGES,
@@ -318,62 +317,13 @@ def load_unresolved_plan_contradictions(
     )
     target_graph_sha = audit_cache.sha256_canonical(graph.to_dict())
 
-    matched_verdicts: dict[str, str] | None = None
-    cache_path = resolved_dir / AUDIT_CACHE_FILENAME
-    try:
-        cache_path.lstat()
-        disk_cache_present = True
-    except FileNotFoundError:
-        disk_cache_present = False
-    except OSError:
-        return PlanContradictionCarryForward()
-
-    if disk_cache_present:
-        loaded = audit_cache.read_disk_cache(resolved_dir)
-        if loaded is None:
-            return PlanContradictionCarryForward()
-        entries, order = loaded["plan"]
-        for cache_key in reversed(order):
-            entry = entries.get(cache_key)
-            if not isinstance(entry, dict):
-                continue
-            if entry.get("prompt_version") != PLAN_AUDIT_PROMPT_VERSION:
-                continue
-            if entry.get("graph_sha256") != target_graph_sha:
-                continue
-            validated = audit_cache.validate_cache_entry(
-                entry,
-                expected_kind="plan",
-                provider_preference=pref,
-                expected_primary_provider=exp_primary,
-            )
-            if validated is not None:
-                matched_verdicts = validated
-                break
-    else:
-        try:
-            dir_key = str(resolved_dir.resolve())
-        except OSError:
-            dir_key = str(resolved_dir)
-        with audit_cache.MEM_CACHE_LOCK:
-            plan_mem = audit_cache.MEM_CACHE.get("plan")
-            mem_items = list(plan_mem.items()) if plan_mem is not None else []
-        for (entry_dir, _key), entry in reversed(mem_items):
-            if entry_dir != dir_key or not isinstance(entry, dict):
-                continue
-            if entry.get("prompt_version") != PLAN_AUDIT_PROMPT_VERSION:
-                continue
-            if entry.get("graph_sha256") != target_graph_sha:
-                continue
-            validated = audit_cache.validate_cache_entry(
-                entry,
-                expected_kind="plan",
-                provider_preference=pref,
-                expected_primary_provider=exp_primary,
-            )
-            if validated is not None:
-                matched_verdicts = validated
-                break
+    matched_verdicts = audit_cache.find_plan_verdicts_for_graph(
+        resolved_dir,
+        prompt_version=PLAN_AUDIT_PROMPT_VERSION,
+        graph_sha256=target_graph_sha,
+        provider_preference=pref,
+        expected_primary_provider=exp_primary,
+    )
 
     if not matched_verdicts:
         return PlanContradictionCarryForward()
