@@ -2075,3 +2075,337 @@ def test_open_url_and_retry_after_reject_huge_ints_without_overflow_error(
 
     monkeypatch.setattr(safe_url, "float", _raise_overflow, raising=False)
     assert safe_url._retry_after_seconds({"Retry-After": "10"}) is None
+
+
+def test_is_quota_cap_body_fails_closed_on_huge_json_integer() -> None:
+    huge = b'{"n": ' + (b"9" * 5000) + b"}"
+    assert safe_url.is_quota_cap_body(huge) is False
+    huge_with_phrase = b'{"error": "hard_cap_reached", "n": ' + (b"9" * 5000) + b"}"
+    assert safe_url.is_quota_cap_body(huge_with_phrase) is True
+
+
+def test_http_429_inspection_caps_read_and_closes_without_draining(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _public_dns(monkeypatch)
+
+    class _CountingClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def now(self) -> float:
+            return self.t
+
+        def sleep(self, seconds: float) -> None:
+            self.t += seconds
+
+    class _TrackedStream:
+        def __init__(self, payload: bytes, *, status: int = 429) -> None:
+            self.status = status
+            self.headers: dict[str, str] = {"Content-Length": str(len(payload))}
+            self._data = payload
+            self._pos = 0
+            self.bytes_read = 0
+            self.closed = False
+
+        def read(self, size: int = -1) -> bytes:
+            if size is None or size < 0:
+                chunk = self._data[self._pos :]
+            else:
+                chunk = self._data[self._pos : self._pos + size]
+            self._pos += len(chunk)
+            self.bytes_read += len(chunk)
+            return chunk
+
+        def close(self) -> None:
+            self.closed = True
+
+    big_transient = b"busy " * 20_000  # 100 KB > 16 KiB
+    streams_resp: list[_TrackedStream] = []
+
+    def _resp_429(_req: Any, _t: float) -> _TrackedStream:
+        stream = _TrackedStream(big_transient, status=429)
+        streams_resp.append(stream)
+        return stream
+
+    with pytest.raises(safe_url.GaveUp) as caught_resp:
+        safe_url.open_url(
+            "https://api.example.org/rl-resp",
+            max_bytes=2 * 1024 * 1024,
+            max_attempts=2,
+            clock=_CountingClock(),
+            transport=_resp_429,
+        )
+    assert caught_resp.value.status == 429
+    assert len(streams_resp) == 2
+    assert all(s.closed for s in streams_resp)
+    assert all(s.bytes_read <= 16_384 for s in streams_resp)
+
+    # HTTPError branch also caps inspection to min(max_bytes, 16_384) and closes before retry.
+    streams_err: list[_TrackedStream] = []
+
+    def _http_err_429(req: urllib.request.Request, _t: float) -> Any:
+        stream = _TrackedStream(big_transient, status=429)
+        streams_err.append(stream)
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, stream)  # type: ignore[arg-type]
+
+    with pytest.raises(safe_url.GaveUp) as caught_err:
+        safe_url.open_url(
+            "https://api.example.org/rl-err",
+            max_bytes=2 * 1024 * 1024,
+            max_attempts=2,
+            clock=_CountingClock(),
+            transport=_http_err_429,
+        )
+    assert caught_err.value.status == 429
+    assert len(streams_err) == 2
+    assert all(s.closed for s in streams_err)
+    assert all(s.bytes_read <= 16_384 for s in streams_err)
+
+    # Smaller max_bytes caps below 16_384.
+    small_streams: list[_TrackedStream] = []
+
+    def _small_429(_req: Any, _t: float) -> _TrackedStream:
+        stream = _TrackedStream(b"z" * 8_192, status=429)
+        small_streams.append(stream)
+        return stream
+
+    with pytest.raises(safe_url.GaveUp):
+        safe_url.open_url(
+            "https://api.example.org/rl-small",
+            max_bytes=512,
+            max_attempts=1,
+            clock=_CountingClock(),
+            transport=_small_429,
+        )
+    assert small_streams[0].closed is True
+    assert small_streams[0].bytes_read <= 512
+
+    # Quota-cap phrase in first 16 KiB returns immediately without retrying or draining.
+    quota_payload = b'{"error": "hard_cap_reached", "pad": "' + (b"x" * 50_000) + b'"}'
+    quota_streams: list[_TrackedStream] = []
+
+    def _quota_429(_req: Any, _t: float) -> _TrackedStream:
+        stream = _TrackedStream(quota_payload, status=429)
+        quota_streams.append(stream)
+        return stream
+
+    resp = safe_url.open_url(
+        "https://api.example.org/rl-quota",
+        max_bytes=2 * 1024 * 1024,
+        max_attempts=3,
+        clock=_CountingClock(),
+        transport=_quota_429,
+    )
+    assert resp.status == 429
+    assert len(quota_streams) == 1
+    assert quota_streams[0].closed is True
+    assert quota_streams[0].bytes_read <= 16_384
+    assert len(resp.read()) <= 16_384
+
+
+def test_redirect_handler_propagates_and_enforces_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _ManualClock(safe_url.Clock):
+        def __init__(self, t: float = 10.0) -> None:
+            self.t = t
+
+        def now(self) -> float:
+            return self.t
+
+    clock = _ManualClock(10.0)
+    monkeypatch.setattr(safe_url, "_resolve_addresses", lambda host, port, c=None: [PUBLIC_V4])
+    handler = safe_url._GuardedRedirectHandler()
+
+    # 1. Remaining time shrinks _connect_timeout, _read_timeout, and propagates _safe_url_deadline_at.
+    req = urllib.request.Request("https://api.example.org/start")
+    req._safe_url_clock = clock  # type: ignore[attr-defined]
+    req._safe_url_deadline_at = 12.5  # type: ignore[attr-defined]
+    req._connect_timeout = 10.0  # type: ignore[attr-defined]
+    req._read_timeout = 10.0  # type: ignore[attr-defined]
+    req.timeout = 10.0  # type: ignore[attr-defined]
+
+    redirected = handler.redirect_request(
+        req, None, 302, "Found", {}, "https://cdn.example.org/next"
+    )
+    assert redirected is not None
+    assert redirected._safe_url_deadline_at == 12.5  # type: ignore[attr-defined]
+    assert redirected._connect_timeout == pytest.approx(2.5)  # type: ignore[attr-defined]
+    assert redirected._read_timeout == pytest.approx(2.5)  # type: ignore[attr-defined]
+
+    # 2. Exhausted deadline aborts in redirect_request before resolving DNS.
+    dns_called = False
+
+    def _no_dns(_host: str, _port: int, _c: Any = None) -> list[str]:
+        nonlocal dns_called
+        dns_called = True
+        return [PUBLIC_V4]
+
+    monkeypatch.setattr(safe_url, "_resolve_addresses", _no_dns)
+    clock.t = 13.0
+    with pytest.raises(TimeoutError):
+        handler.redirect_request(req, None, 302, "Found", {}, "https://cdn.example.org/late")
+    assert dns_called is False
+
+    # 3. http_error_302 checks deadline again after redirect_request (e.g., DNS spent time) and caps open timeout.
+    opened: list[float | None] = []
+
+    class _FakeParent:
+        def open(self, new_req: Any, timeout: Any = None) -> str:
+            opened.append(timeout)
+            return "ok"
+
+    handler.add_parent(_FakeParent())  # type: ignore[arg-type]
+
+    def _slow_dns(_host: str, _port: int, _c: Any = None) -> list[str]:
+        clock.t += 1.5
+        return [PUBLIC_V4]
+
+    monkeypatch.setattr(safe_url, "_resolve_addresses", _slow_dns)
+    clock.t = 10.0
+    fp_ok = FakeRaw(b"")
+    assert (
+        handler.http_error_302(
+            req, fp_ok, 302, "Found", {"location": "https://cdn.example.org/slow-ok"}
+        )
+        == "ok"
+    )
+    assert fp_ok.closed is True
+    assert opened == [pytest.approx(1.0)]
+
+    def _expired_dns(_host: str, _port: int, _c: Any = None) -> list[str]:
+        clock.t += 3.0
+        return [PUBLIC_V4]
+
+    monkeypatch.setattr(safe_url, "_resolve_addresses", _expired_dns)
+    clock.t = 10.0
+    opened.clear()
+    fp_exp = FakeRaw(b"")
+    with pytest.raises(TimeoutError):
+        handler.http_error_302(
+            req, fp_exp, 302, "Found", {"location": "https://cdn.example.org/slow-expired"}
+        )
+    assert fp_exp.closed is True
+    assert opened == []
+
+
+def test_read_capped_prefers_read1_shrinks_socket_timeout_and_falls_back_to_read() -> None:
+    class _ManualClock(safe_url.Clock):
+        def __init__(self) -> None:
+            self.t = 0.0
+
+        def now(self) -> float:
+            return self.t
+
+    class _FakeSock:
+        def __init__(self) -> None:
+            self.timeouts: list[float] = []
+
+        def settimeout(self, timeout: float) -> None:
+            self.timeouts.append(timeout)
+
+    # 1. Direct read1() with wrapped socket.
+    clock1 = _ManualClock()
+    sock1 = _FakeSock()
+
+    class _Read1Stream:
+        def __init__(self) -> None:
+            self.calls: list[str] = []
+            self.fp = type("_Inner", (), {"raw": type("_Raw", (), {"_sock": sock1})()})()
+            self._chunks = [b"hello ", b"world", b""]
+
+        def read1(self, size: int = -1) -> bytes:
+            self.calls.append(f"read1:{size}")
+            clock1.t += 0.4
+            return self._chunks.pop(0)
+
+        def read(self, _size: int = -1) -> bytes:
+            raise AssertionError("read() must not be called when read1() is available")
+
+    s1 = _Read1Stream()
+    data1 = safe_url._read_capped(s1, {}, 1024, clock=clock1, deadline_at=1.0)
+    assert data1 == b"hello world"
+    assert len(s1.calls) == 3
+    assert sock1.timeouts == [pytest.approx(1.0), pytest.approx(0.6), pytest.approx(0.2)]
+
+    # 2. raw.fp.read1() when wrapper itself lacks read1().
+    clock2 = _ManualClock()
+    sock2 = _FakeSock()
+
+    class _FpRead1:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.raw = type("_Raw", (), {"_sock": sock2})()
+            self._chunks = [b"abc", b""]
+
+        def read1(self, _size: int = -1) -> bytes:
+            self.calls += 1
+            clock2.t += 0.25
+            return self._chunks.pop(0)
+
+    class _WrapperNoRead1:
+        def __init__(self) -> None:
+            self.fp = _FpRead1()
+
+        def read(self, _size: int = -1) -> bytes:
+            raise AssertionError("read() must not be called when fp.read1() is available")
+
+    w2 = _WrapperNoRead1()
+    data2 = safe_url._read_capped(w2, {}, 1024, clock=clock2, deadline_at=0.5)
+    assert data2 == b"abc"
+    assert w2.fp.calls == 2
+    assert sock2.timeouts == [pytest.approx(0.5), pytest.approx(0.25)]
+
+    # 3. Fallback to read() when neither raw nor raw.fp defines read1().
+    clock3 = _ManualClock()
+    sock3 = _FakeSock()
+
+    class _PlainStream:
+        def __init__(self) -> None:
+            self.sock = sock3
+            self.reads = 0
+            self._chunks = [b"xy", b""]
+
+        def read(self, _size: int = -1) -> bytes:
+            self.reads += 1
+            clock3.t += 0.9995
+            return self._chunks.pop(0)
+
+    s3 = _PlainStream()
+    data3 = safe_url._read_capped(s3, {}, 1024, clock=clock3, deadline_at=1.0)
+    assert data3 == b"xy"
+    assert s3.reads == 2
+    assert sock3.timeouts == [pytest.approx(1.0), pytest.approx(0.001)]
+
+    # 4. Never widens an existing shorter socket timeout under a longer deadline, then shrinks when remaining < initial.
+    clock4 = _ManualClock()
+
+    class _BoundedSock:
+        def __init__(self, initial: float) -> None:
+            self._timeout = initial
+            self.timeouts: list[float] = []
+
+        def gettimeout(self) -> float:
+            return self._timeout
+
+        def settimeout(self, timeout: float) -> None:
+            self._timeout = timeout
+            self.timeouts.append(timeout)
+
+    sock4 = _BoundedSock(5.0)
+
+    class _LongBudgetStream:
+        def __init__(self) -> None:
+            self.sock = sock4
+            self._steps = [(b"a", 1.0), (b"b", 56.5), (b"", 0.0)]
+
+        def read1(self, _size: int = -1) -> bytes:
+            chunk, dt = self._steps.pop(0)
+            clock4.t += dt
+            return chunk
+
+    data4 = safe_url._read_capped(_LongBudgetStream(), {}, 1024, clock=clock4, deadline_at=60.0)
+    assert data4 == b"ab"
+    assert sock4.timeouts == [pytest.approx(5.0), pytest.approx(5.0), pytest.approx(2.5)]
+    assert all(t <= 5.0 for t in sock4.timeouts)

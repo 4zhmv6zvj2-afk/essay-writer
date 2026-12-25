@@ -121,14 +121,14 @@ def _lookup_json(url: str) -> dict[str, Any] | None:
         UnicodeDecodeError,
         json.JSONDecodeError,
         RecursionError,
+        ValueError,
     ):
         return None
     return payload if isinstance(payload, dict) else None
 
 
 def _normalize_title(title: str) -> str:
-    collapsed = re.sub(r"\s+", " ", title.strip().casefold())
-    return collapsed
+    return re.sub(r"\s+", " ", title.strip().casefold())
 
 
 def _doi_in_text(doi: str, text: str) -> bool:
@@ -395,7 +395,7 @@ def openalex_lookup(
             continue
         if wanted_author and not _openalex_has_author(work, wanted_author):
             continue
-        return record_from_openalex_work(work)
+        return record_from_openalex_work(work, extra_secrets=_lookup_url_secrets())
     return None
 
 
