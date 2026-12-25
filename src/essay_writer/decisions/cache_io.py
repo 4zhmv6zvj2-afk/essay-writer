@@ -185,10 +185,21 @@ def store_mem_entries(
 
 
 def is_safe_regular_dir(directory: Path) -> bool:
-    """Return True when ``directory`` is a real directory and not a symlink or junction."""
-    if is_link(directory):
-        return False
+    """Return True when ``directory`` is a real directory with no symlink/junction ancestors."""
     try:
+        if is_link(directory):
+            return False
+        starts = (
+            (directory.parent, Path.cwd()) if not directory.is_absolute() else (directory.parent,)
+        )
+        for start in starts:
+            cur = start
+            while True:
+                if is_link(cur) and not durable.is_allowed_os_link(cur):
+                    return False
+                if cur.parent == cur:
+                    break
+                cur = cur.parent
         st = directory.lstat()
     except OSError:
         return False
@@ -197,8 +208,9 @@ def is_safe_regular_dir(directory: Path) -> bool:
 
 def is_archived_dir(cache_dir: Path, essay_id: str) -> bool:
     """Return True when ``cache_dir`` or ``essay_id`` represents a read-only archived essay."""
+    marker = cache_dir / ARCHIVED_NAME
     try:
-        if (cache_dir / ARCHIVED_NAME).exists():
+        if is_link(marker) or marker.exists():
             return True
     except OSError:
         return True
@@ -271,7 +283,12 @@ def read_bounded_json_dict(
         return None
     if not _is_bounded_regular_stat(st, max_bytes):
         return None
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
     try:
         fd = os.open(name, flags, dir_fd=dir_fd) if dir_fd is not None else os.open(path, flags)
     except OSError:
@@ -296,7 +313,7 @@ def read_bounded_json_dict(
         os.close(fd)
     try:
         payload = json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, ValueError):
         return None
     return payload if isinstance(payload, dict) and not has_any_float(payload) else None
 

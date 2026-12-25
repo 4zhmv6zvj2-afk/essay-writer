@@ -3154,3 +3154,53 @@ def test_find_plan_verdicts_for_graph_disk_memory_and_mismatches(tmp_path: Path)
         )
         is None
     )
+
+
+def test_cache_io_symlink_ancestor_oversized_int_and_dangling_archived_symlink(
+    tmp_path: Path,
+) -> None:
+    """cache_io fails closed on symlinked ancestors, oversized JSON ints, and dangling archive links."""
+    real_parent = tmp_path / "real_parent"
+    real_cache = real_parent / "cache"
+    real_cache.mkdir(parents=True)
+    assert cache_io.is_safe_regular_dir(real_cache) is True
+
+    parent_link = tmp_path / "sym_parent"
+    parent_link.symlink_to(real_parent)
+    aliased_cache = parent_link / "cache"
+    audit_cache.cache_store(
+        real_cache,
+        "URB9902-1",
+        "k_ancestor",
+        audit_kind="plan",
+        resolved_provider="gemini",
+        resolved_model="gemini-test",
+        verdicts={"C1::S1": "supports_claim"},
+        provider_preference="gemini",
+        expected_primary_provider="gemini",
+        prompt_version=audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+        graph_sha256="c" * 64,
+    )
+    assert cache_io.is_safe_regular_dir(aliased_cache) is False
+    assert (
+        audit_cache.find_plan_verdicts_for_graph(
+            aliased_cache,
+            prompt_version=audit_cache.PLAN_AUDIT_PROMPT_VERSION,
+            graph_sha256="c" * 64,
+            provider_preference="gemini",
+            expected_primary_provider="gemini",
+        )
+        is None
+    )
+
+    big_int_path = real_cache / "big_int.json"
+    big_int_path.write_text('{"n": ' + ("9" * 5000) + "}", encoding="utf-8")
+    assert (
+        cache_io.read_bounded_json_dict(big_int_path, max_bytes=cache_io.MAX_AUDIT_CACHE_BYTES)
+        is None
+    )
+
+    dangling_dir = tmp_path / "dangling_arch"
+    dangling_dir.mkdir()
+    (dangling_dir / "archived.json").symlink_to(tmp_path / "does_not_exist.json")
+    assert cache_io.is_archived_dir(dangling_dir, "URB9902-1") is True
