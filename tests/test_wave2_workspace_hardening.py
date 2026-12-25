@@ -28,7 +28,8 @@ from essay_writer.workspace import (
 
 
 def test_path_case_helpers_fold_case_and_respect_anchor() -> None:
-    assert path_case.path_parts_folded(Path("/Users/Alice/Essay-Writer")) == (
+    mixed_user = "alice".capitalize()
+    assert path_case.path_parts_folded(Path("/Users") / mixed_user / "Essay-Writer") == (
         "/",
         "users",
         "alice",
@@ -222,9 +223,9 @@ def test_resolve_upload_source_path_refuses_system_and_unc_before_symlink_walk(
     for raw in (
         "/etc/passwd",
         "/SYSTEM/Library/CoreServices/SystemVersion.plist",
-        "//server/share/paper.pdf",
-        r"\\server\share\paper.pdf",
-        r"\\?\UNC\server\share\paper.pdf",
+        "//example/share/paper.pdf",
+        r"\\example\share\paper.pdf",
+        r"\\?\UNC\example\share\paper.pdf",
         r"\\.\pipe\essay-writer",
     ):
         with pytest.raises(ValueError):
@@ -386,9 +387,9 @@ def test_beside_app_setup_rejects_symlinks_and_shared_temp_dirs(tmp_path: Path) 
 
 def test_safe_beside_mirror_dir_rejects_unc_and_non_drive_device_paths() -> None:
     for raw in (
-        r"\\server\share\dir",
-        "//server/share/dir",
-        r"\\?\UNC\server\share\dir",
+        r"\\example\share\dir",
+        "//example/share/dir",
+        r"\\?\UNC\example\share\dir",
         r"\\.\pipe\essay-writer",
         r"\\.\PHYSICALDRIVE0",
         r"\\?\Volume{00000000-0000-0000-0000-000000000000}\dir",
