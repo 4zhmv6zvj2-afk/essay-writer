@@ -60,7 +60,6 @@ def _rendered_attachment_sha256(mime_type: str, raw_bytes: bytes) -> str:
 
 
 _CacheNamespaces = cache_io.CacheNamespaces
-_LoadedDiskCache = cache_io.LoadedDiskCache
 
 
 def reset_audit_cache_for_tests() -> None:
@@ -898,13 +897,9 @@ def _has_verified_source_text(
     return False
 
 
-# Public names for sibling modules inside essay_writer.decisions (avoiding cross-module _ imports).
 AUDIT_CACHE_LOCK_FILENAME = cache_io.AUDIT_CACHE_LOCK_FILENAME
 AUDIT_CACHE_SCHEMA_VERSION = cache_io.AUDIT_CACHE_SCHEMA_VERSION
 MAX_PLAN_CACHE_ENTRIES = cache_io.MAX_PLAN_CACHE_ENTRIES
-MAX_CLAIM_CACHE_ENTRIES = cache_io.MAX_CLAIM_CACHE_ENTRIES
-MAX_MULTIMODAL_CACHE_ENTRIES = cache_io.MAX_MULTIMODAL_CACHE_ENTRIES
-MAX_SENTINEL_CACHE_ENTRIES = cache_io.MAX_SENTINEL_CACHE_ENTRIES
 SAFE_RHETORICAL_MOVES = _SAFE_RHETORICAL_MOVES
 rendered_attachment_sha256 = _rendered_attachment_sha256
 sha256_canonical = _sha256_canonical
@@ -913,8 +908,6 @@ mem_cache_empty = cache_io.mem_cache_empty
 is_safe_regular_dir = cache_io.is_safe_regular_dir
 is_archived_dir = cache_io.is_archived_dir
 has_any_float = _has_any_float
-validate_cache_entry = _validate_cache_entry
-parse_disk_cache_payload = cache_io.parse_disk_cache_payload
 
 
 def read_disk_cache(cache_dir: Path) -> cache_io.LoadedDiskCache | None:
