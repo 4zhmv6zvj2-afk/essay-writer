@@ -3,7 +3,7 @@
   "name": "io.github.4zhmv6zvj2-afk/essay-writer",
   "title": "Essay Writer",
   "description": "Local MCP server for university essays with Camp Cite, PDF quote checks, and Word export.",
-  "version": "0.20.3",
+  "version": "0.20.4",
   "repository": {
     "url": "https://github.com/4zhmv6zvj2-afk/essay-writer",
     "source": "github"
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "essay-writer-mcp",
-      "version": "0.20.3",
+      "version": "0.20.4",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
