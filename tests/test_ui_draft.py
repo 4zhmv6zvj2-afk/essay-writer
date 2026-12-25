@@ -930,6 +930,90 @@ def test_concurrent_edits_and_stale_metadata_cleanup(
         )
 
 
+def test_concurrent_save_and_readonly_meta_reads_tolerate_sidecar_turnover(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    import threading
+
+    from essay_writer.store import sequence_db as seq_db_mod
+    from essay_writer.store import sequence_db_recovery as recovery
+
+    ws = setup_workspace(tmp_path, monkeypatch)
+    store, saved, _seq_folder = _seed_project(ws)
+    rounds = 20
+    stop = threading.Event()
+    writer_errors: list[Exception] = []
+    reader_errors: list[Exception] = []
+    observed_values: list[str | None] = []
+    lock = threading.Lock()
+    started = threading.Barrier(3)
+
+    def _writer() -> None:
+        current = saved
+        started.wait()
+        try:
+            for idx in range(1, rounds + 1):
+                candidate = ManuscriptIR(
+                    sequence_id=current.sequence_id,
+                    revision=current.revision + 1,
+                    contract_sha256=current.contract_sha256,
+                    evidence_sha256=current.evidence_sha256,
+                    title=f"Concurrent title {idx}",
+                    sections=current.sections,
+                )
+                current = store.save_manuscript_if_hash_matches(
+                    candidate,
+                    expected_ir_sha256=current.ir_sha256,
+                    actor="student",
+                    summary=f"Round {idx}",
+                )
+        except Exception as exc:
+            with lock:
+                writer_errors.append(exc)
+        finally:
+            stop.set()
+
+    def _reader() -> None:
+        started.wait()
+        try:
+            while not stop.is_set():
+                value = recovery.read_meta_value_readonly_safe(
+                    store.db_path,
+                    "sequence_id",
+                    sqlite_mod=sqlite3,
+                    configure_readonly=seq_db_mod._configure_readonly_pragmas,
+                    configure_write=seq_db_mod._configure_write_pragmas,
+                )
+                with lock:
+                    observed_values.append(value)
+        except Exception as exc:
+            with lock:
+                reader_errors.append(exc)
+
+    threads = [
+        threading.Thread(target=_writer),
+        threading.Thread(target=_reader),
+        threading.Thread(target=_reader),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert writer_errors == []
+    assert reader_errors == []
+    assert observed_values
+    assert all(val == "URB7010-1" for val in observed_values)
+    latest = store.load_latest_manuscript()
+    assert latest is not None
+    assert latest.revision == saved.revision + rounds
+    sidecars = [
+        p.name for p in store.db_path.parent.iterdir() if p.name.startswith(f"{SEQUENCE_DB_NAME}-")
+    ]
+    assert sidecars == []
+
+
 def test_review_state_edge_cases(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws = setup_workspace(tmp_path, monkeypatch)
     store, saved, seq_folder = _seed_project(ws)

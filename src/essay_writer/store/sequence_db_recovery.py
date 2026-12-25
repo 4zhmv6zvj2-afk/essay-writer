@@ -6,6 +6,7 @@ remains the sole owner of ``sqlite3`` imports in the package.
 
 from __future__ import annotations
 
+import errno
 import json
 import stat
 import tempfile
@@ -26,6 +27,12 @@ SEQUENCE_DB_NAME: Final[str] = "sequence.db"
 SQLITE_HEADER_MAGIC: Final[bytes] = b"SQLite format 3\x00"
 SQLITE_MIN_BYTES: Final[int] = 100
 SQLITE_SIDECAR_SUFFIXES: Final[tuple[str, ...]] = ("-journal", "-wal", "-shm")
+_READONLY_SIDECAR_RACE_ATTEMPTS: Final[int] = 5
+
+
+class _SidecarVanishedError(FileNotFoundError):
+    pass
+
 
 ALLOWED_TABLES: Final[frozenset[str]] = frozenset(
     {
@@ -143,10 +150,7 @@ def validate_sqlite_bytes(
         tmp_db = Path(tmp_dir) / "validate.db"
         replace_bytes(tmp_db, raw)
         conn = sqlite_mod.connect(
-            readonly_sqlite_uri(tmp_db),
-            uri=True,
-            timeout=5.0,
-            isolation_level=None,
+            readonly_sqlite_uri(tmp_db), uri=True, timeout=5.0, isolation_level=None
         )
         try:
             configure_readonly(conn)
@@ -162,18 +166,29 @@ def sidecar_paths(db_path: Path) -> tuple[Path, ...]:
     return tuple(db_path.with_name(f"{db_path.name}{suffix}") for suffix in SQLITE_SIDECAR_SUFFIXES)
 
 
+def _sidecar_present(sidecar: Path) -> bool:
+    try:
+        return sidecar.exists() or is_link(sidecar)
+    except FileNotFoundError:
+        return False
+
+
 def has_sqlite_sidecars(db_path: Path) -> bool:
-    return any(sidecar.exists() or is_link(sidecar) for sidecar in sidecar_paths(db_path))
+    return any(_sidecar_present(sidecar) for sidecar in sidecar_paths(db_path))
 
 
 def refuse_symlink_sidecars(db_path: Path) -> None:
     for sidecar in sidecar_paths(db_path):
-        if is_link(sidecar):
-            raise OSError(f"{sidecar.name} cannot be a symlink.")
-        if sidecar.exists():
+        try:
+            if is_link(sidecar):
+                raise OSError(f"{sidecar.name} cannot be a symlink.")
             st = sidecar.lstat()
-            if not stat.S_ISREG(st.st_mode):
-                raise OSError(f"{sidecar.name} must be a regular file.")
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(st.st_mode):
+            raise OSError(f"{sidecar.name} cannot be a symlink.")
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError(f"{sidecar.name} must be a regular file.")
 
 
 def unlink_sqlite_sidecars(db_path: Path) -> None:
@@ -203,12 +218,39 @@ def recover_hot_journal(
 
 def _copy_db_and_sidecars_to_temp(db_path: Path, tmp_dir: Path) -> Path:
     refuse_symlink_sidecars(db_path)
+    present = {s for s in sidecar_paths(db_path) if _sidecar_present(s)}
     tmp_db = tmp_dir / db_path.name
     replace_bytes(tmp_db, db_path.read_bytes())
     for sidecar in sidecar_paths(db_path):
-        if sidecar.is_file() and not is_link(sidecar):
-            replace_bytes(tmp_dir / sidecar.name, sidecar.read_bytes())
+        reading = False
+        try:
+            if is_link(sidecar):
+                raise OSError(f"{sidecar.name} cannot be a symlink.")
+            if not sidecar.is_file():
+                raise FileNotFoundError(errno.ENOENT, sidecar.name, str(sidecar))
+            reading = True
+            data = sidecar.read_bytes()
+        except FileNotFoundError as exc:
+            if reading or sidecar in present:
+                raise _SidecarVanishedError(errno.ENOENT, sidecar.name, str(sidecar)) from exc
+            continue
+        replace_bytes(tmp_dir / sidecar.name, data)
     return tmp_db
+
+
+def _connect_readonly_validated(
+    db_path: Path, *, sqlite_mod: Any, configure_readonly: Callable[[Any], None]
+) -> Any:
+    conn = sqlite_mod.connect(
+        readonly_sqlite_uri(db_path), uri=True, timeout=5.0, isolation_level=None
+    )
+    try:
+        configure_readonly(conn)
+        validate_sqlite_schema(conn, db_error_cls=sqlite_mod.DatabaseError)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
 
 
 @contextmanager
@@ -220,36 +262,44 @@ def open_readonly_recovered_connection(
     configure_write: Callable[[Any], None],
 ) -> Iterator[Any]:
     """Open ``db_path`` read-only, recovering a hot journal in a temp copy without mutating disk."""
-    if not has_sqlite_sidecars(db_path):
-        conn = sqlite_mod.connect(
-            readonly_sqlite_uri(db_path),
-            uri=True,
-            timeout=5.0,
-            isolation_level=None,
-        )
+    conn: Any = None
+    tmp_ctx: tempfile.TemporaryDirectory[str] | None = None
+    for attempt in range(_READONLY_SIDECAR_RACE_ATTEMPTS):
+        is_last = attempt + 1 >= _READONLY_SIDECAR_RACE_ATTEMPTS
+        if not has_sqlite_sidecars(db_path):
+            conn = _connect_readonly_validated(
+                db_path, sqlite_mod=sqlite_mod, configure_readonly=configure_readonly
+            )
+            break
+        present_sidecars = tuple(s for s in sidecar_paths(db_path) if _sidecar_present(s))
+        tmp_ctx = tempfile.TemporaryDirectory(prefix=".seq-ro-")
         try:
-            configure_readonly(conn)
-            validate_sqlite_schema(conn, db_error_cls=sqlite_mod.DatabaseError)
-            yield conn
-        finally:
-            conn.close()
-        return
+            tmp_db = _copy_db_and_sidecars_to_temp(db_path, Path(tmp_ctx.name))
+            if not has_sqlite_sidecars(tmp_db) and not is_last:
+                raise _SidecarVanishedError(errno.ENOENT, db_path.name, str(db_path))
+            recover_hot_journal(tmp_db, sqlite_mod=sqlite_mod, configure_write=configure_write)
+            conn = _connect_readonly_validated(
+                tmp_db, sqlite_mod=sqlite_mod, configure_readonly=configure_readonly
+            )
+            break
+        except BaseException as exc:
+            tmp_ctx.cleanup()
+            tmp_ctx = None
+            is_transient = isinstance(exc, _SidecarVanishedError) or (
+                isinstance(exc, (sqlite_mod.OperationalError, sqlite_mod.DatabaseError))
+                and any(not s.exists() for s in present_sidecars)
+            )
+            if is_last or not is_transient:
+                raise
 
-    with tempfile.TemporaryDirectory(prefix=".seq-ro-") as tmp_dir:
-        tmp_db = _copy_db_and_sidecars_to_temp(db_path, Path(tmp_dir))
-        recover_hot_journal(tmp_db, sqlite_mod=sqlite_mod, configure_write=configure_write)
-        conn = sqlite_mod.connect(
-            readonly_sqlite_uri(tmp_db),
-            uri=True,
-            timeout=5.0,
-            isolation_level=None,
-        )
+    try:
+        yield conn
+    finally:
         try:
-            configure_readonly(conn)
-            validate_sqlite_schema(conn, db_error_cls=sqlite_mod.DatabaseError)
-            yield conn
-        finally:
             conn.close()
+        finally:
+            if tmp_ctx is not None:
+                tmp_ctx.cleanup()
 
 
 def read_meta_value_readonly_safe(
@@ -323,10 +373,7 @@ def snapshot_consistent_db_bytes(
         dst_conn: Any = None
         try:
             src_conn = sqlite_mod.connect(
-                readonly_sqlite_uri(src_path),
-                uri=True,
-                timeout=5.0,
-                isolation_level=None,
+                readonly_sqlite_uri(src_path), uri=True, timeout=5.0, isolation_level=None
             )
             configure_readonly(src_conn)
             validate_sqlite_schema(src_conn, db_error_cls=sqlite_mod.DatabaseError)
