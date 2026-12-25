@@ -27,21 +27,13 @@ from essay_writer.workspace.path_case import (
     relative_parts_folded,
 )
 from essay_writer.workspace.windows_acl import (
-    WRITE_DAC,
     apply_private_acl_win32,
-    check_win32_acl_status,
     create_secret_temp_file_win32,
-    win32_set_handle_dacl,
 )
 
-# Local compatibility bindings for Windows ACL handle-hardening tests.
-_WRITE_DAC = WRITE_DAC
-_check_win32_acl_status = check_win32_acl_status
-_win32_set_handle_dacl = win32_set_handle_dacl
-
 # Cross-process locks use POSIX fcntl on macOS/Linux and Win32 LockFileEx on
-# Windows. Both branches stay guarded at module level so durable.py remains a
-# pure leaf with zero deferred external imports.
+# Windows. Both branches stay guarded at module level so durable.py imports
+# only pure-stdlib sibling leaves with zero deferred external imports.
 try:
     import fcntl
 except ImportError:  # pragma: no cover - exercised by the no-fcntl subprocess test

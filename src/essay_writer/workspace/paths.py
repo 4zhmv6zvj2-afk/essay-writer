@@ -171,18 +171,6 @@ def setup_record_for_run() -> Path | None:
 _SETUP_SECRETS_NAME: Final[str] = "setup.secrets.json"
 
 
-def _folder_from_setup(saved: dict[str, object]) -> str | None:
-    return folder_from_setup(saved)
-
-
-def _legacy_beside_setup() -> Path | None:
-    return legacy_beside_setup()
-
-
-def _adopt_legacy_setup(legacy: Path, dest: Path) -> None:
-    adopt_legacy_setup(legacy, dest, secret_filename=_SETUP_SECRETS_NAME)
-
-
 def resolve_setup_record() -> Path | None:
     """The setup file later tools read, after a beside-app record is copied home.
 
@@ -201,11 +189,11 @@ def resolve_setup_record() -> Path | None:
         return path
     if has_cloud_workspace():
         return None
-    legacy = _legacy_beside_setup()
+    legacy = legacy_beside_setup()
     if legacy is None:
         return None
     try:
-        _adopt_legacy_setup(legacy, path)
+        adopt_legacy_setup(legacy, path, secret_filename=_SETUP_SECRETS_NAME)
     except OSError:
         return legacy
     return path if path.is_file() else legacy
@@ -286,7 +274,7 @@ def live_workspace_root() -> Path:
     if override:
         return Path(override).resolve()
     saved = load_saved_setup()
-    app = _folder_from_setup(saved) if saved else None
+    app = folder_from_setup(saved) if saved else None
     if app:
         return Path(app).expanduser().resolve()
     here = Path(__file__).resolve()
@@ -964,7 +952,11 @@ def is_roam_root(path: Path) -> bool:
     if paths_equal_folded(resolved, resolved.parent) or _is_windows_roam_root(str(resolved)):
         return True
     home = Path.home().resolve()
-    if paths_equal_folded(resolved, home) or paths_equal_folded(resolved, home / "Documents"):
+    try:
+        home_docs = (home / "Documents").resolve()
+    except OSError:
+        home_docs = home / "Documents"
+    if paths_equal_folded(resolved, home) or paths_equal_folded(resolved, home_docs):
         return True
     user_docs = user_documents_dir()
     if _same_path_norm(path, user_docs) or _same_path_norm(resolved, user_docs):
@@ -1183,7 +1175,7 @@ def resolve_upload_source_path(
             raise ValueError("File paths cannot climb out of their folder.")
         raw_path = Path(norm_source).expanduser()
         if raw_path.is_absolute():
-            refuse_system_source_path(raw_path)
+            _check_system_or_unc_candidate(raw_path)
             refuse_absolute_symlink_chain(raw_path)
             src = raw_path
         else:

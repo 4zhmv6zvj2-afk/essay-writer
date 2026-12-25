@@ -16,25 +16,26 @@ import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
-from typing import Any, Final
+from typing import Any
 
 from essay_writer.workspace import durable as _durable
 from essay_writer.workspace import paths as _paths
 from essay_writer.workspace.path_case import (
     is_relative_to_folded,
-    paths_equal_folded,
     relative_parts_folded,
 )
+from essay_writer.workspace.setup_adoption import (
+    IGNORE_SETUP_SECRETS_ENV,
+    beside_app_setup,
+)
 from essay_writer.workspace.system_paths import (
-    collect_shared_temp_roots,
-    has_private_user_ancestor,
+    is_in_shared_temp_dir,
     is_unc_or_non_drive_device_path,
     is_windows_drive_prefix,
     strip_win_device_prefix,
 )
 
 SETUP_SENSITIVE_FILES = frozenset({"setup.json", "setup.secrets.json"})
-IGNORE_SETUP_SECRETS_ENV: Final[str] = "ESSAY_WRITER_IGNORE_SETUP_SECRETS"
 _SETUP_LOCK = ".setup.lock"
 
 
@@ -46,9 +47,13 @@ def canonical_record_path() -> Path:
     """Resolve canonical setup.json path across ESSAY_WRITER_ROOT, saved setup, cloud, and home."""
     env_root = os.environ.get("ESSAY_WRITER_ROOT", "").strip()
     if env_root:
-        run_record = _paths.setup_record_for_run()
-        if run_record is not None:
-            return run_record
+        beside = beside_app_setup(
+            Path(env_root),
+            has_symlink_ancestor_fn=_paths.has_symlink_ancestor,
+            is_roam_root_fn=_paths.is_roam_root,
+        )
+        if beside is not None:
+            return beside
         return Path(env_root).expanduser() / _paths.SETUP_DIRNAME / "setup.json"
     record = _paths.saved_setup_path()
     if record is not None:
@@ -351,22 +356,11 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
     ):
         return False
     active_platform = sys.platform
-    tempdir, shared_temp_roots = collect_shared_temp_roots(
-        tempdir=Path(tempfile.gettempdir()), platform=active_platform
-    )
-    if paths_equal_folded(resolved, tempdir) or any(
-        paths_equal_folded(resolved, root) for root in shared_temp_roots
+    if is_in_shared_temp_dir(
+        resolved, tempdir=Path(tempfile.gettempdir()), platform=active_platform
     ):
         return False
     if active_platform == "win32":
-        try:
-            home_resolved = Path.home().resolve()
-        except (OSError, RuntimeError):
-            home_resolved = None
-        # Reject ALL subdirectories when tempdir itself is shared (outside Path.home()).
-        if home_resolved is None or not is_relative_to_folded(tempdir, home_resolved):
-            if is_relative_to_folded(resolved, tempdir):
-                return False
         sys_root = Path((os.environ.get("SystemRoot") or "").strip() or "C:\\Windows")
         sys_drive = (os.environ.get("SystemDrive") or "").strip() or "C:"
         public_dir = Path((os.environ.get("PUBLIC") or "").strip() or f"{sys_drive}\\Users\\Public")
@@ -393,9 +387,6 @@ def safe_beside_mirror_dir(app_parent: Path) -> bool:
                 od_resolved = od_root
             if is_relative_to_folded(resolved, od_resolved):
                 return False
-    for root in shared_temp_roots:
-        if is_relative_to_folded(resolved, root) and not has_private_user_ancestor(resolved, root):
-            return False
     try:
         home_docs = (Path.home() / "Documents").resolve()
         if is_relative_to_folded(resolved, home_docs):

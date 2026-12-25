@@ -10,7 +10,7 @@ from essay_writer.brief import assignment_gate
 from essay_writer.research.saved_sources import _file_digest, _resolve_note, note_file
 from essay_writer.word import essay_draft
 from essay_writer.word.essay_draft import gathered_pdfs, ship_4b
-from essay_writer.workspace import durable, known_paths, paths
+from essay_writer.workspace import durable, known_paths, paths, setup_adoption
 from essay_writer.workspace.confirm import guard_write_door
 from essay_writer.workspace.durable import repo_root
 from essay_writer.workspace.known_paths import (
@@ -248,7 +248,7 @@ def test_paths_rejects_traversal_and_untrusted_legacy_setup(
     trap_sub = fake_home / "not-essay-writer-trap"
     trap_sub.mkdir(parents=True)
     (fake_home / "setup.json").write_text(json.dumps({"app_path": str(trap_sub)}), encoding="utf-8")
-    assert paths._legacy_beside_setup() is None
+    assert setup_adoption.legacy_beside_setup() is None
 
 
 def test_assignment_gate_and_known_paths_confinement(workspace: Path, tmp_path: Path) -> None:

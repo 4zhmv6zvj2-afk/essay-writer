@@ -86,11 +86,9 @@ def strip_win_device_prefix(raw: str) -> tuple[str, bool]:
 def is_unc_or_non_drive_device_path(raw: str) -> bool:
     """True for Windows UNC paths (including ``\\\\?\\UNC\\``) or non-drive device prefixes."""
     stripped, is_device_unc = strip_win_device_prefix(raw)
-    has_device_prefix = stripped != raw
-    raw_norm = raw.replace("\\", "/")
-    stripped_norm = stripped.replace("\\", "/")
-    if is_device_unc or stripped_norm.startswith("//") or raw_norm.startswith("//"):
+    if is_device_unc:
         return True
+    has_device_prefix = stripped != raw
     if has_device_prefix:
         is_drive_path = (
             len(stripped) >= 3
@@ -98,9 +96,8 @@ def is_unc_or_non_drive_device_path(raw: str) -> bool:
             and stripped[0].isalpha()
             and stripped[1:3] in {":\\", ":/"}
         )
-        if not is_drive_path:
-            return True
-    return False
+        return not is_drive_path
+    return stripped.replace("\\", "/").startswith("//") or raw.replace("\\", "/").startswith("//")
 
 
 def has_private_user_ancestor(resolved: Path, shared_root: Path) -> bool:

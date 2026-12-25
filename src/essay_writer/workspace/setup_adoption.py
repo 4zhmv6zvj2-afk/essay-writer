@@ -10,6 +10,7 @@ import json
 import os
 from collections.abc import Callable
 from pathlib import Path
+from typing import Final
 
 from essay_writer.workspace.durable import (
     file_lock,
@@ -24,6 +25,8 @@ from essay_writer.workspace.system_paths import (
     is_in_shared_temp_dir,
     is_world_writable_dir,
 )
+
+IGNORE_SETUP_SECRETS_ENV: Final[str] = "ESSAY_WRITER_IGNORE_SETUP_SECRETS"
 
 _LEGACY_SKIP = frozenset(
     {
@@ -207,7 +210,7 @@ def adopt_legacy_setup(legacy: Path, dest: Path, *, secret_filename: str) -> Non
         if (not existed or dir_mode is not None) and dest.parent.name == ".essay-writer":
             harden_private_dir(dest.parent, 0o700)
         replace_text(dest, legacy.read_text(encoding="utf-8"))
-        if os.environ.get("ESSAY_WRITER_IGNORE_SETUP_SECRETS", "").strip() == "1":
+        if os.environ.get(IGNORE_SETUP_SECRETS_ENV, "").strip() == "1":
             return
         secret = legacy.parent / secret_filename
         if is_link(secret) or not secret.is_file():
@@ -288,12 +291,13 @@ def beside_app_setup(
     isolating this run. Symlinked setup/parents and shared/world-writable temp
     or roaming parent directories are rejected.
     """
-    if is_link(root):
+    root_expanded = root.expanduser()
+    if is_link(root_expanded) or has_symlink_ancestor_fn(root_expanded):
         return None
     try:
-        root_resolved = root.expanduser().resolve()
+        root_resolved = root_expanded.resolve()
     except OSError:
-        root_resolved = root.expanduser()
+        root_resolved = root_expanded
     candidate = root_resolved.parent / "setup.json"
     app = _setup_names_app(
         candidate,

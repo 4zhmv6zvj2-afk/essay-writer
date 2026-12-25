@@ -237,7 +237,9 @@ def test_canonical_record_path_prefers_essay_writer_root_over_cloud_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cloud = tmp_path / "cloud"
-    cloud.mkdir()
+    cloud_setup = cloud / paths.SETUP_DIRNAME / "setup.json"
+    cloud_setup.parent.mkdir(parents=True)
+    cloud_setup.write_text(json.dumps({"app_path": str(cloud / "app")}) + "\n", encoding="utf-8")
     monkeypatch.setattr(paths, "CLOUD_WORKSPACE", cloud)
     monkeypatch.setattr(paths, "has_cloud_workspace", cloud.is_dir)
     ledger = tmp_path / "isolated-ledger"
@@ -246,9 +248,7 @@ def test_canonical_record_path_prefers_essay_writer_root_over_cloud_workspace(
     expected = ledger / paths.SETUP_DIRNAME / "setup.json"
     assert setup_store.canonical_record_path() == expected
 
-    # When ESSAY_WRITER_ROOT sits beside a safe setup.json naming it (no cloud workspace), prefer that record.
-    monkeypatch.setattr(paths, "CLOUD_WORKSPACE", tmp_path / "missing-cloud")
-    monkeypatch.setattr(paths, "has_cloud_workspace", lambda: False)
+    # When ESSAY_WRITER_ROOT sits beside a safe setup.json naming it (even with cloud setup present), prefer beside.
     app = tmp_path / "app"
     app.mkdir()
     beside = tmp_path / "setup.json"
@@ -337,6 +337,17 @@ def test_beside_app_setup_rejects_symlinks_and_shared_temp_dirs(tmp_path: Path) 
     sym_rec.symlink_to(real_rec)
     assert setup_adoption.beside_app_setup(app, **_kw()) is None
 
+    # 1b. Symlinked parent of root is rejected before resolve().
+    real_target = tmp_path / "real-parent"
+    real_app = real_target / "app"
+    real_app.mkdir(parents=True)
+    (real_target / "setup.json").write_text(
+        json.dumps({"app_path": str(real_app.resolve())}) + "\n", encoding="utf-8"
+    )
+    link_parent = tmp_path / "link-parent"
+    link_parent.symlink_to(real_target)
+    assert setup_adoption.beside_app_setup(link_parent / "app", **_kw()) is None
+
     # 2. World-writable / shared temp directory without private 0700 ancestor is rejected.
     if sys.platform != "win32":
         shared_dir = Path(tempfile.mkdtemp(prefix="ew-beside-shared-", dir="/tmp"))
@@ -392,10 +403,12 @@ def test_safe_beside_mirror_dir_rejects_unc_and_non_drive_device_paths() -> None
         r"\\?\UNC\example\share\dir",
         r"\\.\pipe\essay-writer",
         r"\\.\PHYSICALDRIVE0",
+        r"\\?\GLOBALROOT\Device\HarddiskVolume1\essay-writer",
         r"\\?\Volume{00000000-0000-0000-0000-000000000000}\dir",
     ):
         assert system_paths.is_unc_or_non_drive_device_path(raw) is True
         assert setup_store.safe_beside_mirror_dir(Path(raw)) is False
+    assert system_paths.is_unc_or_non_drive_device_path(r"\\?\C:\SafeDir") is False
 
 
 def test_safe_beside_mirror_dir_case_folded_workspace_and_cloud_blocks(
