@@ -38,7 +38,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/camp_cite/styles/harvard_au/_common.py": 562,
     "src/camp_cite/styles/harvard_au/_extended.py": 919,
     "src/camp_cite/styles/harvard_au/_parse.py": 1143,
-    "src/camp_cite/styles/harvard_ctr/__init__.py": 751,
+    "src/camp_cite/styles/harvard_ctr/__init__.py": 731,
     "src/camp_cite/styles/harvard_ctr/_audit.py": 563,
     "src/camp_cite/styles/harvard_ctr/_authors.py": 1607,
     "src/camp_cite/styles/harvard_ctr/_common.py": 561,
