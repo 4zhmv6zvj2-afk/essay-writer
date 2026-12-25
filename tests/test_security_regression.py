@@ -460,10 +460,10 @@ def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:
     )
 
     for bad in (
-        r"\\server\share\x.docx",
+        r"\\example\share\x.docx",
         r"\\?\D:\a\ws\MOD1\versions\1\x.docx",
-        r"//server/share/x.docx",
-        r"\/server/share/x.docx",
+        r"//example/share/x.docx",
+        r"\/example/share/x.docx",
         r"D:\a\ws\..\secret.docx",
         r"D:\a\ws\.hidden\x.docx",
         r"C:\other\x.docx",
