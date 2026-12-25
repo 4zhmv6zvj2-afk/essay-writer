@@ -68,8 +68,10 @@ from essay_writer.research.openalex_parse import (
     openalex_cited_by_count,
     openalex_oa_urls,
     openalex_primary_topic,
+    valid_lookup_url,
 )
 from essay_writer.research.registry_parse import (
+    MAX_REGISTRY_TITLE_CHARS,
     NON_PUBLIC_ADDRESS_RE,
     PINNED_SEARCH_HOSTS,
     pinned_hosts_for_url,
@@ -219,12 +221,7 @@ def _url_contains_secret(url: str) -> bool:
 
 
 def _clean_remote_url(value: object) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned or _url_contains_secret(cleaned):
-        return None
-    return cleaned
+    return valid_lookup_url(value, extra_secrets=_active_lookup_secrets())
 
 
 _QUOTA_CAP_DETAIL = "Usage quota cap reached for this billing period."
@@ -260,10 +257,10 @@ def _refusal_detail(status: int, body: bytes) -> str:
     if status == 429 and safe_url.is_quota_cap_body(body):
         for candidate in candidates:
             if " " in candidate:
-                return _redact_remote_detail(candidate[:4096])[:200]
+                return _redact_remote_detail(candidate)[:200]
         return _QUOTA_CAP_DETAIL
     if candidates:
-        return _redact_remote_detail(candidates[0][:4096])[:200]
+        return _redact_remote_detail(candidates[0])[:200]
     return f"HTTP {status}" if status else "the look-up did not answer"
 
 
@@ -289,6 +286,8 @@ def _get_json(url: str, headers: dict[str, str] | None = None) -> dict[str, Any]
     The reason is kept so a bad key, an exhausted plan, or a blocked network
     is not reported to the student as "no papers found".
     """
+    if resolver_mode() != "live":
+        raise LookupRefused(0, "resolvers are disabled")
     try:
         with safe_url.open_url(
             url,
@@ -347,7 +346,7 @@ def _hit(
 
 
 def openalex_search(query: str, cursor: str | None = None) -> dict[str, Any]:
-    if resolver_mode() == "off":
+    if resolver_mode() != "live":
         return {"called": False, "skipped": "resolvers-off", "hits": []}
     # Official page size is per_page. mailto is ignored and is not sent.
     # A stored key goes as api_key. Keyless calls still run.
@@ -425,7 +424,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
     status = setup_store.consensus_status()
     if not status["enabled"]:
         return {"called": False, "tier": None, "hits": [], "remind": status["remind"]}
-    if resolver_mode() == "off":
+    if resolver_mode() != "live":
         return {"called": False, "tier": None, "hits": [], "skipped": "resolvers-off"}
     key = setup_store.consensus_api_key()
     if not key:
@@ -467,9 +466,7 @@ def consensus_search(query: str, page: int | None = None) -> dict[str, Any]:
         if hit:
             abstract = paper.get("abstract")
             if isinstance(abstract, str):
-                cleaned_abstract = _redact_remote_detail(
-                    strip_jats_html(abstract)[:MAX_ABSTRACT_CHARS].strip()
-                )
+                cleaned_abstract = _redact_remote_detail(strip_jats_html(abstract).strip())
                 if cleaned_abstract and not is_placeholder_abstract(cleaned_abstract):
                     hit["abstract"] = cleaned_abstract[:MAX_ABSTRACT_CHARS]
             journal = _biblio_text(paper.get("journal_name"))
@@ -508,7 +505,7 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     email = unpaywall_email()
     if not email:
         return {"called": False, "skipped": "no-email", "doi": doi}
-    if resolver_mode() == "off":
+    if resolver_mode() != "live":
         return {"called": False, "skipped": "resolvers-off", "doi": doi}
     try:
         url = unpaywall_doi_url(doi, email)
@@ -548,10 +545,12 @@ def unpaywall_lookup(doi: str) -> dict[str, Any]:
     if mirrors:
         row["oa_urls"] = mirrors
     title = payload.get("title")
-    if isinstance(title, str):
-        cleaned_title = _redact_remote_detail(strip_jats_html(title))
-        if cleaned_title:
-            row["title"] = cleaned_title
+    if isinstance(title, str) and (
+        cleaned_title := _redact_remote_detail(strip_jats_html(title))[
+            :MAX_REGISTRY_TITLE_CHARS
+        ].rstrip()
+    ):
+        row["title"] = cleaned_title
     clean_year = parse_calendar_year(payload.get("year"))
     if clean_year:
         row["year"] = clean_year
@@ -890,7 +889,7 @@ def _remember_unpaywall_slots(slots: list[dict[str, Any]], seen: set[str]) -> No
     if not jobs:
         return
     workers = max(1, min(int(MAX_UNPAYWALL_WORKERS), len(jobs)))
-    if workers <= 1 or not unpaywall_email() or resolver_mode() == "off":
+    if workers <= 1 or not unpaywall_email() or resolver_mode() != "live":
         for slot_index, doi in jobs:
             slots[slot_index]["unpaywall"].append(unpaywall_lookup(doi))
         return
@@ -958,10 +957,10 @@ def _run_initial_searches(
     status: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     cursors = [resume if _same_question(slot["question"], question) else None for slot in slots]
-    run_consensus_async = bool(status.get("enabled")) and resolver_mode() != "off"
+    run_consensus_async = bool(status.get("enabled")) and resolver_mode() == "live"
     task_count = len(slots) + (1 if run_consensus_async else 0)
     workers = max(1, min(int(MAX_SEARCH_WORKERS), task_count))
-    if workers <= 1 or resolver_mode() == "off":
+    if workers <= 1 or resolver_mode() != "live":
         oa_results = [
             openalex_search(slot["question"], cursor=cursor)
             for slot, cursor in zip(slots, cursors, strict=True)
@@ -970,10 +969,6 @@ def _run_initial_searches(
         return oa_results, cs_results
 
     bound_root = bound_workspace_root()
-
-    def _run_consensus_serial() -> list[dict[str, Any]]:
-        return _run_consensus_slots(slots)
-
     with ThreadPoolExecutor(max_workers=workers) as pool:
         consensus_future: Future[list[dict[str, Any]]] | None = None
         if run_consensus_async:
@@ -981,7 +976,8 @@ def _run_initial_searches(
                 call_in_context,
                 bound_root,
                 contextvars.copy_context(),
-                _run_consensus_serial,
+                _run_consensus_slots,
+                slots,
             )
         oa_futures: list[Future[dict[str, Any]]] = [
             pool.submit(
@@ -995,10 +991,11 @@ def _run_initial_searches(
             for slot, cursor in zip(slots, cursors, strict=True)
         ]
         oa_results = [future.result() for future in oa_futures]
-        if consensus_future is not None:
-            cs_results = consensus_future.result()
-        else:
-            cs_results = _run_consensus_slots(slots)
+        cs_results = (
+            consensus_future.result()
+            if consensus_future is not None
+            else _run_consensus_slots(slots)
+        )
     return oa_results, cs_results
 
 
@@ -1144,21 +1141,22 @@ def _further_page(slots: list[dict[str, Any]]) -> bool:
     return False
 
 
+def _slot_value_bytes(val: object) -> int:
+    if isinstance(val, str):
+        return len(val)
+    return sum(len(x) for x in val if isinstance(x, str)) if isinstance(val, list) else 0
+
+
 def _slots_over_budget(slots: list[dict[str, Any]]) -> bool:
     total_hits = total_bytes = 0
     for item_slot in slots:
-        for hit in _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"]):
-            total_hits += 1
-            if total_hits >= MAX_FLOOR_CARD_HITS:
-                return True
-            total_bytes += sum(
-                len(val)
-                if isinstance(val, str)
-                else sum(len(x) for x in val if isinstance(x, str))
-                if isinstance(val, list)
-                else 0
-                for val in hit.values()
-            )
+        oa_cs = _slot_hits(item_slot["openalex"]) + _slot_hits(item_slot["consensus"])
+        total_hits += len(oa_cs)
+        if total_hits >= MAX_FLOOR_CARD_HITS:
+            return True
+        up_rows = [u for u in item_slot.get("unpaywall") or () if isinstance(u, dict)]
+        for entry in (*oa_cs, *up_rows):
+            total_bytes += sum(_slot_value_bytes(val) for val in entry.values())
             if total_bytes >= MAX_FLOOR_CARD_BYTES:
                 return True
     return False

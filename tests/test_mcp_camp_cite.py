@@ -174,6 +174,7 @@ def test_camp_cite_generate_opt_in_online_lookup_sends_only_metadata_and_sets_un
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     doi_calls: list[str] = []
     query_calls: list[tuple[str, Any, Any]] = []
 
@@ -240,6 +241,7 @@ def test_camp_cite_enforces_source_limit_and_online_lookup_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
 
     # Oversized sources list (> MAX_CAMP_CITE_SOURCES) is refused cleanly
     too_many = [{"title": f"Work {i}", "year": "2023"} for i in range(MAX_CAMP_CITE_SOURCES + 1)]
@@ -723,6 +725,7 @@ def test_camp_cite_convert_confinement_symlinks_and_online_budget(
         calls["openalex"] += 1
         return None
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(resolvers_mod, "crossref_lookup", _miss_cr)
     monkeypatch.setattr(resolvers_mod, "openalex_lookup", _miss_oa)
     monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", lambda _d: None)
@@ -1045,6 +1048,7 @@ def test_camp_cite_retraction_flags_bool_and_string_through_adapter_generate_and
     from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
 
     setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
 
     # 1. Adapter truthy/falsy matrix for retracted
     for truthy in (True, "true", "TRUE", " True "):
@@ -1275,3 +1279,25 @@ def test_camp_cite_action_handlers_dispatch_table_and_unknown_action(
     assert sc_delegated["ok"] is True
     assert sc_delegated["summary"] == "Delegated styles stub."
     assert seen_args == [{"action": "styles"}]
+
+
+@pytest.mark.parametrize("mode", ["off", "weird"])
+def test_camp_cite_metadata_resolver_fails_closed_when_mode_not_live_or_fixture(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from essay_writer.mcp.tool_camp_cite import _EssayWriterMetadataResolver
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
+
+    def _forbid(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError(f"resolver must not be called when mode={mode!r}")
+
+    monkeypatch.setattr(resolvers_mod, "crossref_doi_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "doi_org_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "crossref_lookup", _forbid)
+    monkeypatch.setattr(resolvers_mod, "openalex_lookup", _forbid)
+    resolver = _EssayWriterMetadataResolver()
+    assert resolver.resolve_doi("10.1000/meta-only") is None
+    assert resolver.resolve_query(title="Some Paper", author="Smith", year=2024) == ()
+    assert resolver.lookups_used == 0
+    assert resolver.budget_exhausted is False

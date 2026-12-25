@@ -60,7 +60,7 @@ _OA_REPO_HOST_PREFIXES: Final[tuple[str, ...]] = (
 )
 
 
-def _clean_http_url(raw: object) -> str | None:
+def clean_http_url(raw: object) -> str | None:
     """Return a clean http(s) URL without control characters or userinfo, or None."""
     if not isinstance(raw, str):
         return None
@@ -152,7 +152,7 @@ def extract_html_pdf_url(html_bytes: bytes, base_url: str) -> str | None:
     """
     if not isinstance(html_bytes, (bytes, bytearray)) or not html_bytes:
         return None
-    clean_base = _clean_http_url(base_url)
+    clean_base = clean_http_url(base_url)
     if clean_base is None:
         return None
     sample = bytes(html_bytes[:MAX_HTML_SCAN_BYTES]).decode("utf-8", errors="ignore")
@@ -175,7 +175,7 @@ def extract_html_pdf_url(html_bytes: bytes, base_url: str) -> str | None:
             joined = urllib.parse.urljoin(clean_base, stripped)
         except ValueError:
             continue
-        resolved = _clean_http_url(joined)
+        resolved = clean_http_url(joined)
         if resolved is None:
             continue
         if resolved == clean_base or _canonical_without_fragment(resolved) == base_no_frag:
@@ -213,7 +213,7 @@ def _append_pdf_and_landing(
     allow_landing: bool = True,
     next_index: list[int],
 ) -> None:
-    clean_pdf = _clean_http_url(pdf_url)
+    clean_pdf = clean_http_url(pdf_url)
     if clean_pdf is not None:
         tier = 0 if _is_oa_repository_url(clean_pdf) else 1
         entries.append((tier, next_index[0], clean_pdf))
@@ -221,7 +221,7 @@ def _append_pdf_and_landing(
         return
     if not allow_landing:
         return
-    clean_landing = _clean_http_url(landing_url)
+    clean_landing = clean_http_url(landing_url)
     if clean_landing is not None:
         tier = 2 if _is_oa_repository_url(clean_landing) else 3
         entries.append((tier, next_index[0], clean_landing))
@@ -266,7 +266,7 @@ def extract_openalex_oa_urls(
         for loc in locations:
             if not isinstance(loc, Mapping):
                 continue
-            has_pdf = _clean_http_url(loc.get("pdf_url")) is not None
+            has_pdf = clean_http_url(loc.get("pdf_url")) is not None
             if not has_pdf and loc.get("is_oa") is not True:
                 continue
             _append_pdf_and_landing(
@@ -278,7 +278,7 @@ def extract_openalex_oa_urls(
             )
 
     if isinstance(open_access, Mapping) and oa_flag is not False:
-        oa_url = _clean_http_url(open_access.get("oa_url"))
+        oa_url = clean_http_url(open_access.get("oa_url"))
         if oa_url is not None:
             entries.append((2, next_index[0], oa_url))
             next_index[0] += 1

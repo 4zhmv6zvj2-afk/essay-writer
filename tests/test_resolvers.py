@@ -273,6 +273,7 @@ def test_crossref_without_a_citation_accepts_only_one_exact_title():
 def test_crossref_sends_the_contact_email_and_openalex_does_not(monkeypatch):
     from essay_writer.research import resolvers
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     seen: list[str] = []
     monkeypatch.setenv("ESSAY_WRITER_UNPAYWALL_EMAIL", "reader@example.com")
     monkeypatch.setattr(resolvers, "_lookup_json", lambda url: seen.append(url) or {})
@@ -398,6 +399,8 @@ def test_lookup_json_handles_non_utf8_and_http_exception(
 ) -> None:
     from essay_writer.research import resolvers
 
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+
     class _BadBytesResp:
         status = 200
 
@@ -424,6 +427,8 @@ def test_lookup_json_and_snowball_fetch_handle_recursion_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from essay_writer.research import resolvers, snowball
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
 
     class _DeepJsonResp:
         status = 200
@@ -1033,3 +1038,107 @@ def test_no_inspect_signature_reflection_in_research_or_research_ops() -> None:
                 if any(alias.name == "signature" for alias in node.names):
                     offenders.append(f"{rel}:{node.lineno}")
     assert offenders == [], f"Found forbidden inspect.signature reflection: {offenders}"
+
+
+@pytest.mark.parametrize("mode", ["off", "fixture", "weird"])
+def test_resolvers_fail_closed_on_non_live_modes(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    from essay_writer.research import resolvers
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
+
+    def _forbid(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError(f"open_url must not be called in mode={mode!r}")
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", _forbid)
+    assert resolvers._lookup_json("https://api.crossref.org/works/10.1000/a") is None
+    assert resolvers.crossref_doi_lookup("10.1000/a") is None
+    assert resolvers.crossref_lookup("Deep learning") is None
+    assert resolvers.openalex_lookup("Deep learning") is None
+    # Injected fetch= callable continues to work in non-live modes.
+    assert resolvers.crossref_lookup(FIXTURE_TITLE, fetch=fixture_crossref_fetch) is not None
+    if mode == "fixture":
+        assert resolvers.doi_org_lookup(resolvers.FIXTURE_SAMPLE["doi"]) == dict(
+            resolvers.FIXTURE_SAMPLE
+        )
+        assert resolvers.unpaywall_lookup(resolvers.FIXTURE_SAMPLE["doi"], "student@example.org")
+    else:
+        assert resolvers.doi_org_lookup(resolvers.FIXTURE_SAMPLE["doi"]) is None
+        assert (
+            resolvers.unpaywall_lookup(resolvers.FIXTURE_SAMPLE["doi"], "student@example.org")
+            is None
+        )
+        assert resolvers._lookup_chain(FIXTURE_TITLE, resolvers.FIXTURE_SAMPLE["doi"]) == (None, [])
+
+
+def test_lookup_json_bounds_deadline_and_attempts_and_validates_lookup_urls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from essay_writer.research import resolvers
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("OPENALEX_API_KEY", "oa-secret-token-42")
+    captured: dict[str, Any] = {}
+
+    class _OkResp:
+        status = 200
+
+        def __enter__(self) -> _OkResp:
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return b'{"ok": true}'
+
+    def _spy_open_url(url: str, **kwargs: Any) -> _OkResp:
+        captured["url"] = url
+        captured.update(kwargs)
+        return _OkResp()
+
+    monkeypatch.setattr(resolvers.safe_url, "open_url", _spy_open_url)
+    assert resolvers._lookup_json("https://api.crossref.org/works/10.1000/x") == {"ok": True}
+    assert captured["deadline_seconds"] == resolvers.LOOKUP_TIMEOUT
+    assert captured["max_attempts"] == 1
+
+    # doi_org_lookup skips invalid, userinfo, BiDi, control-char, and secret-bearing URLs.
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda _url: {
+            "values": [
+                {"type": "URL", "data": {"value": "javascript:alert(1)"}},
+                {"type": "URL", "data": {"value": "https://user:pass@example.org/x"}},
+                {"type": "URL", "data": {"value": "https://example.org/\u202eevil"}},
+                {"type": "URL", "data": {"value": "https://example.org/a?k=oa-secret-token-42"}},
+                {"type": "URL", "data": {"value": "https://example.org/a?e=reader@example.com"}},
+                {"type": "URL", "data": {"value": "https://example.org/clean"}},
+            ]
+        },
+    )
+    assert resolvers.doi_org_lookup("10.1000/test") == {
+        "doi": "10.1000/test",
+        "url": "https://example.org/clean",
+    }
+
+    # unpaywall_lookup rejects bad landing URL and falls back to validated mirror.
+    monkeypatch.setattr(
+        resolvers,
+        "_lookup_json",
+        lambda _url: {
+            "best_oa_location": {
+                "url_for_landing_page": "https://example.org/\u202ebad?email=student@example.org"
+            },
+            "oa_locations": [
+                {"url_for_pdf": "https://example.org/leak?email=student%40example.org"},
+                {"url_for_pdf": "https://europepmc.org/articles/PMC1/pdf/clean.pdf"},
+            ],
+        },
+    )
+    rec = resolvers.unpaywall_lookup("10.1000/test", "student@example.org")
+    assert rec == {
+        "url": "https://europepmc.org/articles/PMC1/pdf/clean.pdf",
+        "oa_urls": ["https://europepmc.org/articles/PMC1/pdf/clean.pdf"],
+    }

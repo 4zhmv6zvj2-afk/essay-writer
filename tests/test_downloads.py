@@ -410,6 +410,7 @@ def test_downloads_fetch_url_catches_http_exception(monkeypatch) -> None:
 def test_downloads_fetch_uses_retries_headers_cookies_and_caps_candidates_and_bytes(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     recorded_calls: list[dict[str, Any]] = []
 
     def _fake_open_url(url: str, **kwargs: Any) -> Any:
@@ -1031,6 +1032,7 @@ def test_citation_pdf_meta_and_alternate_link_single_hop_and_guards(workspace: P
     )
     assert seq_cap
     with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("ESSAY_WRITER_RESOLVERS", "live")
         mp.setattr(downloads.safe_url, "open_url", _cap_open_url)
         downloads._fetch_url_rich("https://pub.example.org/capped.pdf", max_bytes=1234)
         downloads._fetch_url_rich(
@@ -1150,6 +1152,7 @@ def test_oa_fallback_mirrors_and_scrubbed_failure_reasons(
     assert res2["failures"][0]["http_status"] == 403
 
     # Structured scrubbed reasons for safe_url exceptions (never leak internal IPs).
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(
         safe_url,
         "open_url",
@@ -1182,3 +1185,109 @@ def test_oa_fallback_mirrors_and_scrubbed_failure_reasons(
         lambda *a, **kw: (_ for _ in ()).throw(safe_url.GaveUp(safe_url.SERVER_COPY, status=503)),
     )
     assert downloads._fetch_url_rich("https://example.org/5xx")[:5:4] == (503, "http-5xx")
+
+
+@pytest.mark.parametrize("mode", ["off", "fixture", "weird"])
+def test_downloads_fail_closed_in_non_live_modes_without_blocking_custom_fetch(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    del workspace
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", mode)
+
+    def _forbid(*_a: Any, **_k: Any) -> Any:
+        raise AssertionError(f"open_url must not run in mode={mode!r}")
+
+    monkeypatch.setattr(safe_url, "open_url", _forbid)
+    assert downloads._fetch_url_rich("https://example.org/p.pdf") == (
+        0,
+        None,
+        b"",
+        "https://example.org/p.pdf",
+        "resolvers-off",
+    )
+    seq = open_sequence()
+    cand = [{"url": "https://example.org/p.pdf", "doi": "10.1/off"}]
+    skipped = run_downloads(seq, cand, now=T0)
+    assert skipped["ok"] is True
+    assert skipped["fetched"] == []
+    assert skipped["attempts"] == {}
+    assert [row["url"] for row in skipped["skipped"]] == ["https://example.org/p.pdf"]
+
+    # Injected custom fetch= callable continues to work in non-live modes.
+    kept = run_downloads(seq, cand, fetch=lambda _u: (200, "application/pdf", PDF), now=T0)
+    assert [p["doi"] for p in kept["papers"]] == ["10.1/off"]
+
+
+def test_matching_sibling_pdf_checks_size_and_hashes_in_chunks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pathlib import Path as _Path
+
+    stem = "10.1_chunk"
+    wrong_size = tmp_path / f"{stem}.pdf"
+    wrong_size.write_bytes(b"%PDF-1.4 short %%EOF")
+    body = b"%PDF-1.4\n" + (b"A" * 150_000) + b"\n%%EOF\n"
+    same_file = tmp_path / f"{stem}-2.pdf"
+    same_file.write_bytes(body)
+
+    opened: list[str] = []
+    real_open = _Path.open
+
+    def _spy_open(self: _Path, *args: Any, **kwargs: Any) -> Any:
+        opened.append(self.name)
+        return real_open(self, *args, **kwargs)
+
+    def _forbid_read_bytes(self: _Path) -> bytes:
+        raise AssertionError(f"read_bytes must not be used on {self}")
+
+    monkeypatch.setattr(_Path, "open", _spy_open)
+    monkeypatch.setattr(_Path, "read_bytes", _forbid_read_bytes)
+    assert downloads._matching_sibling_pdf(tmp_path, stem, body) == same_file
+    assert wrong_size.name not in opened
+    assert same_file.name in opened
+
+
+def test_host_lock_refcounts_and_cleans_up_entries() -> None:
+    import threading
+
+    host = "refcount.example.org"
+    downloads._HOST_LOCKS.pop(host, None)
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _holder() -> None:
+        with downloads._host_lock(host):
+            entered.set()
+            release.wait(timeout=5)
+
+    t1 = threading.Thread(target=_holder)
+    t1.start()
+    assert entered.wait(timeout=5)
+    assert host in downloads._HOST_LOCKS
+
+    second_entered = threading.Event()
+
+    def _waiter() -> None:
+        with downloads._host_lock(host):
+            second_entered.set()
+
+    t2 = threading.Thread(target=_waiter)
+    t2.start()
+    for _ in range(50):
+        with downloads._HOST_LOCKS_GUARD:
+            entry = downloads._HOST_LOCKS.get(host)
+            if entry is not None and entry[1] == 2:
+                break
+        threading.Event().wait(0.01)
+    assert downloads._HOST_LOCKS[host][1] == 2
+    release.set()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+    assert second_entered.is_set()
+    assert host not in downloads._HOST_LOCKS
+
+    with pytest.raises(RuntimeError, match="boom"):
+        with downloads._host_lock(host):
+            assert host in downloads._HOST_LOCKS
+            raise RuntimeError("boom")
+    assert host not in downloads._HOST_LOCKS

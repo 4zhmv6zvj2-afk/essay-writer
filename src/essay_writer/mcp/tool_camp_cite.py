@@ -27,7 +27,7 @@ from essay_writer.mcp.common import (
     require_str,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.research import resolvers
+from essay_writer.research import resolvers, safe_url
 from essay_writer.workspace.durable import link_or_copy_exclusive, refuse_repo_write
 from essay_writer.workspace.paths import (
     confine,
@@ -66,7 +66,9 @@ class _EssayWriterMetadataResolver:
 
     def resolve_doi(self, doi: str) -> SourceCard | None:
         cleaned = doi.strip()
-        if not cleaned or not self._consume_budget():
+        if not cleaned or safe_url.resolver_mode() not in {"live", "fixture"}:
+            return None
+        if not self._consume_budget():
             return None
         record = resolvers.crossref_doi_lookup(cleaned)
         source_tag = FieldProvenance.CROSSREF
@@ -87,7 +89,9 @@ class _EssayWriterMetadataResolver:
     ) -> tuple[SourceCard, ...]:
         clean_title = " ".join(title.strip().split())[:_MAX_QUERY_TITLE_CHARS]
         clean_author = " ".join(author.strip().split())[:_MAX_QUERY_AUTHOR_CHARS]
-        if not clean_title or not self._consume_budget():
+        if not clean_title or safe_url.resolver_mode() not in {"live", "fixture"}:
+            return ()
+        if not self._consume_budget():
             return ()
         record = resolvers.crossref_lookup(
             clean_title,
@@ -164,15 +168,15 @@ def _validate_sources_arg(
 ) -> tuple[list[Any], str | None]:
     if raw_sources is None and not required:
         return [], None
-    if not isinstance(raw_sources, list):
-        if required:
-            return [], "Please provide a non-empty 'sources' list to generate references."
-        return (
-            [],
-            "The 'sources' argument must be a list of bibliographic source objects or strings.",
-        )
-    if required and not raw_sources:
+    if isinstance(raw_sources, list) and required and not raw_sources:
         return [], "Please provide a non-empty 'sources' list to generate references."
+    if not isinstance(raw_sources, list):
+        msg = (
+            "Please provide a non-empty 'sources' list to generate references."
+            if required
+            else "The 'sources' argument must be a list of bibliographic source objects or strings."
+        )
+        return [], msg
     if len(raw_sources) > MAX_CAMP_CITE_SOURCES:
         verb = "processed" if required else "supplied"
         return [], f"At most {MAX_CAMP_CITE_SOURCES} sources can be {verb} in a single call."
@@ -480,15 +484,7 @@ def _action_generate(args: Mapping[str, Any]) -> types.CallToolResult:
             summary=exc.reason,
             next_step=exc.next_step,
         )
-    except ValueError as exc:
-        return make_result(
-            tool="camp_cite",
-            action="generate",
-            ok=False,
-            error_code="invalid-input",
-            summary=str(exc),
-        )
-    except KeyError as exc:
+    except (ValueError, KeyError) as exc:
         return make_result(
             tool="camp_cite",
             action="generate",

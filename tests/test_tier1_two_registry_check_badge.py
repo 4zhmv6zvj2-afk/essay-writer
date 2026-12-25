@@ -1373,6 +1373,7 @@ def test_registry_fetch_json_handles_extreme_timeout_and_recursion_error(
     assert rec_payload is None and rec_err is not None and "Crossref:" in rec_err
     assert search._refusal_detail(400, b"{}") == "HTTP 400"
     assert safe_url.is_quota_cap_body(b'{"error": "quota"}') is False
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     with pytest.raises(search.LookupRefused, match="did not return JSON"):
         search._get_json("https://api.openalex.org/works")
 

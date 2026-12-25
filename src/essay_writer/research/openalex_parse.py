@@ -16,7 +16,7 @@ from essay_writer.domain.source_relevance import (
     sanitize_evidence_text,
 )
 from essay_writer.research import safe_url
-from essay_writer.research.oa_links import extract_openalex_oa_urls
+from essay_writer.research.oa_links import clean_http_url, extract_openalex_oa_urls
 from essay_writer.research.registry_check import (
     OPENALEX_ALLOWED_HOSTS,
     is_pinned_registry_url,
@@ -26,6 +26,7 @@ from essay_writer.research.registry_parse import (
     MAX_REGISTRY_FIELD_CHARS,
     MAX_REGISTRY_NAME_CHARS,
     MAX_REGISTRY_TITLE_CHARS,
+    UNSAFE_REGISTRY_CHARS_RE,
     clean_registry_str,
     extract_capped_contributors,
     first_clean_str,
@@ -118,6 +119,15 @@ def _is_safe_oa_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> bool:
             if any(variant in cleaned or variant.casefold() in folded for variant in encoded):
                 return False
     return redaction.scrub_preserving_paths(cleaned, secrets) == cleaned
+
+
+def valid_lookup_url(raw: object, *, extra_secrets: Sequence[str] = ()) -> str | None:
+    """Return a clean, BiDi-free, secret-free http(s) lookup URL or None."""
+    cleaned = clean_http_url(raw)
+    if not cleaned or UNSAFE_REGISTRY_CHARS_RE.search(cleaned):
+        return None
+    secrets = tuple(s for s in extra_secrets if s)
+    return cleaned if _is_safe_oa_url(cleaned, extra_secrets=secrets) else None
 
 
 def openalex_oa_pdf_url(

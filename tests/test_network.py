@@ -256,6 +256,7 @@ def test_a_5xx_retries_then_falls_back(workspace, monkeypatch):
 
 @pytest.mark.parametrize("body", [b"{", b'{"results":'])
 def test_malformed_json_names_the_next_step_and_writes_nothing(workspace, monkeypatch, body):
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     _public(monkeypatch)
     seq = open_sequence()
     marker = _marker(seq)
