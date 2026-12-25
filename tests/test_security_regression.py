@@ -246,3 +246,258 @@ def test_redaction_does_not_put_a_secret_value_back() -> None:
     for value in PLANTED.values():
         assert value not in once
         assert value not in twice
+
+
+def test_sqlite_schema_rejects_sqlite_prefix_smuggling_and_virtual_table_bypasses(
+    tmp_path,
+) -> None:
+    import sqlite3
+
+    from essay_writer.store.sequence_db_recovery import (
+        sanitize_imported_db_conn,
+        validate_sqlite_schema,
+    )
+
+    def _cfg(conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA trusted_schema = OFF")
+
+    # 1. sqlite_*-prefixed trigger, view, and expression index are rejected by validate_sqlite_schema
+    #    and dropped by sanitize_imported_db_conn (while legitimate sqlite_autoindex_* on allowed table passes).
+    cases = [
+        (
+            "trigger",
+            "sqlite_evil_trig",
+            "meta",
+            "CREATE TRIGGER sqlite_evil_trig AFTER INSERT ON meta BEGIN SELECT 1; END",
+        ),
+        (
+            "view",
+            "sqlite_evil_view",
+            "sqlite_evil_view",
+            "CREATE VIEW sqlite_evil_view AS SELECT 1",
+        ),
+        (
+            "index",
+            "sqlite_autoindex_meta_evil",
+            "meta",
+            "CREATE INDEX sqlite_autoindex_meta_evil ON meta(lower(key))",
+        ),
+        ("index", "sqlite_autoindex_other_1", "other", None),
+        (
+            "table",
+            "sqlite_evil_tbl",
+            "sqlite_evil_tbl",
+            "CREATE TABLE sqlite_evil_tbl (x TEXT)",
+        ),
+        (
+            "table",
+            "meta",
+            "meta",
+            "CREATE/*c*/VIRTUAL/*c*/TABLE meta USING fts5(x)",
+        ),
+        (
+            "table",
+            "meta",
+            "meta",
+            "CREATE -- line\nVIRTUAL TABLE meta USING fts5(x)",
+        ),
+        (
+            "table",
+            "contracts",
+            "contracts",
+            "CREATE -- /*\nVIRTUAL -- */\nTABLE contracts USING fts3tokenize()",
+        ),
+        (
+            "table",
+            "meta",
+            "meta",
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) /* unclosed",
+        ),
+    ]
+
+    class _FakeCursor:
+        def __init__(self, rows: list[tuple[str, str, str, str | None]]) -> None:
+            self._rows = rows
+
+        def fetchall(self) -> list[tuple[str, str, str, str | None]]:
+            return self._rows
+
+    class _FakeConn:
+        def __init__(self, rows: list[tuple[str, str, str, str | None]]) -> None:
+            self._rows = rows
+
+        def execute(self, sql: str, params: object = ()) -> _FakeCursor:
+            return _FakeCursor(self._rows)
+
+    for obj_type, obj_name, tbl_name, obj_sql in cases:
+        fake = _FakeConn([(obj_type, obj_name, tbl_name, obj_sql)])
+        with pytest.raises(sqlite3.DatabaseError):
+            validate_sqlite_schema(fake, db_error_cls=sqlite3.DatabaseError)
+
+    # Legitimate sqlite_autoindex_* with sql=NULL on an allowed table and quoted comment markers pass.
+    ok_fake = _FakeConn(
+        [
+            (
+                "table",
+                "meta",
+                "meta",
+                "CREATE TABLE meta (key TEXT PRIMARY KEY DEFAULT '-- /*', \"/*\" TEXT NOT NULL)",
+            ),
+            ("index", "sqlite_autoindex_meta_1", "meta", None),
+            (
+                "table",
+                "sqlite_sequence",
+                "sqlite_sequence",
+                "CREATE TABLE sqlite_sequence(name,seq)",
+            ),
+        ]
+    )
+    validate_sqlite_schema(ok_fake, db_error_cls=sqlite3.DatabaseError)
+
+    # sanitize_imported_db_conn drops sqlite_* trigger/view/expression index on a real DB via writable_schema.
+    db_path = tmp_path / "smuggled.db"
+    conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    try:
+        conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        conn.execute("PRAGMA writable_schema = ON")
+        conn.execute(
+            "INSERT INTO sqlite_master (type, name, tbl_name, rootpage, sql) VALUES "
+            "('view', 'sqlite_evil_view', 'sqlite_evil_view', 0, "
+            "'CREATE VIEW sqlite_evil_view AS SELECT 1')"
+        )
+        conn.execute("PRAGMA writable_schema = OFF")
+    finally:
+        conn.close()
+
+    with pytest.raises(sqlite3.DatabaseError):
+        c2 = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+        try:
+            validate_sqlite_schema(c2, db_error_cls=sqlite3.DatabaseError)
+        finally:
+            c2.close()
+
+    with pytest.raises(ValueError, match="invalid or damaged"):
+        sanitize_imported_db_conn(
+            db_path,
+            "MOD1001-1",
+            remapped=False,
+            forged_meta_keys=(),
+            sqlite_mod=sqlite3,
+            configure_write=_cfg,
+        )
+
+
+def test_find_safe_zip_member_rejects_duplicate_and_casefold_shadowing() -> None:
+    import io
+    import stat
+    import warnings
+
+    from essay_writer.workspace.zip_guard import find_safe_zip_member
+
+    # 1. Exact duplicate member name rejected
+    exact_buf = io.BytesIO()
+    with zipfile.ZipFile(exact_buf, "w") as zf:
+        zf.writestr("word/document.xml", b"first")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            zf.writestr("word/document.xml", b"second")
+    with zipfile.ZipFile(io.BytesIO(exact_buf.getvalue()), "r") as zf:
+        assert find_safe_zip_member(zf, "word/document.xml") is None
+
+    # 2. Case-folded duplicate (safe + symlink) rejected
+    fold_buf = io.BytesIO()
+    with zipfile.ZipFile(fold_buf, "w") as zf:
+        zf.writestr("word/document.xml", b"safe")
+        sym = zipfile.ZipInfo("word/DOCUMENT.xml")
+        sym.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(sym, b"/etc/passwd")
+    with zipfile.ZipFile(io.BytesIO(fold_buf.getvalue()), "r") as zf:
+        assert find_safe_zip_member(zf, "word/document.xml") is None
+
+    # Legitimate unique case-insensitive match still succeeds
+    ok_buf = io.BytesIO()
+    with zipfile.ZipFile(ok_buf, "w") as zf:
+        zf.writestr("word/Document.xml", b"ok")
+    with zipfile.ZipFile(io.BytesIO(ok_buf.getvalue()), "r") as zf:
+        assert find_safe_zip_member(zf, "word/document.xml") == "word/Document.xml"
+
+
+def test_normalize_sqlite_ddl_repeated_unclosed_comments_is_linear() -> None:
+    import time
+
+    from essay_writer.store.sequence_db_schema import normalize_sqlite_ddl
+
+    payload = "CREATE TABLE x (a INT) " + "/* " * 5000
+    t0 = time.monotonic()
+    assert normalize_sqlite_ddl(payload) is None
+    assert time.monotonic() - t0 < 0.5
+
+
+def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:
+    from pathlib import PureWindowsPath
+
+    from essay_writer.store import sequence_db_schema as schema_mod
+
+    class _FakeWinPath(PureWindowsPath):
+        def resolve(self) -> _FakeWinPath:
+            return self
+
+    monkeypatch.setattr(schema_mod.os, "name", "nt")
+    monkeypatch.setattr(schema_mod, "Path", _FakeWinPath)
+
+    ws_root = _FakeWinPath(r"D:\a\ws")
+    db_dir = _FakeWinPath(r"D:\a\ws\MOD1\versions\1")
+
+    valid_abs = r"D:\a\ws\MOD1\versions\1\ACT8001-1-final.docx"
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(valid_abs, db_dir=db_dir, ws_root=ws_root)
+        == valid_abs
+    )
+    valid_ws = r"D:\a\ws\output\final.docx"
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(valid_ws, db_dir=db_dir, ws_root=ws_root)
+        == valid_ws
+    )
+    valid_lower_drive = r"d:\a\ws\MOD1\versions\1\ACT8001-1-final.docx"
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(
+            valid_lower_drive, db_dir=db_dir, ws_root=ws_root
+        )
+        == valid_lower_drive
+    )
+
+    for bad in (
+        r"\\example\share\x.docx",
+        r"\\?\D:\a\ws\MOD1\versions\1\x.docx",
+        r"//example/share/x.docx",
+        r"\/example/share/x.docx",
+        r"D:\a\ws\..\secret.docx",
+        r"D:/a/ws\..\secret.docx",
+        r"D:\a\ws\.hidden\x.docx",
+        r"C:\other\x.docx",
+        r"D:\a\ws\MOD1\versions\1\x.docx:ads",
+        r"D:\a\ws\MOD1\versions\1\x.docx:",
+        r"D:\a\ws\MOD1\versions\1\x.docx::$DATA",
+        r"D:\a\ws\MOD1\versions\1\NUL",
+        r"D:\a\ws\MOD1\versions\1\CON.docx",
+        r"D:\a\ws\MOD1\versions\1\COM1.txt",
+        r"D:\a\ws\MOD1\versions\1\AUX",
+        r"D:\a\ws\MOD1\versions\1\LPT1",
+        r"D:MOD1\versions\1\x.docx",
+        r"sub\x.docx",
+        "CON.docx",
+        "NUL",
+    ):
+        assert (
+            schema_mod.resolve_compiled_deliverable_path(bad, db_dir=db_dir, ws_root=ws_root)
+            is None
+        ), bad
+
+    # On POSIX, backslashes are still rejected even for absolute-looking paths.
+    monkeypatch.setattr(schema_mod.os, "name", "posix")
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(
+            r"D:\a\ws\MOD1\versions\1\x.docx", db_dir=db_dir, ws_root=ws_root
+        )
+        is None
+    )
