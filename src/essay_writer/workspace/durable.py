@@ -21,6 +21,24 @@ from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
 from typing import Any, ClassVar
 
+from essay_writer.workspace.path_case import (
+    is_relative_to_folded,
+    paths_equal_folded,
+    relative_parts_folded,
+)
+from essay_writer.workspace.windows_acl import (
+    WRITE_DAC,
+    apply_private_acl_win32,
+    check_win32_acl_status,
+    create_secret_temp_file_win32,
+    win32_set_handle_dacl,
+)
+
+# Local compatibility bindings for Windows ACL handle-hardening tests.
+_WRITE_DAC = WRITE_DAC
+_check_win32_acl_status = check_win32_acl_status
+_win32_set_handle_dacl = win32_set_handle_dacl
+
 # Cross-process locks use POSIX fcntl on macOS/Linux and Win32 LockFileEx on
 # Windows. Both branches stay guarded at module level so durable.py remains a
 # pure leaf with zero deferred external imports.
@@ -46,7 +64,7 @@ else:
 # and that mode is replaced before the rename. An existing file keeps its mode.
 NEW_FILE_MODE = 0o644
 
-_PRODUCT_ROOTS = frozenset({"Essay-writer", "uploads", "loose", "KB1"})
+_PRODUCT_ROOTS = frozenset({"essay-writer", "uploads", "loose", "kb1"})
 _CODE_ROOTS = frozenset({"src", "tests", "docs"})
 _UNSET = object()
 _LOCKS = threading.local()
@@ -58,7 +76,6 @@ _ERROR_ACCESS_DENIED = 5
 _ERROR_SHARING_VIOLATION = 32
 _ERROR_LOCK_VIOLATION = 33
 _ERROR_NOT_SUPPORTED = 50
-_NON_NTFS_ACL_WINERRORS = frozenset({_ERROR_INVALID_FUNCTION, _ERROR_NOT_SUPPORTED})
 _UNSUPPORTED_LINK_WINERRORS = frozenset({_ERROR_INVALID_FUNCTION, _ERROR_NOT_SUPPORTED})
 _UNSUPPORTED_LINK_ERRNOS = frozenset(
     code
@@ -69,77 +86,6 @@ _RETRYABLE_REPLACE_WINERRORS = frozenset(
     {_ERROR_ACCESS_DENIED, _ERROR_SHARING_VIOLATION, _ERROR_LOCK_VIOLATION}
 )
 _REPLACE_BACKOFF_SECONDS = (0.02, 0.04, 0.08, 0.12, 0.16)
-_TOKEN_QUERY = 0x0008
-_TOKEN_USER = 1
-_SDDL_REVISION_1 = 1
-_SE_FILE_OBJECT = 1
-_DACL_SECURITY_INFORMATION = 0x00000004
-_PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000
-_READ_CONTROL = 0x00020000
-_WRITE_DAC = 0x00040000
-_FILE_SHARE_READ = 0x00000001
-_FILE_SHARE_WRITE = 0x00000002
-_FILE_SHARE_DELETE = 0x00000004
-
-
-def _win32_os_error(code: int, message: str | None = None) -> OSError:
-    """Build an ``OSError`` preserving a Win32 error code when available."""
-    if sys.platform == "win32" and ctypes is not None:  # pragma: no cover - Windows only
-        if message is None:
-            return ctypes.WinError(code)
-        exc = OSError(None, message, None, code)
-        return exc
-    return OSError(code, message or f"Win32 error {code}")
-
-
-def _check_win32_acl_status(status: int, target: str) -> None:
-    """Ignore non-NTFS ACL errors (FAT32/exFAT); fail loudly on unexpected failures."""
-    if status == 0 or status in _NON_NTFS_ACL_WINERRORS:
-        return
-    raise _win32_os_error(status, f"Failed to apply private NTFS ACL on {target} (error {status})")
-
-
-def _require_non_null_dacl(dacl_present: bool, dacl_ptr_value: Any) -> None:
-    """Refuse absent or NULL DACLs before calling ``Set*SecurityInfo``."""
-    if not dacl_present or not dacl_ptr_value:
-        raise OSError(errno.EINVAL, "Refusing to apply missing or NULL NTFS DACL")
-
-
-def _win32_set_handle_dacl(
-    k32: Any,
-    a32: Any,
-    orig_handle: Any,
-    dacl_ptr: Any,
-    dacl_ptr_value: Any,
-    label: str,
-    *,
-    invalid_handle: Any,
-    get_last_error: Callable[[], int],
-) -> None:
-    """Reopen ``orig_handle`` with ``WRITE_DAC | READ_CONTROL`` and apply a protected DACL.
-
-    ``os.open`` / ``tempfile.mkstemp`` handles lack ``WRITE_DAC``. ``ReOpenFile``
-    upgrades access on the exact same open file object without re-resolving any
-    path (zero TOCTOU, zero symlink traversal).
-    """
-    _require_non_null_dacl(True, dacl_ptr_value)
-    access = _READ_CONTROL | _WRITE_DAC
-    share = _FILE_SHARE_READ | _FILE_SHARE_WRITE | _FILE_SHARE_DELETE
-    reopened = k32.ReOpenFile(orig_handle, access, share, 0)
-    if not reopened or reopened == invalid_handle:
-        err = int(get_last_error())
-        if err == 0:
-            raise OSError(f"ReOpenFile failed with unknown error on {label}")
-        _check_win32_acl_status(err, label)
-        return
-    sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
-    try:
-        status = int(
-            a32.SetSecurityInfo(reopened, _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None)
-        )
-        _check_win32_acl_status(status, label)
-    finally:
-        k32.CloseHandle(reopened)
 
 
 if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
@@ -165,15 +111,6 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             ("hEvent", ctypes.c_void_p),
         ]
 
-    class _SidAndAttributes(ctypes.Structure):
-        _fields_: ClassVar[list[tuple[str, Any]]] = [
-            ("Sid", ctypes.c_void_p),
-            ("Attributes", wintypes.DWORD),
-        ]
-
-    class _TokenUser(ctypes.Structure):
-        _fields_: ClassVar[list[tuple[str, Any]]] = [("User", _SidAndAttributes)]
-
     class _GUID(ctypes.Structure):
         _fields_: ClassVar[list[tuple[str, Any]]] = [
             ("Data1", wintypes.DWORD),
@@ -198,7 +135,6 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
 
     _WIN32_LOCK = threading.Lock()
     _WIN32_KERNEL32: Any = None
-    _WIN32_ADVAPI32: Any = None
     _WIN32_SHELL32: Any = None
     _WIN32_OLE32: Any = None
 
@@ -256,10 +192,10 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             return None
         return _win32_known_folder(_FOLDERID_PROFILE)
 
-    def _win32_libs() -> tuple[Any, Any]:
-        global _WIN32_KERNEL32, _WIN32_ADVAPI32
-        if _WIN32_KERNEL32 is not None and _WIN32_ADVAPI32 is not None:
-            return _WIN32_KERNEL32, _WIN32_ADVAPI32
+    def _win32_lock_libs() -> Any:
+        global _WIN32_KERNEL32
+        if _WIN32_KERNEL32 is not None:
+            return _WIN32_KERNEL32
         with _WIN32_LOCK:
             if _WIN32_KERNEL32 is None:
                 k32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -280,77 +216,8 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
                     ctypes.POINTER(_Overlapped),
                 ]
                 k32.UnlockFileEx.restype = wintypes.BOOL
-                k32.GetCurrentProcess.argtypes = []
-                k32.GetCurrentProcess.restype = ctypes.c_void_p
-                k32.CloseHandle.argtypes = [ctypes.c_void_p]
-                k32.CloseHandle.restype = wintypes.BOOL
-                k32.ReOpenFile.argtypes = [
-                    ctypes.c_void_p,
-                    wintypes.DWORD,
-                    wintypes.DWORD,
-                    wintypes.DWORD,
-                ]
-                k32.ReOpenFile.restype = ctypes.c_void_p
-                k32.LocalFree.argtypes = [ctypes.c_void_p]
-                k32.LocalFree.restype = ctypes.c_void_p
                 _WIN32_KERNEL32 = k32
-            if _WIN32_ADVAPI32 is None:
-                a32 = ctypes.WinDLL("advapi32", use_last_error=True)
-                a32.OpenProcessToken.argtypes = [
-                    ctypes.c_void_p,
-                    wintypes.DWORD,
-                    ctypes.POINTER(ctypes.c_void_p),
-                ]
-                a32.OpenProcessToken.restype = wintypes.BOOL
-                a32.GetTokenInformation.argtypes = [
-                    ctypes.c_void_p,
-                    wintypes.DWORD,
-                    ctypes.c_void_p,
-                    wintypes.DWORD,
-                    ctypes.POINTER(wintypes.DWORD),
-                ]
-                a32.GetTokenInformation.restype = wintypes.BOOL
-                a32.ConvertSidToStringSidW.argtypes = [
-                    ctypes.c_void_p,
-                    ctypes.POINTER(ctypes.c_void_p),
-                ]
-                a32.ConvertSidToStringSidW.restype = wintypes.BOOL
-                a32.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
-                    wintypes.LPCWSTR,
-                    wintypes.DWORD,
-                    ctypes.POINTER(ctypes.c_void_p),
-                    ctypes.POINTER(wintypes.DWORD),
-                ]
-                a32.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
-                a32.GetSecurityDescriptorDacl.argtypes = [
-                    ctypes.c_void_p,
-                    ctypes.POINTER(wintypes.BOOL),
-                    ctypes.POINTER(ctypes.c_void_p),
-                    ctypes.POINTER(wintypes.BOOL),
-                ]
-                a32.GetSecurityDescriptorDacl.restype = wintypes.BOOL
-                a32.SetSecurityInfo.argtypes = [
-                    ctypes.c_void_p,
-                    wintypes.DWORD,
-                    wintypes.DWORD,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                ]
-                a32.SetSecurityInfo.restype = wintypes.DWORD
-                a32.SetNamedSecurityInfoW.argtypes = [
-                    wintypes.LPCWSTR,
-                    wintypes.DWORD,
-                    wintypes.DWORD,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                    ctypes.c_void_p,
-                ]
-                a32.SetNamedSecurityInfoW.restype = wintypes.DWORD
-                _WIN32_ADVAPI32 = a32
-        return _WIN32_KERNEL32, _WIN32_ADVAPI32
+        return _WIN32_KERNEL32
 
     def _osfhandle_for_fd(fd: int) -> ctypes.c_void_p:
         if msvcrt is None:
@@ -362,7 +229,7 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
         return ctypes.c_void_p(raw)
 
     def _win32_lock_fd(fd: int, *, nonblocking: bool) -> None:
-        k32, _a32 = _win32_libs()
+        k32 = _win32_lock_libs()
         handle = _osfhandle_for_fd(fd)
         flags = _LOCKFILE_EXCLUSIVE_LOCK | (_LOCKFILE_FAIL_IMMEDIATELY if nonblocking else 0)
         overlapped = _Overlapped()
@@ -374,7 +241,7 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             raise ctypes.WinError(err)
 
     def _win32_unlock_fd(fd: int) -> None:
-        k32, _a32 = _win32_libs()
+        k32 = _win32_lock_libs()
         handle = _osfhandle_for_fd(fd)
         overlapped = _Overlapped()
         ok = k32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
@@ -382,77 +249,8 @@ if sys.platform == "win32":  # pragma: no cover - exercised on Windows CI
             err = ctypes.get_last_error()
             raise ctypes.WinError(err)
 
-    def _win32_current_user_sid(k32: Any, a32: Any) -> str:
-        token = ctypes.c_void_p()
-        if not a32.OpenProcessToken(k32.GetCurrentProcess(), _TOKEN_QUERY, ctypes.byref(token)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            needed = wintypes.DWORD(0)
-            a32.GetTokenInformation(token, _TOKEN_USER, None, 0, ctypes.byref(needed))
-            if needed.value <= 0:
-                raise ctypes.WinError(ctypes.get_last_error())
-            buf = ctypes.create_string_buffer(needed.value)
-            if not a32.GetTokenInformation(token, _TOKEN_USER, buf, needed, ctypes.byref(needed)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            token_user = _TokenUser.from_buffer(buf)
-            sid_str_ptr = ctypes.c_void_p()
-            if not a32.ConvertSidToStringSidW(token_user.User.Sid, ctypes.byref(sid_str_ptr)):
-                raise ctypes.WinError(ctypes.get_last_error())
-            try:
-                return str(ctypes.wstring_at(sid_str_ptr.value))
-            finally:
-                k32.LocalFree(sid_str_ptr)
-        finally:
-            k32.CloseHandle(token)
-
     def _win32_apply_private_acl(path: Path | None, fd: int | None, *, is_dir: bool) -> None:
-        k32, a32 = _win32_libs()
-        sid = _win32_current_user_sid(k32, a32)
-        if is_dir:
-            sddl = f"D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)"
-        else:
-            sddl = f"D:P(A;;FA;;;{sid})(A;;FA;;;SY)"
-        sd_ptr = ctypes.c_void_p()
-        if not a32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl, _SDDL_REVISION_1, ctypes.byref(sd_ptr), None
-        ):
-            raise ctypes.WinError(ctypes.get_last_error())
-        try:
-            dacl_present = wintypes.BOOL(False)
-            dacl_ptr = ctypes.c_void_p()
-            dacl_defaulted = wintypes.BOOL(False)
-            if not a32.GetSecurityDescriptorDacl(
-                sd_ptr,
-                ctypes.byref(dacl_present),
-                ctypes.byref(dacl_ptr),
-                ctypes.byref(dacl_defaulted),
-            ):
-                raise ctypes.WinError(ctypes.get_last_error())
-            _require_non_null_dacl(bool(dacl_present.value), dacl_ptr.value)
-            sec_info = _DACL_SECURITY_INFORMATION | _PROTECTED_DACL_SECURITY_INFORMATION
-            if fd is not None:
-                handle = _osfhandle_for_fd(fd)
-                _win32_set_handle_dacl(
-                    k32,
-                    a32,
-                    handle,
-                    dacl_ptr,
-                    dacl_ptr.value,
-                    f"fd:{fd}",
-                    invalid_handle=ctypes.c_void_p(-1).value,
-                    get_last_error=ctypes.get_last_error,
-                )
-            elif path is not None:
-                status = int(
-                    a32.SetNamedSecurityInfoW(
-                        str(path), _SE_FILE_OBJECT, sec_info, None, None, dacl_ptr, None
-                    )
-                )
-                _check_win32_acl_status(status, str(path))
-            else:
-                raise ValueError("Either path or fd must be provided")
-        finally:
-            k32.LocalFree(sd_ptr)
+        apply_private_acl_win32(path, fd, is_dir=is_dir)
 
 else:
 
@@ -624,21 +422,17 @@ def repo_root() -> Path:
 
 def _is_under(path: Path, root: Path) -> bool:
     try:
-        path.resolve().relative_to(root.resolve())
-    except (OSError, ValueError):
+        return is_relative_to_folded(path.resolve(), root.resolve())
+    except OSError:
         return False
-    return True
 
 
 def _resolved_repo_refused(resolved: Path, root: Path) -> bool:
-    if resolved == root:
+    if paths_equal_folded(resolved, root):
         return True
     if not _is_under(resolved, root):
         return False
-    try:
-        parts = resolved.relative_to(root).parts
-    except ValueError:
-        return False
+    parts = relative_parts_folded(resolved, root)
     if not parts:
         return True
     if parts[0] in _CODE_ROOTS or parts[0].startswith("."):
@@ -802,18 +596,31 @@ def is_allowed_os_link(path: Path) -> bool:
     return False
 
 
-def _refuse_symlink_lock(target: Path) -> None:
+def _refuse_symlink_chain(
+    target: Path,
+    *,
+    leaf_message: str,
+    ancestor_message: str,
+) -> None:
     if is_link(target):
-        raise OSError(f"{target.name} cannot be a symlink.")
+        raise OSError(leaf_message)
     starts = (target.parent, Path.cwd()) if not target.is_absolute() else (target.parent,)
     for start in starts:
         current = start
         while True:
             if is_link(current) and not is_allowed_os_link(current):
-                raise OSError(f"{target.name} cannot live under a symlink.")
+                raise OSError(ancestor_message)
             if current.parent == current:
                 break
             current = current.parent
+
+
+def _refuse_symlink_lock(target: Path) -> None:
+    _refuse_symlink_chain(
+        target,
+        leaf_message=f"{target.name} cannot be a symlink.",
+        ancestor_message=f"{target.name} cannot live under a symlink.",
+    )
 
 
 @contextmanager
@@ -962,22 +769,36 @@ def replace_bytes(path: Path, data: bytes, *, host_config: bool = False) -> None
 def replace_secret_bytes(path: Path, data: bytes) -> None:
     """Create or replace a secret file atomically with mode 0600 / private ACL before any content exists.
 
-    Refuses checkout paths and symlinks. Uses ``tempfile.mkstemp`` (mode 0600)
-    in the target directory, applies ``harden_private_fd(fd, 0o600)`` before
-    writing any bytes, fsyncs bytes, and swaps into place with ``atomic_replace``.
+    Refuses checkout paths, symlinked targets, and symlinked parent/ancestor
+    directories (preserving OS ancestor links such as ``/var`` and ``/tmp``).
+    On Windows NTFS, creates the temp file atomically via ``CreateFileW`` with a
+    protected ``SECURITY_ATTRIBUTES`` DACL (current user + ``SYSTEM``) before
+    writing any bytes, falling back cleanly on FAT32/exFAT.
     """
     target = Path(path)
     refuse_repo_write(target)
-    if is_link(target):
-        raise OSError("refusing symlink secret path")
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-        dir=target.parent,
+    _refuse_symlink_chain(
+        target,
+        leaf_message="refusing symlink secret path",
+        ancestor_message="refusing symlink secret parent path",
     )
-    tmp_path = Path(tmp_name)
+    prefix = f".{target.name}."
+    suffix = ".tmp"
+    already_hardened = False
+    if sys.platform == "win32" and _win32_locking_available():
+        fd, tmp_path, already_hardened = create_secret_temp_file_win32(
+            target.parent, prefix, suffix
+        )
+    else:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=prefix,
+            suffix=suffix,
+            dir=target.parent,
+        )
+        tmp_path = Path(tmp_name)
     try:
-        harden_private_fd(fd, 0o600)
+        if not already_hardened:
+            harden_private_fd(fd, 0o600)
         handle = os.fdopen(fd, "wb")
         fd = -1
         with handle:

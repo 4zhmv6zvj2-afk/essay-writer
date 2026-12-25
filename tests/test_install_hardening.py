@@ -521,6 +521,7 @@ def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
 
 def test_mac_handoff_store_is_created_0600(tmp_path, monkeypatch):
     """The remembered Mac folder store is a secret file at 0600."""
+    monkeypatch.delenv("ESSAY_WRITER_ROOT", raising=False)
     cloud = tmp_path / "workspace"
     cloud.mkdir()
     monkeypatch.setattr("essay_writer.workspace.paths.CLOUD_WORKSPACE", cloud)

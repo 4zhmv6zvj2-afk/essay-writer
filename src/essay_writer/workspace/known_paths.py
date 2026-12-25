@@ -12,6 +12,10 @@ from pathlib import Path
 
 from essay_writer.research.download_state import load_download_state
 from essay_writer.workspace import durable as _durable
+from essay_writer.workspace.path_case import (
+    is_relative_to_folded,
+    relative_parts_folded,
+)
 from essay_writer.workspace.paths import (
     is_allowed_os_link,
     is_link,
@@ -80,11 +84,7 @@ def _resolve_safe(path: Path) -> Path:
 
 
 def _is_under_resolved(resolved_path: Path, resolved_root: Path) -> bool:
-    try:
-        resolved_path.relative_to(resolved_root)
-    except ValueError:
-        return False
-    return True
+    return is_relative_to_folded(resolved_path, resolved_root)
 
 
 class _EssayRoots:
@@ -131,17 +131,16 @@ def _is_cross_essay_product_path(
         (kb1_ew_raw, True),
     )
     for raw_root, check_versions in checks:
-        try:
-            rel = resolved_path.relative_to(roots.resolve(raw_root)).parts
-        except ValueError:
+        rel = relative_parts_folded(resolved_path, roots.resolve(raw_root))
+        if rel is None:
             continue
-        if rel and rel[0].casefold() != roots.module_fold and rel[0].casefold() != "essay-writer":
+        if rel and rel[0] != roots.module_fold and rel[0] != "essay-writer":
             return True
         if (
             check_versions
             and len(rel) >= 3
-            and rel[0].casefold() == roots.module_fold
-            and rel[1].casefold() == "versions"
+            and rel[0] == roots.module_fold
+            and rel[1] == "versions"
             and not _is_under_resolved(resolved_path, roots.resolve(roots.seq_or_mod(raw_root)))
         ):
             return True
@@ -297,9 +296,8 @@ def _product_kind(
         (ew_mod, "workflow"),
     )
     for raw_root, kind in checks:
-        try:
-            rel_parts = resolved_path.relative_to(roots.resolve(raw_root)).parts
-        except ValueError:
+        rel_parts = relative_parts_folded(resolved_path, roots.resolve(raw_root))
+        if rel_parts is None:
             continue
         if any(part.startswith(".") for part in rel_parts):
             return None
@@ -393,10 +391,7 @@ def allow_research_path(essay_id: str, raw: object, *, save: bool = False) -> di
                 "reason": "The code checkout is not a student save.",
                 "path": path.as_posix(),
             }
-        try:
-            repo_parts = path.relative_to(repo_resolved).parts
-        except ValueError:
-            repo_parts = ()
+        repo_parts = relative_parts_folded(path, repo_resolved) or ()
         under_product_root = any(
             _is_under_resolved(path, roots.resolve(roots.ws / name))
             for name in ("Essay-writer", "uploads", "KB1", "loose")
