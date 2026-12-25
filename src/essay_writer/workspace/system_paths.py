@@ -213,11 +213,7 @@ def check_system_or_unc_candidate(candidate: Path) -> None:
     raw_text = str(candidate)
     if is_unc_or_non_drive_device_path(raw_text):
         stripped, is_device_unc = strip_win_device_prefix(raw_text)
-        if (
-            is_device_unc
-            or stripped.replace("\\", "/").startswith("//")
-            or raw_text.replace("\\", "/").startswith("//")
-        ):
+        if is_device_unc or stripped.replace("\\", "/").startswith("//"):
             raise ValueError("Cannot upload files from network UNC paths.")
         raise ValueError("Cannot upload files from Windows device paths.")
     stripped, _is_device_unc = strip_win_device_prefix(raw_text)
