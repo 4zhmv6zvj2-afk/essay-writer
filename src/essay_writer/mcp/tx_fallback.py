@@ -1,0 +1,94 @@
+"""Server-owned chat-fallback marker store for staged MCP transactions.
+
+Tracks which staged ``tx_id`` previews legitimately entered ``chat_fallback``
+(either staged on a non-elicitation host, or after live elicitation/MRTR returned
+no decision). Caller-supplied tool arguments can never forge this marker.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Final
+
+from mcp import types
+
+from essay_writer.mcp.confirm_mw import is_valid_tx_id
+from essay_writer.workspace.durable import refuse_repo_write, replace_text
+from essay_writer.workspace.paths import path_has_symlink_from, workspace_root
+
+_CHAT_FALLBACK_DIRNAME: Final[str] = ".pending-chat-fallback"
+
+
+def _fallback_paths(tx_id: str) -> tuple[Path, Path, Path]:
+    ws_root = workspace_root()
+    fallback_dir = ws_root / _CHAT_FALLBACK_DIRNAME
+    target = fallback_dir / f"{tx_id}.json"
+    return ws_root, fallback_dir, target
+
+
+def mark_chat_fallback(tx_id: str, *, reason: str = "") -> None:
+    """Persist a server-owned marker allowing ``confirm_action`` for ``tx_id``."""
+    if not is_valid_tx_id(tx_id):
+        return
+    cleaned = tx_id.strip()
+    ws_root, fallback_dir, target = _fallback_paths(cleaned)
+    if path_has_symlink_from(fallback_dir, ws_root) or path_has_symlink_from(target, ws_root):
+        raise OSError("Chat fallback folder cannot be or sit inside a symlink.")
+    refuse_repo_write(target)
+    payload = {"tx_id": cleaned, "reason": str(reason or "").strip()}
+    replace_text(
+        target,
+        json.dumps(payload, sort_keys=True, ensure_ascii=False) + "\n",
+        mkdir=True,
+    )
+
+
+def is_chat_fallback(tx_id: str) -> bool:
+    """Return True iff the server recorded ``tx_id`` as having entered ``chat_fallback``."""
+    if not is_valid_tx_id(tx_id):
+        return False
+    cleaned = tx_id.strip()
+    ws_root, fallback_dir, target = _fallback_paths(cleaned)
+    if path_has_symlink_from(fallback_dir, ws_root) or path_has_symlink_from(target, ws_root):
+        raise OSError("Chat fallback folder cannot be or sit inside a symlink.")
+    if not target.is_file():
+        return False
+    try:
+        parsed = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return False
+    return isinstance(parsed, Mapping) and parsed.get("tx_id") == cleaned
+
+
+def clear_chat_fallback(tx_id: str) -> None:
+    """Remove the server-owned ``chat_fallback`` marker for ``tx_id`` if present."""
+    if not is_valid_tx_id(tx_id):
+        return
+    cleaned = tx_id.strip()
+    ws_root, fallback_dir, target = _fallback_paths(cleaned)
+    if path_has_symlink_from(fallback_dir, ws_root) or path_has_symlink_from(target, ws_root):
+        return
+    try:
+        target.unlink(missing_ok=True)
+        if fallback_dir.is_dir() and not any(fallback_dir.iterdir()):
+            fallback_dir.rmdir()
+    except OSError:
+        pass
+
+
+def record_dispatch_chat_fallback(result: types.CallToolResult) -> None:
+    """Record a ``chat_fallback`` marker when a staged tool result enters fallback at staging."""
+    if result.is_error or not isinstance(result.structured_content, Mapping):
+        return
+    data = result.structured_content.get("data")
+    if not isinstance(data, Mapping) or data.get("staged") is not True:
+        return
+    conf = data.get("confirmation")
+    if not isinstance(conf, Mapping) or conf.get("mode") != "chat_fallback":
+        return
+    tx_id = data.get("tx_id")
+    if isinstance(tx_id, str) and is_valid_tx_id(tx_id):
+        reason = str(conf.get("fallback_reason") or "unsupported")
+        mark_chat_fallback(tx_id, reason=reason)

@@ -687,7 +687,46 @@ def test_bug6_friendly_rubric_seed_notes_and_accurate_pre_draft_guard(
     assert "Save both your assignment summary" not in res_blocked.content[0].text
     assert "section argument plan" in res_blocked.content[0].text.lower()
 
-    # 6c. seed_notes accepts plain strings AND {heading, notes} / {note} / {bullet} / {points} dicts
+    # 6c. seed_notes requires plan approval (Stop 1) and stages durable confirmation
+    res_ws_unapproved = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": essay_id,
+            "seed_notes": ["Green roofs slow storm runoff in dense city centres."],
+        },
+    )
+    assert res_ws_unapproved.is_error is True
+    assert res_ws_unapproved.structured_content is not None
+    assert res_ws_unapproved.structured_content["error_code"] == "plan-approval-required"
+
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_claim_graph",
+                "essay_id": essay_id,
+                "thesis_or_purpose": "Green roofs manage stormwater.",
+                "nodes": [
+                    {
+                        "claim_id": "c1",
+                        "section_id": "sec-1",
+                        "claim_text": "Green roofs reduce peak runoff.",
+                        "rhetorical_move": "argument",
+                        "evidence_refs": [],
+                    }
+                ],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research", {"action": "approve_plan", "essay_id": essay_id}
+        ).is_error
+        is False
+    )
+
     res_ws_strings = dispatch_writer_tool(
         "essay_draft",
         {
@@ -701,7 +740,19 @@ def test_bug6_friendly_rubric_seed_notes_and_accurate_pre_draft_guard(
     )
     assert res_ws_strings.is_error is False, res_ws_strings
     assert res_ws_strings.structured_content is not None
+    assert res_ws_strings.structured_content["data"]["staged"] is True
     assert res_ws_strings.structured_content["data"]["imported_count"] == 2
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": essay_id,
+                "tx_id": res_ws_strings.structured_content["data"]["tx_id"],
+            },
+        ).is_error
+        is False
+    )
 
     res_ws_dicts = dispatch_writer_tool(
         "essay_draft",
@@ -724,7 +775,19 @@ def test_bug6_friendly_rubric_seed_notes_and_accurate_pre_draft_guard(
     )
     assert res_ws_dicts.is_error is False, res_ws_dicts
     assert res_ws_dicts.structured_content is not None
+    assert res_ws_dicts.structured_content["data"]["staged"] is True
     assert res_ws_dicts.structured_content["data"]["imported_count"] == 5
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": essay_id,
+                "tx_id": res_ws_dicts.structured_content["data"]["tx_id"],
+            },
+        ).is_error
+        is False
+    )
 
 
 def test_bug6_heading_seed_notes_attach_to_next_section_slice(workspace: Path) -> None:
@@ -817,6 +880,19 @@ def test_bug6_heading_seed_notes_attach_to_next_section_slice(workspace: Path) -
         },
     )
     assert res_imp.is_error is False, res_imp
+    assert res_imp.structured_content is not None
+    assert res_imp.structured_content["data"]["staged"] is True
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": essay_id,
+                "tx_id": res_imp.structured_content["data"]["tx_id"],
+            },
+        ).is_error
+        is False
+    )
 
     # next_section for sec-1 ("Introduction") MUST include "My rough intro point"
     res_next = dispatch_writer_tool("essay_draft", {"action": "next_section", "essay_id": essay_id})
@@ -903,6 +979,33 @@ def test_bug6_nested_contract_rubric_aliases_and_negative_validation(workspace: 
         assert res_bad.structured_content is not None
         assert res_bad.structured_content["error_code"] == "invalid-input"
 
+    # Approve plan first so Stop 3 empty-note validation runs instead of Stop 1 gate
+    assert (
+        dispatch_writer_tool(
+            "essay_research",
+            {
+                "action": "save_claim_graph",
+                "essay_id": essay_id,
+                "thesis_or_purpose": "LTNs improve safety.",
+                "nodes": [
+                    {
+                        "claim_id": "c1",
+                        "section_id": "sec-1",
+                        "claim_text": "LTNs lower traffic injury rates.",
+                        "rhetorical_move": "argument",
+                        "evidence_refs": [],
+                    }
+                ],
+            },
+        ).is_error
+        is False
+    )
+    assert (
+        dispatch_writer_tool(
+            "essay_research", {"action": "approve_plan", "essay_id": essay_id}
+        ).is_error
+        is False
+    )
     # Negative validation: empty/whitespace-only seed_notes rejected cleanly
     res_empty_notes = dispatch_writer_tool(
         "essay_draft",

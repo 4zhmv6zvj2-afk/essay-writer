@@ -467,7 +467,19 @@ def test_end_to_end_vnext_mcp_workflow(tmp_path: Path, monkeypatch: pytest.Monke
     )
     sc_sheet = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_sheet)
     assert sc_sheet["ok"] is True
+    assert sc_sheet["data"]["staged"] is True
     assert sc_sheet["data"]["imported_count"] == 2
+    res_sheet_ok = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "confirm_action",
+            "essay_id": "URB7010-1",
+            "tx_id": sc_sheet["data"]["tx_id"],
+        },
+    )
+    sc_sheet_ok = _assert_conforms_to_output_schema(_tool_spec_by_name("essay_draft"), res_sheet_ok)
+    assert sc_sheet_ok["ok"] is True
+    assert sc_sheet_ok["data"]["imported_count"] == 2
     _assert_plain_english(res_sheet)
 
     # Fetch section 1 slice ONLY
@@ -1176,7 +1188,7 @@ def test_vnext_delegated_actions_and_edge_branches(
         is True
     )
 
-    # essay_draft: direct writing_sheet_create, markdown writing_sheet_import, stage+discard, unknown action
+    # essay_draft: direct writing_sheet_create, markdown writing_sheet_import (after Stop 1), stage+discard, unknown action
     assert (
         dispatch_writer_tool(
             "essay_draft",
@@ -1184,15 +1196,6 @@ def test_vnext_delegated_actions_and_edge_branches(
         ).is_error
         is False
     )
-    res_md = dispatch_writer_tool(
-        "essay_draft",
-        {
-            "action": "writing_sheet_import",
-            "essay_id": seq_id,
-            "markdown": "## Intro\n\n- bus lanes speed up morning trips [@S1]\n",
-        },
-    )
-    assert res_md.is_error is False
 
     assert (
         dispatch_writer_tool(
@@ -1233,6 +1236,28 @@ def test_vnext_delegated_actions_and_edge_branches(
         dispatch_writer_tool(
             "essay_research",
             {"action": "approve_plan", "essay_id": seq_id},
+        ).is_error
+        is False
+    )
+    res_md = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "markdown": "## Intro\n\n- bus lanes speed up morning trips [@S1]\n",
+        },
+    )
+    assert res_md.is_error is False
+    assert res_md.structured_content is not None
+    assert res_md.structured_content["data"]["staged"] is True
+    assert (
+        dispatch_writer_tool(
+            "essay_draft",
+            {
+                "action": "confirm_action",
+                "essay_id": seq_id,
+                "tx_id": res_md.structured_content["data"]["tx_id"],
+            },
         ).is_error
         is False
     )

@@ -32,6 +32,7 @@ from essay_writer.engine.roll_forward import (
     execute_roll_forward_payload,
     parse_roll_forward_stage,
 )
+from essay_writer.mcp.archive_guard import find_archived_delete_target, is_archive_probe_error
 from essay_writer.mcp.common import (
     format_roll_forward_summary,
     format_student_error,
@@ -55,12 +56,14 @@ from essay_writer.mcp.confirm_mw import (
     resolve_pending_action,
     resolve_roll_forward_action,
 )
+from essay_writer.mcp.draft_writing_sheet import execute_writing_sheet_import
+from essay_writer.mcp.tx_fallback import clear_chat_fallback
 from essay_writer.mcp.tx_snapshots import (
     cleanup_delete_preview_ledger,
     module_delete_snapshot_sha256,
 )
 from essay_writer.store.sequence_db import SequenceStore
-from essay_writer.workspace.paths import essay_id_error, sequence_number, sequence_numbers
+from essay_writer.workspace.paths import sequence_number
 from essay_writer.workspace.vnext_projects import (
     normalize_version_target,
     vnext_project_delete,
@@ -80,6 +83,9 @@ _PROMOTED_RESULT_KEYS: tuple[str, ...] = (
     "plan_approved_sha256",
     "recommended_sheet_points",
     "writing_sheet_status",
+    "imported_count",
+    "stylometric_profile",
+    "manuscript_revision",
     "ready",
     "student_approved",
     "draft_approved_for_compile",
@@ -145,6 +151,8 @@ def execute_confirmed_payload(
         if points is not None:
             approved_out["recommended_sheet_points"] = points
         return approved_out
+    if kind == "writing_sheet_import":
+        return execute_writing_sheet_import(store, payload, tx_id=tx_id)
     if kind == "writing_sheet_skip":
         reason = str(payload.get("reason") or "").strip()
         status = skip_micro_writing_sheet(store, actor="student", reason=reason)
@@ -207,24 +215,13 @@ def execute_confirmed_payload(
                     f"{version.strip()} is not a valid version for {module}. "
                     f"Give a version such as 1 or {module}-1."
                 )
-        archived_target: str | None = None
-        if norm_ver:
-            try:
-                ro_target = SequenceStore.open_readonly(norm_ver)
-                if ro_target.exists() and ro_target.is_version_archived():
-                    archived_target = norm_ver
-            except (ValueError, OSError):
-                archived_target = None
-        elif essay_id_error(module) is None:
-            for num in sequence_numbers(module):
-                cand_id = f"{module}-{num}"
-                try:
-                    ro_cand = SequenceStore.open_readonly(cand_id)
-                    if ro_cand.exists() and ro_cand.is_version_archived():
-                        archived_target = cand_id
-                        break
-                except (ValueError, OSError):
-                    continue
+        try:
+            archived_target = find_archived_delete_target(module, norm_ver)
+        except Exception as exc:
+            if is_archive_probe_error(exc):
+                code, message, next_step = format_student_error(exc)
+                raise WorkflowGateError(code, message, next_step=next_step) from exc
+            raise
         if archived_target is not None:
             if tx_id and not store.is_version_archived():
                 store.discard_pending_tx(tx_id)
@@ -340,6 +337,7 @@ def _execute_tx_resolution(
             return on_error(exc)
         return _error_result(ctx, exc)
 
+    clear_chat_fallback(ctx.tx_id)
     ok = resolution.status in {"confirmed", "discarded"}
     raw_resolution = resolution.to_dict()
     res_data: dict[str, Any] = {
