@@ -359,6 +359,249 @@ def test_sequence_db_hot_journal_recovery_sidecar_cleanup_and_validation(
     assert store.read_db_bytes() is None
 
 
+def test_open_readonly_recovered_connection_retries_vanishing_sidecar(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from essay_writer.store import sequence_db as seq_db_mod
+    from essay_writer.store import sequence_db_recovery as recovery
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    store.set_meta("marker", "committed_v1")
+
+    journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
+    journal_path.write_bytes(b"transient-journal")
+
+    real_read_bytes = Path.read_bytes
+    real_has_sidecars = recovery.has_sqlite_sidecars
+    sidecar_reads = 0
+    sidecar_checks = 0
+
+    def counting_has_sidecars(db_path: Path) -> bool:
+        nonlocal sidecar_checks
+        if db_path == store.db_path:
+            sidecar_checks += 1
+        return real_has_sidecars(db_path)
+
+    def vanishing_read_bytes(self: Path) -> bytes:
+        nonlocal sidecar_reads
+        if self == journal_path and sidecar_reads == 0:
+            sidecar_reads += 1
+            self.unlink(missing_ok=True)
+            raise FileNotFoundError(self)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(recovery, "has_sqlite_sidecars", counting_has_sidecars)
+    monkeypatch.setattr(Path, "read_bytes", vanishing_read_bytes)
+
+    with recovery.open_readonly_recovered_connection(
+        store.db_path,
+        sqlite_mod=sqlite3,
+        configure_readonly=seq_db_mod._configure_readonly_pragmas,
+        configure_write=seq_db_mod._configure_write_pragmas,
+    ) as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'marker'").fetchone()
+
+    assert row == ("committed_v1",)
+    assert sidecar_reads == 1
+    assert sidecar_checks == 2
+
+    # Vanishing sidecar causing a transient DatabaseError during recovery also retries cleanly.
+    journal_path.write_bytes(b"transient-journal-2")
+    real_recover = recovery.recover_hot_journal
+    recover_attempts = 0
+
+    def transient_recover(db_path: Path, **kwargs) -> None:
+        nonlocal recover_attempts
+        if recover_attempts == 0:
+            recover_attempts += 1
+            journal_path.unlink(missing_ok=True)
+            raise sqlite3.DatabaseError("database disk image is malformed")
+        real_recover(db_path, **kwargs)
+
+    monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+    monkeypatch.setattr(recovery, "recover_hot_journal", transient_recover)
+    sidecar_checks = 0
+
+    with recovery.open_readonly_recovered_connection(
+        store.db_path,
+        sqlite_mod=sqlite3,
+        configure_readonly=seq_db_mod._configure_readonly_pragmas,
+        configure_write=seq_db_mod._configure_write_pragmas,
+    ) as conn:
+        row = conn.execute("SELECT value FROM meta WHERE key = 'marker'").fetchone()
+
+    assert row == ("committed_v1",)
+    assert recover_attempts == 1
+    assert sidecar_checks == 2
+
+    # Retries remain bounded at _READONLY_SIDECAR_RACE_ATTEMPTS.
+    journal_path.write_bytes(b"always-vanishing")
+    monkeypatch.setattr(recovery, "recover_hot_journal", real_recover)
+    always_vanish_reads = 0
+
+    def always_vanish(self: Path) -> bytes:
+        nonlocal always_vanish_reads
+        if self == journal_path:
+            always_vanish_reads += 1
+            raise FileNotFoundError(self)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", always_vanish)
+    with pytest.raises(FileNotFoundError):
+        with recovery.open_readonly_recovered_connection(
+            store.db_path,
+            sqlite_mod=sqlite3,
+            configure_readonly=seq_db_mod._configure_readonly_pragmas,
+            configure_write=seq_db_mod._configure_write_pragmas,
+        ):
+            pass
+    assert always_vanish_reads == recovery._READONLY_SIDECAR_RACE_ATTEMPTS
+
+
+def test_open_readonly_recovered_connection_sidecar_and_error_guards(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from essay_writer.store import sequence_db as seq_db_mod
+    from essay_writer.store import sequence_db_recovery as recovery
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    store.set_meta("marker", "committed_v1")
+    journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
+    missing_db = store.db_path.parent / "missing.db"
+    corrupt_db = store.db_path.parent / "corrupt.db"
+    watched_dbs = {store.db_path, missing_db, corrupt_db}
+
+    real_has_sidecars = recovery.has_sqlite_sidecars
+    sidecar_checks = 0
+
+    def counting_has_sidecars(db_path: Path) -> bool:
+        nonlocal sidecar_checks
+        if db_path in watched_dbs:
+            sidecar_checks += 1
+        return real_has_sidecars(db_path)
+
+    monkeypatch.setattr(recovery, "has_sqlite_sidecars", counting_has_sidecars)
+
+    # 1. Symlink sidecar is refused immediately without retrying.
+    target = store.db_path.parent / "target.bin"
+    target.write_bytes(b"secret")
+    journal_path.symlink_to(target)
+    sidecar_checks = 0
+    with pytest.raises(OSError, match="symlink"):
+        with recovery.open_readonly_recovered_connection(
+            store.db_path,
+            sqlite_mod=sqlite3,
+            configure_readonly=seq_db_mod._configure_readonly_pragmas,
+            configure_write=seq_db_mod._configure_write_pragmas,
+        ):
+            pass
+    assert sidecar_checks == 1
+    journal_path.unlink()
+
+    # 2. refuse_symlink_sidecars ignores a sidecar that disappears between exists() and lstat().
+    journal_path.write_bytes(b"short-lived")
+    real_lstat = Path.lstat
+    lstat_vanished = False
+
+    def vanishing_lstat(self: Path):
+        nonlocal lstat_vanished
+        if self == journal_path and not lstat_vanished:
+            lstat_vanished = True
+            raise FileNotFoundError(self)
+        return real_lstat(self)
+
+    monkeypatch.setattr(Path, "lstat", vanishing_lstat)
+    recovery.refuse_symlink_sidecars(store.db_path)
+    assert lstat_vanished is True
+    monkeypatch.setattr(Path, "lstat", real_lstat)
+    journal_path.unlink()
+
+    # 3. Missing db_path itself still raises FileNotFoundError immediately (no retry masking).
+    missing_journal = missing_db.with_name(f"{missing_db.name}-journal")
+    missing_journal.write_bytes(b"orphan-journal")
+    real_read_bytes = Path.read_bytes
+    missing_db_reads = 0
+
+    def counting_missing_read(self: Path) -> bytes:
+        nonlocal missing_db_reads
+        if self == missing_db:
+            missing_db_reads += 1
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", counting_missing_read)
+    sidecar_checks = 0
+    with pytest.raises(FileNotFoundError):
+        with recovery.open_readonly_recovered_connection(
+            missing_db,
+            sqlite_mod=sqlite3,
+            configure_readonly=seq_db_mod._configure_readonly_pragmas,
+            configure_write=seq_db_mod._configure_write_pragmas,
+        ):
+            pass
+    assert missing_db_reads == 1
+    assert sidecar_checks == 1
+    monkeypatch.setattr(Path, "read_bytes", real_read_bytes)
+    missing_journal.unlink()
+
+    # 4. Corrupt DB without a vanishing sidecar still raises sqlite3.DatabaseError immediately.
+    corrupt_db.write_bytes(b"not a sqlite database" * 32)
+    sidecar_checks = 0
+    with pytest.raises(sqlite3.DatabaseError):
+        with recovery.open_readonly_recovered_connection(
+            corrupt_db,
+            sqlite_mod=sqlite3,
+            configure_readonly=seq_db_mod._configure_readonly_pragmas,
+            configure_write=seq_db_mod._configure_write_pragmas,
+        ):
+            pass
+    assert sidecar_checks == 1
+
+    # Corrupt sidecar that stays present on disk also fails immediately without retrying.
+    corrupt_journal = corrupt_db.with_name(f"{corrupt_db.name}-journal")
+    corrupt_journal.write_bytes(b"static-corrupt-journal")
+    sidecar_checks = 0
+    with pytest.raises(sqlite3.DatabaseError):
+        with recovery.open_readonly_recovered_connection(
+            corrupt_db,
+            sqlite_mod=sqlite3,
+            configure_readonly=seq_db_mod._configure_readonly_pragmas,
+            configure_write=seq_db_mod._configure_write_pragmas,
+        ):
+            pass
+    assert sidecar_checks == 1
+    corrupt_journal.unlink()
+
+    # 5. Caller-body exceptions are never caught or retried (both direct and temp-copy paths).
+    for use_journal in (False, True):
+        if use_journal:
+            journal_path.write_bytes(b"")
+        for exc_cls in (FileNotFoundError, sqlite3.DatabaseError, RuntimeError):
+            sidecar_checks = 0
+            body_runs = 0
+            with pytest.raises(exc_cls, match="caller boom"):
+                with recovery.open_readonly_recovered_connection(
+                    store.db_path,
+                    sqlite_mod=sqlite3,
+                    configure_readonly=seq_db_mod._configure_readonly_pragmas,
+                    configure_write=seq_db_mod._configure_write_pragmas,
+                ):
+                    body_runs += 1
+                    raise exc_cls("caller boom")
+            assert body_runs == 1
+            assert sidecar_checks == 1
+        journal_path.unlink(missing_ok=True)
+
+
 def test_save_claim_graph_clears_compiled_markers_and_preserves_siblings(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
