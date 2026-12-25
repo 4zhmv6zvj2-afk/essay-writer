@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 import urllib.error
@@ -11,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import store_confirmed_question
+from helpers import json_url_response, store_confirmed_question
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -40,10 +39,6 @@ from essay_writer.research.download_state import empty_download_state, save_down
 from essay_writer.research.search import essay_dig
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _fake_response(payload: dict[str, Any], status: int = 200) -> safe_url.Response:
-    return safe_url.Response(status, {}, json.dumps(payload).encode("utf-8"))
 
 
 def _make_contract(question: str = "Evaluate urban transit fare policy.") -> AssignmentContract:
@@ -211,7 +206,8 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
         recorded_queries.append((parsed.path, qs, kwargs.get("allowed_hosts")))
 
         if parsed.path.endswith("/10.1000/s1"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W1",
                     "doi": "https://doi.org/10.1000/s1",
@@ -221,10 +217,11 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                     "referenced_works": seed1_refs,
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W1",
                     "is_retracted": False,
-                }
+                },
             )
         if parsed.path.endswith("/10.1000/s2"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W2",
                     "doi": "https://doi.org/10.1000/s2",
@@ -234,10 +231,11 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                     "referenced_works": seed2_refs,
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W2",
                     "is_retracted": False,
-                }
+                },
             )
         if parsed.path.endswith("/10.1000/s3"):
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W3",
                     "doi": "https://doi.org/10.1000/s3",
@@ -247,7 +245,7 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                     "referenced_works": seed3_refs,
                     "cited_by_api_url": "https://api.openalex.org/works?filter=cites:W3",
                     "is_retracted": False,
-                }
+                },
             )
 
         filt = (qs.get("filter") or [""])[0]
@@ -256,7 +254,8 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
             batch_ids_seen = filt.removeprefix("openalex:").split("|")
             batch_per_page_seen = int((qs.get("per-page") or ["0"])[0])
             batch_select_seen = (qs.get("select") or [""])[0]
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -302,12 +301,13 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                             "is_retracted": False,
                         },
                     ]
-                }
+                },
             )
         if filt.startswith("cites:"):
             forward_filters_seen.append(filt)
             if filt == "cites:W3":
-                return _fake_response(
+                return json_url_response(
+                    url,
                     {
                         "results": [
                             {
@@ -331,9 +331,9 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
                                 "is_retracted": False,
                             },
                         ]
-                    }
+                    },
                 )
-            return _fake_response({"results": []})
+            return json_url_response(url, {"results": []})
         raise AssertionError(f"Unexpected URL: {url}")
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
@@ -421,7 +421,8 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
         if "search" in qs:
             assert qs.get("per-page") == ["3"]
             assert "referenced_works" in (qs.get("select") or [""])[0]
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -445,11 +446,12 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
                             "is_retracted": False,
                         },
                     ]
-                }
+                },
             )
         filt = (qs.get("filter") or [""])[0]
         if filt == "openalex:W501":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -461,10 +463,11 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         if filt == "cites:W555":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -476,7 +479,7 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         raise AssertionError(f"Unexpected URL: {url}")
 
@@ -569,7 +572,8 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
             if "crossref-classic" in url:
-                return _fake_response(
+                return json_url_response(
+                    url,
                     {
                         "message": {
                             "abstract": (
@@ -577,16 +581,19 @@ def test_backfill_missing_abstracts_crossref_s2_tldr_cap_and_429_stop(
                                 "Leak oa-secret-token-9999 private-user@example.org.</jats:p>"
                             )
                         }
-                    }
+                    },
                 )
             # No Crossref abstract for S2 classics
-            return _fake_response({"message": {"DOI": "10.1000/no-abs"}})
+            return json_url_response(url, {"message": {"DOI": "10.1000/no-abs"}})
         if host == "api.semanticscholar.org":
             if "s2-abstract" in url:
-                return _fake_response({"abstract": "Semantic Scholar full abstract for classic."})
+                return json_url_response(
+                    url, {"abstract": "Semantic Scholar full abstract for classic."}
+                )
             if "s2-tldr" in url:
-                return _fake_response(
-                    {"abstract": None, "tldr": {"text": "Concise TLDR summary of the classic."}}
+                return json_url_response(
+                    url,
+                    {"abstract": None, "tldr": {"text": "Concise TLDR summary of the classic."}},
                 )
         raise AssertionError(f"Unexpected URL: {url}")
 
@@ -697,7 +704,8 @@ def test_essay_dig_backfill_runs_once_on_preview_and_preserves_confirm_digest(
     def _fake_backfill_open_url(url: str, **kwargs: Any) -> safe_url.Response:
         backfill_calls.append(url)
         assert kwargs.get("allowed_hosts") == frozenset({"api.crossref.org"})
-        return _fake_response(
+        return json_url_response(
+            url,
             {
                 "message": {
                     "abstract": (
@@ -705,7 +713,7 @@ def test_essay_dig_backfill_runs_once_on_preview_and_preserves_confirm_digest(
                         "by reducing peak corridor delays.</jats:p>"
                     )
                 }
-            }
+            },
         )
 
     monkeypatch.setattr(safe_url, "open_url", _fake_backfill_open_url)
@@ -976,7 +984,7 @@ def test_backfill_handles_errors_duplicate_dois_and_long_abstract_cap(
             # S2 returns GaveUp(RATE_COPY) -> stops S2 for rest of batch!
             raise safe_url.GaveUp(safe_url.RATE_COPY)
         if "shared-classic" in url:
-            return _fake_response({"message": {"abstract": very_long}})
+            return json_url_response(url, {"message": {"abstract": very_long}})
         if "bad-json" in url:
             return safe_url.Response(200, {}, b"not-valid-json{{{")
         raise AssertionError(url)

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from helpers import make_standard_pdf
+from helpers import json_url_response, make_standard_pdf
 
 from essay_writer.domain.ir import (
     AssignmentContract,
@@ -27,10 +27,6 @@ from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.research import openalex_parse, resolvers, safe_url
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_dir
-
-
-def _fake_response(payload: dict[str, Any], status: int = 200) -> safe_url.Response:
-    return safe_url.Response(status, {}, json.dumps(payload).encode("utf-8"))
 
 
 def _make_contract() -> AssignmentContract:
@@ -107,24 +103,26 @@ def test_two_registry_confirms_crossref_and_openalex_and_stops_early(
         )
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "status": "ok",
                     "message": {
                         "DOI": "10.1000/smith.2023",
                         "title": ["Urban Congestion Pricing in Practice"],
                     },
-                }
+                },
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W12345",
                     "doi": "https://doi.org/10.1000/smith.2023",
                     "title": "Urban Congestion Pricing in Practice",
                     "publication_year": 2023,
                     "is_retracted": False,
-                }
+                },
             )
         raise AssertionError(f"Semantic Scholar must not be called after 2 hits: {url}")
 
@@ -168,24 +166,26 @@ def test_two_registry_falls_through_to_semantic_scholar_for_second_hit(
         host = urllib.parse.urlsplit(url).hostname
         hosts_called.append((host, kwargs.get("allowed_hosts")))
         if host == "api.crossref.org":
-            return _fake_response({"status": "not-found"}, status=404)
+            return json_url_response(url, {"status": "not-found"}, status=404)
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W999",
                     "doi": "https://doi.org/10.1000/oa-s2",
                     "title": "Regional Rail Electrification",
                     "is_retracted": False,
-                }
+                },
             )
         if host == "api.semanticscholar.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "paperId": "abc123",
                     "title": "Regional Rail Electrification",
                     "year": 2024,
                     "externalIds": {"DOI": "10.1000/oa-s2"},
-                }
+                },
             )
         raise AssertionError(f"Unexpected host: {host}")
 
@@ -219,18 +219,19 @@ def test_two_registry_single_hit_zero_hits_and_429_timeout_fallback(
     def _one_hit(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response({"message": "service unavailable"}, status=503)
+            return json_url_response(url, {"message": "service unavailable"}, status=503)
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W42",
                     "doi": "https://doi.org/10.1000/single-hit",
                     "title": "Single Registry Paper",
                     "is_retracted": False,
-                }
+                },
             )
         if host == "api.semanticscholar.org":
-            return _fake_response({"message": "Too Many Requests"}, status=429)
+            return json_url_response(url, {"message": "Too Many Requests"}, status=429)
         raise AssertionError(f"Unexpected host: {host}")
 
     monkeypatch.setattr(safe_url, "open_url", _one_hit)
@@ -299,7 +300,8 @@ def test_two_registry_rejects_doi_traversal_and_falls_back_to_title_cleanly(
         requested_urls.append(url)
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "message": {
                         "items": [
@@ -310,10 +312,11 @@ def test_two_registry_rejects_doi_traversal_and_falls_back_to_title_cleanly(
                             }
                         ]
                     }
-                }
+                },
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -324,7 +327,7 @@ def test_two_registry_rejects_doi_traversal_and_falls_back_to_title_cleanly(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         raise AssertionError(f"Unexpected URL: {url}")
 
@@ -495,16 +498,18 @@ def test_save_evidence_surfaces_provenance_badges_and_never_blocks_on_registry_f
     def _confirm_two(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
-                {"message": {"DOI": "10.1000/smith.2023", "title": ["Urban Congestion Pricing"]}}
+            return json_url_response(
+                url,
+                {"message": {"DOI": "10.1000/smith.2023", "title": ["Urban Congestion Pricing"]}},
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W10",
                     "doi": "https://doi.org/10.1000/smith.2023",
                     "is_retracted": False,
-                }
+                },
             )
         raise AssertionError("Should stop after 2 registries confirm")
 
@@ -566,7 +571,8 @@ def test_save_evidence_propagates_registry_retraction_to_existing_gates(
     def _retracted_crossref(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "message": {
                         "DOI": "10.1000/retracted.2023",
@@ -579,15 +585,16 @@ def test_save_evidence_propagates_registry_retraction_to_existing_gates(
                             }
                         ],
                     }
-                }
+                },
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W77",
                     "doi": "https://doi.org/10.1000/retracted.2023",
                     "is_retracted": True,
-                }
+                },
             )
         raise AssertionError("Should stop after 2 hits")
 
@@ -660,7 +667,8 @@ def test_two_registry_title_year_guard_and_invalid_timeout_clamping(
         seen_timeouts.append(float(kwargs["timeout"]))
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "message": {
                         "items": [
@@ -671,10 +679,11 @@ def test_two_registry_title_year_guard_and_invalid_timeout_clamping(
                             }
                         ]
                     }
-                }
+                },
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -685,10 +694,11 @@ def test_two_registry_title_year_guard_and_invalid_timeout_clamping(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         if host == "api.semanticscholar.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "data": [
                         {
@@ -697,7 +707,7 @@ def test_two_registry_title_year_guard_and_invalid_timeout_clamping(
                             "year": 2024,
                         }
                     ]
-                }
+                },
             )
         raise AssertionError(f"Unexpected host: {host}")
 
@@ -837,26 +847,28 @@ def test_two_registry_runs_crossref_and_openalex_concurrently_with_deterministic
         if host == "api.crossref.org":
             confirm_barrier.wait()
             openalex_finished_first.wait(timeout=1.5)
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "status": "ok",
                     "message": {
                         "DOI": "10.1000/parallel.2024",
                         "title": ["Parallel Registry Verification"],
                     },
-                }
+                },
             )
         if host == "api.openalex.org":
             confirm_barrier.wait()
             openalex_finished_first.set()
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W4242",
                     "doi": "https://doi.org/10.1000/parallel.2024",
                     "title": "Parallel Registry Verification",
                     "publication_year": 2024,
                     "is_retracted": False,
-                }
+                },
             )
         raise AssertionError(f"Semantic Scholar must not be called after 2 hits: {url}")
 
@@ -881,13 +893,13 @@ def test_two_registry_runs_crossref_and_openalex_concurrently_with_deterministic
         if host == "api.crossref.org":
             err_barrier.wait()
             oa_errored.wait(timeout=1.5)
-            return _fake_response({"message": "down"}, status=503)
+            return json_url_response(url, {"message": "down"}, status=503)
         if host == "api.openalex.org":
             err_barrier.wait()
             oa_errored.set()
-            return _fake_response({"message": "bad gateway"}, status=502)
+            return json_url_response(url, {"message": "bad gateway"}, status=502)
         if host == "api.semanticscholar.org":
-            return _fake_response({"message": "rate limited"}, status=429)
+            return json_url_response(url, {"message": "rate limited"}, status=429)
         raise AssertionError(f"Unexpected host: {host}")
 
     monkeypatch.setattr(safe_url, "open_url", _concurrent_errors)
@@ -1062,31 +1074,33 @@ def test_two_registry_openalex_only_vs_corroborated_retraction_wording(
             host = urllib.parse.urlsplit(url).hostname
             if host == "api.crossref.org":
                 if crossref_body is None:
-                    return _fake_response({"message": "not found"}, status=crossref_status)
+                    return json_url_response(url, {"message": "not found"}, status=crossref_status)
                 msg = dict(crossref_body)
                 if crossref_retracted:
                     msg["updated-by"] = [{"type": "retraction"}]
-                return _fake_response({"message": msg})
+                return json_url_response(url, {"message": msg})
             if host == "api.openalex.org":
-                return _fake_response(
+                return json_url_response(
+                    url,
                     {
                         "id": "https://openalex.org/W999",
                         "title": "Sample Study",
                         "publication_year": 2023,
                         "is_retracted": openalex_retracted,
-                    }
+                    },
                 )
             if host == "api.semanticscholar.org":
                 if s2_found:
-                    return _fake_response(
+                    return json_url_response(
+                        url,
                         {
                             "paperId": "s2-1",
                             "title": "Sample Study",
                             "year": 2023,
                             "isRetracted": False,
-                        }
+                        },
                     )
-                return _fake_response({"error": "not found"}, status=404)
+                return json_url_response(url, {"error": "not found"}, status=404)
             raise AssertionError(f"Unexpected host: {host}")
 
         monkeypatch.setattr(safe_url, "open_url", _fake_open)
@@ -1330,7 +1344,7 @@ def test_registry_fetch_json_handles_extreme_timeout_and_recursion_error(
     def _capture_open(url: str, **kwargs: Any) -> safe_url.Response:
         seen_timeouts.append(kwargs["timeout"])
         seen_deadlines.append(kwargs.get("deadline_seconds"))
-        return _fake_response({"message": {"title": ["Ok"]}})
+        return json_url_response(url, {"message": {"title": ["Ok"]}})
 
     monkeypatch.setattr(safe_url, "open_url", _capture_open)
     payload, err = registry_check.registry_fetch_json(
@@ -1391,25 +1405,27 @@ def test_two_registry_doi_mismatch_and_title_search_parity(
     def _mismatched_dois(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
-                {"message": {"DOI": "10.1000/other-cr", "title": ["Different Paper"]}}
+            return json_url_response(
+                url, {"message": {"DOI": "10.1000/other-cr", "title": ["Different Paper"]}}
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "id": "https://openalex.org/W100",
                     "doi": "https://doi.org/10.1000/other-oa",
                     "title": "Different Paper",
                     "is_retracted": False,
-                }
+                },
             )
         if host == "api.semanticscholar.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "paperId": "s2-other",
                     "title": "Different Paper",
                     "externalIds": {"DOI": "10.1000/other-s2"},
-                }
+                },
             )
         raise AssertionError(f"Unexpected host: {host}")
 
@@ -1422,7 +1438,8 @@ def test_two_registry_doi_mismatch_and_title_search_parity(
     def _title_search_with_markup_and_noise(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
         if host == "api.crossref.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "message": {
                         "items": [
@@ -1439,10 +1456,11 @@ def test_two_registry_doi_mismatch_and_title_search_parity(
                             },
                         ]
                     }
-                }
+                },
             )
         if host == "api.openalex.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "results": [
                         {
@@ -1452,10 +1470,11 @@ def test_two_registry_doi_mismatch_and_title_search_parity(
                             "is_retracted": False,
                         }
                     ]
-                }
+                },
             )
         if host == "api.semanticscholar.org":
-            return _fake_response(
+            return json_url_response(
+                url,
                 {
                     "data": [
                         {
@@ -1465,7 +1484,7 @@ def test_two_registry_doi_mismatch_and_title_search_parity(
                             "isRetracted": False,
                         }
                     ]
-                }
+                },
             )
         raise AssertionError(f"Unexpected host: {host}")
 
