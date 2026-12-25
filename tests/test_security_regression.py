@@ -520,7 +520,7 @@ def test_student_chat_path_redacts_apfs_data_and_private_volume_prefixes() -> No
 
 def test_make_result_scrubs_mapping_keys_and_non_primitive_objects() -> None:
     """make_result scrubs secret-bearing mapping keys and stringified non-primitives."""
-    from pathlib import Path
+    from pathlib import PurePosixPath
 
     from essay_writer.mcp.common import make_result
 
@@ -543,7 +543,7 @@ def test_make_result_scrubs_mapping_keys_and_non_primitive_objects() -> None:
             "previewFingerprint": "drop-me",
             "internal_preview_fp": "drop-me-too",
             "custom": _LeakyObj(f"/Users/alice/Documents/essay.docx token={secret_val}"),
-            "custom_path": Path("/Users/alice/Documents/essay.docx"),
+            "custom_path": PurePosixPath("/Users/alice/Documents/essay.docx"),
             "count": 3,
             "flag": True,
             "ratio": 1.5,

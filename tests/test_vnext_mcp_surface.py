@@ -2132,7 +2132,9 @@ def test_no_preview_fingerprint_on_wire_schemas_or_dead_helper() -> None:
 
 
 def test_make_result_scrubs_warnings_paths_and_preserves_structured_paths() -> None:
-    """warnings scrub paths (including Path items) while structured path keys remain intact."""
+    """warnings scrub paths (including PurePosixPath items) while structured path keys remain intact."""
+    from pathlib import PurePosixPath
+
     from essay_writer.mcp.common import make_result
 
     docx_path = "/Users/alice/Documents/URB9001/1/final.docx"
@@ -2145,7 +2147,7 @@ def test_make_result_scrubs_warnings_paths_and_preserves_structured_paths() -> N
         data={
             "warnings": [
                 "Could not open /Users/alice/private/secret.docx",
-                Path("/Users/alice/private/other.docx"),
+                PurePosixPath("/Users/alice/private/other.docx"),
             ],
             "folder_path": folder_path,
             "deliverables": {"docx_path": docx_path},
