@@ -30,7 +30,7 @@ from essay_writer.workspace import (
 def test_path_case_helpers_fold_case_and_respect_anchor() -> None:
     mixed_user = "alice".capitalize()
     assert path_case.path_parts_folded(Path("/Users") / mixed_user / "Essay-Writer") == (
-        "/",
+        os.sep,
         "users",
         "alice",
         "essay-writer",

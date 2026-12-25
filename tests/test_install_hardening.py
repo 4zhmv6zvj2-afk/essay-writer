@@ -463,32 +463,53 @@ def test_pip_install_report_keeps_the_needs_consent_reason(monkeypatch, tmp_path
 
 
 def test_secret_file_helper_creates_0600_before_writing(tmp_path, monkeypatch):
-    """The secret helper passes 0600 at creation and tightens an existing file."""
+    """The secret helper passes 0600 / private NTFS ACL at creation and tightens an existing file."""
+    from essay_writer.workspace import durable
     from essay_writer.workspace.setup_store import write_secret_text
 
     target = tmp_path / "setup.secrets.json"
-    modes: list[int] = []
-    real_open = os.open
-
-    def spy_open(path, flags, mode=0o777):
-        modes.append(mode)
-        return real_open(path, flags, mode)
-
-    monkeypatch.setattr("essay_writer.install.setup.os.open", spy_open)
-
-    write_secret_text(target, '{"a": "b"}\n')
-
-    assert modes == [0o600]
     if sys.platform != "win32":
-        assert stat.S_IMODE(target.stat().st_mode) == 0o600
-    assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
+        modes: list[int] = []
+        real_open = os.open
 
-    target.chmod(0o644)
-    write_secret_text(target, '{"c": "d"}\n')
+        def spy_open(path, flags, mode=0o777):
+            modes.append(mode)
+            return real_open(path, flags, mode)
 
-    if sys.platform != "win32":
+        monkeypatch.setattr("essay_writer.install.setup.os.open", spy_open)
+
+        write_secret_text(target, '{"a": "b"}\n')
+
+        assert modes == [0o600]
         assert stat.S_IMODE(target.stat().st_mode) == 0o600
-    assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
+        assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
+
+        target.chmod(0o644)
+        write_secret_text(target, '{"c": "d"}\n')
+
+        assert stat.S_IMODE(target.stat().st_mode) == 0o600
+        assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
+    else:
+        win32_calls = 0
+        real_win32_create = durable.create_secret_temp_file_win32
+
+        def spy_win32_create(directory, prefix, suffix):
+            nonlocal win32_calls
+            win32_calls += 1
+            return real_win32_create(directory, prefix, suffix)
+
+        monkeypatch.setattr(durable, "create_secret_temp_file_win32", spy_win32_create)
+
+        write_secret_text(target, '{"a": "b"}\n')
+
+        assert win32_calls == 1
+        assert target.read_text(encoding="utf-8") == '{"a": "b"}\n'
+
+        target.chmod(0o644)
+        write_secret_text(target, '{"c": "d"}\n')
+
+        assert win32_calls == 2
+        assert target.read_text(encoding="utf-8") == '{"c": "d"}\n'
 
 
 def test_optional_secrets_are_created_0600(tmp_path, monkeypatch):
