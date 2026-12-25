@@ -431,3 +431,56 @@ def test_normalize_sqlite_ddl_repeated_unclosed_comments_is_linear() -> None:
     t0 = time.monotonic()
     assert normalize_sqlite_ddl(payload) is None
     assert time.monotonic() - t0 < 0.5
+
+
+def test_resolve_compiled_deliverable_path_windows_rules(monkeypatch) -> None:
+    from pathlib import PureWindowsPath
+
+    from essay_writer.store import sequence_db_schema as schema_mod
+
+    class _FakeWinPath(PureWindowsPath):
+        def resolve(self) -> _FakeWinPath:
+            return self
+
+    monkeypatch.setattr(schema_mod.os, "name", "nt")
+    monkeypatch.setattr(schema_mod, "Path", _FakeWinPath)
+
+    ws_root = _FakeWinPath(r"D:\a\ws")
+    db_dir = _FakeWinPath(r"D:\a\ws\MOD1\versions\1")
+
+    valid_abs = r"D:\a\ws\MOD1\versions\1\ACT8001-1-final.docx"
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(valid_abs, db_dir=db_dir, ws_root=ws_root)
+        == valid_abs
+    )
+    valid_ws = r"D:\a\ws\output\final.docx"
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(valid_ws, db_dir=db_dir, ws_root=ws_root)
+        == valid_ws
+    )
+
+    for bad in (
+        r"\\server\share\x.docx",
+        r"\\?\D:\a\ws\MOD1\versions\1\x.docx",
+        r"//server/share/x.docx",
+        r"\/server/share/x.docx",
+        r"D:\a\ws\..\secret.docx",
+        r"D:\a\ws\.hidden\x.docx",
+        r"C:\other\x.docx",
+        r"D:\a\ws\MOD1\versions\1\x.docx:ads",
+        r"D:MOD1\versions\1\x.docx",
+        r"sub\x.docx",
+    ):
+        assert (
+            schema_mod.resolve_compiled_deliverable_path(bad, db_dir=db_dir, ws_root=ws_root)
+            is None
+        ), bad
+
+    # On POSIX, backslashes are still rejected even for absolute-looking paths.
+    monkeypatch.setattr(schema_mod.os, "name", "posix")
+    assert (
+        schema_mod.resolve_compiled_deliverable_path(
+            r"D:\a\ws\MOD1\versions\1\x.docx", db_dir=db_dir, ws_root=ws_root
+        )
+        is None
+    )

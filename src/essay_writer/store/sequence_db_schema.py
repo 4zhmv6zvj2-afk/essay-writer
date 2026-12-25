@@ -16,6 +16,7 @@ from essay_writer.workspace.lexical_guards import (
     has_hidden_segment,
     has_parent_traversal,
 )
+from essay_writer.workspace.system_paths import is_windows_drive_prefix
 
 MAX_DELIVERABLE_BYTES: Final[int] = 200 * 1024 * 1024
 _HASH_CHUNK_BYTES: Final[int] = 65_536
@@ -114,6 +115,17 @@ def validate_sqlite_schema(
             raise db_error_cls(f"Unexpected SQLite schema object detected: {kind!r}")
 
 
+def _is_win_drive_abs(ref: str) -> bool:
+    return is_windows_drive_prefix(ref) and len(ref) >= 3 and ref[2] in {"/", "\\"}
+
+
+def _has_disallowed_win_colon(ref: str) -> bool:
+    """Reject NTFS alternate data streams (any ':' outside a valid drive prefix 'X:/' or 'X:\\')."""
+    if _is_win_drive_abs(ref):
+        return ":" in ref[2:]
+    return ":" in ref
+
+
 def resolve_compiled_deliverable_path(
     ref: str,
     *,
@@ -121,7 +133,21 @@ def resolve_compiled_deliverable_path(
     ws_root: Path,
 ) -> str | None:
     """Validate and resolve one recorded deliverable path, rejecting traversal/hidden/escapes."""
-    if has_control_chars(ref) or ref.startswith("~") or has_parent_traversal(ref) or "\\" in ref:
+    norm = ref.replace("\\", "/")
+    if (
+        has_control_chars(ref)
+        or ref.startswith("~")
+        or norm.startswith("//")
+        or has_parent_traversal(ref)
+        or has_parent_traversal(norm)
+    ):
+        return None
+    if os.name == "nt":
+        if _has_disallowed_win_colon(ref):
+            return None
+        if "\\" in ref and not (Path(ref).is_absolute() and _is_win_drive_abs(ref)):
+            return None
+    elif "\\" in ref:
         return None
     candidate = Path(ref)
     if candidate.is_absolute():
