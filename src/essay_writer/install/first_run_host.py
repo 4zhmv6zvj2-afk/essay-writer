@@ -32,9 +32,10 @@ from essay_writer.workspace.durable import is_link, replace_text
 LANGUAGE = (
     "Default to English in student chat. Match the language of the student's current "
     "message: reply in the same language family they used. Word files, stages, "
-    "helpers, Harvard Referencing, not-in-sources, and tool names stay English "
-    "unless the brief requires otherwise. Do not translate authors, journals, paper "
-    "titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
+    "helpers, referencing styles (UK Harvard, Australian Harvard, APA 7th Edition), "
+    "not-in-sources, and tool names stay English unless the brief requires otherwise. "
+    "Do not translate authors, journals, paper titles, DOIs/URLs, in-text citations, "
+    "module ids, tool names, or file names."
 )
 
 BOT_SHARE_NAME = "essay-bot.share.json"
@@ -45,8 +46,8 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": "Essay Bot",
         "host_note": (
-            "Template for Essay Bot. The person installing the tool publishes docs/templates/essay-bot.share.json "
-            "through the host share tool on this computer."
+            "Template for Essay Bot. The person installing the tool publishes "
+            "docs/templates/essay-bot.share.json through the host share tool on this computer."
         ),
         "switched_on": True,
         "instructions": "docs/templates/bot.md",
@@ -56,23 +57,18 @@ def bot_share_document(servers: dict[str, Any]) -> dict[str, Any]:
         "delete": {
             "tool": "essay_project",
             "action": "delete",
-            "step": ["preview", "save"],
+            "confirmation": "essay_project(action='delete') stages a durable preview with tx_id; confirm via native popup or essay_draft(action='confirm_action', tx_id=...)",
             "where": ["grokbot", "local", "both"],
             "localPaths": (
                 "where local needs each Word or zip path the student names. "
-                "where both, when localPaths is omitted, uses Word and zip paths already stored for that sequence, "
-                "or across every sequence when the whole module is deleted, "
+                "where both, when localPaths is omitted, uses Word and zip paths already stored "
+                "for that sequence, or across every sequence when the whole module is deleted, "
                 "and the default handoff names when those files are already there. "
-                "Ask for a path only when none are there. "
-                "A path the caller names is the list. "
+                "Ask for a path only when none are there. A path the caller names is the list. "
                 "Do not guess a path. Do not search Documents or home. "
                 "Show the computer list, including when it is empty."
             ),
-            "version": (
-                "Optional version id, such as MOD1004AA-2. "
-                "Confirm removes only that version. "
-                "Omit it to remove the whole module."
-            ),
+            "version": "Optional version id, such as MOD1004AA-2. Confirm removes only that version. Omit it to remove the whole module.",
             "skip_computer_list": False,
         },
     }

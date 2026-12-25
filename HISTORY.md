@@ -1,7 +1,7 @@
 # Project history
 
 This repository is the public source for Essay Writer, which powers
-**Antigravity App** (local Mac), **DeepSeek Harness** (`dsh`), and **Essay Bot**
+**Antigravity App** (macOS & Windows), **DeepSeek Harness** (`dsh`), **Grok Build**, and **Essay Bot**
 (Grok Bot), plus the standalone **Camp Cite** referencing engine. It was not
 developed in public from the first commit. This file records that plainly.
 

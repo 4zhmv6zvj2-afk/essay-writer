@@ -71,7 +71,7 @@ bash grok-install.sh
 
 For a manual install of the app itself, clone the public repo and run `uv sync --extra dev`; the chat-driven install is optional.
 
-Then run grok --version and check for grok 2. and [unified]. If an old cursor-agent is present instead, move it over with cursor-agent update --channel grok, then check grok --version again. Then enable both with grok mcp enable essay-writer and grok mcp enable essay-reviewer. Never install grok on the Mac. The setup check runs grok --version.
+Then run grok --version and check for grok 2. and [unified]. If an old cursor-agent is present instead, move it over with cursor-agent update --channel grok, then check grok --version again. Then enable both with grok mcp enable essay-writer and grok mcp enable essay-reviewer. Never install grok on the Mac. The setup check runs grok version.
 
 On this computer, run grok login while the person holds that desktop when grok whoami is not already signed in. Do not put a key in chat. Do not put a login URL in chat. Skip the sign-in card when grok whoami shows signed in. Otherwise, before or while grok login, show this card: "I'll sign in to Grok Build on my computer. Open my computer and take over. On that screen, choose Allow or Continue. Tell me when you're signed in." Tell them Open computer → Take over → I'm done. After they finish, run grok whoami before essay_system(action="setup", step="save"). Wait for that yes before essay_system(action="setup", step="save").
 

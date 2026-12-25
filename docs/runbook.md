@@ -15,7 +15,7 @@ These writes stay outside that replace. Each one is a stream, a download, or a t
 - A pack backup writes bytes inside a staging directory, then renames that directory.
 - A photo note is published only after the photo file has moved.
 
-Secret files are written atomically via `replace_secret_bytes` (`tempfile.mkstemp`, `fchmod 0600`, `fsync`, and `os.replace`), never written as `0644` and narrowed later. They are not sequence state.
+Secret files are written atomically via `replace_secret_bytes` (`tempfile.mkstemp`, `harden_private_fd` applying `0600` via `fchmod` on POSIX or a protected NTFS ACL via `SetSecurityInfo` on Windows, `fsync`, and `atomic_replace`), never written as `0644` and narrowed later. They are not sequence state.
 
 ## A look-up that does not answer
 

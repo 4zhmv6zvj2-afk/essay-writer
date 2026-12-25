@@ -7,6 +7,7 @@ results, files on disk, Word XML) rather than implementation details.
 ## Running
 
 ```bash
+./.venv/bin/python tools/run_gates.py --allow-dirty # full local fast gate (all checks below + pytest)
 ./.venv/bin/python -m pytest -q # or: uv run pytest
 ./.venv/bin/python -m pytest -m contract -q # fast repo-wide policy/contract checks
 ./.venv/bin/python -m ruff check src tests tools
@@ -14,6 +15,14 @@ results, files on disk, Word XML) rather than implementation details.
 ./.venv/bin/python -m mypy src
 ./.venv/bin/python tools/generate_docs.py --check
 ./.venv/bin/python tools/update_prompt_snapshot.py --check
+./.venv/bin/python tools/update_schema_snapshot.py --check
+./.venv/bin/python tools/check_compartments.py
+./.venv/bin/python tools/check_file_sizes.py
+./.venv/bin/python tools/check_duplicates.py
+./.venv/bin/python tools/check_dead_code.py
+./.venv/bin/python tools/check_repo_hygiene.py
+./.venv/bin/python tools/pin_audit.py --max-pins 18
+node --test tests/dsh_bridge.test.mjs tests/dsh_launcher.test.mjs
 ```
 
 The whole suite passes on macOS, Linux, and Windows. The terminal-backed tests
@@ -59,6 +68,8 @@ in `docs/gates.md`. A documentation-only pull request also skips the full suite 
 | `tests/fixtures/` | Synthetic assignments, answer keys, and logs. No student work. |
 | `tests/camp_cite/` | Standalone `camp_cite` referencing tests (alongside `tests/test_mcp_camp_cite.py` for the MCP tool handler). |
 | `tests/snapshots/prompts.json` | Frozen composed prompt text. Do not hand-edit; regenerate with `tools/update_prompt_snapshot.py`. |
+| `tests/snapshots/mcp_schemas.json` | Frozen MCP tool schema snapshot. Do not hand-edit; regenerate with `tools/update_schema_snapshot.py --write`. |
+| `tests/dsh_*.test.mjs` | DeepSeek Harness (`dsh`) Node bridge and launcher tests (`tests/dsh_bridge.test.mjs`, `tests/dsh_launcher.test.mjs`). |
 
 ## Contract pins
 
@@ -125,7 +136,7 @@ The sole 8-tool layered core (`domain/`, `store/`, `engine/`, `mcp/` — 7 write
 
 - `tests/test_vnext_domain_ir_and_stylometry.py` — pure `ManuscriptIR` schemas, Micro Writing Sheet scaling, sliding-window stylometric/anti-template audits, student-voice anti-inflation checks, and lossless pack/markdown codecs.
 - `tests/test_vnext_sequence_db_and_gates.py` — single-file `sequence.db` durability (`journal_mode=DELETE`, zero lingering `-wal`/`-shm`/`-journal` sidecars), SQLite-level read-only reviewer enforcement, crash-safe `pending_tx`, non-DB folder ignoring, and the unified 4-group gate pipeline.
-- `tests/test_vnext_fsm_and_compiler.py` — 5-phase FSM transitions, fresh 1-section context slices, multi-day shutdown resume, central confirmation middleware (`elicitation/create` Form mode + chat fallback), read-only reviewer sealing, and deterministic `.docx`/findings/comments/provenance compilation.
+- `tests/test_vnext_fsm_and_compiler.py` — 5-phase FSM transitions, fresh 1-section context slices, multi-day shutdown resume, central confirmation middleware (`elicitation/create` Form mode + chat fallback), read-only reviewer sealing, and deterministic `.docx`/findings/comments/provenance/`<module>-evidence-map.html` compilation.
 - `tests/test_vnext_mcp_surface.py` — exact 7+1 tool counts, `<6 KB` startup instructions, JSON Schema `outputSchema` validation, reviewer seat isolation, plain-English error hygiene, and zero-terminal `essay_system` actions (including mode-`0600` redacted support bundles).
 - `tests/test_vnext_consolidation_and_guardrails.py` — single-database writing-sheet import and Voice Anchor blending into `sequence.db`, `confirm_mw` already-pruned callback safety, and `diagnostics/vnext_health.py` + `diagnostics/pack_backup.py` `sequence.db` integration.
 - `tests/test_vnext_real_pdf_harvard_and_gates.py` — real local PDF text extraction, Cite Them Right Harvard citation rendering, and deterministic gate checks.
@@ -137,6 +148,7 @@ The sole 8-tool layered core (`domain/`, `store/`, `engine/`, `mcp/` — 7 write
 - `tests/camp_cite/` and `tests/test_mcp_camp_cite.py` — 3-style referencing engine (`harvard_ctr`, `apa7`, `harvard_au` / `unsw_harvard`), `.docx` checks/conversions, output confinement, and opt-in metadata lookup caps.
 - `tests/test_decision_model.py`, `tests/test_decision_client_transport.py`, `tests/test_decision_rerank.py`, `tests/test_claim_audit_cache.py`, `tests/test_claim_audit_text_lane.py`, `tests/test_claim_audit_visual_lane.py`, `tests/test_plan_audit_semantic.py`, and `tests/test_calibrate_decisions.py` — portable stdlib `decision_model` runtime/cache/transport rules, Phase 2 reranking, Stop 1 & Phase 4 semantic auditing, and offline calibration helpers.
 - `tests/test_essay_ui_sources.py`, `tests/test_essay_ui_activity.py`, `tests/test_mcp_ui_sources.py`, `tests/test_ui_writing_sheet.py`, `tests/test_ui_draft.py`, `tests/test_ui_draft_free_edit.py`, and `tests/test_ui_delete_archived.py` — Companion MCP App UI view models, 6 app-only tools (including `essay_ui_draft_save_section`), compiled HTML resource loading, interactive Writing Sheet persistence/skip staging, citation-locked Draft sentence editing, free-edit section saves, and human-only archived-essay Move to Trash confirmation. When modifying `ui/sources/`, run `npm run typecheck && npm run build` and `node ui/sources/build.mjs --check`.
+- `tests/test_evidence_map.py`, `tests/test_add_pdf.py`, and `tests/test_shared_contracts.py` — private local `<module>-evidence-map.html` rendering, atomic mid-draft `essay_research(action="add_pdf")` verification/append, and canonical `contracts/` (`openrouter-policy.json`, `i18n-shared.json`, `security-vectors.json`) parity checks.
 
 Permanent `@pytest.mark.contract` architectural guardrails in `tests/test_import_graph.py` lock the downward layer boundaries (`domain/` zero-I/O leaf, `sqlite3` owned solely by `store/sequence_db.py` in `DELETE` mode, `store/` free of `engine/`/`mcp/`, `engine/` free of MCP/server imports, `mcp/` free of `sqlite3`/`docx`/`pypdfium2` and unneeded server-initiated or legacy MCP method strings, zero retired legacy 10-stage modules remaining in `src/essay_writer/`, and empty `CYCLE_BREAKERS`/`MUTUAL_PAIRS`).
 

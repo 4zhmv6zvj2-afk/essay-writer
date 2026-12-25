@@ -34,12 +34,16 @@ Historical pre-v0.12 note: `guidance-only` (severity `error`, disposition `refus
 
 ## Environment overrides (operators and tests)
 
-Set these on the `essay-writer` process, not in chat. The first three change behaviour. The last two are internal signals: do not set them by hand.
+Set these on the `essay-writer` process, not in chat. The overrides below change behaviour; the last two are internal signals: do not set them by hand.
 
-- `ESSAY_WRITER_MAC_HOME`. The friend's Mac home this computer can see, when a non-Darwin shell already has it mounted. Unset, empty, or `open` means the Mac is not mounted, so the handoff stays chat-only. A named folder that does not exist is treated the same way.
+- `ESSAY_WRITER_MAC_HOME`. The friend's Mac home this computer can see, when a non-Darwin shell already has it mounted. On Windows without a cloud workspace, leaving it unset uses the local Windows home; on Linux, leaving it unset auto-discovers a single mounted `/Users/<name>` if present. Setting it to empty (`""`), `open`, or a non-existent folder explicitly disables the handoff (chat-only).
 - `ESSAY_WRITER_RESOLVERS`. Paper look-up mode is `live` (default), `off` (skip look-ups), or `fixture` (the test set).
 - `ESSAY_WRITER_UPDATE_LOCK`. The path of the process-wide `--update` lock. Unset uses `~/.essay-writer/update.lock`.
 - `ESSAY_WRITER_UI_LANGUAGE`. Optional override for the student interface and popup language (`en`, `zh-HK`, `yue`, or `zh-CN`), taking precedence over `ui_language` in `setup.json`.
 - `ESSAY_WRITER_UI_SOURCES_HTML`. Dev-time override pointing `essay_ui.load_sources_html` at an absolute, non-symlink `.html`/`.htm` file (owned by the current user and within `MAX_UI_HTML_BYTES`) instead of the packaged `assets/sources.html` bundle.
+- `ESSAY_WRITER_IGNORE_SETUP_SECRETS`. When set to `1`, disables fallback reads from `setup.secrets.json` (used by embedded hosts and isolated tests; redaction scans remain unaffected).
+- `ESSAY_WRITER_TRUSTED_EGRESS`. Opt-in fake-IP DNS subnet strictly within `198.18.0.0/15` for hosts behind a trusted proxy.
+- `ESSAY_WRITER_DSH_NO_UV_DOWNLOAD`. When set to `1`/`true`/`yes`, disables automatic hash-pinned `uv` download in the DeepSeek Harness npm launcher.
+- `ESSAY_WRITER_DECISION_FREE_ONLY`. When set to `1`, forces free-only OpenRouter decision models even on funded accounts (see `docs/decision-reranker-setup.md` for other Decision AI env vars).
 - `ESSAY_WRITER_INTERPRETER`. Internal handoff signal. The bootstrap sets it to the interpreter it re-execs into, and a consumer reads it to skip a second bootstrap.
 - `ESSAY_WRITER_BUILD`. Internal build label. It overrides the `BUILD-COMMIT` marker for one run. `essay_system(action="health")` reports it as `build_commit`.

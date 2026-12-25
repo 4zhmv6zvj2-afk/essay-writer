@@ -248,7 +248,7 @@ If you run from a git checkout, update with `git pull`; `--update` refuses a sou
 ## How it works
 
 - **8-tool single-database MCP surface (7-tool writer server + 1 isolated reviewer server) plus Companion MCP App.** Bare `essay-writer` launches the 7-tool stateless writer server (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`) backed by one cloud-sync-safe `sequence.db` file, plus on the writer server only the 4-tab SEP-1865 (MCP Apps UI) Companion MCP App resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) and 6 app-only tools (`essay_ui_sources_state`, `essay_ui_writing_sheet`, `essay_ui_draft_state`, `essay_ui_draft_edit_sentence`, `essay_ui_draft_save_section`, `essay_ui_delete_archived`, `visibility: ["app"]`; `essay_ui_draft_save_section` saves free-edited sections with Gate 1 citation checks, and `essay_ui_delete_archived` provides human-only Move to Trash confirmation for archived essays). `essay-writer --reviewer` launches the isolated `essay_review` server (read-only manuscript inspection with verdict-only writes; `--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
-- **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
+- **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, `<module>-evidence-map.html` (private local reference-to-PDF map, never copied to Documents or submitted), and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
 - **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
 - **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR (Multi Round-Trip Requests) `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
 - **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`dsh-essay-writer` or `--attach-dsh`), Grok Build (`--attach-mcp`), and any local Grok Bot install share `~/.essay-writer/setup.json` (`%USERPROFILE%\.essay-writer\setup.json` on Windows) and `~/Documents/Essay Bot` (OneDrive-aware `Documents\Essay Bot` on Windows), and essays move between these hosts via `essay_project(action="export" | "import")`.
@@ -269,13 +269,14 @@ Requires Python 3.12 or newer on macOS, Windows 10/11, or Linux:
 
 ```bash
 uv sync --extra dev
-uv run python tools/run_gates.py # full local fast gate (docs, snapshot, lint, mypy, hygiene, pytest)
+uv run python tools/run_gates.py # full local fast gate (docs, snapshot, schemas, lint, mypy, compartments, file sizes, duplicates, dead code, hygiene, pin audit, pytest)
 uv run pytest # the full suite
 uv run ruff check src tests tools
 uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
+uv run python tools/update_schema_snapshot.py --check
 uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term # CI floor 83%
 ```
 

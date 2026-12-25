@@ -92,7 +92,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/ui_writing_sheet.py": 737,
     "src/essay_writer/engine/word_import.py": 1645,
     "src/essay_writer/install/dsh_plugin/bundle.py": 660,
-    "src/essay_writer/install/first_run_host.py": 545,
+    "src/essay_writer/install/first_run_host.py": 541,
     "src/essay_writer/install/first_run_install.py": 1081,
     "src/essay_writer/install/keys_dialog_win.py": 778,
     "src/essay_writer/install/mac_handoff.py": 1102,

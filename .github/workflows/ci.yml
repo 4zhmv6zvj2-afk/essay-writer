@@ -236,7 +236,7 @@ jobs:
             for candidate in "$path" "$extra"; do
               [ -n "$candidate" ] || continue
               case "$candidate" in
-                docs/*|README.md|CHANGELOG.md|CONTRIBUTING.md|ARCHITECTURE.md|SECURITY.md|HISTORY.md)
+                docs/*|README.md|CHANGELOG.md|CONTRIBUTING.md|ARCHITECTURE.md|SECURITY.md|HISTORY.md|AGENTS.md|CODING_STANDARDS.md|GLOSSARY.md|THREAT-MODEL.md)
                   ;;
                 *)
                   docs_only=false
@@ -244,6 +244,11 @@ jobs:
               esac
               case "$candidate" in
                 src/essay_writer/install/mac_handoff.py|\
+                src/essay_writer/install/mac_keys_dialog.py|\
+                src/essay_writer/install/quarantine.py|\
+                src/essay_writer/install/antigravity_plugin.py|\
+                src/essay_writer/engine/ui_delete_archived.py|\
+                src/essay_writer/workspace/known_paths.py|\
                 src/essay_writer/workspace/vnext_projects.py|\
                 src/essay_writer/word/render.py|\
                 src/essay_writer/mcp/server_vnext.py|\
@@ -257,7 +262,6 @@ jobs:
                 .github/workflows/*|\
                 tests/test_*mac*.py|\
                 tests/test_*first_run*.py|\
-                tests/test_*first-run*.py|\
                 tests/test_*word*.py|\
                 tests/test_*path*.py)
                   macos=true
@@ -269,6 +273,10 @@ jobs:
                 tools/normalize_sdist.py|\
                 tools/reproducible_build.py|\
                 docs/*|\
+                contracts/*|\
+                src/essay_writer/FIRST-RUN.txt|\
+                src/essay_writer/_vendor/*|\
+                src/essay_writer/runtime/*|\
                 src/essay_writer/prompts/*|\
                 src/camp_cite/py.typed|\
                 src/camp_cite/styles/*/*.json|\

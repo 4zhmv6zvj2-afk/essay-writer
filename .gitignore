@@ -72,7 +72,7 @@ plans/
 *.docx
 output/
 
-# Per-essay working files. The READMEs at these roots stay tracked.
+# Per-essay working files.
 Essay-writer/*/
 uploads/*/
 
