@@ -115,10 +115,14 @@ def test_allowlist_accepts_known_paths_and_refuses_the_rest(workspace, tmp_path)
     if os.name != "nt":
         roam_cases.extend([Path("/Volumes"), Path("/Volumes/ResearchDrive")])
     else:
-        roam_cases.append(Path(Path.home().anchor))
-        win_bs_refused = allow_research_path(seq, str(Path("/Volumes")))
-        assert win_bs_refused["allowed"] is False
-        assert win_bs_refused["kind"] == "invented"
+        anchor = Path(Path.home().anchor)
+        assert is_roam_root(anchor) is True
+        refused_anchor = allow_research_path(seq, str(anchor))
+        assert refused_anchor["allowed"] is False
+        assert refused_anchor["kind"] == "invented"
+        refused_vol = allow_research_path(seq, str(Path("/Volumes")))
+        assert refused_vol["allowed"] is False
+        assert refused_vol["kind"] == "invented"
     for raw in roam_cases:
         assert is_roam_root(raw) is True
         refused = allow_research_path(seq, str(raw))
