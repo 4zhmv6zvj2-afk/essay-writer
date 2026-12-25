@@ -150,10 +150,7 @@ def validate_sqlite_bytes(
         tmp_db = Path(tmp_dir) / "validate.db"
         replace_bytes(tmp_db, raw)
         conn = sqlite_mod.connect(
-            readonly_sqlite_uri(tmp_db),
-            uri=True,
-            timeout=5.0,
-            isolation_level=None,
+            readonly_sqlite_uri(tmp_db), uri=True, timeout=5.0, isolation_level=None
         )
         try:
             configure_readonly(conn)
@@ -169,8 +166,15 @@ def sidecar_paths(db_path: Path) -> tuple[Path, ...]:
     return tuple(db_path.with_name(f"{db_path.name}{suffix}") for suffix in SQLITE_SIDECAR_SUFFIXES)
 
 
+def _sidecar_present(sidecar: Path) -> bool:
+    try:
+        return sidecar.exists() or is_link(sidecar)
+    except FileNotFoundError:
+        return False
+
+
 def has_sqlite_sidecars(db_path: Path) -> bool:
-    return any(sidecar.exists() or is_link(sidecar) for sidecar in sidecar_paths(db_path))
+    return any(_sidecar_present(sidecar) for sidecar in sidecar_paths(db_path))
 
 
 def refuse_symlink_sidecars(db_path: Path) -> None:
@@ -214,7 +218,7 @@ def recover_hot_journal(
 
 def _copy_db_and_sidecars_to_temp(db_path: Path, tmp_dir: Path) -> Path:
     refuse_symlink_sidecars(db_path)
-    present = {s for s in sidecar_paths(db_path) if s.exists() or is_link(s)}
+    present = {s for s in sidecar_paths(db_path) if _sidecar_present(s)}
     tmp_db = tmp_dir / db_path.name
     replace_bytes(tmp_db, db_path.read_bytes())
     for sidecar in sidecar_paths(db_path):
@@ -238,10 +242,7 @@ def _connect_readonly_validated(
     db_path: Path, *, sqlite_mod: Any, configure_readonly: Callable[[Any], None]
 ) -> Any:
     conn = sqlite_mod.connect(
-        readonly_sqlite_uri(db_path),
-        uri=True,
-        timeout=5.0,
-        isolation_level=None,
+        readonly_sqlite_uri(db_path), uri=True, timeout=5.0, isolation_level=None
     )
     try:
         configure_readonly(conn)
@@ -270,7 +271,7 @@ def open_readonly_recovered_connection(
                 db_path, sqlite_mod=sqlite_mod, configure_readonly=configure_readonly
             )
             break
-        present_sidecars = tuple(s for s in sidecar_paths(db_path) if s.exists() or is_link(s))
+        present_sidecars = tuple(s for s in sidecar_paths(db_path) if _sidecar_present(s))
         tmp_ctx = tempfile.TemporaryDirectory(prefix=".seq-ro-")
         try:
             tmp_db = _copy_db_and_sidecars_to_temp(db_path, Path(tmp_ctx.name))
@@ -372,10 +373,7 @@ def snapshot_consistent_db_bytes(
         dst_conn: Any = None
         try:
             src_conn = sqlite_mod.connect(
-                readonly_sqlite_uri(src_path),
-                uri=True,
-                timeout=5.0,
-                isolation_level=None,
+                readonly_sqlite_uri(src_path), uri=True, timeout=5.0, isolation_level=None
             )
             configure_readonly(src_conn)
             validate_sqlite_schema(src_conn, db_error_cls=sqlite_mod.DatabaseError)

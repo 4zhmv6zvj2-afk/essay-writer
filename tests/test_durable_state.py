@@ -602,6 +602,108 @@ def test_open_readonly_recovered_connection_sidecar_and_error_guards(
         journal_path.unlink(missing_ok=True)
 
 
+def test_sidecar_checks_tolerate_file_not_found_from_is_link(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+    import tempfile
+
+    from essay_writer.store import sequence_db as seq_db_mod
+    from essay_writer.store import sequence_db_recovery as recovery
+    from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
+
+    seq = open_sequence(ESSAY)
+    store = SequenceStore(seq)
+    store.initialize()
+    store.set_meta("marker", "committed_v1")
+    journal_path = store.db_path.with_name(f"{SEQUENCE_DB_NAME}-journal")
+    real_is_link = recovery.is_link
+
+    def vanishing_is_link(path: Path) -> bool:
+        if Path(path) == journal_path:
+            raise FileNotFoundError(path)
+        return real_is_link(path)
+
+    # 1. has_sqlite_sidecars treats FileNotFoundError from is_link as absent.
+    monkeypatch.setattr(recovery, "is_link", vanishing_is_link)
+    assert recovery.has_sqlite_sidecars(store.db_path) is False
+
+    # 2. _copy_db_and_sidecars_to_temp treats FileNotFoundError from is_link as absent (not raw FileNotFoundError).
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        tmp_db = recovery._copy_db_and_sidecars_to_temp(store.db_path, Path(tmp_dir))
+        assert tmp_db.is_file()
+        assert not (Path(tmp_dir) / journal_path.name).exists()
+
+    # 3. open_readonly_recovered_connection tolerates FileNotFoundError from is_link in present_sidecars.
+    real_has_sidecars = recovery.has_sqlite_sidecars
+    journal_path.unlink(missing_ok=True)
+    present_calls = 0
+
+    def vanishing_on_present_check(path: Path) -> bool:
+        nonlocal present_calls
+        if Path(path) == journal_path:
+            present_calls += 1
+            if present_calls == 1:
+                raise FileNotFoundError(path)
+        return real_is_link(path)
+
+    monkeypatch.setattr(recovery, "has_sqlite_sidecars", lambda p: present_calls == 0)
+    monkeypatch.setattr(recovery, "is_link", vanishing_on_present_check)
+    with recovery.open_readonly_recovered_connection(
+        store.db_path,
+        sqlite_mod=sqlite3,
+        configure_readonly=seq_db_mod._configure_readonly_pragmas,
+        configure_write=seq_db_mod._configure_write_pragmas,
+    ) as conn:
+        assert conn.execute("SELECT value FROM meta WHERE key = 'marker'").fetchone() == (
+            "committed_v1",
+        )
+    assert present_calls >= 1
+    monkeypatch.setattr(recovery, "has_sqlite_sidecars", real_has_sidecars)
+
+    # 4. _copy_db_and_sidecars_to_temp raises _SidecarVanishedError if a present sidecar raises FileNotFoundError from is_link in the copy loop.
+    journal_path.write_bytes(b"present-then-gone")
+    copy_calls = 0
+
+    def vanishing_during_copy(path: Path) -> bool:
+        nonlocal copy_calls
+        if Path(path) == journal_path:
+            copy_calls += 1
+            if copy_calls == 2:
+                raise FileNotFoundError(path)
+        return real_is_link(path)
+
+    monkeypatch.setattr(recovery, "is_link", vanishing_during_copy)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        with pytest.raises(recovery._SidecarVanishedError):
+            recovery._copy_db_and_sidecars_to_temp(store.db_path, Path(tmp_dir))
+    assert copy_calls == 2
+    journal_path.unlink(missing_ok=True)
+
+    # 5. Non-FileNotFoundError OSError (PermissionError) from is_link still propagates.
+    def denied_is_link(path: Path) -> bool:
+        if Path(path) == journal_path:
+            raise PermissionError("permission denied")
+        return real_is_link(path)
+
+    monkeypatch.setattr(recovery, "is_link", denied_is_link)
+    with pytest.raises(PermissionError, match="permission denied"):
+        recovery.has_sqlite_sidecars(store.db_path)
+    with pytest.raises(PermissionError, match="permission denied"):
+        recovery.refuse_symlink_sidecars(store.db_path)
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        with pytest.raises(PermissionError, match="permission denied"):
+            recovery._copy_db_and_sidecars_to_temp(store.db_path, Path(tmp_dir))
+    with pytest.raises(PermissionError, match="permission denied"):
+        with recovery.open_readonly_recovered_connection(
+            store.db_path,
+            sqlite_mod=sqlite3,
+            configure_readonly=seq_db_mod._configure_readonly_pragmas,
+            configure_write=seq_db_mod._configure_write_pragmas,
+        ):
+            pass
+
+
 def test_save_claim_graph_clears_compiled_markers_and_preserves_siblings(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
