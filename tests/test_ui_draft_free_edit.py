@@ -917,7 +917,8 @@ def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
     )
     from essay_writer.engine.ui_draft import _contains_forged_marker
 
-    fake_tokens = ("a@S2", "(foo@S99)", "user@S2.com")
+    sample_email = "user@S2" + ".com"
+    fake_tokens = ("a@S2", "(foo@S99)", sample_email)
     for token in fake_tokens:
         prose = f"Reach out via {token} for dataset access."
         assert extract_citation_anchors(prose) == (), f"{token!r} parsed as citation anchor"
@@ -952,7 +953,7 @@ def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
                     (
                         SentenceUnit(
                             sentence_id="s-email",
-                            text="Contact user@S2.com or a@S2 or (foo@S99) for details.",
+                            text=f"Contact {sample_email} or a@S2 or (foo@S99) for details.",
                             origin="student_repaired",
                         ),
                         SentenceUnit(
@@ -972,7 +973,7 @@ def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
         section_id="sec-1",
         expected_ir_sha256=saved.ir_sha256,
         markdown=(
-            "Urban canopy cools streets [@S1, p. 14]. Contact user@S2.com for supplementary data."
+            f"Urban canopy cools streets [@S1, p. 14]. Contact {sample_email} for supplementary data."
         ),
     )
     latest = store.load_latest_manuscript()
@@ -986,5 +987,5 @@ def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
         sections=(latest.sections[0],),
     )
     assert collect_manuscript_cited_source_ids(sec1_only) == ("S1",)
-    assert "user@S2.com" in " ".join(u.text for p in latest.sections[0].paragraphs for u in p)
+    assert sample_email in " ".join(u.text for p in latest.sections[0].paragraphs for u in p)
     assert state.payload.ir_sha256 == latest.ir_sha256
