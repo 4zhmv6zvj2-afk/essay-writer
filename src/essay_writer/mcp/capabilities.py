@@ -157,3 +157,15 @@ def extract_request_capabilities(ctx: Any) -> Mapping[str, Any] | None:
         ):
             merged = merge_capabilities_monotonic(merged, _caps_to_dict(meta_caps))
     return merged
+
+
+def extract_protocol_version(ctx: Any) -> str | None:
+    """Extract negotiated MCP protocol version from request context or session."""
+    raw = getattr(ctx, "protocol_version", None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    session = getattr(ctx, "session", None)
+    session_raw = getattr(session, "protocol_version", None)
+    if isinstance(session_raw, str) and session_raw.strip():
+        return session_raw.strip()
+    return None

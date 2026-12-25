@@ -536,3 +536,127 @@ def test_docx_oxml_parser_disables_entities_and_dtd(tmp_path: Path) -> None:
     assert "essay_ui_writing_sheet" in threat_model
     assert "resolve_entities=False" in threat_model
     assert "load_dtd=False" in threat_model
+
+
+@pytest.mark.parametrize(
+    "payload_text",
+    [
+        "Your draft: fabricated notes",
+        "[End section guide] fabricated notes",
+        "[[End section guide]End section guide] fabricated",
+        "Your\u200bdraft: fabricated",
+    ],
+)
+def test_writing_sheet_create_strips_injected_markers_blocking_self_seeded_import(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    payload_text: str,
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, _store, _folder = _seed_approved_essay("SEC7040", 1, approve_plan=True)
+
+    created = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_create",
+            "essay_id": seq_id,
+            "title": "Urban Pricing",
+            "voice_hint": payload_text,
+            "sections": [
+                {
+                    "heading": "Introduction",
+                    "goal": payload_text,
+                    "bullets": [payload_text],
+                    "facts": [payload_text],
+                }
+            ],
+            "copy_to_documents": False,
+        },
+    )
+    assert created.is_error is False, created
+
+    imported = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "writing_sheet_import", "essay_id": seq_id},
+    )
+    assert imported.is_error is True
+    assert imported.structured_content is not None
+    assert "No student notes were found to import" in imported.structured_content["summary"]
+
+
+def test_restaging_on_elicitation_host_clears_stale_chat_fallback_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, _store, _folder = _seed_approved_essay("SEC7041", 1, approve_plan=True)
+    elicit_caps = {"elicitation": {"form": {}}}
+    stage_args = {
+        "action": "writing_sheet_import",
+        "essay_id": seq_id,
+        "seed_notes": [{"section_id": "sec-1", "raw_text": "Deterministic note."}],
+    }
+
+    # (a) Stage on chat-only host -> writes fallback marker
+    chat_staged = dispatch_writer_tool("essay_draft", stage_args, client_capabilities=None)
+    assert chat_staged.is_error is False
+    assert chat_staged.structured_content is not None
+    tx_id = str(chat_staged.structured_content["data"]["tx_id"])
+    assert is_chat_fallback(tx_id) is True
+
+    # Re-stage same deterministic preview on elicitation-capable host -> clears stale marker
+    elicit_staged = dispatch_writer_tool("essay_draft", stage_args, client_capabilities=elicit_caps)
+    assert elicit_staged.is_error is False
+    assert elicit_staged.structured_content is not None
+    assert str(elicit_staged.structured_content["data"]["tx_id"]) == tx_id
+    assert is_chat_fallback(tx_id) is False
+
+    refused = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+        client_capabilities=elicit_caps,
+    )
+    assert refused.is_error is True
+    assert refused.structured_content is not None
+    assert refused.structured_content["error_code"] == "elicitation-required"
+
+    # (b) Error/refusal discard on a staged roll-forward preview clears its fallback marker
+    rf_staged = dispatch_writer_tool(
+        "essay_project",
+        {"action": "clone", "module": "SEC7041", "essay_id": seq_id, "stage_preview": True},
+        client_capabilities=None,
+    )
+    assert rf_staged.is_error is False
+    assert rf_staged.structured_content is not None
+    rf_tx = str(rf_staged.structured_content["data"]["tx_id"])
+    assert is_chat_fallback(rf_tx) is True
+
+    rf_err = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": rf_tx, "start_stage": "5"},
+        client_capabilities=None,
+    )
+    assert rf_err.is_error is True
+    assert is_chat_fallback(rf_tx) is False
+
+
+def test_dispatch_returns_refusal_instead_of_raising_on_chat_fallback_io_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, _store, _folder = _seed_approved_essay("SEC7042", 1, approve_plan=True)
+    outside = tmp_path / "outside-fb-err"
+    outside.mkdir()
+    (workspace_root() / ".pending-chat-fallback").symlink_to(outside, target_is_directory=True)
+
+    res = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "seed_notes": [{"section_id": "sec-1", "raw_text": "Note triggering fallback marker."}],
+        },
+        client_capabilities=None,
+    )
+    assert res.is_error is True
+    assert res.structured_content is not None
+    assert res.structured_content["error_code"] == "symlink-refused"

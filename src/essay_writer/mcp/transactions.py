@@ -61,6 +61,7 @@ from essay_writer.mcp.tx_fallback import clear_chat_fallback
 from essay_writer.mcp.tx_snapshots import (
     cleanup_delete_preview_ledger,
     module_delete_snapshot_sha256,
+    scrub_module_delete_resolution,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_number
@@ -275,20 +276,6 @@ def execute_confirmed_payload(
     raise ValueError(f"Unsupported staged action payload kind: {kind!r}")
 
 
-def _scrub_module_delete_resolution(resolution: Mapping[str, Any]) -> dict[str, Any]:
-    out = dict(resolution)
-    action_data = out.get("action")
-    if isinstance(action_data, Mapping):
-        clean_action = dict(action_data)
-        payload = clean_action.get("payload")
-        if isinstance(payload, Mapping):
-            clean_action["payload"] = {
-                k: v for k, v in payload.items() if k != "internal_preview_fp"
-            }
-        out["action"] = clean_action
-    return out
-
-
 _ResolvedTxKind = Literal["pending_tx", "roll_forward", "module_delete"]
 
 
@@ -336,8 +323,9 @@ def _execute_tx_resolution(
         if on_error is not None:
             return on_error(exc)
         return _error_result(ctx, exc)
+    finally:
+        clear_chat_fallback(ctx.tx_id)
 
-    clear_chat_fallback(ctx.tx_id)
     ok = resolution.status in {"confirmed", "discarded"}
     raw_resolution = resolution.to_dict()
     res_data: dict[str, Any] = {
@@ -380,6 +368,7 @@ def _resolve_module_delete_tx(ctx: _TxContext) -> types.CallToolResult:
         )
         if archived_refused is not None:
             delete_module_delete_action(cleaned_tx)
+            clear_chat_fallback(cleaned_tx)
             cleanup_delete_preview_ledger(internal_preview_fp)
             return archived_refused
 
@@ -472,7 +461,7 @@ def _resolve_module_delete_tx(ctx: _TxContext) -> types.CallToolResult:
         ctx,
         resolve=_resolve,
         build_result=_build_result,
-        scrub=_scrub_module_delete_resolution,
+        scrub=scrub_module_delete_resolution,
     )
 
 
@@ -500,6 +489,7 @@ def _resolve_roll_forward_tx(ctx: _TxContext) -> types.CallToolResult:
             parsed_override = parse_roll_forward_stage(raw_override)
         except RollForwardStageError as exc:
             delete_roll_forward_action(ctx.tx_id)
+            clear_chat_fallback(ctx.tx_id)
             return roll_forward_stage_refusal(ctx.tool, ctx.action, ctx.essay_id, exc)
 
     ro_parent = SequenceStore.open_readonly(ctx.essay_id)
