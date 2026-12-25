@@ -824,7 +824,7 @@ def _action_approve_plan(ctx: _ResearchContext) -> types.CallToolResult:
         ok=True,
         summary=(
             f"Approved your brief and section argument plan for {ctx.seq_id}. "
-            f"Next, jot {points} quick rough points on your Micro Writing Sheet (or explicitly skip it) before drafting."
+            f"Next, add {points} short writing notes on your Micro Writing Sheet (or explicitly skip it) before drafting."
         ),
         essay_id=ctx.seq_id,
         phase=phase,

@@ -54,7 +54,7 @@ def build_ai_use_declaration(
 
     Parameters are coerced defensively into non-negative counts and clean plain
     English so the resulting statement can be pasted directly into a university
-    declaration box without exposing internal hashes, file paths, or jargon.
+    course's AI-disclosure box without exposing internal hashes, file paths, or jargon.
     """
     clean_essay_id = _clean_single_line(str(essay_id or ""))
     clean_question = _clean_single_line(str(question or ""))

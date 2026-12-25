@@ -266,9 +266,9 @@ const UI_STRINGS: Record<string, LangTuple> = {
     "先批准论文大纲，即可解锁引导式写作表。",
   ],
   "ws.noPoints": [
-    "No writing sheet points are ready yet.",
-    "目前尚未有可用的寫作表要點。",
-    "目前尚未有可用的写作表要点。",
+    "No writing sheet notes are ready yet.",
+    "目前尚未有可用的寫作表筆記。",
+    "目前尚未有可用的写作表笔记。",
   ],
   "ws.statusAutoSaved": ["Auto-saved", "已自動儲存", "已自动保存"],
   "ws.statusSaved": ["Saved", "已儲存", "已保存"],

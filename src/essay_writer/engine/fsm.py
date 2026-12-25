@@ -373,7 +373,7 @@ def _build_next_action_summary(
             pts = recommended_points if recommended_points is not None else 3
             return (
                 prefix
-                + f"Jot {pts} quick rough points on your Micro Writing Sheet to anchor your voice "
+                + f"Add {pts} short writing notes on your Micro Writing Sheet to guide structure and voice "
                 "(or explicitly skip it) before drafting the first section."
             )
         next_sec = remaining_ids[0] if remaining_ids else "the next section"

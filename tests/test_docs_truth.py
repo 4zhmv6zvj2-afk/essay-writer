@@ -82,11 +82,7 @@ def test_student_readme_tour_names_the_run_and_the_real_word_places() -> None:
     assert "docs/GLOSSARY.md" not in student
     assert "does not invent a Documents path" in student
     assert "Documents/Essay Bot/<module>/<essay id>/" in student
-    under_hood = " ".join(
-        readme.split("## Under the hood (operators, security reviewers, and developers)", 1)[1]
-        .split("\n## ", 1)[0]
-        .split()
-    )
+    under_hood = " ".join(readme.split("## How it works", 1)[1].split("\n## ", 1)[0].split())
     assert "INGEST_CONTRACT" in under_hood
     assert "EVIDENCE_GRAPH" in under_hood
     assert "MICRO_SHEET_AND_DRAFTING" in under_hood

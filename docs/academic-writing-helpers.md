@@ -177,7 +177,7 @@ The annotated bibliography and critical review steps feed the saved research rec
 
 The name is the same across all three genres. Essay shape is in `docs/essay-writing-helpers.md`. Report section jobs default to the Business School *Writing a report* PDF in `docs/report-writing-helpers.md` (the engineering case-study body is not that default). Reflective diary entry structure is in `docs/reflective-diary-helpers.md`. There is no second draft stage.
 
-**Stop 3 — Micro Writing Sheet and section-by-section drafting:** Before drafting starts, capture the student's Voice Anchor via `essay_draft(action="writing_sheet_create")` and `writing_sheet_import` (writing `2`/`3`/`4`/`5–6` rough points in `writing-sheet.docx`), or record an explicit `writing_sheet_skip`. Draft one section at a time using `essay_draft(action="next_section")` → `commit_section` (supporting optional structured `visuals` tables/figures, plus read-only `trim_check` before shortening cited prose).
+**Stop 3 — Micro Writing Sheet and section-by-section drafting:** Before drafting starts, capture the student's Voice Anchor via `essay_draft(action="writing_sheet_create")` and `writing_sheet_import` (writing `2`/`3`/`4`/`5–6` short writing notes in `writing-sheet.docx`), or record an explicit `writing_sheet_skip`. Draft one section at a time using `essay_draft(action="next_section")` → `commit_section` (supporting optional structured `visuals` tables/figures, plus read-only `trim_check` before shortening cited prose).
 
 **Guideline:** the helper the brief picked (`docs/workflow.md`).
 
