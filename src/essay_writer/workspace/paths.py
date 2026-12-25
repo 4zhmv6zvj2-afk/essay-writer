@@ -44,6 +44,9 @@ from essay_writer.workspace.system_paths import (
     is_windows_drive_prefix as _is_windows_drive_prefix,
 )
 from essay_writer.workspace.system_paths import (
+    refuse_cross_essay_upload_source as _refuse_cross_essay_upload_source,
+)
+from essay_writer.workspace.system_paths import (
     strip_win_device_prefix as _strip_win_device_prefix,
 )
 
@@ -1108,22 +1111,15 @@ def validate_upload_source_path(
             effective_mod = None
     effective_mod_folded = effective_mod.casefold() if effective_mod else None
 
-    # Block cross-essay reads inside Essay-writer/ and uploads/
-    essays_root = (ws_resolved / SETUP_DIRNAME).resolve()
-    rel_parts = relative_parts_folded(resolved, essays_root)
-    if rel_parts:
-        target_mod = rel_parts[0]
-        if effective_mod_folded and target_mod != effective_mod_folded:
-            raise ValueError("Files from another essay project cannot be uploaded here.")
-        if active_essay_id and len(rel_parts) >= 3 and rel_parts[1] == "versions":
-            active_dir = work_dir(active_essay_id).resolve()
-            if not is_relative_to_folded(resolved, active_dir):
-                raise ValueError("Files from another essay version cannot be uploaded here.")
-
-    uploads_root_resolved = (ws_resolved / "uploads").resolve()
-    rel_up = relative_parts_folded(resolved, uploads_root_resolved)
-    if rel_up and effective_mod_folded and rel_up[0] != effective_mod_folded:
-        raise ValueError("Files from another module's uploads folder cannot be uploaded here.")
+    # Block cross-essay and cross-version reads inside Essay-writer/, uploads/, and KB1/
+    _refuse_cross_essay_upload_source(
+        resolved,
+        ws_resolved=ws_resolved,
+        kb1_root_path=kb1_root(),
+        setup_dirname=SETUP_DIRNAME,
+        effective_mod_folded=effective_mod_folded,
+        active_seq=sequence_number(active_essay_id) if active_essay_id else None,
+    )
 
     st = src.lstat()
     if stat.S_ISLNK(st.st_mode):

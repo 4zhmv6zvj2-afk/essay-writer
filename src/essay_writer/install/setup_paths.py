@@ -9,6 +9,7 @@ from pathlib import Path
 from essay_writer.workspace import known_paths as essay_known_paths
 from essay_writer.workspace import paths as essay_paths
 from essay_writer.workspace.lexical_guards import validate_lexical_path_text
+from essay_writer.workspace.path_case import is_relative_to_folded, relative_parts_folded
 from essay_writer.workspace.ui_language import MAX_SETUP_JSON_BYTES, normalize_ui_language
 
 
@@ -57,13 +58,12 @@ def check_setup_folder_path(
         resolved = path.resolve()
         ws = essay_paths.workspace_root().resolve()
         uploads_tree = (ws / "uploads").resolve()
-        if resolved == uploads_tree or uploads_tree in resolved.parents:
+        if is_relative_to_folded(resolved, uploads_tree):
             return "Choose a save folder outside uploads."
         ew_tree = (ws / essay_paths.SETUP_DIRNAME).resolve()
-        if ew_tree in resolved.parents:
-            rel = resolved.relative_to(ew_tree).parts
-            if rel and essay_paths.ESSAY_ID.fullmatch(rel[0]):
-                return "Choose a save folder outside an essay module folder."
+        rel_ew = relative_parts_folded(resolved, ew_tree)
+        if rel_ew and essay_paths.ESSAY_ID.fullmatch(rel_ew[0].upper()):
+            return "Choose a save folder outside an essay module folder."
     except OSError:
         pass
     if path.exists() and not path.is_dir():
