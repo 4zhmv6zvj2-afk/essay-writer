@@ -73,6 +73,7 @@ from essay_writer.engine.ui_access import (
     pick_default_project,
     project_title,
     read_readonly_sequence,
+    strip_forbidden_unicode_chars,
     strip_invisible_format_chars,
     validate_explicit_essay_id,
 )
@@ -156,8 +157,12 @@ def _contains_forged_marker(text: str) -> bool:
     return False
 
 
-def scrub_opt(text: str) -> str:
-    return scrub(text) if text else ""
+def scrub_opt(text: str, *, allow_multiline_ws: bool = True) -> str:
+    return (
+        scrub(strip_forbidden_unicode_chars(text, allow_multiline_ws=allow_multiline_ws))
+        if text
+        else ""
+    )
 
 
 def _clean_prose_text(
@@ -292,12 +297,7 @@ def _resolve_citation_pdf_page(
     if not page_map:
         return None, None
     total_pages = pdf_total_pages_by_id.get(source_id)
-    cleaned_chars = "".join(
-        ch
-        for ch in strip_invisible_format_chars(page)
-        if not (ord(ch) <= 0x1F or 0x7F <= ord(ch) <= 0x9F)
-    )
-    cleaned = " ".join(cleaned_chars.split()).strip()
+    cleaned = " ".join(strip_forbidden_unicode_chars(page).split()).strip()
     if not cleaned:
         return None, None
     candidates: list[str] = [cleaned]
@@ -441,8 +441,8 @@ def _format_sentence_citations(
                 seen_summary.add(r)
                 formatted_seen.append(r)
 
-    citation_summary = "; ".join(formatted_seen)
-    return display_text, citation_summary, tuple(citations), span_offset
+    cleaned_display = scrub_opt(display_text, allow_multiline_ws=False)
+    return cleaned_display, "; ".join(formatted_seen), tuple(citations), span_offset
 
 
 def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:

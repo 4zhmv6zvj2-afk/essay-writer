@@ -131,6 +131,21 @@ def strip_invisible_format_chars(text: str) -> str:
     return "".join(ch for ch in text if unicodedata.category(ch) != "Cf" and ch != "\u180e")
 
 
+def strip_forbidden_unicode_chars(text: str, *, allow_multiline_ws: bool = False) -> str:
+    """Strip C0/C1 controls, Unicode ``Cf``, bidi, and invisible separators."""
+    if not text:
+        return ""
+    space_chars = (
+        ("\u2028", "\u2029") if allow_multiline_ws else ("\t", "\n", "\r", "\u2028", "\u2029")
+    )
+    return "".join(
+        " " if ch in space_chars else ch
+        for ch in text
+        if ch in space_chars
+        or not is_forbidden_unicode_char(ch, allow_multiline_ws=allow_multiline_ws)
+    )
+
+
 def _parse_version_dirname(name: str) -> int | None:
     if not name or not name.isascii() or not name.isdigit() or name.startswith("0"):
         return None
