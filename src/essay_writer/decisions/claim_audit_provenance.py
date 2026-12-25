@@ -85,15 +85,7 @@ def record_grounding_provenance(
         if claim_check_items and manuscript.ir_sha256
         else None
     )
-    clear_sha = (
-        manuscript.ir_sha256
-        if (
-            (untrusted or quarantined)
-            and manuscript.ir_sha256
-            and (draft_verdicts_payload is None or draft_claim_checks_payload is None)
-        )
-        else ""
-    )
+    clear_sha = manuscript.ir_sha256 if (untrusted or quarantined) and manuscript.ir_sha256 else ""
     if has_visual:
         provenance_store.record_decision_provenance_run(
             resolved_dir,
