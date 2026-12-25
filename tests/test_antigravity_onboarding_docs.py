@@ -141,8 +141,8 @@ def test_readme_antigravity_section_has_copy_ready_zero_github_prompt() -> None:
     )
     under_hood = _section(
         readme,
-        "## Under the hood (operators, security reviewers, and developers)",
-        "## Manual setup and updates",
+        "## How it works",
+        "## Development",
     )
 
     assert "docs/antigravity-setup.md" in quick_start

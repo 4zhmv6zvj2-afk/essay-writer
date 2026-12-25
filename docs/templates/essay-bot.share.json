@@ -4,7 +4,7 @@
   "switched_on": true,
   "instructions": "docs/templates/bot.md",
   "chat_tone": {
-    "language": "Default to English in student chat. Match the language of the student's current message: reply in the same language family they used. Word files, stages, helpers, Harvard Referencing, not-in-sources, and tool names stay English unless the brief requires otherwise. Do not translate authors, journals, paper titles, DOIs/URLs, Harvard cites, module ids, tool names, or file names."
+    "language": "Default to English in student chat. Match the language of the student's current message: reply in the same language family they used. Word files, stages, helpers, referencing styles (UK Harvard, Australian Harvard, APA 7th Edition), not-in-sources, and tool names stay English unless the brief requires otherwise. Do not translate authors, journals, paper titles, DOIs/URLs, in-text citations, module ids, tool names, or file names."
   },
   "server": "essay_writer.mcp.server_vnext",
   "mcpServers": {
@@ -16,10 +16,7 @@
   "delete": {
     "tool": "essay_project",
     "action": "delete",
-    "step": [
-      "preview",
-      "save"
-    ],
+    "confirmation": "essay_project(action='delete') stages a durable preview with tx_id; confirm via native popup or essay_draft(action='confirm_action', tx_id=...)",
     "where": [
       "grokbot",
       "local",

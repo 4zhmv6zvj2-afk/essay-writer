@@ -117,13 +117,10 @@ ignore = ["E501", "S603", "S606", "S607"]
 # The vendored bootstrap is upstream code, byte-identical to its release; this
 # is the only lint waiver it needs.
 "src/essay_writer/_vendor/**" = ["S105"]
-# Grandfathered: deliberate best-effort handlers and audited URL opens.
-"src/essay_writer/diagnostics/debug_log.py" = ["S110"]
-"src/essay_writer/research/downloads.py" = ["S310"]
+# Grandfathered: secret-name/token constants (S105) and research.py assert (S101).
 "src/essay_writer/install/first_run.py" = ["S105"]
 "src/essay_writer/install/mac_handoff.py" = ["S105"]
 "src/essay_writer/research/research.py" = ["S101"]
-"src/essay_writer/research/resolvers.py" = ["S310"]
 "src/essay_writer/student_voice.py" = ["S105"]
 
 [tool.ruff.format]

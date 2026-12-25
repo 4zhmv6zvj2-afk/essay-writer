@@ -84,7 +84,8 @@ Opening the **Essay Writer** tab in DeepSeek Harness's right sidebar shows the f
 - **Progress & Review** — workflow tracker, independent review findings, Decision AI second-check scorecard, and compiled Word deliverables.
 - **Citations & Sources** — verified source cards, formatted references, citation status filters, and PDF verification badges.
 - **Writing Sheet** — length-scaled planning notes with autosave/save and skip handoff back to chat.
-- **Draft** — section-by-section draft view with flagged-sentence filtering, inline citation-locked sentence editing, and "Ask in chat" handoff.
+- **Draft** — section-by-section draft view with flagged-sentence filtering, inline citation-locked sentence editing, citation-aware full-section free editing (`essay_ui_draft_save_section`), and "Ask in chat" handoff.
+- **Archived-essay Move to Trash** — human-only Move to Trash / Recycle Bin for archived essays (`essay_ui_delete_archived`), gated by a native OS confirmation dialog.
 
 On **DeepSeek Harness Desktop**, clicking **Open PDF** (in **Citations & Sources**) or **Open Word File** (in **Progress & Review**) routes through the authenticated `POST /api/essay-writer/open-file` host endpoint to DSH's `desktopFiles` service. Only local `.pdf` and `.docx` `file://` URIs minted by `essay_ui_sources_state` during the session are accepted (symlinks, non-regular files, other extensions, and remote/UNC paths are refused).
 

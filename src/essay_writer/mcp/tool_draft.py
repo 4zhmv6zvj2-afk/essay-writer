@@ -264,11 +264,11 @@ def _action_writing_sheet_create(ctx: _DraftContext) -> types.CallToolResult:
         copy_to_documents=copy_to_documents,
     )
     point_note = (
-        f" Aim for about {rec_points} quick rough points." if rec_points is not None else ""
+        f" Aim for about {rec_points} short writing notes." if rec_points is not None else ""
     )
     summary = (
         f"Created your 1-page Micro Writing Sheet ({created['filename']}).{point_note} "
-        "Open it in Microsoft Word, jot a few rough points under each heading, save it, "
+        "Open it in Microsoft Word, write a few short notes in your own words under each heading, save it, "
         "and let me know when you are ready to import it."
     )
     return make_result(
@@ -355,7 +355,7 @@ def _action_writing_sheet_import(ctx: _DraftContext) -> types.CallToolResult:
 
     if not notes:
         raise ValueError(
-            "No student notes were found to import. Add at least one rough bullet or sentence."
+            "No student notes were found to import. Add at least one short writing note or sentence."
         )
 
     profile, saved_ms = apply_micro_writing_sheet(

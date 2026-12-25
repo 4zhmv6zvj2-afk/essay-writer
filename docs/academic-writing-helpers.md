@@ -177,7 +177,7 @@ The annotated bibliography and critical review steps feed the saved research rec
 
 The name is the same across all three genres. Essay shape is in `docs/essay-writing-helpers.md`. Report section jobs default to the Business School *Writing a report* PDF in `docs/report-writing-helpers.md` (the engineering case-study body is not that default). Reflective diary entry structure is in `docs/reflective-diary-helpers.md`. There is no second draft stage.
 
-**Stop 3 — Micro Writing Sheet and section-by-section drafting:** Before drafting starts, capture the student's Voice Anchor via `essay_draft(action="writing_sheet_create")` and `writing_sheet_import` (writing `2`/`3`/`4`/`5–6` rough points in `writing-sheet.docx`), or record an explicit `writing_sheet_skip`. Draft one section at a time using `essay_draft(action="next_section")` → `commit_section` (supporting optional structured `visuals` tables/figures, plus read-only `trim_check` before shortening cited prose).
+**Stop 3 — Micro Writing Sheet and section-by-section drafting:** Before drafting starts, capture the student's Voice Anchor via `essay_draft(action="writing_sheet_create")` and `writing_sheet_import` (writing `2`/`3`/`4`/`5–6` short writing notes in `writing-sheet.docx`), or record an explicit `writing_sheet_skip`. Draft one section at a time using `essay_draft(action="next_section")` → `commit_section` (supporting optional structured `visuals` tables/figures, plus read-only `trim_check` before shortening cited prose).
 
 **Guideline:** the helper the brief picked (`docs/workflow.md`).
 
@@ -185,7 +185,7 @@ The name is the same across all three genres. Essay shape is in `docs/essay-writ
 - Write the essay, report, or diary entries as an argument or reflective chain that answers the question. Show the framework, how you will answer, and which gathered evidence and examples you will use. Critical-review notes are evidence; do not paste them in as the draft.
 - When the brief states a word band, write the first draft inside that band, counting both ends as inside. Keep writing until the count is inside the band. A short draft is not the finished first draft.
 - When a look-up returns an author, a year, a title, or a DOI, those details stay on the source, including when a full PDF is kept. Do not invent an author from the PDF. A detail the look-up did not return stays blank.
-- Draft sections live inside `sequence.db` (plus optional Stop 3 `writing-sheet.docx`). If a citation check flags unreadable or stripped text, do not treat that section as finished or skip ahead. Final Word deliverables are written only in Phase 5 via `essay_compile(action="compile")` (`<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, plus Version 2+ `<module>-track-changes-v<N-1>-to-v<N>.docx`) after independent review passes and Stop 4 student approval. Do not mark that review clear yourself.
+- Draft sections live inside `sequence.db` (plus optional Stop 3 `writing-sheet.docx`). If a citation check flags unreadable or stripped text, do not treat that section as finished or skip ahead. Final Word deliverables are written only in Phase 5 via `essay_compile(action="compile")` (`<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, `<module>-evidence-map.html` private local reference-to-PDF map, plus Version 2+ `<module>-track-changes-v<N-1>-to-v<N>.docx`) after independent review passes and Stop 4 student approval. Do not mark that review clear yourself.
 - The body answers by developing the discussion. It shows grasp of what you read, with exposition, evidence, and relevant examples.
 - If the question has more than one part, give each part its own stretch of the body.
 - Each body paragraph develops one idea with evidence and analysis of why it matters, letting paragraph shape vary naturally rather than forcing an identical template, while keeping student base prose and the voice ceiling intact.
@@ -298,7 +298,7 @@ Submission to the university (the LMS, portal, or other channel named in the bri
 - From the brief: due date and late penalty, where the work goes, and who receives it.
 - A cover sheet only if the brief requires one. Formatting and a readable font as the brief requires.
 - Keep your own copy. Out of MCP — the tool does not submit.
-- Run `essay_compile(action="compile")` to write `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, and `<module>-provenance.json` (plus `<module>-track-changes-v<N-1>-to-v<N>.docx` on Version 2+, and chat-only AI-Use Declaration text when displayed) in the folder the tool returns.
+- Run `essay_compile(action="compile")` to write `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and `<module>-evidence-map.html` (private local reference-to-PDF map, never copied to Documents or submitted) — plus `<module>-track-changes-v<N-1>-to-v<N>.docx` on Version 2+, and chat-only AI-Use Declaration text when displayed — in the folder the tool returns.
 - The student sees the clean `<module>-final.docx` alongside the separate findings/comments files. This step does not submit.
 
 ## Shared rules

@@ -13,6 +13,6 @@ Exact commands run and their outcomes.
 ## Checklist
 
 - [ ] Fast gate or targeted tests passed
-- [ ] Docs and prompt snapshots updated if applicable
+- [ ] Docs, prompt snapshots, and MCP schema snapshots updated if applicable
 - [ ] `CODING_STANDARDS.md` checked
 - [ ] `MANIFEST.in` updated if a new tracked root or `.github/` file was added

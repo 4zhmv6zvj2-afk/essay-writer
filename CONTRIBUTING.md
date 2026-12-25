@@ -19,7 +19,7 @@ uv sync --extra dev
 uv sync --frozen --offline --extra dev
 ```
 
-Run all local verification gates before sending a change:
+Run all local verification gates before sending a change (or run the single fast gate `uv run python tools/run_gates.py --allow-dirty`):
 
 ```bash
 uv run pytest
@@ -29,6 +29,11 @@ uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
+uv run python tools/update_schema_snapshot.py --check
+uv run python tools/check_compartments.py
+uv run python tools/check_file_sizes.py
+uv run python tools/check_duplicates.py
+uv run python tools/check_dead_code.py
 uv run python tools/check_repo_hygiene.py
 uv run python tools/pin_audit.py --max-pins 18
 uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term

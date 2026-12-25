@@ -36,12 +36,12 @@ _Avoid_: Quality check, EQR audit, peer review
 The isolated MCP server (`essay-writer --reviewer`, with `--vnext --reviewer` accepted as a compatibility alias) with read-only manuscript inspection and verdict-only writes, authorized to inspect saved drafts and record an independent review verdict; the 7-tool writer server (`essay-writer`) always refuses `essay_review`.
 _Avoid_: Reviewer mode, grader role, reviewer persona
 
-**Mac Deliverable Handoff**:
-Copying finished Word files and source archives for a sequence or standalone file into the student's mounted Mac folder (`Documents/Essay Bot/<module>/<essay id>/`) without modifying files in place, clearing quarantine attributes on product-generated Word outputs.
+**Deliverable Handoff (Mac & Windows)**:
+Copying finished Word files and source archives for a sequence or standalone file into the student's deliverable folder (`Documents/Essay Bot/<module>/<essay id>/` on macOS, clearing quarantine attributes on product-generated Word outputs, or OneDrive-aware `Documents\Essay Bot\<module>\<essay id>\` on Windows) without modifying files in place.
 _Avoid_: Build handoff, quarantine copy, loose transfer
 
 **First-Run Setup**:
-Installing an uploaded distribution, verifying its checksum, configuring the host MCP servers (`--attach-antigravity`, `--attach-dsh`, or `--attach-mcp`), and remembering the Mac handoff folder.
+Installing an uploaded distribution, verifying its checksum, configuring the host MCP servers (`--attach-antigravity`, `--attach-dsh`, or `--attach-mcp`), and remembering the Mac or Windows handoff folder.
 _Avoid_: Boot script, setup runner, bootstrapper
 
 **Cover Spec**:

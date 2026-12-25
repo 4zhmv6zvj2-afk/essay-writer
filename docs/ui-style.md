@@ -32,7 +32,7 @@ A few elements in `styles.css` use hardcoded `rgba(...)` values outside the toke
   3. Optional filter row (`.filter-row`): wrapping pill toggles (`.filter-pill`, `aria-pressed="true"` for active).
 - **Centered content column (`.content`):** `max-width: 1040px` across all tabs (`.toolbar-inner` and `.content` at `1040px`, `.notice-bar` at `min(calc(100% - 36px), 1004px)`) so switching tabs keeps the chrome stationary while the `940px` workflow diagram fits without horizontal scrolling.
 - **Spacing:** `12px 18px 10px` toolbar padding, `16px 18px 28px` content padding, `16px–18px` gaps between major cards/sections, `6px–8px` between badges and controls, `10px–14px` inside cards/items.
-- **Notices:** place `.notice-bar` between the toolbar and `<main>` using `role="status"` and `aria-live="polite"` (warning tone by default, `data-kind="error"` for danger tone).
+- **Notices:** place `.notice-bar` between the toolbar and `<main>` using `role="status"` and `aria-live="polite"` (warning tone by default, `data-kind="error"` for danger tone, `data-kind="ok"` for success tone).
 
 ## Typography
 
@@ -49,7 +49,7 @@ A few elements in `styles.css` use hardcoded `rgba(...)` values outside the toke
 ## Surfaces, depth & shape
 
 - **Flat by default:** define hierarchy with surface tints (`--ui-bg-primary` vs `--ui-bg-secondary`) and `1px solid var(--ui-border-secondary)` borders, not heavy shadows.
-- **Shadows only where floating or selected:** `.proof-panel-card` popover, `.flow-node` / `.flow-edge-pill` canvas items, and focus/selection halos.
+- **Shadows only where floating or selected:** `.proof-panel-card` popover, sticky `.draft-drawer` panel, `.flow-node` / `.flow-edge-pill` canvas items, and focus/selection halos.
 - **Border radii** (match the tier; prefer the bolded value for new components so styles stay tight):
   - **`999px`**: pills, status badges, filter chips, round pickers, edge pills.
   - **`7px`** (existing range `6px–7px`): buttons, `<select>`, inline citation boxes.
@@ -76,5 +76,5 @@ When changing anything under `ui/sources/`:
 ```bash
 cd ui/sources && npm run typecheck && npm run build
 node ui/sources/build.mjs --check
-.venv/bin/python -m pytest tests/test_essay_ui_sources.py tests/test_essay_ui_activity.py tests/test_mcp_ui_sources.py tests/test_ui_writing_sheet.py tests/test_ui_draft.py -q
+.venv/bin/python -m pytest tests/test_essay_ui_sources.py tests/test_essay_ui_activity.py tests/test_mcp_ui_sources.py tests/test_ui_writing_sheet.py tests/test_ui_draft.py tests/test_ui_draft_free_edit.py tests/test_ui_delete_archived.py -q
 ```

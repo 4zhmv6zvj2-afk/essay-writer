@@ -123,7 +123,7 @@ def default_next_step_for_code(error_code: str | None) -> str:
             "Review the assignment summary and section argument plan, then approve the plan to begin drafting."
         ),
         "writing-sheet-required": (
-            "Offer the quick Micro Writing Sheet to capture a few rough points, or record an explicit skip."
+            "Offer the quick Micro Writing Sheet to capture short writing notes in the student's own words, or record an explicit skip."
         ),
         "reviewer-seat-required": (
             "Run independent review on the separate reviewer connection so the draft stays read-only."

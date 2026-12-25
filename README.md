@@ -71,7 +71,7 @@ On supported apps (Antigravity App and DeepSeek Harness), a live 4-tab view sits
 
 ![Citations and Sources companion tab](docs/images/ui-sources-citations.png)
 
-**Writing Sheet** — Jot 2–6 rough points per section (or type them in Word) before drafting starts.
+**Writing Sheet** — Write 2–6 short notes in your own words (a key argument, angle, or bullet per section) in the side-by-side tab or Word before drafting starts.
 
 ![Writing Sheet companion tab](docs/images/ui-writing-sheet.png)
 
@@ -97,7 +97,7 @@ flowchart LR
 
 1. **Brief** — Confirm your question, format (essay, report, or reflective diary), word limit, and referencing style ([UK Harvard](docs/referencing-harvard.md), [Australian Harvard](docs/referencing-harvard-au.md), or [APA 7th](docs/referencing-apa.md)).
 2. **Sources & plan** — Reads real open-access papers, highlights disagreements, and asks you to approve the plan. *(Pauses only if key PDFs are behind a paywall.)*
-3. **Notes & draft** — Add 2–6 rough points (in Word or the side-by-side tab, or skip) and draft section by section in your own voice.
+3. **Notes & draft** — Add 2–6 short writing notes in your own words (in Word or the side-by-side tab) to guide the structure and voice — or skip — then draft section by section.
 4. **Fact-check & review** — Checks quotes, page numbers, and claims against the opened papers, with plain mark-scheme feedback.
 5. **Final Word file** — Approve the reviewed draft to export your Word file. Finished versions stay archived; upload an edited or tutor-commented copy anytime for Version 2 with Track Changes.
 
@@ -124,7 +124,7 @@ flowchart LR
 ## Academic integrity
 
 - **Your responsibility:** Using a drafting tool without disclosure, or where a course forbids it, is your decision and responsibility. If your course bans generative assistance, do not use Essay Writer.
-- **Built-in checkpoints:** You approve the brief and plan, add or skip your writing sheet, and approve the reviewed draft before export. It can draft a chat-only AI-Use Declaration for your university form, kept outside your Word file.
+- **Built-in checkpoints:** You approve the brief and plan, add or skip your writing sheet, and approve the reviewed draft before export. It can draft a chat-only University AI-Use Declaration to paste into your course's AI-disclosure box (never added to your Word file).
 - **No submission:** Coursework is always submitted by you.
 
 ## Updating
@@ -132,30 +132,6 @@ flowchart LR
 Just ask in chat to check for or install updates. Your essays, settings, and Word files stay untouched — start a new chat after updating.
 
 ---
-
-## Under the hood (operators, security reviewers, and developers)
-
-- **8-tool single-database MCP surface (7-tool writer server + 1 isolated reviewer server) plus Companion MCP App.** Bare `essay-writer` launches the 7-tool stateless writer server (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`) backed by one cloud-sync-safe `sequence.db` file, plus on the writer server only the 4-tab SEP-1865 (MCP Apps UI) Companion MCP App resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) and 6 app-only tools (`essay_ui_sources_state`, `essay_ui_writing_sheet`, `essay_ui_draft_state`, `essay_ui_draft_edit_sentence`, `essay_ui_draft_save_section`, `essay_ui_delete_archived`, `visibility: ["app"]`; `essay_ui_draft_save_section` saves free-edited sections with Gate 1 citation checks, and `essay_ui_delete_archived` provides human-only Move to Trash confirmation for archived essays). `essay-writer --reviewer` launches the isolated `essay_review` server (read-only manuscript inspection with verdict-only writes; `--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
-- **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
-- **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
-- **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR (Multi Round-Trip Requests) `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
-- **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`dsh-essay-writer` or `--attach-dsh`), Grok Build (`--attach-mcp`), and any local Grok Bot install share `~/.essay-writer/setup.json` (`%USERPROFILE%\.essay-writer\setup.json` on Windows) and `~/Documents/Essay Bot` (OneDrive-aware `Documents\Essay Bot` on Windows), and essays move between these hosts via `essay_project(action="export" | "import")`.
-- **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
-- **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS and Windows, or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
-- **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
-- **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
-
-### Citation policy
-
-The default gather floor before drafting is 8 distinct works per 1,000 words (rounded up). When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
-
-Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` / `"as cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
-
-### What it is not
-
-- **Not a submission service.**
-- **Not a hosted service.** There is no central server, user account, or bundled API key; it runs locally as an MCP process.
-- **Not a general-purpose Word processor or reference manager.**
 
 ## Manual setup and updates
 
@@ -269,19 +245,38 @@ On hosts whose proxy resolves external domains to the standard fake-IP range, se
 
 If you run from a git checkout, update with `git pull`; `--update` refuses a source checkout unless you pass `--force` to replace it with a release package.
 
-## For developers
+## How it works
+
+- **8-tool single-database MCP surface (7-tool writer server + 1 isolated reviewer server) plus Companion MCP App.** Bare `essay-writer` launches the 7-tool stateless writer server (`essay_project`, `essay_intake`, `essay_research`, `essay_draft`, `essay_compile`, `essay_system`, and standalone `camp_cite`) backed by one cloud-sync-safe `sequence.db` file, plus on the writer server only the 4-tab SEP-1865 (MCP Apps UI) Companion MCP App resource (`ui://essay-writer/sources.html`, `text/html;profile=mcp-app`) and 6 app-only tools (`essay_ui_sources_state`, `essay_ui_writing_sheet`, `essay_ui_draft_state`, `essay_ui_draft_edit_sentence`, `essay_ui_draft_save_section`, `essay_ui_delete_archived`, `visibility: ["app"]`; `essay_ui_draft_save_section` saves free-edited sections with Gate 1 citation checks, and `essay_ui_delete_archived` provides human-only Move to Trash confirmation for archived essays). `essay-writer --reviewer` launches the isolated `essay_review` server (read-only manuscript inspection with verdict-only writes; `--vnext` and `--vnext --reviewer` remain accepted CLI compatibility aliases).
+- **Five-phase state machine:** Every essay progresses deterministically through `INGEST_CONTRACT` → `EVIDENCE_GRAPH` → `MICRO_SHEET_AND_DRAFTING` → `VERIFY_AND_REVISE` → `COMPILE`, producing `<module>-final.docx`, `<module>-findings.docx`, `<module>-comments.docx`, `<module>-provenance.json`, `<module>-evidence-map.html` (private local reference-to-PDF map, never copied to Documents or submitted), and (on V2+) `<module>-track-changes-v<N-1>-to-v<N>.docx`.
+- **Isolated independent reviewer.** `essay-writer --reviewer` serves one tool, `essay_review`, opening `sequence.db` read-only (`?mode=ro` + `PRAGMA query_only = ON`) during manuscript inspection and writing only sealed verdicts and provenance events via `record_verdict`. Final Word compilation refuses until the separate reviewer seals a `PASS` verdict matching the exact saved draft hash (`ir_sha256`).
+- **Durable confirmations with native popups & MRTR.** Stops 1, 3, and 4, roll-forward/archived-module reopen (`.pending-rollforward/<tx_id>.json`), and whole-module delete (`.pending-module-delete/<tx_id>.json`) open native MCP `2025-11-25` Form Elicitation popups or `2026-07-28` MRTR (Multi Round-Trip Requests) `InputRequiredResult` prompts on popup-capable hosts, backed by durable `pending_tx` previews in `sequence.db` (or workspace pending records outside the module folder) with chat fallback and no time expiry via `essay_project(action="resume")`; stale previews refuse cleanly with `tx-stale`. See [docs/workflow.md](docs/workflow.md).
+- **Single-file persistence & multi-language setup.** Every new essay writes solely to `sequence.db` (`PRAGMA journal_mode = DELETE`, `PRAGMA synchronous = FULL`, zero lingering `-wal`/`-shm` sidecars in iCloud Drive, OneDrive, or Dropbox) plus visible essay files (briefs, PDFs, `writing-sheet.docx`, compiled Word outputs). Directories without `sequence.db` are ignored by project discovery and left untouched on disk. `essay_system(action="set_language")` persists UI and popup language (`en`, `zh-HK`, `yue`, `zh-CN`) in `setup.json`. Antigravity App (`--attach-antigravity`), DeepSeek Harness (`dsh-essay-writer` or `--attach-dsh`), Grok Build (`--attach-mcp`), and any local Grok Bot install share `~/.essay-writer/setup.json` (`%USERPROFILE%\.essay-writer\setup.json` on Windows) and `~/Documents/Essay Bot` (OneDrive-aware `Documents\Essay Bot` on Windows), and essays move between these hosts via `essay_project(action="export" | "import")`.
+- **Camp Cite referencing engine (`camp_cite`).** Isolated stdlib-only referencing engine supporting `harvard_ctr` (Cite Them Right, 13th ed.), `harvard_au` (UNSW / Australian Harvard), and `apa7` (APA 7th Edition) across 17 official-handbook source types — offline by default (optional opt-in Crossref/OpenAlex lookup), with citation-reference linkage, ordering, missing-year, cross-style, and strict CTR 13th lints, plus surgical OpenXML `.docx` conversion.
+- **Optional decision & reranker models.** Built-in local ranking and deterministic checks run free out of the box; opt-in providers (via private `essay-writer --set-keys` dialogs on macOS and Windows, or env config elsewhere) enable neural discovery reranking, Stop 1 plan contradiction checks, two-lane text + visual (PDF/PNG) claim grounding, and non-blocking prompt-injection sentinels. See [docs/decision-reranker-setup.md](docs/decision-reranker-setup.md), [docs/verification-methodology.md](docs/verification-methodology.md), and [docs/decision-calibration-report.md](docs/decision-calibration-report.md).
+- **Prompt-driven and packaged locally.** Runtime instructions, Antigravity skill rules, and referencing guides live in `src/essay_writer/prompts/`, `src/essay_writer/runtime/`, and `src/camp_cite/` and ship inside the package rather than being fetched at runtime.
+- **Published as source.** Students and operators can inspect everything that runs on their computer and verify that any release matches this repository.
+
+### Citation policy
+
+The default gather floor before drafting is 8 distinct works per 1,000 words (rounded up). When the assignment states no source count, cited sources are capped at 12 distinct works per 1,000 words. When the brief states a higher count, that stated count becomes the cap instead of adding to the 12-per-1,000 rate.
+
+Every cited source must be opened from a real file on disk inside the essay folder. Draft prose uses strict source markers (`[@S1]`, `[@S1, p. 12]`, `@S1`, and secondary `"cited in"` / `"as cited in"` markers); raw author-year citations and model-authored reference lists are blocked deterministically, and final compilation builds the formatted Harvard (Cite Them Right, UK), Harvard (Australian / UNSW), or APA 7th Edition citations and alphabetical References list from the verified `EvidenceCatalog`.
+
+## Development
 
 Requires Python 3.12 or newer on macOS, Windows 10/11, or Linux:
 
 ```bash
 uv sync --extra dev
-uv run python tools/run_gates.py # full local fast gate (docs, snapshot, lint, mypy, hygiene, pytest)
+uv run python tools/run_gates.py # full local fast gate (docs, snapshot, schemas, lint, mypy, compartments, file sizes, duplicates, dead code, hygiene, pin audit, pytest)
 uv run pytest # the full suite
 uv run ruff check src tests tools
 uv run ruff format --check --force-exclude src tests tools
 uv run mypy src
 uv run python tools/generate_docs.py --check
 uv run python tools/update_prompt_snapshot.py --check
+uv run python tools/update_schema_snapshot.py --check
 uv run pytest --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term # CI floor 83%
 ```
 

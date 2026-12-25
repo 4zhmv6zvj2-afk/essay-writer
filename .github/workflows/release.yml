@@ -173,7 +173,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sdist"
           tar xzf "$GITHUB_WORKSPACE"/dist/*.tar.gz -C "$RUNNER_TEMP/sdist" --strip-components=1
           cd "$RUNNER_TEMP/sdist"
-          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json .gitignore; do
+          for required in tests/conftest.py tests/helpers.py tests/pty_support.py tests/fixtures tests/snapshots/prompts.json tests/snapshots/mcp_schemas.json .gitignore; do
             test -e "$required" || { echo "the sdist is missing $required"; exit 1; }
           done
           # The suite asks git for HEAD and for the tracked file list, and an

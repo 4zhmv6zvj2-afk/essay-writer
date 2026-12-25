@@ -1,7 +1,9 @@
 """Bootstrap an uploaded copy before the console script exists.
 
-The bootstrap installs the hash-pinned runtime requirements first, then this
-project with --no-deps; a hash mismatch or network failure stops the install.
+The bootstrap installs the hash-pinned build and runtime requirements
+(requirements-build.txt and requirements-runtime.txt) first, then this
+project with --no-deps --no-build-isolation; a hash mismatch or network
+failure stops the install.
 The bootstrap module picks the interpreter before the package is imported:
 an existing Python 3.12+, a good project .venv, an explicit --python, or a
 project-local 3.15 installed with uv after the operator consents with
