@@ -85,6 +85,15 @@ def record_grounding_provenance(
         if claim_check_items and manuscript.ir_sha256
         else None
     )
+    clear_sha = (
+        manuscript.ir_sha256
+        if (
+            (untrusted or quarantined)
+            and manuscript.ir_sha256
+            and (draft_verdicts_payload is None or draft_claim_checks_payload is None)
+        )
+        else ""
+    )
     if has_visual:
         provenance_store.record_decision_provenance_run(
             resolved_dir,
@@ -93,6 +102,7 @@ def record_grounding_provenance(
             fallback_hops=visual_hops,
             draft_source_verdicts=(None if has_text else draft_verdicts_payload),
             draft_claim_checks=(None if has_text else draft_claim_checks_payload),
+            clear_ir_sha256=("" if has_text else clear_sha),
             is_archived=False,
             essay_id=essay_id,
         )
@@ -104,17 +114,19 @@ def record_grounding_provenance(
             fallback_hops=text_hops,
             draft_source_verdicts=draft_verdicts_payload,
             draft_claim_checks=draft_claim_checks_payload,
+            clear_ir_sha256=clear_sha,
             is_archived=False,
             essay_id=essay_id,
         )
     elif not has_visual and (
-        draft_verdicts_payload is not None or draft_claim_checks_payload is not None
+        draft_verdicts_payload is not None or draft_claim_checks_payload is not None or clear_sha
     ):
         provenance_store.record_decision_source_verdicts(
             resolved_dir,
             ir_sha256=manuscript.ir_sha256,
             verdicts_by_source=verdicts_by_source,
             draft_claim_checks=draft_claim_checks_payload,
+            clear_ir_sha256=clear_sha,
             is_archived=False,
             essay_id=essay_id,
         )

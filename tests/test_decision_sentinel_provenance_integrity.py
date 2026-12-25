@@ -614,3 +614,187 @@ def test_rerank_scrubs_candidate_fields_and_fails_closed_on_sentinel(
         "\u202e",
     ):
         assert forbidden not in payload
+
+
+def test_full_draft_sentinel_quarantine_clears_stale_same_ir_provenance(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_AUDIT", "1")
+    monkeypatch.setenv("GEMINI_API_KEY", _fake_gem_key("StaleClear"))
+    monkeypatch.setenv("ESSAY_WRITER_DECISION_PROVIDER", "gemini")
+
+    cat = _make_catalog("S1")
+    sec = parse_section_markdown(
+        section_id="sec-1",
+        heading="Analysis",
+        body_markdown="Bus speeds rose twelve percent on central corridors [@S1, p. 4].",
+    )
+    ms = ManuscriptIR(
+        sequence_id="URB9985-1",
+        revision=1,
+        contract_sha256="a" * 64,
+        evidence_sha256=cat.catalog_sha256,
+        title="Stale Clear",
+        sections=(sec,),
+    )
+    s1_sid = sec.paragraphs[0][0].sentence_id
+
+    # 1. Seed stale verdicts + claim checks for ms.ir_sha256, then quarantine all claims live.
+    d_same = tmp_path / "stale_same_ir"
+    d_same.mkdir()
+    provenance_store.record_decision_source_verdicts(
+        d_same,
+        ir_sha256=ms.ir_sha256,
+        verdicts_by_source={"S1": {"supported": 1}},
+        draft_claim_checks={
+            "ir_sha256": ms.ir_sha256,
+            "items": [
+                {
+                    "section_id": "sec-1",
+                    "sentence_id": s1_sid,
+                    "source_ids": ["S1"],
+                    "verdict": "supported",
+                    "lane": "text",
+                }
+            ],
+        },
+    )
+
+    def fake_flagged(_u: str, **kw: Any) -> safe_url.Response:
+        body = json.loads(kw["data"].decode("utf-8"))
+        ans = {
+            qid: (
+                {"probability": 0.93}
+                if qid == "prompt_injection_detected"
+                else (
+                    {"choice": "supported"} if spec["type"] == "choice" else {"probability": 0.05}
+                )
+            )
+            for qid, spec in body["questions"].items()
+        }
+        return _resp({"answers": ans})
+
+    monkeypatch.setattr(safe_url, "open_url", fake_flagged)
+    res_same = claim_audit.audit_draft_grounding(
+        "URB9985-1",
+        ms,
+        evidence=cat,
+        source_texts_by_id={"S1": "[p. 4]\nBus speeds rose 12 percent."},
+        cache_dir=d_same,
+        enable_visual_lane=False,
+    )
+    assert res_same.untrusted_source_warnings == ("S1",)
+    _runs, verdicts_after, checks_after = provenance_store.read_provenance_state(d_same)
+    assert verdicts_after is None
+    assert checks_after is None
+
+    # 2. Unrelated ir_sha256 MUST NOT be cleared.
+    audit_cache.reset_audit_cache_for_tests()
+    other_sha = "f" * 64
+    d_other = tmp_path / "stale_other_ir"
+    d_other.mkdir()
+    provenance_store.record_decision_source_verdicts(
+        d_other,
+        ir_sha256=other_sha,
+        verdicts_by_source={"S1": {"supported": 1}},
+        draft_claim_checks={
+            "ir_sha256": other_sha,
+            "items": [
+                {
+                    "section_id": "sec-1",
+                    "sentence_id": s1_sid,
+                    "source_ids": ["S1"],
+                    "verdict": "supported",
+                    "lane": "text",
+                }
+            ],
+        },
+    )
+    claim_audit.audit_draft_grounding(
+        "URB9985-2",
+        ms,
+        evidence=cat,
+        source_texts_by_id={"S1": "[p. 4]\nBus speeds rose 12 percent."},
+        cache_dir=d_other,
+        enable_visual_lane=False,
+    )
+    _runs2, verdicts_other, checks_other = provenance_store.read_provenance_state(d_other)
+    assert verdicts_other is not None and verdicts_other["ir_sha256"] == other_sha
+    assert checks_other is not None and checks_other["ir_sha256"] == other_sha
+
+    # 3. Cached-only run (zero live providers called) with flagged sentinel warning clears same IR.
+    audit_cache.reset_audit_cache_for_tests()
+    d_cached = tmp_path / "stale_cached_only"
+    d_cached.mkdir()
+    provenance_store.record_decision_source_verdicts(
+        d_cached,
+        ir_sha256=ms.ir_sha256,
+        verdicts_by_source={"S1": {"supported": 1}},
+        draft_claim_checks={
+            "ir_sha256": ms.ir_sha256,
+            "items": [
+                {
+                    "section_id": "sec-1",
+                    "sentence_id": s1_sid,
+                    "source_ids": ["S1"],
+                    "verdict": "supported",
+                    "lane": "text",
+                }
+            ],
+        },
+    )
+    # First seed a clean cache entry, then mark sentinel flagged and rerun with zero HTTP calls.
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda _u, **kw: _resp(
+            {
+                "answers": {
+                    qid: (
+                        {"probability": 0.01}
+                        if qid == "prompt_injection_detected"
+                        else (
+                            {"choice": "supported"}
+                            if spec["type"] == "choice"
+                            else {"probability": 0.05}
+                        )
+                    )
+                    for qid, spec in json.loads(kw["data"].decode("utf-8"))["questions"].items()
+                }
+            }
+        ),
+    )
+    claim_audit.audit_draft_grounding(
+        "URB9985-3",
+        ms,
+        evidence=cat,
+        source_texts_by_id={"S1": "[p. 4]\nBus speeds rose 12 percent."},
+        cache_dir=d_cached,
+        enable_visual_lane=False,
+    )
+    cache_file = d_cached / audit_cache.AUDIT_CACHE_FILENAME
+    doc = json.loads(cache_file.read_text(encoding="utf-8"))
+    for s_entry in doc["sentinel"]["entries"].values():
+        s_entry["flagged"] = True
+    cache_file.write_text(json.dumps(doc), encoding="utf-8")
+    audit_cache.reset_audit_cache_for_tests()
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("expected cache hit only")),
+    )
+    res_cached = claim_audit.audit_draft_grounding(
+        "URB9985-3",
+        ms,
+        evidence=cat,
+        source_texts_by_id={"S1": "[p. 4]\nBus speeds rose 12 percent."},
+        cache_dir=d_cached,
+        enable_visual_lane=False,
+    )
+    assert res_cached.untrusted_source_warnings == ("S1",)
+    _runs3, verdicts_c, checks_c = provenance_store.read_provenance_state(d_cached)
+    assert verdicts_c is None
+    assert checks_c is None

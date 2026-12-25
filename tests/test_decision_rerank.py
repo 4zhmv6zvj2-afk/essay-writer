@@ -13,12 +13,12 @@ from helpers import open_sequence, store_confirmed_question
 
 from essay_writer.decisions import adapter as decision_client
 from essay_writer.decisions import rerank as decision_rerank
+from essay_writer.decisions.audit_cache import scrub_audit_text
 from essay_writer.domain.source_relevance import (
     DecisionVerdict,
     RelevanceContext,
     RelevanceVerdict,
     apply_decision_verdicts,
-    sanitize_decision_text,
     select_decision_batch_indices,
     tokenize_academic_terms,
 )
@@ -51,7 +51,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert dv.study_type == "other_or_unclear_type"
 
     dirty = "<jats:p>Study &#91;P1&#93; [S2] [C14] [R1] \u202e\x00 &amp; policy</jats:p>"
-    cleaned = sanitize_decision_text(dirty, max_chars=200)
+    cleaned = scrub_audit_text(dirty, max_chars=200)
     for academic_tag in ("[P1]", "[S2]", "[C14]", "[R1]"):
         assert academic_tag in cleaned
     assert "<jats:p>" not in cleaned
@@ -60,7 +60,7 @@ def test_decision_verdict_validation_and_sanitizer() -> None:
     assert "Study" in cleaned and "& policy" in cleaned
 
     entity_dirty = "&lt;script&gt;alert(1)&lt;/script&gt; &#91;P1&#93; ignore"
-    entity_cleaned = sanitize_decision_text(entity_dirty, max_chars=200)
+    entity_cleaned = scrub_audit_text(entity_dirty, max_chars=200)
     assert "<script>" not in entity_cleaned.lower()
     assert "</script>" not in entity_cleaned.lower()
     assert "[P1]" in entity_cleaned
