@@ -2500,3 +2500,398 @@ def test_sources_view_pdf_page_map_dedup_lru_cache_invalidation_and_size_cap(
     by_over = {c.source_id: c for c in state_over.payload.sources}
     assert dict(by_over["S1"].pdf_page_index_map) == {}
     assert by_over["S1"].pdf_total_pages is None
+
+
+def test_compiled_sources_html_popover_disclosure_locale_stepper_and_loop_contrast(
+    tmp_path: Path,
+) -> None:
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    # Item 1: Proof popover CSS dismissal override rules.
+    assert ".verify-proof-wrap" in decoded
+    assert "data-dismissed" in decoded
+    assert ":hover" in decoded
+    assert ":focus-within" in decoded
+
+    # Item 5a: Localized Hide copy present in compiled bundle.
+    for copy in (
+        "Hide ${",
+        "隱藏 ",
+        "隐藏 ",
+        "checked plan claim",
+        "checked draft claim",
+        "checked PDF page claim",
+    ):
+        assert copy in decoded, f"Missing disclosure toggle copy in sources.html: {copy}"
+
+    # Item 7: Container-aware narrow (<= 560px) vertical workflow stepper with progressive fallback.
+    assert "container-type:inline-size" in css
+    assert re.search(r"@container\s*\(max-width:\s*560px\)", css) is not None
+    assert re.search(r"@supports\s+not\s*\(container-type:\s*inline-size\)", css) is not None
+    assert re.search(r"@media\s*\(max-width:\s*560px\)", css) is not None
+    for attr, value, order in (
+        ("data-node-id", "you", 1),
+        ("data-edge-id", "you_to_writer", 2),
+        ("data-node-id", "writer", 3),
+        ("data-edge-id", "writer_to_fact_check", 4),
+        ("data-node-id", "fact_check", 5),
+        ("data-edge-id", "fact_check_to_reviewer", 6),
+        ("data-node-id", "reviewer", 7),
+        ("data-edge-id", "reviewer_to_writer", 8),
+        ("data-edge-id", "reviewer_to_final", 9),
+        ("data-node-id", "final", 10),
+    ):
+        assert (
+            re.search(rf"""\[{attr}=["']?{value}["']?\]\{{order:{order}\}}""", css) is not None
+        ), f"Missing vertical stepper order rule for [{attr}={value}] {{order:{order}}}"
+
+    # Item 8: Dark mode review-loop arc contrast without overriding tone strokes.
+    assert (
+        re.search(r"""\[data-theme=["']?dark["']?\]\s*\.flow-edge-path-inactive""", css) is not None
+    )
+    assert ".flow-edge-path-loop" in css
+    assert "stroke-width:2.25" in css
+    assert "opacity:.75" in css
+    assert "opacity:.88" in css
+
+    # Behavioral verification against the compiled <script> inside sources.html.
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        return
+    script_match = re.search(r"(?is)<script>(.*?)</script>", html)
+    assert script_match is not None
+    bundle_js = tmp_path / "sources_bundle.js"
+    bundle_js.write_text(script_match.group(1), encoding="utf-8")
+
+    harness = r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const scriptSrc = fs.readFileSync(process.argv[1], "utf8");
+class NodeBase {
+  constructor(tag, text = "") {
+    this.nodeType = tag === "#text" ? 3 : 1;
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.parentNode = null;
+    this.attrs = new Map();
+    this.dataset = {};
+    this.listeners = new Map();
+    this.style = { colorScheme: "", setProperty() {}, removeProperty() {} };
+    this.hidden = false;
+    this.disabled = false;
+    this.tabIndex = 0;
+    this.type = "";
+    this.value = "";
+    this.title = "";
+    this.open = false;
+    this.rows = 0;
+    this.placeholder = "";
+    this.selected = false;
+    this.checked = false;
+    this._hovered = false;
+    this.scrollWidth = 0;
+    this.clientWidth = 460;
+    this.offsetWidth = 100;
+    this.offsetHeight = 40;
+    this.scrollHeight = 40;
+    this.classList = {
+      add: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); this.className = [...s].join(" "); },
+      remove: (...cs) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); this.className = [...s].join(" "); },
+      toggle: (c, force) => { const s = new Set(this.className.split(/\s+/).filter(Boolean)); const has = force !== undefined ? !!force : !s.has(c); if (has) s.add(c); else s.delete(c); this.className = [...s].join(" "); return has; },
+      contains: (c) => this.className.split(/\s+/).filter(Boolean).includes(c),
+    };
+  }
+  get childNodes() { return this.children; }
+  get textContent() { return this._text + this.children.map((c) => c.textContent).join(""); }
+  set textContent(v) { this._text = String(v ?? ""); this.children = []; }
+  get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
+  appendChild(child) { child.parentNode = this; this.children.push(child); return child; }
+  remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } }
+  setAttribute(k, v) { this.attrs.set(k, String(v)); if (k === "id") this.id = String(v); if (k === "class") this.className = String(v); if (k.startsWith("data-")) { this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = String(v); } }
+  getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+  hasAttribute(k) { return this.attrs.has(k); }
+  contains(n) { return n === this || this.children.some((c) => c.contains(n)); }
+  addEventListener(t, fn) { if (!this.listeners.has(t)) this.listeners.set(t, []); this.listeners.get(t).push(fn); }
+  removeEventListener() {}
+  dispatch(t, ev = {}) {
+    const event = { type: t, target: this, currentTarget: this, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev };
+    let cur = this;
+    while (cur) { event.currentTarget = cur; for (const fn of (cur.listeners.get(t) || []).slice()) fn(event); cur = cur.parentNode; }
+    return event;
+  }
+  focus() { doc.activeElement = this; }
+  click() { this.dispatch("click"); }
+  getBoundingClientRect() { return { top: 0, bottom: 20, left: 0, right: 100, width: 100, height: 20 }; }
+  matches(sel) {
+    if (sel === ":hover") return this._hovered;
+    if (sel === ":focus-within") return this.contains(doc.activeElement);
+    const parts = sel.match(/#[a-zA-Z0-9_-]+|\[[^\]]+\]|\.[a-zA-Z0-9_-]+|^[a-zA-Z0-9]+/g);
+    if (!parts || parts.length === 0) return false;
+    for (const part of parts) {
+      if (part.startsWith("#")) { if (this.id !== part.slice(1)) return false; }
+      else if (part.startsWith(".")) { if (!this.classList.contains(part.slice(1))) return false; }
+      else if (part.startsWith("[")) {
+        const m = part.match(/^\[([a-zA-Z0-9_-]+)(?:="([^"]*)")?\]$/);
+        if (!m) return false;
+        const val = m[1].startsWith("data-") ? this.dataset[m[1].slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] : this.getAttribute(m[1]);
+        if (m[2] !== undefined ? val !== m[2] : (val === undefined || val === null)) return false;
+      } else { if (this.tagName !== part.toUpperCase()) return false; }
+    }
+    return true;
+  }
+  closest(sel) { let c = this; while (c) { if (c.nodeType === 1 && c.matches(sel)) return c; c = c.parentNode; } return null; }
+  querySelectorAll(sel) { const o = []; const w = (n) => { for (const c of n.children) { if (c.nodeType === 1 && c.matches(sel)) o.push(c); w(c); } }; w(this); return o; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+const byId = new Map();
+const makeEl = (id, tag) => { const n = new NodeBase(tag); n.id = id; byId.set(id, n); return n; };
+const rootEl = new NodeBase("html"); rootEl.lang = "en";
+const bodyEl = new NodeBase("body"); rootEl.appendChild(bodyEl);
+const labelProject = new NodeBase("label"); const labelVersion = new NodeBase("label");
+const projectSelect = makeEl("project-select", "select");
+const versionSelectWrap = makeEl("version-select-wrap", "div");
+const versionSelect = makeEl("version-select", "select");
+const refreshBtn = makeEl("refresh-btn", "button");
+const tabRow = makeEl("tab-row", "div");
+const tabProgress = makeEl("tab-progress", "button");
+const tabSources = makeEl("tab-sources", "button");
+const tabWritingSheet = makeEl("tab-writing-sheet", "button");
+const tabDraft = makeEl("tab-draft", "button");
+const filterRow = makeEl("filter-row", "nav");
+const noticeBar = makeEl("notice-bar", "div"); noticeBar.hidden = true;
+const content = makeEl("content", "main");
+const srLive = makeEl("sr-live", "div");
+for (const n of [labelProject, labelVersion, projectSelect, versionSelectWrap, versionSelect, refreshBtn, tabRow, tabProgress, tabSources, tabWritingSheet, tabDraft, filterRow, noticeBar, content, srLive]) bodyEl.appendChild(n);
+const docListeners = new Map();
+const doc = {
+  documentElement: rootEl, body: bodyEl, title: "", activeElement: bodyEl,
+  createElement: (t) => new NodeBase(t), createElementNS: (_ns, t) => new NodeBase(t), createTextNode: (t) => new NodeBase("#text", t),
+  getElementById: (id) => byId.get(id) || null,
+  querySelector: (s) => s === 'label[for="project-select"]' ? labelProject : s === 'label[for="version-select"]' ? labelVersion : rootEl.querySelector(s),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener: (t, fn) => { if (!docListeners.has(t)) docListeners.set(t, []); docListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  dispatch: (t, ev = {}) => { const e = { type: t, target: doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, ...ev }; for (const fn of (docListeners.get(t) || []).slice()) fn(e); return e; },
+};
+const winListeners = new Map();
+let toolHandler = () => ({ isError: true, content: [] });
+const win = {
+  document: doc, innerWidth: 460, innerHeight: 800, setTimeout, clearTimeout,
+  requestAnimationFrame: (cb) => setTimeout(cb, 0),
+  cancelAnimationFrame: clearTimeout,
+  scrollBy() {},
+  addEventListener: (t, fn) => { if (!winListeners.has(t)) winListeners.set(t, []); winListeners.get(t).push(fn); },
+  removeEventListener: () => {},
+  parent: null,
+  Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase,
+};
+const deliverMessage = (data) => { for (const fn of (winListeners.get("message") || []).slice()) fn({ data, source: hostWin }); };
+const hostWin = {
+  postMessage: (msg) => {
+    if (msg && msg.method === "ui/initialize") {
+      setImmediate(() => deliverMessage({
+        jsonrpc: "2.0", id: msg.id,
+        result: { protocolVersion: msg.params.protocolVersion, hostInfo: { name: "test-host", version: "1.0" }, hostCapabilities: {}, hostContext: { locale: "zh-HK", theme: "dark" } },
+      }));
+    } else if (msg && msg.method === "tools/call") {
+      const resp = toolHandler(msg.params.name, msg.params.arguments);
+      setImmediate(() => deliverMessage({ jsonrpc: "2.0", id: msg.id, result: resp }));
+    }
+  },
+};
+win.parent = hostWin;
+const sandbox = {
+  window: win, document: doc, navigator: {}, Node: NodeBase, HTMLElement: NodeBase, HTMLInputElement: NodeBase, HTMLTextAreaElement: NodeBase, HTMLButtonElement: NodeBase, HTMLSelectElement: NodeBase, InputEvent: class InputEvent {},
+  console: { log() {}, warn() {}, error() {}, debug() {} },
+  setTimeout, clearTimeout,
+  requestAnimationFrame: win.requestAnimationFrame,
+  cancelAnimationFrame: win.cancelAnimationFrame,
+  URL, Object, Array, Map, Set, Promise, RegExp, JSON, Math, Date, Number, String, Boolean, Error, TypeError, Symbol, WeakMap, WeakSet, parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, decodeURIComponent, queueMicrotask,
+  ResizeObserver: class { observe() {} disconnect() {} },
+};
+const waitFor = async (predicate, label, timeoutMs = 5000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.fail(`Timed out after ${timeoutMs}ms waiting for: ${label}`);
+};
+(async () => {
+  // Item 6: Pre-hydration locale from ui/initialize (zh-HK).
+  vm.runInNewContext(scriptSrc, sandbox);
+  await waitFor(
+    () => rootEl.lang === "zh-HK" && tabProgress.textContent === "進度與審閱" && !noticeBar.hidden,
+    "zh-HK pre-hydration locale and noticeBar visible after failed initial fetch",
+  );
+  assert.equal(rootEl.lang, "zh-HK");
+  assert.equal(tabProgress.textContent, "進度與審閱");
+  assert.equal(noticeBar.hidden, false);
+
+  // Item 6: Pre-hydration host-context-changed locale (zh-CN).
+  deliverMessage({ jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { locale: "zh-CN" } });
+  await waitFor(
+    () => rootEl.lang === "zh-CN" && tabProgress.textContent === "进度与审阅",
+    "zh-CN pre-hydration locale from host-context-changed",
+  );
+  assert.equal(rootEl.lang, "zh-CN");
+  assert.equal(tabProgress.textContent, "进度与审阅");
+
+  // Item 3: switchTab clears tab-scoped notice-bar.
+  tabSources.click();
+  await waitFor(
+    () => noticeBar.hidden && noticeBar.textContent === "",
+    "noticeBar cleared on tab switch",
+  );
+  assert.equal(noticeBar.hidden, true);
+  assert.equal(noticeBar.textContent, "");
+
+  toolHandler = (name) => {
+    if (name === "essay_ui_writing_sheet") {
+      return {
+        isError: false,
+        structuredContent: {
+          schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Policy",
+          phase: "MICRO_SHEET_AND_DRAFTING", read_only: false, plan_approved: true, can_edit: true,
+          writing_sheet_status: "pending", target_words: 1000,
+          points: [{ section_id: "sec-1", heading: "Intro", target_words: 200, goal: "Frame.", sources: [], note_text: "", word_count: 0 }],
+        },
+      };
+    }
+    return { isError: false, structuredContent: {} };
+  };
+  deliverMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result",
+    params: {
+      structuredContent: {
+        schema_version: 1, ui_language: "en", active_essay_id: "URB7010-1", essay_title: "Urban Policy",
+        phase: "MICRO_SHEET_AND_DRAFTING",
+        projects: [{ essay_id: "URB7010-1", module: "URB7010", title: "Urban Policy", phase: "MICRO_SHEET_AND_DRAFTING", version_archived: false, status_label: "Current", read_only: false }],
+        counts: { total: 1, cited: 1, planned: 0, unused: 0, retracted: 0, missing_pdf: 0 },
+        sources: [{
+          source_id: "S1", status: "cited", retracted: false, missing_pdf: false,
+          title: "Urban Heat", short_citation: "Smith (2020)",
+          draft_citations: [{ section_id: "sec-1", section_heading: "Intro", text: "Claim.", kind: "sentence" }],
+          verification_status: "review_flagged",
+          review_notes: [{ section_id: "sec-1", severity: "advisory", essay_claim: "Claim." }],
+        }],
+        activity: {
+          schema_version: 1, ui_language: "en",
+          roles: [{ role_id: "fact_check", label: "Fact Check", status_label: "Issues found", tone: "warn", step_count: 1 }],
+          flow_edges: [], events: [],
+          readiness: { is_ready: false, headline: "Draft in progress", status_label: "Drafting", tone: "neutral", deliverables: [] },
+          decision_checks: {
+            claim_check: {
+              stage_id: "claim_check", checked_count: 1, issue_count: 1,
+              pills: [{ label: "Goes further than paper", count: 1, tone: "warn" }],
+              items: [{ status_label: "Goes further than paper", tone: "warn", source_label: "Smith (2020)", claim_text: "Claim.", source_quote: "Quote." }],
+            },
+          },
+        },
+      },
+    },
+  });
+  await waitFor(
+    () => rootEl.lang === "en" && content.querySelector(".verify-proof-wrap") !== null,
+    "hydrated English sources view with verify-proof-wrap",
+  );
+  assert.equal(rootEl.lang, "en");
+
+  // Item 1: Hovered proof popover Escape dismissal with focus on body.
+  const verifyWrap = content.querySelector(".verify-proof-wrap");
+  const verifyBtn = verifyWrap.querySelector(".verify-pill-btn");
+  verifyWrap._hovered = true;
+  verifyWrap.dispatch("mouseenter");
+  assert.equal(verifyBtn.getAttribute("aria-expanded"), "true");
+  doc.activeElement = bodyEl;
+  doc.dispatch("keydown", { key: "Escape" });
+  assert.equal(verifyWrap.dataset.dismissed, "true");
+  assert.equal(verifyBtn.getAttribute("aria-expanded"), "false");
+  verifyWrap._hovered = false;
+  verifyWrap.dispatch("mouseleave");
+  assert.equal(verifyWrap.dataset.dismissed, undefined);
+
+  // Item 5a: Decision check disclosure toggles Show / Hide summary text with no aria-expanded.
+  tabProgress.click();
+  await waitFor(
+    () => content.querySelector('[data-node-id="fact_check"]') !== null,
+    "fact_check node rendered on Progress tab",
+  );
+  content.querySelector('[data-node-id="fact_check"]').click();
+  await waitFor(
+    () => content.querySelector("details") !== null,
+    "decision check details rendered for fact_check",
+  );
+  const details = content.querySelector("details");
+  const summary = details.querySelector("summary");
+  assert.equal(details.open, true);
+  assert.equal(summary.textContent, "Hide 1 checked draft claim");
+  assert.equal(summary.getAttribute("aria-expanded"), null);
+  details.open = false;
+  details.dispatch("toggle");
+  assert.equal(summary.textContent, "Show 1 checked draft claim");
+
+  // Item 2 & Item 4: Global Save Notes label, Skip confirm strip, Escape focus restore, tab reset.
+  tabWritingSheet.click();
+  await waitFor(
+    () => content.querySelectorAll("button").some((b) => b.textContent === "Save Notes"),
+    "Writing Sheet Save Notes button rendered",
+  );
+  const allBtns = content.querySelectorAll("button");
+  assert.ok(allBtns.some((b) => b.textContent === "Save Notes"));
+  allBtns.find((b) => b.dataset.focusKey === "ws-skip-btn").click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip opened",
+  );
+  assert.ok(content.querySelector("#ws-skip-confirm"));
+  doc.dispatch("keydown", { key: "Escape" });
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") === null && doc.activeElement.dataset.focusKey === "ws-skip-btn",
+    "ws-skip-confirm closed on Escape and focus restored to ws-skip-btn",
+  );
+  assert.equal(content.querySelector("#ws-skip-confirm"), null);
+  assert.equal(doc.activeElement.dataset.focusKey, "ws-skip-btn");
+  content.querySelectorAll("button").find((b) => b.dataset.focusKey === "ws-skip-btn").click();
+  await waitFor(
+    () => content.querySelector("#ws-skip-confirm") !== null,
+    "ws-skip-confirm strip reopened",
+  );
+  assert.ok(content.querySelector("#ws-skip-confirm"));
+  tabSources.click();
+  await waitFor(
+    () => content.querySelector(".verify-proof-wrap") !== null,
+    "switched to Sources tab",
+  );
+  tabWritingSheet.click();
+  await waitFor(
+    () => content.querySelectorAll("button").some((b) => b.dataset.focusKey === "ws-skip-btn"),
+    "returned to Writing Sheet tab",
+  );
+  assert.equal(content.querySelector("#ws-skip-confirm"), null);
+})().catch((err) => { console.error(err); process.exit(1); });
+"""
+    proc = subprocess.run(
+        [node_bin, "-e", harness, str(bundle_js)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"Compiled bundle check failed:\n{proc.stderr}\n{proc.stdout}"

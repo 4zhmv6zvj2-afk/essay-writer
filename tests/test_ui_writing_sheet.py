@@ -1366,3 +1366,189 @@ def test_writing_sheet_rejects_invisible_unicode_and_windows_junctions(
     assert res_dir_junc.is_error is True
     assert res_dir_junc.structured_content is not None
     assert res_dir_junc.structured_content["error_code"] == "invalid-input"
+
+
+def test_writing_sheet_skip_confirm_save_notes_and_cjk_word_count_contract(tmp_path: Path) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    repo = Path(__file__).resolve().parents[1]
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+
+    # Item 2: Inline Skip confirmation strip tokens, ARIA, and trilingual copy.
+    for token in (
+        "ws-skip-confirm",
+        "ws-skip-btn",
+        "ws-skip-confirm-btn",
+        "ws-skip-cancel-btn",
+        "Skip writing sheet?",
+        "略過寫作表？",
+        "跳过写作表？",
+        "Confirm skip",
+        "確認略過",
+        "确认跳过",
+    ):
+        assert token in decoded, f"Missing Skip confirm token in sources.html: {token}"
+
+    # Item 4: Global view save button label ("Save Notes").
+    for label in ("Save Notes", "儲存筆記", "保存笔记"):
+        assert label in decoded, f"Missing Save Notes copy in sources.html: {label}"
+
+    # Item 2, 4, 6 runtime checks via Node + esbuild when available.
+    node_bin = shutil.which("node")
+    esbuild_dir = repo / "ui" / "sources" / "node_modules" / "esbuild"
+    if node_bin is None or not esbuild_dir.exists():
+        return
+
+    outdir = tmp_path / "ws_bundle"
+    script = f"""
+const assert = require("node:assert/strict");
+const esbuild = require({str(esbuild_dir)!r});
+esbuild.buildSync({{
+  entryPoints: [
+    {str(repo / "ui" / "sources" / "src" / "i18n.ts")!r},
+    {str(repo / "ui" / "sources" / "src" / "writing_sheet.ts")!r},
+  ],
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  outdir: {str(outdir)!r},
+  outExtension: {{ ".js": ".cjs" }},
+  logLevel: "silent",
+}});
+const i18n = require({str(outdir / "i18n.cjs")!r});
+const ws = require({str(outdir / "writing_sheet.cjs")!r});
+
+// Minimal DOM shim for renderWritingSheetTab
+class FakeNode {{
+  constructor(tag, text = "") {{
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this.textContent = text;
+    this.children = [];
+    this.attrs = new Map();
+    this.dataset = {{}};
+    this.listeners = new Map();
+    this.disabled = false;
+    this.hidden = false;
+    this.type = "";
+    this.value = "";
+    this.rows = 0;
+    this.title = "";
+    this.placeholder = "";
+  }}
+  appendChild(child) {{ this.children.push(child); return child; }}
+  setAttribute(k, v) {{ this.attrs.set(k, String(v)); }}
+  getAttribute(k) {{ return this.attrs.get(k) ?? null; }}
+  addEventListener(type, fn) {{
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }}
+  click() {{ for (const fn of this.listeners.get("click") || []) fn({{}}); }}
+  findAll(pred, acc = []) {{
+    if (pred(this)) acc.push(this);
+    for (const c of this.children) if (c instanceof FakeNode) c.findAll(pred, acc);
+    return acc;
+  }}
+}}
+global.document = {{
+  createElement: (tag) => new FakeNode(tag),
+  createTextNode: (text) => new FakeNode("#text", text),
+}};
+
+// Item 6: Chinese word-count copy uses 字詞 / 字词 instead of bare 字.
+assert.equal(i18n.fmtWsWordCount("zh-HK", 42), "42 字詞");
+assert.equal(i18n.fmtWsWordCount("zh-CN", 42), "42 字词");
+assert.equal(i18n.fmtWsTargetWords("zh-HK", 2000), "約 2,000 字詞");
+assert.equal(i18n.fmtWsTargetWords("zh-CN", 2000), "约 2,000 字词");
+assert.equal(i18n.fmtWsMetaSummary("zh-HK", 3, 2000), "3 個要點 · 約 2,000 字詞");
+assert.equal(i18n.fmtWsMetaSummary("zh-CN", 3, 2000), "3 个要点 · 约 2,000 字词");
+
+const payload = {{
+  schema_version: 1,
+  ui_language: "en",
+  active_essay_id: "URB7010-1",
+  essay_title: "Urban Policy",
+  phase: "MICRO_SHEET_AND_DRAFTING",
+  read_only: false,
+  plan_approved: true,
+  can_edit: true,
+  writing_sheet_status: "pending",
+  recommended_points: 1,
+  target_words: 1000,
+  has_draft: false,
+  saved_note_count: 0,
+  total_note_words: 0,
+  points: [{{
+    section_id: "sec-1",
+    heading: "Intro",
+    heading_subtitle: "",
+    target_words: 200,
+    goal: "Frame the problem.",
+    sources: [],
+    note_text: "",
+    word_count: 0,
+  }}],
+  empty_reason: null,
+}};
+
+let toggled = null;
+let confirmed = false;
+const resGlobal = ws.renderWritingSheetTab({{
+  lang: "en",
+  payload,
+  draftNotes: new Map(),
+  openExcerptByPoint: new Map(),
+  saveState: "idle",
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: false,
+  skipConfirmOpen: false,
+  onNoteInput: () => {{}},
+  onToggleSkipConfirm: (open) => {{ toggled = open; }},
+  onConfirmSkip: () => {{ confirmed = true; }},
+  onSaveAndDraft: () => {{}},
+}});
+const buttonsClosed = resGlobal.root.findAll((n) => n.tagName === "BUTTON");
+assert.ok(buttonsClosed.some((b) => b.textContent === "Save Notes"));
+const skipBtnClosed = buttonsClosed.find((b) => b.dataset.focusKey === "ws-skip-btn");
+assert.equal(skipBtnClosed.getAttribute("aria-expanded"), "false");
+assert.equal(resGlobal.root.findAll((n) => n.id === "ws-skip-confirm").length, 0);
+skipBtnClosed.click();
+assert.equal(toggled, true);
+
+const resOpen = ws.renderWritingSheetTab({{
+  lang: "en",
+  payload,
+  draftNotes: new Map(),
+  openExcerptByPoint: new Map(),
+  saveState: "idle",
+  isLoading: false,
+  isBusy: false,
+  canSendMessage: true,
+  skipConfirmOpen: true,
+  onNoteInput: () => {{}},
+  onToggleSkipConfirm: (open) => {{ toggled = open; }},
+  onConfirmSkip: () => {{ confirmed = true; }},
+  onSaveAndDraft: () => {{}},
+}});
+assert.ok(resOpen.root.findAll((n) => n.tagName === "BUTTON").some((b) => b.textContent === "Save & Start Drafting"));
+assert.equal(resOpen.root.findAll((n) => n.id === "ws-skip-confirm").length, 1);
+const confirmBtn = resOpen.root.findAll((n) => n.dataset.focusKey === "ws-skip-confirm-btn")[0];
+const cancelBtn = resOpen.root.findAll((n) => n.dataset.focusKey === "ws-skip-cancel-btn")[0];
+confirmBtn.click();
+assert.equal(confirmed, true);
+cancelBtn.click();
+assert.equal(toggled, false);
+"""
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Node WS runtime check failed:\n{proc.stderr}\n{proc.stdout}"

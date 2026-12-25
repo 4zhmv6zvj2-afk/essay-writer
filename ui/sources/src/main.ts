@@ -10,6 +10,7 @@ import {
   fmtDraftCitationKicker,
   fmtEdgeAriaLabel,
   fmtFromPaperLabel,
+  fmtHideCheckedItems,
   fmtMoreDraftCitations,
   fmtOpenWordAria,
   fmtRoundPillLabel,
@@ -414,6 +415,7 @@ let wsEssayId: string | null = null;
 let wsLoading = false;
 let wsBusy = false;
 let wsStale = false;
+let wsSkipConfirmOpen = false;
 let wsSaveState: SaveChipState = "idle";
 let wsLoadSeq = 0;
 let wsSaveSeq = 0;
@@ -905,7 +907,8 @@ function buildCheckStageRow(
   stage: DecisionCheckStageSummary,
   options: {
     essayId: string | null;
-    summaryLabel: string;
+    showSummaryLabel: string;
+    hideSummaryLabel: string;
     claimPrefix: string;
     showPaperQuote: boolean;
     autoOpen: boolean;
@@ -938,7 +941,11 @@ function buildCheckStageRow(
     if (shouldOpen) {
       details.open = true;
     }
-    const summary = el("summary", "details-summary", options.summaryLabel);
+    const summary = el(
+      "summary",
+      "details-summary",
+      shouldOpen ? options.hideSummaryLabel : options.showSummaryLabel,
+    );
     summary.dataset.focusKey = focusKey;
     summary.addEventListener("click", () => {
       pendingFocusKey = focusKey;
@@ -948,6 +955,7 @@ function buildCheckStageRow(
     });
     details.addEventListener("toggle", () => {
       checkStageOpenByEssay.set(openKey, details.open);
+      summary.textContent = details.open ? options.hideSummaryLabel : options.showSummaryLabel;
     });
     details.appendChild(summary);
     const list = el("div", "check-items-list");
@@ -1061,7 +1069,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.plan_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: fmtShowCheckedItems(currentLang, "plan_check", n),
+        showSummaryLabel: fmtShowCheckedItems(currentLang, "plan_check", n),
+        hideSummaryLabel: fmtHideCheckedItems(currentLang, "plan_check", n),
         claimPrefix: t(currentLang, "card.plannedClaim"),
         showPaperQuote: true,
         autoOpen: false,
@@ -1075,7 +1084,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.claim_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: fmtShowCheckedItems(currentLang, "claim_check", n),
+        showSummaryLabel: fmtShowCheckedItems(currentLang, "claim_check", n),
+        hideSummaryLabel: fmtHideCheckedItems(currentLang, "claim_check", n),
         claimPrefix: t(currentLang, "card.inYourDraft"),
         showPaperQuote: true,
         autoOpen: checks.claim_check.issue_count > 0,
@@ -1107,7 +1117,8 @@ function buildFactCheckScorecard(
     wrap.appendChild(
       buildCheckStageRow(checks.pdf_page_check, {
         essayId: payload.active_essay_id,
-        summaryLabel: fmtShowCheckedItems(currentLang, "pdf_page_check", n),
+        showSummaryLabel: fmtShowCheckedItems(currentLang, "pdf_page_check", n),
+        hideSummaryLabel: fmtHideCheckedItems(currentLang, "pdf_page_check", n),
         claimPrefix: t(currentLang, "card.inYourDraft"),
         showPaperQuote: false,
         autoOpen: false,
@@ -1545,16 +1556,36 @@ function buildVerificationControl(
   btn.appendChild(createChevron("verify-chevron", 12, 1.7));
   wrap.addEventListener("mouseenter", () => {
     alignProofPanel(wrap, panel);
+    if (wrap.dataset.dismissed !== "true") {
+      btn.setAttribute("aria-expanded", "true");
+    }
   });
   wrap.addEventListener("focusin", () => {
     alignProofPanel(wrap, panel);
+    if (wrap.dataset.dismissed !== "true") {
+      btn.setAttribute("aria-expanded", "true");
+    }
   });
   wrap.addEventListener("mouseleave", () => {
     delete wrap.dataset.dismissed;
+    if (wrap.dataset.pinned !== "true" && !wrap.contains(document.activeElement)) {
+      btn.setAttribute("aria-expanded", "false");
+    }
   });
   wrap.addEventListener("focusout", (event) => {
     if (!(event.relatedTarget instanceof Node) || !wrap.contains(event.relatedTarget)) {
       delete wrap.dataset.dismissed;
+      if (wrap.dataset.pinned !== "true") {
+        let isHovered = false;
+        try {
+          isHovered = wrap.matches(":hover");
+        } catch {
+          isHovered = false;
+        }
+        if (!isHovered) {
+          btn.setAttribute("aria-expanded", "false");
+        }
+      }
     }
   });
   btn.addEventListener("click", (event) => {
@@ -3559,6 +3590,7 @@ function resetWsForEssaySwitch(): void {
   wsSaveSeq += 1;
   wsLoading = false;
   wsStale = false;
+  wsSkipConfirmOpen = false;
   pendingDeferredRender = false;
   wsPayload = null;
   wsEssayId = null;
@@ -3823,6 +3855,7 @@ async function runWsSubmission(opts: WsSubmissionOptions): Promise<void> {
 }
 
 async function runWsSkip(): Promise<void> {
+  wsSkipConfirmOpen = false;
   return runWsSubmission({
     action: "skip",
     errorKey: "ws.skipError",
@@ -3840,6 +3873,7 @@ async function runWsSkip(): Promise<void> {
 }
 
 async function runWsSaveAndDraft(): Promise<void> {
+  wsSkipConfirmOpen = false;
   return runWsSubmission({
     action: "save",
     collectNotes: () => {
@@ -4433,8 +4467,10 @@ function render(): void {
   announceStatus("");
 
   if (activeTab === "writing_sheet") {
-    const shouldRestoreTrashFocus = Boolean(pendingFocusKey?.startsWith("trash-"));
-    if (!shouldRestoreTrashFocus) {
+    const shouldRestoreFocus = Boolean(
+      pendingFocusKey?.startsWith("trash-") || pendingFocusKey?.startsWith("ws-skip-"),
+    );
+    if (!shouldRestoreFocus) {
       pendingFocusKey = null;
     }
     if (currentPayload) {
@@ -4451,10 +4487,25 @@ function render(): void {
       saveState: wsSaveState,
       isLoading: wsLoading,
       isBusy: wsBusy,
+      canSendMessage,
+      skipConfirmOpen: wsSkipConfirmOpen,
       onNoteInput: () => {
         scheduleWsAutoSave();
       },
-      onSkip: () => {
+      onToggleSkipConfirm: (open) => {
+        if (wsBusy) {
+          return;
+        }
+        wsSkipConfirmOpen = open;
+        pendingFocusKey = open ? "ws-skip-cancel-btn" : "ws-skip-btn";
+        render();
+      },
+      onConfirmSkip: () => {
+        if (wsBusy) {
+          return;
+        }
+        wsSkipConfirmOpen = false;
+        pendingFocusKey = "ws-skip-btn";
         void runWsSkip();
       },
       onSaveAndDraft: () => {
@@ -4463,7 +4514,7 @@ function render(): void {
     });
     wsStatusChipEl = statusChipEl;
     contentEl.appendChild(root);
-    if (!(shouldRestoreTrashFocus && restorePendingFocus())) {
+    if (!(shouldRestoreFocus && restorePendingFocus())) {
       restoreActiveTextFocus(savedTextFocus);
     }
     return;
@@ -4703,29 +4754,51 @@ document.addEventListener("keydown", (event) => {
     render();
     return;
   }
+  if (activeTab === "writing_sheet" && wsSkipConfirmOpen && !wsBusy) {
+    event.preventDefault();
+    wsSkipConfirmOpen = false;
+    pendingFocusKey = "ws-skip-btn";
+    render();
+    return;
+  }
   if (activeTab === "draft" && draftSelectedKey !== null) {
     event.preventDefault();
     closeDraftDrawer();
     return;
   }
   const active = document.activeElement;
-  const activeWrap =
-    active instanceof HTMLElement
-      ? (active.closest(".verify-proof-wrap") as HTMLElement | null)
-      : null;
-  const hadPinned = document.querySelector('.verify-proof-wrap[data-pinned="true"]') !== null;
-  unpinAllProofPanels();
-  if (activeWrap) {
-    activeWrap.dataset.dismissed = "true";
-    const pillBtn = activeWrap.querySelector<HTMLElement>(".verify-pill-btn");
-    if (pillBtn) {
-      pillBtn.setAttribute("aria-expanded", "false");
-      if (active !== pillBtn) {
-        pillBtn.focus();
-      }
+  const proofWraps = document.querySelectorAll<HTMLElement>(".verify-proof-wrap");
+  let dismissedAnyProof = false;
+  for (const wrap of proofWraps) {
+    const isPinned = wrap.dataset.pinned === "true";
+    const pillBtn = wrap.querySelector<HTMLElement>(".verify-pill-btn");
+    const isExpanded = pillBtn?.getAttribute("aria-expanded") === "true";
+    const isActiveInside = active instanceof Node && wrap.contains(active);
+    let isHovered = false;
+    let isFocusWithin = false;
+    try {
+      isHovered = wrap.matches(":hover");
+    } catch {
+      isHovered = false;
     }
-    event.preventDefault();
-  } else if (hadPinned) {
+    try {
+      isFocusWithin = wrap.matches(":focus-within");
+    } catch {
+      isFocusWithin = isActiveInside;
+    }
+    if (isPinned || isHovered || isFocusWithin || isActiveInside || isExpanded) {
+      delete wrap.dataset.pinned;
+      wrap.dataset.dismissed = "true";
+      if (pillBtn) {
+        pillBtn.setAttribute("aria-expanded", "false");
+        if (isActiveInside && active !== pillBtn) {
+          pillBtn.focus();
+        }
+      }
+      dismissedAnyProof = true;
+    }
+  }
+  if (dismissedAnyProof) {
     event.preventDefault();
   }
 });
@@ -4779,6 +4852,12 @@ function switchTab(nextTab: TabKey): void {
   cancelDraftSearch();
   const prevTab = activeTab;
   activeTab = nextTab;
+  if (!trashInFlight) {
+    setNotice(null);
+  }
+  if (prevTab === "writing_sheet") {
+    wsSkipConfirmOpen = false;
+  }
   if (prevTab === "draft" && nextTab !== "draft") {
     void clearDraftModelContext();
   }
@@ -4856,6 +4935,7 @@ refreshBtn.addEventListener("click", () => {
     return;
   }
   resetTrashState();
+  wsSkipConfirmOpen = false;
   const targetEssay = selectedEssayId ?? currentPayload?.active_essay_id ?? undefined;
   void fetchSourcesState(targetEssay);
   if (activeTab === "writing_sheet") {
@@ -4939,6 +5019,14 @@ app.onhostcontextchanged = (ctx) => {
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
   }
+  if (ctx.locale && !currentPayload) {
+    const nextLang = normalizeUiLang(ctx.locale);
+    if (nextLang !== currentLang) {
+      currentLang = nextLang;
+      applyChromeI18n();
+      render();
+    }
+  }
 };
 
 async function start(): Promise<void> {
@@ -4951,6 +5039,10 @@ async function start(): Promise<void> {
     }
     if (ctx?.styles?.variables) {
       applyHostStyleVariables(ctx.styles.variables);
+    }
+    if (ctx?.locale && !currentPayload) {
+      currentLang = normalizeUiLang(ctx.locale);
+      applyChromeI18n();
     }
     canUpdateModelContext = Boolean(app.getHostCapabilities()?.updateModelContext);
     canSendMessage = Boolean(app.getHostCapabilities()?.message);
