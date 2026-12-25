@@ -175,9 +175,9 @@ def has_sqlite_sidecars(db_path: Path) -> bool:
 
 def refuse_symlink_sidecars(db_path: Path) -> None:
     for sidecar in sidecar_paths(db_path):
-        if is_link(sidecar):
-            raise OSError(f"{sidecar.name} cannot be a symlink.")
         try:
+            if is_link(sidecar):
+                raise OSError(f"{sidecar.name} cannot be a symlink.")
             st = sidecar.lstat()
         except FileNotFoundError:
             continue
@@ -218,16 +218,18 @@ def _copy_db_and_sidecars_to_temp(db_path: Path, tmp_dir: Path) -> Path:
     tmp_db = tmp_dir / db_path.name
     replace_bytes(tmp_db, db_path.read_bytes())
     for sidecar in sidecar_paths(db_path):
-        if is_link(sidecar):
-            raise OSError(f"{sidecar.name} cannot be a symlink.")
-        if not sidecar.is_file():
-            if sidecar in present:
-                raise _SidecarVanishedError(errno.ENOENT, sidecar.name, str(sidecar))
-            continue
+        reading = False
         try:
+            if is_link(sidecar):
+                raise OSError(f"{sidecar.name} cannot be a symlink.")
+            if not sidecar.is_file():
+                raise FileNotFoundError(errno.ENOENT, sidecar.name, str(sidecar))
+            reading = True
             data = sidecar.read_bytes()
         except FileNotFoundError as exc:
-            raise _SidecarVanishedError(errno.ENOENT, sidecar.name, str(sidecar)) from exc
+            if reading or sidecar in present:
+                raise _SidecarVanishedError(errno.ENOENT, sidecar.name, str(sidecar)) from exc
+            continue
         replace_bytes(tmp_dir / sidecar.name, data)
     return tmp_db
 
