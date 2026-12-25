@@ -13,6 +13,7 @@ Single owner of:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from mcp import types
@@ -45,15 +46,18 @@ from essay_writer.mcp.common import (
 )
 from essay_writer.mcp.confirm_mw import (
     ConfirmDecision,
-    cleanup_delete_preview_ledger,
+    ConfirmResolution,
     delete_module_delete_action,
     delete_roll_forward_action,
     load_module_delete_action,
     load_roll_forward_action,
-    module_delete_snapshot_sha256,
     resolve_module_delete_action,
     resolve_pending_action,
     resolve_roll_forward_action,
+)
+from essay_writer.mcp.tx_snapshots import (
+    cleanup_delete_preview_ledger,
+    module_delete_snapshot_sha256,
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import essay_id_error, sequence_number, sequence_numbers
@@ -288,51 +292,93 @@ def _scrub_module_delete_resolution(resolution: Mapping[str, Any]) -> dict[str, 
     return out
 
 
-def _resolve_module_delete_tx(
+_ResolvedTxKind = Literal["pending_tx", "roll_forward", "module_delete"]
+
+
+@dataclass(frozen=True)
+class _TxContext:
+    tool: str
+    action: str
+    essay_id: str
+    tx_id: str
+    decision: ConfirmDecision
+    raw_args: Mapping[str, Any]
+    note: str
+    override_stage: str | int | None
+    elicitation_resolved: bool
+    staged_data: Mapping[str, Any] | None
+    delete_fn: Callable[..., Mapping[str, Any]]
+
+
+def _error_result(ctx: _TxContext, exc: Exception) -> types.CallToolResult:
+    code, message, next_step = format_student_error(exc)
+    return make_result(
+        tool=ctx.tool,
+        action=ctx.action,
+        ok=False,
+        error_code=code,
+        summary=message,
+        next_step=next_step,
+        essay_id=ctx.essay_id,
+    )
+
+
+def _execute_tx_resolution(
+    ctx: _TxContext,
     *,
-    tool: str,
-    action: str,
-    essay_id: str,
-    tx_id: str,
-    decision: ConfirmDecision,
-    raw_args: Mapping[str, Any],
-    elicitation_resolved: bool,
-    essay_project_delete_fn: Callable[..., Mapping[str, Any]],
+    resolve: Callable[[], ConfirmResolution[Any]],
+    build_result: Callable[
+        [ConfirmResolution[Any], bool, str | None, dict[str, Any]], types.CallToolResult
+    ],
+    scrub: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    on_error: Callable[[Exception], types.CallToolResult] | None = None,
 ) -> types.CallToolResult:
-    cleaned_tx = tx_id.strip() if isinstance(tx_id, str) else ""
+    try:
+        resolution = resolve()
+    except Exception as exc:
+        if on_error is not None:
+            return on_error(exc)
+        return _error_result(ctx, exc)
+
+    ok = resolution.status in {"confirmed", "discarded"}
+    raw_resolution = resolution.to_dict()
+    res_data: dict[str, Any] = {
+        "staged": False,
+        "decision": ctx.decision,
+        "resolution": scrub(raw_resolution) if scrub is not None else raw_resolution,
+    }
+    if ctx.elicitation_resolved:
+        res_data["elicitation_resolved"] = True
+    error_code = None if ok else f"tx-{resolution.status}"
+    return build_result(resolution, ok, error_code, res_data)
+
+
+def _resolve_module_delete_tx(ctx: _TxContext) -> types.CallToolResult:
+    cleaned_tx = ctx.tx_id.strip() if isinstance(ctx.tx_id, str) else ""
     try:
         pending = load_module_delete_action(cleaned_tx) if cleaned_tx else None
     except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=tool,
-            action=action,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
+        return _error_result(ctx, exc)
 
-    if pending is None or str(pending.payload.get("module") or "") != essay_id:
+    if pending is None or str(pending.payload.get("module") or "") != ctx.essay_id:
         return make_result(
-            tool=tool,
-            action=action,
+            tool=ctx.tool,
+            action=ctx.action,
             ok=False,
             error_code="tx-missing",
             summary="That preview is no longer waiting. Preview the delete request again to continue.",
-            essay_id=essay_id,
+            essay_id=ctx.essay_id,
         )
 
     internal_preview_fp = pending.payload.get("internal_preview_fp")
-    if decision == "confirm":
+    if ctx.decision == "confirm":
         archived_refused = version_archived_refusal(
-            tool,
-            action,
+            ctx.tool,
+            ctx.action,
             None,
-            raw_args,
+            ctx.raw_args,
             check_essay_id=False,
-            check_module_versions=essay_id,
+            check_module_versions=ctx.essay_id,
         )
         if archived_refused is not None:
             delete_module_delete_action(cleaned_tx)
@@ -369,7 +415,7 @@ def _resolve_module_delete_tx(
             else None
         )
         del_res = dict(
-            essay_project_delete_fn(
+            ctx.delete_fn(
                 module=module,
                 step="save",
                 where=where,
@@ -382,78 +428,63 @@ def _resolve_module_delete_tx(
             raise ValueError(legacy_summary(del_res, "", "Could not complete that delete request."))
         return {"result": del_res}
 
-    try:
+    def _resolve() -> ConfirmResolution[dict[str, Any]]:
         current_snapshot = (
-            module_delete_snapshot_sha256(essay_id, local_files=bound_local_files or None)
-            if decision == "confirm"
+            module_delete_snapshot_sha256(ctx.essay_id, local_files=bound_local_files or None)
+            if ctx.decision == "confirm"
             else ""
         )
-        md_resolution = resolve_module_delete_action(
+        return resolve_module_delete_action(
             cleaned_tx,
-            expected_module=essay_id,
+            expected_module=ctx.essay_id,
             current_snapshot_sha256=current_snapshot,
-            decision=decision,
+            decision=ctx.decision,
             on_confirm=_on_confirm,
         )
-    except Exception as exc:
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=tool,
-            action=action,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
 
-    ok = md_resolution.status in {"confirmed", "discarded"}
-    res_data: dict[str, Any] = {
-        "staged": False,
-        "decision": decision,
-        "resolution": _scrub_module_delete_resolution(md_resolution.to_dict()),
-        "cancelled": md_resolution.status == "discarded",
-    }
-    if elicitation_resolved:
-        res_data["elicitation_resolved"] = True
-    if md_resolution.status == "confirmed" and isinstance(md_resolution.result, Mapping):
-        raw_res = md_resolution.result.get("result")
-        if isinstance(raw_res, Mapping):
-            res_data["result"] = dict(raw_res)
-            summary_text = legacy_summary(raw_res, f"Deleted {essay_id}.", f"Deleted {essay_id}.")
+    def _build_result(
+        md_resolution: ConfirmResolution[Any],
+        ok: bool,
+        error_code: str | None,
+        res_data: dict[str, Any],
+    ) -> types.CallToolResult:
+        res_data["cancelled"] = md_resolution.status == "discarded"
+        if md_resolution.status == "confirmed" and isinstance(md_resolution.result, Mapping):
+            raw_res = md_resolution.result.get("result")
+            if isinstance(raw_res, Mapping):
+                res_data["result"] = dict(raw_res)
+                summary_text = legacy_summary(
+                    raw_res, f"Deleted {ctx.essay_id}.", f"Deleted {ctx.essay_id}."
+                )
+            else:
+                summary_text = md_resolution.message
         else:
             summary_text = md_resolution.message
-    else:
-        summary_text = md_resolution.message
+        return make_result(
+            tool=ctx.tool,
+            action=ctx.action,
+            ok=ok,
+            error_code=error_code,
+            summary=summary_text,
+            essay_id=ctx.essay_id,
+            data=res_data,
+        )
 
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=ok,
-        error_code=None if ok else f"tx-{md_resolution.status}",
-        summary=summary_text,
-        essay_id=essay_id,
-        data=res_data,
+    return _execute_tx_resolution(
+        ctx,
+        resolve=_resolve,
+        build_result=_build_result,
+        scrub=_scrub_module_delete_resolution,
     )
 
 
-def _resolve_roll_forward_tx(
-    *,
-    tool: str,
-    action: str,
-    essay_id: str,
-    tx_id: str,
-    decision: ConfirmDecision,
-    raw_args: Mapping[str, Any],
-    override_stage: str | int | None,
-    elicitation_resolved: bool,
-) -> types.CallToolResult:
-    raw_override = override_stage
-    if raw_override is None and not elicitation_resolved:
+def _resolve_roll_forward_tx(ctx: _TxContext) -> types.CallToolResult:
+    raw_override = ctx.override_stage
+    if raw_override is None and not ctx.elicitation_resolved:
         raw_override = (
-            raw_args.get("start_stage")
-            if raw_args.get("start_stage") is not None
-            else raw_args.get("other_stage")
+            ctx.raw_args.get("start_stage")
+            if ctx.raw_args.get("start_stage") is not None
+            else ctx.raw_args.get("other_stage")
         )
     other_stage_display = (
         raw_override.strip()
@@ -463,111 +494,90 @@ def _resolve_roll_forward_tx(
 
     parsed_override: int | None = None
     if (
-        decision == "confirm"
+        ctx.decision == "confirm"
         and raw_override is not None
         and (not isinstance(raw_override, str) or bool(raw_override.strip()))
     ):
         try:
             parsed_override = parse_roll_forward_stage(raw_override)
         except RollForwardStageError as exc:
-            delete_roll_forward_action(tx_id)
-            return roll_forward_stage_refusal(tool, action, essay_id, exc)
+            delete_roll_forward_action(ctx.tx_id)
+            return roll_forward_stage_refusal(ctx.tool, ctx.action, ctx.essay_id, exc)
 
-    ro_parent = SequenceStore.open_readonly(essay_id)
+    ro_parent = SequenceStore.open_readonly(ctx.essay_id)
     parent_ms = ro_parent.load_latest_manuscript() if ro_parent.exists() else None
     current_ir = parent_ms.ir_sha256 if parent_ms is not None else ""
 
-    try:
-        rf_resolution = resolve_roll_forward_action(
-            tx_id,
-            expected_parent_id=essay_id,
+    def _on_error(exc: Exception) -> types.CallToolResult:
+        delete_roll_forward_action(ctx.tx_id)
+        if isinstance(exc, RollForwardStageError):
+            return roll_forward_stage_refusal(ctx.tool, ctx.action, ctx.essay_id, exc)
+        return _error_result(ctx, exc)
+
+    def _build_result(
+        rf_resolution: ConfirmResolution[Any],
+        ok: bool,
+        error_code: str | None,
+        res_data: dict[str, Any],
+    ) -> types.CallToolResult:
+        if other_stage_display:
+            res_data["other_stage"] = other_stage_display
+        res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
+        rolled = res_payload.get("roll_forward")
+        reopened = bool(res_payload.get("reopened_module", False))
+        if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
+            res_data["roll_forward"] = dict(rolled)
+            res_data["result"] = dict(rolled)
+            res_data["reopened_module"] = reopened
+            return make_result(
+                tool=ctx.tool,
+                action=ctx.action,
+                ok=True,
+                summary=format_roll_forward_summary(rolled, reopened_module=reopened),
+                essay_id=str(rolled["essay_id"]),
+                phase=str(rolled["phase"]),
+                data=res_data,
+            )
+        res_data["cancelled"] = rf_resolution.status == "discarded"
+        return make_result(
+            tool=ctx.tool,
+            action=ctx.action,
+            ok=ok,
+            error_code=error_code,
+            summary=rf_resolution.message,
+            essay_id=ctx.essay_id,
+            phase=compute_phase(ro_parent).value if ro_parent.exists() else None,
+            data=res_data,
+        )
+
+    return _execute_tx_resolution(
+        ctx,
+        resolve=lambda: resolve_roll_forward_action(
+            ctx.tx_id,
+            expected_parent_id=ctx.essay_id,
             current_ir_sha256=current_ir,
-            decision=decision,
+            decision=ctx.decision,
             on_confirm=lambda payload: execute_roll_forward_payload(
                 payload,
                 override_stage=parsed_override,
             ),
-        )
-    except RollForwardStageError as exc:
-        delete_roll_forward_action(tx_id)
-        return roll_forward_stage_refusal(tool, action, essay_id, exc)
-    except Exception as exc:
-        delete_roll_forward_action(tx_id)
-        code, message, next_step = format_student_error(exc)
-        return make_result(
-            tool=tool,
-            action=action,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
-        )
-
-    ok = rf_resolution.status in {"confirmed", "discarded"}
-    res_data: dict[str, Any] = {
-        "staged": False,
-        "decision": decision,
-        "resolution": rf_resolution.to_dict(),
-    }
-    if elicitation_resolved:
-        res_data["elicitation_resolved"] = True
-    if other_stage_display:
-        res_data["other_stage"] = other_stage_display
-
-    res_payload = rf_resolution.result if isinstance(rf_resolution.result, Mapping) else {}
-    rolled = res_payload.get("roll_forward")
-    reopened = bool(res_payload.get("reopened_module", False))
-    if rf_resolution.status == "confirmed" and isinstance(rolled, Mapping):
-        res_data["roll_forward"] = dict(rolled)
-        res_data["result"] = dict(rolled)
-        res_data["reopened_module"] = reopened
-        return make_result(
-            tool=tool,
-            action=action,
-            ok=True,
-            summary=format_roll_forward_summary(rolled, reopened_module=reopened),
-            essay_id=str(rolled["essay_id"]),
-            phase=str(rolled["phase"]),
-            data=res_data,
-        )
-
-    res_data["cancelled"] = rf_resolution.status == "discarded"
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=ok,
-        error_code=None if ok else f"tx-{rf_resolution.status}",
-        summary=rf_resolution.message,
-        essay_id=essay_id,
-        phase=compute_phase(ro_parent).value if ro_parent.exists() else None,
-        data=res_data,
+        ),
+        build_result=_build_result,
+        on_error=_on_error,
     )
 
 
-def _resolve_db_pending_tx(
-    *,
-    tool: str,
-    action: str,
-    essay_id: str,
-    tx_id: str,
-    decision: ConfirmDecision,
-    raw_args: Mapping[str, Any],
-    note: str,
-    elicitation_resolved: bool,
-    staged_data: Mapping[str, Any] | None,
-    essay_project_delete_fn: Callable[..., Mapping[str, Any]],
-) -> types.CallToolResult:
-    archived_refused = version_archived_refusal(tool, action, essay_id, raw_args)
+def _resolve_db_pending_tx(ctx: _TxContext) -> types.CallToolResult:
+    archived_refused = version_archived_refusal(ctx.tool, ctx.action, ctx.essay_id, ctx.raw_args)
     if archived_refused is not None:
         return archived_refused
 
-    store = store_for(essay_id, raw_args)
-    cleaned_tx = tx_id.strip()
+    store = store_for(ctx.essay_id, ctx.raw_args)
+    cleaned_tx = ctx.tx_id.strip()
     pending_before = store.load_pending_tx(cleaned_tx) if cleaned_tx else None
-    clean_note = note.strip() if isinstance(note, str) and note.strip() else ""
-    if not clean_note and not elicitation_resolved:
-        clean_note = optional_str(raw_args, "note") or ""
+    clean_note = ctx.note.strip() if isinstance(ctx.note, str) and ctx.note.strip() else ""
+    if not clean_note and not ctx.elicitation_resolved:
+        clean_note = optional_str(ctx.raw_args, "note") or ""
 
     def _on_confirm(payload: dict[str, Any]) -> dict[str, Any]:
         effective_payload: Mapping[str, Any] = payload
@@ -576,7 +586,7 @@ def _resolve_db_pending_tx(
         ) or str(payload.get("kind") or "") == "writing_sheet_skip"
         if is_ws_skip:
             reason_note = clean_note or (
-                "" if elicitation_resolved else (optional_str(raw_args, "reason") or "")
+                "" if ctx.elicitation_resolved else (optional_str(ctx.raw_args, "reason") or "")
             )
             if reason_note and not str(payload.get("reason") or "").strip():
                 effective_payload = {**payload, "reason": reason_note}
@@ -584,81 +594,125 @@ def _resolve_db_pending_tx(
             store,
             effective_payload,
             tx_id=cleaned_tx,
-            essay_project_delete_fn=essay_project_delete_fn,
+            essay_project_delete_fn=ctx.delete_fn,
         )
 
-    try:
-        resolution = resolve_pending_action(
-            store,
-            tx_id,
-            decision=decision,
-            on_confirm=_on_confirm,
-        )
-    except Exception as exc:
-        code, message, next_step = format_student_error(exc)
+    def _build_result(
+        resolution: ConfirmResolution[Any],
+        ok: bool,
+        error_code: str | None,
+        res_data: dict[str, Any],
+    ) -> types.CallToolResult:
+        if clean_note:
+            res_data["student_note"] = clean_note
+        if isinstance(ctx.staged_data, Mapping):
+            for key in _PASSTHROUGH_STAGED_KEYS:
+                if key in ctx.staged_data:
+                    res_data[key] = ctx.staged_data[key]
+        if isinstance(resolution.result, Mapping):
+            for key in _PROMOTED_RESULT_KEYS:
+                if key in resolution.result:
+                    res_data[key] = resolution.result[key]
+        elif resolution.status == "discarded":
+            resolved_action = resolution.action or pending_before
+            action_kind = resolved_action.action if resolved_action is not None else ""
+            if action_kind == "approve_plan":
+                res_data["plan_approved"] = store.is_plan_approved()
+            elif action_kind == "writing_sheet_skip":
+                res_data["writing_sheet_status"] = store.get_writing_sheet_status()
+            elif action_kind == "approve_draft":
+                latest = store.load_latest_manuscript()
+                approved = latest is not None and store.is_draft_approved_for_compile(
+                    latest.ir_sha256
+                )
+                res_data["student_approved"] = approved
+                res_data["draft_approved_for_compile"] = approved
+                res_data["ready"] = False
+
+        resolved_phase: str | None = None
+        if (
+            resolution.status == "confirmed"
+            and isinstance(resolution.result, Mapping)
+            and isinstance(resolution.result.get("phase"), str)
+            and resolution.result["phase"]
+        ):
+            resolved_phase = resolution.result["phase"]
+        elif store.db_path.parent.exists() and store.exists():
+            resolved_phase = compute_phase(store).value
+
         return make_result(
-            tool=tool,
-            action=action,
-            ok=False,
-            error_code=code,
-            summary=message,
-            next_step=next_step,
-            essay_id=essay_id,
+            tool=ctx.tool,
+            action=ctx.action,
+            ok=ok,
+            error_code=error_code,
+            summary=resolution.message,
+            essay_id=ctx.essay_id,
+            phase=resolved_phase,
+            data=res_data,
         )
 
-    ok = resolution.status in {"confirmed", "discarded"}
-    res_data: dict[str, Any] = {
-        "staged": False,
-        "decision": decision,
-        "resolution": resolution.to_dict(),
-    }
-    if elicitation_resolved:
-        res_data["elicitation_resolved"] = True
-    if clean_note:
-        res_data["student_note"] = clean_note
-    if isinstance(staged_data, Mapping):
-        for key in _PASSTHROUGH_STAGED_KEYS:
-            if key in staged_data:
-                res_data[key] = staged_data[key]
-    if isinstance(resolution.result, Mapping):
-        for key in _PROMOTED_RESULT_KEYS:
-            if key in resolution.result:
-                res_data[key] = resolution.result[key]
-    elif resolution.status == "discarded":
-        resolved_action = resolution.action or pending_before
-        action_kind = resolved_action.action if resolved_action is not None else ""
-        if action_kind == "approve_plan":
-            res_data["plan_approved"] = store.is_plan_approved()
-        elif action_kind == "writing_sheet_skip":
-            res_data["writing_sheet_status"] = store.get_writing_sheet_status()
-        elif action_kind == "approve_draft":
-            latest = store.load_latest_manuscript()
-            approved = latest is not None and store.is_draft_approved_for_compile(latest.ir_sha256)
-            res_data["student_approved"] = approved
-            res_data["draft_approved_for_compile"] = approved
-            res_data["ready"] = False
-
-    resolved_phase: str | None = None
-    if (
-        resolution.status == "confirmed"
-        and isinstance(resolution.result, Mapping)
-        and isinstance(resolution.result.get("phase"), str)
-        and resolution.result["phase"]
-    ):
-        resolved_phase = resolution.result["phase"]
-    elif store.db_path.parent.exists() and store.exists():
-        resolved_phase = compute_phase(store).value
-
-    return make_result(
-        tool=tool,
-        action=action,
-        ok=ok,
-        error_code=None if ok else f"tx-{resolution.status}",
-        summary=resolution.message,
-        essay_id=essay_id,
-        phase=resolved_phase,
-        data=res_data,
+    return _execute_tx_resolution(
+        ctx,
+        resolve=lambda: resolve_pending_action(
+            store,
+            ctx.tx_id,
+            decision=ctx.decision,
+            on_confirm=_on_confirm,
+        ),
+        build_result=_build_result,
     )
+
+
+_TX_RESOLVERS: dict[_ResolvedTxKind, Callable[[_TxContext], types.CallToolResult]] = {
+    "pending_tx": _resolve_db_pending_tx,
+    "roll_forward": _resolve_roll_forward_tx,
+    "module_delete": _resolve_module_delete_tx,
+}
+
+
+def _detect_auto_tx_kind(ctx: _TxContext) -> _ResolvedTxKind | types.CallToolResult:
+    cleaned_tx = ctx.tx_id.strip() if isinstance(ctx.tx_id, str) else ""
+    is_db_pending = False
+    if cleaned_tx:
+        try:
+            ro_check = store_for(ctx.essay_id, ctx.raw_args, read_only=True)
+            if (
+                ro_check.exists()
+                and not ro_check.is_version_archived()
+                and ro_check.load_pending_tx(cleaned_tx) is not None
+            ):
+                is_db_pending = True
+        except ValueError as exc:
+            return _error_result(ctx, exc)
+
+    if cleaned_tx and not is_db_pending:
+        try:
+            rf_pending = load_roll_forward_action(cleaned_tx)
+        except Exception as exc:
+            return _error_result(ctx, exc)
+        if (
+            rf_pending is not None
+            and str(rf_pending.payload.get("parent_id") or "") == ctx.essay_id
+        ):
+            return "roll_forward"
+
+        try:
+            md_pending = load_module_delete_action(cleaned_tx)
+        except Exception as exc:
+            return _error_result(ctx, exc)
+        if md_pending is not None:
+            return "module_delete"
+
+    if not is_db_pending and sequence_number(ctx.essay_id) is None:
+        return make_result(
+            tool=ctx.tool,
+            action=ctx.action,
+            ok=False,
+            error_code="tx-missing",
+            summary="That preview is no longer waiting. Generate a fresh preview to continue.",
+            essay_id=ctx.essay_id,
+        )
+    return "pending_tx"
 
 
 def resolve_staged_tx(
@@ -677,127 +731,38 @@ def resolve_staged_tx(
     essay_project_delete_fn: Callable[..., Mapping[str, Any]] | None = None,
 ) -> types.CallToolResult:
     """Resolve a staged ``pending_tx`` or ``roll_forward`` transaction identically across elicitation and chat."""
-    raw_args: Mapping[str, Any] = args if isinstance(args, Mapping) else {}
-    delete_fn = (
-        essay_project_delete_fn if essay_project_delete_fn is not None else vnext_project_delete
-    )
-
-    archived_db_refused = version_archived_refusal(
-        tool,
-        action,
-        essay_id,
-        raw_args,
-        check_essay_id=False,
-    )
-    if archived_db_refused is not None:
-        return archived_db_refused
-
-    resolved_kind: Literal["pending_tx", "roll_forward", "module_delete"]
-    if tx_kind == "auto":
-        cleaned_tx = tx_id.strip() if isinstance(tx_id, str) else ""
-        is_db_pending = False
-        if cleaned_tx:
-            try:
-                ro_check = store_for(essay_id, raw_args, read_only=True)
-                if (
-                    ro_check.exists()
-                    and not ro_check.is_version_archived()
-                    and ro_check.load_pending_tx(cleaned_tx) is not None
-                ):
-                    is_db_pending = True
-            except ValueError as exc:
-                code, message, next_step = format_student_error(exc)
-                return make_result(
-                    tool=tool,
-                    action=action,
-                    ok=False,
-                    error_code=code,
-                    summary=message,
-                    next_step=next_step,
-                    essay_id=essay_id,
-                )
-        rf_pending = None
-        if cleaned_tx and not is_db_pending:
-            try:
-                rf_pending = load_roll_forward_action(cleaned_tx)
-            except Exception as exc:
-                code, message, next_step = format_student_error(exc)
-                return make_result(
-                    tool=tool,
-                    action=action,
-                    ok=False,
-                    error_code=code,
-                    summary=message,
-                    next_step=next_step,
-                    essay_id=essay_id,
-                )
-        if rf_pending is not None and str(rf_pending.payload.get("parent_id") or "") == essay_id:
-            resolved_kind = "roll_forward"
-        else:
-            md_pending = None
-            if cleaned_tx and not is_db_pending:
-                try:
-                    md_pending = load_module_delete_action(cleaned_tx)
-                except Exception as exc:
-                    code, message, next_step = format_student_error(exc)
-                    return make_result(
-                        tool=tool,
-                        action=action,
-                        ok=False,
-                        error_code=code,
-                        summary=message,
-                        next_step=next_step,
-                        essay_id=essay_id,
-                    )
-            if md_pending is not None:
-                resolved_kind = "module_delete"
-            elif not is_db_pending and sequence_number(essay_id) is None:
-                return make_result(
-                    tool=tool,
-                    action=action,
-                    ok=False,
-                    error_code="tx-missing",
-                    summary="That preview is no longer waiting. Generate a fresh preview to continue.",
-                    essay_id=essay_id,
-                )
-            else:
-                resolved_kind = "pending_tx"
-    else:
-        resolved_kind = tx_kind
-
-    if resolved_kind == "module_delete":
-        return _resolve_module_delete_tx(
-            tool=tool,
-            action=action,
-            essay_id=essay_id,
-            tx_id=tx_id,
-            decision=decision,
-            raw_args=raw_args,
-            elicitation_resolved=elicitation_resolved,
-            essay_project_delete_fn=delete_fn,
-        )
-
-    if resolved_kind == "roll_forward":
-        return _resolve_roll_forward_tx(
-            tool=tool,
-            action=action,
-            essay_id=essay_id,
-            tx_id=tx_id,
-            decision=decision,
-            raw_args=raw_args,
-            override_stage=override_stage,
-            elicitation_resolved=elicitation_resolved,
-        )
-
-    return _resolve_db_pending_tx(
+    ctx = _TxContext(
         tool=tool,
         action=action,
         essay_id=essay_id,
         tx_id=tx_id,
         decision=decision,
-        raw_args=raw_args,
+        raw_args=args if isinstance(args, Mapping) else {},
         note=note,
+        override_stage=override_stage,
         elicitation_resolved=elicitation_resolved,
         staged_data=staged_data,
-        essay_project_delete_fn=delete_fn,
+        delete_fn=(
+            essay_project_delete_fn if essay_project_delete_fn is not None else vnext_project_delete
+        ),
     )
+
+    archived_db_refused = version_archived_refusal(
+        ctx.tool,
+        ctx.action,
+        ctx.essay_id,
+        ctx.raw_args,
+        check_essay_id=False,
+    )
+    if archived_db_refused is not None:
+        return archived_db_refused
+
+    if tx_kind == "auto":
+        detected = _detect_auto_tx_kind(ctx)
+        if not isinstance(detected, str):
+            return detected
+        resolved_kind: _ResolvedTxKind = detected
+    else:
+        resolved_kind = tx_kind
+
+    return _TX_RESOLVERS[resolved_kind](ctx)

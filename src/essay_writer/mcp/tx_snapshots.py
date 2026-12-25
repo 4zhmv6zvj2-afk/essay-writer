@@ -1,0 +1,207 @@
+"""Fail-closed filesystem snapshot hashing and preview-ledger cleanup for MCP transactions."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import stat
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any, Final
+
+from essay_writer.domain.ir import content_sha256
+from essay_writer.store.sequence_db import SequenceStore
+from essay_writer.workspace.durable import is_link
+from essay_writer.workspace.paths import (
+    essay_id_error,
+    kb1_module_dir,
+    kb1_root,
+    path_has_symlink_from,
+    sequence_dir,
+    sequence_number,
+    sequence_numbers,
+    uploads_dir,
+    workspace_root,
+)
+
+_DELETE_PREVIEW_DIRNAME: Final[str] = ".pending-delete"
+_PREVIEW_FP_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{32}$")
+
+
+def cleanup_delete_preview_ledger(fp: Any) -> bool:
+    """Safely remove a workspace ``.pending-delete/<fp>.json`` ledger if confined and not symlinked."""
+    if not isinstance(fp, str):
+        return False
+    cleaned = fp.strip().casefold()
+    if not _PREVIEW_FP_RE.fullmatch(cleaned):
+        return False
+    ws_root = workspace_root()
+    pending_dir = ws_root / _DELETE_PREVIEW_DIRNAME
+    target = pending_dir / f"{cleaned}.json"
+    if path_has_symlink_from(pending_dir, ws_root) or path_has_symlink_from(target, ws_root):
+        return False
+    if not target.is_file():
+        return False
+    target.unlink(missing_ok=True)
+    try:
+        if pending_dir.is_dir() and not any(pending_dir.iterdir()):
+            pending_dir.rmdir()
+    except OSError:
+        pass
+    return True
+
+
+def _sha256_file_bytes(path: Path) -> str:
+    if is_link(path):
+        raise OSError(f"Refusing to hash symbolic link: {path}")
+    lstat_st = path.lstat()
+    if stat.S_ISLNK(lstat_st.st_mode):
+        raise OSError(f"Refusing to hash symbolic link: {path}")
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(path, flags)
+    try:
+        fst = os.fstat(fd)
+        if not os.path.samestat(lstat_st, fst):
+            raise OSError(f"Refusing to hash replaced file: {path}")
+        if not stat.S_ISREG(fst.st_mode):
+            raise OSError(f"Refusing to hash non-regular file: {path}")
+        handle = os.fdopen(fd, "rb")
+        fd = -1
+        digest = hashlib.sha256()
+        with handle:
+            while True:
+                chunk = handle.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+        return digest.hexdigest()
+    finally:
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def _tree_digest_entries(root: Path, base_root: Path) -> list[dict[str, Any]]:
+    """Hash relative paths, sizes, sha256 digests, and symlink markers without following symlinks."""
+    if not root.exists() and not root.is_symlink():
+        return []
+    if path_has_symlink_from(root, base_root) or root.is_symlink():
+        target = os.readlink(root) if root.is_symlink() else "ancestor"
+        return [{"path": ".", "symlink": True, "target": target}]
+
+    def _raise_walk_error(exc: OSError) -> None:
+        raise exc
+
+    entries: list[dict[str, Any]] = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False, onerror=_raise_walk_error):
+        dir_p = Path(dirpath)
+        dirnames.sort()
+        filenames.sort()
+        for dname in list(dirnames):
+            full_d = dir_p / dname
+            rel_d = full_d.relative_to(root).as_posix()
+            if full_d.is_symlink():
+                entries.append({"path": rel_d, "symlink": True, "target": os.readlink(full_d)})
+        for fname in filenames:
+            full_f = dir_p / fname
+            rel_f = full_f.relative_to(root).as_posix()
+            if full_f.is_symlink():
+                entries.append({"path": rel_f, "symlink": True, "target": os.readlink(full_f)})
+            else:
+                st = full_f.stat()
+                entries.append(
+                    {
+                        "path": rel_f,
+                        "symlink": False,
+                        "size": st.st_size,
+                        "sha256": _sha256_file_bytes(full_f),
+                    }
+                )
+    entries.sort(key=lambda item: str(item["path"]))
+    return entries
+
+
+def _local_files_digest_entries(local_files: Sequence[str] | None) -> list[dict[str, Any]]:
+    if not local_files:
+        return []
+    entries: list[dict[str, Any]] = []
+    for raw in sorted(set(str(p) for p in local_files)):
+        path = Path(raw)
+        if path.is_symlink():
+            entries.append({"path": raw, "symlink": True, "target": os.readlink(path)})
+        elif path.is_file():
+            st = path.stat()
+            entries.append(
+                {
+                    "path": raw,
+                    "exists": True,
+                    "symlink": False,
+                    "size": st.st_size,
+                    "sha256": _sha256_file_bytes(path),
+                }
+            )
+        else:
+            entries.append({"path": raw, "exists": path.exists(), "symlink": False})
+    return entries
+
+
+def module_delete_snapshot_sha256(
+    module: str,
+    *,
+    local_files: Sequence[str] | None = None,
+) -> str:
+    """Compute a fail-closed snapshot hash covering sequence DBs, uploads, KB1, and local files."""
+    clean_module = module.strip()
+    if sequence_number(clean_module) is not None or essay_id_error(clean_module) is not None:
+        raise ValueError(f"Invalid module code for delete snapshot: {module!r}")
+    ws_root = workspace_root()
+    kb_root = kb1_root()
+    seq_entries: list[dict[str, Any]] = []
+    for num in sequence_numbers(clean_module):
+        seq_id = f"{clean_module}-{num}"
+        seq_folder = sequence_dir(clean_module, num)
+        ro = SequenceStore.open_readonly(seq_id)
+        if ro.exists():
+            if ro.db_path.is_symlink() or path_has_symlink_from(ro.db_path, ws_root):
+                raise OSError(f"Refusing to snapshot symlinked database for {seq_id}.")
+            ms = ro.load_latest_manuscript()
+            ir_sha = ms.ir_sha256 if ms is not None else ""
+            wal_path = ro.db_path.with_name(f"{ro.db_path.name}-wal")
+            if wal_path.is_symlink() or path_has_symlink_from(wal_path, ws_root):
+                raise OSError(f"Refusing to snapshot symlinked WAL file for {seq_id}.")
+            wal_sha = _sha256_file_bytes(wal_path) if wal_path.is_file() else ""
+            seq_entries.append(
+                {
+                    "essay_id": seq_id,
+                    "db_exists": True,
+                    "ir_sha256": ir_sha,
+                    "db_sha256": _sha256_file_bytes(ro.db_path),
+                    "wal_sha256": wal_sha,
+                }
+            )
+        else:
+            seq_entries.append(
+                {
+                    "essay_id": seq_id,
+                    "db_exists": False,
+                    "entries": _tree_digest_entries(seq_folder, ws_root),
+                }
+            )
+    return content_sha256(
+        {
+            "module": clean_module,
+            "sequences": seq_entries,
+            "uploads": _tree_digest_entries(uploads_dir(clean_module), ws_root),
+            "kb1": _tree_digest_entries(kb1_module_dir(clean_module), kb_root),
+            "local_files": _local_files_digest_entries(local_files),
+        }
+    )

@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 from docx import Document
-from helpers import open_sequence
+from helpers import open_sequence, setup_workspace
 
 from essay_writer.diagnostics.pack_backup import (
     backups_dir,
@@ -38,7 +38,16 @@ from essay_writer.domain.ir import (
     ReviewVerdict,
 )
 from essay_writer.domain.manuscript_codec import parse_section_markdown
-from essay_writer.mcp.confirm_mw import resolve_pending_action, stage_pending_action
+from essay_writer.mcp.confirm_mw import (
+    load_module_delete_action,
+    load_roll_forward_action,
+    resolve_module_delete_action,
+    resolve_pending_action,
+    resolve_roll_forward_action,
+    stage_module_delete_action,
+    stage_pending_action,
+    stage_roll_forward_action,
+)
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.writing_sheet import (
@@ -434,3 +443,148 @@ def test_pack_backup_captures_and_restores_sequence_db_safely(workspace: Path) -
     still_intact = store.load_latest_manuscript()
     assert still_intact is not None
     assert still_intact.ir_sha256 == rev1.ir_sha256
+
+
+def test_unified_pending_tx_lifecycle_ordering_and_error_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Unified lifecycle preserves discard/stale ordering and single-use error cleanup across all 3 stores."""
+    ws = setup_workspace(tmp_path, monkeypatch)
+
+    # 1. module_delete: discard runs before staleness check, and error path cleans claim + ledger.
+    fp_discard = "a" * 32
+    ledger_dir = ws / ".pending-delete"
+    ledger_dir.mkdir(parents=True, exist_ok=True)
+    (ledger_dir / f"{fp_discard}.json").write_text("{}", encoding="utf-8")
+    md_discard = stage_module_delete_action(
+        module="LFC1001",
+        summary="Delete LFC1001",
+        diff_preview="Will delete LFC1001.",
+        base_ir_sha256="snap-v1",
+        payload={
+            "kind": "delete_module",
+            "module": "LFC1001",
+            "internal_preview_fp": fp_discard,
+        },
+    )
+    res_md_discard = resolve_module_delete_action(
+        md_discard.tx_id,
+        expected_module="LFC1001",
+        current_snapshot_sha256="snap-changed",
+        decision="discard",
+        on_confirm=lambda _p: {"ok": True},
+    )
+    assert res_md_discard.status == "discarded"
+    assert load_module_delete_action(md_discard.tx_id) is None
+    assert not (ledger_dir / f"{fp_discard}.json").exists()
+
+    fp_err = "b" * 32
+    ledger_dir.mkdir(parents=True, exist_ok=True)
+    (ledger_dir / f"{fp_err}.json").write_text("{}", encoding="utf-8")
+    md_err = stage_module_delete_action(
+        module="LFC1002",
+        summary="Delete LFC1002",
+        diff_preview="Will delete LFC1002.",
+        base_ir_sha256="snap-v1",
+        payload={"kind": "delete_module", "module": "LFC1002", "internal_preview_fp": fp_err},
+    )
+    with pytest.raises(RuntimeError, match="delete boom"):
+        resolve_module_delete_action(
+            md_err.tx_id,
+            expected_module="LFC1002",
+            current_snapshot_sha256="snap-v1",
+            decision="confirm",
+            on_confirm=lambda _p: (_ for _ in ()).throw(RuntimeError("delete boom")),
+        )
+    assert load_module_delete_action(md_err.tx_id) is None
+    assert not (ledger_dir / f"{fp_err}.json").exists()
+    assert not (ws / ".pending-module-delete").exists()
+    res_md_replay = resolve_module_delete_action(
+        md_err.tx_id,
+        expected_module="LFC1002",
+        current_snapshot_sha256="snap-v1",
+        decision="confirm",
+        on_confirm=lambda _p: {"ok": True},
+    )
+    assert res_md_replay.status == "missing"
+
+    # 2. roll_forward: staleness runs before discard, and error path consumes preview.
+    rf_stale = stage_roll_forward_action(
+        parent_id="LFC1003-1",
+        action="roll_forward",
+        summary="Roll forward LFC1003-1",
+        diff_preview="Parent version: LFC1003-1",
+        base_ir_sha256="ir-v1",
+        payload={"parent_id": "LFC1003-1"},
+    )
+    res_rf_stale = resolve_roll_forward_action(
+        rf_stale.tx_id,
+        expected_parent_id="LFC1003-1",
+        current_ir_sha256="ir-v2",
+        decision="discard",
+        on_confirm=lambda _p: {"ok": True},
+    )
+    assert res_rf_stale.status == "stale"
+    assert load_roll_forward_action(rf_stale.tx_id) is None
+
+    rf_err = stage_roll_forward_action(
+        parent_id="LFC1003-1",
+        action="roll_forward",
+        summary="Roll forward LFC1003-1",
+        diff_preview="Parent version: LFC1003-1",
+        base_ir_sha256="ir-v2",
+        payload={"parent_id": "LFC1003-1"},
+    )
+    with pytest.raises(RuntimeError, match="rf boom"):
+        resolve_roll_forward_action(
+            rf_err.tx_id,
+            expected_parent_id="LFC1003-1",
+            current_ir_sha256="ir-v2",
+            decision="confirm",
+            on_confirm=lambda _p: (_ for _ in ()).throw(RuntimeError("rf boom")),
+        )
+    assert load_roll_forward_action(rf_err.tx_id) is None
+    res_rf_replay = resolve_roll_forward_action(
+        rf_err.tx_id,
+        expected_parent_id="LFC1003-1",
+        current_ir_sha256="ir-v2",
+        decision="confirm",
+        on_confirm=lambda _p: {"ok": True},
+    )
+    assert res_rf_replay.status == "missing"
+
+    # 3. pending_tx: staleness runs before discard and records pending_tx_stale provenance.
+    seq_id = "LFC1004-1"
+    sequence_dir("LFC1004", 1).mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(seq_id)
+    store.initialize()
+    pending_db = stage_pending_action(
+        store,
+        action="commit_section",
+        summary="Update intro",
+        diff_preview="Intro preview",
+        payload={"section_id": "sec-1"},
+    )
+    store.save_manuscript(
+        ManuscriptIR(
+            sequence_id=seq_id,
+            revision=1,
+            contract_sha256="a" * 64,
+            evidence_sha256="b" * 64,
+            title="Lifecycle Essay",
+            sections=(parse_section_markdown("sec-1", "Intro", "Body [@S1]."),),
+        ),
+        actor="assistant",
+        summary="New revision",
+    )
+    res_db_stale = resolve_pending_action(
+        store,
+        pending_db.tx_id,
+        decision="discard",
+        on_confirm=lambda _p: {"ok": True},
+    )
+    assert res_db_stale.status == "stale"
+    assert any(
+        ev["event_type"] == "pending_tx_stale" and ev["details"].get("tx_id") == pending_db.tx_id
+        for ev in store.list_provenance()
+    )
