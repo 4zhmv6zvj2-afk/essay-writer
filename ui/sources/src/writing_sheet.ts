@@ -191,8 +191,11 @@ export interface WritingSheetRenderCallbacks {
   saveState: SaveChipState;
   isLoading: boolean;
   isBusy: boolean;
+  canSendMessage: boolean;
+  skipConfirmOpen: boolean;
   onNoteInput: (sectionId: string, text: string, wordCount: number) => void;
-  onSkip: () => void;
+  onToggleSkipConfirm: (open: boolean) => void;
+  onConfirmSkip: () => void;
   onSaveAndDraft: () => void;
 }
 
@@ -291,7 +294,17 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
   root: HTMLElement;
   statusChipEl: HTMLElement | null;
 } {
-  const { lang, payload, draftNotes, openExcerptByPoint, saveState, isLoading, isBusy } = opts;
+  const {
+    lang,
+    payload,
+    draftNotes,
+    openExcerptByPoint,
+    saveState,
+    isLoading,
+    isBusy,
+    canSendMessage,
+    skipConfirmOpen,
+  } = opts;
   const wrap = wsEl("div", "ws-shell");
 
   if (!payload) {
@@ -434,10 +447,14 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
     const actions = wsEl("div", "ws-action-bar");
     const skipBtn = wsEl("button", "btn btn-secondary", t(lang, "ws.skip"));
     skipBtn.type = "button";
+    skipBtn.dataset.focusKey = "ws-skip-btn";
+    skipBtn.setAttribute("aria-expanded", String(skipConfirmOpen));
+    skipBtn.setAttribute("aria-controls", "ws-skip-confirm");
     skipBtn.disabled = isBusy;
-    skipBtn.addEventListener("click", () => opts.onSkip());
+    skipBtn.addEventListener("click", () => opts.onToggleSkipConfirm(!skipConfirmOpen));
 
-    const saveBtn = wsEl("button", "btn btn-primary", t(lang, "ws.saveAndDraft"));
+    const saveLabel = canSendMessage ? t(lang, "ws.saveAndDraft") : t(lang, "ws.saveNotes");
+    const saveBtn = wsEl("button", "btn btn-primary", saveLabel);
     saveBtn.type = "button";
     saveBtn.disabled = isBusy;
     saveBtn.addEventListener("click", () => opts.onSaveAndDraft());
@@ -445,6 +462,44 @@ export function renderWritingSheetTab(opts: WritingSheetRenderCallbacks): {
     actions.appendChild(skipBtn);
     actions.appendChild(saveBtn);
     wrap.appendChild(actions);
+
+    if (skipConfirmOpen) {
+      const strip = wsEl("div", "ws-skip-confirm");
+      strip.id = "ws-skip-confirm";
+      strip.setAttribute("role", "region");
+      strip.setAttribute("aria-label", t(lang, "ws.skipConfirmTitle"));
+
+      const head = wsEl("div", "ws-skip-confirm-header");
+      head.appendChild(wsEl("strong", "ws-skip-confirm-title", t(lang, "ws.skipConfirmTitle")));
+      strip.appendChild(head);
+      strip.appendChild(wsEl("p", "ws-skip-confirm-body", t(lang, "ws.skipConfirmBody")));
+
+      const confirmActions = wsEl("div", "ws-skip-confirm-actions");
+      const confirmBtn = wsEl(
+        "button",
+        "btn btn-compact btn-ws-skip-confirm",
+        t(lang, "ws.skipConfirmAction"),
+      );
+      confirmBtn.type = "button";
+      confirmBtn.dataset.focusKey = "ws-skip-confirm-btn";
+      confirmBtn.disabled = isBusy;
+      confirmBtn.addEventListener("click", () => opts.onConfirmSkip());
+
+      const cancelBtn = wsEl(
+        "button",
+        "btn btn-compact btn-secondary",
+        t(lang, "trash.cancelAction"),
+      );
+      cancelBtn.type = "button";
+      cancelBtn.dataset.focusKey = "ws-skip-cancel-btn";
+      cancelBtn.disabled = isBusy;
+      cancelBtn.addEventListener("click", () => opts.onToggleSkipConfirm(false));
+
+      confirmActions.appendChild(confirmBtn);
+      confirmActions.appendChild(cancelBtn);
+      strip.appendChild(confirmActions);
+      wrap.appendChild(strip);
+    }
   }
 
   return { root: wrap, statusChipEl };

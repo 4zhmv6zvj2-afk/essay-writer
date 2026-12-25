@@ -2500,3 +2500,88 @@ def test_sources_view_pdf_page_map_dedup_lru_cache_invalidation_and_size_cap(
     by_over = {c.source_id: c for c in state_over.payload.sources}
     assert dict(by_over["S1"].pdf_page_index_map) == {}
     assert by_over["S1"].pdf_total_pages is None
+
+
+def test_compiled_sources_html_popover_disclosure_locale_stepper_and_loop_contrast() -> None:
+    from essay_ui import load_sources_html
+
+    html = load_sources_html(env={})
+    decoded = re.sub(
+        r"\\(?:u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2}))",
+        lambda m: chr(int(m.group(1) or m.group(2), 16)),
+        html,
+    )
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    # Item 1: Escape dismissal across all open/pinned/hovered/focus-within proof popovers.
+    assert ".verify-proof-wrap" in decoded
+    assert "data-dismissed" in decoded
+    assert ":hover" in decoded
+    assert ":focus-within" in decoded
+
+    # Item 3: switchTab clears tab-scoped notices and resets Skip confirm strip.
+    main_ts = (REPO / "ui" / "sources" / "src" / "main.ts").read_text(encoding="utf-8")
+    switch_match = re.search(
+        r"function switchTab\(nextTab: TabKey\): void \{(.*?)\n\}", main_ts, re.S
+    )
+    assert switch_match is not None
+    switch_body = switch_match.group(1)
+    assert "setNotice(null)" in switch_body
+    assert "wsSkipConfirmOpen = false" in switch_body
+
+    # Item 5a: Decision check disclosure summary dynamically swaps Show / Hide in en, zh-HK, zh-CN.
+    for copy in (
+        "Hide ${",
+        "隱藏 ",
+        "隐藏 ",
+        "checked plan claim",
+        "checked draft claim",
+        "checked PDF page claim",
+    ):
+        assert copy in decoded, f"Missing disclosure toggle copy in sources.html: {copy}"
+    check_row_match = re.search(
+        r"function buildCheckStageRow\((.*?)\n\}",
+        main_ts,
+        re.S,
+    )
+    assert check_row_match is not None
+    check_row_body = check_row_match.group(1)
+    assert "summary.textContent" in check_row_body
+    assert "aria-expanded" not in check_row_body
+
+    # Item 6: Pre-hydration host locale is applied in start() and onhostcontextchanged.
+    assert "ctx?.locale && !currentPayload" in main_ts
+    assert "ctx.locale && !currentPayload" in main_ts
+    assert "applyChromeI18n()" in main_ts
+
+    # Item 7: Container-aware narrow (<= 560px) vertical workflow stepper with progressive fallback.
+    assert "container-type:inline-size" in css
+    assert re.search(r"@container\s*\(max-width:\s*560px\)", css) is not None
+    assert re.search(r"@supports\s+not\s*\(container-type:\s*inline-size\)", css) is not None
+    assert re.search(r"@media\s*\(max-width:\s*560px\)", css) is not None
+    for attr, value, order in (
+        ("data-node-id", "you", 1),
+        ("data-edge-id", "you_to_writer", 2),
+        ("data-node-id", "writer", 3),
+        ("data-edge-id", "writer_to_fact_check", 4),
+        ("data-node-id", "fact_check", 5),
+        ("data-edge-id", "fact_check_to_reviewer", 6),
+        ("data-node-id", "reviewer", 7),
+        ("data-edge-id", "reviewer_to_writer", 8),
+        ("data-edge-id", "reviewer_to_final", 9),
+        ("data-node-id", "final", 10),
+    ):
+        assert (
+            re.search(rf"""\[{attr}=["']?{value}["']?\]\{{order:{order}\}}""", css) is not None
+        ), f"Missing vertical stepper order rule for [{attr}={value}] {{order:{order}}}"
+
+    # Item 8: Dark mode review-loop arc contrast without overriding tone strokes.
+    assert (
+        re.search(r"""\[data-theme=["']?dark["']?\]\s*\.flow-edge-path-inactive""", css) is not None
+    )
+    assert ".flow-edge-path-loop" in css
+    assert "stroke-width:2.25" in css
+    assert "opacity:.75" in css
+    assert "opacity:.88" in css

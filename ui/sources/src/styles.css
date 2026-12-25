@@ -960,6 +960,7 @@ body {
 }
 
 .flow-frame {
+  container-type: inline-size;
   border: 1px solid var(--ui-border-secondary);
   border-radius: 12px;
   background-color: var(--ui-bg-secondary);
@@ -1002,7 +1003,8 @@ body {
 }
 
 .flow-edge-path-loop {
-  stroke-dasharray: 5 4;
+  stroke-dasharray: 6 4;
+  stroke-width: 2.25;
 }
 
 .flow-edge-path-ok {
@@ -1022,7 +1024,23 @@ body {
 }
 
 .flow-edge-path-inactive {
-  opacity: 0.45;
+  opacity: 0.55;
+}
+
+[data-theme="dark"] .flow-edge-path-inactive {
+  opacity: 0.75;
+}
+
+[data-theme="dark"] .flow-edge-path-loop.flow-edge-path-inactive {
+  opacity: 0.88;
+}
+
+[data-theme="dark"] .flow-edge-path-inactive:not(.flow-edge-path-ok):not(.flow-edge-path-info):not(.flow-edge-path-warn):not(.flow-edge-path-danger) {
+  stroke: var(--ui-text-tertiary);
+}
+
+[data-theme="dark"] .flow-edge-path-loop.flow-edge-path-inactive:not(.flow-edge-path-ok):not(.flow-edge-path-info):not(.flow-edge-path-warn):not(.flow-edge-path-danger) {
+  stroke: var(--ui-text-secondary);
 }
 
 .flow-edge-path-selected {
@@ -1225,6 +1243,154 @@ body {
 
 [data-theme="dark"] .flow-edge-pill-selected {
   box-shadow: 0 0 0 2.5px rgba(124, 180, 255, 0.3);
+}
+
+@container (max-width: 560px) {
+  .flow-scroll {
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
+
+  .flow-canvas {
+    width: 100%;
+    height: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .flow-svg {
+    display: none;
+  }
+
+  .flow-node {
+    position: static;
+    left: auto !important;
+    top: auto;
+    width: 100%;
+    height: auto;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+  }
+
+  .flow-node:hover {
+    transform: none;
+  }
+
+  .flow-node-badge {
+    align-self: center;
+    flex-shrink: 0;
+    max-width: 48%;
+  }
+
+  .flow-edge-pill {
+    position: static;
+    left: auto !important;
+    top: auto !important;
+    transform: none;
+    align-self: flex-start;
+    margin-left: 14px;
+    white-space: normal;
+    text-align: left;
+  }
+
+  .flow-edge-pill::before {
+    content: "↓ ";
+    opacity: 0.75;
+  }
+
+  .flow-edge-pill[data-edge-id="reviewer_to_writer"]::before {
+    content: "↺ ";
+  }
+
+  .flow-node[data-node-id="you"] { order: 1; }
+  .flow-edge-pill[data-edge-id="you_to_writer"] { order: 2; }
+  .flow-node[data-node-id="writer"] { order: 3; }
+  .flow-edge-pill[data-edge-id="writer_to_fact_check"] { order: 4; }
+  .flow-node[data-node-id="fact_check"] { order: 5; }
+  .flow-edge-pill[data-edge-id="fact_check_to_reviewer"] { order: 6; }
+  .flow-node[data-node-id="reviewer"] { order: 7; }
+  .flow-edge-pill[data-edge-id="reviewer_to_writer"] { order: 8; }
+  .flow-edge-pill[data-edge-id="reviewer_to_final"] { order: 9; }
+  .flow-node[data-node-id="final"] { order: 10; }
+}
+
+@supports not (container-type: inline-size) {
+  @media (max-width: 560px) {
+    .flow-scroll {
+      overflow-x: visible;
+      padding-bottom: 0;
+    }
+
+    .flow-canvas {
+      width: 100%;
+      height: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .flow-svg {
+      display: none;
+    }
+
+    .flow-node {
+      position: static;
+      left: auto !important;
+      top: auto;
+      width: 100%;
+      height: auto;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 12px;
+    }
+
+    .flow-node:hover {
+      transform: none;
+    }
+
+    .flow-node-badge {
+      align-self: center;
+      flex-shrink: 0;
+      max-width: 48%;
+    }
+
+    .flow-edge-pill {
+      position: static;
+      left: auto !important;
+      top: auto !important;
+      transform: none;
+      align-self: flex-start;
+      margin-left: 14px;
+      white-space: normal;
+      text-align: left;
+    }
+
+    .flow-edge-pill::before {
+      content: "↓ ";
+      opacity: 0.75;
+    }
+
+    .flow-edge-pill[data-edge-id="reviewer_to_writer"]::before {
+      content: "↺ ";
+    }
+
+    .flow-node[data-node-id="you"] { order: 1; }
+    .flow-edge-pill[data-edge-id="you_to_writer"] { order: 2; }
+    .flow-node[data-node-id="writer"] { order: 3; }
+    .flow-edge-pill[data-edge-id="writer_to_fact_check"] { order: 4; }
+    .flow-node[data-node-id="fact_check"] { order: 5; }
+    .flow-edge-pill[data-edge-id="fact_check_to_reviewer"] { order: 6; }
+    .flow-node[data-node-id="reviewer"] { order: 7; }
+    .flow-edge-pill[data-edge-id="reviewer_to_writer"] { order: 8; }
+    .flow-edge-pill[data-edge-id="reviewer_to_final"] { order: 9; }
+    .flow-node[data-node-id="final"] { order: 10; }
+  }
 }
 
 .detail-panel {
@@ -1756,6 +1922,58 @@ body {
   padding-top: 4px;
 }
 
+.ws-skip-confirm {
+  margin-top: -2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ui-bg-warning);
+  border: 1px solid var(--ui-border-warning);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: var(--ui-text-primary);
+}
+
+.ws-skip-confirm-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.ws-skip-confirm-title {
+  font-weight: 600;
+  color: var(--ui-text-warning);
+}
+
+.ws-skip-confirm-body {
+  margin: 0;
+  color: var(--ui-text-primary);
+  overflow-wrap: anywhere;
+}
+
+.ws-skip-confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.btn-ws-skip-confirm {
+  background: var(--ui-bg-primary);
+  color: var(--ui-text-warning);
+  border-color: var(--ui-border-warning);
+  font-weight: 600;
+}
+
+.btn-ws-skip-confirm:hover:not(:disabled) {
+  background: var(--ui-bg-warning);
+  border-color: var(--ui-text-warning);
+}
+
 .ws-card-title-wrap {
   display: flex;
   flex-direction: column;
@@ -2031,7 +2249,8 @@ body {
   display: inline;
   cursor: pointer;
   border-radius: 4px;
-  padding: 1px 2px;
+  padding: 2px 3px;
+  margin: 0 -1px;
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
@@ -2047,6 +2266,7 @@ body {
 
 .draft-sent-inline-readonly {
   cursor: default;
+  color: var(--ui-text-secondary);
 }
 
 .draft-sent-inline-readonly:hover {
@@ -2123,6 +2343,7 @@ body {
 
 .draft-sent-btn-readonly {
   cursor: default;
+  color: var(--ui-text-secondary);
 }
 
 .draft-sent-btn-readonly:hover {
@@ -2188,6 +2409,13 @@ body {
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+.draft-drawer-loc-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .draft-drawer-loc {

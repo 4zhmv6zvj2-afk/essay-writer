@@ -178,6 +178,22 @@ function draftEl<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+const SPACE_BEFORE_PUNCT_RE = /\s+([,.;:!?。，；：！？])/g;
+
+function normalizeSentenceSpacing(text: string): string {
+  return text.replace(SPACE_BEFORE_PUNCT_RE, "$1");
+}
+
+function summarizeCitations(citations: readonly DraftCitationRef[]): string {
+  return Array.from(
+    new Set(
+      citations
+        .map((c) => c.formatted.trim())
+        .filter((f) => f.length > 0),
+    ),
+  ).join("; ");
+}
+
 const INVISIBLE_CHARS_RE =
   /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
 
@@ -314,6 +330,7 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
         });
       }
       const proseText = strVal(rawSent.prose_text);
+      const rawCitationSummary = strVal(rawSent.citation_summary);
       sentences.push({
         section_id: strVal(rawSent.section_id, pSecId),
         section_index: posInt(rawSent.section_index ?? pSecIdx),
@@ -323,7 +340,7 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
         sentence_index: posInt(rawSent.sentence_index),
         prose_text: proseText,
         display_text: strVal(rawSent.display_text, proseText),
-        citation_summary: strVal(rawSent.citation_summary),
+        citation_summary: rawCitationSummary.trim() ? rawCitationSummary : summarizeCitations(citations),
         citations,
         origin: strVal(rawSent.origin),
         notes,
@@ -380,12 +397,18 @@ export function parseDraftPayload(raw: unknown): DraftViewPayload | null {
 
 export function isDraftSentenceInteractive(
   payload: Pick<DraftViewPayload, "read_only">,
-  sent: Pick<DraftSentenceView, "notes" | "citation_summary">,
+  sent: Pick<DraftSentenceView, "notes" | "citation_summary"> & {
+    citations?: readonly DraftCitationRef[];
+  },
 ): boolean {
   if (!payload.read_only) {
     return true;
   }
-  return sent.notes.length > 0 || sent.citation_summary.trim().length > 0;
+  return (
+    sent.notes.length > 0 ||
+    sent.citation_summary.trim().length > 0 ||
+    (sent.citations?.length ?? 0) > 0
+  );
 }
 
 export function findSentenceInPayload(
@@ -509,7 +532,7 @@ export function appendSentenceTextWithCitations(
   parent: HTMLElement,
   sent: DraftSentenceView,
 ): void {
-  const text = sent.display_text;
+  const text = normalizeSentenceSpacing(sent.display_text);
   const targets = Array.from(
     new Set(
       sent.citations
@@ -905,7 +928,10 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           const item = draftEl("div", "draft-sent-btn draft-sent-btn-readonly");
           item.dataset.sectionId = sent.section_id;
           item.dataset.sentenceId = sent.sentence_id;
-          item.appendChild(draftEl("span", "draft-sent-text", sent.display_text));
+          item.title = t(lang, "badge.readOnly");
+          item.appendChild(
+            draftEl("span", "draft-sent-text", normalizeSentenceSpacing(sent.display_text)),
+          );
           sentList.appendChild(item);
           continue;
         }
@@ -927,7 +953,11 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           btn.classList.add("draft-sent-selected");
         }
 
-        const textSpan = draftEl("span", "draft-sent-text", sent.display_text);
+        const textSpan = draftEl(
+          "span",
+          "draft-sent-text",
+          normalizeSentenceSpacing(sent.display_text),
+        );
         btn.appendChild(textSpan);
 
         if (isFlagged) {
@@ -983,6 +1013,7 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           const span = draftEl("span", "draft-sent-inline draft-sent-inline-readonly");
           span.dataset.sectionId = sent.section_id;
           span.dataset.sentenceId = sent.sentence_id;
+          span.title = t(lang, "badge.readOnly");
           appendSentenceTextWithCitations(span, sent);
           prose.appendChild(span);
           return;
@@ -1015,15 +1046,31 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
           );
         }
         appendSentenceTextWithCitations(span, sent);
-        if (isFlagged && flagLabel) {
-          span.appendChild(draftEl("span", "sr-only", ` (${flagLabel})`));
-        }
+        const accessibleBase = normalizeSentenceSpacing(sent.display_text);
+        span.setAttribute(
+          "aria-label",
+          isFlagged && flagLabel ? `${accessibleBase} (${flagLabel})` : accessibleBase,
+        );
+        let spacePending = false;
         span.addEventListener("click", () => opts.onSelectSentence(sent, false));
         span.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" || event.key === " ") {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            opts.onSelectSentence(sent, true);
+          } else if (event.key === " " || event.key === "Spacebar") {
+            event.preventDefault();
+            spacePending = true;
+          }
+        });
+        span.addEventListener("keyup", (event) => {
+          if ((event.key === " " || event.key === "Spacebar") && spacePending) {
+            spacePending = false;
             event.preventDefault();
             opts.onSelectSentence(sent, true);
           }
+        });
+        span.addEventListener("blur", () => {
+          spacePending = false;
         });
         prose.appendChild(span);
       });
@@ -1056,14 +1103,22 @@ export function renderDraftTab(opts: DraftRenderCallbacks): {
 
     const drawerHead = draftEl("div", "draft-drawer-head");
     const locWrap = draftEl("div", "draft-drawer-loc-wrap");
-    locWrap.appendChild(draftEl("span", "draft-drawer-loc", drawerHeaderLabel));
-    if (effectiveScope === "sentence" && selectedSentence.citation_summary) {
+    const locRow = draftEl("div", "draft-drawer-loc-row");
+    locRow.appendChild(draftEl("span", "draft-drawer-loc", drawerHeaderLabel));
+    if (payload.read_only) {
+      locRow.appendChild(draftEl("span", "pill pill-warning", t(lang, "badge.readOnly")));
+    }
+    locWrap.appendChild(locRow);
+    const citationLabel =
+      selectedSentence.citation_summary.trim() ||
+      summarizeCitations(selectedSentence.citations);
+    if (effectiveScope === "sentence" && citationLabel) {
       const citeSep = lang === "en" ? ": " : "：";
       locWrap.appendChild(
         draftEl(
           "span",
           "draft-drawer-cite",
-          `${t(lang, "draft.citationKept")}${citeSep}${selectedSentence.citation_summary}`,
+          `${t(lang, "draft.citationKept")}${citeSep}${citationLabel}`,
         ),
       );
     }

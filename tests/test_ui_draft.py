@@ -1890,3 +1890,192 @@ def test_ui_draft_and_access_reject_windows_junctions(
     with pytest.raises(ui_access.UiActionError) as exc_access_dir:
         ui_access.validate_writable_essay("URB7010-1")
     assert exc_access_dir.value.code == "invalid-input"
+
+
+def test_draft_inline_a11y_keyboard_and_archived_readonly_drawer(tmp_path: Path) -> None:
+    import re
+    import shutil
+    import subprocess
+
+    from essay_ui import load_sources_html
+
+    repo = Path(__file__).resolve().parents[1]
+    html = load_sources_html(env={})
+    style_match = re.search(r"(?is)<style>(.*?)</style>", html)
+    assert style_match is not None
+    css = style_match.group(1)
+
+    # Item 5d & Item 9: hit-testing padding + subtle read-only styling on non-interactive prose.
+    assert ".draft-sent-inline-readonly{cursor:default;color:var(--ui-text-secondary)}" in css
+    assert ".draft-sent-btn-readonly{cursor:default;color:var(--ui-text-secondary)}" in css
+
+    node_bin = shutil.which("node")
+    esbuild_dir = repo / "ui" / "sources" / "node_modules" / "esbuild"
+    if node_bin is None or not esbuild_dir.exists():
+        return
+
+    outdir = tmp_path / "draft_bundle"
+    script = f"""
+const assert = require("node:assert/strict");
+const esbuild = require({str(esbuild_dir)!r});
+esbuild.buildSync({{
+  entryPoints: [{str(repo / "ui" / "sources" / "src" / "draft.ts")!r}],
+  bundle: true,
+  format: "cjs",
+  platform: "node",
+  outdir: {str(outdir)!r},
+  outExtension: {{ ".js": ".cjs" }},
+  logLevel: "silent",
+}});
+const draft = require({str(outdir / "draft.cjs")!r});
+
+class FakeNode {{
+  constructor(tag, text = "") {{
+    this.tagName = tag.toUpperCase();
+    this.className = "";
+    this.id = "";
+    this._text = text;
+    this.children = [];
+    this.attrs = new Map();
+    this.dataset = {{}};
+    this.listeners = new Map();
+    this.classList = {{ add: (c) => {{ this.className = (this.className + " " + c).trim(); }} }};
+    this.title = "";
+    this.tabIndex = -1;
+    this.lang = "";
+  }}
+  get childNodes() {{ return this.children; }}
+  get textContent() {{
+    return this._text + this.children.map((c) => c.textContent).join("");
+  }}
+  set textContent(v) {{ this._text = v; this.children = []; }}
+  appendChild(child) {{ this.children.push(child); return child; }}
+  setAttribute(k, v) {{ this.attrs.set(k, String(v)); }}
+  getAttribute(k) {{ return this.attrs.get(k) ?? null; }}
+  addEventListener(type, fn) {{
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }}
+  dispatch(type, event = {{}}) {{
+    const ev = {{ preventDefault() {{ this.defaultPrevented = true; }}, defaultPrevented: false, ...event }};
+    for (const fn of this.listeners.get(type) || []) fn(ev);
+    return ev;
+  }}
+  findAll(pred, acc = []) {{
+    if (pred(this)) acc.push(this);
+    for (const c of this.children) if (c instanceof FakeNode) c.findAll(pred, acc);
+    return acc;
+  }}
+}}
+global.document = {{
+  createElement: (tag) => new FakeNode(tag),
+  createTextNode: (text) => new FakeNode("#text", text),
+}};
+
+// Item 9: parseDraftPayload derives citation_summary from citations when omitted
+// and isDraftSentenceInteractive accepts citations even without citation_summary.
+const payload = draft.parseDraftPayload({{
+  schema_version: 1,
+  active_essay_id: "URB7010-1",
+  read_only: true,
+  sections: [{{ section_id: "sec-1", index: 1, heading: "Intro", word_count: 20, note_count: 0, drafted: true }}],
+  paragraphs: [{{
+    section_id: "sec-1",
+    section_index: 1,
+    section_heading: "Intro",
+    paragraph_index: 1,
+    sentences: [
+      {{
+        section_id: "sec-1", section_index: 1, section_heading: "Intro", sentence_id: "s1",
+        paragraph_index: 1, sentence_index: 1,
+        prose_text: "Cities are warming.",
+        display_text: "Cities are warming (Smith, 2020, p. 14) .",
+        citation_summary: "",
+        citations: [{{ source_id: "S1", formatted: "(Smith, 2020, p. 14)", page: "14", title: "Urban Heat", summary: "", excerpt: "" }}],
+        notes: [],
+      }},
+      {{
+        section_id: "sec-1", section_index: 1, section_heading: "Intro", sentence_id: "s2",
+        paragraph_index: 1, sentence_index: 2,
+        prose_text: "Plain context sentence.",
+        display_text: "Plain context sentence.",
+        citation_summary: "",
+        citations: [],
+        notes: [],
+      }},
+    ],
+  }}],
+}});
+assert.equal(payload.paragraphs[0].sentences[0].citation_summary, "(Smith, 2020, p. 14)");
+assert.equal(
+  draft.isDraftSentenceInteractive({{ read_only: true }}, {{ notes: [], citation_summary: "", citations: [{{ source_id: "S1", formatted: "(Smith, 2020, p. 14)", page: "14", title: "", summary: "", excerpt: "" }}] }}),
+  true,
+);
+assert.equal(draft.isDraftSentenceInteractive({{ read_only: true }}, payload.paragraphs[0].sentences[1]), false);
+
+// Item 5b & 5c: accessible name has no space before punctuation and Space activates on keyup only.
+const activations = [];
+const rendered = draft.renderDraftTab({{
+  lang: "en",
+  payload,
+  selectedKey: {{ sectionId: "sec-1", sentenceId: "s1" }},
+  drawerMode: "edit",
+  askScope: "sentence",
+  askText: "",
+  editText: "",
+  editError: null,
+  searchInputValue: "",
+  flaggedOnly: false,
+  isLoading: false,
+  isSaving: false,
+  isSending: false,
+  canSendMessage: false,
+  createSelectChevron: () => new FakeNode("svg"),
+  onSelectSection: () => {{}},
+  onSearchInput: () => {{}},
+  onToggleFlagged: () => {{}},
+  onStageAction: () => {{}},
+  onSelectSentence: (sent, fromKb) => activations.push({{ id: sent.sentence_id, fromKb }}),
+  onCloseDrawer: () => {{}},
+  onChangeDrawerMode: () => {{}},
+  onChangeAskScope: () => {{}},
+  onAskInput: () => {{}},
+  onSendAsk: () => {{}},
+  onEditInput: () => {{}},
+  onSaveEdit: () => {{}},
+}});
+const s1 = rendered.root.findAll((n) => n.dataset.sentenceId === "s1")[0];
+const s2 = rendered.root.findAll((n) => n.dataset.sentenceId === "s2")[0];
+assert.equal(s1.getAttribute("role"), "button");
+assert.equal(s1.getAttribute("aria-label"), "Cities are warming (Smith, 2020, p. 14).");
+assert.equal(s1.textContent, "Cities are warming (Smith, 2020, p. 14).");
+assert.equal(s2.getAttribute("role"), null);
+assert.ok(s2.className.includes("draft-sent-inline-readonly"));
+assert.equal(s2.title, "Read-only");
+
+// Read-only drawer opens for cited archived sentence and shows Read-only badge + citation.
+const drawer = rendered.root.findAll((n) => n.tagName === "ASIDE")[0];
+assert.ok(drawer, "Expected read-only drawer for cited archived sentence");
+assert.ok(drawer.textContent.includes("Read-only"));
+assert.ok(drawer.textContent.includes("(Smith, 2020, p. 14)"));
+
+// Enter triggers on keydown; Space calls preventDefault on keydown and triggers on keyup.
+const enterEv = s1.dispatch("keydown", {{ key: "Enter" }});
+assert.equal(enterEv.defaultPrevented, true);
+assert.equal(activations.length, 1);
+
+const spaceDown = s1.dispatch("keydown", {{ key: " " }});
+assert.equal(spaceDown.defaultPrevented, true);
+assert.equal(activations.length, 1, "Space must not activate on keydown");
+const spaceUp = s1.dispatch("keyup", {{ key: " " }});
+assert.equal(spaceUp.defaultPrevented, true);
+assert.equal(activations.length, 2, "Space must activate on keyup");
+
+// Blur cancels a pending Space press.
+s1.dispatch("keydown", {{ key: " " }});
+s1.dispatch("blur");
+s1.dispatch("keyup", {{ key: " " }});
+assert.equal(activations.length, 2, "Space after blur must not activate");
+"""
+    proc = subprocess.run([node_bin, "-e", script], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, f"Node Draft runtime check failed:\n{proc.stderr}\n{proc.stdout}"
