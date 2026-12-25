@@ -21,7 +21,7 @@ from typing import Any, ClassVar
 
 import pytest
 
-from essay_writer.research import downloads, resolvers, safe_url, search
+from essay_writer.research import downloads, resolvers, safe_url, search, snowball
 
 PUBLIC_V4 = "93.184.216.34"
 PUBLIC_V6 = "2606:4700:4700::1111"
@@ -1705,7 +1705,7 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     monkeypatch.setattr(safe_url, "_resolve_addresses", lambda host, port, clock=None: ["10.0.0.5"])
     reg_res = resolvers.check_two_registry_existence(doi="10.1000/ssrf-test")
-    sb_res = resolvers.openalex_snowball(["10.1000/ssrf-test"])
+    sb_res = snowball.openalex_snowball(["10.1000/ssrf-test"])
     assert all("10.0.0.5" not in err for err in reg_res["errors"] + sb_res["errors"])
 
 

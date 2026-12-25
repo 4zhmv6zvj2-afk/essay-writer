@@ -20,7 +20,7 @@ from essay_writer.domain.ir import (
 from essay_writer.domain.study_quality import assess_study_quality
 from essay_writer.mcp.schemas import WRITER_TOOL_SPECS
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
-from essay_writer.research import openalex_parse, resolvers, safe_url
+from essay_writer.research import openalex_parse, safe_url, snowball
 from essay_writer.store.sequence_db import SequenceStore
 
 
@@ -209,7 +209,7 @@ def test_openalex_snowball_fixture_mode_and_invalid_dois_make_zero_requests(
     monkeypatch.setattr(safe_url, "open_url", _forbid_network)
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "fixture")
-    res_fixture = resolvers.openalex_snowball(["10.1000/seed-1"])
+    res_fixture = snowball.openalex_snowball(["10.1000/seed-1"])
     assert res_fixture["mode"] == "fixture"
     assert res_fixture["prior_classics"] == []
     assert res_fixture["later_responses"] == []
@@ -217,7 +217,7 @@ def test_openalex_snowball_fixture_mode_and_invalid_dois_make_zero_requests(
     assert calls == []
 
     monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
-    res_bad = resolvers.openalex_snowball(
+    res_bad = snowball.openalex_snowball(
         [
             "../../10.1000/evil",
             "10.1000/abc?foo=1",
@@ -414,7 +414,7 @@ def test_openalex_snowball_happy_path_filters_retracted_seeds_and_dedupes(
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["https://doi.org/10.1000/seed-a", "10.1000/seed-b", "10.1000/seed-a"],
         max_prior=5,
         max_later=5,
@@ -474,16 +474,18 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
 
     # Verify hostile cited_by_api_url returned by seed JSON is NEVER fetched and errors scrub secrets
     requested_urls: list[str] = []
+    seen_fetch_opts: list[tuple[float | None, int | None]] = []
 
     def _fake_open_url(url: str, **kwargs: Any) -> safe_url.Response:
         requested_urls.append(url)
+        seen_fetch_opts.append((kwargs.get("deadline_seconds"), kwargs.get("max_attempts")))
         parsed = urllib.parse.urlsplit(url)
         if parsed.path.endswith("/10.1000/s1"):
             return _fake_response(
                 {
                     "id": "https://openalex.org/W1",
                     "doi": "https://doi.org/10.1000/s1",
-                    "title": "Seed 1",
+                    "title": "<jats:b>Seed\u202e\x00 1</jats:b> " + ("T" * 2500),
                     "publication_year": 2020,
                     "cited_by_count": 50,
                     "referenced_works": ["https://openalex.org/W9"],
@@ -513,7 +515,7 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
     # Pass 5 DOIs -> capped to 3 seeds, total requests strictly <= 6
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["10.1000/s1", "10.1000/s2", "10.1000/s3", "10.1000/s4", "10.1000/s5"]
     )
     assert len(res["seed_dois"]) == 3
@@ -521,6 +523,11 @@ def test_openalex_snowball_ssrf_host_pinning_request_cap_and_secret_scrubbing(
     assert all(urllib.parse.urlsplit(u).hostname == "api.openalex.org" for u in requested_urls)
     assert all("evil.example.invalid" not in u for u in requested_urls)
     assert all("injected" not in u for u in requested_urls)
+    assert seen_fetch_opts
+    assert all(opts == (snowball._SNOWBALL_LOOKUP_TIMEOUT, 1) for opts in seen_fetch_opts)
+    seed_title = res["seeds"][0]["title"]
+    assert "<jats:" not in seed_title and "\u202e" not in seed_title and "\x00" not in seed_title
+    assert len(seed_title) <= 2000
 
     # Error messages must scrub secrets and note the skipped untrusted cited_by_api_url
     joined_errors = "\n".join(res["errors"])

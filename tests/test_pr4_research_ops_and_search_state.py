@@ -122,6 +122,7 @@ def _make_fake_providers(
         relevance_context: RelevanceContext | None = None,
         exclude_dois: Collection[str] = (),
         exclude_titles: Collection[str] = (),
+        provenance_out: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         _record(
             "openalex_snowball",

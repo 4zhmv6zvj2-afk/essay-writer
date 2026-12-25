@@ -22,7 +22,7 @@ from essay_writer.domain.source_relevance import (
     select_decision_batch_indices,
     tokenize_academic_terms,
 )
-from essay_writer.research import resolvers, safe_url, search
+from essay_writer.research import safe_url, search, snowball
 from essay_writer.research.search_state import load_search_card
 from tests._decision_audit_helpers import _stub_openrouter_decision_url
 
@@ -584,7 +584,7 @@ def test_snowball_decision_hook_runs_before_truncation_and_strips_abstract(
         section_claims=("SECRET_CLAIM_IN_SNOWBALL",),
         skip_off_topic=False,
     )
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["10.1000/seed"], max_prior=1, max_later=0, relevance_context=ctx
     )
     assert res["requests_made"] == 2
@@ -1422,7 +1422,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from essay_writer.diagnostics.redaction import ml_events_path
-    from essay_writer.research import resolvers, search
+    from essay_writer.research import search
 
     _enable_live_rerank(monkeypatch)
     monkeypatch.setenv("GEMINI_API_KEY", "gem-sentinel-key")
@@ -1569,7 +1569,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         )
     ]
     sb_sentinel: dict[str, bool] = {}
-    _ = resolvers._rank_snowball_bucket(
+    _ = snowball._rank_snowball_bucket(
         bucket_entries,
         relevance_context=ctx,
         limit=1,
@@ -1593,7 +1593,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
             }
         ),
     )
-    _ = resolvers._rank_snowball_bucket(
+    _ = snowball._rank_snowball_bucket(
         bucket_entries,
         relevance_context=ctx,
         limit=1,
@@ -1689,7 +1689,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
     assert dig_save["candidate_summary"] == dig_prev["candidate_summary"]
     _no_floats_anywhere(dig_save)
 
-    monkeypatch.setattr(resolvers, "resolver_mode", lambda: "live")
+    monkeypatch.setattr(safe_url, "resolver_mode", lambda: "live")
 
     def snowball_http(url: str, **kwargs: Any) -> safe_url.Response:
         host = urllib.parse.urlsplit(url).hostname
@@ -1729,7 +1729,7 @@ def test_v0152_place1_sentinel_openrouter_cap_partial_refusal_search_and_snowbal
         return flagged_sentinel_open(url, **kwargs)
 
     monkeypatch.setattr(safe_url, "open_url", snowball_http)
-    sb_end2end = resolvers.openalex_snowball(
+    sb_end2end = snowball.openalex_snowball(
         ["10.1000/seed-1"],
         max_prior=1,
         max_later=0,
@@ -1785,8 +1785,6 @@ def test_apply_decision_verdicts_dead_sem_gate_removal_grid_equivalence() -> Non
 def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallback(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from essay_writer.research import resolvers
-
     _enable_live_rerank(monkeypatch)
     gem_secret = "AIza" + "SyPhase2SecretKey123456"
     or_secret = "sk-or-v1-" + "phase2backupkey98765"
@@ -1927,7 +1925,7 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
         return _resp({"error": f"bad key {gem_secret}"}, status=401)
 
     monkeypatch.setattr(safe_url, "open_url", fake_snowball_open)
-    sb = resolvers.openalex_snowball([seed_doi], relevance_context=ctx)
+    sb = snowball.openalex_snowball([seed_doi], relevance_context=ctx)
     assert len(sb["prior_classics"]) == 1
     assert len(sb["later_responses"]) == 1
     assert sb["decision_fallback"] == {

@@ -33,7 +33,7 @@ from essay_writer.domain.source_relevance import (
 )
 from essay_writer.mcp.server_vnext import dispatch_writer_tool
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
-from essay_writer.research import abstract_backfill, resolvers, safe_url
+from essay_writer.research import abstract_backfill, resolvers, safe_url, snowball
 from essay_writer.research import downloads as downloads_mod
 from essay_writer.research import search as search_mod
 from essay_writer.research.download_state import empty_download_state, save_download_state
@@ -342,7 +342,7 @@ def test_openalex_snowball_3seed_cocitation_fairness_per_page_and_7_request_budg
         question="Evaluate urban transit fare policy and bus reliability.",
         skip_off_topic=True,
     )
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         ["10.1000/s1", "10.1000/s2", "10.1000/s3"],
         max_prior=8,
         max_later=8,
@@ -482,7 +482,7 @@ def test_openalex_snowball_pinned_title_seed_fallback_and_budget(
 
     monkeypatch.setattr(safe_url, "open_url", _fake_open_url)
 
-    res = resolvers.openalex_snowball(
+    res = snowball.openalex_snowball(
         [],
         seed_titles=[{"title": "The Economics of Urban Bus Subsidies", "year": "1992"}],
     )
@@ -859,6 +859,7 @@ def test_mcp_snowball_passes_context_exclusions_title_seeds_and_untrusted_fence(
         relevance_context: Any = None,
         exclude_dois: Any = (),
         exclude_titles: Any = (),
+        provenance_out: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         captured.append(
             {
@@ -1161,3 +1162,67 @@ def test_abstract_backfill_fetch_one_refuses_unpinned_urls() -> None:
         )
         assert payload is None
         assert rate_limited is False
+
+
+def test_abstract_backfill_scrub_before_truncate_and_doi_mismatch_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    secret = "bfSECRETtoken9999"
+    tail_straddle = "x" * (abstract_backfill.MAX_ABSTRACT_CHARS + 250) + secret
+    cleaned = abstract_backfill._clean_backfilled_abstract(
+        tail_straddle,
+        extra_secrets=(secret,),
+    )
+    assert "bfSECR" not in cleaned and secret not in cleaned
+    assert len(cleaned) <= abstract_backfill.MAX_ABSTRACT_CHARS
+
+    # Placeholder that only becomes apparent after scrubbing returns empty.
+    assert (
+        abstract_backfill._clean_backfilled_abstract(
+            f"No abstract available. {secret}",
+            extra_secrets=(secret,),
+        )
+        == ""
+    )
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
+    monkeypatch.delenv("OPENALEX_API_KEY", raising=False)
+    monkeypatch.delenv("ESSAY_WRITER_UNPAYWALL_EMAIL", raising=False)
+    monkeypatch.setattr("essay_writer.workspace.setup_store.read_setup_secret", lambda _k: None)
+
+    hits: list[dict[str, Any]] = [
+        {"title": "Mismatch Paper", "doi": "10.1000/Expected-One", "cited_by_count": 300},
+        {"title": "Casefold Match", "doi": "10.1000/Match-Two", "cited_by_count": 200},
+    ]
+    s2_urls_seen: list[str] = []
+
+    def _fake_fetch(url: str, _hosts: frozenset[str]) -> dict[str, Any]:
+        host = urllib.parse.urlsplit(url).hostname
+        if host == "api.crossref.org":
+            if "expected-one" in url.casefold():
+                return {
+                    "message": {
+                        "DOI": "https://doi.org/10.1000/WRONG-OTHER",
+                        "abstract": "Wrong paper abstract from Crossref.",
+                    }
+                }
+            return {
+                "message": {
+                    "DOI": "https://doi.org/10.1000/match-two",
+                    "abstract": "Verified Crossref abstract.",
+                }
+            }
+        s2_urls_seen.append(url)
+        return {
+            "externalIds": {"DOI": "10.1000/WRONG-S2"},
+            "abstract": "Wrong paper abstract from S2.",
+        }
+
+    filled = abstract_backfill.backfill_missing_abstracts(
+        hits, max_lookups=4, fetch_json=_fake_fetch
+    )
+    assert filled == 1
+    assert "abstract" not in hits[0]
+    assert hits[1]["abstract"] == "Verified Crossref abstract."
+    assert len(s2_urls_seen) == 1
+    assert "externalIds" in s2_urls_seen[0]

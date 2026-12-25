@@ -7,7 +7,6 @@ port so ``mcp/tool_research.py`` stays a thin transport adapter with zero direct
 
 from __future__ import annotations
 
-import inspect
 from collections.abc import Collection, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
@@ -54,10 +53,7 @@ from essay_writer.research.download_state import load_download_state
 from essay_writer.research.downloads import essay_download_leftovers
 from essay_writer.research.min_sources import cap_for_words
 from essay_writer.research.research import essay_research_full, essay_research_summary
-from essay_writer.research.resolvers import (
-    check_two_registry_existence,
-    openalex_snowball,
-)
+from essay_writer.research.resolvers import check_two_registry_existence
 from essay_writer.research.search import essay_dig
 from essay_writer.research.search_state import (
     index_search_card_metadata,
@@ -65,6 +61,7 @@ from essay_writer.research.search_state import (
     retracted_dois_in_search_card,
     retracted_titles_in_search_card,
 )
+from essay_writer.research.snowball import openalex_snowball
 from essay_writer.research.sources import canonical_doi, valid_doi
 from essay_writer.store.sequence_db import SequenceStore
 
@@ -145,6 +142,7 @@ class SnowballFn(Protocol):
         relevance_context: RelevanceContext | None = None,
         exclude_dois: Collection[str] = (),
         exclude_titles: Collection[str] = (),
+        provenance_out: dict[str, Any] | None = None,
     ) -> Mapping[str, Any]: ...
 
 
@@ -1026,25 +1024,19 @@ def run_snowball_for_sequence(
             if isinstance(paper_title, str) and paper_title.strip():
                 exclude_titles.add(paper_title.strip())
 
-    snowball_kwargs: dict[str, Any] = {
-        "max_prior": max_prior,
-        "max_later": max_later,
-        "seed_titles": resolved_titles or None,
-        "relevance_context": relevance_context,
-        "exclude_dois": exclude_dois,
-        "exclude_titles": exclude_titles,
-    }
     provenance_out: dict[str, Any] = {}
-    snowball_fn = active_providers.openalex_snowball
-    if snowball_fn is openalex_snowball:
-        snowball_kwargs["provenance_out"] = provenance_out
-    else:
-        sig = inspect.signature(snowball_fn)
-        if "provenance_out" in sig.parameters or any(
-            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-        ):
-            snowball_kwargs["provenance_out"] = provenance_out
-    snowball_res = dict(snowball_fn(resolved_dois, **snowball_kwargs))
+    snowball_res = dict(
+        active_providers.openalex_snowball(
+            resolved_dois,
+            max_prior=max_prior,
+            max_later=max_later,
+            seed_titles=resolved_titles or None,
+            relevance_context=relevance_context,
+            exclude_dois=exclude_dois,
+            exclude_titles=exclude_titles,
+            provenance_out=provenance_out,
+        )
+    )
     if provenance_out:
         try:
             record_decision_provenance_run(
