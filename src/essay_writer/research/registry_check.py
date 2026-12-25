@@ -174,6 +174,7 @@ def registry_fetch_json(
         UnicodeDecodeError,
         json.JSONDecodeError,
         RecursionError,
+        ValueError,
     ) as exc:
         detail = scrub_registry_text(str(exc), extra_secrets=extra_secrets).strip()
         return None, f"{registry_name}: {detail[:220] or 'lookup failed.'}"

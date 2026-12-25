@@ -700,3 +700,74 @@ def test_mcp_open_source_save_evidence_and_snowball_wiring(
     filtered_payload = filtered_sb.structured_content
     assert filtered_payload is not None and filtered_payload["ok"] is True
     assert seen_seed_calls[-1] == ["10.1000/jones.2024"]
+
+
+def test_snowball_fetch_json_handles_huge_json_integer(monkeypatch: pytest.MonkeyPatch) -> None:
+    huge_json = b'{"n": ' + (b"9" * 5000) + b"}"
+    monkeypatch.setattr(
+        safe_url,
+        "open_url",
+        lambda _url, **_kw: safe_url.Response(200, {}, huge_json),
+    )
+    payload, err = snowball._snowball_fetch_json("https://api.openalex.org/works/W12345")
+    assert payload is None
+    assert err is not None
+
+
+def test_openalex_oa_url_rejects_bidi_and_unsafe_chars() -> None:
+    for bidi_char in ("\u202e", "\u200e", "\u2066", "\x0b"):
+        bad_url = f"https://example.org/paper{bidi_char}.pdf"
+        work = {
+            "open_access": {"oa_url": bad_url},
+            "best_oa_location": {"pdf_url": bad_url, "is_oa": True},
+            "primary_location": {"landing_page_url": bad_url},
+        }
+        assert openalex_parse._is_safe_oa_url(bad_url) is False
+        assert openalex_parse.openalex_oa_pdf_url(work) is None
+        assert openalex_parse.openalex_oa_url(work) is None
+        assert openalex_parse.openalex_oa_urls(work) == {}
+
+
+def test_record_from_openalex_work_scrubs_secrets_before_truncation() -> None:
+    secret = "OA_SECRET_TOKEN_XYZ_123456"
+    # Place the secret straddling MAX_REGISTRY_FIELD_CHARS (500) and MAX_REGISTRY_TITLE_CHARS (2000).
+    field_prefix = "A" * 490
+    title_prefix = "T" * 1990
+    work = {
+        "doi": f"10.1000/{'x' * 485}{secret}",
+        "title": f"{title_prefix}{secret}tail",
+        "display_name": f"{title_prefix}{secret}disp",
+        "type_crossref": f"{'b' * 190}{secret}type",
+        "publication_date": f"2024-01-01 {secret}",
+        "primary_location": {
+            "source": {
+                "abbreviated_title": f"{'s' * 190}{secret}abbr",
+                "issn_l": f"{secret}",
+                "issn": [f"1234-{secret}", "1234-5678"],
+                "host_organization_name": f"{'h' * 190}{secret}org",
+            }
+        },
+    }
+    rec = openalex_parse.record_from_openalex_work(work, extra_secrets=(secret,))
+    partial = secret[:10]
+    for field, value in rec.items():
+        if isinstance(value, str):
+            assert secret not in value, f"{field} leaked full secret"
+            assert partial not in value, f"{field} leaked truncated secret prefix"
+
+    # Also cover display_name and type fallbacks plus issn element scrubbing before selection.
+    fallback_work = {
+        "display_name": f"{title_prefix}{secret}disp",
+        "type": f"{'t' * 190}{secret}fallback",
+        "primary_location": {
+            "source": {
+                "issn": [f"{'1' * 190}{secret}", "9876-5432"],
+                "host_organization_name": f"{field_prefix}{secret}",
+            }
+        },
+    }
+    rec2 = openalex_parse.record_from_openalex_work(fallback_work, extra_secrets=(secret,))
+    for field, value in rec2.items():
+        if isinstance(value, str):
+            assert secret not in value, f"fallback {field} leaked full secret"
+            assert partial not in value, f"fallback {field} leaked truncated secret prefix"
