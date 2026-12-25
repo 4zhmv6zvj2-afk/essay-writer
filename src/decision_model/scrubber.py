@@ -16,21 +16,29 @@ _EMAIL_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@(?:[A-Za-z0-9\-]{1,63}\.){1,8}[A-Za-z]{2,24}(?![A-Za-z0-9])"
 )
 _CREDENTIAL_URL_RE: Final[re.Pattern[str]] = re.compile(
-    r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s@"'<>()\[\]{}]+)@"""
+    r"""\b([A-Za-z][A-Za-z0-9+.-]{0,20}://)([^/\s?#"'<>()]+)@"""
+)
+_QUOTED_OR_ESCAPED_VALUE: Final[str] = (
+    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?)"""
 )
 _BEARER_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""Bearer[ \t]+(?!{re.escape(REDACTED)})"""
-    r"""(?:\\"(?:\\\\|\\[^"\\\r\n]|[^"\\\r\n])*(?:\\")?|"(?:\\.|[^"\\\r\n])*"?|'(?:\\.|[^'\\\r\n])*'?|[^\s"',;}\]]+)""",
+    rf"""Bearer[ \t]+(?![ \t]|{re.escape(REDACTED)}(?=$|[\s"',;}}\]\r\n]))"""
+    rf"""(?:(?:{re.escape(REDACTED)})+[^\s"',;}}\]\r\n]*|{_QUOTED_OR_ESCAPED_VALUE}|[^\s"',;}}\]]+)""",
     re.IGNORECASE,
 )
 _AUTH_HEADER_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization[ \t]*:[ \t]*)(?!{re.escape(REDACTED)})[^\r\n"']+"""
+    rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:proxy-)?authorization[ \t]*:[ \t]*)"""
+    rf"""(?![ \t]|{re.escape(REDACTED)}(?=$|["'\r\n]))"""
+    rf"""(?:{_QUOTED_OR_ESCAPED_VALUE}|[^\r\n"']+)"""
 )
 _X_API_KEY_HEADER_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""(?i)(?<![A-Za-z0-9_.-])\b(x-(?:goog-)?api-key[ \t]*:[ \t]*)(?!{re.escape(REDACTED)})[^\s"',;}}\]\r\n]+"""
+    rf"""(?i)(?<![A-Za-z0-9_.-])\b(x-(?:goog-)?api-key[ \t]*:[ \t]*)"""
+    rf"""(?![ \t]|{re.escape(REDACTED)}(?=$|[\s"',;}}\]\r\n]))"""
+    rf"""(?:(?:{re.escape(REDACTED)})+[^\s"',;}}\]\r\n]*|{_QUOTED_OR_ESCAPED_VALUE}|[^\s"',;}}\]\r\n]+)"""
 )
 _COOKIE_HEADER_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:set-)?cookie[ \t]*:[ \t]*)(?!{re.escape(REDACTED)})[^\r\n]+"""
+    rf"""(?i)(?<![A-Za-z0-9_.-])\b((?:set-)?cookie[ \t]*:[ \t]*)"""
+    rf"""(?![ \t]|{re.escape(REDACTED)}(?=$|\r|\n))[^\r\n]+"""
 )
 _ENV_FIELD_PATTERN: Final[str] = (
     "GEMINI_API_KEY|OPENROUTER_API_KEY|TYPESAFE_API_KEY|GOOGLE_API_KEY|"
@@ -43,13 +51,13 @@ _JSON_FIELD_PATTERN: Final[str] = (
     "authorization|proxy-authorization|set-cookie|cookie|pass" + "word|se" + "cret|to" + "ken"
 )
 _JSON_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""(?i)("(?:{_JSON_FIELD_PATTERN})"\s*:\s*")(?!(?:{re.escape(REDACTED)}))(?:\\.|[^"\\])*(")"""
+    rf"""(?i)("(?:{_JSON_FIELD_PATTERN})"\s*:\s*")(?!(?:{re.escape(REDACTED)})")(?:\\.|[^"\\])*(")"""
 )
 _ENV_ASSIGN_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""(?m)(^\s*(?:export[ \t]+)?(?:{_ENV_FIELD_PATTERN})[ \t]*=[ \t]*)(?!{re.escape(REDACTED)})(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'#;\r\n]+)"""
+    rf"""(?m)(^\s*(?:export[ \t]+)?(?:{_ENV_FIELD_PATTERN})[ \t]*=[ \t]*)(?![ \t]|{re.escape(REDACTED)}(?=$|[\s"'#;\r\n]))(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'#;\r\n]+)"""
 )
 _QUERY_SECRET_RE: Final[re.Pattern[str]] = re.compile(
-    rf"""(?i)([?&](?:api_key|api-key|apikey|key|token|access_token|typesafe_api_key|gemini_api_key|openrouter_api_key)=)(?!{re.escape(REDACTED)})[^&\s#"'<>]+"""
+    rf"""(?i)([?&](?:api_key|api-key|apikey|key|token|access_token|typesafe_api_key|gemini_api_key|openrouter_api_key)=)(?!{re.escape(REDACTED)}(?=$|[&\s#"'<>]))[^&\s#"'<>]+"""
 )
 _OPENROUTER_KEY_RE: Final[re.Pattern[str]] = re.compile(
     r"\bsk" + r"-or-v1-[A-Za-z0-9_\-]{8,}(?![A-Za-z0-9_\-])"
@@ -113,6 +121,12 @@ def scrub_local_paths(text: str) -> str:
     return cleaned
 
 
+def _scrub_credential_url(match: re.Match[str]) -> str:
+    if match.group(2) == REDACTED:
+        return match.group(0)
+    return f"{match.group(1)}{REDACTED}@"
+
+
 class DefaultTextScrubber:
     """Built-in scrubber redacting credentials, tokens, emails, paths, and BiDi/control chars."""
 
@@ -120,7 +134,7 @@ class DefaultTextScrubber:
         if not isinstance(text, str) or not text:
             return ""
         cleaned = _CONTROL_AND_BIDI_RE.sub("", text)
-        cleaned = _CREDENTIAL_URL_RE.sub(rf"\1{REDACTED}@", cleaned)
+        cleaned = _CREDENTIAL_URL_RE.sub(_scrub_credential_url, cleaned)
         cleaned = _QUERY_SECRET_RE.sub(lambda match: match.group(1) + REDACTED, cleaned)
         cleaned = _JSON_SECRET_RE.sub(
             lambda match: match.group(1) + REDACTED + match.group(2), cleaned

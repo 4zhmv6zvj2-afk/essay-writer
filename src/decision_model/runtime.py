@@ -13,6 +13,12 @@ from decision_model.cache import (
     build_composite_cache_key,
     sha256_canonical,
 )
+from decision_model.fallback import (
+    DecisionFallbackTracker as DecisionFallbackTracker,
+)
+from decision_model.fallback import (
+    plain_decision_failure_reason as plain_decision_failure_reason,
+)
 from decision_model.openrouter_catalog import OpenRouterDiscoveryCache
 from decision_model.openrouter_limits import call_openrouter_provider
 from decision_model.providers import (
@@ -71,122 +77,6 @@ from decision_model.types import (
 
 _MIN_SOLO_429_RETRY_REMAINING_SECONDS: Final[float] = 1.0
 _MIN_FAIR_ATTEMPT_SECONDS: Final[float] = 1.5
-_FALLBACK_OUTCOME_PRIORITY: Final[dict[str, int]] = {
-    "auth_failed": 0,
-    "oauth_failed": 0,
-    "rate_limited": 1,
-    "free_quota_exhausted": 1,
-    "overloaded": 1,
-}
-
-
-def plain_decision_failure_reason(provider: str, outcome: str) -> str:
-    """Return a compact, secret-free, path-free, error-code-free plain-English failure reason."""
-    if outcome == "auth_failed":
-        if provider == "google_cloud":
-            return "Google Cloud sign-in or project access was rejected and needs to be refreshed."
-        return "The saved API key was rejected or expired."
-    if outcome == "oauth_failed":
-        return "Google Cloud sign-in expired and needs to be refreshed."
-    if outcome == "free_quota_exhausted":
-        if provider == "openrouter":
-            return "OpenRouter's free request limit was reached."
-        return "The service's free request limit was reached."
-    if outcome == "rate_limited":
-        return "The service is temporarily busy right now."
-    if outcome == "overloaded":
-        return "The service is temporarily overloaded right now."
-    if outcome == "timeout":
-        return "The service took too long to respond."
-    if outcome == "network_error":
-        return "The service could not be reached right now."
-    if outcome == "invalid_response":
-        return "The service returned an unexpected reply."
-    if outcome == "payload_too_large":
-        return "This request was too large for the optional service."
-    return "The service returned a temporary error."
-
-
-class DecisionFallbackTracker:
-    """Thread-safe per-pass tracker emitting at most one compact, secret-free fallback hint."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._failures: list[tuple[str, str]] = []
-        self._seen_failures: set[tuple[str, str]] = set()
-        self._success_providers: list[str] = []
-        self._fell_back_to_local = False
-
-    def record_failure(self, provider: str, outcome: str) -> None:
-        if provider not in ALLOWED_DIAG_PROVIDERS or outcome not in ALLOWED_DIAG_OUTCOMES:
-            return
-        if outcome in {"ok", "fallback_local"}:
-            return
-        item = (provider, outcome)
-        with self._lock:
-            if item not in self._seen_failures:
-                self._seen_failures.add(item)
-                self._failures.append(item)
-
-    def record_success(self, provider: str) -> None:
-        if provider not in ALLOWED_DIAG_PROVIDERS:
-            return
-        with self._lock:
-            if provider not in self._success_providers:
-                self._success_providers.append(provider)
-
-    def record_local_fallback(self) -> None:
-        with self._lock:
-            self._fell_back_to_local = True
-
-    def snapshot(self) -> dict[str, Any]:
-        """Return a defensive, float-free, secret-free snapshot of recorded fallback state."""
-        with self._lock:
-            failures = list(self._failures)
-            successes = list(self._success_providers)
-            fell_back_to_local = self._fell_back_to_local
-        return {
-            "failures": [{"provider": p, "outcome": o} for p, o in failures],
-            "success_providers": list(successes),
-            "fell_back_to_local": fell_back_to_local,
-        }
-
-    def build_hint(self) -> dict[str, Any] | None:
-        with self._lock:
-            if not self._failures:
-                return None
-            failures = list(self._failures)
-            successes = list(self._success_providers)
-            fell_back_to_local = self._fell_back_to_local
-
-        best_idx = 0
-        best_priority = _FALLBACK_OUTCOME_PRIORITY.get(failures[0][1], 2)
-        for idx, (_prov, outc) in enumerate(failures[1:], start=1):
-            prio = _FALLBACK_OUTCOME_PRIORITY.get(outc, 2)
-            if prio < best_priority:
-                best_priority = prio
-                best_idx = idx
-        chosen_provider, chosen_outcome = failures[best_idx]
-        backup_used = next((p for p in successes if p != chosen_provider), None)
-        if not fell_back_to_local and backup_used is None:
-            return None
-        reason = plain_decision_failure_reason(chosen_provider, chosen_outcome)
-        if (
-            chosen_outcome == "free_quota_exhausted"
-            and chosen_provider == "openrouter"
-            and fell_back_to_local
-            and backup_used is None
-        ):
-            reason = (
-                "OpenRouter's free request limit was reached, "
-                "so Essay Writer used the built-in checker instead."
-            )
-        return {
-            "provider": chosen_provider,
-            "reason": reason,
-            "backup_used": backup_used,
-            "fallback_to_local": fell_back_to_local,
-        }
 
 
 class DecisionRuntime:
@@ -282,11 +172,21 @@ class DecisionRuntime:
     def _elapsed_ms(self, started: float) -> int:
         return max(0, int((self._clock.monotonic() - started) * 1000.0))
 
-    def mark_session_auth_failed(self, provider: str, *, tenant: str | None = None) -> None:
+    def mark_session_auth_failed(
+        self,
+        provider: str,
+        *,
+        tenant: str | None = None,
+        credential_fp: str | None = None,
+    ) -> None:
         if provider not in ALLOWED_DIAG_PROVIDERS:
             return
         eff_tenant = self._tenant(tenant)
-        fp = self._credentials.credential_fingerprint(provider, tenant=eff_tenant)
+        fp = (
+            credential_fp
+            if credential_fp is not None
+            else self._credentials.credential_fingerprint(provider, tenant=eff_tenant)
+        )
         with self._state_lock:
             self._auth_failed_exclusions[(eff_tenant, provider)] = fp
 
@@ -314,6 +214,7 @@ class DecisionRuntime:
         *,
         is_auth_failure: bool | None = None,
         tenant: str | None = None,
+        credential_fp: str | None = None,
     ) -> None:
         if (
             provider not in ALLOWED_DIAG_PROVIDERS
@@ -322,7 +223,11 @@ class DecisionRuntime:
         ):
             return
         eff_tenant = self._tenant(tenant)
-        fp = self._credentials.credential_fingerprint(provider, tenant=eff_tenant)
+        fp = (
+            credential_fp
+            if credential_fp is not None
+            else self._credentials.credential_fingerprint(provider, tenant=eff_tenant)
+        )
         trip_auth = (outcome == "auth_failed") if is_auth_failure is None else is_auth_failure
         with self._state_lock:
             self._last_provider_outcomes[(eff_tenant, provider)] = (outcome, fp)
@@ -602,10 +507,16 @@ class DecisionRuntime:
         openrouter_max_tokens: int = OPENROUTER_MAX_ESTIMATED_TOKENS,
         tenant: str | None = None,
         retry_after_out: list[float] | None = None,
+        credential_fp_out: list[str] | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str] | None:
         started = self._clock.monotonic()
         eff_transport = transport or self._transport
         eff_tenant = self._tenant(tenant)
+        pre_call_fp = (
+            self._credentials.credential_fingerprint(provider, tenant=eff_tenant)
+            if provider in ALLOWED_DIAG_PROVIDERS
+            else None
+        )
         q_count = len(questions)
         is_multimodal = image_parts is not None
         if is_multimodal and provider not in GEMINI_PROVIDERS:
@@ -620,6 +531,7 @@ class DecisionRuntime:
                 outcome_name,
                 is_auth_failure=is_auth_failure,
                 tenant=eff_tenant,
+                credential_fp=pre_call_fp,
             )
 
         def _finish_payload(
@@ -661,6 +573,8 @@ class DecisionRuntime:
                 )
                 return None
             _record_outcome("ok", is_auth_failure=False)
+            if credential_fp_out is not None and pre_call_fp is not None:
+                credential_fp_out.append(pre_call_fp)
             self.emit_diagnostic(
                 diag_tool=diag_tool,
                 provider=provider,
@@ -737,7 +651,7 @@ class DecisionRuntime:
                 force_refresh=False,
                 deadline_seconds=remaining,
                 on_auth_failed=lambda: self.mark_session_auth_failed(
-                    "google_cloud", tenant=eff_tenant
+                    "google_cloud", tenant=eff_tenant, credential_fp=pre_call_fp
                 ),
             )
             if token_info is None:
@@ -787,7 +701,7 @@ class DecisionRuntime:
                     stale_token=token,
                     deadline_seconds=remaining,
                     on_auth_failed=lambda: self.mark_session_auth_failed(
-                        "google_cloud", tenant=eff_tenant
+                        "google_cloud", tenant=eff_tenant, credential_fp=pre_call_fp
                     ),
                 )
                 if refreshed is None:
@@ -956,6 +870,7 @@ class DecisionRuntime:
                 max_post_bytes=max_post_bytes,
                 openrouter_max_tokens=openrouter_max_tokens,
                 retry_after_out=retry_after_out,
+                credential_fp=pre_call_fp,
             )
 
         return None
@@ -983,6 +898,7 @@ class DecisionRuntime:
         max_multimodal_post_bytes: int = MAX_MULTIMODAL_POST_BODY_BYTES,
         openrouter_max_tokens: int = OPENROUTER_MAX_ESTIMATED_TOKENS,
         tenant: str | None = None,
+        credential_fp_out: list[str] | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
         if is_live is not None and not is_live():
             return None
@@ -1065,6 +981,7 @@ class DecisionRuntime:
                 openrouter_max_tokens=openrouter_max_tokens,
                 tenant=tenant,
                 retry_after_out=retry_after_hints,
+                credential_fp_out=credential_fp_out,
             )
             if (
                 result is None
@@ -1104,6 +1021,7 @@ class DecisionRuntime:
                             max_multimodal_post_bytes=max_multimodal_post_bytes,
                             openrouter_max_tokens=openrouter_max_tokens,
                             tenant=tenant,
+                            credential_fp_out=credential_fp_out,
                         )
                         provider_outcomes.extend(retry_outcomes)
                         if retry_result is not None:
@@ -1163,6 +1081,7 @@ class DecisionRuntime:
         max_post_bytes: int = MAX_POST_BODY_BYTES,
         openrouter_max_tokens: int = OPENROUTER_MAX_ESTIMATED_TOKENS,
         tenant: str | None = None,
+        credential_fp_out: list[str] | None = None,
     ) -> tuple[dict[str, DecisionAnswer], str, str] | None:
         return self._evaluate_decisions_core(
             input_text,
@@ -1317,13 +1236,15 @@ class DecisionRuntime:
                         from_cache=True,
                     )
 
-        res = self.evaluate_decisions_with_meta(
+        used_cred_fp_holder: list[str] = []
+        res = self._evaluate_decisions_core(
             input_text,
             questions,
             model=spec.model_hint,
             deadline_seconds=deadline_seconds,
             diag_tool="decision_check",
             tenant=eff_tenant,
+            credential_fp_out=used_cred_fp_holder,
         )
         if res is None:
             return None
@@ -1358,7 +1279,15 @@ class DecisionRuntime:
             }
             if type(sentinel_flagged) is bool:
                 cache_entry["sentinel_flagged"] = sentinel_flagged
-            used_fp = self._credentials.credential_fingerprint(provider_used, tenant=eff_tenant)
+            used_fp = (
+                used_cred_fp_holder[-1]
+                if used_cred_fp_holder
+                else (
+                    primary_cred_fp
+                    if provider_used == primary_provider and primary_cred_fp
+                    else self._credentials.credential_fingerprint(provider_used, tenant=eff_tenant)
+                )
+            )
             write_key = build_composite_cache_key(
                 spec_id=spec.spec_id,
                 spec_version=f"{spec.schema_version}:{spec.prompt_version}",

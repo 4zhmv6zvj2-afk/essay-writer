@@ -1556,7 +1556,7 @@ def test_oauth_token_cache_single_flight_and_token_checked_invalidate() -> None:
     assert from_cache is False
 
     # Two concurrent callers both saw 401 on old_token and trigger force_refresh=True.
-    results: list[tuple[str, tuple[str, str, int, str], bool] | None] = []
+    results: list[tuple[str, tuple[str, str, int, str, str], bool] | None] = []
     res_lock = threading.Lock()
 
     def refresh_worker() -> None:
