@@ -244,13 +244,6 @@ def write_bot_share(project: Path, *, reviewer: bool = True) -> Path:
     return path
 
 
-def repo_bot_share() -> dict[str, Any]:
-    """Share JSON aligned with docs/templates/essay-bot.share.json."""
-    template = mcp_template()
-    servers = {"essay-writer": template["essay-writer"]}
-    return bot_share_document(servers)
-
-
 def _toml_string(value: str) -> str:
     return json.dumps(value).replace("\x7f", "\\u007f")
 

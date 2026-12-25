@@ -61,7 +61,6 @@ from essay_writer.workspace.paths import has_symlink_ancestor as _has_symlink_an
 MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"
 RECOMMENDED_MAC_HANDOFF_NAME = "Essay Bot"
 MAC_FOUR_WAY_CARD = text("install/operator.md", "four_way_card")
-MAC_FOUR_WAY_FRIEND_SPEECH = text("install/operator.md", "four_way_friend")
 MAC_DELIVERABLES_NAME = "mac-deliverables.json"
 STAGE_DELIVERABLES = (
     "annotation.docx",
@@ -566,13 +565,6 @@ def sequence_mac_deliverables_dir(
     if parent is None:
         return None
     return parent / essay_id.strip()
-
-
-def sequence_mac_handoff_place(essay_id: str, leaf: str) -> str:
-    """Chat display path under Documents/Essay Bot/<module>/<essay_id>/."""
-    raw_text = essay_id.strip()
-    module = essay_paths.module_code(raw_text)
-    return f"Documents/Essay Bot/{module}/{raw_text}/{leaf}"
 
 
 def ensure_sequence_mac_folder(

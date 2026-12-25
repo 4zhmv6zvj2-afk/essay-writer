@@ -9,7 +9,6 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -243,25 +242,3 @@ def fail(reason: str, **extra: Any) -> dict[str, Any]:
     body: dict[str, Any] = {"ok": False, "installed": False, "reason": reason}
     body.update(extra)
     return body
-
-
-@dataclass(frozen=True)
-class HostEnv:
-    """Injectable host probes for first-run install, host attach, and Mac handoff."""
-
-    is_mac: Callable[[], bool] | None = None
-    root: Callable[[], Path] | None = None
-    is_internal_volume: Callable[[Path], bool] | None = None
-
-    def check_mac(self) -> bool:
-        return self.is_mac() if self.is_mac is not None else on_mac()
-
-    def repo_root(self) -> Path:
-        return self.root() if self.root is not None else package_root()
-
-    def check_internal_volume(self, path: Path) -> bool:
-        return (
-            self.is_internal_volume(path)
-            if self.is_internal_volume is not None
-            else internal_volume(path)
-        )
