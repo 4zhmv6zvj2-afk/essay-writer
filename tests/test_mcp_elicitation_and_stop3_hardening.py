@@ -714,3 +714,108 @@ def test_archived_module_early_return_clears_chat_fallback_marker(
     assert refused.is_error is True
     assert refused.structured_content is not None
     assert refused.structured_content["error_code"] == "elicitation-required"
+
+
+def test_bare_module_id_archive_and_corrupt_or_symlinked_db_fail_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from essay_writer.workspace.paths import essay_dir
+
+    setup_workspace(tmp_path, monkeypatch)
+
+    # Archived bare module sequence.db (non-numbered ID accepted by work_dir/store_for)
+    arch_mod = "MOD9200"
+    arch_dir = essay_dir(arch_mod)
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(arch_mod)
+    store.initialize()
+    store.mark_version_archived("a" * 64)
+
+    ref = version_archived_refusal("essay_draft", "writing_sheet_create", arch_mod, {})
+    assert ref is not None and ref.is_error is True
+    assert ref.structured_content is not None
+    assert ref.structured_content["error_code"] == "version-archived-readonly"
+
+    res_ws = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "writing_sheet_create", "essay_id": arch_mod, "title": "Should Fail"},
+    )
+    assert res_ws.is_error is True
+    assert res_ws.structured_content is not None
+    assert res_ws.structured_content["error_code"] == "version-archived-readonly"
+
+    res_up = dispatch_writer_tool(
+        "essay_intake",
+        {"action": "upload_file", "essay_id": arch_mod, "name": "notes.txt"},
+    )
+    assert res_up.is_error is True
+    assert res_up.structured_content is not None
+    assert res_up.structured_content["error_code"] == "version-archived-readonly"
+
+    # Corrupt bare module sequence.db -> fails closed
+    corrupt_mod = "MOD9201"
+    corrupt_dir = essay_dir(corrupt_mod)
+    corrupt_dir.mkdir(parents=True, exist_ok=True)
+    (corrupt_dir / SEQUENCE_DB_NAME).write_bytes(b"corrupt sqlite bytes")
+    ref_corrupt = version_archived_refusal("essay_draft", "writing_sheet_create", corrupt_mod, {})
+    assert ref_corrupt is not None and ref_corrupt.is_error is True
+
+    # Symlinked bare module sequence.db -> fails closed with symlink-refused
+    sym_mod = "MOD9202"
+    sym_dir = essay_dir(sym_mod)
+    sym_dir.mkdir(parents=True, exist_ok=True)
+    outside = tmp_path / "outside-bare.db"
+    outside.write_bytes(b"outside")
+    (sym_dir / SEQUENCE_DB_NAME).symlink_to(outside)
+    ref_sym = version_archived_refusal("essay_draft", "writing_sheet_create", sym_mod, {})
+    assert ref_sym is not None and ref_sym.is_error is True
+    assert ref_sym.structured_content is not None
+    assert ref_sym.structured_content["error_code"] == "symlink-refused"
+
+
+def test_writing_sheet_import_discards_stale_tx_when_plan_changes_and_reapproved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup_workspace(tmp_path, monkeypatch)
+    seq_id, store, _folder = _seed_approved_essay("SEC7044", 1, approve_plan=True)
+
+    staged = dispatch_writer_tool(
+        "essay_draft",
+        {
+            "action": "writing_sheet_import",
+            "essay_id": seq_id,
+            "seed_notes": [{"section_id": "sec-1", "raw_text": "Note for v1 plan."}],
+        },
+        client_capabilities=None,
+    )
+    assert staged.is_error is False
+    assert staged.structured_content is not None
+    tx_id = str(staged.structured_content["data"]["tx_id"])
+
+    # Update claim graph and RE-approve the new plan (is_plan_approved() stays True!)
+    store.save_claim_graph(
+        ClaimGraph(
+            thesis_or_purpose="Updated thesis requiring fresh writing-sheet confirmation.",
+            nodes=(
+                ClaimNode(
+                    claim_id="C1",
+                    section_id="sec-1",
+                    claim_text="Updated claim text.",
+                    rhetorical_move="argument",
+                    evidence_refs=(),
+                ),
+            ),
+        )
+    )
+    store.approve_plan(actor="student")
+    assert store.is_plan_approved() is True
+
+    confirmed = dispatch_writer_tool(
+        "essay_draft",
+        {"action": "confirm_action", "essay_id": seq_id, "tx_id": tx_id},
+        client_capabilities=None,
+    )
+    assert confirmed.is_error is True
+    assert confirmed.structured_content is not None
+    assert confirmed.structured_content["error_code"] == "plan-approval-required"
+    assert store.load_pending_tx(tx_id) is None

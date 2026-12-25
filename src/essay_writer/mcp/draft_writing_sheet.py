@@ -204,6 +204,7 @@ def stage_writing_sheet_import(
         diff_preview=diff_preview,
         payload={
             "kind": "writing_sheet_import",
+            "plan_sha256": store.current_plan_sha256(),
             "notes": [note.to_dict() for note in notes],
         },
     )
@@ -234,12 +235,21 @@ def execute_writing_sheet_import(
     tx_id: str | None = None,
 ) -> dict[str, Any]:
     """Confirm and apply a staged inline ``writing_sheet_import`` payload."""
-    if not store.exists() or not store.is_plan_approved():
+    raw_plan_sha = payload.get("plan_sha256")
+    expected_plan_sha = raw_plan_sha.strip() if isinstance(raw_plan_sha, str) else ""
+    current_plan_sha = store.current_plan_sha256() if store.exists() else None
+    if (
+        not store.exists()
+        or not store.is_plan_approved()
+        or not expected_plan_sha
+        or current_plan_sha is None
+        or current_plan_sha != expected_plan_sha
+    ):
         if tx_id and store.exists() and not store.is_version_archived():
             store.discard_pending_tx(tx_id)
         raise WorkflowGateError(
             "plan-approval-required",
-            "Approve your essay plan first before importing writing-sheet notes.",
+            "Your assignment summary or argument plan is unapproved or changed after this writing-sheet preview was created. Review and approve the plan, then import your notes again.",
             next_step="Review and approve your assignment summary and section argument plan, then import your notes again.",
         )
     raw_notes = payload.get("notes")
