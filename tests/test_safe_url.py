@@ -551,6 +551,7 @@ def test_downloads_map_a_blocked_url_to_an_empty_download():
 
 
 def test_downloads_keep_an_http_error_status_like_before(monkeypatch):
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     _public_dns(monkeypatch)
 
     def not_found(request, timeout):
@@ -572,6 +573,7 @@ def test_downloads_keep_an_http_error_status_like_before(monkeypatch):
 
 def test_downloads_map_an_oversize_paper_to_an_empty_download(monkeypatch, workspace):
     assert workspace.is_dir()
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     _public_dns(monkeypatch)
     monkeypatch.setattr(downloads, "MAX_PAPER_BYTES", 8)
     raw = FakeRaw(b"z" * 64)
@@ -584,7 +586,8 @@ def test_downloads_map_an_oversize_paper_to_an_empty_download(monkeypatch, works
     assert downloads.fetch_url("https://api.example.org/paper.pdf") == (0, None, b"")
 
 
-def test_dig_maps_a_blocked_url_to_a_refusal():
+def test_dig_maps_a_blocked_url_to_a_refusal(monkeypatch):
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     with pytest.raises(search.LookupRefused) as caught:
         search._get_json("http://169.254.169.254/latest/meta-data/")
     assert caught.value.status == 0
@@ -593,6 +596,7 @@ def test_dig_maps_a_blocked_url_to_a_refusal():
 
 def test_dig_maps_an_oversize_lookup_to_a_refusal(monkeypatch, workspace):
     assert workspace.is_dir()
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     _public_dns(monkeypatch)
     monkeypatch.setattr(search, "MAX_API_BYTES", 8)
     _fake_open(monkeypatch, FakeRaw(b'{"results": []}'))
@@ -601,6 +605,7 @@ def test_dig_maps_an_oversize_lookup_to_a_refusal(monkeypatch, workspace):
 
 
 def test_a_refused_lookup_keeps_its_status_and_detail(monkeypatch):
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     _public_dns(monkeypatch)
 
     def refused(request, timeout):
@@ -623,6 +628,7 @@ def test_a_refused_lookup_keeps_its_status_and_detail(monkeypatch):
 
 def test_resolvers_map_a_blocked_or_oversize_lookup_to_none(monkeypatch, workspace):
     assert workspace.is_dir()
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
     assert resolvers._lookup_json("http://10.0.0.1/") is None
     _public_dns(monkeypatch)
     monkeypatch.setattr(resolvers, "MAX_LOOKUP_BYTES", 8)
@@ -1528,6 +1534,8 @@ def test_safe_url_octal_ip_method_crlf_location_ssl_dns_budget_and_registry_pinn
     import ssl
 
     from essay_writer.research import resolvers, search
+
+    monkeypatch.setenv("ESSAY_WRITER_RESOLVERS", "live")
 
     # 1. Ambiguous octal/hex/integer IPv4 literals blocked before DNS
     orig_open_url = safe_url.open_url
