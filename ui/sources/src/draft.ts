@@ -45,12 +45,15 @@ export function sanitizeUiText(
     : cleaned.replace(/[\t\n\r\u2028\u2029]+/g, " ");
 }
 
+const UNTRUSTED_FENCE_MARKER_RE = /(?:BEGIN|END)\s+UNTRUSTED\s+SOURCE\s+DATA/gi;
+
+export function neutralizeUntrustedFences(text: string): string {
+  return text.replace(UNTRUSTED_FENCE_MARKER_RE, "[redacted-fence]");
+}
+
 export function sanitizeSingleLine(text: string, maxLen: number): string {
   const collapsed = sanitizeUiText(text).replace(/\s+/g, " ").trim();
-  const neutralized = collapsed.replace(
-    /(?:BEGIN|END) UNTRUSTED SOURCE DATA/gi,
-    "[redacted-fence]",
-  );
+  const neutralized = neutralizeUntrustedFences(collapsed);
   return neutralized.length > maxLen
     ? `${neutralized.slice(0, Math.max(0, maxLen - 1))}…`
     : neutralized;
@@ -509,7 +512,7 @@ export function buildDraftModelContextText(
 
   const overhead = UNTRUSTED_FENCE_OPEN.length + UNTRUSTED_FENCE_CLOSE.length + 2;
   const maxBodyLen = Math.max(0, MAX_ASK_TOTAL_CHARS - overhead);
-  let body = lines.join("\n");
+  let body = neutralizeUntrustedFences(lines.join("\n"));
   if (body.length > maxBodyLen) {
     body = `${body.slice(0, Math.max(0, maxBodyLen - 1))}…`;
   }

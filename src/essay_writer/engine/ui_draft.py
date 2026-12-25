@@ -17,7 +17,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
-from camp_cite import SourceCard
 from essay_ui import (
     DraftCitationRef,
     DraftFilterMode,
@@ -28,12 +27,6 @@ from essay_ui import (
     DraftSentenceView,
     DraftViewPayload,
     build_draft_view,
-)
-from essay_writer.citations.camp_cite_adapter import (
-    evidence_record_to_source_card,
-    get_essay_style,
-    marker_span_to_cluster,
-    normalize_essay_style,
 )
 from essay_writer.citations.writer_markers import (
     MarkerItem,
@@ -79,6 +72,12 @@ from essay_writer.engine.ui_access import (
 from essay_writer.engine.ui_access import (
     validate_writable_essay as validate_writable_essay_access,
 )
+from essay_writer.engine.ui_draft_markers import (
+    build_citation_formatter,
+    reattach_locked_markers,
+    render_span_text,
+    verify_reattached_citations,
+)
 from essay_writer.engine.ui_sources_scrub import scrub_ui_text
 from essay_writer.store.sequence_db import (
     ArchivedSequenceError,
@@ -101,11 +100,6 @@ _INJECTED_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"(?<![A-Za-z0-9._%+-])@[A-Za-z]+\d+(?![A-Za-z0-9.-]*\.[A-Za-z]{2,})"
 )
 _SPACE_BEFORE_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"\s+([,.;:!?。，；：！？])")
-_CLOSING_QUOTE_OR_PAREN_RE: Final[re.Pattern[str]] = re.compile(
-    r"(?:\.{3}|…|[.!?。！？]+)[”’\"'」』）)\]】]+$"
-)
-_ELLIPSIS_END_RE: Final[re.Pattern[str]] = re.compile(r"(?:\.{3}|…)$")
-_TERMINAL_PUNCT_RE: Final[re.Pattern[str]] = re.compile(r"([.!?。！？]+)$")
 
 _DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
     "contradicted": ("Conflicts with source", "blocker"),
@@ -190,91 +184,6 @@ def _clean_prose_text(
     return " ".join(collapsed.split()).strip()
 
 
-def _format_fallback_anchor(
-    source_id: str,
-    page: str | None,
-    rec: EvidenceRecord | None,
-    *,
-    narrative: bool = False,
-) -> str:
-    short = short_citation_for_record(rec, source_id).strip() or source_id
-    if narrative:
-        return short
-    if page:
-        locator = f"pp. {page}" if any(ch in page for ch in ("-", "–", "—")) else f"p. {page}"
-        return f"({short}, {locator})"
-    return f"({short})"
-
-
-def _build_citation_formatter(
-    referencing_style: str,
-    evidence: EvidenceCatalog | None,
-    spans_to_plan: Sequence[MarkerSpan],
-) -> tuple[Any, Any, dict[str, EvidenceRecord]]:
-    records_by_id: dict[str, EvidenceRecord] = {}
-    cards: list[SourceCard] = []
-    if evidence is not None:
-        for rec in evidence.records:
-            records_by_id[rec.source_id] = rec
-            try:
-                cards.append(evidence_record_to_source_card(rec))
-            except (ValueError, TypeError):
-                continue
-    norm_style = normalize_essay_style(referencing_style or "harvard_ctr")
-    plugin = get_essay_style(norm_style)
-    clusters = []
-    for idx, span in enumerate(spans_to_plan):
-        try:
-            clusters.append(
-                marker_span_to_cluster(span, occurrence_id=f"d{idx}", position_index=idx)
-            )
-        except (ValueError, TypeError):
-            continue
-    try:
-        plan = plugin.plan_document(cards, clusters)
-    except (ValueError, TypeError, KeyError):
-        plan = None
-    return plugin, plan, records_by_id
-
-
-def _render_span_text(
-    span: MarkerSpan,
-    *,
-    pos_index: int,
-    plugin: Any,
-    plan: Any,
-    records_by_id: Mapping[str, EvidenceRecord],
-) -> str:
-    if plan is not None:
-        try:
-            cluster = marker_span_to_cluster(
-                span,
-                occurrence_id=f"s{pos_index}",
-                position_index=pos_index,
-            )
-            rendered = plugin.render_cluster(cluster, plan)
-            text = str(getattr(rendered, "inline_text", "") or "").strip()
-            if text:
-                return text
-        except (ValueError, TypeError, KeyError):
-            pass
-    parts: list[str] = []
-    for item in span.items:
-        rec = records_by_id.get(item.source_id)
-        parts.append(
-            _format_fallback_anchor(
-                item.source_id,
-                item.page or None,
-                rec,
-                narrative=(span.form == "narrative"),
-            )
-        )
-    if span.form == "parenthetical" and len(parts) > 1:
-        inner = "; ".join(p[1:-1] if p.startswith("(") and p.endswith(")") else p for p in parts)
-        return f"({inner})"
-    return " ".join(parts)
-
-
 _PAGE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:(?:pp?\.|pages?)\s*|pp?\s+)", re.IGNORECASE
 )
@@ -339,7 +248,7 @@ def _format_sentence_citations(
         for span in scan.spans:
             if span.start > cursor:
                 pieces.append(raw_text[cursor : span.start])
-            rendered = _render_span_text(
+            rendered = render_span_text(
                 span,
                 pos_index=span_offset,
                 plugin=plugin,
@@ -379,7 +288,7 @@ def _format_sentence_citations(
             ),
             anchor.raw_marker or f"[@{anchor.source_id}]",
         )
-        formatted = _render_span_text(
+        formatted = render_span_text(
             item_span,
             pos_index=span_offset,
             plugin=plugin,
@@ -850,7 +759,7 @@ def load_draft_state(
         for para in sec.paragraphs:
             for sent in para:
                 spans_to_plan.extend(parse_markers(sent.text).spans)
-    plugin, plan, records_by_id = _build_citation_formatter(
+    plugin, plan, records_by_id = build_citation_formatter(
         referencing_style, evidence, spans_to_plan
     )
 
@@ -898,7 +807,7 @@ def load_draft_state(
             current_sents = []
 
         def _render_narr(span: MarkerSpan, _pos_index: int = span_offset) -> str:
-            return _render_span_text(
+            return render_span_text(
                 span,
                 pos_index=_pos_index,
                 plugin=plugin,
@@ -989,135 +898,6 @@ def load_draft_state(
         active_essay_id=payload.active_essay_id,
         phase=payload.phase,
     )
-
-
-def _format_anchor_as_bracket(anchor: CitationAnchor) -> str:
-    if anchor.primary_author and anchor.primary_year:
-        base = f"{anchor.primary_author}, {anchor.primary_year}, cited in @{anchor.source_id}"
-    else:
-        base = f"@{anchor.source_id}"
-    if anchor.page:
-        sep = "pp." if any(ch in anchor.page for ch in ("-", "–", "—")) else "p."
-        return f"[{base}, {sep} {anchor.page}]"
-    return f"[{base}]"
-
-
-def _insert_markers_with_punctuation(clean_prose: str, marker_block: str) -> str:
-    """Attach ``marker_block`` cleanly relative to ellipses, quotes, CJK, and ASCII periods."""
-    if _CLOSING_QUOTE_OR_PAREN_RE.search(clean_prose) is not None:
-        return f"{clean_prose} {marker_block}"
-    if _ELLIPSIS_END_RE.search(clean_prose) is not None:
-        return f"{clean_prose} {marker_block}"
-    match = _TERMINAL_PUNCT_RE.search(clean_prose)
-    if match is not None:
-        head = clean_prose[: match.start()].rstrip()
-        tail = match.group(1)
-        if head:
-            return f"{head} {marker_block}{tail}"
-        return f"{marker_block}{tail}"
-    return f"{clean_prose} {marker_block}."
-
-
-def _canonical_marker_key(
-    source_id: str,
-    page: str | None = None,
-    primary_author: str | None = None,
-    primary_year: str | None = None,
-) -> tuple[str, str | None, str | None, str | None]:
-    return (source_id, page or None, primary_author or None, primary_year or None)
-
-
-def _reattach_locked_markers(
-    prose: str,
-    target: SentenceUnit,
-    *,
-    referencing_style: str = "harvard_ctr",
-    evidence: EvidenceCatalog | None = None,
-    all_manuscript_spans: Sequence[MarkerSpan] | None = None,
-) -> str:
-    """Re-attach ``target``'s locked citation marker(s) cleanly, preserving narrative spans."""
-    clean_prose = " ".join(prose.split()).strip()
-    scan = parse_markers(target.text)
-
-    # Plan narrative labels so narrative citations (e.g. @S1) stay in-place cleanly.
-    narrative_spans = [sp for sp in scan.spans if sp.form == "narrative"]
-    placed_keys: set[tuple[str, str | None, str | None, str | None]] = set()
-    seen_markers: set[str] = set()
-
-    if narrative_spans:
-        plan_spans = all_manuscript_spans if all_manuscript_spans is not None else narrative_spans
-        plugin, plan, records_by_id = _build_citation_formatter(
-            referencing_style, evidence, plan_spans
-        )
-        for idx, span in enumerate(narrative_spans):
-            span_keys = {
-                _canonical_marker_key(a.source_id, a.page, a.primary_author, a.primary_year)
-                for a in extract_citation_anchors(span.raw)
-            }
-            if span_keys and span_keys.issubset(placed_keys):
-                continue
-            rendered_label = _render_span_text(
-                span,
-                pos_index=idx,
-                plugin=plugin,
-                plan=plan,
-                records_by_id=records_by_id,
-            )
-            candidates = [rendered_label]
-            for item in span.items:
-                rec = records_by_id.get(item.source_id)
-                short_lbl = short_citation_for_record(rec, item.source_id).strip()
-                if short_lbl and short_lbl not in candidates:
-                    candidates.append(short_lbl)
-            for label in candidates:
-                if label and label in clean_prose:
-                    clean_prose = clean_prose.replace(label, span.raw, 1)
-                    placed_keys.update(span_keys)
-                    seen_markers.add(span.raw.strip())
-                    break
-
-    # Collect remaining unplaced markers deduplicated by canonical citation key.
-    markers: list[str] = []
-    for span in scan.spans:
-        span_anchors = extract_citation_anchors(span.raw)
-        span_keys = {
-            _canonical_marker_key(a.source_id, a.page, a.primary_author, a.primary_year)
-            for a in span_anchors
-        }
-        if span_keys and span_keys.issubset(placed_keys):
-            continue
-        raw_marker = span.raw.strip()
-        if not raw_marker:
-            continue
-        candidate = (
-            f"[{raw_marker}]"
-            if span.form == "narrative" and not raw_marker.startswith("[")
-            else raw_marker
-        )
-        if candidate not in seen_markers:
-            seen_markers.add(candidate)
-            markers.append(candidate)
-        placed_keys.update(span_keys)
-
-    for anchor in target.locked_citations:
-        a_key = _canonical_marker_key(
-            anchor.source_id, anchor.page, anchor.primary_author, anchor.primary_year
-        )
-        if a_key in placed_keys:
-            continue
-        raw_m = anchor.raw_marker.strip()
-        if raw_m.startswith("[") and raw_m.endswith("]"):
-            candidate = raw_m
-        else:
-            candidate = _format_anchor_as_bracket(anchor)
-        if candidate not in seen_markers:
-            seen_markers.add(candidate)
-            markers.append(candidate)
-        placed_keys.add(a_key)
-
-    if not markers:
-        return clean_prose
-    return _insert_markers_with_punctuation(clean_prose, " ".join(markers))
 
 
 def validate_writable_essay(essay_id: object) -> WritableEssay:
@@ -1268,13 +1048,22 @@ def edit_draft_sentence(
             for sent in para:
                 if sent.sentence_id == sent_id and target_unit is None:
                     target_unit = sent
-                    rebuilt_text = _reattach_locked_markers(
+                    rebuilt_text = reattach_locked_markers(
                         stripped_prose,
                         sent,
                         referencing_style=ref_style,
                         evidence=snapshot.evidence,
                         all_manuscript_spans=all_ms_spans,
                     )
+                    verify_error = verify_reattached_citations(rebuilt_text, sent)
+                    if verify_error is not None:
+                        raise DraftActionError(
+                            "citation-marker-not-allowed",
+                            verify_error,
+                            "Remove unmatched brackets or citation-like text and save your sentence again.",
+                            essay_id=cleaned_id,
+                            phase=phase,
+                        )
                     rebuilt_saved_text = rebuilt_text
                     new_sents.append(
                         SentenceUnit(
@@ -1367,15 +1156,8 @@ def edit_draft_sentence(
         if snapshot.evidence is not None
         else []
     )
-    saved_sentence_text = rebuilt_saved_text or _reattach_locked_markers(
-        stripped_prose,
-        target_unit,
-        referencing_style=ref_style,
-        evidence=snapshot.evidence,
-        all_manuscript_spans=all_ms_spans,
-    )
     issue = check_writer_text(
-        saved_sentence_text,
+        rebuilt_saved_text,
         source_records,
         require_known_ids=bool(source_records),
         forbid_author_year=True,

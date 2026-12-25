@@ -86,7 +86,7 @@ LEGACY_FILE_CEILINGS: dict[str, int] = {
     "src/essay_writer/engine/reviewer.py": 516,
     "src/essay_writer/engine/roll_forward.py": 1333,
     "src/essay_writer/engine/ui_delete_archived.py": 991,
-    "src/essay_writer/engine/ui_draft.py": 1390,
+    "src/essay_writer/engine/ui_draft.py": 1172,
     "src/essay_writer/engine/ui_sources.py": 890,
     "src/essay_writer/engine/ui_writing_sheet.py": 735,
     "src/essay_writer/engine/word_import.py": 1645,

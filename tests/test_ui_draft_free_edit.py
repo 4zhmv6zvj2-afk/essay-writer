@@ -1013,3 +1013,74 @@ def test_alphanumeric_prefixed_at_s_tokens_never_parse_as_citation_anchors(
     assert collect_manuscript_cited_source_ids(sec1_only) == ("S1",)
     assert sample_email in " ".join(u.text for p in latest.sections[0].paragraphs for u in p)
     assert state.payload.ir_sha256 == latest.ir_sha256
+
+
+def test_draft_marker_reattachment_guards_parity_with_codecs() -> None:
+    """Boundary-aware marker reattachment and verification align with both marker parsers."""
+    from essay_writer.citations.writer_markers import parse_markers
+    from essay_writer.engine.ui_draft_markers import (
+        reattach_locked_markers,
+        verify_reattached_citations,
+    )
+
+    evidence = EvidenceCatalog(
+        records=(
+            EvidenceRecord(
+                source_id="S1",
+                title="Policy Evaluation",
+                authors=("Smith, Alice",),
+                year="2020",
+                journal="Urban Policy",
+                locator="10.1000/smith.2020",
+                printed_pages=("12",),
+                quotes=("Policy effect holds.",),
+                key_findings=("Effect holds.",),
+                retracted=False,
+            ),
+        )
+    )
+    target = SentenceUnit(
+        sentence_id="s1",
+        text="@S1 argued the policy holds.",
+        origin="assistant",
+        locked_citations=(CitationAnchor(source_id="S1", page=None, raw_marker="@S1"),),
+    )
+
+    for unsafe in (
+        "Smith (2020)2 argued the policy holds.",
+        "[Smith (2020), p. 99] argued the policy holds.",
+        "[Fake, 1990, cited in Smith (2020), p. 99] argued the policy holds.",
+        "xSmith (2020) argued the policy holds.",
+        "a.Smith (2020) argued the policy holds.",
+    ):
+        rebuilt = reattach_locked_markers(
+            unsafe, target, referencing_style="apa7", evidence=evidence
+        )
+        assert "[@S1]" in rebuilt
+        assert "@S12" not in rebuilt
+        assert parse_markers(rebuilt).broken == ()
+        assert verify_reattached_citations(rebuilt, target) is None
+        anchors = extract_citation_anchors(rebuilt)
+        assert [(a.source_id, a.page, a.primary_author, a.primary_year) for a in anchors] == [
+            ("S1", None, None, None)
+        ]
+
+    unclosed = reattach_locked_markers(
+        "text [foo.", target, referencing_style="apa7", evidence=evidence
+    )
+    assert verify_reattached_citations(unclosed, target) is not None
+
+    sic_rebuilt = reattach_locked_markers(
+        "Result [sic] holds.", target, referencing_style="apa7", evidence=evidence
+    )
+    assert sic_rebuilt == "Result [sic] holds [@S1]."
+    assert verify_reattached_citations(sic_rebuilt, target) is None
+
+    ok_rebuilt = reattach_locked_markers(
+        "Smith (2020) argued the policy holds.",
+        target,
+        referencing_style="apa7",
+        evidence=evidence,
+    )
+    assert ok_rebuilt == "@S1 argued the policy holds."
+    assert verify_reattached_citations(ok_rebuilt, target) is None
