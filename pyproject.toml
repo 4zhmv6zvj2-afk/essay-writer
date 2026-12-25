@@ -1,6 +1,6 @@
 [project]
 name = "essay-writer"
-version = "0.20.2"
+version = "0.20.3"
 description = "Local MCP server for university essays, reports, and reflective diaries with deterministic Camp Cite referencing and Word (.docx) export."
 keywords = ["mcp", "essay", "education", "agent"]
 authors = [{ name = "Ron", email = "4zhmv6zvj2-afk@users.noreply.github.com" }]

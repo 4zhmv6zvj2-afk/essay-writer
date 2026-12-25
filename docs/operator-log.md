@@ -14,7 +14,7 @@ A record has the UTC time and the tool. It may also have the phase (`preview`, `
 
 The first line of a new sequence file is a land record (`essay-writer.land`, the land sha, and the sequence id). That line is its own record.
 
-At 256 KB or 200 lines, whichever comes first, on either live file, both `debug.log` and `ml-events.jsonl` are renamed to `debug.log.1` and `ml-events.jsonl.1` before the next append. These live and rotated files are created with mode `0600` (`operator_event.py`, guarded by a cross-process lock). If a rename fails, that append is skipped.
+At 256 KB or 200 lines, whichever comes first, on either live file, both `debug.log` and `ml-events.jsonl` are renamed to `debug.log.1` and `ml-events.jsonl.1` before the next append. These live and rotated files are created with mode `0600` (via `diagnostics/log_io.py`, guarded by a cross-process lock; protected NTFS ACL on Windows). If a rename fails, that append is skipped.
 
 When an operator needs to delete the logs or clear the debug log, the internal Python helper `essay_debug_wipe` (`essay_writer.diagnostics.debug_log.essay_debug_wipe("delete the logs")`) clears the live files, the rotated files, and the incident record together. There is no CLI flag, settings toggle, or chat button. `essay_debug_wipe` writes nothing of its own.
 
