@@ -12,7 +12,6 @@ from essay_writer.mcp.confirm_mw import (
     is_valid_tx_id,
     load_module_delete_action,
     load_roll_forward_action,
-    module_delete_snapshot_sha256,
     resolve_module_delete_action,
     resolve_pending_action,
     resolve_roll_forward_action,
@@ -59,6 +58,7 @@ from essay_writer.mcp.transactions import (
     execute_confirmed_payload,
     resolve_staged_tx,
 )
+from essay_writer.mcp.tx_snapshots import module_delete_snapshot_sha256
 
 __all__ = [
     "ALL_WRITER_TOOL_NAMES",
