@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
@@ -30,13 +30,13 @@ from essay_writer.workspace.paths import (
     is_link,
     refuse_absolute_symlink_chain,
     refuse_symlink_chain,
-    refuse_system_source_path,
     resolve_upload_source_path,
     validate_windows_safe_relative_path,
     work_dir,
 )
 from essay_writer.workspace.roll_forward import RECORD as ROLL_FORWARD_RECORD
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
+from essay_writer.workspace.system_paths import refuse_system_source_path
 
 INTERNAL_CONTROL_FILENAMES: Final[frozenset[str]] = frozenset(
     {
@@ -62,15 +62,9 @@ _MAX_UPLOAD_FILENAME_CHARS: Final[int] = 200
 _RESERVED_UPLOAD_DIRS: Final[frozenset[str]] = frozenset({"output", "versions", "tracking"})
 
 
-def refuse_intake_system_source_path(src: Path) -> None:
-    refuse_system_source_path(src)
-
-
 def upload_file_to_vnext_folder(
     seq_id: str,
     args: Mapping[str, Any],
-    *,
-    refuse_system_fn: Callable[[Path], None] = refuse_intake_system_source_path,
 ) -> dict[str, Any]:
     """Copy a student's brief or PDF directly into the ordinary vNext essay folder."""
     confine_db_path_for_sequence(seq_id, optional_db_path(args))
@@ -87,7 +81,7 @@ def upload_file_to_vnext_folder(
         name=name,
         active_essay_id=seq_id,
     )
-    refuse_system_fn(src)
+    refuse_system_source_path(src)
 
     raw_target_arg = args.get("name")
     target_rel = (

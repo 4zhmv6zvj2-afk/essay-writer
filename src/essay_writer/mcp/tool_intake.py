@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any, Final
 
 from mcp import types
@@ -47,9 +46,6 @@ from essay_writer.mcp.intake_upload import (
     list_ordinary_folder_files as _list_ordinary_folder_files,
 )
 from essay_writer.mcp.intake_upload import (
-    refuse_intake_system_source_path,
-)
-from essay_writer.mcp.intake_upload import (
     upload_file_to_vnext_folder as _upload_file_to_vnext_folder,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
@@ -65,10 +61,6 @@ from essay_writer.workspace.voice_profile import (
     save_voice_profile,
     scrub_voice_sample,
 )
-
-
-def _refuse_system_source_path(src: Path) -> None:
-    refuse_intake_system_source_path(src)
 
 
 def _normalize_intake_genre(raw_genre: object) -> str:
@@ -640,9 +632,7 @@ def _action_upload_file(ctx: _IntakeContext) -> types.CallToolResult:
             )
         )
     if ctx.essay_id:
-        uploaded = _upload_file_to_vnext_folder(
-            ctx.essay_id, ctx.args, refuse_system_fn=_refuse_system_source_path
-        )
+        uploaded = _upload_file_to_vnext_folder(ctx.essay_id, ctx.args)
         ro_store = store_for(ctx.essay_id, ctx.args, read_only=True)
         phase = compute_phase(ro_store).value if ro_store.exists() else "INGEST_CONTRACT"
         return make_result(

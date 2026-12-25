@@ -27,9 +27,6 @@ from essay_writer.install.mac_handoff_paths import (
     SYSTEM_TREE_ROOTS as _SYSTEM_TREE_ROOTS,
 )
 from essay_writer.install.mac_handoff_paths import (
-    has_symlink_ancestor as _has_symlink_ancestor,
-)
-from essay_writer.install.mac_handoff_paths import (
     resolve_allowed_roots,
 )
 from essay_writer.install.mac_handoff_paths import (
@@ -56,6 +53,7 @@ from essay_writer.workspace.paths import (
     work_dir,
     workspace_root,
 )
+from essay_writer.workspace.paths import has_symlink_ancestor as _has_symlink_ancestor
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 
 MAC_HANDOFF_SECRET = "ESSAY_WRITER_MAC_DIR"
@@ -753,10 +751,9 @@ def _safe_mac_candidate(
         return None
     try:
         resolved = expanded.resolve()
-        for root in (workspace_root(), kb1_root()):
-            if resolved == root.resolve() or resolved.is_relative_to(root.resolve()):
-                return None
     except OSError:
+        return None
+    if _under_ws_or_kb1(resolved):
         return None
     allowed_roots = _allowed_mac_handoff_roots(mac_dir_fn=mac_dir_fn)
     if not allowed_roots or not any(

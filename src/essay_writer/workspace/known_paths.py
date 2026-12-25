@@ -19,12 +19,12 @@ from essay_writer.workspace.paths import (
     kb1_root,
     module_code,
     refuse_internal_volume,
-    refuse_system_source_path,
     sequence_number,
     workspace_root,
 )
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES as _SENSITIVE_NAMES
 from essay_writer.workspace.state import read_folder_state
+from essay_writer.workspace.system_paths import refuse_system_source_path
 
 __all__ = [
     "KNOWN_PATHS_LINE",

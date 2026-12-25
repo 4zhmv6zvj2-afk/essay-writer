@@ -8,15 +8,13 @@ import stat
 from pathlib import Path
 
 import pytest
-from helpers import ESSAY, open_sequence
+from helpers import ESSAY, open_sequence, write_standard_pdf
 
 from essay_writer.engine.roll_forward import _copy_parent_for_roll_forward
 from essay_writer.install import mac_handoff
 from essay_writer.mcp import tool_intake
-from essay_writer.word import essay_draft
-from essay_writer.workspace import known_paths, paths
-
-PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF\n"
+from essay_writer.word import essay_draft, papers_zip
+from essay_writer.workspace import durable, known_paths, paths
 
 
 @pytest.mark.parametrize(
@@ -80,7 +78,7 @@ def test_roll_forward_excludes_nested_mac_deliverables_and_download_run(tmp_path
     (src / "tracking" / "mac-deliverables.json").write_text('{"paths": []}', encoding="utf-8")
     (src / "download-run.json").write_text('{"papers": []}', encoding="utf-8")
     (src / "nested" / "Download-Run.JSON").write_text('{"papers": []}', encoding="utf-8")
-    (src / "brief.pdf").write_bytes(PDF_BYTES)
+    write_standard_pdf(src, "brief.pdf", [["Assignment brief."]])
 
     _copy_parent_for_roll_forward(src, dst, fresh_start=True)
 
@@ -96,11 +94,10 @@ def test_known_paths_blocks_poisoned_absolute_and_system_paths(
 ) -> None:
     seq = open_sequence()
     seq_dir = workspace / "Essay-writer" / ESSAY / "versions" / "1"
-    outside_pdf = tmp_path / "outside.pdf"
-    outside_pdf.write_bytes(PDF_BYTES)
-    legit_pdf = workspace / "uploads" / ESSAY / "paper.pdf"
-    legit_pdf.parent.mkdir(parents=True, exist_ok=True)
-    legit_pdf.write_bytes(PDF_BYTES)
+    outside_pdf = write_standard_pdf(tmp_path, "outside.pdf", [["External document."]])
+    legit_pdf = write_standard_pdf(
+        workspace / "uploads" / ESSAY, "paper.pdf", [["Legitimate source."]]
+    )
 
     (seq_dir / "download-run.json").write_text(
         json.dumps(
@@ -187,12 +184,22 @@ def test_safe_mac_candidate_confines_to_handoff_roots_and_rejects_symlinks(
     assert mac_handoff.sequence_mac_candidates("MOD101AA-1") == []
 
 
-def test_write_papers_zip_sets_private_mode(tmp_path: Path) -> None:
-    pdf = tmp_path / "paper.pdf"
-    pdf.write_bytes(PDF_BYTES)
+def test_write_papers_zip_sets_private_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf = write_standard_pdf(tmp_path, "paper.pdf", [["Paper text."]])
     dest = tmp_path / "papers.zip"
+    modes: list[int] = []
+    real_harden = durable.harden_private_fd
+
+    def spy_harden(fd: int, mode: int = 0o600) -> None:
+        modes.append(mode)
+        real_harden(fd, mode)
+
+    monkeypatch.setattr(papers_zip, "harden_private_fd", spy_harden)
 
     assert essay_draft.write_papers_zip(dest, [pdf]) == ["paper.pdf"]
+    assert modes == [0o600]
     if os.name != "nt":
         assert stat.S_IMODE(dest.stat().st_mode) == 0o600
 
@@ -210,6 +217,5 @@ def test_validate_upload_source_path_refuses_system_paths_directly(
             paths.validate_upload_source_path(etc_hosts)
 
     # Non-system upload path continues to succeed.
-    good = tmp_path / "student-brief.pdf"
-    good.write_bytes(PDF_BYTES)
+    good = write_standard_pdf(tmp_path, "student-brief.pdf", [["Student brief."]])
     assert paths.validate_upload_source_path(good) == good
