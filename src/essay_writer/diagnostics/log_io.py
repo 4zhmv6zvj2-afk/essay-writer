@@ -32,7 +32,11 @@ PRIVATE_MODE = 0o600
 DEFAULT_MAX_LINES = 200
 DEFAULT_MAX_BYTES = 256 * 1024
 
-_ANSI_RE = re.compile(r"\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])")
+_ANSI_RE = re.compile(
+    r"\x1b(?:\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])"
+    r"|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
+    r"|\x9b[0-?]*[ -/]*[@-~]"
+)
 _THREAD_LOCKS_GUARD = threading.Lock()
 _THREAD_LOCKS: dict[str, list[Any]] = {}
 
@@ -45,9 +49,19 @@ class LogTarget:
     rotated: Path
 
 
+def strip_ansi_escapes(text: str) -> str:
+    """Remove ANSI CSI, OSC, 8-bit C1 CSI/OSC, and 2-char ESC sequences (fixed-point)."""
+    cleaned = text
+    while True:
+        updated = _ANSI_RE.sub("", cleaned)
+        if updated == cleaned:
+            return cleaned.replace("\x1b", "")
+        cleaned = updated
+
+
 def strip_terminal_controls(text: str) -> str:
     """Remove ANSI CSI/OSC/ESC sequences and replace non-printable control chars with spaces."""
-    cleaned = _ANSI_RE.sub("", text)
+    cleaned = strip_ansi_escapes(text)
     return "".join(ch if ch.isprintable() else " " for ch in cleaned)
 
 
