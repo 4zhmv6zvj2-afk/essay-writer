@@ -8,6 +8,7 @@ import io
 import os
 import re
 import stat
+import unicodedata
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -83,6 +84,10 @@ class ZipReadBudget:
     archive_len: int
     policy: ZipPolicy
     total_uncompressed: int = 0
+
+
+def canonical_member_key(path: str) -> str:
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", path).casefold())
 
 
 def _check_regular_mode(mode: int) -> None:
@@ -310,7 +315,7 @@ def validate_member_name(
             validate_windows_safe_relative_path(trimmed)
         except ValueError as exc:
             raise ZipGuardError("unsafe-name", f"Windows-unsafe path ({exc}).") from exc
-    return "/".join(parts).casefold(), parts
+    return canonical_member_key("/".join(parts)), parts
 
 
 def safe_member_name(
@@ -335,20 +340,17 @@ def find_safe_zip_member(
 ) -> str | None:
     """Locate a unique safe non-symlink ZIP member by exact or case-insensitive match."""
     names = archive.namelist()
-    target_folded = target_path.lstrip("/").casefold()
+    target_folded = canonical_member_key(target_path.lstrip("/"))
     matches = [
-        info for info in archive.infolist() if info.filename.lstrip("/").casefold() == target_folded
+        info
+        for info in archive.infolist()
+        if canonical_member_key(info.filename.lstrip("/")) == target_folded
     ]
     if len(matches) != 1 or names.count(matches[0].filename) != 1:
         return None
-    safe = safe_member_name(matches[0], forbid_trailing_slash_exts=forbid_trailing_slash_exts)
-    if (
-        safe is None
-        or safe_member_name(
-            archive.getinfo(safe), forbid_trailing_slash_exts=forbid_trailing_slash_exts
-        )
-        != safe
-    ):
+    exts = forbid_trailing_slash_exts
+    safe = safe_member_name(matches[0], forbid_trailing_slash_exts=exts)
+    if not safe or safe_member_name(archive.getinfo(safe), forbid_trailing_slash_exts=exts) != safe:
         return None
     return safe
 

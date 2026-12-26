@@ -102,6 +102,7 @@ from essay_writer.workspace.vnext_projects import rewrite_sequence_tree, stage_n
 from essay_writer.workspace.zip_guard import (
     ZipGuardError,
     ZipReadBudget,
+    canonical_member_key,
     open_regular_file_nofollow,
     open_zip_file_bounded,
     read_zip_member_bytes,
@@ -929,10 +930,9 @@ def _validate_archive_entries(
     file_folded: set[str] = set()
     dir_prefixes: set[str] = set()
     for arcname in entries:
-        parts = arcname.casefold().split("/")
+        parts = canonical_member_key(arcname).split("/")
         file_folded.add("/".join(parts))
-        for idx in range(1, len(parts)):
-            dir_prefixes.add("/".join(parts[:idx]))
+        dir_prefixes.update("/".join(parts[:idx]) for idx in range(1, len(parts)))
     if file_folded & dir_prefixes:
         return refuse(
             "handoff",

@@ -330,3 +330,35 @@ def test_compression_ratio_bombs_spoofed_headers_and_streaming_caps(tmp_path: Pa
         with pytest.raises(zip_guard.ZipGuardError) as exc_cap:
             zip_guard.read_zip_member_bounded(zf, "pkg/small.txt", max_bytes=1024)
         assert exc_cap.value.code == "member-too-large"
+
+
+def test_validate_member_name_and_archive_reject_unicode_canonical_collisions() -> None:
+    nfc = "dir/caf\u00e9.json"
+    nfd = "dir/cafe\u0301.json"
+    upper_nfc = "dir/CAF\u00c9.json"
+    upper_nfd = "dir/CAFE\u0301.json"
+
+    nfc_key, _ = zip_guard.validate_member_name(nfc)
+    nfd_key, _ = zip_guard.validate_member_name(nfd)
+    upper_nfc_key, _ = zip_guard.validate_member_name(upper_nfc)
+    upper_nfd_key, _ = zip_guard.validate_member_name(upper_nfd)
+    assert nfc_key == nfd_key == upper_nfc_key == upper_nfd_key == nfc
+
+    policy = _default_policy()
+    for first, second in ((nfc, nfd), (upper_nfc, nfd)):
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(first, b'{"v": 1}')
+            zf.writestr(second, b'{"v": 2}')
+        with zipfile.ZipFile(io.BytesIO(buf.getvalue()), "r") as zf:
+            assert zip_guard.find_safe_zip_member(zf, first) is None
+            assert zip_guard.find_safe_zip_member(zf, second) is None
+            with pytest.raises(zip_guard.ZipGuardError) as exc:
+                zip_guard.validate_zip_members(zf, policy=policy)
+            assert exc.value.code == "duplicate-member"
+
+    single_buf = io.BytesIO()
+    with zipfile.ZipFile(single_buf, "w") as zf:
+        zf.writestr(nfc, b'{"v": 1}')
+    with zipfile.ZipFile(io.BytesIO(single_buf.getvalue()), "r") as zf:
+        assert zip_guard.find_safe_zip_member(zf, nfd) == nfc
