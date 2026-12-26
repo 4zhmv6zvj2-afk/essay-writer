@@ -56,8 +56,11 @@ from essay_writer.mcp.confirm_mw import (
     resolve_pending_action,
     resolve_roll_forward_action,
 )
-from essay_writer.mcp.draft_writing_sheet import execute_writing_sheet_import
-from essay_writer.mcp.tx_fallback import clear_chat_fallback
+from essay_writer.mcp.draft_writing_sheet import (
+    execute_writing_sheet_import,
+    verify_writing_sheet_plan,
+)
+from essay_writer.mcp.tx_fallback import clear_chat_fallback, is_staged_tx_still_live
 from essay_writer.mcp.tx_snapshots import (
     cleanup_delete_preview_ledger,
     module_delete_snapshot_sha256,
@@ -65,10 +68,7 @@ from essay_writer.mcp.tx_snapshots import (
 )
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import sequence_number
-from essay_writer.workspace.vnext_projects import (
-    normalize_version_target,
-    vnext_project_delete,
-)
+from essay_writer.workspace.vnext_projects import normalize_version_target, vnext_project_delete
 
 StagedTxKind = Literal["auto", "pending_tx", "roll_forward", "module_delete"]
 
@@ -155,6 +155,9 @@ def execute_confirmed_payload(
     if kind == "writing_sheet_import":
         return execute_writing_sheet_import(store, payload, tx_id=tx_id)
     if kind == "writing_sheet_skip":
+        verify_writing_sheet_plan(
+            store, payload, retry_action="skip the writing sheet", tx_id=tx_id
+        )
         reason = str(payload.get("reason") or "").strip()
         status = skip_micro_writing_sheet(store, actor="student", reason=reason)
         return {
@@ -729,26 +732,23 @@ def resolve_staged_tx(
             essay_project_delete_fn if essay_project_delete_fn is not None else vnext_project_delete
         ),
     )
-
+    resolved_kind: _ResolvedTxKind | None = None
     try:
         archived_db_refused = version_archived_refusal(
-            ctx.tool,
-            ctx.action,
-            ctx.essay_id,
-            ctx.raw_args,
-            check_essay_id=False,
+            ctx.tool, ctx.action, ctx.essay_id, ctx.raw_args, check_essay_id=False
         )
         if archived_db_refused is not None:
             return archived_db_refused
-
-        if tx_kind == "auto":
+        if tx_kind != "auto":
+            resolved_kind = tx_kind
+        else:
             detected = _detect_auto_tx_kind(ctx)
             if not isinstance(detected, str):
                 return detected
-            resolved_kind: _ResolvedTxKind = detected
-        else:
-            resolved_kind = tx_kind
-
+            resolved_kind = detected
         return _TX_RESOLVERS[resolved_kind](ctx)
     finally:
-        clear_chat_fallback(ctx.tx_id)
+        if resolved_kind is None or not is_staged_tx_still_live(
+            ctx.tx_id, essay_id=ctx.essay_id, args=ctx.raw_args, tx_kind=resolved_kind
+        ):
+            clear_chat_fallback(ctx.tx_id)
