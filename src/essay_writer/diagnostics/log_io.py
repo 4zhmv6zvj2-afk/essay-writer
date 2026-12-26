@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from essay_writer.workspace.durable import (
     atomic_replace,
@@ -37,6 +37,7 @@ _ANSI_RE = re.compile(
     r"|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)"
     r"|\x9b[0-?]*[ -/]*[@-~]"
 )
+_MAX_ANSI_STRIP_PASSES: Final[int] = 8
 _THREAD_LOCKS_GUARD = threading.Lock()
 _THREAD_LOCKS: dict[str, list[Any]] = {}
 
@@ -50,13 +51,14 @@ class LogTarget:
 
 
 def strip_ansi_escapes(text: str) -> str:
-    """Remove ANSI CSI, OSC, 8-bit C1 CSI/OSC, and 2-char ESC sequences (fixed-point)."""
+    """Remove ANSI CSI, OSC, 8-bit C1 CSI/OSC, and 2-char ESC sequences (bounded fixed-point)."""
     cleaned = text
-    while True:
+    for _ in range(_MAX_ANSI_STRIP_PASSES):
         updated = _ANSI_RE.sub("", cleaned)
         if updated == cleaned:
-            return cleaned.replace("\x1b", "")
+            break
         cleaned = updated
+    return cleaned.replace("\x1b", "").replace("\x9b", "").replace("\x9d", "")
 
 
 def strip_terminal_controls(text: str) -> str:
