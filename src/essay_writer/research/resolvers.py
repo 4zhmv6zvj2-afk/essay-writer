@@ -530,8 +530,8 @@ def _lookup_chain(
             if fetch
             else crossref_lookup(looked_up, year=year, author=author)
         )
-        if _record_step("crossref", looked_up, rec):
-            crossref_matched_doi = canonical_doi(rec.get("doi")) if rec else ""
+        if matched := _record_step("crossref", looked_up, rec):
+            crossref_matched_doi = canonical_doi(matched.get("doi"))
         _record_step("openalex", looked_up, openalex_lookup(looked_up, year=year, author=author))
 
     doi_key = doi_in_file or merged.get("doi")
@@ -668,8 +668,6 @@ def field_provenance(source: dict[str, Any]) -> dict[str, str]:
             continue
         if field in explicit:
             mapping[field] = explicit[field]
-        elif field in RESOLVER_FILLABLE and explicit.get(field) == "lookup":
-            mapping[field] = "lookup"
         else:
             mapping[field] = "file"
     for field, origin in explicit.items():
