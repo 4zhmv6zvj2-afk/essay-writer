@@ -164,6 +164,14 @@ def _canonical_marker_key(
     return (source_id, page or None, primary_author or None, primary_year or None)
 
 
+def _advance_bracket_depths_clamped(depths: dict[str, int], segment: str) -> None:
+    for ch in segment:
+        if ch in depths:
+            depths[ch] += 1
+        elif (opener := _CLOSE_TO_OPEN.get(ch)) is not None:
+            depths[opener] = max(0, depths[opener] - 1)
+
+
 def _find_safe_narrative_match(text: str, label: str) -> int:
     """Return the first ``label`` index outside brackets with safe marker boundaries."""
     if not label:
@@ -177,12 +185,7 @@ def _find_safe_narrative_match(text: str, label: str) -> int:
         idx = text.find(label, start)
         if idx < 0:
             return -1
-        # Advance bracket depth strictly before match start (clamp so stray closers never hide openers).
-        for ch in text[scanned:idx]:
-            if ch in depths:
-                depths[ch] += 1
-            elif (opener := _CLOSE_TO_OPEN.get(ch)) is not None:
-                depths[opener] = max(0, depths[opener] - 1)
+        _advance_bracket_depths_clamped(depths, text[scanned:idx])
         scanned = idx
         end = idx + label_len
         prev_ok = idx == 0 or (
@@ -208,7 +211,6 @@ def reattach_locked_markers(
     clean_prose = " ".join(prose.split()).strip()
     scan = parse_markers(target.text)
 
-    # Plan narrative labels so narrative citations (e.g. @S1) stay in-place cleanly.
     narrative_spans = [sp for sp in scan.spans if sp.form == "narrative"]
     placed_keys: set[CanonicalCitationKey] = set()
     seen_markers: set[str] = set()
@@ -249,7 +251,6 @@ def reattach_locked_markers(
                     seen_markers.add(span.raw.strip())
                     break
 
-    # Collect remaining unplaced markers deduplicated by canonical citation key.
     markers: list[str] = []
     for span in scan.spans:
         span_anchors = extract_citation_anchors(span.raw)

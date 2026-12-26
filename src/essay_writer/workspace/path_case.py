@@ -11,8 +11,6 @@ import re
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
-# Match Windows extended-length/device prefixes ONLY when followed by an ASCII drive root
-# (e.g. \\?\C:\, //?/C:/, \\.\C:\, //./C:/), leaving UNC/pipe/device namespaces distinct.
 _WIN_EXTENDED_DRIVE_PREFIX_RE: Final[re.Pattern[str]] = re.compile(
     r"^[\\/]{2,4}[?.][\\/]+(?=[A-Za-z]:[\\/])"
 )

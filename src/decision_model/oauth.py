@@ -11,6 +11,7 @@ import threading
 import urllib.parse
 from collections.abc import Callable
 from pathlib import Path
+from typing import NamedTuple
 
 from decision_model.types import (
     DEFAULT_DEADLINE_SECONDS,
@@ -26,7 +27,18 @@ from decision_model.types import (
     valid_header_secret,
 )
 
-OAuthCacheKey = tuple[str, str, int, str, str]
+
+class OAuthCacheKey(NamedTuple):
+    tenant: str
+    source_id: str
+    mtime_ns: int
+    project: str
+    cred_sha256: str
+
+
+class _CachedAccessToken(NamedTuple):
+    token: str
+    expires_mono: float
 
 
 def finite_float(
@@ -137,8 +149,7 @@ class GoogleOAuthTokenCache:
     def __init__(self, *, clock: Clock | None = None) -> None:
         self._lock = threading.Lock()
         self._clock: Clock = clock or SystemClock()
-        # Keyed by (tenant, source_id, mtime_ns, project, cred_sha256) -> (token, expires_mono)
-        self._cache: dict[OAuthCacheKey, tuple[str, float]] = {}
+        self._cache: dict[OAuthCacheKey, _CachedAccessToken] = {}
         self._refresh_locks: dict[OAuthCacheKey, threading.Lock] = {}
 
     def _get_refresh_lock(self, cache_key: OAuthCacheKey) -> threading.Lock:
@@ -164,7 +175,7 @@ class GoogleOAuthTokenCache:
                 self._cache.pop(cache_key, None)
                 return
             cached = self._cache.get(cache_key)
-            if cached is not None and cached[0] == token:
+            if cached is not None and cached.token == token:
                 self._cache.pop(cache_key, None)
 
     def get_access_token(
@@ -179,20 +190,20 @@ class GoogleOAuthTokenCache:
         deadline_seconds: float = DEFAULT_DEADLINE_SECONDS,
         on_auth_failed: Callable[[], None] | None = None,
     ) -> tuple[str, OAuthCacheKey, bool] | None:
-        cache_key: OAuthCacheKey = (
-            tenant or "default",
-            adc.source_id,
-            adc.mtime_ns,
-            project,
-            _adc_credential_digest(adc),
+        cache_key = OAuthCacheKey(
+            tenant=tenant or "default",
+            source_id=adc.source_id,
+            mtime_ns=adc.mtime_ns,
+            project=project,
+            cred_sha256=_adc_credential_digest(adc),
         )
         now = self._clock.monotonic()
 
         if not force_refresh:
             with self._lock:
                 cached = self._cache.get(cache_key)
-                if cached is not None and cached[1] > now:
-                    return cached[0], cache_key, True
+                if cached is not None and cached.expires_mono > now:
+                    return cached.token, cache_key, True
                 if cached is not None:
                     self._cache.pop(cache_key, None)
 
@@ -220,9 +231,11 @@ class GoogleOAuthTokenCache:
             now_locked = self._clock.monotonic()
             with self._lock:
                 cached = self._cache.get(cache_key)
-                if cached is not None and cached[1] > now_locked:
-                    if not force_refresh or (stale_token is not None and cached[0] != stale_token):
-                        return cached[0], cache_key, True
+                if cached is not None and cached.expires_mono > now_locked:
+                    if not force_refresh or (
+                        stale_token is not None and cached.token != stale_token
+                    ):
+                        return cached.token, cache_key, True
                 elif cached is not None:
                     self._cache.pop(cache_key, None)
 
@@ -283,7 +296,10 @@ class GoogleOAuthTokenCache:
 
             with self._lock:
                 if ttl is not None and ttl > 0.0:
-                    self._cache[cache_key] = (access_token, self._clock.monotonic() + ttl)
+                    self._cache[cache_key] = _CachedAccessToken(
+                        token=access_token,
+                        expires_mono=self._clock.monotonic() + ttl,
+                    )
                 else:
                     self._cache.pop(cache_key, None)
             return access_token, cache_key, False

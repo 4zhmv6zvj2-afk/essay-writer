@@ -1108,7 +1108,6 @@ def validate_upload_source_path(
             effective_mod = None
     effective_mod_folded = effective_mod.casefold() if effective_mod else None
 
-    # Block cross-essay and cross-version reads inside Essay-writer/, uploads/, and KB1/
     _refuse_cross_essay_upload_source(
         resolved,
         ws_resolved=ws_resolved,
