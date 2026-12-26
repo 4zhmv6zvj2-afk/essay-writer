@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Final
+from typing import Final, Literal
 
 GEOGRAPHIC_PROPER_NOUNS: Final[frozenset[str]] = frozenset(
     " ".join(
@@ -168,14 +168,42 @@ GEOGRAPHIC_PROPER_NOUN_PHRASES: Final[frozenset[str]] = frozenset(
     )
 )
 
+_PartCaseRule = Literal["first", "internal", "connector"]
+
+
+def _normalize_phrase_token(token: str) -> str:
+    return token.replace("\u2019", "'").casefold()
+
+
+def _part_case_rule(part: str) -> _PartCaseRule:
+    if part and part[0].isupper():
+        return "first"
+    if any(ch.isupper() for ch in part):
+        return "internal"
+    return "connector"
+
+
+def _matches_part_case(core: str, rule: _PartCaseRule) -> bool:
+    if rule == "connector":
+        return True
+    if not core:
+        return False
+    if rule == "first":
+        return core[0].isupper()
+    return any(ch.isupper() for ch in core)
+
+
 _SINGLE_CASEFOLD: Final[frozenset[str]] = frozenset(
     name.casefold() for name in GEOGRAPHIC_PROPER_NOUNS
 )
-_PHRASES_CASEFOLD: Final[frozenset[tuple[str, ...]]] = frozenset(
-    tuple(part.casefold() for part in phrase.split()) for phrase in GEOGRAPHIC_PROPER_NOUN_PHRASES
-)
+_PHRASES_BY_KEY: Final[dict[tuple[str, ...], tuple[_PartCaseRule, ...]]] = {
+    tuple(_normalize_phrase_token(part) for part in phrase.split()): tuple(
+        _part_case_rule(part) for part in phrase.split()
+    )
+    for phrase in GEOGRAPHIC_PROPER_NOUN_PHRASES
+}
 _PHRASE_LENGTHS: Final[tuple[int, ...]] = tuple(
-    sorted({len(phrase) for phrase in _PHRASES_CASEFOLD}, reverse=True)
+    sorted({len(phrase) for phrase in _PHRASES_BY_KEY}, reverse=True)
 )
 
 
@@ -196,7 +224,7 @@ def geographic_phrase_word_indices(
     chunks: list[str],
     split_affixes: Callable[[str], tuple[str, str, str]],
 ) -> set[int]:
-    """Return chunk indices covered by capitalized multi-word geographic proper-noun phrases."""
+    """Return non-connector chunk indices covered by matching geographic proper-noun phrases."""
     word_pos = [idx for idx, chunk in enumerate(chunks) if chunk and not chunk.isspace()]
     protected: set[int] = set()
     for pos_i in range(len(word_pos)):
@@ -207,12 +235,18 @@ def geographic_phrase_word_indices(
             if any(split_affixes(chunks[idx])[2] for idx in idxs[:-1]):
                 continue
             cores = [split_affixes(chunks[idx])[1] for idx in idxs]
-            if not all(core and core[0].isupper() for core in cores):
-                continue
             key = tuple(
-                (_strip_possessive(core) if k == length - 1 else core).casefold()
+                _normalize_phrase_token(_strip_possessive(core) if k == length - 1 else core)
                 for k, core in enumerate(cores)
             )
-            if key in _PHRASES_CASEFOLD:
-                protected.update(idxs)
+            rules = _PHRASES_BY_KEY.get(key)
+            if rules is None:
+                continue
+            if not all(
+                _matches_part_case(core, rule) for core, rule in zip(cores, rules, strict=True)
+            ):
+                continue
+            protected.update(
+                idx for idx, rule in zip(idxs, rules, strict=True) if rule != "connector"
+            )
     return protected
