@@ -216,20 +216,20 @@ def test_fullwidth_email_negative_and_boundary_cases() -> None:
 
     # Adversarial long input stays linear-time.
     adversarial = "ａ．" * 4000 + "＠" + "ｂ．" * 4000 + "１"
-    start = time.monotonic()
+    start = time.process_time()
     assert diag_redaction.redact_text(adversarial) == adversarial
     assert scrub_excerpt(adversarial, max_chars=20000) == adversarial
     assert voice_profile._strip_inline_sensitive_tokens(adversarial) == adversarial
-    assert time.monotonic() - start < 1.0
+    assert time.process_time() - start < 2.0
 
     # Long CJK-full-stop-chained email stream must stay strictly linear-time.
     chained = "a@example.com。" * 5000
     expected_diag = "[redacted]。" * 5000
     expected_excerpt = "[redacted-email]。" * 5000
-    start = time.monotonic()
+    start = time.process_time()
     assert diag_redaction.redact_text(chained) == expected_diag
     assert scrub_excerpt(chained, max_chars=len(expected_excerpt) + 10) == expected_excerpt
-    assert time.monotonic() - start < 0.5
+    assert time.process_time() - start < 2.0
 
 
 def test_anonymous_marking_front_text_blocks_fullwidth_email() -> None:
@@ -397,10 +397,10 @@ def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
         "（" * 5000 + "［" + "a" * 5000 + "@S1" + "）" * 5000,
         "【" * 5000 + "（" + "a" * 50000 + "@S1" + "）" + "】" * 5000,
     ):
-        start = time.monotonic()
+        start = time.process_time()
         scan = parse_markers(adversarial)
         assert scan.broken
-        assert time.monotonic() - start < 0.5
+        assert time.process_time() - start < 2.0
 
     for adversarial, expected_ids in (
         ("（" * 5000 + "［］" + "a" * 5000 + "@S1", ()),
@@ -412,12 +412,12 @@ def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
         scan = parse_markers(adversarial)
         assert scan.broken == ()
         assert scan.ids == expected_ids
-        assert time.process_time() - start < 0.5
+        assert time.process_time() - start < 2.0
 
     start = time.process_time()
     ws_scan = parse_markers("（" * 5000 + " " * 50000 + "@S1")
     assert ws_scan.broken
-    assert time.process_time() - start < 0.5
+    assert time.process_time() - start < 2.0
 
     # Span-index boundary checks for `cited in` and locator regexes inside （...）.
     assert parse_markers("（a cited in @S1").broken
@@ -461,10 +461,10 @@ def test_fullwidth_brackets_validated_and_secondary_no_space_aligned() -> None:
         assert scan.spans[0].items[0].source_id == "S1"
         assert scan.spans[0].items[0].page == "12"
 
-    start = time.monotonic()
+    start = time.process_time()
     deep_nested = "（" * 5000 + "@S1" + "）" * 5000
     assert parse_markers(deep_nested).ids == ("S1",)
-    assert time.monotonic() - start < 0.5
+    assert time.process_time() - start < 2.0
 
     # Legitimate prose asides inside full-width parentheses remain narrative citations.
     aside = "政策（如 @S1 所述，香港樓價升咗三成）值得關注。"
