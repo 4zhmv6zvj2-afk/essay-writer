@@ -145,39 +145,64 @@ def prepare_compiled_deliverables(
     return deliverables_clean
 
 
+def get_meta_tx(conn: Any, key: str) -> str | None:
+    row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return str(row[0]) if row is not None else None
+
+
+def set_meta_tx(conn: Any, key: str, value: str) -> None:
+    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+
+def set_meta_if_missing_tx(conn: Any, key: str, value: str) -> None:
+    conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+
+def delete_meta_tx(conn: Any, *keys: str) -> None:
+    if not keys:
+        return
+    if len(keys) == 1:
+        conn.execute("DELETE FROM meta WHERE key = ?", (keys[0],))
+        return
+    conn.executemany("DELETE FROM meta WHERE key = ?", [(k,) for k in keys])
+
+
+def invalidate_review_compile_tx(conn: Any, *, extra_keys: Sequence[str] = ()) -> list[str]:
+    delete_meta_tx(
+        conn,
+        *extra_keys,
+        DRAFT_APPROVED_META_KEY,
+        COMPILED_IR_META_KEY,
+        COMPILED_DELIVERABLES_META_KEY,
+    )
+    return prune_pending_tx(conn, action="approve_draft")
+
+
+def latest_manuscript_sha_tx(conn: Any) -> str | None:
+    row = conn.execute(
+        "SELECT ir_sha256 FROM manuscript_revisions ORDER BY revision DESC LIMIT 1"
+    ).fetchone()
+    return str(row[0]) if row is not None else None
+
+
 def write_compiled_meta(
     conn: Any,
     target_sha: str,
     deliverables_clean: Mapping[str, Any],
 ) -> None:
     """Persist ``compiled_ir_sha256`` and ``compiled_deliverables_json`` inside an open tx."""
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (COMPILED_IR_META_KEY, target_sha),
-    )
+    set_meta_tx(conn, COMPILED_IR_META_KEY, target_sha)
     if deliverables_clean:
-        conn.execute(
-            "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-            (COMPILED_DELIVERABLES_META_KEY, canonical_json(dict(deliverables_clean))),
-        )
+        set_meta_tx(conn, COMPILED_DELIVERABLES_META_KEY, canonical_json(dict(deliverables_clean)))
     else:
-        conn.execute("DELETE FROM meta WHERE key = ?", (COMPILED_DELIVERABLES_META_KEY,))
+        delete_meta_tx(conn, COMPILED_DELIVERABLES_META_KEY)
 
 
 def write_archive_meta_and_prune(conn: Any, target_sha: str, *, now: str) -> list[str]:
     """Set archive meta keys and prune all ``pending_tx`` rows inside an open tx."""
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (VERSION_ARCHIVED_META_KEY, "1"),
-    )
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (VERSION_ARCHIVED_AT_META_KEY, now),
-    )
-    conn.execute(
-        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        (VERSION_ARCHIVED_IR_META_KEY, target_sha),
-    )
+    set_meta_tx(conn, VERSION_ARCHIVED_META_KEY, "1")
+    set_meta_tx(conn, VERSION_ARCHIVED_AT_META_KEY, now)
+    set_meta_tx(conn, VERSION_ARCHIVED_IR_META_KEY, target_sha)
     return prune_pending_tx(conn)
 
 
