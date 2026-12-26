@@ -317,3 +317,150 @@ def test_redacts_quoted_multitoken_and_line_start_auth_headers_idempotently() ->
         red = redaction.redact_text(sample)
         assert ts_secret not in red
         assert redaction.REDACTED in red
+
+
+def test_scrub_with_pattern_matches_scrub_and_scrub_preserving_paths(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import urllib.parse
+
+    case_dir = tmp_path / "parity"
+    case_dir.mkdir()
+    env_secret = "env-secret+with/chars=42"
+    file_secret = "file-secret with spaces+99"
+    secrets_file = case_dir / "setup.secrets.json"
+    secrets_file.write_text(json.dumps({"openai_api_key": file_secret, "api_key": file_secret}))
+    monkeypatch.setenv("OPENROUTER_API_KEY", env_secret)
+    monkeypatch.setattr(redaction, "candidate_secret_files", lambda: [secrets_file])
+
+    samples = [
+        "",
+        "plain academic prose with no sensitive data",
+        (
+            f"raw={env_secret} q={urllib.parse.quote(env_secret, safe='')} "
+            f"qp={urllib.parse.quote_plus(file_secret)} file={file_secret} "
+            "email=student@example.org token=sk-test_12345678 "
+            "path=/Users/alice/Documents/essay.docx"
+        ),
+        "Bearer tok_value_123456 and C:\\Users\\bob\\notes.txt",
+        f"backref check {env_secret} \\1 \\g<0>",
+    ]
+    pattern = redaction.compile_stored_secret_pattern()
+    assert pattern is not None
+    for sample in samples:
+        assert redaction.scrub_with_pattern(sample, pattern, preserve_paths=False) == (
+            redaction.scrub(sample)
+        )
+        assert redaction.scrub_with_pattern(sample, pattern, preserve_paths=True) == (
+            redaction.scrub_preserving_paths(sample)
+        )
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    secrets_file.write_text("{}", encoding="utf-8")
+    assert redaction.compile_stored_secret_pattern() is None
+    for sample in samples:
+        assert redaction.scrub_with_pattern(sample, None, preserve_paths=False) == (
+            redaction.scrub(sample)
+        )
+        assert redaction.scrub_with_pattern(sample, None, preserve_paths=True) == (
+            redaction.scrub_preserving_paths(sample)
+        )
+
+
+def test_make_result_batches_stored_secret_scans_and_sees_new_secrets_immediately(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from essay_writer.mcp import common
+
+    case_dir = tmp_path / "make_result_batch"
+    case_dir.mkdir()
+    secrets_file = case_dir / "setup.secrets.json"
+    first_secret = "initial-stored-secret-alpha1"
+    secrets_file.write_text(json.dumps({"api_key": first_secret}), encoding="utf-8")
+    monkeypatch.setattr(redaction, "candidate_secret_files", lambda: [secrets_file])
+
+    calls = 0
+    real_stored = redaction.stored_secret_values
+
+    def counting_stored() -> list[str]:
+        nonlocal calls
+        calls += 1
+        return real_stored()
+
+    monkeypatch.setattr(redaction, "stored_secret_values", counting_stored)
+
+    nested_data = {
+        f"field_{i}": {"nested": f"value-{i} {first_secret}", "items": [f"item-{i}", first_secret]}
+        for i in range(25)
+    }
+    res1 = common.make_result(
+        tool="essay_project",
+        action="status",
+        ok=True,
+        summary=f"Checked {first_secret}",
+        data=nested_data,
+    )
+    assert calls <= 3
+    rendered1 = json.dumps(res1.structured_content)
+    assert first_secret not in rendered1
+    assert redaction.REDACTED in rendered1
+
+    # Write a brand-new secret to setup.secrets.json and a new env var; next call must redact both.
+    second_file_secret = "fresh-file-secret-beta2"
+    second_env_secret = "fresh-env-secret-gamma3"
+    secrets_file.write_text(json.dumps({"api_key": second_file_secret}), encoding="utf-8")
+    monkeypatch.setenv("XAI_API_KEY", second_env_secret)
+    calls = 0
+
+    res2 = common.make_result(
+        tool="essay_project",
+        action="status",
+        ok=True,
+        summary=f"Updated {second_file_secret}",
+        data={"note": f"env={second_env_secret} file={second_file_secret}"},
+    )
+    assert calls <= 3
+    rendered2 = json.dumps(res2.structured_content)
+    assert second_file_secret not in rendered2
+    assert second_env_secret not in rendered2
+    assert redaction.REDACTED in rendered2
+
+
+def test_scrub_json_value_scans_stored_secrets_once_per_call(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    from essay_writer.mcp import system_snapshot
+
+    case_dir = tmp_path / "snapshot_batch"
+    case_dir.mkdir()
+    secrets_file = case_dir / "setup.secrets.json"
+    stored_secret = "snapshot-stored-secret-delta4"
+    secrets_file.write_text(json.dumps({"api_key": stored_secret}), encoding="utf-8")
+    monkeypatch.setattr(redaction, "candidate_secret_files", lambda: [secrets_file])
+
+    calls = 0
+    real_stored = redaction.stored_secret_values
+
+    def counting_stored() -> list[str]:
+        nonlocal calls
+        calls += 1
+        return real_stored()
+
+    monkeypatch.setattr(redaction, "stored_secret_values", counting_stored)
+
+    snapshot: dict[str, Any] = {
+        f"entry_{i}": {
+            "text": f"row {i} {stored_secret} /Users/alice/essay.docx",
+            "api_key": "never-emit-this",
+            "items": (f"tuple-{i}-{stored_secret}", f"list-{i}"),
+        }
+        for i in range(25)
+    }
+    scrubbed = system_snapshot.scrub_json_value(snapshot)
+    assert calls == 1
+    rendered = json.dumps(scrubbed)
+    assert stored_secret not in rendered
+    assert "never-emit-this" not in rendered
+    assert "/Users/alice" not in rendered
+    assert scrubbed["entry_0"]["api_key"] == redaction.REDACTED
+    assert "<home>" in scrubbed["entry_0"]["text"]

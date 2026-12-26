@@ -162,9 +162,7 @@ def default_next_step_for_code(error_code: str | None) -> str:
             "Inspect the latest saved draft again, then record the review outcome."
         ),
     }
-    if error_code and error_code in mapping:
-        return mapping[error_code]
-    return DEFAULT_ERROR_NEXT_STEP
+    return mapping.get(error_code or "", DEFAULT_ERROR_NEXT_STEP)
 
 
 def default_compile_error_message(code: str) -> str:
@@ -261,22 +259,28 @@ def format_student_error(exc: BaseException) -> tuple[str, str, str]:
     )
 
 
-def _scrub_mcp_data_value(value: Any, *, key: str | None = None) -> Any:
+def _scrub_mcp_data_value(
+    value: Any, *, key: str | None = None, stored_pattern: re.Pattern[str] | None = None
+) -> Any:
     """Recursively scrub secrets from MCP data payloads and scrub paths from student text fields."""
     if isinstance(value, Mapping):
         return {
-            diagnostics_redaction.scrub_preserving_paths(raw_k): _scrub_mcp_data_value(v, key=raw_k)
+            diagnostics_redaction.scrub_with_pattern(
+                raw_k, stored_pattern, preserve_paths=True
+            ): _scrub_mcp_data_value(v, key=raw_k, stored_pattern=stored_pattern)
             for k, v in value.items()
             if (raw_k := str(k)) not in {"previewFingerprint", "internal_preview_fp"}
         }
     if isinstance(value, list | tuple):
-        return [_scrub_mcp_data_value(item, key=key) for item in value]
+        return [
+            _scrub_mcp_data_value(item, key=key, stored_pattern=stored_pattern) for item in value
+        ]
     if value is None or isinstance(value, bool | int | float):
         return value
     text = value if isinstance(value, str) else str(value)
-    if key in _STUDENT_TEXT_DATA_KEYS:
-        return diagnostics_redaction.scrub(text)
-    return diagnostics_redaction.scrub_preserving_paths(text)
+    return diagnostics_redaction.scrub_with_pattern(
+        text, stored_pattern, preserve_paths=key not in _STUDENT_TEXT_DATA_KEYS
+    )
 
 
 def make_result(
@@ -328,9 +332,10 @@ def make_result(
         "data": dict(data) if data is not None else {},
     }
     if extra:
-        for key, value in extra.items():
-            structured[key] = value
-    sanitized_structured = _scrub_mcp_data_value(structured)
+        structured.update(extra)
+    sanitized_structured = _scrub_mcp_data_value(
+        structured, stored_pattern=diagnostics_redaction.compile_stored_secret_pattern()
+    )
     payload_json = json.dumps(
         sanitized_structured,
         ensure_ascii=False,
@@ -371,9 +376,7 @@ def optional_db_path(args: Mapping[str, Any]) -> Path | None:
         return None
     if "\x00" in raw or "\n" in raw or "\r" in raw:
         raise ValueError("Custom database paths are not allowed.")
-    if raw.startswith("~"):
-        raise ValueError("Custom database paths are not allowed.")
-    if any(part == ".." for part in raw.replace("\\", "/").split("/")):
+    if raw.startswith("~") or any(part == ".." for part in raw.replace("\\", "/").split("/")):
         raise ValueError("Custom database paths are not allowed.")
     return Path(raw)
 
@@ -405,9 +408,7 @@ def store_for(essay_id: str, args: Mapping[str, Any], *, read_only: bool = False
 
 def coerce_bool(value: Any, *, default: bool = False) -> bool:
     """Return ``value`` if it is a strict bool, else ``default``."""
-    if isinstance(value, bool):
-        return value
-    return default
+    return value if isinstance(value, bool) else default
 
 
 def legacy_summary(result: Mapping[str, Any], fallback_ok: str, fallback_err: str) -> str:
@@ -684,11 +685,9 @@ def has_non_docx_upload_hint(args: Mapping[str, Any]) -> bool:
     """True when an explicit upload file/name argument carries a suffix other than ``.docx``."""
     source_raw = optional_str(args, "source_path") or optional_str(args, "file_path")
     name = optional_str(args, "name")
-    if source_raw is not None and Path(source_raw).suffix.lower() != ".docx":
-        return True
-    if name is not None and Path(name).suffix.lower() != ".docx":
-        return True
-    return False
+    return (source_raw is not None and Path(source_raw).suffix.lower() != ".docx") or (
+        name is not None and Path(name).suffix.lower() != ".docx"
+    )
 
 
 def format_roll_forward_summary(

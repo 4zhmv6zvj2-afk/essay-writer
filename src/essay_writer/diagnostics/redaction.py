@@ -15,6 +15,7 @@ import stat
 import subprocess
 import threading
 import urllib.parse
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -502,48 +503,47 @@ def redact_text(text: str) -> str:
     return cleaned
 
 
-def _mask_stored_values(text: str, extra_values: list[str] | None = None) -> str:
+def compile_stored_secret_pattern(
+    extra_values: Sequence[str] | None = None,
+) -> re.Pattern[str] | None:
+    """Compile a fresh regex matching current env, stored, and explicit secret values."""
     candidates: set[str] = set()
-    for item in [*(extra_values or []), *stored_secret_values()]:
-        if isinstance(item, str):
-            stripped = item.strip()
-            if (
-                len(stripped) >= 4
-                and stripped.casefold() not in _OFF
-                and stripped.casefold() not in _ON
-            ):
+    for item in [*(extra_values or ()), *stored_secret_values()]:
+        if isinstance(item, str) and len(stripped := item.strip()) >= 4:
+            folded = stripped.casefold()
+            if folded not in _OFF and folded not in _ON:
                 candidates.add(stripped)
                 candidates.add(urllib.parse.quote(stripped, safe=""))
                 candidates.add(urllib.parse.quote_plus(stripped))
     if not candidates:
-        return text
-    ordered = sorted(candidates, key=len, reverse=True)
-    pattern = re.compile("|".join(re.escape(needle) for needle in ordered))
-    spans = [(match.start(), match.end()) for match in pattern.finditer(text)]
-    if not spans:
-        return text
-    parts: list[str] = []
-    cursor = 0
-    for start, end in spans:
-        parts.append(text[cursor:start])
-        parts.append(REDACTED)
-        cursor = end
-    parts.append(text[cursor:])
-    return "".join(parts)
+        return None
+    return re.compile("|".join(map(re.escape, sorted(candidates, key=len, reverse=True))))
+
+
+def scrub_with_pattern(
+    text: str, stored_pattern: re.Pattern[str] | None, *, preserve_paths: bool = False
+) -> str:
+    """Drop stored-secret pattern, tokens, emails, and optionally local paths."""
+    if not isinstance(text, str) or not text:
+        return ""
+    masked = stored_pattern.sub(lambda _m: REDACTED, text) if stored_pattern is not None else text
+    return _mask_known_patterns(masked) if preserve_paths else redact_text(masked)
 
 
 def scrub_preserving_paths(text: str, extra_values: list[str] | None = None) -> str:
     """Drop stored/explicit secrets, tokens, and emails while preserving filesystem paths."""
     if not isinstance(text, str) or not text:
         return ""
-    return _mask_known_patterns(_mask_stored_values(text, extra_values))
+    return scrub_with_pattern(
+        text, compile_stored_secret_pattern(extra_values), preserve_paths=True
+    )
 
 
 def scrub(text: str, secrets: list[str] | None = None) -> str:
     """Drop stored/explicit secrets, tokens, emails, and local paths before writing logs."""
     if not isinstance(text, str) or not text:
         return ""
-    return redact_text(_mask_stored_values(text, secrets))
+    return scrub_with_pattern(text, compile_stored_secret_pattern(secrets))
 
 
 def redact_bytes(payload: bytes) -> bytes:

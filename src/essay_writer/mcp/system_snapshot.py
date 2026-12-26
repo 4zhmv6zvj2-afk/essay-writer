@@ -30,23 +30,26 @@ SENSITIVE_KEY_TOKENS: Final[frozenset[str]] = frozenset(
 
 def scrub_json_value(value: Any) -> Any:
     """Recursively redact secrets, emails, tokens, and local home/volume paths."""
-    if isinstance(value, str):
-        return redaction.scrub(value)
-    if isinstance(value, Mapping):
-        cleaned: dict[str, Any] = {}
-        for k, v in value.items():
-            key_str = str(k)
-            lowered = key_str.casefold()
-            if any(tok in lowered for tok in SENSITIVE_KEY_TOKENS):
-                cleaned[key_str] = redaction.REDACTED
-            else:
-                cleaned[key_str] = scrub_json_value(v)
-        return cleaned
-    if isinstance(value, list):
-        return [scrub_json_value(item) for item in value]
-    if isinstance(value, tuple):
-        return [scrub_json_value(item) for item in value]
-    return value
+    stored_pattern = redaction.compile_stored_secret_pattern()
+
+    def _walk(node: Any) -> Any:
+        if isinstance(node, str):
+            return redaction.scrub_with_pattern(node, stored_pattern, preserve_paths=False)
+        if isinstance(node, Mapping):
+            cleaned: dict[str, Any] = {}
+            for k, v in node.items():
+                key_str = str(k)
+                lowered = key_str.casefold()
+                if any(tok in lowered for tok in SENSITIVE_KEY_TOKENS):
+                    cleaned[key_str] = redaction.REDACTED
+                else:
+                    cleaned[key_str] = _walk(v)
+            return cleaned
+        if isinstance(node, list | tuple):
+            return [_walk(item) for item in node]
+        return node
+
+    return _walk(value)
 
 
 def discover_sequence_dbs() -> list[tuple[str, Path]]:
