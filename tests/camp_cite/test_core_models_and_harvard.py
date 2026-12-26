@@ -410,6 +410,24 @@ def test_sentence_case_preserves_geographic_proper_nouns_and_phrases() -> None:
         to_sentence_case("CLIMATE CHANGE IN CANADA AND NEW ZEALAND")
         == "Climate change in canada and new zealand"
     )
+    assert to_sentence_case("Trade With Belarus And Czechia") == "Trade with Belarus and Czechia"
+    assert to_sentence_case("Reform in Georgia and Armenia") == "Reform in Georgia and Armenia"
+    assert (
+        to_sentence_case("Policy in Bosnia and Herzegovina and North Macedonia")
+        == "Policy in Bosnia and Herzegovina and North Macedonia"
+    )
+    assert (
+        to_sentence_case("Fisheries Governance in Cabo Verde and Trinidad and Tobago")
+        == "Fisheries governance in Cabo Verde and Trinidad and Tobago"
+    )
+    assert (
+        to_sentence_case("Digital Public Services in Estonia, Latvia, and Lithuania")
+        == "Digital public services in Estonia, Latvia, and Lithuania"
+    )
+    assert (
+        to_sentence_case("Coastal Resilience in Guinea-Bissau and Timor-Leste")
+        == "Coastal resilience in Guinea-Bissau and Timor-Leste"
+    )
     parsed = "Urban Housing Affordability In Canada"
     assert to_sentence_case(parsed, provenance=FieldProvenance.PARSED_REFERENCE) == parsed
 

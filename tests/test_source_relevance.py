@@ -1511,16 +1511,6 @@ def test_decision_batch_and_verdicts_preserve_distinct_dois_and_suppress_retract
 
 def test_relevance_lexicon_exports_and_normalization_invariants() -> None:
     import essay_writer.domain.relevance_lexicon as lexicon
-    import essay_writer.domain.source_relevance as sr
-
-    assert sr._STOPWORDS is lexicon.STOPWORDS
-    assert sr._ACADEMIC_BOILERPLATE_TERMS is lexicon.ACADEMIC_BOILERPLATE_TERMS
-    assert sr._SHORT_ACADEMIC_TOKENS is lexicon.SHORT_ACADEMIC_TOKENS
-    assert sr._ESSAY_TASK_VERBS is lexicon.ESSAY_TASK_VERBS
-    assert sr._UK_US_EXACT_MAP is lexicon.UK_US_EXACT_MAP
-    assert sr._OUR_EXCEPTIONS is lexicon.OUR_EXCEPTIONS
-    assert sr._ISE_EXCEPTIONS is lexicon.ISE_EXCEPTIONS
-    assert sr._DOUBLE_L_EXCEPTIONS is lexicon.DOUBLE_L_EXCEPTIONS
 
     assert lexicon.UK_US_EXACT_MAP["behaviour"] == "behavior"
     assert lexicon.UK_US_EXACT_MAP["programme"] == "program"
@@ -1557,17 +1547,17 @@ def test_relevance_lexicon_exports_and_normalization_invariants() -> None:
 
 
 def test_normalize_term_non_str_guard_and_bounded_cache() -> None:
-    import essay_writer.domain.source_relevance as sr
+    from essay_writer.domain.relevance_models import normalize_term_str
 
-    info = sr._normalize_term_str.cache_info()
+    info = normalize_term_str.cache_info()
     assert info.maxsize == 4096
     for bad in (None, 123, ["policy"], {"term": "policy"}):
         assert normalize_term(bad) == ""  # type: ignore[arg-type]
-    sr._normalize_term_str.cache_clear()
+    normalize_term_str.cache_clear()
     first = [normalize_term(w) for w in ("Policies", "behaviour", "ANALYSIS", "modelling")]
     second = [normalize_term(w) for w in ("Policies", "behaviour", "ANALYSIS", "modelling")]
     assert first == second == ["policy", "behavior", "analysis", "modeling"]
-    after = sr._normalize_term_str.cache_info()
+    after = normalize_term_str.cache_info()
     assert after.hits >= 4
     assert after.currsize <= 4096
 

@@ -872,7 +872,7 @@ def test_sanitize_remote_text_strips_unescaped_jats_and_long_tags_linear_time() 
 def test_apply_decision_verdicts_explicit_floors_non_rescuable_bands_and_monotonicity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.domain import source_relevance
+    from essay_writer.domain import relevance_scoring
 
     ctx = RelevanceContext(question="Does urban congestion pricing improve bus reliability?")
     filler_abs = " ".join(f"corridor{i}" for i in range(25))
@@ -898,8 +898,8 @@ def test_apply_decision_verdicts_explicit_floors_non_rescuable_bands_and_monoton
             reason="probe",
         )
         monkeypatch.setattr(
-            source_relevance,
-            "_evaluate_candidate",
+            relevance_scoring,
+            "evaluate_candidate",
             lambda _c, _ctx, _prof=None: (fake_verdict, lex_val, 0),
         )
         out = apply_decision_verdicts(
@@ -1971,7 +1971,7 @@ def test_phase2_search_and_snowball_surface_compact_secret_free_decision_fallbac
 def test_title_only_scoped_rescue_leaves_abstract_present_unchanged(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from essay_writer.domain import source_relevance
+    from essay_writer.domain import relevance_scoring
 
     ctx = RelevanceContext(
         question="urban congestion pricing and bus reliability",
@@ -1993,8 +1993,8 @@ def test_title_only_scoped_rescue_leaves_abstract_present_unchanged(
             reason="probe",
         )
         monkeypatch.setattr(
-            source_relevance,
-            "_evaluate_candidate",
+            relevance_scoring,
+            "evaluate_candidate",
             lambda _c, _ctx, _prof=None: (fake_verdict, lex_val, 0),
         )
         out = apply_decision_verdicts(
