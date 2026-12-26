@@ -56,8 +56,14 @@ def test_browser_harness_require_browser_fails_closed(tmp_path: Path) -> None:
 
 
 def test_browser_harness_runs_real_browser_or_skips() -> None:
-    node = _require_node()
     require_browser = os.environ.get("ESSAY_WRITER_REQUIRE_UI_BROWSER") == "1"
+    run_browser = os.environ.get("ESSAY_WRITER_RUN_UI_BROWSER") == "1"
+    if not require_browser and not run_browser:
+        pytest.skip(
+            "Skipping live browser run; set ESSAY_WRITER_RUN_UI_BROWSER=1 or "
+            "ESSAY_WRITER_REQUIRE_UI_BROWSER=1 (runs automatically in the ui-browser CI job)."
+        )
+    node = _require_node()
     env = dict(os.environ)
     proc = subprocess.run(
         [node, str(HARNESS)],
