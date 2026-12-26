@@ -205,6 +205,7 @@ jobs:
       macos: ${{ steps.filter.outputs.macos }}
       windows: ${{ steps.filter.outputs.windows }}
       artifacts: ${{ steps.filter.outputs.artifacts }}
+      ui_browser: ${{ steps.filter.outputs.ui_browser }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -226,6 +227,7 @@ jobs:
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "windows=true" >> "$GITHUB_OUTPUT"
             echo "artifacts=true" >> "$GITHUB_OUTPUT"
+            echo "ui_browser=true" >> "$GITHUB_OUTPUT"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -241,6 +243,7 @@ jobs:
           macos=false
           windows=true
           artifacts=false
+          ui_browser=false
           docs_only=true
           seen=false
           while IFS="$(printf '\t')" read -r status path extra; do
@@ -303,6 +306,15 @@ jobs:
                   artifacts=true
                   ;;
               esac
+              case "$candidate" in
+                ui/sources/*|\
+                src/essay_ui/*|\
+                src/essay_writer/engine/ui_*.py|\
+                tests/test_ui_browser_harness.py|\
+                .github/workflows/ci.yml)
+                  ui_browser=true
+                  ;;
+              esac
             done
           done < "$RUNNER_TEMP/changed.txt"
           if [ "$seen" != true ]; then
@@ -314,15 +326,46 @@ jobs:
             macos=false
             windows=false
             artifacts=false
+            ui_browser=false
           fi
           echo "macos=${macos}" >> "$GITHUB_OUTPUT"
           echo "windows=${windows}" >> "$GITHUB_OUTPUT"
           echo "artifacts=${artifacts}" >> "$GITHUB_OUTPUT"
+          echo "ui_browser=${ui_browser}" >> "$GITHUB_OUTPUT"
           echo "docs_only=${docs_only}" >> "$GITHUB_OUTPUT"
           echo "macOS suite for this pull request: ${macos}"
           echo "Windows suite for this pull request: ${windows}"
           echo "artifacts job for this pull request: ${artifacts}"
+          echo "UI browser checks for this pull request: ${ui_browser}"
           echo "docs-only fast lane for this pull request: ${docs_only}"
+
+  ui-browser:
+    name: UI browser checks
+    needs: changes
+    if: >-
+      github.event_name != 'pull_request' ||
+      needs.changes.result != 'success' ||
+      needs.changes.outputs.ui_browser == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check Node and browser
+        run: |
+          set -euo pipefail
+          node --version
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            echo "::error::No Chrome/Chromium binary found on runner PATH"
+            exit 1
+          fi
+      - name: Run Companion UI browser checks
+        env:
+          ESSAY_WRITER_REQUIRE_UI_BROWSER: "1"
+        run: node ui/sources/browser_test.mjs
 
   test-macos:
     name: Test (macOS, Python 3.15)
