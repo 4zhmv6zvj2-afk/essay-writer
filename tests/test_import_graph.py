@@ -1085,22 +1085,25 @@ def test_engine_does_not_import_mcp() -> None:
 
 @pytest.mark.contract
 def test_word_import_has_no_raw_ooxml_or_docx_imports() -> None:
-    """engine/word_import.py delegates all ZIP/XML/docx plumbing to word/docx_primitives.py."""
-    word_import_path = PACKAGE / "engine" / "word_import.py"
-    tree = _parse_module(word_import_path)
+    """engine/word_import*.py delegate all ZIP/XML/docx plumbing to word/docx_primitives.py."""
+    word_import_paths = sorted((PACKAGE / "engine").glob("word_import*.py"))
+    assert (PACKAGE / "engine" / "word_import.py") in word_import_paths
+    assert len(word_import_paths) >= 4
     forbidden = frozenset({"zipfile", "lxml", "docx"})
-    violations: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root_mod = alias.name.split(".")[0]
+    violations: list[tuple[str, str]] = []
+    for path in word_import_paths:
+        tree = _parse_module(path)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    root_mod = alias.name.split(".")[0]
+                    if root_mod in forbidden:
+                        violations.append((path.name, alias.name))
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                root_mod = mod.split(".")[0]
                 if root_mod in forbidden:
-                    violations.append(alias.name)
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            root_mod = mod.split(".")[0]
-            if root_mod in forbidden:
-                violations.append(mod)
+                    violations.append((path.name, mod))
     assert violations == []
 
 
