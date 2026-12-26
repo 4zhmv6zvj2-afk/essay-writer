@@ -88,7 +88,7 @@ from essay_writer.workspace.confirm import (
     refuse,
     save_draft,
 )
-from essay_writer.workspace.durable import replace_bytes
+from essay_writer.workspace.durable import is_link, replace_bytes
 from essay_writer.workspace.known_paths import research_file
 from essay_writer.workspace.paths import (
     bind_workspace_root,
@@ -372,7 +372,7 @@ def _sibling_pdfs(folder: Path, stem: str) -> list[Path]:
     if not folder.is_dir():
         return []
     for entry in folder.iterdir():
-        if entry.is_symlink() or not entry.is_file():
+        if is_link(entry) or not entry.is_file():
             continue
         found = pattern.match(entry.name)
         if found is None:
@@ -1333,8 +1333,7 @@ def _save_pdf(
         taken = {
             item_path.name.casefold()
             for item_path in folder.iterdir()
-            if (item_path.is_file() or item_path.is_symlink())
-            and item_path.suffix.casefold() == ".pdf"
+            if (item_path.is_file() or is_link(item_path)) and item_path.suffix.casefold() == ".pdf"
         }
         for item in papers:
             raw = item.get("path")

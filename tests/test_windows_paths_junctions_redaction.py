@@ -918,3 +918,64 @@ def test_files_cite_open_and_debug_log_refuse_windows_junctions(
     # Junctioned essay_root itself returns [] from _sequence_operator_log_paths()
     junction_targets.add(workspace / paths.SETUP_DIRNAME)
     assert debug_log._sequence_operator_log_paths() == []
+
+
+def test_migrated_directory_guards_refuse_os_path_isjunction(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Migrated directory guards refuse simulated NTFS junctions via os.path.isjunction."""
+    from essay_writer.engine import roll_forward
+    from essay_writer.store.sequence_db import SequenceStore
+    from essay_writer.workspace import delete_ledger, vnext_projects
+
+    module = "MOD1014AA"
+    essay_id = f"{module}-1"
+    mod_dir = paths.essay_dir(module)
+    versions_dir = mod_dir / "versions"
+    seq_dir = paths.sequence_dir(module, 1)
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    store = SequenceStore(essay_id)
+    store.initialize()
+
+    nested_dir = seq_dir / "sub"
+    nested_dir.mkdir()
+    nested_file = nested_dir / "notes.txt"
+    nested_file.write_text("note", encoding="utf-8")
+
+    junction_norms: set[str] = set()
+
+    def _norm(value: os.PathLike[str] | str) -> str:
+        return os.path.normcase(os.path.normpath(os.fspath(value)))
+
+    monkeypatch.setattr(Path, "is_symlink", lambda _self: False)
+    monkeypatch.setattr(
+        os.path,
+        "isjunction",
+        lambda p: _norm(p) in junction_norms,
+        raising=False,
+    )
+
+    junction_norms.add(_norm(nested_dir))
+    assert delete_ledger.chain_has_symlink(nested_file, mod_dir) is True
+    assert delete_ledger.owned_tree(nested_file, mod_dir) is None
+
+    junction_norms.clear()
+    junction_norms.add(_norm(versions_dir))
+    with pytest.raises(OSError, match="symbolic link"):
+        roll_forward.prepare_roll_forward_plan(
+            module=module,
+            parent_num=1,
+            parent_id=essay_id,
+            child_num=2,
+            child_id=f"{module}-2",
+            args={},
+            require_docx=False,
+        )
+
+    junction_norms.clear()
+    junction_norms.add(_norm(mod_dir))
+    with pytest.raises(OSError, match="symlink"):
+        vnext_projects.archive_module_direct(module)
+    del_res = vnext_projects.vnext_project_delete(module, step="preview", where="grokbot")
+    assert del_res.get("ok") is False
+    assert del_res.get("refused") == "delete"

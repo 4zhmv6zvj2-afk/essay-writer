@@ -237,7 +237,7 @@ def write_bot_share(project: Path, *, reviewer: bool = True) -> Path:
     """
     grok_dir = Path(project) / ".grok"
     path = grok_dir / BOT_SHARE_NAME
-    if Path(project).is_symlink() or grok_dir.is_symlink() or path.is_symlink():
+    if is_link(Path(project)) or is_link(grok_dir) or is_link(path):
         raise ValueError("Grok config directory cannot be a symbolic link.")
     payload = bot_share_document(_template_servers(reviewer))
     _write_json(path, payload)
@@ -358,7 +358,7 @@ def _strip_toml_tables(text: str, headers: set[str] | frozenset[str]) -> str:
 
 
 def _merge_build_toml(path: Path, reviewer: bool) -> None:
-    if path.parent.is_symlink() or path.is_symlink():
+    if is_link(path.parent) or is_link(path):
         raise ValueError("Grok config path cannot be a symbolic link.")
     existing = path.read_text(encoding="utf-8") if path.is_file() else ""
     body = _strip_toml_tables(existing, _MANAGED_TOML_HEADERS)
@@ -382,7 +382,7 @@ def resolve_build_config(
     """
     if user_config is not None:
         resolved_user = Path(user_config).expanduser()
-        if resolved_user.parent.is_symlink() or resolved_user.is_symlink():
+        if is_link(resolved_user.parent) or is_link(resolved_user):
             raise ValueError("Grok config directory cannot be a symbolic link.")
         return resolved_user
     if not include_user:
@@ -390,13 +390,13 @@ def resolve_build_config(
     override = os.environ.get("GROK_HOME")
     if override is not None and override.strip():
         root = Path(override).expanduser()
-        if root.is_symlink():
+        if is_link(root):
             raise ValueError("Grok config directory cannot be a symbolic link.")
         if root.is_dir():
             return root / "config.toml"
         return None
     home = Path.home() / ".grok"
-    if home.is_symlink():
+    if is_link(home):
         raise ValueError("Grok config directory cannot be a symbolic link.")
     if home.is_dir():
         return home / "config.toml"
@@ -492,12 +492,12 @@ def attach_build_mcp(
     project_path = Path(project)
     project_grok = project_path / ".grok"
     project_file = project_grok / "config.toml"
-    if project_path.is_symlink() or project_grok.is_symlink() or project_file.is_symlink():
+    if is_link(project_path) or is_link(project_grok) or is_link(project_file):
         return {"ok": False, "reason": "Grok config directory cannot be a symbolic link."}
     try:
         servers = _template_servers(reviewer)
         user_file = resolve_build_config(user_config, include_user=include_user)
-        if user_file is not None and (user_file.parent.is_symlink() or user_file.is_symlink()):
+        if user_file is not None and (is_link(user_file.parent) or is_link(user_file)):
             raise ValueError("Grok config directory cannot be a symbolic link.")
         cursor_file = resolve_cursor_mcp_config(
             cursor_config, include_user=(include_user and user_config is None)

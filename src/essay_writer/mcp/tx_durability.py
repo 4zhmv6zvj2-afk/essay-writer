@@ -16,7 +16,12 @@ from essay_writer.domain.ir import PendingAction
 from essay_writer.mcp.archive_guard import is_sqlite_error
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.durable import atomic_replace
-from essay_writer.workspace.paths import path_has_symlink_from, sequence_dir, workspace_root
+from essay_writer.workspace.paths import (
+    is_link,
+    path_has_symlink_from,
+    sequence_dir,
+    workspace_root,
+)
 
 _CLAIMED_FILE_RE: Final[re.Pattern[str]] = re.compile(
     r"^\.claimed-tx-[0-9a-f]{16}-([0-9]+)-[0-9a-f]{8}\.json$"
@@ -61,7 +66,7 @@ def sweep_stale_claimed_files(pending_dir: Path, ws_root: Path) -> None:
     except OSError:
         return
     for entry in entries:
-        if entry.is_symlink() or not entry.is_file():
+        if is_link(entry) or not entry.is_file():
             continue
         match = _CLAIMED_FILE_RE.fullmatch(entry.name)
         if match is None:

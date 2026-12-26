@@ -267,7 +267,7 @@ def _utc_now_iso() -> str:
 def voice_profile_path() -> Path:
     """Return ``<app_root>/voice-profile.json``, refusing symlinks and repo-checkout writes."""
     path = workspace_root() / VOICE_PROFILE_NAME
-    if path.is_symlink():
+    if is_link(path):
         raise ValueError("Voice profile path must not be a symlink.")
     refuse_repo_write(path)
     return path
@@ -275,7 +275,7 @@ def voice_profile_path() -> Path:
 
 def _read_bounded_bytes_no_symlink(path: Path, max_bytes: int) -> bytes | None:
     """Read raw bytes without following symlinks and within a strict byte ceiling."""
-    if path.is_symlink():
+    if is_link(path):
         raise ValueError("Path must not be a symlink.")
     flags = os.O_RDONLY
     if hasattr(os, "O_CLOEXEC"):
@@ -540,7 +540,7 @@ def _is_probable_file_path(raw: str) -> Path | None:
     suffix = candidate.suffix.casefold()
     if suffix not in _SUPPORTED_SAMPLE_SUFFIXES:
         return None
-    if candidate.is_symlink() or candidate.exists():
+    if is_link(candidate) or candidate.exists():
         return candidate
     looks_like_path = (
         stripped.startswith(("/", "~", "./", "../"))
@@ -598,7 +598,7 @@ def _docx_bytes_to_paragraphs(raw_bytes: bytes) -> list[tuple[str, bool]]:
 
 def _read_sample_file_paragraphs_and_sha(path: Path) -> tuple[list[tuple[str, bool]], str]:
     """Read one sample file once with O_NOFOLLOW + size cap, returning (paragraphs, sha256)."""
-    if path.is_symlink():
+    if is_link(path):
         raise ValueError("Sample file must not be a symlink.")
     if not path.exists():
         raise FileNotFoundError(path)

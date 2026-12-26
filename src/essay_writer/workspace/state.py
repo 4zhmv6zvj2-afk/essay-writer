@@ -11,7 +11,7 @@ from typing import Any, NamedTuple, cast
 
 from essay_writer.diagnostics.incident import note
 from essay_writer.workspace.confirm import refuse
-from essay_writer.workspace.durable import file_lock, read_json, write_json
+from essay_writer.workspace.durable import file_lock, is_link, read_json, write_json
 from essay_writer.workspace.paths import (
     STAGE_ORDER,
     STATE_FILENAME,
@@ -167,7 +167,7 @@ def folder_state_path(folder: Path) -> Path:
 def read_folder_state(folder: Path) -> dict[str, Any] | None:
     """Read ``state.json`` inside a folder without telemetry or symlink traversal."""
     path = folder_state_path(folder)
-    if path.is_symlink():
+    if is_link(path):
         return None
     return read_json(path)
 

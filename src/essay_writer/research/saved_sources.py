@@ -52,7 +52,7 @@ from essay_writer.research.sources import (
 )
 from essay_writer.workspace.durable import file_lock, read_json, write_json
 from essay_writer.workspace.fingerprint import file_sha256
-from essay_writer.workspace.paths import locator_target, work_dir, workspace_root
+from essay_writer.workspace.paths import is_link, locator_target, work_dir, workspace_root
 from essay_writer.workspace.setup_store import SETUP_SENSITIVE_FILES
 from essay_writer.workspace.state import load_state
 
@@ -114,7 +114,7 @@ def sources_path_in(folder: Path) -> Path:
 def read_sources_entries(folder: Path) -> list[dict[str, Any]]:
     """Read raw dict entries from ``folder/sources.json`` without refresh."""
     path = sources_path_in(folder)
-    if path.is_symlink():
+    if is_link(path):
         return []
     data = read_json(path)
     entries = data.get("entries") if isinstance(data, dict) else None
@@ -155,7 +155,7 @@ def saved_research_works(essay_id: str) -> bool:
 def empty_saved_gather(essay_id: str) -> bool:
     """True when sources.json is on disk and no work was saved."""
     path = sources_path(essay_id)
-    if path.is_symlink() or read_json(path) is None:
+    if is_link(path) or read_json(path) is None:
         return False
     return not saved_research_works(essay_id)
 
@@ -282,7 +282,7 @@ def _resolve_note(raw: str, essay_id: str | None = None) -> Path | None:
     )
     raw_path = Path(cleaned)
     candidate = raw_path if raw_path.is_absolute() else workspace_root() / cleaned
-    if candidate.is_symlink():
+    if is_link(candidate):
         return None
     try:
         resolved = candidate.resolve()
@@ -386,7 +386,7 @@ def _file_digest(locator: str, essay_id: str | None = None) -> str:
         path = target
     else:
         path = _resolve_note(locator)
-    if path is None or path.is_symlink() or not path.is_file():
+    if path is None or is_link(path) or not path.is_file():
         return ""
     try:
         return file_sha256(path)

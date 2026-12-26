@@ -12,7 +12,8 @@ pytestmark = pytest.mark.contract
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS_DIR = ROOT / "tests"
-SRC_DIR = ROOT / "src" / "essay_writer"
+SRC_ROOT = ROOT / "src"
+SRC_DIR = SRC_ROOT / "essay_writer"
 
 _POSIX_HOME_PREFIXES = ("/Users/", "/Volumes/", "/home/")
 _POSIX_MODE_MASKS = frozenset({0o002, 0o020, 0o022, 0o077, 0o007, 0o070})
@@ -31,6 +32,15 @@ _LEGACY_POSIX_MODE_GUARD_EXEMPTIONS: frozenset[tuple[str, str]] = frozenset(
     {
         ("src/essay_writer/install/dsh_plugin/cli.py", "is_stop_walk_root"),
         ("src/essay_writer/workspace/system_paths.py", "collect_shared_temp_roots"),
+    }
+)
+
+_CANONICAL_IS_LINK_HELPERS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("src/camp_cite/_docx_security.py", "_is_link"),
+        ("src/decision_model/cache_fs.py", "is_link"),
+        ("src/essay_ui/resources.py", "_is_link"),
+        ("src/essay_writer/workspace/durable.py", "is_link"),
     }
 )
 
@@ -352,6 +362,46 @@ def find_unguarded_backslash_path_checks(source: str, rel_path: str) -> list[str
     return violations
 
 
+def find_bare_is_symlink_calls(
+    source: str,
+    rel_path: str,
+    *,
+    allowlist: frozenset[tuple[str, str]] = _CANONICAL_IS_LINK_HELPERS,
+    matched_allowlist: set[tuple[str, str]] | None = None,
+) -> list[str]:
+    """Flag bare ``.is_symlink()`` calls outside canonical junction-safe ``is_link`` helpers."""
+    if "is_symlink" not in source:
+        return []
+    tree = ast.parse(source, filename=rel_path)
+    violations: list[str] = []
+
+    def visit_node(node: ast.AST, func_name: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in ast.iter_child_nodes(node):
+                visit_node(child, node.name)
+            return
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "is_symlink"
+        ):
+            key = (rel_path, func_name)
+            if key in allowlist:
+                if matched_allowlist is not None:
+                    matched_allowlist.add(key)
+            else:
+                violations.append(
+                    f"{rel_path}:{node.lineno}: {func_name} calls {ast.unparse(node)}. "
+                    "Use junction-safe is_link(path) instead of bare path.is_symlink() "
+                    "so Windows NTFS junctions cannot bypass symlink guards."
+                )
+        for child in ast.iter_child_nodes(node):
+            visit_node(child, func_name)
+
+    visit_node(tree, "<module>")
+    return violations
+
+
 def test_tests_avoid_unguarded_posix_home_and_volume_path_calls() -> None:
     matched_allowlist: set[tuple[str, str]] = set()
     violations: list[str] = []
@@ -394,6 +444,25 @@ def test_src_filesystem_path_backslash_checks_guard_os_name_nt() -> None:
             find_unguarded_backslash_path_checks(path.read_text(encoding="utf-8"), rel)
         )
     assert not violations, "\n".join(violations)
+
+
+def test_no_bare_is_symlink_in_src() -> None:
+    matched_allowlist: set[tuple[str, str]] = set()
+    violations: list[str] = []
+    for path in sorted(SRC_ROOT.rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        if "/_vendor/" in rel:
+            continue
+        violations.extend(
+            find_bare_is_symlink_calls(
+                path.read_text(encoding="utf-8"),
+                rel,
+                matched_allowlist=matched_allowlist,
+            )
+        )
+    assert not violations, "\n".join(violations)
+    stale = _CANONICAL_IS_LINK_HELPERS - matched_allowlist
+    assert not stale, f"Remove stale canonical is_link helper entries: {sorted(stale)}"
 
 
 def test_posix_path_guard_flags_violation_and_accepts_compliant_forms() -> None:
@@ -555,3 +624,52 @@ def test_backslash_path_guard_flags_unguarded_and_accepts_nt_guarded_or_segment_
         """
     )
     assert find_unguarded_backslash_path_checks(good, "src/essay_writer/synthetic.py") == []
+
+
+def test_bare_is_symlink_guard_flags_bare_calls_and_accepts_canonical_helpers() -> None:
+    bad = textwrap.dedent(
+        """\
+        from pathlib import Path
+
+        def guard_dir(folder: Path) -> bool:
+            return folder.is_symlink() or folder.parent.is_symlink()
+        """
+    )
+    hits = find_bare_is_symlink_calls(bad, "src/essay_writer/synthetic.py", allowlist=frozenset())
+    assert len(hits) == 2
+    for hit in hits:
+        assert "Use junction-safe is_link(path) instead of bare path.is_symlink()" in hit
+
+    canonical = textwrap.dedent(
+        """\
+        from pathlib import Path
+
+        def is_link(path: Path) -> bool:
+            return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+        """
+    )
+    matched: set[tuple[str, str]] = set()
+    assert (
+        find_bare_is_symlink_calls(
+            canonical,
+            "src/essay_writer/synthetic.py",
+            allowlist=frozenset({("src/essay_writer/synthetic.py", "is_link")}),
+            matched_allowlist=matched,
+        )
+        == []
+    )
+    assert matched == {("src/essay_writer/synthetic.py", "is_link")}
+
+    good = textwrap.dedent(
+        """\
+        from pathlib import Path
+        from essay_writer.workspace.paths import is_link
+
+        def guard_dir(folder: Path) -> bool:
+            return is_link(folder) or is_link(folder.parent)
+        """
+    )
+    assert (
+        find_bare_is_symlink_calls(good, "src/essay_writer/synthetic.py", allowlist=frozenset())
+        == []
+    )
