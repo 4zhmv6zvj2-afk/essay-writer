@@ -12,7 +12,6 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
-from datetime import UTC, datetime
 from types import MappingProxyType
 from typing import Any, Final, Protocol, runtime_checkable
 
@@ -70,6 +69,7 @@ from essay_writer.engine.sequence_eval import (
     load_sequence_snapshot,
 )
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
+from essay_writer.store.sequence_codecs import utc_now_iso
 from essay_writer.store.sequence_db import SequenceStore, WritingSheetStatus
 from essay_writer.workspace.voice_profile import load_saved_stylometric_profile
 
@@ -103,10 +103,6 @@ def _resolve_profile(store: SequenceStore) -> StylometricProfile | None:
     if profile is not None:
         return profile
     return load_saved_stylometric_profile()
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _section_markdown(section: SectionIR) -> str:
@@ -1107,7 +1103,7 @@ def commit_section(
         section_id=section_id,
         actor=actor,
         summary=diff_summary,
-        timestamp_utc=_utc_now_iso(),
+        timestamp_utc=utc_now_iso(),
     )
     prior_log = latest.student_revision_log if latest is not None else ()
     rejected = latest.rejected_source_ids if latest is not None else ()

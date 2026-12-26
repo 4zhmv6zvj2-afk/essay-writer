@@ -16,7 +16,7 @@ import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from itertools import islice
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from essay_writer.brief.brief_checks import decorative_citations
 from essay_writer.citations.textutil import is_reference_heading, sentences
@@ -143,6 +143,47 @@ class GateReport:
             "word_count": self.word_count,
             "cited_ids": list(self.cited_ids),
         }
+
+
+def _citation_finding(
+    code: str,
+    message: str,
+    remediation: str = "",
+    *,
+    severity: Literal["blocker", "advisory"] = "blocker",
+    section_id: str | None = None,
+    sentence_id: str | None = None,
+    excerpt: str = "",
+    truncate_excerpt: bool = True,
+) -> GateFinding:
+    return GateFinding(
+        code=code,
+        severity=severity,
+        gate_group="citation",
+        section_id=section_id,
+        sentence_id=sentence_id,
+        message=message,
+        excerpt=excerpt[:180] if truncate_excerpt else excerpt,
+        remediation=remediation,
+    )
+
+
+def _contract_finding(
+    code: str,
+    message: str,
+    remediation: str = "",
+    *,
+    severity: Literal["blocker", "advisory"] = "blocker",
+    section_id: str | None = None,
+) -> GateFinding:
+    return GateFinding(
+        code=code,
+        severity=severity,
+        gate_group="contract",
+        section_id=section_id,
+        message=message,
+        remediation=remediation,
+    )
 
 
 def _collect_para_entries(
@@ -361,20 +402,14 @@ def _audit_unquoted_exact(
                         para_units[0],
                     )
                     findings.append(
-                        GateFinding(
-                            code="citation-unquoted-exact",
-                            severity="blocker",
-                            gate_group="citation",
+                        _citation_finding(
+                            "citation-unquoted-exact",
+                            "Unquoted verbatim sentence copied from a gathered source or brief.",
+                            "Paraphrase the point in your own words with an @S# marker, "
+                            "or wrap an exact quotation in double quotation marks with a page citation.",
                             section_id=sec_id,
                             sentence_id=hit_unit.sentence_id,
-                            message=(
-                                "Unquoted verbatim sentence copied from a gathered source or brief."
-                            ),
-                            excerpt=g_sent[:180],
-                            remediation=(
-                                "Paraphrase the point in your own words with an @S# marker, "
-                                "or wrap an exact quotation in double quotation marks with a page citation."
-                            ),
+                            excerpt=g_sent,
                         )
                     )
                     matched_para = True
@@ -396,15 +431,13 @@ def _check_writer_marker_scan(
     scan = parse_markers(text)
     if scan.broken:
         findings.append(
-            GateFinding(
-                code="citation-broken-marker",
-                severity="blocker",
-                gate_group="citation",
+            _citation_finding(
+                "citation-broken-marker",
+                f"Malformed citation marker(s): {', '.join(scan.broken[:4])}.",
+                "Use strict 1-based source markers such as [@S1] or [@S1, p. 12].",
                 section_id=section_id,
                 sentence_id=sentence_id,
-                message=f"Malformed citation marker(s): {', '.join(scan.broken[:4])}.",
-                excerpt=text[:180],
-                remediation="Use strict 1-based source markers such as [@S1] or [@S1, p. 12].",
+                excerpt=text,
             )
         )
         return findings, scan.has_markers
@@ -423,17 +456,14 @@ def _check_writer_marker_scan(
             "source-marker": "citation-broken-marker",
         }
         findings.append(
-            GateFinding(
-                code=code_map.get(issue.code, "citation-marker-issue"),
-                severity="blocker",
-                gate_group="citation",
+            _citation_finding(
+                code_map.get(issue.code, "citation-marker-issue"),
+                issue.reason,
+                "Use @S# markers only; never type raw author-year citations or reference lists.",
                 section_id=section_id,
                 sentence_id=sentence_id,
-                message=issue.reason,
-                excerpt=", ".join(issue.found[:4]) if issue.found else text[:180],
-                remediation=(
-                    "Use @S# markers only; never type raw author-year citations or reference lists."
-                ),
+                excerpt=", ".join(issue.found[:4]) if issue.found else text,
+                truncate_excerpt=not issue.found,
             )
         )
     return findings, scan.has_markers
@@ -533,47 +563,39 @@ def _audit_anchor(
 ) -> list[GateFinding]:
     findings: list[GateFinding] = []
     sid = anchor.source_id
-    if sid in rejected_ids:
+
+    def _add(code: str, message: str, remediation: str) -> None:
         findings.append(
-            GateFinding(
-                code="citation-rejected-source",
-                severity="blocker",
-                gate_group="citation",
+            _citation_finding(
+                code,
+                message,
+                remediation,
                 section_id=section_id,
                 sentence_id=sentence_id,
-                message=f"Rejected source @{sid} is still cited in {section_id}.",
-                excerpt=excerpt[:180],
-                remediation=f"Remove @{sid} and support the claim with an accepted source.",
+                excerpt=excerpt,
             )
+        )
+
+    if sid in rejected_ids:
+        _add(
+            "citation-rejected-source",
+            f"Rejected source @{sid} is still cited in {section_id}.",
+            f"Remove @{sid} and support the claim with an accepted source.",
         )
     rec = evidence.get(sid) if evidence is not None else None
     if evidence is not None:
         if rec is None:
-            findings.append(
-                GateFinding(
-                    code="citation-unknown-source",
-                    severity="blocker",
-                    gate_group="citation",
-                    section_id=section_id,
-                    sentence_id=sentence_id,
-                    message=f"Cited source @{sid} does not exist in the verified EvidenceCatalog.",
-                    excerpt=excerpt[:180],
-                    remediation=f"Replace @{sid} with a verified source ID from the opened catalogue.",
-                )
+            _add(
+                "citation-unknown-source",
+                f"Cited source @{sid} does not exist in the verified EvidenceCatalog.",
+                f"Replace @{sid} with a verified source ID from the opened catalogue.",
             )
         else:
             if rec.retracted:
-                findings.append(
-                    GateFinding(
-                        code="citation-retracted-source",
-                        severity="blocker",
-                        gate_group="citation",
-                        section_id=section_id,
-                        sentence_id=sentence_id,
-                        message=f"Cited source @{sid} ({rec.title}) is flagged as retracted.",
-                        excerpt=excerpt[:180],
-                        remediation=f"Remove retracted source @{sid} and replace it with an unretracted source.",
-                    )
+                _add(
+                    "citation-retracted-source",
+                    f"Cited source @{sid} ({rec.title}) is flagged as retracted.",
+                    f"Remove retracted source @{sid} and replace it with an unretracted source.",
                 )
             if anchor.page and not is_non_page_locator(anchor.page):
                 printed_set = (
@@ -584,41 +606,21 @@ def _audit_anchor(
                     if printed_sets_cache is not None:
                         printed_sets_cache[sid] = printed_set
                 if not printed_set:
-                    findings.append(
-                        GateFinding(
-                            code="citation-page-unverified",
-                            severity="blocker",
-                            gate_group="citation",
-                            section_id=section_id,
-                            sentence_id=sentence_id,
-                            message=(
-                                f"Page citation p. {anchor.page} for @{sid} cannot be verified "
-                                "because no printed page numbers were extracted from the opened source."
-                            ),
-                            excerpt=excerpt[:180],
-                            remediation=(
-                                "Open the full-text PDF to verify its printed page numbers, or "
-                                "remove the unverified page citation."
-                            ),
-                        )
+                    _add(
+                        "citation-page-unverified",
+                        f"Page citation p. {anchor.page} for @{sid} cannot be verified "
+                        "because no printed page numbers were extracted from the opened source.",
+                        "Open the full-text PDF to verify its printed page numbers, or "
+                        "remove the unverified page citation.",
                     )
                 else:
                     missing_pages = _pages_in_printed(anchor.page, printed_set)
                     if missing_pages:
-                        findings.append(
-                            GateFinding(
-                                code="citation-unprinted-page",
-                                severity="blocker",
-                                gate_group="citation",
-                                section_id=section_id,
-                                sentence_id=sentence_id,
-                                message=(
-                                    f"Page citation p. {anchor.page} for @{sid} is not among its "
-                                    f"verified printed pages ({', '.join(rec.printed_pages[:8])})."
-                                ),
-                                excerpt=excerpt[:180],
-                                remediation="Cite only printed page numbers verified in the opened PDF.",
-                            )
+                        _add(
+                            "citation-unprinted-page",
+                            f"Page citation p. {anchor.page} for @{sid} is not among its "
+                            f"verified printed pages ({', '.join(rec.printed_pages[:8])}).",
+                            "Cite only printed page numbers verified in the opened PDF.",
                         )
     if (
         anchor.primary_author is not None
@@ -635,24 +637,13 @@ def _audit_anchor(
             haystack_cache=surname_haystack_cache,
             source_id=sid,
         ):
-            findings.append(
-                GateFinding(
-                    code="citation-secondary-unverified",
-                    severity="blocker",
-                    gate_group="citation",
-                    section_id=section_id,
-                    sentence_id=sentence_id,
-                    message=(
-                        f"Secondary citation ({anchor.primary_author}, {anchor.primary_year}, "
-                        f"cited in @{sid}) could not be verified: primary author "
-                        f"{anchor.primary_author!r} does not appear in the opened PDF text for @{sid}."
-                    ),
-                    excerpt=excerpt[:180],
-                    remediation=(
-                        f"Verify that @{sid}'s opened PDF actually cites {anchor.primary_author} "
-                        f"({anchor.primary_year}), or remove the unverified 'cited in' attribution."
-                    ),
-                )
+            _add(
+                "citation-secondary-unverified",
+                f"Secondary citation ({anchor.primary_author}, {anchor.primary_year}, "
+                f"cited in @{sid}) could not be verified: primary author "
+                f"{anchor.primary_author!r} does not appear in the opened PDF text for @{sid}.",
+                f"Verify that @{sid}'s opened PDF actually cites {anchor.primary_author} "
+                f"({anchor.primary_year}), or remove the unverified 'cited in' attribution.",
             )
     return findings
 
@@ -705,18 +696,14 @@ def _audit_unit_quotes(
                 else f"Direct quotation does not appear in the opened file(s) for {cited_labels}."
             )
             findings.append(
-                GateFinding(
-                    code="citation-quote-not-in-source",
-                    severity="blocker",
-                    gate_group="citation",
+                _citation_finding(
+                    "citation-quote-not-in-source",
+                    message,
+                    "Copy the quotation verbatim from the opened source file with its printed "
+                    "page number, or paraphrase in your own words without quotation marks.",
                     section_id=section_id,
                     sentence_id=sentence_id,
-                    message=message,
-                    excerpt=quoted[:180],
-                    remediation=(
-                        "Copy the quotation verbatim from the opened source file with its printed "
-                        "page number, or paraphrase in your own words without quotation marks."
-                    ),
+                    excerpt=quoted,
                 )
             )
     return findings
@@ -773,21 +760,16 @@ def _run_gate1_citations(
         if is_evidence_record_off_topic(rec, contract, section_claims=sec_claims):
             short_cite = short_citation_for_record(rec, source_id)
             findings.append(
-                GateFinding(
-                    code="citation-off-topic-source",
+                _citation_finding(
+                    "citation-off-topic-source",
+                    f"Cited source @{source_id} ({short_cite}) appears off-topic for both "
+                    "the assignment question and this section's planned claims.",
+                    f"Check whether @{source_id} directly supports your point in this "
+                    "section, or replace it with a closer opened source.",
                     severity="advisory",
-                    gate_group="citation",
                     section_id=section_id,
                     sentence_id=sentence_id,
-                    message=(
-                        f"Cited source @{source_id} ({short_cite}) appears off-topic for both "
-                        "the assignment question and this section's planned claims."
-                    ),
-                    excerpt=excerpt[:180],
-                    remediation=(
-                        f"Check whether @{source_id} directly supports your point in this "
-                        "section, or replace it with a closer opened source."
-                    ),
+                    excerpt=excerpt,
                 )
             )
 
@@ -806,21 +788,44 @@ def _run_gate1_citations(
             if rec is None or rec.retracted:
                 ineligible_grounding_ids.add(sid)
 
+    def _audit_anchors(
+        anchors: Sequence[CitationAnchor],
+        section_id: str,
+        sentence_id: str | None,
+        excerpt: str,
+    ) -> None:
+        nonlocal total_citations, secondary_citations
+        for anchor in anchors:
+            total_citations += 1
+            if anchor.primary_author is not None:
+                secondary_citations += 1
+            _record_cited(anchor.source_id)
+            findings.extend(
+                _audit_anchor(
+                    anchor,
+                    evidence=evidence,
+                    rejected_ids=rejected_ids,
+                    source_texts_by_id=source_texts_by_id,
+                    section_id=section_id,
+                    sentence_id=sentence_id,
+                    excerpt=excerpt,
+                    printed_sets_cache=printed_sets_cache,
+                    surname_haystack_cache=surname_haystack_cache,
+                )
+            )
+            _maybe_emit_off_topic(section_id, anchor.source_id, sentence_id, excerpt)
+
     for section in manuscript.sections:
         if section.heading.strip():
             if is_reference_heading(section.heading):
                 findings.append(
-                    GateFinding(
-                        code="citation-references-heading",
-                        severity="blocker",
-                        gate_group="citation",
+                    _citation_finding(
+                        "citation-references-heading",
+                        f"Writer-supplied References heading {section.heading!r} is forbidden; "
+                        "references are compiled deterministically.",
+                        "Remove the writer-typed References section.",
                         section_id=section.section_id,
-                        message=(
-                            f"Writer-supplied References heading {section.heading!r} is forbidden; "
-                            "references are compiled deterministically."
-                        ),
-                        excerpt=section.heading[:180],
-                        remediation="Remove the writer-typed References section.",
+                        excerpt=section.heading,
                     )
                 )
             else:
@@ -832,30 +837,12 @@ def _run_gate1_citations(
                         sentence_id=None,
                     )
                 )
-                for anchor in extract_citation_anchors(section.heading):
-                    total_citations += 1
-                    if anchor.primary_author is not None:
-                        secondary_citations += 1
-                    _record_cited(anchor.source_id)
-                    findings.extend(
-                        _audit_anchor(
-                            anchor,
-                            evidence=evidence,
-                            rejected_ids=rejected_ids,
-                            source_texts_by_id=source_texts_by_id,
-                            section_id=section.section_id,
-                            sentence_id=None,
-                            excerpt=section.heading,
-                            printed_sets_cache=printed_sets_cache,
-                            surname_haystack_cache=surname_haystack_cache,
-                        )
-                    )
-                    _maybe_emit_off_topic(
-                        section.section_id,
-                        anchor.source_id,
-                        None,
-                        section.heading,
-                    )
+                _audit_anchors(
+                    extract_citation_anchors(section.heading),
+                    section.section_id,
+                    None,
+                    section.heading,
+                )
 
         for para in section.paragraphs:
             for unit in para:
@@ -868,30 +855,7 @@ def _run_gate1_citations(
                 )
                 findings.extend(marker_findings)
                 anchors = _collect_unit_anchors(unit.locked_citations, u_text)
-                for anchor in anchors:
-                    total_citations += 1
-                    if anchor.primary_author is not None:
-                        secondary_citations += 1
-                    _record_cited(anchor.source_id)
-                    findings.extend(
-                        _audit_anchor(
-                            anchor,
-                            evidence=evidence,
-                            rejected_ids=rejected_ids,
-                            source_texts_by_id=source_texts_by_id,
-                            section_id=section.section_id,
-                            sentence_id=unit.sentence_id,
-                            excerpt=u_text,
-                            printed_sets_cache=printed_sets_cache,
-                            surname_haystack_cache=surname_haystack_cache,
-                        )
-                    )
-                    _maybe_emit_off_topic(
-                        section.section_id,
-                        anchor.source_id,
-                        unit.sentence_id,
-                        u_text,
-                    )
+                _audit_anchors(anchors, section.section_id, unit.sentence_id, u_text)
                 if grounding_index and anchors:
                     for anchor, grounding in grounding_index.ground_sentence_anchors(
                         u_text,
@@ -905,41 +869,31 @@ def _run_gate1_citations(
                         short_cite = short_citation_for_record(rec, sid)
                         if grounding.support_signal == "no_overlap":
                             findings.append(
-                                GateFinding(
-                                    code="citation-no-evidence-overlap",
+                                _citation_finding(
+                                    "citation-no-evidence-overlap",
+                                    f"This sentence cites @{sid} ({short_cite}), but none of "
+                                    "its key terms were found in the opened source text.",
+                                    f"Check the cited passage in @{sid} to confirm it "
+                                    "supports this point, or cite a closer page or paper.",
                                     severity="advisory",
-                                    gate_group="citation",
                                     section_id=section.section_id,
                                     sentence_id=unit.sentence_id,
-                                    message=(
-                                        f"This sentence cites @{sid} ({short_cite}), but none of "
-                                        "its key terms were found in the opened source text."
-                                    ),
-                                    excerpt=u_text[:180],
-                                    remediation=(
-                                        f"Check the cited passage in @{sid} to confirm it "
-                                        "supports this point, or cite a closer page or paper."
-                                    ),
+                                    excerpt=u_text,
                                 )
                             )
                         elif grounding.support_signal == "number_mismatch":
                             figs = ", ".join(grounding.numeric_mismatches[:4])
                             findings.append(
-                                GateFinding(
-                                    code="citation-number-mismatch",
+                                _citation_finding(
+                                    "citation-number-mismatch",
+                                    f"This sentence cites @{sid} ({short_cite}) with figure(s) "
+                                    f"({figs}) not found on the cited page or opened source text.",
+                                    f"Re-check the exact figures in @{sid} so your sentence "
+                                    "matches the opened paper.",
                                     severity="advisory",
-                                    gate_group="citation",
                                     section_id=section.section_id,
                                     sentence_id=unit.sentence_id,
-                                    message=(
-                                        f"This sentence cites @{sid} ({short_cite}) with figure(s) "
-                                        f"({figs}) not found on the cited page or opened source text."
-                                    ),
-                                    excerpt=u_text[:180],
-                                    remediation=(
-                                        f"Re-check the exact figures in @{sid} so your sentence "
-                                        "matches the opened paper."
-                                    ),
+                                    excerpt=u_text,
                                 )
                             )
                 findings.extend(
@@ -955,87 +909,38 @@ def _run_gate1_citations(
                     in_conclusion = is_conclusion_heading(section.heading)
                     for parked in decorative_citations(u_text, in_conclusion=in_conclusion):
                         findings.append(
-                            GateFinding(
-                                code="citation-decorative",
-                                severity="blocker",
-                                gate_group="citation",
+                            _citation_finding(
+                                "citation-decorative",
+                                "Decorative citation parked on a vague or general sentence.",
+                                "Tie the @S# citation to a specific finding, argument, or method "
+                                "from the opened source.",
                                 section_id=section.section_id,
                                 sentence_id=unit.sentence_id,
-                                message=(
-                                    "Decorative citation parked on a vague or general sentence."
-                                ),
-                                excerpt=parked[:180],
-                                remediation=(
-                                    "Tie the @S# citation to a specific finding, argument, or method "
-                                    "from the opened source."
-                                ),
+                                excerpt=parked,
                             )
                         )
 
         for visual in section.visuals:
-            findings.extend(
-                _check_writer_marker_text(
-                    visual.label,
-                    marker_sources,
-                    section_id=section.section_id,
-                    sentence_id=None,
-                )
+            visual_texts = (
+                visual.label,
+                visual.caption,
+                visual.source_note,
+                visual.x_label,
+                visual.y_label,
+                *visual.headers,
+                *(cell for row in visual.rows for cell in row),
             )
-            for extra_text in (visual.caption, visual.source_note, visual.x_label, visual.y_label):
-                if extra_text.strip():
+            for idx, v_text in enumerate(visual_texts):
+                if idx == 0 or v_text.strip():
                     findings.extend(
                         _check_writer_marker_text(
-                            extra_text,
+                            v_text,
                             marker_sources,
                             section_id=section.section_id,
                             sentence_id=None,
                         )
                     )
-            for header in visual.headers:
-                if header.strip():
-                    findings.extend(
-                        _check_writer_marker_text(
-                            header,
-                            marker_sources,
-                            section_id=section.section_id,
-                            sentence_id=None,
-                        )
-                    )
-            for row in visual.rows:
-                for cell in row:
-                    if cell.strip():
-                        findings.extend(
-                            _check_writer_marker_text(
-                                cell,
-                                marker_sources,
-                                section_id=section.section_id,
-                                sentence_id=None,
-                            )
-                        )
-            for anchor in collect_visual_anchors(visual):
-                total_citations += 1
-                if anchor.primary_author is not None:
-                    secondary_citations += 1
-                _record_cited(anchor.source_id)
-                findings.extend(
-                    _audit_anchor(
-                        anchor,
-                        evidence=evidence,
-                        rejected_ids=rejected_ids,
-                        source_texts_by_id=source_texts_by_id,
-                        section_id=section.section_id,
-                        sentence_id=None,
-                        excerpt=visual.label,
-                        printed_sets_cache=printed_sets_cache,
-                        surname_haystack_cache=surname_haystack_cache,
-                    )
-                )
-                _maybe_emit_off_topic(
-                    section.section_id,
-                    anchor.source_id,
-                    None,
-                    visual.label,
-                )
+            _audit_anchors(collect_visual_anchors(visual), section.section_id, None, visual.label)
 
     if secondary_citations > 0 and total_citations > 0:
         secondary_ratio = secondary_citations / total_citations
@@ -1044,20 +949,15 @@ def _run_gate1_citations(
             or secondary_ratio > _SECONDARY_OVERUSE_MAX_RATIO
         ):
             findings.append(
-                GateFinding(
-                    code="citation-secondary-overuse",
+                _citation_finding(
+                    "citation-secondary-overuse",
+                    f"This draft uses {secondary_citations} secondary ('cited in') "
+                    f"citation(s) out of {total_citations} total citations "
+                    f"({secondary_ratio * 100:.0f}%). UK universities advise consulting "
+                    "and citing primary sources directly whenever accessible.",
+                    "Where the original primary source is accessible, open and cite it "
+                    "directly rather than relying on secondary referencing.",
                     severity="advisory",
-                    gate_group="citation",
-                    message=(
-                        f"This draft uses {secondary_citations} secondary ('cited in') "
-                        f"citation(s) out of {total_citations} total citations "
-                        f"({secondary_ratio * 100:.0f}%). UK universities advise consulting "
-                        "and citing primary sources directly whenever accessible."
-                    ),
-                    remediation=(
-                        "Where the original primary source is accessible, open and cite it "
-                        "directly rather than relying on secondary referencing."
-                    ),
                 )
             )
 
@@ -1112,46 +1012,38 @@ def _run_gate2_contract(
 
     if not manuscript.title.strip():
         findings.append(
-            GateFinding(
-                code="contract-empty-title",
-                severity="blocker",
-                gate_group="contract",
-                message="Manuscript title is empty.",
-                remediation="Provide a clear assignment title matching the brief.",
+            _contract_finding(
+                "contract-empty-title",
+                "Manuscript title is empty.",
+                "Provide a clear assignment title matching the brief.",
             )
         )
 
     if not manuscript.sections:
         findings.append(
-            GateFinding(
-                code="contract-empty-sections",
-                severity="blocker",
-                gate_group="contract",
-                message="Manuscript contains no sections.",
-                remediation="Add at least one drafted section before compiling.",
+            _contract_finding(
+                "contract-empty-sections",
+                "Manuscript contains no sections.",
+                "Add at least one drafted section before compiling.",
             )
         )
     elif word_count == 0:
         findings.append(
-            GateFinding(
-                code="contract-empty-body",
-                severity="blocker",
-                gate_group="contract",
-                message="Manuscript body has zero words.",
-                remediation="Draft body prose inside the manuscript sections.",
+            _contract_finding(
+                "contract-empty-body",
+                "Manuscript body has zero words.",
+                "Draft body prose inside the manuscript sections.",
             )
         )
 
     for section in manuscript.sections:
         if section.heading_locked_by_outline and not section.heading.strip():
             findings.append(
-                GateFinding(
-                    code="contract-locked-heading-empty",
-                    severity="blocker",
-                    gate_group="contract",
+                _contract_finding(
+                    "contract-locked-heading-empty",
+                    f"Locked outline section {section.section_id} is missing its heading.",
+                    "Restore the locked heading from the student outline.",
                     section_id=section.section_id,
-                    message=f"Locked outline section {section.section_id} is missing its heading.",
-                    remediation="Restore the locked heading from the student outline.",
                 )
             )
         if section.visuals:
@@ -1177,53 +1069,39 @@ def _run_gate2_contract(
         if word_count < band.min_words:
             if word_count_acknowledged:
                 findings.append(
-                    GateFinding(
-                        code="contract-word-count-acknowledged",
+                    _contract_finding(
+                        "contract-word-count-acknowledged",
+                        f"Word count ({word_count}) is below minimum ({band.min_words}) "
+                        "and was explicitly acknowledged.",
                         severity="advisory",
-                        gate_group="contract",
-                        message=(
-                            f"Word count ({word_count}) is below minimum ({band.min_words}) "
-                            "and was explicitly acknowledged."
-                        ),
                     )
                 )
             else:
                 findings.append(
-                    GateFinding(
-                        code="contract-word-count-low",
-                        severity="blocker",
-                        gate_group="contract",
-                        message=(
-                            f"Word count ({word_count}) is below the contract minimum "
-                            f"({band.min_words} words; target {band.target_words})."
-                        ),
-                        remediation="Expand analytical sections with verified evidence to enter the word band.",
+                    _contract_finding(
+                        "contract-word-count-low",
+                        f"Word count ({word_count}) is below the contract minimum "
+                        f"({band.min_words} words; target {band.target_words}).",
+                        "Expand analytical sections with verified evidence to enter the word band.",
                     )
                 )
         elif word_count > band.max_words:
             if word_count_acknowledged:
                 findings.append(
-                    GateFinding(
-                        code="contract-word-count-acknowledged",
+                    _contract_finding(
+                        "contract-word-count-acknowledged",
+                        f"Word count ({word_count}) exceeds maximum ({band.max_words}) "
+                        "and was explicitly acknowledged.",
                         severity="advisory",
-                        gate_group="contract",
-                        message=(
-                            f"Word count ({word_count}) exceeds maximum ({band.max_words}) "
-                            "and was explicitly acknowledged."
-                        ),
                     )
                 )
             else:
                 findings.append(
-                    GateFinding(
-                        code="contract-word-count-high",
-                        severity="blocker",
-                        gate_group="contract",
-                        message=(
-                            f"Word count ({word_count}) exceeds the contract maximum "
-                            f"({band.max_words} words; target {band.target_words})."
-                        ),
-                        remediation="Tighten repetitive prose so the body fits inside the word band.",
+                    _contract_finding(
+                        "contract-word-count-high",
+                        f"Word count ({word_count}) exceeds the contract maximum "
+                        f"({band.max_words} words; target {band.target_words}).",
+                        "Tighten repetitive prose so the body fits inside the word band.",
                     )
                 )
 
@@ -1241,12 +1119,10 @@ def _run_gate2_contract(
                 req_norm = _normalize_heading_key(req)
                 if req_exact not in present_exact and req_norm not in present_norm:
                     findings.append(
-                        GateFinding(
-                            code="contract-missing-heading",
-                            severity="blocker",
-                            gate_group="contract",
-                            message=f"Required heading {req!r} is missing from the manuscript.",
-                            remediation=f"Add a section headed {req!r} as required by the assignment contract.",
+                        _contract_finding(
+                            "contract-missing-heading",
+                            f"Required heading {req!r} is missing from the manuscript.",
+                            f"Add a section headed {req!r} as required by the assignment contract.",
                         )
                     )
 
@@ -1255,18 +1131,12 @@ def _run_gate2_contract(
             active_count = len(evidence.active_records()) if evidence is not None else 0
             if active_count < contract.gather_floor:
                 findings.append(
-                    GateFinding(
-                        code="contract-insufficient-sources",
-                        severity="blocker",
-                        gate_group="contract",
-                        message=(
-                            f"Only {active_count} active verified source(s) are recorded, "
-                            f"below the contract minimum of {contract.gather_floor}."
-                        ),
-                        remediation=(
-                            f"Download, open, and verify at least {contract.gather_floor} "
-                            "non-retracted sources before compiling."
-                        ),
+                    _contract_finding(
+                        "contract-insufficient-sources",
+                        f"Only {active_count} active verified source(s) are recorded, "
+                        f"below the contract minimum of {contract.gather_floor}.",
+                        f"Download, open, and verify at least {contract.gather_floor} "
+                        "non-retracted sources before compiling.",
                     )
                 )
 
@@ -1279,17 +1149,11 @@ def _run_gate2_contract(
                     len(headings) == 2 and lowered_headings <= _ESSAY_ONLY_HEADINGS
                 ):
                     findings.append(
-                        GateFinding(
-                            code="contract-genre-structure",
-                            severity="blocker",
-                            gate_group="contract",
-                            message=(
-                                "Report genre requires structured analytical report headings rather "
-                                "than essay-only Introduction/Conclusion headings."
-                            ),
-                            remediation=(
-                                "Add analytical report section headings matching the assignment brief."
-                            ),
+                        _contract_finding(
+                            "contract-genre-structure",
+                            "Report genre requires structured analytical report headings rather "
+                            "than essay-only Introduction/Conclusion headings.",
+                            "Add analytical report section headings matching the assignment brief.",
                         )
                     )
             elif contract.genre == "reflective_diary":
@@ -1304,18 +1168,12 @@ def _run_gate2_contract(
                 has_first_person = bool(_FIRST_PERSON_RE.search(body_text))
                 if not has_diary_heading and not has_first_person:
                     findings.append(
-                        GateFinding(
-                            code="contract-genre-structure",
-                            severity="blocker",
-                            gate_group="contract",
-                            message=(
-                                "Reflective diary genre requires dated/numbered reflective entries "
-                                "or first-person reflective prose."
-                            ),
-                            remediation=(
-                                "Structure the draft as reflective diary entries with first-person "
-                                "reflection matching the brief."
-                            ),
+                        _contract_finding(
+                            "contract-genre-structure",
+                            "Reflective diary genre requires dated/numbered reflective entries "
+                            "or first-person reflective prose.",
+                            "Structure the draft as reflective diary entries with first-person "
+                            "reflection matching the brief.",
                         )
                     )
 
@@ -1329,35 +1187,23 @@ def _run_gate2_contract(
                 req_key = _normalize_cover_key(req_field)
                 if not provided_map.get(req_key):
                     findings.append(
-                        GateFinding(
-                            code="contract-missing-cover-field",
-                            severity="blocker",
-                            gate_group="contract",
-                            message=(
-                                f"Required cover-page field {req_field!r} has no value in the "
-                                "assignment contract."
-                            ),
-                            remediation=(
-                                f"Provide a value for {req_field!r} on the cover specification "
-                                "before compiling."
-                            ),
+                        _contract_finding(
+                            "contract-missing-cover-field",
+                            f"Required cover-page field {req_field!r} has no value in the "
+                            "assignment contract.",
+                            f"Provide a value for {req_field!r} on the cover specification "
+                            "before compiling.",
                         )
                     )
 
         if cover.anonymous_marking:
             for bad_key in blocked_cover_field_keys(cover):
                 findings.append(
-                    GateFinding(
-                        code="contract-anonymous-marking-violation",
-                        severity="blocker",
-                        gate_group="contract",
-                        message=(
-                            f"Cover-page field {bad_key!r} is forbidden under anonymous marking."
-                        ),
-                        remediation=(
-                            "Remove identifying personal details (such as name or email) from "
-                            "the cover page for anonymous marking."
-                        ),
+                    _contract_finding(
+                        "contract-anonymous-marking-violation",
+                        f"Cover-page field {bad_key!r} is forbidden under anonymous marking.",
+                        "Remove identifying personal details (such as name or email) from "
+                        "the cover page for anonymous marking.",
                     )
                 )
             front_chunks: list[str] = []
@@ -1374,18 +1220,12 @@ def _run_gate2_contract(
                 front_text, _EMAIL_RE
             ):
                 findings.append(
-                    GateFinding(
-                        code="contract-anonymous-marking-violation",
-                        severity="blocker",
-                        gate_group="contract",
-                        message=(
-                            "Manuscript opening or title contains personal identifying information "
-                            "forbidden under anonymous marking."
-                        ),
-                        remediation=(
-                            "Remove student name headers or email addresses from the title and "
-                            "opening lines."
-                        ),
+                    _contract_finding(
+                        "contract-anonymous-marking-violation",
+                        "Manuscript opening or title contains personal identifying information "
+                        "forbidden under anonymous marking.",
+                        "Remove student name headers or email addresses from the title and "
+                        "opening lines.",
                     )
                 )
 

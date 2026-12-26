@@ -22,7 +22,6 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -80,6 +79,7 @@ from essay_writer.engine.word_import_ooxml import (
     preserve_narrative_field_author,
 )
 from essay_writer.research.sources import is_surname_particle
+from essay_writer.store.sequence_codecs import utc_now_iso
 from essay_writer.word.citation_fields import (
     SECONDARY_PHRASE_RE as _SECONDARY_PHRASE_RE,
 )
@@ -278,10 +278,6 @@ class _ExtractedParagraph:
     is_heading_style: bool
     is_page_break: bool
     field_relinked: int
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _extract_tail_locator(match: re.Match[str]) -> str:
@@ -1522,7 +1518,7 @@ def import_edited_word_manuscript(
         section_id="all",
         actor="student",
         summary=f"Imported edited Word draft ({target.name})",
-        timestamp_utc=_utc_now_iso(),
+        timestamp_utc=utc_now_iso(),
     )
 
     manuscript = ManuscriptIR(

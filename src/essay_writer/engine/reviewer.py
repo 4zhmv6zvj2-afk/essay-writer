@@ -13,7 +13,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -57,6 +56,7 @@ from essay_writer.engine.gates import GateReport
 from essay_writer.engine.sequence_eval import evaluate_sequence
 from essay_writer.prompt_loader import UNTRUSTED_FENCE
 from essay_writer.research import safe_url
+from essay_writer.store.sequence_codecs import utc_now_iso
 from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.paths import is_archived
 
@@ -80,10 +80,6 @@ class RubricNumericScoreError(ValueError):
             "criteria without marks out of 100 or predicted grades, then record the verdict again."
         )
         self.offending_field = offending_field
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _build_planned_claims_by_section(
@@ -460,7 +456,7 @@ def build_review_verdict(
         _add_finding(finding)
 
     timestamp = (
-        created_at.strip() if isinstance(created_at, str) and created_at.strip() else _utc_now_iso()
+        created_at.strip() if isinstance(created_at, str) and created_at.strip() else utc_now_iso()
     )
 
     return ReviewVerdict(
@@ -507,7 +503,7 @@ def record_review_verdict(
             craft_findings=verdict.craft_findings,
             revision_tickets=verdict.revision_tickets,
             reviewer_seat="reviewer",
-            created_at=_utc_now_iso(),
+            created_at=utc_now_iso(),
             claim_support_notes=verdict.claim_support_notes,
             examiner_summary=verdict.examiner_summary,
         )
