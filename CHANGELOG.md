@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.20.7 — 2026-12-26
+
+- **Maintainability & code consolidation** (PRs #785–#788): simplified core modules across four consolidation passes (`-6,143` net `src/` Python lines, bringing 9 oversized modules under 500 lines and lowering `MAX_TOTAL_SRC_LINES` from `166,500` to `161,000`) with zero behavior loss — moved static MCP popup copy and tool schema definitions into packaged `runtime/popup_copy.json` and `runtime/mcp_schemas.json`, and consolidated shared helpers across referencing styles (`camp_cite`), MCP tool dispatch/envelopes, research HTTP/candidate/storage modules, `sequence_db` CRUD/metadata operations, `engine` UI/gate helpers, `essay_ui` view models, `brief` parsers, `domain/text_norm`, and `decisions/audit_common`.
+- **Installer archive & project-root validation** (PR #788): tightened TAR extraction in `install/update.py` with symlink-ancestor, per-member link, and `O_NOFOLLOW` write guards, and hardened project-root discovery with direct-child link checks and strict `tomllib` parsing.
+- **Referencing parity & UTF-8 recovery** (PRs #786, #787): restored Cite Them Right Harvard Unicode numeric edition matching (for example, `"٢"` → `"2nd edn."`) while keeping APA 7th and UNSW Harvard ASCII-only, and added safe corrupt-UTF-8 recovery in `download_state.py`.
+- **Documentation sync** (PR #789): synchronized `ARCHITECTURE.md`, `THREAT-MODEL.md`, `SECURITY.md`, `AGENTS.md`, `docs/gates.md`, and `docs/verification-methodology.md` with the refactored module layout and security controls.
+
 ## 0.20.6 — 2026-12-26
 
 - **Store, compiler archival, & MCP transaction durability** (PRs #776, #777): preserved live SQLite rollback journals on failed backup replacement; made compile-and-archive sealing atomic with `evidence-map.html` and `before_commit` `provenance.json`; aligned `REVISE` verdict invalidation, contract/evidence compile-seal clearing, pre-draft `pending_tx` pruning, and single-owned `workspace/chat_fallback.py` cleanup with the protocol; added DELETE-mode lingering zero-byte/orphan sidecar cleanup, read-only sidecar-race snapshot retries, and secret-file parent-directory `fsync`; bound roll-forward `child_num` with atomic claims; enforced Stop 1 plan-approval and `plan_sha256` binding on `writing_sheet_skip`; moved to consume-before-confirm with transient-error recovery and live-tx fallback preservation; and added dead-PID/expired `.claimed-*` sweeping and version-level `archived.json` detection.

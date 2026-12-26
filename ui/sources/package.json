@@ -1,7 +1,7 @@
 {
   "name": "essay-writer-ui-sources",
   "private": true,
-  "version": "0.20.6",
+  "version": "0.20.7",
   "type": "module",
   "description": "Dev-time single-file MCP App bundle builder for Sources & Citations",
   "scripts": {
