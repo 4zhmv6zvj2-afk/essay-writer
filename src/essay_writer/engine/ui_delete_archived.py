@@ -12,7 +12,6 @@ import hashlib
 import hmac
 import json
 import os
-import re
 import stat
 import subprocess
 import sys
@@ -28,6 +27,9 @@ from essay_writer.engine.ui_access import (
     UiActionError,
     has_forbidden_single_line_chars,
     is_forbidden_unicode_char,
+    parse_sha256,
+    parse_version_dirname,
+    project_title,
     read_readonly_sequence,
 )
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
@@ -58,8 +60,6 @@ DEFAULT_WINDOWS_SYSTEM_ROOT: Final[str] = r"C:\Windows"
 MAC_OSASCRIPT_PATH: Final[str] = "/usr/bin/osascript"
 JSON_START_MARKER: Final[str] = "<<<EW_TRASH_JSON_START>>>"
 JSON_END_MARKER: Final[str] = "<<<EW_TRASH_JSON_END>>>"
-
-_HEX64_RE: Final[re.Pattern[str]] = re.compile(r"\A[0-9a-fA-F]{64}\Z")
 
 _CONFIRM_LOCK = threading.Lock()
 _COOLDOWN_STATE_LOCK = threading.Lock()
@@ -260,20 +260,15 @@ def sanitize_dialog_title(raw: str) -> str:
     return collapsed
 
 
-def _validate_sha256(raw: object) -> str | None:
-    if not isinstance(raw, str):
-        return None
-    cleaned = raw.strip()
-    if _HEX64_RE.fullmatch(cleaned) is None:
-        return None
-    return cleaned.lower()
-
-
-def _parse_canonical_version_dir(name: str) -> int | None:
-    if not name or not name.isascii() or not name.isdigit() or name.startswith("0"):
-        return None
-    num = int(name)
-    return num if num >= 1 else None
+def _note_trash_refuse(event_code: str, sequence: str) -> None:
+    note(
+        event_code,
+        severity="info",
+        disposition="refuse",
+        tool="essay_ui_delete_archived",
+        step="trash",
+        sequence=sequence,
+    )
 
 
 def _check_no_symlink_and_confined(
@@ -420,14 +415,8 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         arch_info = ro_store.version_archived_info()
         contract = ro_store.load_contract()
         latest_ms = ro_store.load_latest_manuscript()
-        raw_title = ""
-        latest_sha = ""
-        if latest_ms is not None:
-            latest_sha = latest_ms.ir_sha256 or ""
-            raw_title = latest_ms.title or ""
-        if not raw_title.strip() and contract is not None:
-            raw_title = contract.question or ""
-        return bool(v_arch), dict(arch_info), raw_title, latest_sha
+        latest_sha = latest_ms.ir_sha256 or "" if latest_ms is not None else ""
+        return bool(v_arch), dict(arch_info), project_title(latest_ms, contract), latest_sha
 
     try:
         version_archived, archived_info, raw_title, latest_ir_sha256 = read_readonly_sequence(
@@ -442,14 +431,7 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
         ) from exc
 
     if not (version_archived or module_archived):
-        note(
-            "not-archived",
-            severity="info",
-            disposition="refuse",
-            tool="essay_ui_delete_archived",
-            step="trash",
-            sequence=canonical_id,
-        )
+        _note_trash_refuse("not-archived", canonical_id)
         raise ArchivedTrashError(
             "not-archived",
             f"{canonical_id} is still active and cannot be moved to Trash from the Companion UI.",
@@ -479,7 +461,7 @@ def compute_archived_trash_plan(essay_id: str) -> ArchivedTrashPlan:
             )
         if not child.is_dir():
             continue
-        ver_num = _parse_canonical_version_dir(child.name)
+        ver_num = parse_version_dirname(child.name)
         if ver_num is not None:
             found_versions.append(ver_num)
         elif child.name != str(seq_num):
@@ -775,14 +757,7 @@ def _check_cooldown(now_fn: Callable[[], float], *, essay_id: str) -> None:
     elapsed = now_fn() - last
     if 0 <= elapsed < COOLDOWN_SECONDS:
         remaining = max(1, int(COOLDOWN_SECONDS - elapsed + 0.999))
-        note(
-            "delete-confirmation-cooldown",
-            severity="info",
-            disposition="refuse",
-            tool="essay_ui_delete_archived",
-            step="trash",
-            sequence=essay_id,
-        )
+        _note_trash_refuse("delete-confirmation-cooldown", essay_id)
         raise ArchivedTrashError(
             "delete-confirmation-cooldown",
             f"Please wait {remaining} second(s) before trying to remove another archived essay.",
@@ -793,14 +768,7 @@ def _check_cooldown(now_fn: Callable[[], float], *, essay_id: str) -> None:
 
 
 def _trash_unavailable_error(essay_id: str, *, message: str | None = None) -> ArchivedTrashError:
-    note(
-        "desktop-confirmation-unavailable",
-        severity="info",
-        disposition="refuse",
-        tool="essay_ui_delete_archived",
-        step="trash",
-        sequence=essay_id,
-    )
+    _note_trash_refuse("desktop-confirmation-unavailable", essay_id)
     return ArchivedTrashError(
         "desktop-confirmation-unavailable",
         message
@@ -811,14 +779,7 @@ def _trash_unavailable_error(essay_id: str, *, message: str | None = None) -> Ar
 
 
 def _stale_state_error(essay_id: str) -> ArchivedTrashError:
-    note(
-        "stale-trash-state",
-        severity="info",
-        disposition="refuse",
-        tool="essay_ui_delete_archived",
-        step="trash",
-        sequence=essay_id,
-    )
+    _note_trash_refuse("stale-trash-state", essay_id)
     return ArchivedTrashError(
         "stale-trash-state",
         f"Saved data for {essay_id} changed before it could be moved to Trash, so nothing was removed.",
@@ -837,7 +798,7 @@ def trash_archived_essay(
     monotonic_fn: Callable[[], float] | None = None,
 ) -> dict[str, Any]:
     """Confirm out-of-band with a human and move an archived essay to OS Trash / Recycle Bin."""
-    expected_norm = _validate_sha256(expected_state_sha256)
+    expected_norm = parse_sha256(expected_state_sha256)
     if expected_norm is None:
         raise ArchivedTrashError(
             "invalid-input",
@@ -855,13 +816,9 @@ def trash_archived_essay(
     t_runner = subprocess.run if trash_runner is None else trash_runner
 
     if not _CONFIRM_LOCK.acquire(blocking=False):
-        note(
+        _note_trash_refuse(
             "delete-confirmation-in-progress",
-            severity="info",
-            disposition="refuse",
-            tool="essay_ui_delete_archived",
-            step="trash",
-            sequence=essay_id if isinstance(essay_id, str) else "",
+            essay_id if isinstance(essay_id, str) else "",
         )
         raise ArchivedTrashError(
             "delete-confirmation-in-progress",

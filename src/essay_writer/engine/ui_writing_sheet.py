@@ -43,16 +43,13 @@ from essay_writer.engine.fsm import (
 )
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
 from essay_writer.engine.ui_access import (
-    DiscoveredProject,
     UiActionError,
     WritableEssay,
-    discover_projects_readonly,
     has_forbidden_multiline_chars,
     has_forbidden_single_line_chars,
-    pick_default_project,
     project_title,
     read_readonly_sequence,
-    validate_explicit_essay_id,
+    select_project,
     validate_writable_essay,
 )
 from essay_writer.engine.ui_sources_scrub import scrub_ui_text
@@ -312,25 +309,14 @@ def _read_snapshot(seq_id: str, db_file: Path) -> _WritingSheetSnapshot:
 
 def load_writing_sheet_state(*, essay_id: str | None = None) -> WritingSheetState:
     """Load the read-only Writing Sheet view state for an explicit or default essay."""
-    projects = discover_projects_readonly()
-    selected: DiscoveredProject | None
-
-    if essay_id is not None:
-        req_id = validate_explicit_essay_id(essay_id)
-        selected = next((p for p in projects if p.option.essay_id == req_id), None)
-        if selected is None:
-            return _empty_writing_sheet_state(
-                active_essay_id=None,
-                empty_reason=f"No readable essay project found for {req_id}.",
-                summary=f"No readable essay project found for {req_id}.",
-            )
-    else:
-        selected = pick_default_project(projects)
-        if selected is None:
-            return _empty_writing_sheet_state(
-                empty_reason="No essay projects found yet.",
-                summary="No essay projects found yet.",
-            )
+    _projects, selected, missing_reason = select_project(essay_id)
+    if selected is None:
+        reason = missing_reason or "No essay projects found yet."
+        return _empty_writing_sheet_state(
+            active_essay_id=None,
+            empty_reason=reason,
+            summary=reason,
+        )
 
     seq_id = selected.option.essay_id
     try:

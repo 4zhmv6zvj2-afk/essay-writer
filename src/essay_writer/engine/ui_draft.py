@@ -57,20 +57,28 @@ from essay_writer.engine.evidence_verify import load_verified_pdf_ui_page_maps
 from essay_writer.engine.gates import count_manuscript_word_breakdown
 from essay_writer.engine.sequence_eval import derive_phase, load_sequence_snapshot
 from essay_writer.engine.ui_access import (
-    DiscoveredProject,
-    UiActionError,
-    WritableEssay,
-    discover_projects_readonly,
     has_forbidden_single_line_chars,
-    pick_default_project,
     project_title,
     read_readonly_sequence,
+    resolve_draft_approved,
+    select_project,
     strip_forbidden_unicode_chars,
     strip_invisible_format_chars,
-    validate_explicit_essay_id,
 )
-from essay_writer.engine.ui_access import (
-    validate_writable_essay as validate_writable_essay_access,
+from essay_writer.engine.ui_draft_guard import (
+    MAX_ID_CHARS as MAX_ID_CHARS,
+)
+from essay_writer.engine.ui_draft_guard import (
+    DraftActionError as DraftActionError,
+)
+from essay_writer.engine.ui_draft_guard import (
+    draft_err,
+    prepare_draft_edit,
+    require_draft_id,
+    save_draft_manuscript_checked,
+)
+from essay_writer.engine.ui_draft_guard import (
+    validate_writable_essay as validate_writable_essay,
 )
 from essay_writer.engine.ui_draft_markers import (
     build_citation_formatter,
@@ -79,21 +87,15 @@ from essay_writer.engine.ui_draft_markers import (
     verify_reattached_citations,
 )
 from essay_writer.engine.ui_sources_scrub import scrub_ui_text
-from essay_writer.store.sequence_db import (
-    ArchivedSequenceError,
-    ManuscriptHashMismatchError,
-    SequenceStore,
-)
+from essay_writer.store.sequence_db import SequenceStore
 from essay_writer.workspace.ui_language import load_ui_language
 
 MAX_FILTERED_SENTENCES: Final[int] = 120
 MAX_QUERY_CHARS: Final[int] = 200
-MAX_ID_CHARS: Final[int] = 128
 MAX_SENTENCE_TEXT_CHARS: Final[int] = 4_000
 MAX_ADVISORIES: Final[int] = 5
 _MAX_EXCERPT_CHARS: Final[int] = 500
 
-SHA256_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9a-f]{64}$")
 # Reject raw/forged citation markers while allowing ordinary email addresses.
 _INJECTED_MARKER_RE: Final[re.Pattern[str]] = re.compile(
     r"\[@|(?<![A-Za-z0-9._%+-])@S(?![A-Za-z])|(?<![A-Za-z0-9._%+-])@S\s*\d+|"
@@ -107,10 +109,6 @@ _DECISION_LABELS: Final[dict[str, tuple[str, str]]] = {
     "overclaims": ("Goes beyond source", "advisory"),
     "uncertain": ("Needs a closer look", "advisory"),
 }
-
-
-class DraftActionError(UiActionError):
-    """Typed plain-language refusal raised by Draft tab engine actions."""
 
 
 @dataclass(frozen=True)
@@ -155,6 +153,30 @@ def _contains_forged_marker(text: str) -> bool:
 
 def scrub_opt(text: str, *, allow_multiline_ws: bool = True) -> str:
     return scrub_ui_text(text, allow_multiline_ws=allow_multiline_ws)
+
+
+def _record_excerpt(rec: EvidenceRecord | None) -> str:
+    if rec is None:
+        return ""
+    raw = (
+        rec.quotes[0].strip()
+        if rec.quotes
+        else (rec.key_findings[0].strip() if rec.key_findings else "")
+    )
+    excerpt = scrub_opt(raw)
+    if len(excerpt) > _MAX_EXCERPT_CHARS:
+        return f"{excerpt[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
+    return excerpt
+
+
+def _collect_manuscript_spans(manuscript: ManuscriptIR) -> list[MarkerSpan]:
+    return [
+        span
+        for sec in manuscript.sections
+        for para in sec.paragraphs
+        for sent in para
+        for span in parse_markers(sent.text).spans
+    ]
 
 
 def _clean_prose_text(
@@ -299,6 +321,8 @@ def _format_sentence_citations(
         if formatted and formatted not in seen_summary:
             seen_summary.add(formatted)
             formatted_seen.append(formatted)
+        title = ""
+        summary = ""
         if rec is not None:
             raw_title = (
                 rec.translated_title
@@ -311,18 +335,7 @@ def _format_sentence_citations(
                 if use_localized and rec.summary_localized.strip()
                 else ""
             )
-            excerpt_raw = (
-                rec.quotes[0].strip()
-                if rec.quotes
-                else (rec.key_findings[0].strip() if rec.key_findings else "")
-            )
-            excerpt = scrub_opt(excerpt_raw)
-            if len(excerpt) > _MAX_EXCERPT_CHARS:
-                excerpt = f"{excerpt[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
-        else:
-            title = ""
-            summary = ""
-            excerpt = ""
+        excerpt = _record_excerpt(rec)
         pdf_page_index, pdf_total_pages = _resolve_citation_pdf_page(
             anchor.source_id,
             anchor.page,
@@ -358,11 +371,7 @@ def _read_snapshot(seq_id: str, db_file: Path) -> DraftSnapshot:
         verdict = (
             ro_store.load_latest_review_verdict() if snap.version_archived else snap.latest_verdict
         )
-        draft_approved = (
-            ro_store.is_draft_approved_for_compile(snap.manuscript.ir_sha256)
-            if (snap.version_archived and snap.manuscript is not None)
-            else snap.draft_approved_for_compile
-        )
+        draft_approved = resolve_draft_approved(ro_store, snap)
         return DraftSnapshot(
             contract=snap.contract,
             evidence=snap.evidence,
@@ -427,10 +436,9 @@ def _attach_exact_hash_notes(
             target = _resolve_target(cs_note.section_id, cs_note.sentence_id, cs_note.essay_claim)
             if target is None:
                 continue
-            sev: str = "blocker" if cs_note.severity == "blocker" else "advisory"
             note = DraftSentenceNote(
                 source_kind="reviewer",
-                severity="blocker" if sev == "blocker" else "advisory",
+                severity="blocker" if cs_note.severity == "blocker" else "advisory",
                 label="Claim support note",
                 detail=scrub_opt(cs_note.essay_claim),
                 source_says=scrub_opt(cs_note.source_says),
@@ -473,22 +481,12 @@ def _attach_exact_hash_notes(
                     continue
                 label, sev_str = _DECISION_LABELS.get(v_label, ("Needs a closer look", "advisory"))
                 raw_sids = entry.get("source_ids")
-                first_sid: str | None = None
-                if isinstance(raw_sids, (list, tuple)):
-                    for s in raw_sids:
-                        if isinstance(s, str) and s.strip():
-                            first_sid = s.strip()
-                            break
+                first_sid = (
+                    next((s.strip() for s in raw_sids if isinstance(s, str) and s.strip()), None)
+                    if isinstance(raw_sids, (list, tuple))
+                    else None
+                )
                 rec = records_by_id.get(first_sid) if first_sid else None
-                quote_raw = ""
-                if rec is not None:
-                    quote_raw = (
-                        rec.quotes[0].strip()
-                        if rec.quotes
-                        else (rec.key_findings[0].strip() if rec.key_findings else "")
-                    )
-                if len(quote_raw) > _MAX_EXCERPT_CHARS:
-                    quote_raw = f"{quote_raw[: _MAX_EXCERPT_CHARS - 1].rstrip()}…"
                 detail_text = ""
                 if first_sid:
                     short_cite = short_citation_for_record(rec, first_sid)
@@ -498,7 +496,7 @@ def _attach_exact_hash_notes(
                     severity="blocker" if sev_str == "blocker" else "advisory",
                     label=label,
                     detail=scrub_opt(detail_text),
-                    source_says=scrub_opt(quote_raw),
+                    source_says=_record_excerpt(rec),
                     suggested_fix="",
                     source_id=first_sid,
                 )
@@ -509,6 +507,21 @@ def _attach_exact_hash_notes(
                 decision_count += 1
 
     return notes_by_key, reviewer_count, decision_count
+
+
+def _check_query_param(
+    raw: object,
+    max_len: int,
+    len_msg: str,
+    ctrl_msg: str,
+    len_step: str,
+    ctrl_step: str | None = None,
+) -> str:
+    if not isinstance(raw, str) or len(raw) > max_len:
+        raise DraftActionError("invalid-input", len_msg, len_step)
+    if has_forbidden_single_line_chars(raw):
+        raise DraftActionError("invalid-input", ctrl_msg, ctrl_step or len_step)
+    return raw.strip()
 
 
 def _empty_draft_state(
@@ -551,21 +564,12 @@ def load_draft_state(
     advisories: Sequence[str] = (),
 ) -> DraftState:
     """Load the on-demand single-section (or filtered cross-section) Draft tab state."""
-    projects = discover_projects_readonly()
-    selected: DiscoveredProject | None
-
-    if essay_id is not None:
-        req_id = validate_explicit_essay_id(essay_id)
-        selected = next((p for p in projects if p.option.essay_id == req_id), None)
-        if selected is None:
-            return _empty_draft_state(
-                active_essay_id=None,
-                summary=f"No readable essay project found for {req_id}.",
-            )
-    else:
-        selected = pick_default_project(projects)
-        if selected is None:
-            return _empty_draft_state(summary="No essay projects found yet.")
+    _projects, selected, missing_reason = select_project(essay_id)
+    if selected is None:
+        return _empty_draft_state(
+            active_essay_id=None,
+            summary=missing_reason or "No essay projects found yet.",
+        )
 
     seq_id = selected.option.essay_id
     try:
@@ -668,36 +672,26 @@ def load_draft_state(
         )
 
     # Validate raw bounds BEFORE stripping or scanning.
-    raw_query = query or ""
-    if not isinstance(raw_query, str) or len(raw_query) > MAX_QUERY_CHARS:
-        raise DraftActionError(
-            "invalid-input",
-            f"Search text must be under {MAX_QUERY_CHARS} characters.",
-            "Shorten your search text and try again.",
+    clean_query = _check_query_param(
+        query or "",
+        MAX_QUERY_CHARS,
+        f"Search text must be under {MAX_QUERY_CHARS} characters.",
+        "Search text contains invalid control characters.",
+        "Shorten your search text and try again.",
+        "Enter plain search text and try again.",
+    )
+    raw_section_id = (
+        _check_query_param(
+            section_id,
+            MAX_ID_CHARS,
+            "Section ID was invalid or too long.",
+            "Section ID contains invalid control characters.",
+            "Refresh the Draft tab and try again.",
         )
-    if has_forbidden_single_line_chars(raw_query):
-        raise DraftActionError(
-            "invalid-input",
-            "Search text contains invalid control characters.",
-            "Enter plain search text and try again.",
-        )
-    clean_query = raw_query.strip()
-
-    raw_section_id: str | None = None
-    if section_id is not None:
-        if not isinstance(section_id, str) or len(section_id) > MAX_ID_CHARS:
-            raise DraftActionError(
-                "invalid-input",
-                "Section ID was invalid or too long.",
-                "Refresh the Draft tab and try again.",
-            )
-        if has_forbidden_single_line_chars(section_id):
-            raise DraftActionError(
-                "invalid-input",
-                "Section ID contains invalid control characters.",
-                "Refresh the Draft tab and try again.",
-            )
-        raw_section_id = section_id.strip() or None
+        or None
+        if section_id is not None
+        else None
+    )
 
     filter_mode: DraftFilterMode
     if clean_query:
@@ -754,13 +748,8 @@ def load_draft_state(
 
     # Pre-plan citations using ALL manuscript spans so year-disambiguation (2022a/2022b)
     # matches the full document deterministically across single-section loads and edits.
-    spans_to_plan: list[MarkerSpan] = []
-    for sec in manuscript.sections:
-        for para in sec.paragraphs:
-            for sent in para:
-                spans_to_plan.extend(parse_markers(sent.text).spans)
     plugin, plan, records_by_id = build_citation_formatter(
-        referencing_style, evidence, spans_to_plan
+        referencing_style, evidence, _collect_manuscript_spans(manuscript)
     )
 
     paged_source_ids: set[str] = set()
@@ -900,14 +889,6 @@ def load_draft_state(
     )
 
 
-def validate_writable_essay(essay_id: object) -> WritableEssay:
-    return validate_writable_essay_access(
-        essay_id,
-        error_cls=DraftActionError,
-        version_archived_next_step="Start a new version if you want to edit this draft.",
-    )
-
-
 def edit_draft_sentence(
     *,
     essay_id: str,
@@ -917,124 +898,63 @@ def edit_draft_sentence(
     text: str,
 ) -> DraftState:
     """Validate and save a single student sentence edit with citation-lock preservation."""
-    writable = validate_writable_essay(essay_id)
-    cleaned_id = writable.essay_id
-    store = writable.store
-    snapshot = writable.snapshot
-    phase = writable.phase
+    writable, sec_id, expected_sha, manuscript = prepare_draft_edit(
+        essay_id,
+        section_id,
+        expected_ir_sha256,
+        stale_code="stale-draft",
+        section_next_step="Refresh the Draft tab and select a sentence again.",
+    )
+    cleaned_id, phase = writable.essay_id, writable.phase
+    sent_id = require_draft_id(
+        sentence_id,
+        message="Choose a valid sentence to edit.",
+        next_step="Refresh the Draft tab and select a sentence again.",
+        essay_id=cleaned_id,
+        phase=phase,
+    )
 
-    if not isinstance(section_id, str) or len(section_id) > MAX_ID_CHARS or not section_id.strip():
-        raise DraftActionError(
-            "invalid-input",
-            "Choose a valid section to edit.",
-            "Refresh the Draft tab and select a sentence again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if has_forbidden_single_line_chars(section_id):
-        raise DraftActionError(
-            "invalid-input",
-            "Choose a valid section to edit.",
-            "Refresh the Draft tab and select a sentence again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if (
-        not isinstance(sentence_id, str)
-        or len(sentence_id) > MAX_ID_CHARS
-        or not sentence_id.strip()
-        or has_forbidden_single_line_chars(sentence_id)
-    ):
-        raise DraftActionError(
-            "invalid-input",
-            "Choose a valid sentence to edit.",
-            "Refresh the Draft tab and select a sentence again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if not isinstance(expected_ir_sha256, str) or not SHA256_RE.fullmatch(
-        expected_ir_sha256.strip().lower()
-    ):
-        raise DraftActionError(
-            "invalid-input",
-            "The draft version token was missing or invalid.",
-            "Refresh the Draft tab and try saving again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
+    def _err(code: str, message: str, next_step: str) -> DraftActionError:
+        return draft_err(code, message, next_step, essay_id=cleaned_id, phase=phase)
+
     if not isinstance(text, str):
-        raise DraftActionError(
+        raise _err(
             "invalid-input",
             "Sentence text must be plain text.",
             "Enter the edited sentence text and try again.",
-            essay_id=cleaned_id,
-            phase=phase,
         )
     if len(text) > MAX_SENTENCE_TEXT_CHARS:
-        raise DraftActionError(
+        raise _err(
             "invalid-input",
             f"Sentence text exceeds the {MAX_SENTENCE_TEXT_CHARS:,}-character limit.",
             "Shorten this sentence and try saving again.",
-            essay_id=cleaned_id,
-            phase=phase,
         )
     # Check forged/homoglyph/zero-width-obfuscated citation markers BEFORE rejecting Cf chars.
     if _contains_forged_marker(text):
-        raise DraftActionError(
+        raise _err(
             "citation-marker-not-allowed",
             "Citations are kept automatically. Edit only the sentence text without citation markers.",
             "Remove the citation marker and save your sentence text again.",
-            essay_id=cleaned_id,
-            phase=phase,
         )
     if has_forbidden_single_line_chars(text):
-        raise DraftActionError(
+        raise _err(
             "invalid-input",
             "Sentence text contains invalid control characters or line breaks.",
             "Edit this as a single sentence of plain text and try again.",
-            essay_id=cleaned_id,
-            phase=phase,
         )
     stripped_prose = text.strip()
     if not stripped_prose:
-        raise DraftActionError(
+        raise _err(
             "invalid-input",
             "Sentence text cannot be empty.",
             "Enter your updated sentence before saving.",
-            essay_id=cleaned_id,
-            phase=phase,
         )
 
-    sec_id = section_id.strip()
-    sent_id = sentence_id.strip()
-    expected_sha = expected_ir_sha256.strip().lower()
-
-    manuscript = snapshot.manuscript
-    if manuscript is None:
-        raise DraftActionError(
-            "not-found",
-            "No saved draft exists yet for this essay.",
-            "Finish drafting the section first, then edit it here.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if manuscript.ir_sha256 != expected_sha:
-        raise DraftActionError(
-            "stale-draft",
-            "The draft was updated since you opened it.",
-            "Refresh the Draft tab to view the latest text before saving your edit.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-
+    snapshot = writable.snapshot
     ref_style = (
         snapshot.contract.referencing_style if snapshot.contract is not None else "harvard_ctr"
     )
-    all_ms_spans: list[MarkerSpan] = []
-    for sec in manuscript.sections:
-        for para in sec.paragraphs:
-            for sent in para:
-                all_ms_spans.extend(parse_markers(sent.text).spans)
+    all_ms_spans = _collect_manuscript_spans(manuscript)
     target_unit: SentenceUnit | None = None
     rebuilt_saved_text = ""
     updated_sections: list[SectionIR] = []
@@ -1057,12 +977,10 @@ def edit_draft_sentence(
                     )
                     verify_error = verify_reattached_citations(rebuilt_text, sent)
                     if verify_error is not None:
-                        raise DraftActionError(
+                        raise _err(
                             "citation-marker-not-allowed",
                             verify_error,
                             "Remove unmatched brackets or citation-like text and save your sentence again.",
-                            essay_id=cleaned_id,
-                            phase=phase,
                         )
                     rebuilt_saved_text = rebuilt_text
                     new_sents.append(
@@ -1089,12 +1007,10 @@ def edit_draft_sentence(
         )
 
     if target_unit is None:
-        raise DraftActionError(
+        raise _err(
             "not-found",
             "That sentence could not be found in the saved draft.",
             "Refresh the Draft tab and select a sentence again.",
-            essay_id=cleaned_id,
-            phase=phase,
         )
 
     new_rev = manuscript.revision + 1
@@ -1117,29 +1033,15 @@ def edit_draft_sentence(
         student_revision_log=(*manuscript.student_revision_log, rev_entry),
     )
 
-    try:
-        store.save_manuscript_if_hash_matches(
-            updated_ms,
-            expected_ir_sha256=expected_sha,
-            actor="student",
-            summary=f"Student edited {sec_id}/{sent_id} in Draft tab",
-        )
-    except ArchivedSequenceError as exc:
-        raise DraftActionError(
-            "version-archived-readonly",
-            "This completed essay version is archived and read-only.",
-            "Start a new version if you want to edit this draft.",
-            essay_id=cleaned_id,
-            phase=phase,
-        ) from exc
-    except ManuscriptHashMismatchError as exc:
-        raise DraftActionError(
-            "stale-draft",
-            "The draft was updated since you opened it.",
-            "Refresh the Draft tab to view the latest text before saving your edit.",
-            essay_id=cleaned_id,
-            phase=phase,
-        ) from exc
+    save_draft_manuscript_checked(
+        writable.store,
+        updated_ms,
+        expected_sha=expected_sha,
+        summary=f"Student edited {sec_id}/{sent_id} in Draft tab",
+        stale_code="stale-draft",
+        essay_id=cleaned_id,
+        phase=phase,
+    )
 
     # Fast deterministic citation check on the saved sentence.
     advisories: list[str] = []

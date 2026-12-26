@@ -32,23 +32,18 @@ from essay_writer.engine.evidence_verify import load_verified_source_texts
 from essay_writer.engine.gates import run_gate1_citations
 from essay_writer.engine.ui_access import (
     has_forbidden_multiline_chars,
-    has_forbidden_single_line_chars,
 )
 from essay_writer.engine.ui_draft import (
     MAX_ADVISORIES,
-    MAX_ID_CHARS,
-    SHA256_RE,
-    DraftActionError,
     DraftState,
     load_draft_state,
     scrub_opt,
-    validate_writable_essay,
 )
-from essay_writer.store.sequence_db import (
-    ArchivedSequenceError,
-    ManuscriptHashMismatchError,
+from essay_writer.engine.ui_draft_guard import (
+    DraftActionError,
+    prepare_draft_edit,
+    save_draft_manuscript_checked,
 )
-from essay_writer.workspace.paths import is_archived
 
 MAX_SECTION_MARKDOWN_CHARS: Final[int] = 60_000
 MAX_GATE_WARNINGS: Final[int] = 10
@@ -158,37 +153,16 @@ def save_draft_section_free_edit(
     markdown: str,
 ) -> DraftState:
     """Validate, Gate 1-check, and atomically save a free-edited draft section."""
-    writable = validate_writable_essay(essay_id)
-    cleaned_id = writable.essay_id
-    db_file = writable.db_file
-    store = writable.store
-    snapshot = writable.snapshot
-    phase = writable.phase
-
-    if (
-        not isinstance(section_id, str)
-        or len(section_id) > MAX_ID_CHARS
-        or not section_id.strip()
-        or has_forbidden_single_line_chars(section_id)
-    ):
-        raise DraftActionError(
-            "invalid-input",
-            "Choose a valid section to edit.",
-            "Refresh the Draft tab and select a section again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-
-    if not isinstance(expected_ir_sha256, str) or not SHA256_RE.fullmatch(
-        expected_ir_sha256.strip().lower()
-    ):
-        raise DraftActionError(
-            "invalid-input",
-            "The draft version token was missing or invalid.",
-            "Refresh the Draft tab and try saving again.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
+    writable, sec_id, expected_sha, manuscript = prepare_draft_edit(
+        essay_id, section_id, expected_ir_sha256, stale_code="draft-stale"
+    )
+    cleaned_id, db_file, store, snapshot, phase = (
+        writable.essay_id,
+        writable.db_file,
+        writable.store,
+        writable.snapshot,
+        writable.phase,
+    )
 
     if not isinstance(markdown, str):
         raise DraftActionError(
@@ -221,27 +195,6 @@ def save_draft_section_free_edit(
             "invalid-input",
             "Section text cannot be empty.",
             "Write at least one sentence for this section before saving.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-
-    sec_id = section_id.strip()
-    expected_sha = expected_ir_sha256.strip().lower()
-
-    manuscript = snapshot.manuscript
-    if manuscript is None:
-        raise DraftActionError(
-            "not-found",
-            "No saved draft exists yet for this essay.",
-            "Finish drafting the section first, then edit it here.",
-            essay_id=cleaned_id,
-            phase=phase,
-        )
-    if manuscript.ir_sha256 != expected_sha:
-        raise DraftActionError(
-            "draft-stale",
-            "The draft was updated since you opened it.",
-            "Refresh the Draft tab to view the latest text before saving your edit.",
             essay_id=cleaned_id,
             phase=phase,
         )
@@ -378,38 +331,16 @@ def save_draft_section_free_edit(
             },
         )
 
-    try:
-        store.save_manuscript_if_hash_matches(
-            candidate_ms,
-            expected_ir_sha256=expected_sha,
-            actor="student",
-            summary=f"Student free-edited section {sec_id} in Draft tab",
-        )
-    except ArchivedSequenceError as exc:
-        module_id = cleaned_id.rsplit("-", 1)[0]
-        if is_archived(module_id):
-            raise DraftActionError(
-                "module-archived",
-                "This module is archived and read-only.",
-                "Unarchive the module or start a new essay project to make changes.",
-                essay_id=cleaned_id,
-                phase=phase,
-            ) from exc
-        raise DraftActionError(
-            "version-archived-readonly",
-            "This completed essay version is archived and read-only.",
-            "Start a new version if you want to edit this draft.",
-            essay_id=cleaned_id,
-            phase=phase,
-        ) from exc
-    except ManuscriptHashMismatchError as exc:
-        raise DraftActionError(
-            "draft-stale",
-            "The draft was updated since you opened it.",
-            "Refresh the Draft tab to view the latest text before saving your edit.",
-            essay_id=cleaned_id,
-            phase=phase,
-        ) from exc
+    save_draft_manuscript_checked(
+        store,
+        candidate_ms,
+        expected_sha=expected_sha,
+        summary=f"Student free-edited section {sec_id} in Draft tab",
+        stale_code="draft-stale",
+        essay_id=cleaned_id,
+        phase=phase,
+        check_module_archive=True,
+    )
 
     serialized_warnings = tuple(
         _serialize_gate_finding(item) for item in warnings[:MAX_GATE_WARNINGS]

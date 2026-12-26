@@ -17,7 +17,6 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -74,6 +73,7 @@ from essay_writer.engine.sequence_eval import (
     load_sequence_snapshot,
 )
 from essay_writer.install.mac_handoff import copy_deliverable_to_mac
+from essay_writer.store.sequence_codecs import utc_now_iso
 from essay_writer.store.sequence_db import SEQUENCE_DB_NAME, SequenceStore
 from essay_writer.word.docx_primitives import (
     add_heading,
@@ -102,10 +102,6 @@ from essay_writer.workspace.paths import (
     workspace_root,
 )
 from essay_writer.workspace.vnext_projects import canonical_version_number
-
-
-def _utc_now_iso() -> str:
-    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 class CompileError(Exception):
@@ -973,7 +969,7 @@ def compile_deliverables(
     )
     comments_sha256 = hashlib.sha256(comments_bytes).hexdigest()
 
-    compiled_at = _utc_now_iso()
+    compiled_at = utc_now_iso()
     dest_dir.mkdir(parents=True, exist_ok=True)
     replace_bytes(docx_path, final_docx_bytes)
     replace_bytes(findings_path, findings_bytes)
@@ -1359,28 +1355,21 @@ def generate_version_track_changes(
             details={"module": mod, "available_versions": available},
         )
 
-    from_snap = _load_version_snapshot_readonly(versions_dir, mod, from_num)
-    if from_snap is None or not from_snap.has_content:
-        raise CompileError(
-            "missing-version",
-            f"Version {from_num} of {mod} does not exist or has no saved draft yet. {avail_sentence}",
-            details={
-                "module": mod,
-                "missing_version": from_num,
-                "available_versions": available,
-            },
-        )
-    to_snap = _load_version_snapshot_readonly(versions_dir, mod, to_num)
-    if to_snap is None or not to_snap.has_content:
-        raise CompileError(
-            "missing-version",
-            f"Version {to_num} of {mod} does not exist or has no saved draft yet. {avail_sentence}",
-            details={
-                "module": mod,
-                "missing_version": to_num,
-                "available_versions": available,
-            },
-        )
+    loaded_snaps: list[_VersionSnapshot] = []
+    for ver_num in (from_num, to_num):
+        snap = _load_version_snapshot_readonly(versions_dir, mod, ver_num)
+        if snap is None or not snap.has_content:
+            raise CompileError(
+                "missing-version",
+                f"Version {ver_num} of {mod} does not exist or has no saved draft yet. {avail_sentence}",
+                details={
+                    "module": mod,
+                    "missing_version": ver_num,
+                    "available_versions": available,
+                },
+            )
+        loaded_snaps.append(snap)
+    from_snap, to_snap = loaded_snaps
 
     default_comp_dir = module_dir / "comparisons"
     tc_details = {"module": mod, "available_versions": available}

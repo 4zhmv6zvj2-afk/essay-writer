@@ -49,7 +49,8 @@ from essay_writer.engine.ui_access import (
     has_forbidden_single_line_chars,
     pick_default_project,
     read_readonly_sequence,
-    validate_explicit_essay_id,
+    resolve_draft_approved,
+    select_project,
 )
 from essay_writer.engine.ui_delete_archived import (
     ArchivedTrashError,
@@ -568,24 +569,7 @@ def _empty_state(
     payload_dict = base_payload.to_dict()
     if empty_reason is not None:
         payload_dict["empty_reason"] = empty_reason
-        payload = SourcesViewPayload(
-            schema_version=base_payload.schema_version,
-            active_essay_id=base_payload.active_essay_id,
-            essay_title=base_payload.essay_title,
-            essay_question=base_payload.essay_question,
-            phase=base_payload.phase,
-            referencing_style=base_payload.referencing_style,
-            referencing_style_label=base_payload.referencing_style_label,
-            read_only=base_payload.read_only,
-            review_passed=base_payload.review_passed,
-            review_is_current=base_payload.review_is_current,
-            projects=base_payload.projects,
-            counts=base_payload.counts,
-            sources=base_payload.sources,
-            empty_reason=empty_reason,
-            activity=empty_activity,
-            ui_language=base_payload.ui_language,
-        )
+        payload = replace(base_payload, empty_reason=empty_reason)
     else:
         payload = base_payload
     resolved_summary = summary or payload.empty_reason or "No sources found."
@@ -633,11 +617,7 @@ def _read_selected_snapshot(
         review_verdicts = ro_store.list_review_verdicts(tail_limit=MAX_ACTIVITY_VERDICTS)
         verdict = review_verdicts[-1] if review_verdicts else None
         plan_approved = snap.plan_approved
-        draft_approved = (
-            ro_store.is_draft_approved_for_compile(manuscript.ir_sha256)
-            if (version_archived and manuscript is not None)
-            else snap.draft_approved_for_compile
-        )
+        draft_approved = resolve_draft_approved(ro_store, snap)
         is_compiled = snap.compiled
         raw_deliverables = dict(snap.compiled_deliverables) if is_compiled else {}
         deliverable_hashes = (
@@ -669,23 +649,14 @@ def _read_selected_snapshot(
 
 def load_sources_view_state(*, essay_id: str | None = None) -> SourcesViewState:
     """Load the read-only Sources & Citations view state for an explicit or default essay."""
-    projects = discover_projects_readonly()
-    selected: DiscoveredProject | None
-
-    if essay_id is not None:
-        req_id = validate_explicit_essay_id(essay_id)
-        selected = next((p for p in projects if p.option.essay_id == req_id), None)
-        if selected is None:
-            return _empty_state(
-                projects=projects,
-                active_essay_id=None,
-                empty_reason=f"No readable essay project found for {req_id}.",
-                summary=f"No readable essay project found for {req_id}.",
-            )
-    else:
-        selected = pick_default_project(projects)
-        if selected is None:
-            return _empty_state(projects=projects)
+    projects, selected, missing_reason = select_project(essay_id)
+    if selected is None:
+        return _empty_state(
+            projects=projects,
+            active_essay_id=None,
+            empty_reason=missing_reason,
+            summary=missing_reason,
+        )
 
     seq_id = selected.option.essay_id
     try:
