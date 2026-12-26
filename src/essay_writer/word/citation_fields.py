@@ -13,7 +13,7 @@ from docx.oxml.ns import qn
 from essay_writer.citations.textutil import is_reference_heading
 from essay_writer.citations.writer_markers import parse_markers, parse_secondary_citation_clause
 from essay_writer.domain.manuscript_codec import NON_PAGE_LOCATOR_PAT, is_non_page_locator
-from essay_writer.word.docx_ooxml import MAX_SDT_DEPTH, iter_body_blocks
+from essay_writer.word.docx_ooxml import MAX_SDT_DEPTH, iter_body_paragraphs, xml_leaf_text
 from essay_writer.word.docx_primitives import (
     docx_style_names,
     open_docx_safe,
@@ -34,6 +34,7 @@ __all__ = [
     "clean_text",
     "find_plain_citations",
     "format_citation_marker",
+    "format_secondary_citation_item",
     "index_saved_sources",
     "is_seq",
     "iter_para_children",
@@ -55,6 +56,17 @@ _SECONDARY_CLAUSE_NORM_RE = re.compile(
 def normalize_secondary_clause(text: str) -> str:
     """Normalize secondary citation connectors (quoted in, as cited in, etc.) to ``, cited in ``."""
     return _SECONDARY_CLAUSE_NORM_RE.sub(", cited in ", text)
+
+
+def format_secondary_citation_item(
+    primary_author: str,
+    primary_year: str,
+    primary_locator: str,
+    secondary_marker: str,
+) -> str:
+    """Format one ``PrimaryAuthor, Year[, locator], cited in @S#`` marker body."""
+    prim_tail = f", {primary_locator}" if primary_locator else ""
+    return f"{primary_author}, {primary_year}{prim_tail}, cited in {secondary_marker}"
 
 
 INSTR_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|(\S+)')
@@ -222,25 +234,18 @@ def format_citation_marker(items: Sequence[tuple[str, str]], *, visible: str = "
             )
             if secondary is not None:
                 primary_author, primary_year, primary_locator, _ = secondary
-                prim_tail = f", {primary_locator}" if primary_locator else ""
-                return f"[{primary_author}, {primary_year}{prim_tail}, cited in {parts[0]}]"
+                return (
+                    "["
+                    + format_secondary_citation_item(
+                        primary_author, primary_year, primary_locator, parts[0]
+                    )
+                    + "]"
+                )
     return "[" + "; ".join(parts) + "]"
 
 
-def _child_visible_text(child: Any) -> str:
-    if child.tag == qn("w:t") and child.text:
-        return str(child.text)
-    if child.tag == qn("w:noBreakHyphen"):
-        return "-"
-    if child.tag == qn("w:tab"):
-        return "\t"
-    if child.tag in {qn("w:br"), qn("w:cr")}:
-        return "\n"
-    return ""
-
-
 def run_visible_text(run: Any) -> str:
-    return "".join(_child_visible_text(child) for child in run)
+    return "".join(leaf for child in run if (leaf := xml_leaf_text(child)))
 
 
 _PARA_WRAPPER_TAGS = frozenset(
@@ -363,7 +368,7 @@ def paragraph_segments(para: Any) -> list[tuple[str, Any]]:
             elif child.tag == qn("w:instrText"):
                 if depth == 1 and not in_result and child.text:
                     instr_parts.append(child.text)
-            elif text := _child_visible_text(child):
+            elif text := xml_leaf_text(child):
                 if depth > 0:
                     if in_result:
                         vis_parts.append(text)
@@ -397,8 +402,7 @@ def read_citation_fields(
     plain_citations: list[PlainCitation] = []
 
     style_names = docx_style_names(document)
-    body_p_els = [node for kind, node in iter_body_blocks(document) if kind == "p"]
-    for para_idx, para in enumerate(body_p_els):
+    for para_idx, para in enumerate(iter_body_paragraphs(document)):
         style_name = paragraph_style_name(para, style_names)
         if style_name.startswith("Heading") and is_reference_heading(paragraph_text(para)):
             break

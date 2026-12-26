@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from essay_writer.domain.ir import AssignmentContract, ClaimGraph, content_sha256
-from essay_writer.domain.source_identity import BIDI_AND_CONTROL_TRANS
+from essay_writer.domain.text_norm import BIDI_AND_CONTROL_TRANS
 from essay_writer.store.sequence_db_recovery import SEQUENCE_DB_NAME
 from essay_writer.workspace.paths import work_dir
 

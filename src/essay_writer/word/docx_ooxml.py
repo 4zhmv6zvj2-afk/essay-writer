@@ -11,6 +11,7 @@ from typing import Any, Final
 
 from lxml import etree
 
+from essay_writer.domain.text_norm import strip_control_and_bidi as strip_control_and_bidi
 from essay_writer.workspace.zip_guard import (
     ZipGuardError,
     ZipPolicy,
@@ -39,32 +40,34 @@ MAX_DOCX_RELS_ENTRIES: Final[int] = 5_000
 MAX_DOCX_REL_TARGET_LEN: Final[int] = 2_048
 MAX_DOCX_TABLE_CELLS: Final[int] = 20_000
 
-_W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-_W_P: Final[str] = f"{{{_W_NS}}}p"
-_W_TBL: Final[str] = f"{{{_W_NS}}}tbl"
-_W_TR: Final[str] = f"{{{_W_NS}}}tr"
-_W_TC: Final[str] = f"{{{_W_NS}}}tc"
-_W_SDT: Final[str] = f"{{{_W_NS}}}sdt"
-_W_SDT_CONTENT: Final[str] = f"{{{_W_NS}}}sdtContent"
-_W_FOOTNOTE: Final[str] = f"{{{_W_NS}}}footnote"
-_W_ENDNOTE: Final[str] = f"{{{_W_NS}}}endnote"
-_W_TYPE: Final[str] = f"{{{_W_NS}}}type"
-_W_PPR: Final[str] = f"{{{_W_NS}}}pPr"
-_W_PB_BEFORE: Final[str] = f"{{{_W_NS}}}pageBreakBefore"
-_W_VAL: Final[str] = f"{{{_W_NS}}}val"
-_W_BR: Final[str] = f"{{{_W_NS}}}br"
-_W_T: Final[str] = f"{{{_W_NS}}}t"
-_W_NBH: Final[str] = f"{{{_W_NS}}}noBreakHyphen"
+W_NS: Final[str] = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+W_P: Final[str] = f"{{{W_NS}}}p"
+_W_TBL: Final[str] = f"{{{W_NS}}}tbl"
+_W_TR: Final[str] = f"{{{W_NS}}}tr"
+W_TC: Final[str] = f"{{{W_NS}}}tc"
+_W_SDT: Final[str] = f"{{{W_NS}}}sdt"
+_W_SDT_CONTENT: Final[str] = f"{{{W_NS}}}sdtContent"
+_W_FOOTNOTE: Final[str] = f"{{{W_NS}}}footnote"
+_W_ENDNOTE: Final[str] = f"{{{W_NS}}}endnote"
+_W_TYPE: Final[str] = f"{{{W_NS}}}type"
+_W_PPR: Final[str] = f"{{{W_NS}}}pPr"
+_W_PB_BEFORE: Final[str] = f"{{{W_NS}}}pageBreakBefore"
+_W_VAL: Final[str] = f"{{{W_NS}}}val"
+_W_BR: Final[str] = f"{{{W_NS}}}br"
+_W_CR: Final[str] = f"{{{W_NS}}}cr"
+_W_TAB: Final[str] = f"{{{W_NS}}}tab"
+W_T: Final[str] = f"{{{W_NS}}}t"
+_W_NBH: Final[str] = f"{{{W_NS}}}noBreakHyphen"
 SKIP_REVISION_TAGS: Final[frozenset[str]] = frozenset(
     {
-        f"{{{_W_NS}}}del",
-        f"{{{_W_NS}}}moveFrom",
+        f"{{{W_NS}}}del",
+        f"{{{W_NS}}}moveFrom",
         _W_PPR,
-        f"{{{_W_NS}}}rPr",
-        f"{{{_W_NS}}}delText",
-        f"{{{_W_NS}}}instrText",
-        f"{{{_W_NS}}}fldData",
-        f"{{{_W_NS}}}rt",
+        f"{{{W_NS}}}rPr",
+        f"{{{W_NS}}}delText",
+        f"{{{W_NS}}}instrText",
+        f"{{{W_NS}}}fldData",
+        f"{{{W_NS}}}rt",
         "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback",
     }
 )
@@ -75,10 +78,6 @@ NOTE_PART_SPECS: Final[tuple[tuple[str, str], ...]] = (
     ("word/endnotes.xml", _W_ENDNOTE),
 )
 
-_CONTROL_AND_BIDI_RE: Final[re.Pattern[str]] = re.compile(
-    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
-    r"\ud800-\udfff\ufffe\uffff\U000e0000-\U000e007f]"
-)
 _UNSAFE_XML_DECL_RE: Final[re.Pattern[bytes]] = re.compile(
     rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE
 )
@@ -98,6 +97,7 @@ _XML_BOMS: Final[tuple[bytes, ...]] = (
     b"\xff\xfe",
     b"\xfe\xff",
 )
+_BLOCK_TAGS: Final[frozenset[str]] = frozenset({W_P, _W_TBL})
 
 
 def _docx_zip_policy(file_limit: int = MAX_DOCX_FILE_BYTES) -> ZipPolicy:
@@ -109,12 +109,7 @@ def _docx_zip_policy(file_limit: int = MAX_DOCX_FILE_BYTES) -> ZipPolicy:
         max_member_name_bytes=MAX_DOCX_MEMBER_NAME_BYTES,
         max_compression_ratio=MAX_DOCX_COMPRESSION_RATIO,
         min_ratio_check_bytes=MIN_COMPRESSION_RATIO_CHECK_BYTES,
-        allow_directories=True,
-        check_symlink_ancestors=True,
-        enforce_windows_safe_names=False,
-        forbid_hidden_segments=False,
         forbid_trailing_slash_exts=_XML_EXTS,
-        verify_declared_size=False,
     )
 
 
@@ -193,13 +188,6 @@ def _sniff_xml_lead(chunk: bytes, *, strip_bom: bool) -> bool | None:
     return stripped.startswith(b"<")
 
 
-def strip_control_and_bidi(text: str) -> str:
-    """Strip ASCII control characters (keeping tab/newline/CR) and Unicode BiDi controls."""
-    if not isinstance(text, str) or not text:
-        return ""
-    return _CONTROL_AND_BIDI_RE.sub("", text)
-
-
 def read_zip_member_bounded(
     archive: zipfile.ZipFile,
     name: str | zipfile.ZipInfo,
@@ -216,27 +204,29 @@ def has_unsafe_xml_decl(raw: bytes) -> bool:
     return any(pattern.search(raw) is not None for pattern in _UNSAFE_XML_WIDE_PATTERNS)
 
 
-def parse_xml_safe(raw: bytes) -> Any | None:
-    """Parse bounded OOXML bytes with DTD/entity resolution strictly disabled."""
-    if not raw or not raw.strip():
-        return None
-    if has_unsafe_xml_decl(raw):
-        return None
+def _parse_xml_strict(raw: bytes, *, collect_ids: bool = False) -> Any:
     parser = etree.XMLParser(
         resolve_entities=False,
         no_network=True,
         load_dtd=False,
         huge_tree=False,
-        collect_ids=False,
+        collect_ids=collect_ids,
     )
-    try:
-        root = etree.fromstring(raw, parser=parser)
-    except etree.LxmlError:
-        return None
+    root = etree.fromstring(raw, parser=parser)
     docinfo = root.getroottree().docinfo
     if docinfo.doctype or docinfo.internalDTD is not None or docinfo.externalDTD is not None:
         return None
     return root
+
+
+def parse_xml_safe(raw: bytes) -> Any | None:
+    """Parse bounded OOXML bytes with DTD/entity resolution strictly disabled."""
+    if not raw or not raw.strip() or has_unsafe_xml_decl(raw):
+        return None
+    try:
+        return _parse_xml_strict(raw, collect_ids=False)
+    except etree.LxmlError:
+        return None
 
 
 def find_zip_member(archive: zipfile.ZipFile, target_path: str) -> str | None:
@@ -248,18 +238,11 @@ def _validate_rels_payload(rels_bytes: bytes, remaining_entries: int) -> int:
     """Validate one OOXML .rels XML part and return the number of Relationship elements."""
     if has_unsafe_xml_decl(rels_bytes):
         raise ValueError("Word document contains disallowed XML declarations in relationships.")
-    parser = etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        huge_tree=False,
-    )
     try:
-        root = etree.fromstring(rels_bytes, parser=parser)
+        root = _parse_xml_strict(rels_bytes, collect_ids=True)
     except etree.LxmlError as exc:
         raise ValueError(f"Word document contains invalid relationship XML: {exc}") from exc
-    docinfo = root.getroottree().docinfo
-    if docinfo.doctype or docinfo.internalDTD is not None or docinfo.externalDTD is not None:
+    if root is None:
         raise ValueError("Word document contains disallowed XML declarations in relationships.")
     count = 0
     for elem in root.iter():
@@ -342,32 +325,38 @@ def validate_docx_archive(
                 )
 
 
-def _walk_block_container(container: Any, depth: int = 0) -> Iterator[tuple[str, Any]]:
+def xml_leaf_text(node: Any, *, tab: str = "\t", line_break: str = "\n") -> str | None:
+    """Return visible text for a WordprocessingML inline leaf text/break element, else None."""
+    tag = getattr(node, "tag", None)
+    if tag == W_T:
+        return str(node.text) if node.text else ""
+    if tag == _W_NBH:
+        return "-"
+    if tag == _W_TAB:
+        return tab
+    if tag in (_W_BR, _W_CR):
+        return line_break
+    return None
+
+
+def _iter_sdt_children(
+    container: Any, target_tags: frozenset[str], depth: int = 0
+) -> Iterator[Any]:
     if depth > MAX_SDT_DEPTH:
         return
     for child in container:
         tag = getattr(child, "tag", None)
-        if tag == _W_P:
-            yield ("p", child)
-        elif tag == _W_TBL:
-            yield ("tbl", child)
-        elif tag == _W_SDT:
-            sdt_content = child.find(_W_SDT_CONTENT)
-            if sdt_content is not None:
-                yield from _walk_block_container(sdt_content, depth + 1)
-
-
-def _iter_sdt_children(container: Any, target_tag: str, depth: int = 0) -> Iterator[Any]:
-    if depth > MAX_SDT_DEPTH:
-        return
-    for child in container:
-        tag = getattr(child, "tag", None)
-        if tag == target_tag:
+        if tag in target_tags:
             yield child
         elif tag == _W_SDT:
             sdt_content = child.find(_W_SDT_CONTENT)
             if sdt_content is not None:
-                yield from _iter_sdt_children(sdt_content, target_tag, depth + 1)
+                yield from _iter_sdt_children(sdt_content, target_tags, depth + 1)
+
+
+def _walk_block_container(container: Any, depth: int = 0) -> Iterator[tuple[str, Any]]:
+    for child in _iter_sdt_children(container, _BLOCK_TAGS, depth):
+        yield ("p" if child.tag == W_P else "tbl", child)
 
 
 def paragraph_page_break_flags(p_el: Any) -> tuple[bool, bool]:
@@ -389,14 +378,14 @@ def paragraph_page_break_flags(p_el: Any) -> tuple[bool, bool]:
             return
         for child in node:
             tag = getattr(child, "tag", None)
-            if tag in SKIP_REVISION_TAGS or (tag == _W_P and child is not p_el):
+            if tag in SKIP_REVISION_TAGS or (tag == W_P and child is not p_el):
                 continue
             if tag == _W_BR and child.get(_W_TYPE) == "page":
                 if not seen_text:
                     break_before = True
                 else:
                     break_after = True
-            elif (tag == _W_T and child.text and child.text.strip()) or tag == _W_NBH:
+            elif (tag == W_T and child.text and child.text.strip()) or tag == _W_NBH:
                 seen_text = True
                 break_after = False
             else:
@@ -413,6 +402,13 @@ def iter_body_blocks(document: Any) -> Iterator[tuple[str, Any]]:
     if body_el is None:
         return
     yield from _walk_block_container(body_el, 0)
+
+
+def iter_body_paragraphs(document: Any) -> Iterator[Any]:
+    """Yield ``<w:p>`` elements directly in a document body (unwrapping SDTs) in order."""
+    for kind, node in iter_body_blocks(document):
+        if kind == "p":
+            yield node
 
 
 def _collect_tc_blocks(tc: Any) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
@@ -440,9 +436,9 @@ def iter_table_row_paragraphs(
         nonlocal emitted
         if depth > MAX_SDT_DEPTH:
             return
-        for tr in _iter_sdt_children(node, _W_TR, depth):
+        for tr in _iter_sdt_children(node, frozenset({_W_TR}), depth):
             row_cells: list[tuple[Any, ...]] = []
-            for tc in _iter_sdt_children(tr, _W_TC, depth):
+            for tc in _iter_sdt_children(tr, frozenset({W_TC}), depth):
                 if tc in seen:
                     continue
                 seen.add(tc)
@@ -490,7 +486,7 @@ def extract_docx_note_paragraphs_from_bytes(raw_bytes: bytes) -> tuple[Any, ...]
                     note_type = str(note_el.get(_W_TYPE) or "").strip()
                     if note_type in _NOTE_SEPARATOR_TYPES:
                         continue
-                    paragraphs.extend(note_el.findall(_W_P))
+                    paragraphs.extend(note_el.findall(W_P))
     except (zipfile.BadZipFile, KeyError, OSError):
         return ()
     return tuple(paragraphs)
