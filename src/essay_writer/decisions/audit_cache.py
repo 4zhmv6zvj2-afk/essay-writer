@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal
 
@@ -50,7 +50,7 @@ _PDF_META_DATE_RE: Final[re.Pattern[bytes]] = re.compile(
 )
 
 
-def _rendered_attachment_sha256(mime_type: str, raw_bytes: bytes) -> str:
+def rendered_attachment_sha256(mime_type: str, raw_bytes: bytes) -> str:
     """Hash rendered PDF slice / PNG bytes deterministically across save timestamps and IDs."""
     if mime_type == "application/pdf":
         payload = _PDF_META_DATE_RE.sub(b"", _PDF_TRAILER_ID_RE.sub(b"/ID[]", raw_bytes))
@@ -60,6 +60,8 @@ def _rendered_attachment_sha256(mime_type: str, raw_bytes: bytes) -> str:
 
 
 _CacheNamespaces = cache_io.CacheNamespaces
+sha256_canonical = _dm_sha256_canonical
+has_any_float = _dm_has_any_float
 
 
 def reset_audit_cache_for_tests() -> None:
@@ -89,24 +91,12 @@ def scrub_audit_text(text: object, *, max_chars: int) -> str:
     return cleaned[: max_chars - 3].rstrip() + "..."
 
 
-def _sha256_canonical(obj: object) -> str:
-    return _dm_sha256_canonical(obj)
-
-
-def _resolve_cache_dir(essay_id: str, cache_dir: Path | None) -> Path:
-    if cache_dir is not None:
-        return Path(cache_dir)
-    return _essay_work_dir(essay_id)
+def resolve_cache_dir(essay_id: str, cache_dir: Path | None) -> Path:
+    return Path(cache_dir) if cache_dir is not None else _essay_work_dir(essay_id)
 
 
 def _allowed_labels_for_kind(audit_kind: AuditKind) -> frozenset[str]:
-    if audit_kind == "plan":
-        return PLAN_VERDICT_LABELS
-    return CLAIM_VERDICT_LABELS
-
-
-def _has_any_float(obj: object) -> bool:
-    return _dm_has_any_float(obj)
+    return PLAN_VERDICT_LABELS if audit_kind == "plan" else CLAIM_VERDICT_LABELS
 
 
 def _is_provider_compatible_with_preference(
@@ -134,29 +124,65 @@ def _is_provider_compatible_with_preference(
     return False
 
 
-def _validate_cache_entry_full(
+def _validate_entry_provider(
     entry: object,
     *,
-    expected_kind: AuditKind,
+    audit_kind: AuditKind,
     provider_preference: str,
     expected_primary_provider: str | None = None,
-) -> tuple[dict[str, str], tuple[str, ...]] | None:
-    if not isinstance(entry, dict) or _has_any_float(entry):
+    require_audit_kind: bool = True,
+    allow_mapping: bool = False,
+) -> tuple[Mapping[str, Any], str] | None:
+    if not isinstance(entry, Mapping if allow_mapping else dict) or has_any_float(entry):
         return None
-    if entry.get("audit_kind") != expected_kind:
+    if require_audit_kind and entry.get("audit_kind") != audit_kind:
         return None
     resolved_provider = entry.get("resolved_provider")
     if not isinstance(resolved_provider, str) or not resolved_provider.strip():
         return None
     canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
-    if not _is_provider_compatible_with_preference(
+    if canonical_resolved is None or not _is_provider_compatible_with_preference(
         canonical_resolved,
-        audit_kind=expected_kind,
+        audit_kind=audit_kind,
         provider_preference=provider_preference,
         expected_primary_provider=expected_primary_provider,
     ):
         return None
-    raw_verdicts = entry.get("verdicts")
+    return entry, canonical_resolved
+
+
+def _parse_failed_pages_list(
+    raw_failed: object,
+    *,
+    require_non_empty: bool = False,
+) -> tuple[str, ...] | None:
+    if not isinstance(raw_failed, list) or (require_non_empty and not raw_failed):
+        return None
+    cleaned_failed: list[str] = []
+    for item in raw_failed:
+        if not isinstance(item, str) or not item.strip():
+            return None
+        cleaned_failed.append(item.strip())
+    return tuple(sorted(set(cleaned_failed)))
+
+
+def _validate_cache_entry(
+    entry: object,
+    *,
+    expected_kind: AuditKind,
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+) -> dict[str, str] | None:
+    checked = _validate_entry_provider(
+        entry,
+        audit_kind=expected_kind,
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+    )
+    if checked is None:
+        return None
+    mapping, _canonical_resolved = checked
+    raw_verdicts = mapping.get("verdicts")
     if not isinstance(raw_verdicts, dict) or not raw_verdicts:
         return None
     allowed = _allowed_labels_for_kind(expected_kind)
@@ -172,34 +198,11 @@ def _validate_cache_entry_full(
         if canon_v not in allowed:
             return None
         validated[k] = canon_v
-    failed_pages: tuple[str, ...] = ()
-    if "render_failed_pages" in entry:
-        raw_failed = entry.get("render_failed_pages")
-        if not isinstance(raw_failed, list):
-            return None
-        cleaned_failed: list[str] = []
-        for item in raw_failed:
-            if not isinstance(item, str) or not item.strip():
-                return None
-            cleaned_failed.append(item.strip())
-        failed_pages = tuple(sorted(set(cleaned_failed)))
-    return validated, failed_pages
-
-
-def _validate_cache_entry(
-    entry: object,
-    *,
-    expected_kind: AuditKind,
-    provider_preference: str,
-    expected_primary_provider: str | None = None,
-) -> dict[str, str] | None:
-    validated = _validate_cache_entry_full(
-        entry,
-        expected_kind=expected_kind,
-        provider_preference=provider_preference,
-        expected_primary_provider=expected_primary_provider,
-    )
-    return validated[0] if validated is not None else None
+    if "render_failed_pages" in mapping and (
+        _parse_failed_pages_list(mapping.get("render_failed_pages")) is None
+    ):
+        return None
+    return validated
 
 
 def _canonical_claim_advisory_flags(raw: object) -> tuple[str, ...] | None:
@@ -224,34 +227,59 @@ def _validate_single_claim_entry(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> tuple[ClaimVerdictLabel, tuple[str, ...], str, str] | None:
-    if not isinstance(entry, dict) or _has_any_float(entry):
-        return None
-    if entry.get("audit_kind") != expected_kind:
-        return None
-    resolved_provider = entry.get("resolved_provider")
-    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
-        return None
-    canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
-    if canonical_resolved is None or not _is_provider_compatible_with_preference(
-        canonical_resolved,
+    checked = _validate_entry_provider(
+        entry,
         audit_kind=expected_kind,
         provider_preference=provider_preference,
         expected_primary_provider=expected_primary_provider,
-    ):
+    )
+    if checked is None:
         return None
-    raw_model = entry.get("resolved_model", "")
+    mapping, canonical_resolved = checked
+    raw_model = mapping.get("resolved_model", "")
     if not isinstance(raw_model, str):
         return None
-    verdict = normalize_claim_verdict_label(entry.get("verdict"))
+    verdict = normalize_claim_verdict_label(mapping.get("verdict"))
     if verdict is None or verdict not in CLAIM_VERDICT_LABELS:
         return None
     advisory_flags: tuple[str, ...] = ()
-    if "advisory_flags" in entry:
-        parsed_adv = _canonical_claim_advisory_flags(entry.get("advisory_flags"))
+    if "advisory_flags" in mapping:
+        parsed_adv = _canonical_claim_advisory_flags(mapping.get("advisory_flags"))
         if parsed_adv is None:
             return None
         advisory_flags = parsed_adv
     return verdict, advisory_flags, canonical_resolved, raw_model.strip()[:80]  # type: ignore[return-value]
+
+
+def _parse_sentinel_entry(
+    entry: object,
+    *,
+    audit_kind: Literal["claim", "claim_multimodal"],
+    provider_preference: str,
+    expected_primary_provider: str | None = None,
+    allow_mapping: bool = False,
+    default_model: bool = False,
+) -> tuple[bool, str, str] | None:
+    checked = _validate_entry_provider(
+        entry,
+        audit_kind=audit_kind,
+        provider_preference=provider_preference,
+        expected_primary_provider=expected_primary_provider,
+        require_audit_kind=False,
+        allow_mapping=allow_mapping,
+    )
+    if checked is None:
+        return None
+    mapping, canonical_resolved = checked
+    flagged = mapping.get("flagged")
+    if type(flagged) is not bool:
+        return None
+    raw_model = (
+        mapping.get("resolved_model", "") if default_model else mapping.get("resolved_model")
+    )
+    if not isinstance(raw_model, str):
+        return None
+    return flagged, canonical_resolved, raw_model.strip()[:80]
 
 
 def _validate_sentinel_entry(
@@ -261,26 +289,13 @@ def _validate_sentinel_entry(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> bool | None:
-    if not isinstance(entry, dict) or _has_any_float(entry):
-        return None
-    flagged = entry.get("flagged")
-    if type(flagged) is not bool:
-        return None
-    resolved_provider = entry.get("resolved_provider")
-    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
-        return None
-    canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
-    if not _is_provider_compatible_with_preference(
-        canonical_resolved,
+    parsed = _parse_sentinel_entry(
+        entry,
         audit_kind=audit_kind,
         provider_preference=provider_preference,
         expected_primary_provider=expected_primary_provider,
-    ):
-        return None
-    resolved_model = entry.get("resolved_model")
-    if not isinstance(resolved_model, str):
-        return None
-    return flagged
+    )
+    return parsed[0] if parsed is not None else None
 
 
 def _validate_failed_page_entry(
@@ -289,30 +304,16 @@ def _validate_failed_page_entry(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> tuple[str, ...] | None:
-    if not isinstance(entry, dict) or _has_any_float(entry):
-        return None
-    if entry.get("audit_kind") != "claim_multimodal":
-        return None
-    resolved_provider = entry.get("resolved_provider")
-    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
-        return None
-    canonical_resolved = decision_client.normalize_provider_preference(resolved_provider)
-    if not _is_provider_compatible_with_preference(
-        canonical_resolved,
+    checked = _validate_entry_provider(
+        entry,
         audit_kind="claim_multimodal",
         provider_preference=provider_preference,
         expected_primary_provider=expected_primary_provider,
-    ):
+    )
+    if checked is None:
         return None
-    raw_failed = entry.get("render_failed_pages")
-    if not isinstance(raw_failed, list) or not raw_failed:
-        return None
-    cleaned_failed: list[str] = []
-    for item in raw_failed:
-        if not isinstance(item, str) or not item.strip():
-            return None
-        cleaned_failed.append(item.strip())
-    return tuple(sorted(set(cleaned_failed)))
+    mapping, _canonical_resolved = checked
+    return _parse_failed_pages_list(mapping.get("render_failed_pages"), require_non_empty=True)
 
 
 def _sanitize_cache_entry_for_write(
@@ -324,21 +325,16 @@ def _sanitize_cache_entry_for_write(
 ) -> dict[str, Any] | None:
     if audit_kind not in AUDIT_CACHE_NAMESPACE_CAPS:
         return None
-    if not isinstance(raw_entry, Mapping) or _has_any_float(raw_entry):
-        return None
-    if raw_entry.get("audit_kind") != audit_kind:
-        return None
-    resolved_provider = raw_entry.get("resolved_provider")
-    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
-        return None
-    canonical_provider = decision_client.normalize_provider_preference(resolved_provider)
-    if not _is_provider_compatible_with_preference(
-        canonical_provider,
+    checked = _validate_entry_provider(
+        raw_entry,
         audit_kind=audit_kind,
         provider_preference=provider_preference,
         expected_primary_provider=expected_primary_provider,
-    ):
+        allow_mapping=True,
+    )
+    if checked is None:
         return None
+    _mapping, canonical_provider = checked
     resolved_model = str(raw_entry.get("resolved_model", "")).strip()[:80]
     out: dict[str, Any] = {
         "audit_kind": audit_kind,
@@ -391,7 +387,7 @@ def _sanitize_cache_entry_for_write(
             if audit_kind == "claim_multimodal":
                 has_payload = True
 
-    if not has_payload or _has_any_float(out):
+    if not has_payload or has_any_float(out):
         return None
     return out
 
@@ -403,33 +399,23 @@ def _sanitize_sentinel_entry_for_write(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> dict[str, Any] | None:
-    if not isinstance(raw_entry, Mapping) or _has_any_float(raw_entry):
-        return None
-    flagged = raw_entry.get("flagged")
-    if type(flagged) is not bool:
-        return None
-    resolved_provider = raw_entry.get("resolved_provider")
-    if not isinstance(resolved_provider, str) or not resolved_provider.strip():
-        return None
-    canonical_provider = decision_client.normalize_provider_preference(resolved_provider)
-    if not _is_provider_compatible_with_preference(
-        canonical_provider,
+    parsed = _parse_sentinel_entry(
+        raw_entry,
         audit_kind=audit_kind,
         provider_preference=provider_preference,
         expected_primary_provider=expected_primary_provider,
-    ):
+        allow_mapping=True,
+        default_model=True,
+    )
+    if parsed is None:
         return None
-    raw_model = raw_entry.get("resolved_model", "")
-    if not isinstance(raw_model, str):
-        return None
+    flagged, canonical_provider, clean_model = parsed
     out: dict[str, Any] = {
         "flagged": flagged,
         "resolved_provider": canonical_provider,
-        "resolved_model": raw_model.strip()[:80],
+        "resolved_model": clean_model,
     }
-    if _has_any_float(out):
-        return None
-    return out
+    return None if has_any_float(out) else out
 
 
 def find_plan_verdicts_for_graph(
@@ -490,32 +476,35 @@ def find_plan_verdicts_for_graph(
     return None
 
 
-def _cache_lookup_with_meta(
+def _lookup_namespace_entry[T](
+    disk_snapshot: _CacheNamespaces | None,
+    cache_dir: Path,
+    audit_kind: AuditKind,
+    cache_key: str,
+    validator: Callable[[object], T | None],
+) -> T | None:
+    if disk_snapshot is not None:
+        entries, _order = disk_snapshot[audit_kind]
+        if (hit := validator(entries.get(cache_key))) is not None:
+            return hit
+    return cache_io.lookup_mem_entry(cache_dir, audit_kind, cache_key, validator)
+
+
+def cache_lookup(
     cache_dir: Path,
     cache_key: str,
     *,
     audit_kind: AuditKind,
     provider_preference: str,
     expected_primary_provider: str | None = None,
-) -> tuple[dict[str, str], tuple[str, ...]] | None:
-    loaded = read_disk_cache(cache_dir)
-    if loaded is not None:
-        entries, _order = loaded[audit_kind]
-        hit = _validate_cache_entry_full(
-            entries.get(cache_key),
-            expected_kind=audit_kind,
-            provider_preference=provider_preference,
-            expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            return hit
-
-    return cache_io.lookup_mem_entry(
+) -> dict[str, str] | None:
+    return _lookup_namespace_entry(
+        read_disk_cache(cache_dir),
         cache_dir,
         audit_kind,
         cache_key,
-        lambda mem_entry: _validate_cache_entry_full(
-            mem_entry,
+        lambda entry: _validate_cache_entry(
+            entry,
             expected_kind=audit_kind,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
@@ -523,7 +512,7 @@ def _cache_lookup_with_meta(
     )
 
 
-def _lookup_single_claim_from_snapshot(
+def lookup_single_claim_from_snapshot(
     disk_snapshot: _CacheNamespaces | None,
     cache_dir: Path,
     cache_key: str,
@@ -532,23 +521,13 @@ def _lookup_single_claim_from_snapshot(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> tuple[ClaimVerdictLabel, tuple[str, ...], str, str] | None:
-    if disk_snapshot is not None:
-        entries, _order = disk_snapshot[audit_kind]
-        hit = _validate_single_claim_entry(
-            entries.get(cache_key),
-            expected_kind=audit_kind,
-            provider_preference=provider_preference,
-            expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            return hit
-
-    return cache_io.lookup_mem_entry(
+    return _lookup_namespace_entry(
+        disk_snapshot,
         cache_dir,
         audit_kind,
         cache_key,
-        lambda mem_entry: _validate_single_claim_entry(
-            mem_entry,
+        lambda entry: _validate_single_claim_entry(
+            entry,
             expected_kind=audit_kind,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
@@ -556,7 +535,14 @@ def _lookup_single_claim_from_snapshot(
     )
 
 
-def _lookup_sentinel_from_snapshot(
+def _disk_sentinel_entries(disk_snapshot: _CacheNamespaces | None) -> Mapping[str, Any] | None:
+    sentinel_state = getattr(disk_snapshot, "sentinel", None) if disk_snapshot is not None else None
+    if isinstance(sentinel_state, tuple) and len(sentinel_state) == 2:
+        return sentinel_state[0]
+    return None
+
+
+def lookup_sentinel_from_snapshot(
     disk_snapshot: _CacheNamespaces | None,
     cache_dir: Path,
     sentinel_key: str,
@@ -565,31 +551,21 @@ def _lookup_sentinel_from_snapshot(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> bool | None:
-    sentinel_state = getattr(disk_snapshot, "sentinel", None) if disk_snapshot is not None else None
-    if isinstance(sentinel_state, tuple) and len(sentinel_state) == 2:
-        s_entries = sentinel_state[0]
-        hit = _validate_sentinel_entry(
-            s_entries.get(sentinel_key),
+    def _validate(entry: object) -> bool | None:
+        return _validate_sentinel_entry(
+            entry,
             audit_kind=audit_kind,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
         )
-        if hit is not None:
+
+    if (s_entries := _disk_sentinel_entries(disk_snapshot)) is not None:
+        if (hit := _validate(s_entries.get(sentinel_key))) is not None:
             return hit
-
-    return cache_io.lookup_mem_sentinel_entry(
-        cache_dir,
-        sentinel_key,
-        lambda mem_entry: _validate_sentinel_entry(
-            mem_entry,
-            audit_kind=audit_kind,
-            provider_preference=provider_preference,
-            expected_primary_provider=expected_primary_provider,
-        ),
-    )
+    return cache_io.lookup_mem_sentinel_entry(cache_dir, sentinel_key, _validate)
 
 
-def _has_any_flagged_sentinel_in_snapshot(
+def has_any_flagged_sentinel_in_snapshot(
     disk_snapshot: _CacheNamespaces | None,
     cache_dir: Path,
     *,
@@ -597,34 +573,25 @@ def _has_any_flagged_sentinel_in_snapshot(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> bool:
-    sentinel_state = getattr(disk_snapshot, "sentinel", None) if disk_snapshot is not None else None
-    if isinstance(sentinel_state, tuple) and len(sentinel_state) == 2:
-        for entry in sentinel_state[0].values():
-            if (
-                _validate_sentinel_entry(
-                    entry,
-                    audit_kind=audit_kind,
-                    provider_preference=provider_preference,
-                    expected_primary_provider=expected_primary_provider,
-                )
-                is True
-            ):
-                return True
-    for _mem_key, entry in cache_io.snapshot_mem_sentinel_items(cache_dir=cache_dir):
-        if (
-            _validate_sentinel_entry(
-                entry,
-                audit_kind=audit_kind,
-                provider_preference=provider_preference,
-                expected_primary_provider=expected_primary_provider,
-            )
-            is True
-        ):
-            return True
-    return False
+    candidates: list[object] = []
+    if (s_entries := _disk_sentinel_entries(disk_snapshot)) is not None:
+        candidates.extend(s_entries.values())
+    candidates.extend(
+        entry for _mem_key, entry in cache_io.snapshot_mem_sentinel_items(cache_dir=cache_dir)
+    )
+    return any(
+        _validate_sentinel_entry(
+            entry,
+            audit_kind=audit_kind,
+            provider_preference=provider_preference,
+            expected_primary_provider=expected_primary_provider,
+        )
+        is True
+        for entry in candidates
+    )
 
 
-def _lookup_failed_page_from_snapshot(
+def lookup_failed_page_from_snapshot(
     disk_snapshot: _CacheNamespaces | None,
     cache_dir: Path,
     cache_key: str,
@@ -632,47 +599,20 @@ def _lookup_failed_page_from_snapshot(
     provider_preference: str,
     expected_primary_provider: str | None = None,
 ) -> tuple[str, ...] | None:
-    if disk_snapshot is not None:
-        entries, _order = disk_snapshot["claim_multimodal"]
-        hit = _validate_failed_page_entry(
-            entries.get(cache_key),
-            provider_preference=provider_preference,
-            expected_primary_provider=expected_primary_provider,
-        )
-        if hit is not None:
-            return hit
-
-    return cache_io.lookup_mem_entry(
+    return _lookup_namespace_entry(
+        disk_snapshot,
         cache_dir,
         "claim_multimodal",
         cache_key,
-        lambda mem_entry: _validate_failed_page_entry(
-            mem_entry,
+        lambda entry: _validate_failed_page_entry(
+            entry,
             provider_preference=provider_preference,
             expected_primary_provider=expected_primary_provider,
         ),
     )
 
 
-def _cache_lookup(
-    cache_dir: Path,
-    cache_key: str,
-    *,
-    audit_kind: AuditKind,
-    provider_preference: str,
-    expected_primary_provider: str | None = None,
-) -> dict[str, str] | None:
-    hit = _cache_lookup_with_meta(
-        cache_dir,
-        cache_key,
-        audit_kind=audit_kind,
-        provider_preference=provider_preference,
-        expected_primary_provider=expected_primary_provider,
-    )
-    return hit[0] if hit is not None else None
-
-
-def _cache_store_many(
+def cache_store_many(
     cache_dir: Path,
     essay_id: str,
     items: Sequence[tuple[AuditKind, str, Mapping[str, Any]]],
@@ -685,41 +625,34 @@ def _cache_store_many(
     expected_multimodal_primary_provider: str | None = None,
     force_memory_only: bool = False,
 ) -> None:
+    def _expected_for(kind: AuditKind) -> str | None:
+        if kind == "claim_multimodal" and expected_multimodal_primary_provider is not None:
+            return expected_multimodal_primary_provider
+        return expected_primary_provider
+
     validated_items: list[tuple[AuditKind, str, dict[str, Any]]] = []
     for audit_kind, cache_key, raw_entry in items:
-        if not isinstance(cache_key, str) or not cache_key:
-            continue
-        item_expected_primary = (
-            expected_multimodal_primary_provider
-            if audit_kind == "claim_multimodal" and expected_multimodal_primary_provider is not None
-            else expected_primary_provider
-        )
-        sanitized = _sanitize_cache_entry_for_write(
-            audit_kind,
-            raw_entry,
-            provider_preference=provider_preference,
-            expected_primary_provider=item_expected_primary,
-        )
-        if sanitized is not None:
-            validated_items.append((audit_kind, cache_key, sanitized))
+        if isinstance(cache_key, str) and cache_key:
+            sanitized = _sanitize_cache_entry_for_write(
+                audit_kind,
+                raw_entry,
+                provider_preference=provider_preference,
+                expected_primary_provider=_expected_for(audit_kind),
+            )
+            if sanitized is not None:
+                validated_items.append((audit_kind, cache_key, sanitized))
 
     validated_sentinel: list[tuple[str, dict[str, Any]]] = []
     for s_kind, s_key, raw_s_entry in sentinel_items:
-        if not isinstance(s_key, str) or not s_key:
-            continue
-        s_expected_primary = (
-            expected_multimodal_primary_provider
-            if s_kind == "claim_multimodal" and expected_multimodal_primary_provider is not None
-            else expected_primary_provider
-        )
-        sanitized_s = _sanitize_sentinel_entry_for_write(
-            raw_s_entry,
-            audit_kind=s_kind,
-            provider_preference=provider_preference,
-            expected_primary_provider=s_expected_primary,
-        )
-        if sanitized_s is not None:
-            validated_sentinel.append((s_key, sanitized_s))
+        if isinstance(s_key, str) and s_key:
+            sanitized_s = _sanitize_sentinel_entry_for_write(
+                raw_s_entry,
+                audit_kind=s_kind,
+                provider_preference=provider_preference,
+                expected_primary_provider=_expected_for(s_kind),
+            )
+            if sanitized_s is not None:
+                validated_sentinel.append((s_key, sanitized_s))
 
     cache_io.write_disk_cache_many(
         cache_dir,
@@ -731,7 +664,7 @@ def _cache_store_many(
     )
 
 
-def _cache_store(
+def cache_store(
     cache_dir: Path,
     essay_id: str,
     cache_key: str,
@@ -750,19 +683,13 @@ def _cache_store(
     entry: dict[str, Any] = {
         "audit_kind": audit_kind,
         "resolved_provider": resolved_provider,
-        "resolved_model": str(resolved_model).strip()[:80],
+        "resolved_model": resolved_model,
         "verdicts": dict(verdicts),
+        "prompt_version": prompt_version,
+        "graph_sha256": graph_sha256,
+        "render_failed_pages": list(render_failed_pages),
     }
-    if isinstance(prompt_version, str) and prompt_version.strip():
-        entry["prompt_version"] = prompt_version.strip()
-    if isinstance(graph_sha256, str) and graph_sha256.strip():
-        entry["graph_sha256"] = graph_sha256.strip()
-    clean_failed_pages = sorted(
-        {p.strip() for p in render_failed_pages if isinstance(p, str) and p.strip()}
-    )
-    if clean_failed_pages:
-        entry["render_failed_pages"] = clean_failed_pages
-    _cache_store_many(
+    cache_store_many(
         cache_dir,
         essay_id,
         [(audit_kind, cache_key, entry)],
@@ -772,7 +699,7 @@ def _cache_store(
     )
 
 
-def _lookup_page_map_text(page_map: Mapping[str, str] | None, token: str) -> str | None:
+def lookup_page_map_text(page_map: Mapping[str, str] | None, token: str) -> str | None:
     if not page_map or not token:
         return None
     direct = page_map.get(token)
@@ -785,7 +712,7 @@ def _lookup_page_map_text(page_map: Mapping[str, str] | None, token: str) -> str
     return None
 
 
-def _normalize_fingerprints(
+def normalize_fingerprints(
     fingerprints: Sequence[tuple[str, str, int, int]],
     cited_source_ids: set[str],
 ) -> list[list[object]]:
@@ -797,7 +724,7 @@ def _normalize_fingerprints(
     return rows
 
 
-def _build_cache_key(
+def build_cache_key(
     *,
     audit_kind: AuditKind,
     prompt_version: str,
@@ -809,7 +736,7 @@ def _build_cache_key(
     cited_file_fingerprints: Sequence[list[object]],
     canonical_input_digest: str,
 ) -> str:
-    return _sha256_canonical(
+    return sha256_canonical(
         [
             audit_kind,
             prompt_version,
@@ -824,11 +751,11 @@ def _build_cache_key(
     )
 
 
-def _questions_digest(
+def questions_digest(
     input_text: str,
     questions: Sequence[decision_client.DecisionQuestion],
 ) -> str:
-    return _sha256_canonical(
+    return sha256_canonical(
         {
             "input": input_text,
             "questions": [
@@ -848,10 +775,10 @@ def _questions_digest(
     )
 
 
-def _contract_digest(contract: AssignmentContract | None) -> str:
+def contract_digest(contract: AssignmentContract | None) -> str:
     if contract is None:
         return ""
-    return _sha256_canonical(
+    return sha256_canonical(
         {
             "brief_sha256": contract.brief_sha256,
             "rubric_sha256": contract.rubric_sha256,
@@ -862,12 +789,12 @@ def _contract_digest(contract: AssignmentContract | None) -> str:
 
 _SAFE_YEAR_RE: Final[re.Pattern[str]] = re.compile(r"^[0-9]{4}(?:[a-z])?(?:-[0-9]{2,4})?$")
 _SAFE_YEAR_LITERALS: Final[frozenset[str]] = frozenset({"n.d.", "in press", "forthcoming"})
-_SAFE_RHETORICAL_MOVES: Final[frozenset[str]] = frozenset(
+SAFE_RHETORICAL_MOVES: Final[frozenset[str]] = frozenset(
     {"argument", "counter_evidence", "method_critique", "case_analysis", "synthesis"}
 )
 
 
-def _source_year_safe(rec: EvidenceRecord) -> str:
+def source_year_safe(rec: EvidenceRecord) -> str:
     raw = rec.year if isinstance(rec.year, str) else ""
     collapsed = " ".join(raw.split())
     if not collapsed:
@@ -881,7 +808,7 @@ def _source_year_safe(rec: EvidenceRecord) -> str:
     return ""
 
 
-def _has_verified_source_text(
+def has_verified_source_text(
     source_id: str,
     source_texts_by_id: Mapping[str, str] | None,
     page_maps_by_source_id: Mapping[str, Mapping[str, str]] | None,
@@ -900,14 +827,10 @@ def _has_verified_source_text(
 AUDIT_CACHE_LOCK_FILENAME = cache_io.AUDIT_CACHE_LOCK_FILENAME
 AUDIT_CACHE_SCHEMA_VERSION = cache_io.AUDIT_CACHE_SCHEMA_VERSION
 MAX_PLAN_CACHE_ENTRIES = cache_io.MAX_PLAN_CACHE_ENTRIES
-SAFE_RHETORICAL_MOVES = _SAFE_RHETORICAL_MOVES
-rendered_attachment_sha256 = _rendered_attachment_sha256
-sha256_canonical = _sha256_canonical
-resolve_cache_dir = _resolve_cache_dir
 mem_cache_empty = cache_io.mem_cache_empty
 is_safe_regular_dir = cache_io.is_safe_regular_dir
 is_archived_dir = cache_io.is_archived_dir
-has_any_float = _has_any_float
+read_bounded_json_dict = cache_io.read_bounded_json_dict
 
 
 def read_disk_cache(cache_dir: Path) -> cache_io.LoadedDiskCache | None:
@@ -915,20 +838,9 @@ def read_disk_cache(cache_dir: Path) -> cache_io.LoadedDiskCache | None:
 
 
 _read_disk_cache = read_disk_cache
-read_bounded_json_dict = cache_io.read_bounded_json_dict
-
-
-cache_lookup = _cache_lookup
-lookup_single_claim_from_snapshot = _lookup_single_claim_from_snapshot
-lookup_sentinel_from_snapshot = _lookup_sentinel_from_snapshot
-has_any_flagged_sentinel_in_snapshot = _has_any_flagged_sentinel_in_snapshot
-lookup_failed_page_from_snapshot = _lookup_failed_page_from_snapshot
-cache_store = _cache_store
-cache_store_many = _cache_store_many
-lookup_page_map_text = _lookup_page_map_text
-normalize_fingerprints = _normalize_fingerprints
-build_cache_key = _build_cache_key
-questions_digest = _questions_digest
-contract_digest = _contract_digest
-source_year_safe = _source_year_safe
-has_verified_source_text = _has_verified_source_text
+_rendered_attachment_sha256 = rendered_attachment_sha256
+_sha256_canonical = sha256_canonical
+_cache_lookup = cache_lookup
+_cache_store = cache_store
+_cache_store_many = cache_store_many
+_source_year_safe = source_year_safe
