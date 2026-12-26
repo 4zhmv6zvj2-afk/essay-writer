@@ -35,7 +35,7 @@ refuses a pty. Duration depends on the machine and on how many pty cases run.
 ./.venv/bin/python -m pytest -q --cov=essay_writer --cov=camp_cite --cov=decision_model --cov=essay_ui --cov-report=term --cov-fail-under=83
 ```
 
-CI measures coverage on exactly one matrix cell — Ubuntu with CPython 3.12 —
+CI measures coverage on exactly one matrix cell — Ubuntu with CPython 3.15 (using native PEP 669 `sys.monitoring` branch coverage) —
 and enforces a floor of **83%**; the other cells run the plain suite. The run
 reports the current total, above the floor; read the CI log for the exact
 number, which moves with the code. Configuration lives in `pyproject.toml`:
