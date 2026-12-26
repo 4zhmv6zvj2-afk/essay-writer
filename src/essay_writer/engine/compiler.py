@@ -1059,37 +1059,6 @@ def compile_deliverables(
         archive_details["track_changes_sha256"] = track_changes_sha256
         archive_details["track_changes_file"] = track_changes_path.name
 
-    active_store.record_compiled(
-        manuscript.ir_sha256,
-        deliverables=recorded_deliverables,
-        deliverable_hashes=recorded_hashes,
-    )
-    active_store.mark_version_archived(
-        manuscript.ir_sha256,
-        actor="system",
-        compiled_provenance=(
-            f"Compiled final deliverables for {prefix}",
-            archive_details,
-        ),
-    )
-
-    provenance_events = active_store.list_provenance()
-    decision_ai_audit = summarize_decision_audit_provenance(active_store.db_path.parent)
-    provenance_payload = _build_provenance_payload(
-        sequence_id=active_store.essay_id,
-        manuscript=manuscript,
-        docx_sha256=docx_sha256,
-        contract=contract,
-        evidence=evidence,
-        verdict=verdict,
-        gate_report=gate_report,
-        provenance_events=provenance_events,
-        compiled_at=compiled_at,
-        decision_ai_audit=decision_ai_audit,
-    )
-    provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
-    replace_text(provenance_path, provenance_text)
-
     # Private local reference-to-PDF evidence map (NEVER included in <module>-final.docx,
     # recorded_deliverables, DELIVERABLE_SUFFIXES, or Mac Documents handoff).
     evidence_map_html = _render_private_evidence_map_html(
@@ -1110,6 +1079,37 @@ def compile_deliverables(
             "Private evidence map cannot be written through a symbolic link.",
         )
     replace_text(evidence_map_path, evidence_map_html)
+
+    decision_ai_audit = summarize_decision_audit_provenance(active_store.db_path.parent)
+
+    def _write_provenance(events: list[dict[str, Any]]) -> None:
+        provenance_payload = _build_provenance_payload(
+            sequence_id=active_store.essay_id,
+            manuscript=manuscript,
+            docx_sha256=docx_sha256,
+            contract=contract,
+            evidence=evidence,
+            verdict=verdict,
+            gate_report=gate_report,
+            provenance_events=events,
+            compiled_at=compiled_at,
+            decision_ai_audit=decision_ai_audit,
+        )
+        provenance_text = json.dumps(provenance_payload, indent=2, ensure_ascii=False) + "\n"
+        refuse_repo_write(provenance_path)
+        replace_text(provenance_path, provenance_text)
+
+    provenance_events = active_store.seal_compiled_and_archive(
+        manuscript.ir_sha256,
+        deliverables=recorded_deliverables,
+        deliverable_hashes=recorded_hashes,
+        actor="system",
+        compiled_provenance=(
+            f"Compiled final deliverables for {prefix}",
+            archive_details,
+        ),
+        before_commit=_write_provenance,
+    )
 
     # Chat-only University AI-Use Declaration (NEVER written into <module>-final.docx).
     ai_use_declaration = build_ai_use_declaration(
